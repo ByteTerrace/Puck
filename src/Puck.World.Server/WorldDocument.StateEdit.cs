@@ -119,9 +119,7 @@ public sealed partial class WorldDocument {
 
     // Whether two state rows are the same row as a document writes it, declaration and seeds alike: their serialized bytes
     // agree. SameComposeDeclaration answers for the declaration alone, which a changed seed leaves standing.
-    private static bool SameAuthoredRow(WorldStateRow left, WorldStateRow right) =>
-        System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(value: left, jsonTypeInfo: WorldJsonContext.Default.WorldStateRow).AsSpan().SequenceEqual(
-            other: System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(value: right, jsonTypeInfo: WorldJsonContext.Default.WorldStateRow));
+    private static bool SameAuthoredRow(WorldStateRow left, WorldStateRow right) => WorldJsonContext.Default.SameForm(left: left, right: right);
 
     // Every part of a state section beside its rows and pools, by instance: an export and a row edit share them.
     private static bool SameStateParts(WorldStateSection left, WorldStateSection right) => (

@@ -24,6 +24,15 @@ public abstract record WorldMutation(Principal Principal) {
     /// <param name="Modes">The complete input-mode policy.</param>
     [MutationKind(ordinal: 80, section: WorldSection.InputModes)]
     public sealed record SetInputModes(Principal Principal, WorldInputModes Modes) : WorldMutation(Principal);
+    /// <summary>Installs a claimed avatar module under the world's admission (<see cref="WorldAvatarInstall.Install"/>):
+    /// composed against the document as it stands when the mutation applies, so two installs queued in one tick each
+    /// keep the other's rows, and one of a module the world has decided adds nothing. Only the authority submits it, at
+    /// a body's arrival or a seat's claim; no recipient may.</summary>
+    /// <param name="Principal">The acting identity.</param>
+    /// <param name="Module">The claimed module (<see cref="WorldAvatarModule"/>), whose content the authority hashes
+    /// itself to name it.</param>
+    [MutationKind(ordinal: 81, section: WorldSection.Kits)]
+    public sealed record InstallAvatar(Principal Principal, WorldDefinition Module) : WorldMutation(Principal);
     /// <summary>Upserts a named machine. Configuration changes prepare a replacement before admission;
     /// changing only its running state preserves hardware state and generation.</summary>
     /// <param name="Principal">The acting identity.</param>

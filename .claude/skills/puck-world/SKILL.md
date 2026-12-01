@@ -734,6 +734,17 @@ them; `worlds/debug/possession-tests.puck` holds the crossing and possession
 scenarios. A craft a seat flies (a ship) is the same mechanism: a body with a
 producer, possessed.
 
+**A claimed avatar enters a world through one door.** A world exports avatars (`seatDefaults.avatars`, written by
+the standard player module), `WorldAvatarModule.TryExport` gathers one into a module (a `WorldDefinition` fragment of
+kits, looks, creations, motion programs, registers and selectors) named by its content key, and an identity claims a
+key (`WorldIdentity.Avatar`, carried in its projection). `WorldAvatarInstall.Install` is the only way a module's rows
+enter a world: the authority-only `InstallAvatar` mutation composes through it under the world's `seatDefaults.admit`
+(`Accept`, `Restyle`, `Substitute`, tried in order; the standard's is in `character.puck`), naming every row under the
+module's hash and installing a marker selector, so a second install adds nothing. Installed selectors carry the
+module's key (`WorldRowSelector.Avatar`) and select only bodies whose identity claims it; never author a selector or
+row by hand to give a visitor a look. What remains (the arrival submission, the claim's setter) is
+[H10](../../../docs/plans/hub-and-saves.md#build-order).
+
 **Narrate through the hub.** Server never writes to `System.Console`; every line
 is a `WorldOutputHub.Narrate` call, bound to stderr (or stdout for answers) by
 the composition root.

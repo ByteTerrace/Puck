@@ -599,6 +599,21 @@ public sealed class WorldJsonContext : IJsonTypeInfoResolver {
     /// <returns>The type info.</returns>
     /// <exception cref="NotSupportedException"><typeparamref name="T"/> is not in the document's graph.</exception>
     public JsonTypeInfo<T> For<T>() => ((JsonTypeInfo<T>)Options.GetTypeInfo(type: typeof(T)));
+    /// <summary>Returns whether two values of the document's graph are the same as a document writes them: one instance,
+    /// or two whose serialized bytes agree. The one structural equality for document records, whose generated equality
+    /// compares their lists by reference.</summary>
+    /// <typeparam name="T">The value's type, in the document's graph.</typeparam>
+    /// <param name="left">The first value.</param>
+    /// <param name="right">The second value.</param>
+    /// <returns><see langword="true"/> when both write the same document form.</returns>
+    /// <exception cref="NotSupportedException"><typeparamref name="T"/> is not in the document's graph.</exception>
+    public bool SameForm<T>(T left, T right) {
+        if (ReferenceEquals(objA: left, objB: right)) { return true; }
+        var info = For<T>();
+
+        return JsonSerializer.SerializeToUtf8Bytes(jsonTypeInfo: info, value: left).AsSpan().SequenceEqual(
+            other: JsonSerializer.SerializeToUtf8Bytes(jsonTypeInfo: info, value: right));
+    }
 
     /// <summary>Starts configuring the metadata a world boot reads first (<see cref="Default"/>'s
     /// <see cref="WorldDefinition"/> graph and the embedded creation document's), on one background thread at normal

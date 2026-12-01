@@ -257,7 +257,7 @@ public sealed class SdfResidencySelectorLawTests {
         using var lighting = selector.ReserveLighting();
 
         // Reserved as the volume first stages: the table, the caches and the trace words its standing meshes need.
-        lighting.Reserve(cacheBytes: (45L * Mebibyte), tableBytes: (230L * Mebibyte), traceBytes: (160L * Mebibyte));
+        Assert.Equal(expected: 0, actual: lighting.Reserve(layouts: [((230L * Mebibyte), (45L * Mebibyte)), ((115L * Mebibyte), (45L * Mebibyte))], traceBytes: (160L * Mebibyte)));
 
         var reserved = valley.Budget(filled: Gibibyte, named: Gibibyte);
 
@@ -274,9 +274,33 @@ public sealed class SdfResidencySelectorLawTests {
         Assert.Equal(expected: ((435L * Mebibyte), (435L * Mebibyte), 0L), actual: (owner.Peak, owner.Held, owner.Promised));
         Assert.Contains(expectedSubstring: "lighting reserved=", actualString: lighting.Describe());
         // A smaller table (another tier) lowers the reservation; what is held stays counted whatever the peak says.
-        lighting.Reserve(cacheBytes: (45L * Mebibyte), tableBytes: (115L * Mebibyte), traceBytes: (160L * Mebibyte));
+        Assert.Equal(expected: 0, actual: lighting.Reserve(layouts: [((115L * Mebibyte), (45L * Mebibyte))], traceBytes: (160L * Mebibyte)));
         owner = Assert.Single(collection: account.ReadReservations(), predicate: static reading => (reading.Owner == SdfResidencySelector.LightingOwner));
         Assert.Equal(expected: ((320L * Mebibyte), (435L * Mebibyte), 0L), actual: (owner.Peak, owner.Held, owner.Promised));
+    }
+    [Fact]
+    public void TheLightingStepsDownItsLayoutsRatherThanReadOverTheLimitAndOnlyItsFloorPassesIt() {
+        var (account, _, segments) = Discrete();
+        var selector = new SdfResidencySelector(account: account, pool: PhysicalMemory.Device);
+        using var lighting = selector.ReserveLighting();
+        (long, long)[] layouts = [((400L * Mebibyte), (100L * Mebibyte)), ((200L * Mebibyte), (50L * Mebibyte)), ((50L * Mebibyte), (10L * Mebibyte))];
+        MemoryAdmissionReading Device() => account.ReadAdmission(pool: PhysicalMemory.Device);
+
+        Budget(account: account, localBudget: (6L * Gibibyte), segments: segments, serial: 1UL);
+        account.SetBudget(bytes: (300L * Mebibyte), pool: PhysicalMemory.Device);
+        // The finest layout has no room: the hold steps down to the one that fits and the pool stays under its limit.
+        Assert.Equal(expected: 1, actual: lighting.Reserve(layouts: layouts, traceBytes: 0L));
+        Assert.Equal(expected: (0L, 1L), actual: (Device().OverLimit, Device().StepDowns));
+        // A pool that shrinks under what the lighting holds steps it down again, to its floor, which alone may pass.
+        account.SetBudget(bytes: (40L * Mebibyte), pool: PhysicalMemory.Device);
+        Assert.Equal(expected: 2, actual: lighting.Reserve(layouts: layouts, traceBytes: 0L));
+        Assert.Equal(expected: ((20L * Mebibyte), 2L), actual: (Device().OverLimit, Device().StepDowns));
+        // Room for a finer layout only once is not enough to step up into the next step down; twice is.
+        account.SetBudget(bytes: (300L * Mebibyte), pool: PhysicalMemory.Device);
+        Assert.Equal(expected: 2, actual: lighting.Reserve(layouts: layouts, traceBytes: 0L));
+        account.SetBudget(bytes: (500L * Mebibyte), pool: PhysicalMemory.Device);
+        Assert.Equal(expected: 1, actual: lighting.Reserve(layouts: layouts, traceBytes: 0L));
+        Assert.Contains(expectedSubstring: "rung=1", actualString: lighting.Describe());
     }
     [Fact]
     public void ABudgetNeverPassesTheShareOfWhatItsRegionMayPlace() {

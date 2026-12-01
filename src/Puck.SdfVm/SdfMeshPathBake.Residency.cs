@@ -587,6 +587,7 @@ public sealed partial class SdfMeshPathBake {
             m_parked.Clear();
             // Pool work still reading the program holds a claim of its own (ClaimProgram).
             Puck.SignedDistance.SdfProgram.Exchange(held: ref m_program, next: null);
+            RetireReadback();
         }
         lock (WorkGate) { _ = WorkQueue.RemoveAll(match: item => { if (!item.Group.Retired) { return false; } item.Group.EndWork(); return true; }); }
         Refinement.Drop(bake: this);

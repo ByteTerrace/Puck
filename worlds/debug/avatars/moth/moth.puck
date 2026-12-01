@@ -16,6 +16,7 @@ import "suits"
 import "../../../standard/menu"
 import "../../../standard/companion-roster"
 import "../../companion-roster"
+import "../../../standard/player/player"
 import "contract"
 
 // What an importer binds: the cell her body's hold pose reads, which a world's rules write to have her hold the
@@ -360,8 +361,10 @@ state {
   }
 }
 
-// The suits that carry a jetpack: the mech suit's two pods and the bell suit's bell (contract.puck).
-function wearsJetpack(body) = (bodyState(body, suit) == 1) or (bodyState(body, suit) == 3)
+// The suits that carry a jetpack: the forms whose actions grant one (contract.puck), the mech suit's two pods and the
+// bell suit's bell.
+let mothJetpackSuits = formsGranting(mothAvatar, "jetpack")
+function wearsJetpack(body) = any(mothJetpackSuits, v => (bodyState(body, suit) == v))
 
 // Fly: a player pressing rise without jump (the fly bindings, not Space or South, which press both) switches flight mode
 // on, so she takes off and climbs. Only a suit with a jetpack flies. One rule over every player's body, a seat's or a

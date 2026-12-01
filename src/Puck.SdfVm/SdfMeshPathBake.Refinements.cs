@@ -26,8 +26,8 @@ public sealed partial class SdfMeshPathBake {
     // narrowed the reservation to what it measured, Finish hands the allowance on (Owner.PassForced) and the group's GPU
     // rounds, contour and landing run on under the narrowed reservation, so the next head can start while they do.
     //
-    // Invariant: work that finishes a refined group beats refining another. A refined group needs its readback (a
-    // progress floor, PromiseReadback) for every GPU round, in the same room past the margin a forced head spends. So the
+    // Invariant: work that finishes a refined group beats refining another. A refined group needs its readback (the bake's
+    // window, PromiseReadback) for every GPU round, in the same room past the margin a forced head spends. So the
     // door forces no head while any bake's take found the account refusing an admitted group's readback (NoteReadback),
     // and a forced head must leave one whole readback (ReadbackBytes) under the machine's floor beside its own peak
     // (TryReserveForced's spare). Enforced here, the only caller of TryReserveForced for a refinement. Where it stops: play

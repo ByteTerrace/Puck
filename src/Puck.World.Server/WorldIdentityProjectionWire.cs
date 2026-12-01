@@ -44,6 +44,7 @@ public static class WorldIdentityProjectionWire {
             facts: projection.Facts,
             writer: writer
         );
+        writer.WriteNullableString(value: projection.Avatar);
     }
     /// <summary>Reads a projection written by <see cref="Write"/>, failing the reader by name on a malformed one.</summary>
     /// <param name="reader">The reader.</param>
@@ -55,7 +56,8 @@ public static class WorldIdentityProjectionWire {
         MoveSpeed: reader.ReadNullableFixed(),
         TurnSpeed: reader.ReadNullableFixed(),
         Records: ReadRecords(reader: ref reader),
-        Facts: ReadFacts(reader: ref reader)
+        Facts: ReadFacts(reader: ref reader),
+        Avatar: reader.ReadNullableString(field: "identity avatar")
     );
     /// <summary>Writes a projection that may be absent.</summary>
     /// <param name="writer">The writer.</param>
