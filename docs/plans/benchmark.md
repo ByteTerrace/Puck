@@ -1007,8 +1007,8 @@ world imports. Its live form is a scrolling plot of
 the iteration interval and work against the budget line, beside the numbers
 the run already holds. `world.benchmark overlay on|off|auto` shows it on
 demand, hides it, or follows whether a run is playing (the default).
-For a recording, run `world.benchmark overlay off` before `route.play`.
-Use `world.benchmark overlay auto` after recording to restore automatic visibility.
+For a recording, `route.play <route> quiet` hides the overlay for that run
+alone; `world.benchmark overlay on|off` still overrides it.
 
 `reading.<name>` and `recent.<name>` resolve the host's `PresentationReadings`
 registry. The host's interval and work sources read `HostFrameTimeline`'s

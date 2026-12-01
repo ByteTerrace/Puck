@@ -544,6 +544,14 @@ another world hold no row. `world.view.camera <player> full` reports
 presented frame. The debug world's press (`worlds/debug/press.puck`) is the
 live example.
 
+A cinematic shot is a framing too. The standard's `cinematicShot`
+(`worlds/standard/cinematic.puck`) fits one cubic Bézier for the eye and one for
+the look target to its keys by least squares, holding the first and last keys
+exactly, and writes the curves as de Casteljau's construction in `blend` ops:
+four control-point programs at `worldPoint`s, and three levels of blends whose
+`weight` is keys on a state clock eased `Smooth` over the move. No op samples a
+curve or a keyed spline for it. Its lab is `worlds/debug/labs/cinematic.puck`.
+
 ## Pointer, cursor, Free Cam
 
 `WorldWindowInputFilters` is the one window input filter capability
