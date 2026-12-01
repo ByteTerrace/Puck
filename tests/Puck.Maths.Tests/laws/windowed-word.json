@@ -1,0 +1,24 @@
+[
+  {
+    "Id": "windowed-word.vs-brute-force",
+    "Tier": "Default",
+    "Members": [
+      { "Type": "Puck.Maths.IWindowConstraint", "Name": "Allowed" },
+      { "Type": "Puck.Maths.WindowedWord", "Name": "Exists" },
+      { "Type": "Puck.Maths.WindowedWord", "Name": "MaxWindowBits" },
+      { "Type": "Puck.Maths.WindowedWord", "Name": "MaxWordBits" },
+      { "Type": "Puck.Maths.WindowedWord", "Name": "TryFindLeast" }
+    ],
+    "Legs": [
+      {
+        "Kind": "Classical",
+        "Flavor": "None",
+        "Subject": "WindowedWord.Exists (over a span and over a struct constraint) and TryFindLeast over 4000 seeded problems of 1..16-bit words and 1..6-bit windows, with allowed sets of seeded density and junk above each window's values, which must hold floors of satisfiable and unsatisfiable trials: existence and the least word, zero when none; over 2000 problems of 48..64-bit words each built round a planted word, the word found satisfying every window, fitting the width and not exceeding the planted one; and the refusals of a word of no bits or past 64 and a window of no bits or past 6.",
+        "Against": "Every word of the width tried in increasing order, each window read by shifting and masking the word directly (no WindowedWord member); for full widths, the same direct window check and the planted word as an upper bound.",
+        "Shared": "",
+        "Citation": "Words whose every window lies in an allowed set are walks in the de Bruijn graph of order windowBits − 1 (de Bruijn, 'A combinatorial problem', 1946), decided here by forward reachability over its vertices.",
+        "Absolute": ""
+      }
+    ]
+  }
+]

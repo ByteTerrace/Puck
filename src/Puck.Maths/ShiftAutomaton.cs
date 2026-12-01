@@ -337,9 +337,7 @@ public sealed class ShiftAutomaton {
     // An exact search for distinct offsets. Once offsets are chosen, each class's word is an independent problem: the
     // field (window) at every offset must take a value from an allowed set: the target's offset under a transition,
     // any dead offset (no state's) under a rejection, and any dead offset at a dead offset, which closes the dead
-    // offsets under every symbol. A window shares all but one bit with the next, so the words that satisfy every
-    // window are the paths of a de Bruijn walk, settled from the top bit down by carrying the set of reachable upper
-    // bits: one interleave, mask and fold per bit, with zeros above the top.
+    // offsets under every symbol. WindowedWord decides and builds such a word exactly, in time linear in its width.
     //
     // The search places the state with the fewest feasible offsets next, ascending by offset, and keeps an offset
     // in a state's domain only while placing the state there leaves every class's walk alive. Before every state is
@@ -357,11 +355,6 @@ public sealed class ShiftAutomaton {
         private readonly int[] m_offsets;
         private readonly int m_states;
         private readonly int[] m_stateAt;
-        // The bits of a window above its lowest: how many values they take, a mask over a set of those values, and
-        // a mask of one such value.
-        private readonly int m_upperCount;
-        private readonly ulong m_upperSet;
-        private readonly ulong m_upperValue;
         private readonly int m_wordBits;
         private long m_budget;
         private ulong m_used;
@@ -372,9 +365,6 @@ public sealed class ShiftAutomaton {
             m_wordBits = wordBits;
             m_complete = complete;
             m_fieldBits = ((wordBits == 64) ? 6 : 5);
-            m_upperCount = (1 << (m_fieldBits - 1));
-            m_upperSet = ((1UL << m_upperCount) - 1UL);
-            m_upperValue = (ulong)(m_upperCount - 1);
             m_offsets = new int[states];
             m_offsets.AsSpan().Fill(value: -1);
             m_stateAt = new int[wordBits];
@@ -502,9 +492,7 @@ public sealed class ShiftAutomaton {
 
             return true;
         }
-        // Whether some word satisfies every window of a class: the set of upper bits reachable from the top, carried
-        // down one bit at a time; a window is the new bit under the upper bits, so the windows a set reaches are
-        // its bits doubled and paired (an interleave of the set with itself).
+        // Whether some word satisfies every window of a class; each call spends one of the budget's walks.
         private bool Walks(int @class, ulong[]? domains) {
             if (--m_budget < 0L) {
                 return false;
@@ -528,21 +516,12 @@ public sealed class ShiftAutomaton {
                 }
             }
 
-            var reach = 1UL;
-
-            for (var bit = (m_wordBits - 1); (bit >= 0); bit--) {
-                var windows = (Interleave(upper: reach) & Allowed(@class: @class, offset: bit, domains: domains));
-
-                reach = ((windows | (windows >> m_upperCount)) & m_upperSet);
-
-                if (reach == 0UL) {
-                    return false;
-                }
-            }
-
-            return true;
+            return WindowedWord.Exists(
+                constraint: new ClassWindows(@class: @class, domains: domains, search: this),
+                windowBits: m_fieldBits,
+                wordBits: m_wordBits
+            );
         }
-        private static ulong Interleave(ulong upper) => ((uint)upper).BitwisePair<uint, ulong>(other: (uint)upper);
         private void Lift(int state, int offset) {
             m_offsets[state] = -1;
             m_stateAt[offset] = -1;
@@ -553,38 +532,20 @@ public sealed class ShiftAutomaton {
             m_stateAt[offset] = state;
             m_used |= (1UL << offset);
         }
-        // A word for a class once every state is placed: the upper-bit sets from which the bits below can still be
-        // completed, gathered from the bottom up, then each bit from the top chosen 0 when that leaves a completion.
+        // A word for a class once every state is placed, which the search has shown to exist.
         private ulong Word(int @class) {
-            var completes = new ulong[(m_wordBits + 1)];
-            var pairs = ((m_wordBits == 64) ? 0x5555_5555_5555_5555UL : 0x5555_5555UL);
-
-            completes[0] = m_upperSet;
-
-            for (var bit = 0; (bit < m_wordBits); bit++) {
-                var below = completes[bit];
-                var windows = (Allowed(@class: @class, offset: bit, domains: null) & (below | (below << m_upperCount)));
-
-                completes[(bit + 1)] = ((windows | (windows >> 1)) & pairs).ParallelBitExtract(mask: pairs);
-            }
-
-            var word = 0UL;
-            var upper = 0UL;
-
-            for (var bit = (m_wordBits - 1); (bit >= 0); bit--) {
-                for (var value = 0UL; (value < 2UL); value++) {
-                    var window = (value | (upper << 1));
-
-                    if ((((Allowed(@class: @class, offset: bit, domains: null) >> (int)window) & 1UL) != 0UL) && (((completes[bit] >> (int)(window & m_upperValue)) & 1UL) != 0UL)) {
-                        word |= (value << bit);
-                        upper = (window & m_upperValue);
-
-                        break;
-                    }
-                }
-            }
+            _ = WindowedWord.TryFindLeast(
+                constraint: new ClassWindows(@class: @class, domains: null, search: this),
+                windowBits: m_fieldBits,
+                word: out var word,
+                wordBits: m_wordBits
+            );
 
             return word;
+        }
+
+        private readonly struct ClassWindows(int @class, ulong[]? domains, OffsetSearch search) : IWindowConstraint {
+            public ulong Allowed(int offset) => search.Allowed(@class: @class, domains: domains, offset: offset);
         }
     }
 }
