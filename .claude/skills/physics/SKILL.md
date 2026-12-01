@@ -143,7 +143,11 @@ same change.
   nothing.
 - A `timedMove` action uses `FixedTimedMove.Sample` for both its yaw and its
   travel. `WorldBody.ProposeTimedMove` updates the proposal before the contact
-  phase, and the refused-step snapshot includes the move's progress.
+  phase, and the refused-step snapshot includes the move's progress. An
+  exclusive move owns the step's velocity as well as its translation: the
+  contact phase writes `scratch.Velocity` back into the channels, so the
+  proposal sets it to zero (the exit velocity on the last tick), and nothing
+  the body held as the move began, such as a climb's rise, outlives the move.
   [Authoring](../puck-world/references/documents-motion.md#timed-moves)
 - **A body at its skin is in contact.** Every solve asks at the skin plus
   `FixedContactPushMath.RestingBand`, and `Classify` reads walkable ground in
