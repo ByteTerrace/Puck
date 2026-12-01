@@ -665,7 +665,7 @@ records the options weighed.
   can change, and the glass flags alone under a redrawn extinction. A new drawing into a pair that views read owes a
   reduction there, or the surface pass classifies by bounds of what the layers held before; a change to what a tap
   reads (the filter's radius `SdfKernelInterfaces.MeshShadowFilterTexels`, the slope or cone clearances, a new term
-  in `sdfMeshShadowSearchGap`) changes `sdfMeshShadowClass`'s bounds in the same change. `SDF_SURFACE_OMIT_SHADOW_CLASSES`
+  in `sdfMeshShadowSearchTap`) changes `sdfMeshShadowClass`'s bounds in the same change. `SDF_SURFACE_OMIT_SHADOW_CLASSES`
   compiles the classes out for a reload, which must leave a paused still unchanged.
 - **Memory.** Every layer, block-bounds and extinction buffer is held under one fixed `MemoryAccount` reservation
   (`Hold`, `TryHold`), counted in `SdfWorldTables.TableBytes`. An anchor no view has read for `AnchorKeptUploads`
@@ -895,9 +895,12 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   above zero under the 100 klx sun), and no debug view shows it, since
   `shadow` shows the visibility without its cosine. The average also leaves out neighbours whose normal
   turns away, so a crease's two lit faces keep their own shadows. A sunlit spot on a wall's top under a slab is the
-  filter's (`sdfMeshShadowSearchGap`): a tap counts the light hidden only inside the
-  light's cone over the point, and the penumbra is the nearest in-cone
-  blocker's. The slope clearance that keeps a grazing receiver off its own surface grows as `1 / |n·l|`, so the
+  filter's (`sdfMeshShadowSearchTap`): a blocker counts whole only inside the
+  light's cone over the point, and the penumbra is the in-cone blockers' harmonic
+  mean gap times the light's slope, each tap's 2x2 texels weighed by their bilinear
+  shares, so the estimate leans to the nearest blocker and moves continuously as the
+  receiver does; the nearest single texel jumps from texel to texel and draws the
+  lattice into a wide penumbra's edge. The slope clearance that keeps a grazing receiver off its own surface grows as `1 / |n·l|`, so the
   depth a tap clears is capped (`sdfMeshShadowCleared`); thin lit or violet bands along every silhouette in
   `world.debug-view shadow` under a roof are that cap failing, a grazing receiver clearing the roof. `world.debug-view ao` shows the filtered occlusion and `world.debug-view shadow` the key light's
   answer as its walk reads it (`sdfDebugKeyShadow`: grey facing the light, amber where the probes answer, violet on a

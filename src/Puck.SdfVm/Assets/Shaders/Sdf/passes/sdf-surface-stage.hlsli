@@ -166,18 +166,11 @@ SdfMeshCascade sdfMeshCascadeAt(uint cascade) {
     return c;
 }
 
-float sdfMeshShadowDepth(uint cascade, SdfMeshCascade c, int2 texel, bool exit) {
-    int last = (int(puckComponent(passGroup.meshShadowTexels, cascade)) - 1);
-    int3 at = int3(clamp(texel, int2(0, 0), int2(last, last)), 0);
-    float depth;
-
-    if (cascade == 0u) { depth = (exit ? meshShadowNearExit.Load(at).x : meshShadowNear.Load(at).x); }
-    else if (cascade == 1u) { depth = (exit ? meshShadowFarExit.Load(at).x : meshShadowFar.Load(at).x); }
-    else if (cascade == 2u) { depth = (exit ? meshShadowSecondExit.Load(at).x : meshShadowSecond.Load(at).x); }
-    else { depth = (exit ? meshShadowDistantExit.Load(at).x : meshShadowDistant.Load(at).x); }
+// A cascade texel's caster, its light-space depth along the cascade's forward axis, from the reversed, linear depth the
+// cascade holds (passes/sdf-mesh-shadow.vert.hlsl writes it).
+float sdfMeshShadowCaster(SdfMeshCascade c, float depth) {
     return (c.far - (depth * (c.far - c.near)));
 }
-
 // Gathers the 2x2 reversed-Z depth quad at integer base texel `base` in one instruction: w=(0,0), z=(1,0), x=(0,1), y=(1,1).
 float4 sdfMeshShadowGather4(uint cascade, float2 base, float invSide, bool exit) {
     float2 uv = ((base + 1.0) * invSide);
@@ -224,31 +217,6 @@ bool sdfMeshShadowSampleOptical(uint optical, uint cascade, SdfMeshCascade c, ui
     glassCaster = (c.near + asfloat(~entry));
     glassOcclusion = (1.0 - exp(-depths));
     return true;
-}
-
-float2 sdfMeshShadowSearchGap(uint optical, uint cascade, SdfMeshCascade c, uint side, float2 texel, float2 offset, float receiver, float2 gradient, float texelWorld, float cone, bool exit) {
-    float2 at = floor(texel + offset);
-    float2 delta = ((at + 0.5) - texel);
-    float lateral = length(delta);
-    float caster = sdfMeshShadowDepth(cascade, c, int2(at), exit);
-    float2 gap = float2(
-        ((receiver + dot(gradient, delta)) - caster),
-        ((receiver - (texelWorld * max(((lateral - SdfMeshShadowNearTexels) * cone), 0.0))) - caster)
-    );
-
-    if ((optical != SdfShadowOpticalNone) && (gap.x <= 0.0)) {
-        float glassCaster;
-        float3 glassOcclusion;
-
-        if (sdfMeshShadowSampleOptical(optical, cascade, c, side, int2(at), glassCaster, glassOcclusion)) {
-            gap = float2(
-                ((receiver + dot(gradient, delta)) - glassCaster),
-                ((receiver - (texelWorld * max(((lateral - SdfMeshShadowNearTexels) * cone), 0.0))) - glassCaster)
-            );
-        }
-    }
-
-    return gap;
 }
 
 struct SdfShadowBlock {
@@ -434,34 +402,6 @@ bool sdfMeshShadowSelectCascade(float3 surfacePoint, float3 face, uint role, out
     return answered;
 }
 
-// Nearest-blocker contact-hardening search using the temporally rotated 4x4 Bayer pattern synced with `views-filter`.
-// Returns world-space penumbra radius (metres), or 0.0 when no blocker stands in front of the receiver.
-float sdfMeshShadowSearchPenumbraWorld(uint2 patternPixel, SdfShadowReceiver r, uint searchTaps) {
-    float2 pattern = sdfMeshPattern(patternPixel);
-    float rotation = (pattern.x * 6.2831853);
-    float nearestInCone = 3.402823e38;
-    float nearest = 3.402823e38;
-
-    [loop]
-    for (uint tap = 0u; (tap < searchTaps); tap++) {
-        float radius = sqrt((float(tap) + pattern.y) / float(searchTaps));
-        float angle = ((float(tap) * PuckGoldenAngle) + rotation);
-        float2 gap = sdfMeshShadowSearchGap(r.optical, r.cascade, r.c, r.side, r.texel, (float2(cos(angle), sin(angle)) * (radius * SdfMeshShadowMaxTexels)), r.receiver, r.gradient, r.texelWorld, r.cone, r.exit);
-
-        if (gap.x > 0.0) {
-            nearest = min(nearest, gap.x);
-            nearestInCone = ((gap.y > 0.0) ? min(nearestInCone, gap.x) : nearestInCone);
-        }
-    }
-
-    if (nearest >= 3.402823e38) {
-        return 0.0;
-    }
-
-    float sizing = ((nearestInCone < 3.402823e38) ? nearestInCone : nearest);
-
-    return max((sizing * r.slope), 1.0e-5);
-}
 
 // The glass a filter tap reads over its texels: whether glass extinction stands over the tap's centre texel, the
 // nearest glass caster there and the extinction it casts. A tap reads it once at its centre rather than at each texel.
@@ -485,7 +425,7 @@ SdfShadowGlass sdfMeshShadowGlassAt(SdfShadowReceiver r, int2 texel) {
 // is `depth`, against the receiver's plane carried to the texel (its gradient), blocked over a ramp of `soft` metres past
 // the caster, and where no opaque caster blocks it, by the glass over the tap (`glass`).
 void sdfMeshShadowTexelTerm(SdfShadowReceiver r, float2 at, float depth, float share, float soft, SdfShadowGlass glass, inout float3 lit, inout float3 known) {
-    float caster = (r.c.far - (depth * (r.c.far - r.c.near)));
+    float caster = sdfMeshShadowCaster(r.c, depth);
     float2 delta = ((at + 0.5) - r.texel);
     float lateral = length(delta);
     float cleared = (r.texelWorld * sdfMeshShadowCleared(r.clearance, lateral));
@@ -509,6 +449,68 @@ void sdfMeshShadowTexelTerm(SdfShadowReceiver r, float2 at, float depth, float s
 // One of a gathered quad's texels, as sdfMeshShadowGather4 orders them: w=(0,0), z=(1,0), x=(0,1), y=(1,1).
 float sdfMeshShadowQuadDepth(float4 raw, uint corner) {
     return ((corner == 0u) ? raw.w : ((corner == 1u) ? raw.z : ((corner == 2u) ? raw.x : raw.y)));
+}
+
+// The weight a blocker outside the light's cone over the receiver takes in the penumbra estimate against one inside it:
+// the penumbra is the in-cone blockers' wherever any stand, so a sunlit spot under a slab keeps the slab's, and the
+// others' only where none do.
+static const float SdfMeshShadowOutOfCone = 0.0625;
+
+// One blocker-search tap: the 2x2 texels about `texel + offset` gathered at once, each a blocker where its caster stands in
+// front of the receiver's plane carried to it, weighed by its bilinear share, so a tap's blockers come and go continuously
+// as the receiver moves rather than a texel at a time, its glass read once at its centre. Adds each blocker's weight (its
+// share, times SdfMeshShadowOutOfCone outside the light's cone over the receiver) to `blockers.x` and that weight over its
+// gap to `blockers.y`.
+void sdfMeshShadowSearchTap(SdfShadowReceiver r, float invSide, float2 offset, inout float2 blockers) {
+    float2 centre = ((r.texel + offset) - 0.5);
+    float2 base = floor(centre);
+    float2 fraction = (centre - base);
+    float4 raw = sdfMeshShadowGather4(r.cascade, base, invSide, r.exit);
+    SdfShadowGlass glass = sdfMeshShadowGlassAt(r, int2(floor(r.texel + offset)));
+
+    [unroll]
+    for (uint corner = 0u; (corner < 4u); corner++) {
+        float2 next = float2(float(corner & 1u), float(corner >> 1u));
+        float2 shares = lerp((1.0 - fraction), fraction, next);
+        float caster = sdfMeshShadowCaster(r.c, sdfMeshShadowQuadDepth(raw, corner));
+        float2 delta = (((base + next) + 0.5) - r.texel);
+        float plane = (r.receiver + dot(r.gradient, delta));
+        float coned = (r.receiver - (r.texelWorld * max(((length(delta) - SdfMeshShadowNearTexels) * r.cone), 0.0)));
+
+        if (glass.held && ((plane - caster) <= 0.0)) {
+            caster = glass.caster;
+        }
+
+        float gap = (plane - caster);
+
+        if (gap > 0.0) {
+            float weight = ((shares.x * shares.y) * (((coned - caster) > 0.0) ? 1.0 : SdfMeshShadowOutOfCone));
+
+            blockers += float2(weight, (weight / max(gap, 1.0e-5)));
+        }
+    }
+}
+// The contact-hardening blocker search over a disc of SdfMeshShadowMaxTexels texels, its taps on the rotated spiral of
+// the 4x4 pattern synced with `views-filter` (sdfMeshPattern): the world-space penumbra radius, in metres, the light's
+// slope times the blockers' harmonic mean gap (sdfMeshShadowSearchTap's weights), or 0.0 where no blocker stands in front
+// of the receiver. The harmonic mean leans toward the nearest blockers, as contact hardening asks, and moves continuously
+// as a tap's blockers come and go, where the nearest single texel jumps from texel to texel and draws the lattice into
+// a wide penumbra's edge.
+float sdfMeshShadowSearchPenumbraWorld(uint2 patternPixel, SdfShadowReceiver r, uint searchTaps) {
+    float2 pattern = sdfMeshPattern(patternPixel);
+    float rotation = (pattern.x * 6.2831853);
+    float invSide = (1.0 / float(r.side));
+    float2 blockers = float2(0.0, 0.0);
+
+    [loop]
+    for (uint tap = 0u; (tap < searchTaps); tap++) {
+        float radius = sqrt((float(tap) + pattern.y) / float(searchTaps));
+        float angle = ((float(tap) * PuckGoldenAngle) + rotation);
+
+        sdfMeshShadowSearchTap(r, invSide, (float2(cos(angle), sin(angle)) * (radius * SdfMeshShadowMaxTexels)), blockers);
+    }
+
+    return ((blockers.x > 0.0) ? max(((blockers.x / blockers.y) * r.slope), 1.0e-5) : 0.0);
 }
 
 // One bilinearly weighted 2x2 PCF tap fetched with a single GatherRed instruction, its glass read once at its centre.

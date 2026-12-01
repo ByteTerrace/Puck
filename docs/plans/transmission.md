@@ -694,8 +694,9 @@ others run beside the second. The remaining review mediums are checks here.
    enclosing and non-enclosing classes, `sdf-mesh-selection.hlsli`) become
    one `RecordMeshPhase` over the cascade's whole selected set through the
    peel pipeline after L1 and B1 are final, and the enclosing class leaves
-   the selection; `sdfMeshShadowDepth` reads L1, B1 and L2 with one
-   integer texel coordinate and no filtering; `sdfMeshShadow` applies the
+   the selection; the surface pass's taps (`sdfMeshShadowSearchTap`,
+   `sdfMeshShadowTexelTerm`) read L1, B1 and L2 through one decode
+   (`sdfMeshShadowCaster`); `sdfMeshShadow` applies the
    term's layer choice. `SdfMeshDraw.EnclosesSolid` is deleted and
    `SdfMesh.Encloses` renamed `Solid`. A palette with no positive wrap records
    neither the attachment nor the peel.

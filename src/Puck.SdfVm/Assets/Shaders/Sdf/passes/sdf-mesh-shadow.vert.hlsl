@@ -3,7 +3,7 @@
 // extent in the field-of-view slot, an aspect of one, and its depth interval as the near and far distances. The
 // projection is orthographic along the light with a finite reversed-Z depth, linear from one at the near plane to zero at
 // the far plane, clip = (x / h, y / h, (f - w) / (f - n), 1) for a point at plane-space right x, up y and forward distance
-// w, so the cascade's depth holds each caster's light-space depth exactly as sdfMeshShadowDepth decodes it. It hands the
+// w, so the cascade's depth holds each caster's light-space depth exactly as sdfMeshShadowCaster decodes it. It hands the
 // glass fragment stage its surface identity only in the glass variant, which rejects a triangle of no shadow density
 // itself (an indexed draw's vertex belongs to no one triangle), and clips a caster at its draw's clip plane, so a body
 // drawn clipped at a portal's glass casts only what is drawn. The pushed index carries the level of detail the cascade
