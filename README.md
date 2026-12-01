@@ -19,7 +19,7 @@ players see, cross and act between them.
   <img src="docs/assets/readme/gallery-tree-nave.jpg" width="49%"
        alt="The gallery's nave seen from a balcony: a great tree with a spiral stair climbs through three floors of teal arches under a glass roof, with clouds of tumbling cubes on the exhibit displays below.">
   <img src="docs/assets/readme/gallery-mirror-portal.jpg" width="49%"
-       alt="A row of portal frames along a top-floor wall, each showing the gallery from its own angle, with the tree's canopy in the nearest.">
+       alt="A row of portal frames along a top-floor wall, each showing the gallery from its own angle; the nearest shows the Moth standing before the tree's canopy.">
 </p>
 
 Every picture above is rendered by the engine in its gallery, a world that
