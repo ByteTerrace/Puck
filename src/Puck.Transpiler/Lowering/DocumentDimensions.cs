@@ -357,7 +357,9 @@ public static class DocumentDimensions {
             case "length" when (arguments.Count == 1):
                 return InferredDimension.Free;
             default:
-                return InferredDimension.Unknown;
+                return ((DocumentLowering.FunctionNamed(name: call.Name, scope: scope) is { Body: UnitAnnotationNode returnAnnotated })
+                    ? Infer(expression: returnAnnotated, scope: scope)
+                    : InferredDimension.Unknown);
         }
     }
     // Two values that must share a dimension: a free one takes the other's; two known ones of different dimensions are

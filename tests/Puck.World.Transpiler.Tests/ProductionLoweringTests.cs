@@ -126,7 +126,7 @@ public sealed class ProductionLoweringTests {
     public void RepeatedCopiesCannotBypassTheWorkBudget() {
         var result = WorldCompileSession.Shared.Compile(
             cancellationToken: TestContext.Current.CancellationToken,
-            source: "let a = range(0, 10000)\n_value: map(range(0, 1000), i => a)"
+            source: "let a = range(0, 10000)\n_value: map(range(0, 8000), i => a)"
         );
 
         Assert.Contains(

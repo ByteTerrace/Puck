@@ -120,7 +120,7 @@ public static partial class DocumentBuiltins {
             }
 
             for (var index = 0; ((position < 0) && (index < list.Count)); ++index) {
-                if (DocumentLowering.IsTruthy(node: Apply(first: list[index], fieldKey: fieldKey, lambda: lambda, scope: scope, second: JsonValue.Create(value: ((long)index))))) {
+                if (DocumentLowering.IsTruthy(node: ApplyIndexed(first: list[index], fieldKey: fieldKey, index: index, lambda: lambda, scope: scope))) {
                     position = index;
                 }
             }
@@ -270,7 +270,7 @@ public static partial class DocumentBuiltins {
     private static JsonNode? ProjectItem(int index, LambdaExpressionNode? lambda, Lent list, DocumentScope scope, string? fieldKey) =>
         ((lambda is null)
             ? list[index]
-            : Apply(first: list[index], fieldKey: fieldKey, lambda: lambda, scope: scope, second: JsonValue.Create(value: ((long)index)))
+            : ApplyIndexed(first: list[index], fieldKey: fieldKey, index: index, lambda: lambda, scope: scope)
         );
     private static JsonNode? Slice(CallExpressionNode call, IReadOnlyList<ArgumentNode> args, DocumentScope scope, string? fieldKey) {
         if (args.Count < 2) {

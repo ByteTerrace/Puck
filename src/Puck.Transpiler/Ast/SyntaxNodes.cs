@@ -153,6 +153,9 @@ public sealed partial record ImportNode(
     // a spelling sheds.
     private static readonly string[] FileSuffixes = [".world.json", ".json", ".puck"];
 
+    /// <summary>Gets the specific declarations selected by <c>import "lib" { a, b }</c>, or empty when all exported
+    /// declarations of the library are imported.</summary>
+    public IReadOnlyList<string> Names { get; init; } = [];
     /// <summary>Gets whether the import spells a file (<c>"skies.puck"</c>, <c>"theme.world.json"</c>) rather than
     /// the name it carries. An import has one spelling, the name, so a file spelling is refused by name
     /// (<see cref="Diagnostics.PuckDiagnosticCodes.ImportNamesFile"/>) and resolves nothing.</summary>
@@ -265,6 +268,8 @@ public sealed partial record TemplateParameterNode(
 ) {
     /// <summary>Gets the optional module parameter kind.</summary>
     public string? Kind { get; init; }
+    /// <summary>Gets the optional physical unit annotation (<c>height: m</c>) checked when an argument binds this parameter.</summary>
+    public string? Unit { get; init; }
     /// <summary>Gets whether this shade parameter shapes the program rather than its runtime data.</summary>
     public bool IsStructural { get; init; }
     /// <summary>Gets the exports a <c>Module</c> argument must provide.</summary>
@@ -714,7 +719,11 @@ public sealed partial record ConditionalStatementNode(
     Length,
     Line,
     Column
-);
+) {
+    /// <summary>Gets the source offset of the <c>{</c> that opened <see cref="Then"/>, or <c>-1</c> when constructed
+    /// synthetically without source text.</summary>
+    public int BodyOpenOffset { get; init; } = -1;
+}
 /// <summary>An index read: <c>target[index]</c>. An array takes a whole-number index, an object takes a string
 /// key.</summary>
 /// <param name="Target">The indexed expression.</param>
