@@ -26,10 +26,15 @@ The driver's own shader cache decides the opening wait: the bake's GPU client is
 created with the residency's tables (`SdfWorldResidency.EnsureTables`), after
 every one of its pipelines compiles, so a build whose shaders the driver has
 not seen waits 15 to 35 seconds before its first lattice and a repeat waits
-under one. Lockstep and held frames drive background work without the GPU
-budget (`SdfGpuWorkBudget.Observe`), so a lockstep bake measures the worker
-pool's pace and a free-running one the budget's, which was three times slower
-when the frame's GPU time passed its period. To trace a bake from process
+under one. A withheld frame drives background work at the GPU's pace, without
+the budget (`SdfWorldResidency.FrameWithheld`, `SdfGpuWork.Drive`): a lockstep
+frame while its bake owes a mesh or a draw waits for one, and a frame that
+converges its lighting (lockstep's default, a settled capture) while the
+lighting settles. Every presented frame, lockstep or not, pumps under the budget
+(`SdfGpuWorkBudget.Observe`). So a lockstep bake measures the worker pool's pace
+and a free-running one the budget's, which was three times slower when the
+frame's GPU time passed its period, and a lockstep reading taken once the bake
+has landed and the lighting settled is budgeted like a free-running one. To trace a bake from process
 start, set `DOTNET_EnableEventPipe` with an output path and provider config in
 the World's environment rather than attaching after the start; the runtime's
 allocation events (verbose level) slow allocation-heavy stages, so time a bake

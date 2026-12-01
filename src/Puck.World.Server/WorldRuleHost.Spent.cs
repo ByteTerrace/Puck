@@ -15,7 +15,8 @@ namespace Puck.World.Server;
 /// <see cref="RuleWorkBudget.DoorUnits"/> of <paramref name="EffectUnits"/>.</param>
 public readonly record struct WorldRuleSpent(long Ticks, long Sweeps, long SetupUnits, long Judged, long CheckUnits, long Firings, long EffectUnits, long Doors);
 public sealed partial class WorldRuleHost {
-    private readonly record struct SpentLine(string Name, bool IsInteraction, RuleLatch.RuleSpent Spent, long Work, string Schedule);
+    // A line keeps its rule and latch rather than its spelled schedule: only the lines a sheet shows are spelled.
+    private readonly record struct SpentLine(string Name, bool IsInteraction, RuleLatch.RuleSpent Spent, long Work, CompiledRule Rule, RuleLatch Latch);
 
     // Each line's sheet price by name: what one sweep's setup, one evaluation and one firing spend.
     private Dictionary<(string Name, bool IsInteraction), RuleCost> SpentPrices() {
@@ -135,7 +136,7 @@ public sealed partial class WorldRuleHost {
         for (var index = 0; (index < shown); index++) {
             var line = lines[index];
 
-            output.Add(item: $"[world.budget.rules --spent {line.Name}{(line.IsInteraction ? " interaction" : string.Empty)} visits={line.Spent.Visits} elided={line.Spent.Elided} evaluations={line.Spent.Evaluations} skips={line.Spent.Skips} settled={line.Spent.Settled} firings={line.Spent.Firings} armed={line.Spent.Armed} work={line.Work} work/tick={PerTick(total: line.Work, ticks: ticks)}; {line.Schedule}]");
+            output.Add(item: $"[world.budget.rules --spent {line.Name}{(line.IsInteraction ? " interaction" : string.Empty)} visits={line.Spent.Visits} elided={line.Spent.Elided} evaluations={line.Spent.Evaluations} skips={line.Spent.Skips} settled={line.Spent.Settled} firings={line.Spent.Firings} armed={line.Spent.Armed} work={line.Work} work/tick={PerTick(total: line.Work, ticks: ticks)}; {DescribeSchedule(latch: line.Latch, rule: line.Rule)}]");
         }
 
         return output;
@@ -152,8 +153,9 @@ public sealed partial class WorldRuleHost {
 
                 lines.Add(item: new SpentLine(
                     IsInteraction: isInteraction,
+                    Latch: latch,
                     Name: rule.Name,
-                    Schedule: DescribeSchedule(latch: latch, rule: rule),
+                    Rule: rule,
                     Spent: spent,
                     Work: (((spent.Sweeps * SpentPrice(work: cost.Setup)) + (ran * SpentPrice(work: cost.Check))) + (spent.Firings * SpentPrice(work: cost.Effects)))
                 ));

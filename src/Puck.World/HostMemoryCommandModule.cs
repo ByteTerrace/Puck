@@ -224,10 +224,22 @@ internal sealed class HostMemoryCommandModule(IAllocator allocator, IEnumerable<
 
         return text.ToString();
     }
+    // The operating system's figures for the process, in bytes. Reading them parses the process's status, and on Linux
+    // every thread's, so they are read beside the walk, off the pump.
+    private readonly record struct ProcessFigures(long WorkingSet, long PeakWorkingSet, long Private, TimeSpan Uptime);
+    private readonly record struct Taken(HostMemorySample Sample, ProcessFigures Process);
+
+    // Walks the process and reads its figures, on whichever thread the answer is taken on.
+    private Taken Take() {
+        var sample = HostMemorySample.Take(allocator: allocator, walk: true);
+        using var process = Process.GetCurrentProcess();
+
+        return new(Sample: sample, Process: new(WorkingSet: process.WorkingSet64, PeakWorkingSet: process.PeakWorkingSet64, Private: process.PrivateMemorySize64, Uptime: (DateTime.Now - process.StartTime)));
+    }
     // One line: the process, then the managed heap as the last collection left it, in MiB, then the account measured
     // with the sample.
-    private string Describe(HostMemorySample sample) {
-        using var process = Process.GetCurrentProcess();
+    private string Describe(Taken taken) {
+        var (sample, process) = (taken.Sample, taken.Process);
         var info = GC.GetGCMemoryInfo(kind: GCKind.Any);
         var generations = info.GenerationInfo;
         var names = new[] { "gen0", "gen1", "gen2", "loh", "poh" };
@@ -238,14 +250,14 @@ internal sealed class HostMemoryCommandModule(IAllocator allocator, IEnumerable<
         }
 
         var heap = string.Join(separator: ' ', value: parts);
-        var uptime = (DateTime.Now - process.StartTime);
+        var uptime = process.Uptime;
         var account = MemoryAccount.Shared.Read();
         var native = ((allocator as IAllocatorStatistics)?.ReadStatistics() ?? default);
-        var accounting = string.Create(CultureInfo.InvariantCulture, $" | account bytes live={account.Live} reserved={account.Reserved} cached={account.Cached} retirement={account.Retirement} metadata={account.Metadata} budget={account.Budget} headroom={account.Headroom} allocator-stats-committed={native.Committed} allocator-stats-reserved={native.Reserved} managed-committed={info.TotalCommittedBytes} process-private={process.PrivateMemorySize64} deferred-trims={MemoryAccount.Shared.DeferredTrims}");
+        var accounting = string.Create(CultureInfo.InvariantCulture, $" | account bytes live={account.Live} reserved={account.Reserved} cached={account.Cached} retirement={account.Retirement} metadata={account.Metadata} budget={account.Budget} headroom={account.Headroom} allocator-stats-committed={native.Committed} allocator-stats-reserved={native.Reserved} managed-committed={info.TotalCommittedBytes} process-private={process.Private} deferred-trims={MemoryAccount.Shared.DeferredTrims}");
 
         return string.Create(
             provider: CultureInfo.InvariantCulture,
-            handler: $"[host.memory: process ws={Mebibytes(bytes: process.WorkingSet64)} peak-ws={Mebibytes(bytes: process.PeakWorkingSet64)} private={Mebibytes(bytes: process.PrivateMemorySize64)} MiB uptime={((long)uptime.TotalMilliseconds)}ms | managed heap={Mebibytes(bytes: info.HeapSizeBytes)} committed={Mebibytes(bytes: info.TotalCommittedBytes)} fragmented={Mebibytes(bytes: info.FragmentedBytes)} {heap} MiB pinned-objects={info.PinnedObjectsCount} allocated-bytes={GC.GetTotalAllocatedBytes(precise: false)} collections gen0={GC.CollectionCount(generation: 0)} gen1={GC.CollectionCount(generation: 1)} gen2={GC.CollectionCount(generation: 2)} last={info.Generation}{(info.Compacted ? " compacted" : string.Empty)}{accounting}{DescribePools(sample: sample)} | jit methods={System.Runtime.JitInfo.GetCompiledMethodCount()} il={Mebibytes(bytes: System.Runtime.JitInfo.GetCompiledILBytes())} MiB compile={((long)System.Runtime.JitInfo.GetCompilationTime().TotalMilliseconds)}ms]"
+            handler: $"[host.memory: process ws={Mebibytes(bytes: process.WorkingSet)} peak-ws={Mebibytes(bytes: process.PeakWorkingSet)} private={Mebibytes(bytes: process.Private)} MiB uptime={((long)uptime.TotalMilliseconds)}ms | managed heap={Mebibytes(bytes: info.HeapSizeBytes)} committed={Mebibytes(bytes: info.TotalCommittedBytes)} fragmented={Mebibytes(bytes: info.FragmentedBytes)} {heap} MiB pinned-objects={info.PinnedObjectsCount} allocated-bytes={GC.GetTotalAllocatedBytes(precise: false)} collections gen0={GC.CollectionCount(generation: 0)} gen1={GC.CollectionCount(generation: 1)} gen2={GC.CollectionCount(generation: 2)} last={info.Generation}{(info.Compacted ? " compacted" : string.Empty)}{accounting}{DescribePools(sample: sample)} | jit methods={System.Runtime.JitInfo.GetCompiledMethodCount()} il={Mebibytes(bytes: System.Runtime.JitInfo.GetCompiledILBytes())} MiB compile={((long)System.Runtime.JitInfo.GetCompilationTime().TotalMilliseconds)}ms]"
         );
     }
 
@@ -257,17 +269,17 @@ internal sealed class HostMemoryCommandModule(IAllocator allocator, IEnumerable<
     // carries walks where it runs.
     private CommandResult Answer(CommandContext context) {
         if (context.TextSession is not { } session) {
-            return new CommandResult(Output: Describe(sample: HostMemorySample.Take(allocator: allocator, walk: true)));
+            return new CommandResult(Output: Describe(taken: Take()));
         }
 
-        var walk = Task.Run(function: () => HostMemorySample.Take(allocator: allocator, walk: true));
+        var walk = Task.Run(function: Take);
 
         if (!session.SettlesResults) {
             session.HoldWhile(
                 hold: () => !walk.IsCompleted,
                 released: deadlinePassed => (deadlinePassed
                     ? CommandResult.Error(output: "[host.memory: the process walk was still running when this call's answer was due; ask again]")
-                    : new CommandResult(Output: Describe(sample: walk.GetAwaiter().GetResult()))),
+                    : new CommandResult(Output: Describe(taken: walk.GetAwaiter().GetResult()))),
                 publishResult: true
             );
 
@@ -279,7 +291,7 @@ internal sealed class HostMemoryCommandModule(IAllocator allocator, IEnumerable<
         session.CompleteOnPump(
             done: () => walk.IsCompleted,
             complete: () => settlement.Settle(result: (walk.IsCompletedSuccessfully
-                ? new CommandResult(Output: Describe(sample: walk.Result))
+                ? new CommandResult(Output: Describe(taken: walk.Result))
                 : CommandResult.Error(output: $"[host.memory: the process walk failed: {walk.Exception?.GetBaseException().Message}]")))
         );
 

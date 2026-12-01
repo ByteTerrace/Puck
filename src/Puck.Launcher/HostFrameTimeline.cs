@@ -344,7 +344,8 @@ public sealed class HostFrameTimeline {
 
         return window.Describe(now: Time.GetTimestamp(), shed: ShedSteps);
     }
-    /// <summary>Counts owed steps discarded after a catch-up burst spent its wall-time budget.</summary>
+    /// <summary>Counts owed steps shed past the pump's catch-up bound.</summary>
+    /// <param name="steps">The whole steps shed.</param>
     public void NoteShed(ulong steps) => Interlocked.Add(location1: ref m_shedSteps, value: checked((long)steps));
 
     /// <summary>The total number of shed steps since this host started. Frame-window resets do not reset it.</summary>

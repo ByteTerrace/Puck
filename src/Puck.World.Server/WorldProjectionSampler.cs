@@ -16,6 +16,8 @@ public sealed class WorldProjectionSampler {
     private ulong m_updateTicks;
 
     private readonly Dictionary<(string Region, string Name, int Row, int Cell, byte Field), FieldCellDelta> m_pendingFields = [];
+    // The keys of m_pendingFields by row, in the order they were added.
+    private readonly Dictionary<int, List<(string Region, string Name, int Row, int Cell, byte Field)>> m_pendingRows = [];
     private readonly Dictionary<int, (int Generation, EntityContinuity Hint)> m_pendingContinuity = [];
     private float m_updateSeconds = float.NaN;
 
@@ -33,16 +35,32 @@ public sealed class WorldProjectionSampler {
 
         if (snapshot.FieldsFull) {
             m_pendingFields.Clear();
+            ClearPendingRows();
             m_pendingFieldsFull = true;
         }
         foreach (var delta in snapshot.FieldCells.Span) {
-            if ((delta.Row >= 0) && (delta.Cell == -1)) {
-                foreach (var pending in m_pendingFields.Where(predicate: pair => (pair.Value.Row == delta.Row)).Select(selector: pair => pair.Key).ToArray()) { m_pendingFields.Remove(key: pending); }
+            // A whole row's write supersedes every pending write to that row, in any region: the row's own key list
+            // names them, so a full image of many rows costs one pass over its deltas, not one over the pending set per row.
+            if ((delta.Row >= 0) && (delta.Cell == -1) && m_pendingRows.TryGetValue(key: delta.Row, value: out var superseded)) {
+                foreach (var pending in superseded) { _ = m_pendingFields.Remove(key: pending); }
+                superseded.Clear();
             }
             var key = (delta.Region, delta.FieldName, delta.Row, delta.Cell, delta.Field);
 
-            m_pendingFields[key] = delta;
+            if (m_pendingFields.TryAdd(key: key, value: delta)) {
+                if (!m_pendingRows.TryGetValue(key: delta.Row, value: out var keys)) {
+                    m_pendingRows[delta.Row] = keys = [];
+                }
+                keys.Add(item: key);
+            } else {
+                m_pendingFields[key] = delta;
+            }
         }
+    }
+
+    // Keeps each row's list for the next interval's writes to it.
+    private void ClearPendingRows() {
+        foreach (var keys in m_pendingRows.Values) { keys.Clear(); }
     }
 
     private void AccumulateContinuity(in WorldSnapshot snapshot, WorldBodyView? view) {
@@ -60,6 +78,7 @@ public sealed class WorldProjectionSampler {
     }
     private void ClearAccumulation() {
         m_pendingFields.Clear();
+        ClearPendingRows();
         m_pendingFieldsFull = false;
         m_pendingContinuity.Clear();
     }
