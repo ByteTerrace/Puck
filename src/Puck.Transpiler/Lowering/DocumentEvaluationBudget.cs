@@ -24,7 +24,9 @@ public sealed class DocumentEvaluationBudget {
 
     private int m_depth;
     private int m_evaluationDepth;
+    private int m_frameBase;
     private int m_work;
+    private readonly List<(string? SourcePath, SourceSpan Span, string Label)> m_expansionFrames = [];
     // Each string node a vocabulary recorded as written beside a directory, keyed weakly by reference, so a record
     // follows the node through every copy this budget makes and never keeps a discarded node alive.
     [SideTable(reason: "records the directory each node was written beside, carried through copies")]
@@ -247,29 +249,66 @@ public sealed class DocumentEvaluationBudget {
     }
     /// <summary>Enters one expansion of a template, loop, or conditional.</summary>
     /// <param name="span">The expanding call.</param>
+    /// <param name="label">Optional description of this expansion frame, included in the backtrace if depth is exceeded.</param>
+    /// <param name="sourcePath">The source file owning <paramref name="span"/>, or <see langword="null"/> for the root.</param>
     /// <returns>A scope that releases the level when disposed.</returns>
-    public DepthScope Expand(SourceSpan span) {
+    public DepthScope Expand(SourceSpan span, string? label = null, string? sourcePath = null) {
         Step(span: span);
         if (m_depth >= DepthLimit) {
             throw new DocumentEvaluationException(
                 $"Templates, loops and conditionals nest at most {DepthLimit} expansions deep; check for a template that expands itself.",
                 span
-            );
+            ) {
+                Related = BuildExpansionChain(),
+            };
         }
         ++m_depth;
-        return new DepthScope(budget: this, evaluation: false);
+        var tracked = (label is not null);
+
+        if (tracked) {
+            m_expansionFrames.Add(item: (sourcePath, span, label!));
+        }
+        return new DepthScope(budget: this, evaluation: false, tracked: tracked);
+    }
+
+    private DiagnosticRelated? BuildExpansionChain() {
+        const int MaxReportedFrames = 12;
+        DiagnosticRelated? chain = null;
+        var start = Math.Max(val1: m_frameBase, val2: (m_expansionFrames.Count - MaxReportedFrames));
+
+        for (var index = start; (index < m_expansionFrames.Count); index++) {
+            var frame = m_expansionFrames[index];
+
+            chain = new DiagnosticRelated(
+                Message: frame.Label,
+                Next: chain,
+                SourcePath: frame.SourcePath,
+                Span: frame.Span
+            );
+        }
+
+        return chain;
     }
 
     /// <summary>One active evaluation or expansion level.</summary>
     public readonly struct DepthScope : IDisposable {
         private readonly DocumentEvaluationBudget m_budget;
         private readonly bool m_evaluation;
+        private readonly bool m_tracked;
 
-        internal DepthScope(DocumentEvaluationBudget budget, bool evaluation) => (m_budget, m_evaluation) = (budget, evaluation);
+        internal DepthScope(DocumentEvaluationBudget budget, bool evaluation, bool tracked = false) =>
+            (m_budget, m_evaluation, m_tracked) = (budget, evaluation, tracked);
 
         /// <summary>Leaves the active level.</summary>
         public void Dispose() {
-            if (m_evaluation) { --m_budget.m_evaluationDepth; } else { --m_budget.m_depth; }
+            if (m_evaluation) {
+                --m_budget.m_evaluationDepth;
+            } else {
+                --m_budget.m_depth;
+                if (m_tracked && (m_budget.m_expansionFrames.Count > 0)) {
+                    m_budget.m_expansionFrames.RemoveAt(index: (m_budget.m_expansionFrames.Count - 1));
+                }
+            }
         }
     }
 
@@ -279,9 +318,11 @@ public sealed class DocumentEvaluationBudget {
     /// <returns>The reader's depth, restored on dispose.</returns>
     public Detached Detach() {
         var outer = m_depth;
+        var outerFrameBase = m_frameBase;
 
         m_depth = 0;
-        return new Detached(budget: this, outer: outer);
+        m_frameBase = m_expansionFrames.Count;
+        return new Detached(budget: this, outer: outer, outerFrameBase: outerFrameBase);
     }
     /// <summary>Charges bounded work before allocating or expanding it.</summary>
     /// <param name="count">The nonnegative work count.</param>
@@ -305,11 +346,16 @@ public sealed class DocumentEvaluationBudget {
     public readonly struct Detached : IDisposable {
         private readonly DocumentEvaluationBudget m_budget;
         private readonly int m_outer;
+        private readonly int m_outerFrameBase;
 
-        internal Detached(DocumentEvaluationBudget budget, int outer) => (m_budget, m_outer) = (budget, outer);
+        internal Detached(DocumentEvaluationBudget budget, int outer, int outerFrameBase) =>
+            (m_budget, m_outer, m_outerFrameBase) = (budget, outer, outerFrameBase);
 
         /// <summary>Restores the reader's depth.</summary>
-        public void Dispose() => m_budget.m_depth = m_outer;
+        public void Dispose() {
+            m_budget.m_depth = m_outer;
+            m_budget.m_frameBase = m_outerFrameBase;
+        }
     }
 }
 /// <summary>The refusal a read of a <see cref="DocumentScope.BindRefused"/> binding's value reports.</summary>

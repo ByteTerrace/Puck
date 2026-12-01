@@ -39,6 +39,11 @@ public sealed class DiagnosticBag : IReadOnlyList<Diagnostic> {
         if (tail is null) {
             return head;
         }
+        for (var cursor = head; (cursor is not null); cursor = cursor.Next) {
+            if (ReferenceEquals(objA: cursor, objB: tail)) {
+                return head;
+            }
+        }
 
         return ((head.Next is null)
             ? (head with { Next = tail })
@@ -193,11 +198,13 @@ public sealed class DiagnosticBag : IReadOnlyList<Diagnostic> {
         ArgumentNullException.ThrowIfNull(diagnostic);
         if ((diagnostic.SourcePath is null) && (m_activeSourcePath is not null)) {
             diagnostic = (diagnostic with {
-                Related = (diagnostic.Related ?? m_activeRelated),
+                Related = ((diagnostic.Related is null) ? m_activeRelated : LinkRelated(head: diagnostic.Related, tail: m_activeRelated)),
                 SourcePath = m_activeSourcePath,
             });
-        } else if ((diagnostic.Related is null) && (m_activeRelated is not null) && (diagnostic.SourcePath is not null)) {
-            diagnostic = (diagnostic with { Related = m_activeRelated });
+        } else if ((m_activeRelated is not null) && (diagnostic.SourcePath is not null)) {
+            diagnostic = (diagnostic with {
+                Related = ((diagnostic.Related is null) ? m_activeRelated : LinkRelated(head: diagnostic.Related, tail: m_activeRelated)),
+            });
         }
         if (m_held.Add(item: diagnostic)) {
             m_diagnostics.Add(item: diagnostic);

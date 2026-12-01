@@ -598,6 +598,7 @@ public static partial class DocumentLowering {
     public const string MemberContextKey = "MemberContext";
 
     private const string CallingFunctionsKey = "CallingFunctions";
+    private const string MemberOriginsKey = "MemberOrigins";
 
     /// <summary>Returns the value function a name calls in this scope.</summary>
     /// <param name="name">The called name.</param>
@@ -1748,18 +1749,34 @@ public static partial class DocumentLowering {
             key: key,
             path: key,
             scope: scope,
+            sourcePath: scope?.SourcePath,
             span: span,
             target: target,
             value: value
         );
 
-    private static void AssignMember(JsonObject target, string key, string path, JsonNode? value, DocumentScope scope, SourceSpan span) {
+    private static Dictionary<JsonObject, Dictionary<string, (string? SourcePath, SourceSpan Span)>> MemberOrigins(DocumentScope scope) {
+        if (scope.Annotations.GetValueOrDefault(key: MemberOriginsKey) is not Dictionary<JsonObject, Dictionary<string, (string? SourcePath, SourceSpan Span)>> table) {
+            table = new Dictionary<JsonObject, Dictionary<string, (string? SourcePath, SourceSpan Span)>>(comparer: ReferenceEqualityComparer.Instance);
+            scope.Annotations[MemberOriginsKey] = table;
+        }
+        return table;
+    }
+
+    private static void AssignMember(JsonObject target, string key, string path, JsonNode? value, DocumentScope scope, SourceSpan span, string? sourcePath) {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(key);
         ArgumentNullException.ThrowIfNull(scope);
 
+        var origins = MemberOrigins(scope: scope);
+
         if (!target.ContainsKey(propertyName: key)) {
             target[key] = value;
+            if (!origins.TryGetValue(key: target, value: out var members)) {
+                members = new Dictionary<string, (string? SourcePath, SourceSpan Span)>(comparer: StringComparer.Ordinal);
+                origins[target] = members;
+            }
+            members[key] = (sourcePath, span);
 
             return;
         }
@@ -1774,32 +1791,53 @@ public static partial class DocumentLowering {
 
                 break;
 
-            case (JsonObject existingObject, JsonObject incoming):
-                foreach (var (name, member) in incoming.ToList()) {
-                    _ = incoming.Remove(propertyName: name);
-                    AssignMember(
-                        key: name,
-                        path: $"{path}.{name}",
-                        scope: scope,
-                        span: span,
-                        target: existingObject,
-                        value: member
-                    );
+            case (JsonObject existingObject, JsonObject incoming): {
+                    var incomingOrigins = origins.GetValueOrDefault(key: incoming);
+
+                    foreach (var (name, member) in incoming.ToList()) {
+                        _ = incoming.Remove(propertyName: name);
+                        var (memberSourcePath, memberSpan) = (((incomingOrigins is not null) && incomingOrigins.TryGetValue(key: name, value: out var recorded))
+                            ? recorded
+                            : (sourcePath, span));
+
+                        AssignMember(
+                            key: name,
+                            path: $"{path}.{name}",
+                            scope: scope,
+                            sourcePath: memberSourcePath,
+                            span: memberSpan,
+                            target: existingObject,
+                            value: member
+                        );
+                    }
+
+                    break;
                 }
 
-                break;
+            default: {
+                    DiagnosticRelated? earlierLink = null;
 
-            default:
-                scope.Diagnostics.ReportError(
-                    code: PuckDiagnosticCodes.RepeatedMember,
-                    message: DiagnosticText.Compose(
-                        fix: "Write each member once, or merge the two writings into one",
-                        problem: $"'{path}' is written more than once, and the later writing would silently replace the earlier one"
-                    ),
-                    span: span
-                );
+                    if (origins.TryGetValue(key: target, value: out var existingMembers) && existingMembers.TryGetValue(key: key, value: out var earlier) && (earlier.Span.Line > 0)) {
+                        earlierLink = new DiagnosticRelated(
+                            Message: $"'{path}' was first written here.",
+                            SourcePath: earlier.SourcePath,
+                            Span: earlier.Span
+                        );
+                    }
+                    scope.Diagnostics.Report(diagnostic: Diagnostic.Error(
+                        code: PuckDiagnosticCodes.RepeatedMember,
+                        message: DiagnosticText.Compose(
+                            fix: "Write each member once, or merge the two writings into one",
+                            problem: $"'{path}' is written more than once, and the later writing would silently replace the earlier one"
+                        ),
+                        span: span
+                    ) with {
+                        Related = earlierLink,
+                        SourcePath = sourcePath,
+                    });
 
-                break;
+                    break;
+                }
         }
     }
 
@@ -1900,7 +1938,7 @@ public static partial class DocumentLowering {
     public static IEnumerable<(StatementNode Statement, DocumentScope Scope)> ExpandForStatements(ForStatementNode loop, DocumentScope scope, bool bindLets = true) {
         ArgumentNullException.ThrowIfNull(loop);
         ArgumentNullException.ThrowIfNull(scope);
-        using var expansion = scope.Budget.Expand(span: loop.Span);
+        using var expansion = scope.Budget.Expand(label: "Expanded 'for' loop here.", sourcePath: scope.SourcePath, span: loop.Span);
 
         if (!ValidateForBody(
             loop: loop,
@@ -1956,7 +1994,7 @@ public static partial class DocumentLowering {
     public static IEnumerable<(StatementNode Statement, DocumentScope Scope)> ExpandConditionalStatements(ConditionalStatementNode branch, DocumentScope scope, bool bindLets = true) {
         ArgumentNullException.ThrowIfNull(branch);
         ArgumentNullException.ThrowIfNull(scope);
-        using var expansion = scope.Budget.Expand(span: branch.Span);
+        using var expansion = scope.Budget.Expand(label: "Expanded 'if' branch here.", sourcePath: scope.SourcePath, span: branch.Span);
 
         var chosen = (IsTruthy(node: EvaluateValue(expr: branch.Condition, scope: scope)) ? branch.Then : branch.Else);
         var active = scope;
@@ -2048,7 +2086,7 @@ public static partial class DocumentLowering {
         }
     }
     private static void AppendForExpression(ForExpressionNode loop, JsonArray into, string? fieldKey, DocumentScope scope) {
-        using var expansion = scope.Budget.Expand(span: loop.Span);
+        using var expansion = scope.Budget.Expand(label: "Expanded 'for' loop here.", sourcePath: scope.SourcePath, span: loop.Span);
 
         foreach (var iteration in IterateForSequence(
             indexName: loop.Index,
@@ -2119,7 +2157,7 @@ public static partial class DocumentLowering {
         Action<DocumentScope, IReadOnlyList<StatementNode>>? initializeInvocation,
         bool inRuleBody
     ) {
-        using var expansion = scope.Budget.Expand(span: call.Span);
+        using var expansion = scope.Budget.Expand(label: $"Expanded '{call.Name}' here.", sourcePath: scope.SourcePath, span: call.Span);
 
         var templateName = call.Name;
 
@@ -2168,14 +2206,21 @@ public static partial class DocumentLowering {
             sourcePath: template.DefinitionPath
         );
         var consumed = new HashSet<int>();
+        var boundArgIndices = new int[template.Parameters.Count];
         var kind = (template.IsModule ? "Module" : "Template");
         var parameterNames = template.Parameters.Select(selector: static parameter => parameter.Name).ToArray();
         var parameterList = ((parameterNames.Length == 0) ? "none" : string.Join(separator: ", ", values: parameterNames));
+        var declarationLink = ((template.Span.Line > 0)
+            ? new DiagnosticRelated(Message: $"{kind} '{templateName}' declared here.", SourcePath: template.DefinitionPath, Span: template.Span)
+            : null);
         var argumentError = false;
+
+        Array.Fill(array: boundArgIndices, value: -1);
 
         for (var index = 0; (index < template.Parameters.Count); ++index) {
             var param = template.Parameters[index];
             ExpressionNode? boundValue = null;
+            var boundArgIndex = -1;
 
             for (var argumentIndex = 0; (argumentIndex < call.Arguments.Count); ++argumentIndex) {
                 var arg = call.Arguments[argumentIndex];
@@ -2186,19 +2231,25 @@ public static partial class DocumentLowering {
                     comparisonType: StringComparison.Ordinal
                 )) {
                     if (boundValue is not null) {
-                        scope.Diagnostics.ReportError(
+                        var earlierArg = ((boundArgIndex >= 0)
+                            ? new DiagnosticRelated(Message: $"Earlier argument for '{param.Name}' passed here.", SourcePath: scope.SourcePath, Span: call.Arguments[boundArgIndex].Span)
+                            : declarationLink);
+
+                        scope.Diagnostics.Report(diagnostic: Diagnostic.Error(
                             code: PuckDiagnosticCodes.TemplateArgument,
                             message: DiagnosticText.Compose(
                                 fix: $"Pass it once. The parameters are: {parameterList}",
                                 problem: $"{kind} '{templateName}' receives the argument '{param.Name}' more than once"
                             ),
                             span: arg.Span
-                        );
+                        ) with { Related = earlierArg });
                         consumed.Add(item: argumentIndex);
                         argumentError = true;
                         continue;
                     }
                     boundValue = arg.Value;
+                    boundArgIndex = argumentIndex;
+                    boundArgIndices[index] = argumentIndex;
                     consumed.Add(item: argumentIndex);
                 }
             }
@@ -2209,6 +2260,7 @@ public static partial class DocumentLowering {
                 (call.Arguments[index].Name is null)
             ) {
                 boundValue = call.Arguments[index].Value;
+                boundArgIndices[index] = index;
                 consumed.Add(item: index);
             }
 
@@ -2248,14 +2300,18 @@ public static partial class DocumentLowering {
                     throw scope.Diagnostics.Attribute(error: error);
                 }
             } else {
-                scope.Diagnostics.ReportError(
+                var paramLink = ((param.Span.Line > 0)
+                    ? new DiagnosticRelated(Message: $"Parameter '{param.Name}' declared here.", SourcePath: template.DefinitionPath, Span: param.Span)
+                    : declarationLink);
+
+                scope.Diagnostics.Report(diagnostic: Diagnostic.Error(
                     code: PuckDiagnosticCodes.InvalidValue,
                     message: DiagnosticText.Compose(
                         fix: $"Pass it, or give the parameter a default ('{param.Name} = ...') in the declaration",
                         problem: $"{kind} '{templateName}' requires the argument '{param.Name}', and the call does not pass it"
                     ),
                     span: call.Span
-                );
+                ) with { Related = paramLink });
                 argumentError = true;
             }
         }
@@ -2273,29 +2329,34 @@ public static partial class DocumentLowering {
                         name: named
                     );
 
-                    scope.Diagnostics.ReportError(
+                    scope.Diagnostics.Report(diagnostic: Diagnostic.Error(
                         code: PuckDiagnosticCodes.TemplateArgument,
                         message: $"{DiagnosticText.Compose(problem: $"{kind} '{templateName}' has no parameter '{named}'")}{suggestion} {DiagnosticText.Compose(problem: $"Its parameters are: {parameterList}")}",
                         span: arg.Span
-                    );
+                    ) with { Related = declarationLink });
                 } else if (argumentIndex < template.Parameters.Count) {
-                    scope.Diagnostics.ReportError(
+                    var namedArgIndex = boundArgIndices[argumentIndex];
+                    var namedArgLink = ((namedArgIndex >= 0)
+                        ? new DiagnosticRelated(Message: $"Named argument for '{template.Parameters[argumentIndex].Name}' passed here.", SourcePath: scope.SourcePath, Span: call.Arguments[namedArgIndex].Span)
+                        : declarationLink);
+
+                    scope.Diagnostics.Report(diagnostic: Diagnostic.Error(
                         code: PuckDiagnosticCodes.TemplateArgument,
                         message: DiagnosticText.Compose(
                             fix: $"Pass it once, either by position or by name. The parameters are: {parameterList}",
                             problem: $"{kind} '{templateName}' receives the parameter '{template.Parameters[argumentIndex].Name}' both by position and by name"
                         ),
                         span: arg.Span
-                    );
+                    ) with { Related = namedArgLink });
                 } else {
-                    scope.Diagnostics.ReportError(
+                    scope.Diagnostics.Report(diagnostic: Diagnostic.Error(
                         code: PuckDiagnosticCodes.TemplateArgument,
                         message: DiagnosticText.Compose(
                             fix: $"Remove the extra arguments. The parameters are: {parameterList}",
                             problem: $"{kind} '{templateName}' takes at most {template.Parameters.Count.ToString(provider: CultureInfo.InvariantCulture)} arguments, and the call passes more"
                         ),
                         span: arg.Span
-                    );
+                    ) with { Related = declarationLink });
                 }
             }
             argumentError = true;

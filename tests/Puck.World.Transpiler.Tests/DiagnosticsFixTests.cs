@@ -306,4 +306,48 @@ public class DiagnosticsFixTests {
         Assert.Equal(expected: RoundTripSource, actual: formatted);
         Assert.Equal(expected: formatted, actual: PuckFormat.Format(source: formatted));
     }
+    [Fact]
+    public void DepthRepeatedMemberAndTemplateArgumentDiagnosticsLinkTheirCauses() {
+        var (_, depthDiagnostics) = Compile(body: """
+            template a() { b() }
+            template b() { a() }
+            a()
+            """);
+        var depthError = Assert.Single(collection: depthDiagnostics, predicate: static d => (d.Code == PuckDiagnosticCodes.EvaluationLimit));
+
+        Assert.NotNull(@object: depthError.Related);
+        var depthFrames = depthError.Related!.Chain().ToArray();
+
+        Assert.True(condition: (depthFrames.Length >= 2));
+        Assert.Contains(expectedSubstring: "Expanded 'a' here.", actualString: depthError.Format());
+        Assert.Contains(expectedSubstring: "Expanded 'b' here.", actualString: depthError.Format());
+
+        var (_, repeatedDiagnostics) = Compile(body: """
+            metadata {
+              title: "First"
+            }
+            metadata {
+              title: "Second"
+            }
+            """);
+        var repeated = Assert.Single(collection: repeatedDiagnostics, predicate: static d => (d.Code == PuckDiagnosticCodes.RepeatedMember));
+
+        Assert.NotNull(@object: repeated.Related);
+        Assert.Contains(expectedSubstring: "'metadata.title' was first written here.", actualString: repeated.Related!.Message);
+        Assert.True(condition: (repeated.Span.Line > repeated.Related.Span.Line));
+
+        var (_, templateArgDiagnostics) = Compile(body: """
+            template panel(width = 1, height = 2) {
+              documentId: "ok"
+            }
+            panel(width: 1, width: 2, depth: 3)
+            """);
+        var duplicateArg = Assert.Single(collection: templateArgDiagnostics, predicate: static d => ((d.Code == PuckDiagnosticCodes.TemplateArgument) && d.Message.Contains(value: "more than once", comparisonType: StringComparison.Ordinal)));
+        var unknownArg = Assert.Single(collection: templateArgDiagnostics, predicate: static d => ((d.Code == PuckDiagnosticCodes.TemplateArgument) && d.Message.Contains(value: "no parameter 'depth'", comparisonType: StringComparison.Ordinal)));
+
+        Assert.NotNull(@object: duplicateArg.Related);
+        Assert.Contains(expectedSubstring: "Earlier argument for 'width' passed here.", actualString: duplicateArg.Related!.Message);
+        Assert.NotNull(@object: unknownArg.Related);
+        Assert.Contains(expectedSubstring: "Template 'panel' declared here.", actualString: unknownArg.Related!.Message);
+    }
 }
