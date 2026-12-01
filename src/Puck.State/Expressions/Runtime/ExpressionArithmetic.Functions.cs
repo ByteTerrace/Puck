@@ -633,6 +633,22 @@ public static partial class ExpressionArithmetic {
                     ) { return false; }
                     value = arguments[0].GreatestCommonDivisor(other: arguments[1]);
                     return true;
+                case ExpressionOp.SimplestFraction:
+                    return TrySimplestRational(
+                        denominator: FixedQ4816.One.Value,
+                        numerator: arguments[0],
+                        pair: out value,
+                        toleranceDenominator: FixedQ4816.One.Value,
+                        toleranceNumerator: arguments[1]
+                    );
+                case ExpressionOp.SimplestRatio:
+                    return TrySimplestRational(
+                        denominator: arguments[1],
+                        numerator: arguments[0],
+                        pair: out value,
+                        toleranceDenominator: arguments[3],
+                        toleranceNumerator: arguments[2]
+                    );
                 case ExpressionOp.LeastCommonMultiple: {
                         if (
                             (arguments[0] == long.MinValue) ||
@@ -1017,6 +1033,48 @@ public static partial class ExpressionArithmetic {
         x = foldedX.ZigZagDecode<long, ulong>();
         y = foldedY.ZigZagDecode<long, ulong>();
         return true;
+    }
+    private static bool TrySimplestRational(long numerator, long denominator, long toleranceNumerator, long toleranceDenominator, out long pair) {
+        pair = 0L;
+
+        if ((denominator <= 0L) || (toleranceDenominator <= 0L) || (toleranceNumerator < 0L)) {
+            return false;
+        }
+
+        System.Numerics.BigInteger bestNum;
+        System.Numerics.BigInteger bestDen;
+
+        if (toleranceNumerator == 0L) {
+            var num = new System.Numerics.BigInteger(value: numerator);
+            var den = new System.Numerics.BigInteger(value: denominator);
+            var divisor = System.Numerics.BigInteger.GreatestCommonDivisor(left: System.Numerics.BigInteger.Abs(value: num), right: den);
+
+            bestNum = (num / divisor);
+            bestDen = (den / divisor);
+        } else {
+            var num = new System.Numerics.BigInteger(value: numerator);
+            var den = new System.Numerics.BigInteger(value: denominator);
+            var tolNum = new System.Numerics.BigInteger(value: toleranceNumerator);
+            var tolDen = new System.Numerics.BigInteger(value: toleranceDenominator);
+            var commonDen = (den * tolDen);
+            var center = (num * tolDen);
+            var radius = (tolNum * den);
+            var low = RealQuadratic.Rational(numerator: (center - radius), denominator: commonDen);
+            var high = RealQuadratic.Rational(numerator: (center + radius), denominator: commonDen);
+
+            (bestNum, bestDen) = SimplestRational.InOpenInterval(low: low, high: high);
+        }
+
+        if (
+            (bestNum < -MaxPairComponent) ||
+            (bestNum > MaxPairComponent) ||
+            (bestDen < 1) ||
+            (bestDen > MaxPairComponent)
+        ) {
+            return false;
+        }
+
+        return TryPair(pair: out pair, x: ((long)bestNum), y: ((long)bestDen));
     }
     private static bool TryLong(ulong count, out long value) {
         value = unchecked((long)count);

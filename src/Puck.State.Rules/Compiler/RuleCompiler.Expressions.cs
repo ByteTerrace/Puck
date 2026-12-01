@@ -705,7 +705,7 @@ public static partial class RuleCompiler {
                 operation: operation
             );
             var carrier = MatchKinds(operation, descriptor.Arity, descriptor.Signature switch {
-                ExpressionSignature.Fixed => CellKind.Fixed,
+                ExpressionSignature.Fixed or ExpressionSignature.FixedToInt => CellKind.Fixed,
                 ExpressionSignature.Int => CellKind.Int,
                 _ => fixedAt[current] ? CellKind.Fixed : null,
             });
@@ -722,6 +722,9 @@ public static partial class RuleCompiler {
             }
 
             depth -= (descriptor.Arity - 1);
+            if (descriptor.Signature == ExpressionSignature.FixedToInt) {
+                kinds[(depth - 1)] = CellKind.Int;
+            }
 
             return new CompiledExpressionToken(Operation: operation, CarrierKind: carrier);
         }

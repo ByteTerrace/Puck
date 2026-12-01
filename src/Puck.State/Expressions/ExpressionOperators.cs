@@ -11,6 +11,8 @@ public enum ExpressionSignature : byte {
     Int,
     /// <summary>Fixed only.</summary>
     Fixed,
+    /// <summary>Reads Fixed operands and yields an Int value.</summary>
+    FixedToInt,
     /// <summary>Reads two operands of one kind and yields Int 1 or 0.</summary>
     Comparison,
     /// <summary>Reads one numeric operand and yields Int -1, 0, or 1.</summary>
@@ -49,7 +51,7 @@ public sealed record ExpressionOperator(ExpressionOp Operation, int Arity, Expre
     /// <returns><see langword="true"/> when the operation admits it.</returns>
     public bool Admits(CellKind kind) => Signature switch {
         ExpressionSignature.Int => (kind == CellKind.Int),
-        ExpressionSignature.Fixed => (kind == CellKind.Fixed),
+        ExpressionSignature.Fixed or ExpressionSignature.FixedToInt => (kind == CellKind.Fixed),
         _ => (kind is CellKind.Int or CellKind.Fixed),
     };
 }
@@ -1161,6 +1163,26 @@ public static class ExpressionOperators {
             function: true,
             name: "greatestCommonDivisor",
             operation: ExpressionOp.GreatestCommonDivisor,
+            payload: PayloadShape.None,
+            signature: ExpressionSignature.Int,
+            symbol: null
+        ),
+        Define(
+            arity: 2,
+            cost: 80L,
+            function: true,
+            name: "simplestFraction",
+            operation: ExpressionOp.SimplestFraction,
+            payload: PayloadShape.None,
+            signature: ExpressionSignature.FixedToInt,
+            symbol: null
+        ),
+        Define(
+            arity: 4,
+            cost: 80L,
+            function: true,
+            name: "simplestRatio",
+            operation: ExpressionOp.SimplestRatio,
             payload: PayloadShape.None,
             signature: ExpressionSignature.Int,
             symbol: null
