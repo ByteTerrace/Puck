@@ -6063,6 +6063,7 @@ public static partial class WorldModelShape {
                 M("ambientObscurance", typeof(global::System.Nullable<global::Puck.SignedDistance.SdfAmbientOcclusion>), typeof(global::Puck.World.WorldRenderDefaults), "AmbientObscurance", Read | Write, static value => ((global::Puck.World.WorldRenderDefaults)value).AmbientObscurance),
                 M("screenStandby", typeof(global::Puck.World.WorldScreenStandby), typeof(global::Puck.World.WorldRenderDefaults), "ScreenStandby", Read | Write, static value => ((global::Puck.World.WorldRenderDefaults)value).ScreenStandby),
                 M("surface", typeof(global::Puck.SignedDistance.SdfSurfaceQuality), typeof(global::Puck.World.WorldRenderDefaults), "Surface", Read | Write, static value => ((global::Puck.World.WorldRenderDefaults)value).Surface),
+                M("awaitedWorkShare", typeof(global::System.Nullable<global::System.Single>), typeof(global::Puck.World.WorldRenderDefaults), "AwaitedWorkShare", Read | Write, static value => ((global::Puck.World.WorldRenderDefaults)value).AwaitedWorkShare),
             ],
             []),
         T(typeof(global::Puck.World.WorldRenderEnvironment), true, JsonTypeInfoKind.Object, null,

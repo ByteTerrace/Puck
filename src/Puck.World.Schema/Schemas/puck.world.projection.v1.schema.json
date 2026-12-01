@@ -1118,6 +1118,14 @@
           "$ref": "#/$defs/SdfSurfaceQuality",
           "description": "The surface and glass shading sample rates and tap budgets the world boots with (SdfSurfaceQuality); a quality preset\u0027s row replaces it. Absent runs Default.",
           "default": null
+        },
+        "awaitedWorkShare": {
+          "description": "The share of the frame\u0027s own GPU time the background work an author awaits may take ahead of the next frame: the bakes an edit or a reload owes the views (the changed forms and their first detail), from the edit until they land, when the owed allowance falls back to its own share. Frames slow while an author waits on an edit, never in steady play: a boot\u0027s arrival and streaming take the ordinary shares. Within [0, 4]; absent or zero grants nothing past the ordinary owed allowance. Read off the live definition every frame.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
         }
       },
       "additionalProperties": false,

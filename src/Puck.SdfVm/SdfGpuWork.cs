@@ -67,6 +67,10 @@ public interface ISdfGpuWorkClient : IDisposable {
     /// volume's jobs while it owes the views their first light (<see cref="SdfMeshIrradiance.OwesFirstLight"/>). False by
     /// default; a client owed only some of its work answers false and takes that work in its own owed take.</summary>
     bool OwesAll => false;
+    /// <summary>Gets whether the work the client owes the frame now is work an author awaits: an edit's or a reload's
+    /// bakes, until they land. The service then sizes and admits its owed takes under the awaited share of the frame
+    /// (<see cref="SdfGpuWork.AwaitedShare"/>). False by default.</summary>
+    bool Awaited => false;
     /// <summary>The host payload bytes staged by a taken job, at most the <c>uploadBytes</c> its take allowed; zero for
     /// jobs without uploads.</summary>
     /// <param name="job">The taken job.</param>
@@ -426,6 +430,29 @@ public sealed class SdfGpuWork : IDisposable {
     private ExceptionDispatchInfo? m_failure;
 
     private int m_nextClient;
+
+    /// <summary>Gets or sets the share of the frame's own GPU time the work an author awaits may take ahead of the next
+    /// frame while some client owes it (<see cref="ISdfGpuWorkClient.Awaited"/>), from the frame's settings
+    /// (<see cref="SdfFrameSettings.AwaitedWorkShare"/>); zero grants nothing past the ordinary owed allowance. Set on the
+    /// frame thread each frame.</summary>
+    public float AwaitedShare { get; set; }
+    // The awaited share the latest owed take ran under, zero when no client awaited work; for Describe.
+    private float m_awaitedLast;
+    // The awaited share an owed take runs under now: the authored share while some client owes work an author awaits.
+    private float AwaitedNow() {
+        var share = 0f;
+
+        if (AwaitedShare > 0f) {
+            foreach (var client in m_clients) {
+                if (client.Awaited) {
+                    share = AwaitedShare;
+                    break;
+                }
+            }
+        }
+        m_awaitedLast = share;
+        return share;
+    }
     // The client an owed take offers first: the one whose owed job waits for room, else the first in the service's order.
     private int m_owedFirst;
     // The client whose job is being recorded, for which the slot door reserves what it creates.
@@ -803,7 +830,7 @@ public sealed class SdfGpuWork : IDisposable {
         var busy = ((m_busyTicks + ((m_inFlight > 0) ? (m_time.GetTimestamp() - m_busySince) : 0L)) / ((double)m_time.TimestampFrequency));
 
         var errors = string.Join("; ", m_units.Select(static unit => unit.DescribeEstimateError()));
-        return string.Create(provider: CultureInfo.InvariantCulture, handler: $" gpu-work=[jobs:{m_submitted},answered:{m_answered},gpu:{(m_gpuSeconds * 1000.0):0}ms,busy:{busy:0.0}s,occupancy:{((busy > 0.0) ? (m_gpuSeconds / busy) : 0.0):0.00},most-in-flight:{m_mostInFlight},pumps:{m_pumps},pumps-spared:{m_pumpsSpared},services:{m_services},service-jobs:{m_serviceJobs},drives:{m_drives},drive-fence:{Seconds(ticks: m_driveFenceTicks):0.0}s,drive-idle:{Seconds(ticks: m_driveIdleTicks):0.0}s,drive-step:{Seconds(ticks: m_driveStepTicks):0.0}s,unbound:{m_unbound},budget-holds:{m_budgetHolds},deadline-holds:{m_deadlineHolds},turn-holds:{m_turnHolds},owed-jobs:{m_owedJobs},deferred:{m_deferrals},lease-waits:{m_leaseWaits},over-allowance:{m_overAllowance},over-deadline:{m_overDeadline},timestamps:{((m_timestamps is not null) ? "measured" : "estimated")}] most-job=[{(m_mostJobSeconds * 1000.0):0.00}ms {m_mostJob}] estimate-error=[{errors}]");
+        return string.Create(provider: CultureInfo.InvariantCulture, handler: $" gpu-work=[jobs:{m_submitted},answered:{m_answered},gpu:{(m_gpuSeconds * 1000.0):0}ms,busy:{busy:0.0}s,occupancy:{((busy > 0.0) ? (m_gpuSeconds / busy) : 0.0):0.00},most-in-flight:{m_mostInFlight},pumps:{m_pumps},pumps-spared:{m_pumpsSpared},services:{m_services},service-jobs:{m_serviceJobs},drives:{m_drives},drive-fence:{Seconds(ticks: m_driveFenceTicks):0.0}s,drive-idle:{Seconds(ticks: m_driveIdleTicks):0.0}s,drive-step:{Seconds(ticks: m_driveStepTicks):0.0}s,unbound:{m_unbound},budget-holds:{m_budgetHolds},deadline-holds:{m_deadlineHolds},turn-holds:{m_turnHolds},owed-jobs:{m_owedJobs},awaited:{((m_awaitedLast > 0f) ? m_awaitedLast.ToString(format: "0.##", provider: CultureInfo.InvariantCulture) : "none")},deferred:{m_deferrals},lease-waits:{m_leaseWaits},over-allowance:{m_overAllowance},over-deadline:{m_overDeadline},timestamps:{((m_timestamps is not null) ? "measured" : "estimated")}] most-job=[{(m_mostJobSeconds * 1000.0):0.00}ms {m_mostJob}] estimate-error=[{errors}]");
     }
 
     private static double Seconds(long ticks) => (ticks / ((double)Stopwatch.Frequency));
@@ -841,7 +868,7 @@ public sealed class SdfGpuWork : IDisposable {
         var clients = default(GpuMemoryBytes);
 
         foreach (var client in m_clients) { clients += client.OwnedBytes; }
-        return string.Create(provider: CultureInfo.InvariantCulture, handler: $"gpu-work slots={SlotCount} in-flight={m_inFlight} readback-bytes={readbacks} slot-device-bytes={device} slot-host-bytes={host} reserved-device-bytes={(m_hold?.DeviceBytes ?? 0L)} reserved-host-bytes={(m_hold?.HostBytes ?? 0L)} client-device-bytes={clients.DeviceLocal} client-host-bytes={clients.HostVisible}");
+        return string.Create(provider: CultureInfo.InvariantCulture, handler: $"gpu-work slots={SlotCount} in-flight={m_inFlight} awaited={((m_awaitedLast > 0f) ? m_awaitedLast.ToString(format: "0.##", provider: CultureInfo.InvariantCulture) : "none")} readback-bytes={readbacks} slot-device-bytes={device} slot-host-bytes={host} reserved-device-bytes={(m_hold?.DeviceBytes ?? 0L)} reserved-host-bytes={(m_hold?.HostBytes ?? 0L)} client-device-bytes={clients.DeviceLocal} client-host-bytes={clients.HostVisible}");
     }
     /// <summary>Stops every client's admission and wakes its pending submitters (<see cref="ISdfGpuWorkClient.Stop"/>),
     /// for work that will not be pumped again before it is disposed: its tables were parked and wait in the device's
@@ -1112,7 +1139,7 @@ public sealed class SdfGpuWork : IDisposable {
                     return Stop.Turn;
                 }
 
-                var owed = m_budget.OwedAllowance(turn: m_turn);
+                var owed = m_budget.OwedAllowance(turn: m_turn, awaitedShare: AwaitedNow());
 
                 if (!(owed.Queued && !(owed.Seconds > 0.0))) {
                     if (TryTake(allowance: owed, client: out var owedClient, estimate: out var owedEstimate, held: out var owedHeld, job: out var owedJob, owed: true, tables: tables, uploadBytes: m_budget.UploadAllowance)) {

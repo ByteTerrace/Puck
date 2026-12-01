@@ -215,6 +215,7 @@ public static partial class WorldDefinitionValidator {
 
         if (!run.BoundUnit) {
             ValidateRenderFarDistance(definition.Render.FarDistance, errors);
+            RequireOptionalRange(errors: errors, max: WorldRenderDefaults.MaxAwaitedWorkShare, min: 0f, name: "render.awaitedWorkShare", value: definition.Render.AwaitedWorkShare);
             ValidateExposure(definition, definition.Render.Exposure, errors);
             ValidateAmbientObscurance(definition.Render.AmbientObscurance, errors);
             ValidateScreenStandby(definition.Render.ScreenStandby, errors);

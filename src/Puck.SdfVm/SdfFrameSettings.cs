@@ -113,6 +113,10 @@ public readonly record struct SdfFrameSettings {
     /// acceleration structures; elsewhere, and when false, they take the software walk. Both answer the same hits within
     /// float tolerance. Default <see langword="false"/>.</summary>
     public bool RayQueries { get; init; }
+    /// <summary>The share of the frame's own GPU time the background work an author awaits (an edit's or a reload's
+    /// bakes, until they land) may take ahead of the next frame (<see cref="SdfGpuWork.AwaitedShare"/>); zero grants
+    /// nothing past the ordinary owed allowance. Default zero.</summary>
+    public float AwaitedWorkShare { get; init; }
     /// <summary>The independent origins the irradiance volume admits; the default admits all five categories.</summary>
     public SdfIndirectSources IndirectSources { get; init; } = SdfIndirectSources.All;
     /// <summary>Gets the source gains the irradiance volume traces under. Zero also disables that category in authored frames.</summary>

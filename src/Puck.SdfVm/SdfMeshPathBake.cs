@@ -466,11 +466,23 @@ public sealed partial class SdfMeshPathBake {
     // count (CheckpointKeys.Field), never by the program, so keys held by many groups pin no program's tables.
     private long m_field;
 
-    // Under the gate: holds a program, moving the field count when its field is not the held one's.
+    // Under the gate: holds a program, moving the field count when its field is not the held one's. A program that
+    // replaces one the bake has finished once is an edit or a reload an author waits on (Awaited).
     private void Adopt(SdfProgram program) {
         if (!program.SharesField(other: m_program)) { Volatile.Write(location: ref m_field, value: (m_field + 1L)); }
+        if ((m_program is not null) && !ReferenceEquals(objA: program, objB: m_program) && m_finishedOnce) { Volatile.Write(location: ref m_awaiting, value: 1); }
         SdfProgram.Exchange(held: ref m_program, next: program);
     }
+    // Whether every group of a program has once been done (Prioritize), so a later program is an edit rather than the
+    // boot's own; and whether the bake owes an author the bakes of the edit or reload since (Adopt) until they have landed.
+    private bool m_finishedOnce;
+    private int m_awaiting;
+
+    /// <summary>Gets whether the work the bake owes the frame is work an author awaits: an edit or a reload replaced the
+    /// program after the bake had once finished, and the groups it owes the views since (the changed forms drawing nothing
+    /// of their own, and their first details) have not all landed. A boot's arrival and ordinary streaming are not. Read
+    /// from any thread.</summary>
+    public bool Awaited => ((Volatile.Read(location: ref m_awaiting) != 0) && ((OwedGroups > 0) || (Volatile.Read(location: ref m_firstDetailsOwed) > 0)));
     // A claim on the program the bake meshes, for pool work that reads it outside the gate, while its field is still the
     // one the work was queued for; null once the bake adopted another field or was retired. The caller releases it.
     private SdfProgram? ClaimProgram(long field) {

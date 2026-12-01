@@ -417,6 +417,9 @@ public static partial class WorldDefinitionValidator {
             );
         }
     }
+    private static void RequireOptionalRange(float? value, float min, float max, Subject name, List<string> errors) {
+        if (value is { } authored) { RequireRange(errors: errors, max: max, min: min, name: name, value: authored); }
+    }
     private static void RequireOptionalPositive(float? value, Subject name, List<string> errors) {
         if (value is { } authored) {
             RequirePositive(

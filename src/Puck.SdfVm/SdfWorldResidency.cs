@@ -788,7 +788,10 @@ public sealed partial class SdfWorldResidency : IDisposable {
         if (m_pack != PackStage.Ran) { return; }
         m_pack = PackStage.Ended;
         // The background work draws on the presentation's budget by the share of the display the frame is shown over.
-        if ((m_tables is { } weighed) && (m_frame is { } shown)) { weighed.GpuWork.Weigh(share: shown.DisplayShare); }
+        if ((m_tables is { } weighed) && (m_frame is { } shown)) {
+            weighed.GpuWork.Weigh(share: shown.DisplayShare);
+            weighed.GpuWork.AwaitedShare = shown.AwaitedWorkShare;
+        }
         // Tables whose frame waits on a pipeline still serve their background work: the upload is what lets the bake
         // bind the program the construction uploaded, so it samples while the driver compiles the rest.
         if (!m_renders && (m_tables is { } tables) && (m_pipelineWaiting is not null)) { SubmitOnce(tables: tables); }
