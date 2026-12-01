@@ -21,7 +21,7 @@ internal sealed record ReadingKey(string Read, string Key, string Meaning);
 internal static partial class ConsoleReadings {
     /// <summary>The readings that name streaming, memory and GPU queue work, by the console line that answers them.</summary>
     public static readonly ReadingKey[] Keys = [
-        new("frames", "steps.shed", "ticks shed: whole owed steps dropped when catch-up spent its wall-time budget"),
+        new("frames", "steps.shed", "ticks shed: whole owed steps dropped past the pump's catch-up bound"),
         new("residency", "owed", "bytes of mesh words the region still owes"),
         new("residency", "owed-frames", "frames the region spent owing words"),
         new("residency", "tiers-owed", "groups drawing a coarser tier than their demand asks"),
