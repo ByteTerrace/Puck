@@ -16,7 +16,7 @@ public sealed class RelativeInputLawTests {
         using var fixture = Fixtures.FreshServer(definition: definition);
         var principal = Principal.Seat(slot: 0);
 
-        Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(IdentityName: null, Principal: principal, Slot: 0, WireProtocolKey: WorldProtocol.WireProtocolKey)).Accepted);
+        Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(IdentityName: null, Principal: principal, Slot: 0)).Accepted);
         var body = fixture.Server.Body(index: 0)!;
 
         Assert.True(condition: fixture.Server.Population.Channels.TryGetOrdinal(name: "delta", ordinal: out var ordinal));

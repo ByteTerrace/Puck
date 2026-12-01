@@ -41,9 +41,7 @@ public sealed class WorldEngagedChannelLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: seat,
             Slot: seat.Index,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            IdentityName: null        )).Accepted);
         fixture.Step();
         Assert.Equal(expected: 0L, actual: fixture.SlotValue(row: EngagedRow));
 

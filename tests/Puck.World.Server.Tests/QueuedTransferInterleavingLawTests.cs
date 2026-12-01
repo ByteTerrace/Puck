@@ -227,9 +227,7 @@ public sealed class QueuedTransferInterleavingLawTests {
             Assert.True(condition: row.Server.ApplySession(request: new SessionRequest.Join(
                 IdentityName: null,
                 Principal: Principal.Seat(slot: slot),
-                Slot: slot,
-                WireProtocolKey: WorldProtocol.WireProtocolKey
-            )).Accepted);
+                Slot: slot            )).Accepted);
             Host.StepInstances(masterDeltaTicks: Fixtures.StepTicks);
             m_bodies[label] = row.Server.Population.ResolveIncarnation(
                 authority: row.Server.AuthorityIdentity,

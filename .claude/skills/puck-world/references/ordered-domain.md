@@ -74,8 +74,9 @@ Each kind has exactly one canonical encoder/decoder pair in
 kind before decode, and rejects malformed input with a `WorldCodecRefusal`
 name. Loopback always performs frame encode then decode before constructing
 the envelope, even when replay is not armed. `WorldProtocol.WireProtocolKey`
-is an opaque wire identity checked by `WorldHelloDoor` and echoed in
-`SessionRequest.Join`; it is independent of replay magic and guest ABI pins.
+names the interactive dialect, checked by `WorldHelloDoor`; whether two builds can talk is decided beneath it, by
+the peer handshake's `WorldWire.Identity`. Both are independent of replay
+magic and guest ABI pins.
 
 ## Completions, not return values
 

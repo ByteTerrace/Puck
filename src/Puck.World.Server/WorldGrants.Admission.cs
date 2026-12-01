@@ -618,9 +618,7 @@ public sealed partial class WorldGrants {
         }
     }
 
-    /// <summary>Applies a session request synchronously and returns the reply. The protocol handshake is checked here: a
-    /// <see cref="SessionRequest.Join"/> whose <see cref="SessionRequest.Join.WireProtocolKey"/> mismatches
-    /// <see cref="WorldProtocol.WireProtocolKey"/> is rejected with a distinct reason. Seat allocation is likewise validated: an
+    /// <summary>Applies a session request synchronously and returns the reply. Seat allocation is validated: an
     /// out-of-range slot is rejected, as is an unknown profile name on a <see cref="SessionRequest.SetIdentity"/> — a
     /// <see cref="SessionRequest.Join"/> naming an unresolved profile seats with no identity rather than refusing.</summary>
     /// <param name="request">The session request.</param>
@@ -632,7 +630,7 @@ public sealed partial class WorldGrants {
             case SessionRequest.Join join: {
                     // LOOPBACK STAYS CREDENTIAL-FREE BY CONSTRUCTION. This is the in-process Session.Join path — the
                     // boot client, the console, and every local seat all reach it through LoopbackTransport, never a
-                    // socket — so it checks WorldHelloDoor's protocol-version compatibility and STOPS there; it never
+                    // socket — so it checks no wire dialect or identity; it never
                     // calls Protocol.WorldAdmissionDoor. The reason is the BOUNDARY, not the code path: an identity
                     // check exists to answer "is the party on the other side of this wire who they claim to be", and
                     // there is no wire here — the caller is this same process, already running as whichever principal
@@ -641,18 +639,6 @@ public sealed partial class WorldGrants {
                     // nothing real while adding a key-management burden with no attacker on the other side of it. A
                     // REMOTE connection (Server.WorldPeerHost) crosses a real wire and passes through WorldAdmissionDoor
                     // in addition to this check, once this one succeeds.
-                    if (!WorldHelloDoor.TryAccept(
-                        offeredKey: join.WireProtocolKey,
-                        refusal: out var helloRefusal
-                    )) {
-                        return new SessionReply(
-                            Accepted: false,
-                            AssignedIndex: -1,
-                            RosterEcho: string.Empty,
-                            Reason: WorldHelloDoor.Describe(refusal: helloRefusal, offeredKey: join.WireProtocolKey)
-                        );
-                    }
-
                     if (((uint)join.Slot) >= Host.Population.LocalSeatCount) {
                         return new SessionReply(
                             Accepted: false,

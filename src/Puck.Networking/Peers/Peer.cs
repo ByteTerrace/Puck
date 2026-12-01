@@ -35,6 +35,7 @@ public sealed class Peer : IAsyncDisposable {
     private readonly Func<DateTimeOffset> m_now;
     private readonly TimeProvider m_timeProvider;
     private readonly IPeerTransport m_transport;
+    private readonly ulong m_wireIdentity;
 
     private Task? m_acceptLoop;
     private int m_disposed;
@@ -70,11 +71,15 @@ public sealed class Peer : IAsyncDisposable {
     /// <see langword="null"/> for <paramref name="timeProvider"/>'s own reading, so one peer has one clock for its
     /// deadlines and its claim windows alike.</param>
     /// <param name="timeProvider">The control-stream, handshake, and send deadline clock; defaults to system time.</param>
-    public Peer(PeerIdentity identity, IPeerTransport transport, Func<DateTimeOffset>? now = null, TimeProvider? timeProvider = null) {
+    /// <param name="wireIdentity">The wire identity every handshake offers, derived by the owning application from all
+    /// the source its connections carry; a peer offering another is refused as <see cref="PeerRefusal.IdentityMismatch"/>.
+    /// Defaults to this transport's own, <see cref="PeerWireProtocol.ProtocolKey"/>.</param>
+    public Peer(PeerIdentity identity, IPeerTransport transport, Func<DateTimeOffset>? now = null, TimeProvider? timeProvider = null, ulong wireIdentity = PeerWireProtocol.ProtocolKey) {
         m_timeProvider = (timeProvider ?? TimeProvider.System);
         ArgumentNullException.ThrowIfNull(argument: identity);
         ArgumentNullException.ThrowIfNull(argument: transport);
 
+        m_wireIdentity = wireIdentity;
         m_local = identity;
         m_transport = transport;
         m_now = (now ?? m_timeProvider.GetUtcNow);
@@ -190,6 +195,7 @@ public sealed class Peer : IAsyncDisposable {
                         connection: connection,
                         ct: handshakeDeadline.Token,
                         local: m_local,
+                        wireIdentity: m_wireIdentity,
                         now: m_now,
                         timeProvider: m_timeProvider,
                         onClosed: Unregister,
@@ -287,6 +293,7 @@ public sealed class Peer : IAsyncDisposable {
                 connection: connection,
                 ct: deadline.Token,
                 local: m_local,
+                wireIdentity: m_wireIdentity,
                 now: m_now,
                 timeProvider: m_timeProvider,
                 onClosed: Unregister,

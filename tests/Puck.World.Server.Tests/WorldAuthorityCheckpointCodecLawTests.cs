@@ -34,9 +34,7 @@ public sealed partial class WorldAuthorityCheckpointCodecLawTests {
         _ = fixture.Server.ApplySession(request: new SessionRequest.Join(
             IdentityName: null,
             Principal: Principal.Seat(slot: 0),
-            Slot: 0,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        ));
+            Slot: 0        ));
         _ = fixture.Server.Population.SetSimulatedCount(count: 3);
 
         for (var tick = 0; (tick < 62); tick++) {
@@ -517,9 +515,7 @@ public sealed partial class WorldAuthorityCheckpointCodecLawTests {
         _ = fixture.Server.ApplySession(request: new SessionRequest.Join(
             IdentityName: null,
             Principal: Principal.Seat(slot: 0),
-            Slot: 0,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        ));
+            Slot: 0        ));
 
         fixture.Server.Body(index: 0)!.SetIntentSource(source: IntentSource.Producer(name: "follow"));
 
@@ -640,9 +636,7 @@ public sealed partial class WorldAuthorityCheckpointCodecLawTests {
         _ = fixture.Server.ApplySession(request: new SessionRequest.Join(
             IdentityName: null,
             Principal: Principal.Seat(slot: 0),
-            Slot: 0,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        ));
+            Slot: 0        ));
 
         var body = fixture.Server.Body(index: 0)!;
 

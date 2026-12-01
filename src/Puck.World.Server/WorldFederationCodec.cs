@@ -204,8 +204,14 @@ public enum WorldFederationRefusal : byte {
 /// bounded and Try-shaped and none of them throws on hostile bytes. Local colocation invokes the same server methods
 /// directly; this codec is only the transport underneath that contract.
 /// </summary>
-[Puck.WireIdentity(member: "WireKey", domain: "federation", Also = "Puck.World.Protocol.WorldProtocol.WireProtocolKey")]
 public static partial class WorldFederationCodec {
+    /// <summary>The federation dialect's name, the ASCII spelling <c>PUCKFEDN</c> read big-endian, distinct from
+    /// <see cref="WorldProtocol.WireProtocolKey"/> so one listener can route both dialects off the first eight bytes. A
+    /// dialer opens every federation connection by writing it through <see cref="HandshakeWireFormat.WriteHelloAsync"/>
+    /// — that is the only hello; the challenge/authenticate exchange that follows rides ordinary frames. It names the
+    /// dialect, not the build: the peer handshake beneath it has already refused a peer whose wire identity
+    /// (<see cref="WorldWire.Identity"/>) differs.</summary>
+    public const ulong WireKey = 0x5055434B4645444EUL;
     /// <summary>The hard ceiling on any framed federation payload, applied before a frame body is allocated. The
     /// per-kind caps below refuse the rest by name.</summary>
     public const int MaxFrameBytes = ((32 * 1024) * 1024);
@@ -213,12 +219,6 @@ public static partial class WorldFederationCodec {
     /// (<see cref="AttestationChainEnvelope"/> around three ecdsa-p256-sha256 attestations) with comfortable
     /// headroom, never for one HMAC tag.</summary>
     public const int MaxProofBytes = (32 * 1024);
-    /// <summary>The protocol discriminator, distinct from the interactive peer wire key so one listener can route
-    /// both dialects off the first eight bytes. A dialer opens every federation connection by writing it through
-    /// <see cref="HandshakeWireFormat.WriteHelloAsync"/> — that is the only hello; the challenge/authenticate exchange
-    /// that follows rides ordinary frames. <c>WireKey</c> is written by <c>WireIdentityGenerator</c> from the source of
-    /// every file declaring this codec, folded with <see cref="WorldProtocol.WireProtocolKey"/> (whose types the codec
-    /// writes), so it moves whenever either contract does.</summary>
     /// <summary>The length of a document leaf's header, in bytes: the tier byte, then the document version's 16
     /// activation bytes and 8 sequence bytes, both little-endian. The document's payload starts here.</summary>
     public const int DocumentHeaderBytes = 25;

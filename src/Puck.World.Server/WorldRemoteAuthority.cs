@@ -225,6 +225,10 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
     // prove reports IsConfigured for the host's sake, so the client side learns it cannot sign from the exchange
     // itself. Final for the run, exactly as an unconfigured authenticator is.
     private int m_cannotProve;
+    // Set once, by the first connection whose peer handshake found the far side runs another build: the refusal naming
+    // both wire identities. Final for this authority, as an unconfigured authenticator is, since no reconnect makes
+    // two builds agree.
+    private string? m_identityMismatch;
     private readonly WorldDefinition m_initialDefinition;
     private WorldDefinition m_definition;
     private long m_lastObservedTickBits;
@@ -367,6 +371,12 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
             return Task.FromResult(result: WorldFederationAnswer.Refused(
                 detail: UnconfiguredDetail,
                 refusal: WireRefusal.LaneUnavailable
+            ));
+        }
+        if (Volatile.Read(location: ref m_identityMismatch) is { } mismatch) {
+            return Task.FromResult(result: WorldFederationAnswer.Refused(
+                detail: mismatch,
+                refusal: WireRefusal.IdentityMismatch
             ));
         }
 
@@ -661,11 +671,15 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
             ).Describe()
             : $"federation {stage} — {read.Failure}"
         );
-    private static async Task<WorldFederationAnswer> EnqueueAnswerAsync(PersistentRequestLane<WorldFederationRequest, WorldFederationResponse> lane, WorldFederationRequest kind, byte[] body) {
+    private async Task<WorldFederationAnswer> EnqueueAnswerAsync(PersistentRequestLane<WorldFederationRequest, WorldFederationResponse> lane, WorldFederationRequest kind, byte[] body) {
         var response = await lane.Enqueue(
             body: body,
             kind: kind
         ).ConfigureAwait(continueOnCapturedContext: false);
+
+        if (response.Failure.Refusal == WireRefusal.IdentityMismatch) {
+            NoteIdentityMismatch(detail: response.Failure.Detail);
+        }
 
         // A refused LaneResponse carries a default Kind (no WorldFederationResponse member); the answer's own contract
         // is that Kind is Refusal on every failure path, so the refusal is re-minted here rather than copied.
@@ -729,6 +743,33 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
 
         return true;
     }
+    // The gate before every socket that reconnects on its own (the observer, the intent stream, a post): closed for a
+    // run that cannot sign, and for a peer that refused this build's wire identity.
+    private bool Barred() =>
+        (LacksSigningIdentity() || (Volatile.Read(location: ref (m_submissionAuthority ?? this).m_identityMismatch) is not null));
+    // Records that the peer behind this authority (or behind the upstream it submits through) runs another build, and
+    // narrates it once. Every gate closes on it, so the peer is never dialed again.
+    private void NoteIdentityMismatch(string detail) {
+        var owner = (m_submissionAuthority ?? this);
+
+        if (
+            (Interlocked.CompareExchange(location1: ref owner.m_identityMismatch, value: detail, comparand: null) is null) &&
+            (m_narrationHub is { HasNarrationSink: true })
+        ) {
+            m_narrationHub.Narrate(
+                channel: "world.authority unavailable",
+                text: $"[world.authority unavailable: {detail}]"
+            );
+        }
+    }
+    // Notes a dial or stream failure that was a wire identity refusal; false for every other failure.
+    private bool NoteIdentityMismatch(Exception exception) {
+        if (!Puck.Networking.Peers.PeerWireProtocol.IsIdentityMismatch(exception: exception, failure: out var refused)) {
+            return false;
+        }
+        NoteIdentityMismatch(detail: $"'{(m_submissionAuthority ?? this).Endpoint}' runs another build and is not dialed again — {refused.Detail}");
+        return true;
+    }
     private PersistentRequestLane<WorldFederationRequest, WorldFederationResponse> LaneFor(string sourceAuthority, WorldFederationRequest kind) =>
         m_requestLanes.GetOrAdd(
             key: (sourceAuthority, LaneOf(kind: kind)),
@@ -767,21 +808,11 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
     }
     private async Task<bool> ObserveSessionAsync(WorldSinkRoute sink, ObservedStream observed, CancellationToken ct) {
         var upstream = (m_submissionAuthority ?? this);
-        var observedEndpoint = upstream.m_route.Endpoint;
 
-        await using var stream = await m_network.ConnectAsync(
+        await using var stream = await OpenFederationStreamAsync(
+            authenticator: upstream,
             ct: ct,
-            endpoint: observedEndpoint
-        ).ConfigureAwait(continueOnCapturedContext: false);
-
-        await HandshakeWireFormat.WriteHelloAsync(
-            ct: ct,
-            key: WorldFederationCodec.WireKey,
-            stream: stream
-        ).ConfigureAwait(continueOnCapturedContext: false);
-        await upstream.AuthenticateAsync(
-            ct: ct,
-            stream: stream
+            endpoint: upstream.m_route.Endpoint
         ).ConfigureAwait(continueOnCapturedContext: false);
         await WorldFederationCodec.WriteRequestAsync(
             body: ((m_submissionCredential is { } credential)
@@ -1129,8 +1160,8 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
             // The same gate every lane applies: an observer session authenticates too, and a run holding no signing
             // identity would otherwise reconnect and be refused four times a second for the rest of the run. Tested
             // per session, not once, because an authenticator that verifies but cannot prove is only discovered by
-            // the first session's own proof.
-            if (LacksSigningIdentity()) {
+            // the first session's own proof. A peer of another build closes it too.
+            if (Barred()) {
                 return;
             }
 
@@ -1145,6 +1176,9 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
             } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
                 return;
             } catch (Exception exception) when ((exception is IOException or SocketException or OperationCanceledException or ObjectDisposedException)) {
+                if (NoteIdentityMismatch(exception: exception)) {
+                    return;
+                }
                 if (m_narrationHub is { HasNarrationSink: true }) {
                     m_narrationHub?.Narrate(
                         channel: "world.projection",
@@ -1187,7 +1221,7 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
             return;
         }
 
-        if (LacksSigningIdentity()) {
+        if (Barred()) {
             return;
         }
 
@@ -1364,6 +1398,36 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
             sink: route
         ));
         return lease;
+    }
+    // Opens one authenticated federation stream outside the request lanes (an observation, an intent stream, a relayed
+    // projection): the peer handshake, the federation Hello, then authenticator's proof. A peer of another build is
+    // noted, so every gate closes on it, and the refusal is rethrown to the caller's own handling.
+    private async Task<Stream> OpenFederationStreamAsync(WorldRemoteAuthority authenticator, EndPoint endpoint, CancellationToken ct) {
+        Stream stream;
+
+        try {
+            stream = await m_network.ConnectAsync(
+                ct: ct,
+                endpoint: endpoint
+            ).ConfigureAwait(continueOnCapturedContext: false);
+        } catch (Exception exception) when (NoteIdentityMismatch(exception: exception)) {
+            throw;
+        }
+        try {
+            await HandshakeWireFormat.WriteHelloAsync(
+                ct: ct,
+                key: WorldFederationCodec.WireKey,
+                stream: stream
+            ).ConfigureAwait(continueOnCapturedContext: false);
+            await authenticator.AuthenticateAsync(
+                ct: ct,
+                stream: stream
+            ).ConfigureAwait(continueOnCapturedContext: false);
+            return stream;
+        } catch {
+            await stream.DisposeAsync().ConfigureAwait(continueOnCapturedContext: false);
+            throw;
+        }
     }
     /// <summary>Runs the challenge/proof exchange over an already Hello'd connection: reads the server's challenge,
     /// proves this instance's own configured identity against it, and confirms the resulting Ack. Asserts no
@@ -1731,7 +1795,7 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
                 // the worker ends here instead of reconnecting ten times a second for the rest of the run. Tested per
                 // connection, not once, because an authenticator that verifies but cannot prove is only discovered
                 // by the first connection's own proof.
-                if (m_owner.LacksSigningIdentity()) {
+                if (m_owner.Barred()) {
                     return;
                 }
 
@@ -1762,7 +1826,7 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
                     // endpoint without misreporting a healthy authority change as an outage.
                     try { _ = m_signal.Release(); } catch (SemaphoreFullException) { }
                 } catch (Exception exception) when ((exception is IOException or SocketException or OperationCanceledException or ObjectDisposedException)) {
-                    if (ct.IsCancellationRequested) {
+                    if (ct.IsCancellationRequested || m_owner.NoteIdentityMismatch(exception: exception)) {
                         return;
                     }
 
@@ -1832,19 +1896,10 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
             var route = m_owner.CurrentRoute();
 
             var connectedEndpoint = route.Description;
-            await using var stream = await m_owner.m_network.ConnectAsync(
-                route.Endpoint,
-                ct
-            ).ConfigureAwait(continueOnCapturedContext: false);
-
-            await HandshakeWireFormat.WriteHelloAsync(
+            await using var stream = await m_owner.OpenFederationStreamAsync(
+                authenticator: m_owner,
                 ct: ct,
-                key: WorldFederationCodec.WireKey,
-                stream: stream
-            ).ConfigureAwait(continueOnCapturedContext: false);
-            await m_owner.AuthenticateAsync(
-                ct: ct,
-                stream: stream
+                endpoint: route.Endpoint
             ).ConfigureAwait(continueOnCapturedContext: false);
             await WorldFederationCodec.WriteRequestAsync(
                 body: default,

@@ -229,9 +229,7 @@ public sealed class HandheldAttachLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: actor,
             Slot: actor.Index,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            IdentityName: null        )).Accepted);
 
         // Control half: standing in the stand's reach with no channel pressed never attaches it.
         fixture.Step();
@@ -325,9 +323,7 @@ public sealed class HandheldAttachLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: actor,
             Slot: actor.Index,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            IdentityName: null        )).Accepted);
 
         SubmitChannel(
             fixture: fixture,

@@ -703,7 +703,7 @@ public sealed class CrossingIdentityPrivacyLawTests {
 
         Assert.True(condition: catalog.TrySetFact(identity: owned, key: Name(value: "restoreFact"), value: 1, changed: out _, reason: out var reason), userMessage: reason);
         Assert.True(condition: server.ApplySession(request: new SessionRequest.Join(Principal: Principal.Seat(slot: 0), Slot: 0,
-            IdentityName: owned.Name, WireProtocolKey: WorldProtocol.WireProtocolKey)).Accepted);
+            IdentityName: owned.Name)).Accepted);
         if (origin != "local") {
             var address = new WorldEntityAddress(Authority: ((origin == "home") ? server.AuthorityIdentity : "away"), Index: 0, Generation: 1);
 
@@ -871,7 +871,7 @@ public sealed class CrossingIdentityPrivacyLawTests {
         owned.SetMoveSpeed(value: 3f);
         Assert.True(condition: catalog.TrySave(identity: owned, reason: out var reason), userMessage: reason);
         Assert.True(condition: server.ApplySession(request: new SessionRequest.Join(Principal: Principal.Seat(slot: 0), Slot: 0,
-            IdentityName: owned.Name, WireProtocolKey: WorldProtocol.WireProtocolKey)).Accepted);
+            IdentityName: owned.Name)).Accepted);
         var tape = Tape(server: server, directory: directory.RootPath);
 
         Assert.True(condition: tape.TryBeginRecording(name: "arrivals", refusal: out var refusal), userMessage: refusal);
@@ -1090,7 +1090,7 @@ public sealed class CrossingIdentityPrivacyLawTests {
         var owned = server.Profiles.BootProfile;
 
         Assert.True(condition: server.ApplySession(request: new SessionRequest.Join(Principal: Principal.Seat(slot: 0), Slot: 0,
-            IdentityName: owned.Name, WireProtocolKey: WorldProtocol.WireProtocolKey)).Accepted);
+            IdentityName: owned.Name)).Accepted);
         var tape = Tape(directory: directory, server: server);
 
         Assert.True(condition: tape.TryBeginRecording(name: "arrivals", refusal: out var refusal), userMessage: refusal);
@@ -1178,7 +1178,7 @@ public sealed class CrossingIdentityPrivacyLawTests {
         var catalog = server.Profiles;
 
         Assert.True(condition: server.ApplySession(request: new SessionRequest.Join(Principal: Principal.Seat(slot: 1), Slot: 1,
-            IdentityName: null, WireProtocolKey: WorldProtocol.WireProtocolKey)).Accepted);
+            IdentityName: null)).Accepted);
         var visitor = WorldIdentity.FromProjection(
             defaults: server.Definition.PlayerDefaults,
             projection: new WorldIdentityProjection(Id: "guest-visitor", Name: "Guest", ColorHex: "#112233", MoveSpeed: null, TurnSpeed: null)
@@ -1348,7 +1348,7 @@ public sealed class CrossingIdentityPrivacyLawTests {
 
         foreach (var slot in new[] { 0, 1 }) {
             Assert.True(condition: server.ApplySession(request: new SessionRequest.Join(Principal: Principal.Seat(slot: slot), Slot: slot,
-                IdentityName: owned.Name, WireProtocolKey: WorldProtocol.WireProtocolKey)).Accepted);
+                IdentityName: owned.Name)).Accepted);
         }
 
         var tape = Tape(server: server, directory: directory.RootPath);

@@ -189,9 +189,7 @@ public sealed class ContinuationHashLawTests {
         Assert.True(condition: server.ApplySession(request: new SessionRequest.Join(
             IdentityName: boot.Name,
             Principal: Principal.Seat(slot: 0),
-            Slot: 0,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            Slot: 0        )).Accepted);
         Assert.True(condition: catalog.TrySetFact(changed: out _, identity: boot, key: CellName.Parse(candidate: "score"), reason: out var reason, value: 4), userMessage: reason);
         Assert.Same(expected: boot, actual: server.Population.EntryBody(index: 0)!.Profile);
         _ = fixture.JoinSeat(slot: 1);

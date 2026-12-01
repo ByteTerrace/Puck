@@ -60,9 +60,7 @@ public sealed class WorldAuthorityCheckpointHostRoundtripControlTests : IDisposa
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             IdentityName: null,
             Principal: Principal.Seat(slot: 0),
-            Slot: 0,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            Slot: 0        )).Accepted);
 
         for (var tick = 0; (tick < 12); tick++) {
             fixture.Step();
@@ -175,9 +173,7 @@ public sealed class WorldAuthorityCheckpointHostRoundtripControlTests : IDisposa
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             IdentityName: null,
             Principal: Principal.Seat(slot: 0),
-            Slot: 0,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            Slot: 0        )).Accepted);
 
         for (var tick = 0; (tick < 1); tick++) {
             fixture.Step();
