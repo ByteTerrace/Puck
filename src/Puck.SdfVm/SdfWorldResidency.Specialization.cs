@@ -1,4 +1,5 @@
 using Puck.Abstractions.Gpu;
+using Puck.Assets;
 using Puck.Hosting;
 using Puck.SignedDistance;
 
@@ -47,9 +48,17 @@ public sealed partial class SdfWorldResidency {
         internal bool Whole => ((Ready is { } ready) && ((ready.Ready & Need) == Need));
     }
 
+    // Retired specialized units kept warm across edits and reverts, keyed by SdfShadeKernels.Identity. Ownership is
+    // strictly partitioned across m_shadeBuilds, m_shadeParked and m_shadeRetired: taking a parked unit back into
+    // m_shadeBuilds skips eviction, evicting or clearing moves units into m_shadeRetired to wait for zero submission
+    // pins, and ReleaseShadePipelines clears and disposes every set on device loss and teardown.
+    private const int ParkedShadeCapacity = 32;
+
     private readonly Dictionary<string, ShadeBuild> m_shadeBuilds = new(StringComparer.Ordinal);
+    private readonly ContentAddressedLruCache<string, SdfShadePipelines> m_shadeParked;
     private readonly List<SdfShadePipelines> m_shadeRetired = [];
-    private (SdfProgram Scene, SdfShadeProgram? Default, bool Enabled, IReadOnlyList<SdfShadeProgram> Declared, SdfKernelSet Kernels)? m_shadeKey;
+    private string? m_shadeInterpreter;
+    private (SdfProgram Scene, SdfShadeProgram? Default, bool Enabled, IReadOnlyList<SdfShadeProgram> Declared, SdfKernelSet Kernels, long HostGlass)? m_shadeKey;
     private SdfViewShade.Bindings?[] m_shadeViews = [];
     private SdfShadeProgram[] m_shadeActive = [];
     private HashSet<string> m_shadeActiveIdentities = new(StringComparer.Ordinal);
@@ -90,24 +99,37 @@ public sealed partial class SdfWorldResidency {
         }
         var changed = false;
         var levers = (Interpret: m_interpretShade, Bins: m_binShade);
-        var key = (frame.Program, frame.ShadeDefault, frame.ShadePrograms, frame.ShadeDeclared, m_kernels);
+        var hostGlass = m_tables!.HostGlassRevision(frame: frame);
+        var key = (frame.Program, frame.ShadeDefault, frame.ShadePrograms, frame.ShadeDeclared, m_kernels, hostGlass);
         if ((m_shadeKey != key) | !ShadeViewsStand(frame: frame)) {
             m_shadeKey = key;
             changed = true;
             m_shadeActive = frame.ShadePrograms ? SdfShadeHlsl.Canonical(frame.ShadingPrograms) : [];
             m_shadeActiveIdentities = m_shadeActive.Select(p => p.Identity).ToHashSet(StringComparer.Ordinal);
             var interpreter = SdfShadeKernels.InterpreterOf(m_kernels);
+            if (!string.Equals(a: m_shadeInterpreter, b: interpreter, comparisonType: StringComparison.Ordinal)) {
+                m_shadeParked.Clear();
+                m_shadeInterpreter = interpreter;
+            }
             var wanted = SdfShadeHlsl.Canonical(m_shadeActive.Concat(frame.ShadeDeclared));
             var identities = wanted.Select(p => p.Identity).ToHashSet(StringComparer.Ordinal);
             foreach (var (identity, entry) in m_shadeBuilds.ToArray()) {
                 if (identities.Contains(identity) && entry.Request.Interpreter == interpreter) { continue; }
-                RetireShadeBuild(entry);
+                RetireShadeBuild(entry, park: (entry.Request.Interpreter == interpreter));
                 m_shadeBuilds.Remove(identity);
             }
             var needs = ShadeNeeds(frame: frame, bins: levers.Bins);
             foreach (var program in wanted) {
-                if (!m_shadeBuilds.ContainsKey(program.Identity)) {
-                    m_shadeBuilds.Add(program.Identity, new ShadeBuild(new SdfShadeKernels([program], m_kernels, ready: needs(program.Identity))));
+                if (m_shadeBuilds.ContainsKey(program.Identity)) { continue; }
+                var need = needs(program.Identity);
+                var request = new SdfShadeKernels([program], m_kernels, ready: need);
+
+                if (m_shadeParked.TryPeek(hash: request.Identity, value: out var parked) && ((parked.Ready & need) == need)) {
+                    _ = m_shadeParked.TryTake(hash: request.Identity, value: out parked);
+                    m_shadeBuilds.Add(program.Identity, new ShadeBuild(parked.Request) { Ready = parked, Started = true, Need = need });
+                    Console.Error.WriteLine($"[world.shaders: specialized program={program.Name} identity={program.Identity[..12]} kernels={KernelsOf(ready: parked.Ready)} parked=true]");
+                } else {
+                    m_shadeBuilds.Add(program.Identity, new ShadeBuild(request));
                 }
             }
         }
@@ -179,13 +201,12 @@ public sealed partial class SdfWorldResidency {
     }
 
     // The kernels each program's uses record it with, as readiness bits: the views kernel of the binning the residency
-    // shades with, and the glass kernel for a program glass runs (every program where a host-supplied glass draw can name
-    // any palette row).
+    // shades with, and the glass kernel for a program glass runs (palette glass materials and host glass draws' own).
     private Func<string, uint> ShadeNeeds(SdfFrame frame, bool bins) {
         var views = SdfShadeKernels.ReadyOf(kernel: (bins ? SdfKernel.ViewsShade : SdfKernel.Views));
         var glass = m_tables!.GlassShadeIdentities(frame: frame, views: frame.ShadeBindings());
 
-        return identity => (((glass is null) || glass.Contains(identity)) ? (views | SdfShadeKernels.ReadyOf(kernel: SdfKernel.Glass)) : views);
+        return identity => (glass.Contains(identity) ? (views | SdfShadeKernels.ReadyOf(kernel: SdfKernel.Glass)) : views);
     }
     // The stems of the kernels a set of readiness bits names, for a status line.
     private static string KernelsOf(uint ready) =>
@@ -214,9 +235,18 @@ public sealed partial class SdfWorldResidency {
         entry.Build.Start(token => SdfShadePipelines.BuildAsync(entry.Request, catalog.ShadeCompiler, target, catalog.Pipelines, device, token));
     }
 
-    private void RetireShadeBuild(ShadeBuild entry) {
+    private void RetireShadeBuild(ShadeBuild entry, bool park) {
         m_pipelines.Catalog.RetiredBuilds.Retire(entry.Build.Detach(), static result => result.Dispose());
-        if (entry.Ready is { } ready) { m_shadeRetired.Add(ready); }
+        if (entry.Ready is not { } ready) { return; }
+        if (park) { ParkShadeUnit(ready); } else { m_shadeRetired.Add(ready); }
+    }
+    private void ParkShadeUnit(SdfShadePipelines unit) {
+        if (m_shadeParked.TryPeek(hash: unit.Request.Identity, value: out var held) && ((held.Ready & unit.Ready) == unit.Ready)) {
+            _ = m_shadeParked.TryGet(hash: unit.Request.Identity, value: out _);
+            m_shadeRetired.Add(unit);
+            return;
+        }
+        m_shadeParked.Set(hash: unit.Request.Identity, value: unit);
     }
 
     private void PublishShadeStatus() {
@@ -254,11 +284,13 @@ public sealed partial class SdfWorldResidency {
     };
 
     private void ReleaseShadePipelines() {
-        foreach (var entry in m_shadeBuilds.Values) { RetireShadeBuild(entry); }
+        foreach (var entry in m_shadeBuilds.Values) { RetireShadeBuild(entry, park: false); }
         m_shadeBuilds.Clear();
+        m_shadeParked.Clear();
         foreach (var retired in m_shadeRetired) { retired.Dispose(); }
         m_shadeRetired.Clear();
         m_shadeKey = null;
+        m_shadeInterpreter = null;
         m_shadeViews = [];
         m_shadeActive = [];
         m_shadeActiveIdentities.Clear();

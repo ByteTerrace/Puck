@@ -352,11 +352,24 @@ public sealed partial class WorldBenchmarkCommandModule {
         return node;
     }
 
+    // The bytes each named part allocated over a span, the parts that allocated any, by name.
+    private static JsonObject PartBytes(in HostFrameWorkTimes bytes) {
+        var result = new JsonObject();
+
+        for (var part = 0; (part < (int)HostFrameWorkPart.Count); part++) {
+            if (bytes[part] != 0L) {
+                result[((HostFrameWorkPart)part).ToString()] = bytes[part];
+            }
+        }
+
+        return result;
+    }
     private static JsonObject DescribeFrameThread(HostFrameRecording recording, int first, int end) {
         first = Math.Clamp(first, 0, recording.Count);
         end = Math.Clamp(end, first, recording.Count);
         var worlds = new Dictionary<string, HostWorldWork>(StringComparer.Ordinal);
         HostFrameWorkTimes parts = default;
+        HostFrameWorkTimes bytes = default;
         long produce = 0, blocked = 0, simulate = 0, renders = 0;
         var samples = recording.Samples;
         for (var index = first; index < end; index++) {
@@ -365,7 +378,10 @@ public sealed partial class WorldBenchmarkCommandModule {
             blocked += sample.ProduceBlocked;
             simulate += sample.Simulate;
             renders += sample.ScheduledRenders;
-            for (var part = 0; part < (int)HostFrameWorkPart.Count; part++) { parts[part] += sample.Parts[part]; }
+            for (var part = 0; part < (int)HostFrameWorkPart.Count; part++) {
+                parts[part] += sample.Parts[part];
+                bytes[part] += sample.PartBytes[part];
+            }
             foreach (ref readonly var world in recording.Worlds(index)) {
                 ref var total = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(worlds, world.World, out _);
                 total.Steps += world.Steps;
@@ -389,6 +405,7 @@ public sealed partial class WorldBenchmarkCommandModule {
             ["produceFenceMs"] = recording.Milliseconds(blocked),
             ["producePartsMs"] = HostFrameRecording.DescribeParts(parts, HostFrameWorkPart.Pump, HostFrameWorkPart.TickIngress, recording.Milliseconds(produce - blocked)),
             ["simulatePartsMs"] = HostFrameRecording.DescribeParts(parts, HostFrameWorkPart.TickIngress, HostFrameWorkPart.Count, recording.Milliseconds(simulate)),
+            ["partsBytes"] = PartBytes(bytes: bytes),
             ["worlds"] = worldTimes,
         };
     }

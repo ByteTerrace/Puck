@@ -318,6 +318,33 @@ The lead's readings, by chapter of `companion-run`:
   with the benchmark's frame statistics for the chapter. Headless, every chapter
   of `companion-run` arrives.
 
+### Rules
+
+[rules.puck](rules.puck): the rule engine's features composed on the stage's
+floor, each started by a console line (`world.state.cell.set rulesGo <subject> 1`)
+and judged by state alone:
+
+- `order`: three rules written a, c, b; a and b fire on one tick and c on the
+  next, since a firing is seen by every rule after it that tick;
+- `contend`: a sweep of 32 bindings, all due at once, under `maxFirings: 4`, so
+  the rest carry to the following ticks, with a counter of the ticks it took and
+  a `copyRow` of the marks once they are all set;
+- `cascade`: a `stabilize` group whose members are authored against the
+  cascade's direction, so each pass carries it one cell and the group settles a
+  pass after the last;
+- `hold`: the standard's drive hold ([timers.puck](../../standard/timers.puck)'s
+  `lapsingFlag` with `gatesDrive`), which refuses body 0's drive for two
+  seconds and lapses by itself;
+- a bell (timers.puck's `repeatingTimer`) that strikes once a second and emits
+  the cue `lab.rules.bell`.
+
+Its `test` blocks are the verdicts (`puck test worlds/debug/labs/rules.puck --reproduce`,
+which replays every tick with the rule schedules off and compares), and a route:
+`puck benchmark --headless --world worlds/debug/labs/rules.puck --route worlds/debug/labs/rules.puck`
+plays them in one World, and each chapter's `run.json` keeps the measured rule
+sheet (`world.budget.rules --spent`), so the firings each subject took are read
+there.
+
 ### Surface
 
 [surface.puck](surface.puck): the standard's patterns (fractal noise, ridged

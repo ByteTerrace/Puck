@@ -319,7 +319,9 @@ public sealed partial class RuleEvaluator {
             Detail: detail,
             Effect: effect,
             LastTick: tick,
-            Refusal: refusal,
+            // A category's slot keeps the one boxed value it was first recorded with, so a refusal that repeats every
+            // tick allocates nothing.
+            Refusal: (exists ? m_refusals[slot].Refusal : refusal),
             Rule: ruleName
         );
 

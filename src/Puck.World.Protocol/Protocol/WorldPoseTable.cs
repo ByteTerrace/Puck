@@ -56,6 +56,8 @@ public sealed class WorldPoseTable {
     // Each inhabited placement's lowest active entity index, rebuilt by the writer whenever a slot's placement or its
     // activity as an inhabitant moved, and published whole, so a reader on another thread reads one consistent map.
     private Dictionary<string, int> m_inhabitants = new(comparer: StringComparer.Ordinal);
+    // The writer's map for the next collection, never yet published (PublishInhabitants).
+    private Dictionary<string, int>? m_inhabitantScratch;
     private bool m_inhabitantsMoved;
 
     // Every per-entity column at one length. The writer fills a grown copy before publishing it.
@@ -188,14 +190,35 @@ public sealed class WorldPoseTable {
     }
     // Every slot that may be active is in the live set or the admitted set (the type's invariant), so walking both
     // finds each placement's lowest active inhabitant without visiting the whole capacity.
+    // The map is collected into a private scratch map and published only when it differs from the published one, so a
+    // delivery whose moves leave every placement's lowest inhabitant where it was allocates nothing. A published map is
+    // never written again, since a reader may hold it.
     private void PublishInhabitants() {
-        var inhabitants = new Dictionary<string, int>(comparer: StringComparer.Ordinal);
+        var inhabitants = (m_inhabitantScratch ??= new Dictionary<string, int>(comparer: StringComparer.Ordinal));
         var columns = m_columns;
 
+        inhabitants.Clear();
         Collect(members: m_live.Members);
         Collect(members: m_seen.Members);
-        Volatile.Write(location: ref m_inhabitants, value: inhabitants);
         m_inhabitantsMoved = false;
+        if (Same(published: m_inhabitants, collected: inhabitants)) {
+            return;
+        }
+        Volatile.Write(location: ref m_inhabitants, value: inhabitants);
+        m_inhabitantScratch = null;
+
+        static bool Same(Dictionary<string, int> published, Dictionary<string, int> collected) {
+            if (published.Count != collected.Count) {
+                return false;
+            }
+            foreach (var (placementId, index) in collected) {
+                if (!published.TryGetValue(key: placementId, value: out var held) || (held != index)) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
 
         void Collect(ReadOnlySpan<int> members) {
             foreach (var index in members) {

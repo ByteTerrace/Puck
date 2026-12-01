@@ -104,6 +104,12 @@ internal static class BenchmarkSummary {
                     .OrderByDescending(keySelector: static part => part.Ms)
                     .Select(selector: static part => string.Create(provider: CultureInfo.InvariantCulture, handler: $", {part.Name} {part.Ms:0.00}")))).Append(value: '\n');
             }
+
+            var allocating = (chapter["frameThread"]?["partsBytes"] as JsonObject ?? []).Select(selector: part => (Name: part.Key, Bytes: (Number(node: part.Value) / iterations))).Where(predicate: static part => (part.Bytes >= 1.0)).OrderByDescending(keySelector: static part => part.Bytes).ToArray();
+
+            if (allocating.Length > 0) {
+                _ = text.Append(value: "- Allocated by part, bytes an iteration: ").Append(value: string.Join(separator: ", ", values: allocating.Select(selector: static part => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{part.Name} {part.Bytes:0}")))).Append(value: '\n');
+            }
         }
         if (chapter["gpu"] is JsonArray { Count: > 0 } passes) {
             _ = text.Append(value: "- GPU passes, mean ms a frame (heaviest eight): ").Append(value: string.Join(separator: ", ", values: passes.OfType<JsonObject>()

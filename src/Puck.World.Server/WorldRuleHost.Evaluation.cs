@@ -251,9 +251,13 @@ public sealed partial class WorldRuleHost {
             m_evaluatingWorldRules = false;
         }
         FlushIdentityFacts();
-        applied |= Host.PublishArena();
-        if (applied) {
-            Host.Document.DeliverPending();
+
+        // Publishing what the pass committed is delivery's work, measured as such, not the rules'.
+        using (Puck.Hosting.HostFrameWork.Measure(part: Puck.Hosting.HostFrameWorkPart.TickDelivery)) {
+            applied |= Host.PublishArena();
+            if (applied) {
+                Host.Document.DeliverPending();
+            }
         }
     }
 
