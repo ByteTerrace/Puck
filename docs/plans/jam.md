@@ -33,6 +33,10 @@ standard module the lab, the gallery and any author compose.
 
 ## Next session, in order
 
+The next lead cuts a new integration branch from the tip of `lead/next` in its own worktree
+(`git worktree add -b lead/<name> .claude/worktrees/<name> origin/lead/next`) and works there; `lead/next` is closed
+and is deleted once the new branch holds it. Then it works this list in order.
+
 1. **Make `main` green.** `main` now equals `lead/next` (the owner's call) and its release fails at "Compile and
    package .NET payloads": `tests/Puck.World.Presentation.Tests/SessionLeverLawTests.cs` still calls a toon resolver on
    `WorldRenderSettings` that the bake change giving a world's frame settings one builder removed. Fix it, then triage
