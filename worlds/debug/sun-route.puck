@@ -1,4 +1,4 @@
-// The trip to the sun as a route: `world.benchmark run sun` flies it, the standard's `pilot` seat program
+// The trip to the sun as a route: `world.benchmark run sun` flies it, the standard's walk-and-fly seat program `flier`
 // (moon-route.puck declares it) working seat 1's own controls as a player does. The seat boards the ship on the launch
 // field's pad, climbs through the sky seam into the moon's world beside the moon's reach, on through the seam over the
 // moon into the sun's world (moon-frame.puck's `sunSeamHeight`), and flies at the star until its heat burns the ship
@@ -22,7 +22,7 @@ let starAtPass = map(sunDirection(sunPassHour, sharedSunHeading, sharedNoonEleva
 routes [
   {
     name: "sun"
-    program: "pilot"
+    program: "flier"
     chapters [
       {
         name: "the pad to the star"

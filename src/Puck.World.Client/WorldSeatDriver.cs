@@ -476,8 +476,9 @@ public sealed class WorldSeatDriver {
     // What the step asks of the controls this tick: a direction to travel (none to stand), whether it ends at a point to
     // stop at and how far that is, the next corner's distance and turn, the facing to turn the camera onto, and the pace.
     // A flight adds how far the point stands along the body's own up (negative below it) and the body's delivered speed
-    // along it, which the rise controls read.
-    private readonly record struct Steer(bool Moves, FixedQ4816 Dx, FixedQ4816 Dz, FixedQ4816 Stop, FixedQ4816 CornerDistance, FixedQ4816 CornerTurn, bool Faces, FixedQ4816 Facing, string Pace, FixedQ4816 Rise = default, FixedQ4816 Climb = default, bool HoldWalk = false);
+    // along it, which the rise controls read, and whether it is a landing, whose point is the ground itself: a landing
+    // body comes down onto its point, with no band short of it to hover in.
+    private readonly record struct Steer(bool Moves, FixedQ4816 Dx, FixedQ4816 Dz, FixedQ4816 Stop, FixedQ4816 CornerDistance, FixedQ4816 CornerTurn, bool Faces, FixedQ4816 Facing, string Pace, FixedQ4816 Rise = default, FixedQ4816 Climb = default, bool HoldWalk = false, bool Lands = false);
 
     // Whether the seat stands in the world a step names by its documentId; a step that names none is played wherever
     // the seat stands.
@@ -887,6 +888,7 @@ public sealed class WorldSeatDriver {
             Pace = fly.Pace,
             Rise = rise,
             Climb = FixedQ4816.FromDouble(value: System.Numerics.Vector3.Dot(vector1: read.Body.Velocity, vector2: bodyUp)),
+            Lands = fly.Lands,
         };
     }
 
@@ -1732,9 +1734,11 @@ public sealed class WorldSeatDriver {
                 return ((m_tap == tap.Action) ? "press" : "release");
             case WorldSeatProgramOp.Rise rise: {
                 // The height left to the band's edge and the speed toward it, both along the button's own way; the
-                // button is held while a body let go now would still stop short of the edge.
+                // button is held while a body let go now would still stop short of the edge. A landing has no band: a
+                // body that hovers where it is let go (a jetpack) would otherwise stand a band over the ground for
+                // ever, and one held still at the ground presses again until it stands.
                 var sign = ((rise.Toward == WorldSeatRiseDirection.Up) ? FixedQ4816.One : -FixedQ4816.One);
-                var left = ((steer.Rise * sign) - FixedQ4816.FromDouble(value: rise.Band));
+                var left = ((steer.Rise * sign) - (steer.Lands ? FixedQ4816.Zero : FixedQ4816.FromDouble(value: rise.Band)));
                 var speed = (steer.Climb * sign);
 
                 return ((steer.Moves && (left > FixedQ4816.Zero) && ((speed <= FixedQ4816.Zero) || ((speed * speed) < ((FixedQ4816.FromInteger(value: 2) * FixedQ4816.FromDouble(value: rise.Brake)) * left)))) ? "press" : "release");

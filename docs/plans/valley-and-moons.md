@@ -119,7 +119,7 @@ what a federated world is for.
 | The air's height | Keyed sky layers and the height fog; `timeline.clocks` | A view clock (`WorldClockView`): a clock whose phase is how far the viewer stands from a point |
 | The ship | A kit and a `fly` program in `worlds/standard/ship.puck`: three holds (`WorldHold`) over the walk program's operations | None |
 | The pilot's camera | A camera program in `worlds/standard/ship.puck` (`shipCamera`) | The kit's rider camera (`WorldMount.Camera`), and the ridden body delivered with its rider (`EntitySnapshot.Mount`) |
-| The flight as one line | A `routes` row (`worlds/debug/moon-route.puck`) played by the standard's `pilot` seat program | A route's flight step (`WorldRouteStep.Fly`) and a seat program's climb and sink buttons (`WorldSeatProgramOp.Rise`) |
+| The flight as one line | A `routes` row (`worlds/debug/moon-route.puck`) played by the standard's walk-and-fly seat program (`flightSeatProgram`) | A route's flight step (`WorldRouteStep.Fly`) and a seat program's climb and sink buttons (`WorldSeatProgramOp.Rise`) |
 | Boarding | `ControlApplication` and `WorldEngagement.Compose` (possession), `WorldPerceptionAnchor`, the context button's engage probe | The kit's `mount` facet (`WorldMount`): the pilot's own body rides the body it drives, and `mount.board` (`WorldMountBoard`) boards it on a press from beside it |
 | The seam | `WorldAdjacency` rows, `WorldAdjacencyOwnership.Sweep`, the transfer escrow | A rider crosses behind the body it rides, and the destination hands it that body to drive again; past an edge authored `Apart` the seat is presented in the neighbour's own scene |
 | A ship that stays a ship | `kits.assignment.select` and `looks.assignment.select` by a body register, as the Moth's suit crosses | None |
@@ -165,7 +165,7 @@ Built by this feature:
   (`EntitySnapshot.Mount`), so a client frames a rider through its mount without that authority's grants. The
   standard's ship authors its own (`shipCamera`).
 - A flight as a route (`WorldRouteStep.Fly`, `WorldSeatProgramOp.Rise`): `world.benchmark run moon` plays the round
-  trip through seat 1's own controls with the standard's `pilot` seat program (`shipPilot`), boarding included, and
+  trip through seat 1's own controls with the standard's walk-and-fly seat program (`flightSeatProgram`), boarding included, and
   the controls follow the seat across the seam. On a headless World both chapters arrive.
 - An edge that is two places (`WorldAdjacencyPresentation.Apart`): a seat that crossed the sky seam is presented in
   the moon's own scene, so the ship and its pilot are drawn as they look, under the moon's light and exposure.

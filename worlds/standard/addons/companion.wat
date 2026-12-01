@@ -1,5 +1,5 @@
 ;; The standard companion's driver (companion.puck): it flies a colliding body through Drive and Observe, following
-;; its owner. Forward/strafe/rise are existing input roles. Its grants name the bodies: the one it drives is itself,
+;; its owner. Forward/strafe/rise are existing input roles, and faceX/faceZ turn it to face the way it flies. Its grants name the bodies: the one it drives is itself,
 ;; and the other one it observes is its owner, so nothing here names a body number. The 64-crumb route retains stairs,
 ;; doors, lifts and portal approaches. Seeded idle choices, loops, pauses, curiosity, neighbour clearance and predictive
 ;; swat evasions are integer guest decisions; a priority guide point (the `guide` sense, which quests, lock-on and
@@ -11,13 +11,14 @@
 (module
   (memory (export "memory") 1)
 
-  ;; Input (three names at 0x0200), Request (pose, numeric sensory reads and bounded logs), Response.
+  ;; Input (five names at 0x0200), Request (pose, numeric sensory reads and bounded logs), Response.
   (data (i32.const 0x0100)
-    "\01\00\03\00\00\02\00\00\00\00\00\00\00\00\00\00"
+    "\01\00\05\00\00\02\00\00\00\00\00\00\00\00\00\00"
     "\02\00\0e\00\00\00\00\00\00\00\00\00\00\00\00\00"
     "\03\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00")
-  ;; The declared channel names, each a length byte and its UTF-8: ordinal 0 forward, 1 strafe, 2 rise.
-  (data (i32.const 0x0200) "\07forward\06strafe\04rise")
+  ;; The declared channel names, each a length byte and its UTF-8: ordinal 0 forward, 1 strafe, 2 rise, and the world
+  ;; facing direction's x (3) and z (4), which turn the body to face the way it flies.
+  (data (i32.const 0x0200) "\07forward\06strafe\04rise\05faceX\05faceZ")
 
   (global $out (mut i32) (i32.const 0))
   (global $tick (mut i64) (i64.const 0))
@@ -47,13 +48,19 @@
   (global $selfY (mut i64) (i64.const 0))
   (global $selfZ (mut i64) (i64.const 0))
   (global $selfParts (mut i32) (i32.const 0))
+  ;; Its own attitude's yaw half (qy, qw), from which its facing is seeded.
+  (global $selfQy (mut i64) (i64.const 0))
+  (global $selfQw (mut i64) (i64.const 65536))
+  ;; The planar unit direction it faces, Q16, which eases toward its travel.
+  (global $faceX (mut i64) (i64.const 0))
+  (global $faceZ (mut i64) (i64.const -65536))
 
   ;; The trail: crumbs written so far, and the next crumb to fly to.
   (global $trailHead (mut i32) (i32.const 0))
   (global $trailNext (mut i32) (i32.const 0))
   (func (export "puck_abi_version") (result i32) (i32.const 1))
   (func (export "puck_out_ptr") (result i32) (i32.const 0x1000))
-  (func (export "puck_out_cap") (result i32) (i32.const 32))
+  (func (export "puck_out_cap") (result i32) (i32.const 40))
   (func (export "puck_in_ptr") (result i32) (i32.const 0x2000))
   (func (export "puck_in_cap") (result i32) (i32.const 64))
   (func (export "puck_channels_ptr") (result i32) (i32.const 0x0100))
@@ -352,6 +359,35 @@
           (i64.add (local.get $uz) (i64.mul (local.get $side) (local.get $ux))))))))
     (global.set $skirted (i32.const 1)))
 
+  ;; Faces the way it flies, so a camera riding it frames along its flight. While it crosses the plane faster than about
+  ;; 0.8 m/s (1800 Q16 a tick at 30 Hz) its facing eases an eighth of the way a tick toward its travel; hovering, it
+  ;; holds. A travel behind it is approached through the side it lies on, since easing straight toward the opposite
+  ;; direction only shortens the facing and never turns it. A point a rule turns it to face (the walk program's `faceAt`,
+  ;; a carried torch's) outranks this in the body's step.
+  (func $face
+    (local $vx i64) (local $vz i64) (local $travel i64) (local $ux i64) (local $uz i64) (local $length i64)
+    (local.set $vx (i64.sub (global.get $selfX) (global.get $lastSX)))
+    (local.set $vz (i64.sub (global.get $selfZ) (global.get $lastSZ)))
+    (local.set $travel (call $planar (i64.const 0) (i64.const 0) (local.get $vx) (local.get $vz)))
+    (if (i64.gt_s (local.get $travel) (i64.const 1800)) (then
+      (local.set $ux (i64.div_s (i64.shl (local.get $vx) (i64.const 16)) (local.get $travel)))
+      (local.set $uz (i64.div_s (i64.shl (local.get $vz) (i64.const 16)) (local.get $travel)))
+      (if (i64.lt_s (i64.add (call $mul (global.get $faceX) (local.get $ux)) (call $mul (global.get $faceZ) (local.get $uz)))
+          (i64.const 0)) (then
+        ;; The facing's perpendicular on the travel's side: (-z, x) when the travel turns that way, else (z, -x).
+        (if (i64.ge_s (i64.sub (call $mul (global.get $faceX) (local.get $uz)) (call $mul (global.get $faceZ) (local.get $ux)))
+            (i64.const 0))
+          (then (local.set $ux (i64.sub (i64.const 0) (global.get $faceZ))) (local.set $uz (global.get $faceX)))
+          (else (local.set $ux (global.get $faceZ)) (local.set $uz (i64.sub (i64.const 0) (global.get $faceX)))))))
+      (global.set $faceX (i64.add (global.get $faceX) (i64.shr_s (i64.sub (local.get $ux) (global.get $faceX)) (i64.const 3))))
+      (global.set $faceZ (i64.add (global.get $faceZ) (i64.shr_s (i64.sub (local.get $uz) (global.get $faceZ)) (i64.const 3))))
+      (local.set $length (call $planar (i64.const 0) (i64.const 0) (global.get $faceX) (global.get $faceZ)))
+      (if (i64.gt_s (local.get $length) (i64.const 0)) (then
+        (global.set $faceX (i64.div_s (i64.shl (global.get $faceX) (i64.const 16)) (local.get $length)))
+        (global.set $faceZ (i64.div_s (i64.shl (global.get $faceZ) (i64.const 16)) (local.get $length)))))))
+    (call $act (i32.const 3) (global.get $faceX))
+    (call $act (i32.const 4) (global.get $faceZ)))
+
   (func $steer
     (local $dx i64) (local $dy i64) (local $dz i64) (local $gx i64) (local $gy i64) (local $gz i64)
     (local $distance i64) (local $length i64) (local $at i32) (local $fx i64) (local $fz i64)
@@ -362,7 +398,12 @@
       (drop (call $next)) (global.set $rng (i64.add (global.get $rng) (i64.const 314159))) (drop (call $next))
       (global.set $lastMX (global.get $ownerX)) (global.set $lastMY (global.get $ownerY)) (global.set $lastMZ (global.get $ownerZ))
       (global.set $restX (global.get $selfX)) (global.set $restZ (global.get $selfZ))
-      (global.set $lastSX (global.get $selfX)) (global.set $lastSZ (global.get $selfZ))))
+      (global.set $lastSX (global.get $selfX)) (global.set $lastSZ (global.get $selfZ))
+      ;; It starts facing the way its body faces: forward (-sin yaw, -cos yaw) from its attitude's yaw half.
+      (local.set $fx (i64.sub (i64.const 0) (i64.mul (i64.const 2) (call $mul (global.get $selfQy) (global.get $selfQw)))))
+      (local.set $fz (i64.sub (i64.mul (i64.const 2) (call $mul (global.get $selfQy) (global.get $selfQy))) (i64.const 65536)))
+      (if (i64.gt_s (call $planar (i64.const 0) (i64.const 0) (local.get $fx) (local.get $fz)) (i64.const 32768)) (then
+        (global.set $faceX (local.get $fx)) (global.set $faceZ (local.get $fz))))))
     (local.set $mx (i64.sub (global.get $ownerX) (global.get $lastMX)))
     (local.set $my (i64.sub (global.get $ownerY) (global.get $lastMY)))
     (local.set $mz (i64.sub (global.get $ownerZ) (global.get $lastMZ)))
@@ -538,6 +579,7 @@
     (call $act (i32.const 1) (i64.div_s (i64.shl (local.get $dx) (i64.const 16)) (local.get $length)))
     (call $act (i32.const 0) (i64.div_s (i64.shl (i64.sub (i64.const 0) (local.get $dz)) (i64.const 16)) (local.get $length)))
     (call $act (i32.const 2) (i64.div_s (i64.shl (local.get $dy) (i64.const 16)) (local.get $length)))
+    (call $face)
     (global.set $lastMX (global.get $ownerX)) (global.set $lastMY (global.get $ownerY)) (global.set $lastMZ (global.get $ownerZ))
     (global.set $lastSX (global.get $selfX)) (global.set $lastSZ (global.get $selfZ))
     (global.set $lastNear (i64.ge_s (call $s (i32.const 14)) (i64.const 0)))
@@ -629,6 +671,10 @@
                         (global.set $selfY (i64.load offset=24 (local.get $cell)))))
                     (if (i32.eq (local.get $part) (i32.const 1))
                       (then (global.set $selfZ (i64.load offset=16 (local.get $cell)))))
+                    (if (i32.eq (local.get $part) (i32.const 2))
+                      (then (global.set $selfQy (i64.load offset=24 (local.get $cell)))))
+                    (if (i32.eq (local.get $part) (i32.const 3))
+                      (then (global.set $selfQw (i64.load offset=24 (local.get $cell)))))
                     (if (i32.le_u (local.get $part) (i32.const 1))
                       (then (global.set $selfParts (i32.or (global.get $selfParts)
                         (i32.shl (i32.const 1) (local.get $part))))))))))))

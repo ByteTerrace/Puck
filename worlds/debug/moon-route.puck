@@ -1,5 +1,5 @@
-// The trip to the moon as a route: `world.benchmark run moon` flies it, the standard's `pilot` seat program
-// (../standard/ship.puck's `shipPilot`) working seat 1's own controls as a player does. The seat boards the ship on the
+// The trip to the moon as a route: `world.benchmark run moon` flies it, the standard's walk-and-fly seat program
+// `flier` (../standard/seat-programs.puck's `flightSeatProgram`) working seat 1's own controls as a player does. The seat boards the ship on the
 // launch field's pad with the context button, climbs through the sky seam with the boost held, crosses over the moon's
 // north pole above its reach, comes down beside the arrival frame and lands; then the same way home, down through the
 // seam onto the pad, and out of the ship. moon.md beside this file describes the trip.
@@ -9,10 +9,10 @@
 // world's own coordinates: the debug world's until the seam, the moon's past it (moon-frame.puck's `moonCentre` is the
 // shift).
 
-import "../standard/ship"
+import "../standard/seat-programs"
 import "moon-frame"
 
-shipPilot()
+flightSeatProgram()
 
 // A debug-world point in the moon's coordinates.
 function onMoon(point) = [(point[0] - moonCentre[0]), (point[1] - moonCentre[1]), (point[2] - moonCentre[2])]
@@ -32,7 +32,7 @@ function land(point, world) = { $type: "fly", point: point, pace: "cruise", land
 routes [
   {
     name: "moon"
-    program: "pilot"
+    program: "flier"
     chapters [
       {
         name: "the pad to the moon"

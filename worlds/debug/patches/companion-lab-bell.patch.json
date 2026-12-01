@@ -1,0 +1,11 @@
+{
+  "schema": "puck.synthesizer-patch.v1",
+  "name": "companion-lab-bell",
+  "oscillator": "Sine",
+  "attackFrames": 48,
+  "decayFrames": 33600,
+  "sustainThousandths": 0,
+  "releaseFrames": 9600,
+  "pitchMillihertz": 1046500,
+  "durationFrames": 43200
+}

@@ -9,7 +9,7 @@
 //   rules     its authored behaviour (`companion`): what it notices, where a guide sends it, how it glows. They
 //             project everything into the owner's sense row, `companionSense<owner>`, every tick.
 //   driver    the pinned addon (addons/companion.wat) that flies the body: following its owner along their route,
-//             idling, evading, and flying to the guide point when one is set. It reads only the sense row and the two
+//             idling, evading, and flying to the guide point when one is set, facing the way it flies. It reads only the sense row and the two
 //             poses its grants name, so the same driver serves every world and every owner.
 //
 // The guide is the companion's priority input: a point, a body or a place (a place is its point), with a mode.
@@ -478,7 +478,7 @@ template companion(owner, slot, position, attention = 4, lead = 3, ping = 6s, ro
   }
 
   grants [
-    { grantee: $"addon:companion{owner}", capability: Drive, subject: $"body:{slot}", budget: 4 }
+    { grantee: $"addon:companion{owner}", capability: Drive, subject: $"body:{slot}", budget: 6 }
     { grantee: $"addon:companion{owner}", capability: Observe, subject: $"body:{slot}", budget: 1 }
     { grantee: $"addon:companion{owner}", capability: Observe, subject: $"body:{owner}", budget: 1 }
     { grantee: $"addon:companion{owner}", capability: Observe, subject: $"state:companionSense{owner}", budget: 28 }
@@ -532,8 +532,8 @@ template companionGadgets() {
 // The torch: while `companionTorch<owner>` reads 1 the companion carries the standard hand torch (flashlight.puck's
 // `flashlight-lit`, so a world importing this imports flashlight.puck) under its body at `carry`, in its own frame, and
 // faces the point `ahead` metres before its owner, so the beam falls on the ground its owner is about to cross. Facing
-// is the walk program's (motion.puck's `faceAt`): its flight goes on in world axes wherever it faces, and its driver
-// never learns of the torch. `slot` is the companion's population slot, as `companion` names it.
+// is the walk program's (motion.puck's `faceAt`), which outranks the driver's own facing along its flight: its flight
+// goes on in world axes wherever it faces, and its driver never learns of the torch. `slot` is the companion's population slot, as `companion` names it.
 template companionTorch(owner, slot, carry = [0, -0.05, -0.1], ahead = 4) {
   state {
     world [

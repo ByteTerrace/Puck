@@ -113,8 +113,8 @@ takes `frameBar: "auto"` (or a profile's name), which passes `--frame-bar`.
 ### The moon round trip and the four-seat route
 
 The moon route is the debug world's own `routes` row named `moon`
-(`worlds/debug/moon-route.puck`), played by the standard's `pilot` seat
-program: its first chapter boards the ship at the pad, flies up through the sky
+(`worlds/debug/moon-route.puck`), played by the standard's walk-and-fly seat
+program `flier`: its first chapter boards the ship at the pad, flies up through the sky
 seam into the moon's world and lands; its second flies back across the seam and
 lands on the pad. Its `fly` steps hold the program's rise and boost controls,
 so the flight loads the seam, the moon's residency and the sky as a player's

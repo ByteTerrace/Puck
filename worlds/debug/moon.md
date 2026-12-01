@@ -93,7 +93,7 @@ its rise along the ship's own up, which is away from the moon inside its reach.
 ## The whole trip in one line
 
 `world.benchmark run moon` flies the round trip ([moon-route.puck](moon-route.puck)):
-the standard's `pilot` seat program works seat 1's own controls, so the seat
+the standard's walk-and-fly seat program (`flier`) works seat 1's own controls, so the seat
 boards on the pad with the context button, climbs through the seam with the
 boost held, crosses over the moon's pole above its reach, lands beside the
 arrival frame, and comes home the same way and steps out. The controls are the
