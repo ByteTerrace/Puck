@@ -46,7 +46,9 @@ namespace Puck.SdfVm;
 // The tier decisions read only the groups whose demanded tier a measure moved or the list set since they last stood
 // (the attention list, Attend): a group whose demanded tier is the one it draws, with no first detail owed and no
 // replacement in flight, has nothing a decision can do until its demanded or its drawn tier moves, and both pass
-// through a measure, a rebias or a Set.
+// through a measure, a rebias or a Set. The decision that would settle the detail measures every group off the list
+// afresh first (AuditUnattended), so a route this header lacks shows as a named miss and holds the settle, rather than
+// settling over a group drawn coarser than its demand.
 public sealed partial class SdfMeshPathBake {
     // The clocks a group falls due by, in SdfMeshDemand's order: Travel, Scale.
     private const int DemandClocks = 2;
