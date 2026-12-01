@@ -15794,7 +15794,10 @@
         "And",
         "Or",
         "Not",
-        "Hash"
+        "Hash",
+        "FingerprintAdd",
+        "FingerprintRemove",
+        "FingerprintUnion"
       ]
     },
     "ShapeNonNullable10": {

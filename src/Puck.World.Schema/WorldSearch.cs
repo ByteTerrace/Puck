@@ -106,8 +106,11 @@ public sealed record WorldSearchMove(IReadOnlyList<IReadOnlyList<int>> Offsets, 
 /// <param name="Row">The keyed integer row a chosen outcome writes.</param>
 /// <param name="AtDepth">Negamax: the absolute ply (0 = root) whose move choice is replaced, <c>0..depth-1</c>.
 /// Tree: the 1-based playout ply the chance draw replaces.</param>
+/// <param name="Draws">How many draws from <paramref name="Row"/>'s generator are summed into a single-cell chance row
+/// through <see cref="Puck.Maths.GeneratingFunction"/> (default 1: bake each cell's cross product as-is; greater than
+/// 1: collapse the sum distribution of <paramref name="Draws"/> draws into one cell's exact weighted outcomes).</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record WorldSearchChance([property: DocumentName(WorldNameKind.State, WorldNameRole.Names)] string Row, int AtDepth);
+public sealed record WorldSearchChance([property: DocumentName(WorldNameKind.State, WorldNameRole.Names)] string Row, int AtDepth, int Draws = 1);
 /// <summary>One search job.</summary>
 /// <param name="Name">The stable job name.</param>
 /// <param name="Tokens">The keyed integer row whose cells are the tokens and whose values are the board cells they
@@ -211,6 +214,11 @@ public static class WorldSearchCompilation {
 
             return false;
         }
+        if (chanceRow.Draws < 1) {
+            reason = $"search '{jobName}' chance row '{chanceRow.Row}' draws must be at least 1 (was {chanceRow.Draws})";
+
+            return false;
+        }
         if (!GeneratorEngine.TryResolveSource(
             generators: definition.Generators,
             draw: draw,
@@ -220,6 +228,41 @@ public static class WorldSearchCompilation {
             reason = $"search '{jobName}' chance row '{chanceRow.Row}': {sourceReason}";
 
             return false;
+        }
+
+        if (chanceRow.Draws > 1) {
+            if (cells.Count != 1) {
+                reason = $"search '{jobName}' chance row '{chanceRow.Row}' with draws={chanceRow.Draws} must declare exactly one cell to hold the collapsed sum (declared {cells.Count})";
+
+                return false;
+            }
+            if (!StateGeneratorDistribution.TryBuild(
+                distribution: out var distribution,
+                drawCount: chanceRow.Draws,
+                error: out var buildError,
+                generator: generator
+            )) {
+                reason = $"search '{jobName}' chance row '{chanceRow.Row}' draws={chanceRow.Draws}: {buildError}";
+
+                return false;
+            }
+
+            var collapsed = SearchChancePlan.FromSum(
+                atDepth: chanceRow.AtDepth,
+                distribution: distribution,
+                row: chanceRow.Row
+            );
+
+            if (collapsed.Weights.Length > SearchCapacity.MaxChanceOutcomes) {
+                reason = $"search '{jobName}' chance row '{chanceRow.Row}' draws={chanceRow.Draws} collapses to {collapsed.Weights.Length} distinct sums; the maximum is {SearchCapacity.MaxChanceOutcomes}";
+
+                return false;
+            }
+
+            chance = collapsed;
+            reason = string.Empty;
+
+            return true;
         }
 
         (long Value, ulong Weight)[] perCell;

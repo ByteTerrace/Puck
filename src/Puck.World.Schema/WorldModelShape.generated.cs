@@ -7084,6 +7084,7 @@ public static partial class WorldModelShape {
             [
                 M("row", typeof(global::System.String), typeof(global::Puck.World.WorldSearchChance), "Row", Read | Write | Required, static value => ((global::Puck.World.WorldSearchChance)value).Row, kind: WorldNameKind.State, role: WorldNameRole.Names, facet: WorldExportFacet.Read),
                 M("atDepth", typeof(global::System.Int32), typeof(global::Puck.World.WorldSearchChance), "AtDepth", Read | Write | Required, static value => ((global::Puck.World.WorldSearchChance)value).AtDepth),
+                M("draws", typeof(global::System.Int32), typeof(global::Puck.World.WorldSearchChance), "Draws", Read | Write, static value => ((global::Puck.World.WorldSearchChance)value).Draws),
             ],
             []),
         T(typeof(global::Puck.World.WorldSearchMove), true, JsonTypeInfoKind.Object, null,

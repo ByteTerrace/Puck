@@ -12,7 +12,97 @@ namespace Puck.State;
 /// <param name="Outcomes">Every outcome's per-cell values, flattened outcome-major
 /// (<c>outcome * CellCount + cell</c>).</param>
 /// <param name="Weights">Every outcome's relative weight, one per stride of <paramref name="Outcomes"/>.</param>
-public sealed record ArenaSearchChancePlan(int RowOrdinal, int AtDepth, int CellCount, long[] Outcomes, ulong[] Weights);
+public sealed record ArenaSearchChancePlan(int RowOrdinal, int AtDepth, int CellCount, long[] Outcomes, ulong[] Weights) {
+    private ulong m_totalWeight;
+    private Int128[]? m_expectedCellNumerators;
+    private long[]? m_minCellValues;
+    private long[]? m_maxCellValues;
+
+    /// <summary>Gets the exact sum of <see cref="Weights"/> across all outcomes.</summary>
+    public ulong TotalWeight {
+        get {
+            EnsureMoments();
+            return m_totalWeight;
+        }
+    }
+    /// <summary>Gets the exact weighted cell-value sum <c>sum_i Outcomes[i * CellCount + c] * Weights[i]</c> per cell
+    /// in <see cref="Int128"/>, for closed-form linear expectation folding.</summary>
+    public ReadOnlySpan<Int128> ExpectedCellNumerators {
+        get {
+            EnsureMoments();
+            return m_expectedCellNumerators!;
+        }
+    }
+    /// <summary>Gets the minimum value each cell takes across positive-weight outcomes.</summary>
+    public ReadOnlySpan<long> MinCellValues {
+        get {
+            EnsureMoments();
+            return m_minCellValues!;
+        }
+    }
+    /// <summary>Gets the maximum value each cell takes across positive-weight outcomes.</summary>
+    public ReadOnlySpan<long> MaxCellValues {
+        get {
+            EnsureMoments();
+            return m_maxCellValues!;
+        }
+    }
+
+    /// <summary>Builds a single-cell resolved chance plan from an exact <see cref="Puck.Maths.GeneratingFunction"/>.</summary>
+    public static ArenaSearchChancePlan FromGeneratingFunction(int rowOrdinal, int atDepth, Puck.Maths.GeneratingFunction distribution) {
+        var plan = SearchChancePlan.FromSum(row: "_", atDepth: atDepth, distribution: distribution);
+
+        return new ArenaSearchChancePlan(
+            AtDepth: atDepth,
+            CellCount: 1,
+            Outcomes: plan.Outcomes,
+            RowOrdinal: rowOrdinal,
+            Weights: plan.Weights
+        );
+    }
+
+    private void EnsureMoments() {
+        if (m_expectedCellNumerators is not null) { return; }
+
+        var cells = CellCount;
+        var numerators = new Int128[cells];
+        var mins = new long[cells];
+        var maxs = new long[cells];
+        var any = false;
+        var total = 0UL;
+
+        for (var i = 0; (i < Weights.Length); ++i) {
+            var w = Weights[i];
+
+            if (w == 0UL) { continue; }
+
+            total += w;
+
+            var baseIndex = (i * cells);
+
+            for (var c = 0; (c < cells); ++c) {
+                var v = Outcomes[(baseIndex + c)];
+
+                numerators[c] += (((Int128)v) * w);
+
+                if (!any) {
+                    mins[c] = v;
+                    maxs[c] = v;
+                } else {
+                    if (v < mins[c]) { mins[c] = v; }
+                    if (v > maxs[c]) { maxs[c] = v; }
+                }
+            }
+
+            any = true;
+        }
+
+        m_totalWeight = total;
+        m_minCellValues = mins;
+        m_maxCellValues = maxs;
+        m_expectedCellNumerators = numerators;
+    }
+}
 /// <summary>One search job's plan addressed against a <see cref="StateCatalog"/>: every row it reads or writes is a
 /// catalog ordinal and every cell a <see cref="CellKey"/>, so the walk resolves no name while it runs. The candidate
 /// shapes stay <see cref="SearchShapePlan"/>s, whose enumeration order and per-shape candidate count the walk reads
