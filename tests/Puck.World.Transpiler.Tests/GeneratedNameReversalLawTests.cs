@@ -31,7 +31,10 @@ public sealed class GeneratedNameReversalLawTests {
     private const string InstanceHost = "src/Puck.World.Server/WorldInstanceHost.cs";
     private const string Links = "src/Puck.World.Transpiler/Lowering/WorldCompositionLinks.cs";
     private const string ModuleInstances = "src/Puck.Transpiler/Lowering/DocumentScope.ModuleInstances.cs";
+    private const string FactsCompiler = "src/Puck.World.Schema/WorldFactsCompiler.cs";
     private const string ModuleNamespace = "src/Puck.World.Schema/WorldModuleNamespace.cs";
+    private const string ModuleResolver = "src/Puck.Transpiler/Modules/ModuleResolver.cs";
+    private const string ProbeKeys = "src/Puck.World.Presentation/WorldScreenBinder.Probes.cs";
     private const string Probes = "src/Puck.World/WorldProbes.cs";
     private const string Sessions = "src/Puck.World.Schema/WorldSessionResolver.cs";
     private const string Stabilize = "src/Puck.World.Transpiler/Lowering/WorldDocumentEmitter.Stabilize.cs";
@@ -45,9 +48,12 @@ public sealed class GeneratedNameReversalLawTests {
         new(Calls: 1, File: ModuleInstances, Mints: "a qualified reference to a name an aliased module instance declares"),
         new(Calls: 2, File: Links, Mints: "a door's return arch, and a border's or door's reference and destination"),
         new(Calls: 1, File: Expansion, Mints: "a module row argument's placeholder"),
-        new(Calls: 5, File: Tests, Mints: "a test's recorded keyed read, witness row, world, sibling world, and verdict row and rule"),
+        new(Calls: 1, File: ModuleResolver, Mints: "a library declaration its importer cannot see, renamed so the library's own reads of it still resolve"),
+        new(Calls: 7, File: Tests, Mints: "a test's recorded keyed read, reduce key, witness row, world, sibling world, and verdict row and rule"),
         new(Calls: 2, File: Catalog, Mints: "a pool's live, generation and field rows"),
-        new(Calls: 7, File: Identity, Mints: "an owned identity's rate, chat, controller and sequence rows"),
+        new(Calls: 8, File: Identity, Mints: "an owned identity's rate, award, chat, controller and sequence rows"),
+        new(Calls: 1, File: FactsCompiler, Mints: "an identity fact qualified under the namespace of the package that declares it"),
+        new(Calls: 1, File: ProbeKeys, Mints: "the key a probe's ring or camera export is held under for a world shown through a screen, which exists only at run time"),
         new(Calls: 1, File: Sessions, Mints: "a freshly started instance's name"),
         new(Calls: 1, File: InstanceHost, Mints: "the authority identity a later lifetime of a started instance takes, its name joined to the lifetime's ordinal"),
         new(Calls: 1, File: Extensions, Mints: "an extension runtime's directory"),
@@ -165,10 +171,10 @@ public sealed class GeneratedNameReversalLawTests {
                 shapes [{ id: 0, type: "Box", position [0, 0, 0], rotation [0, 0, 0, 1], scale [1, 2, 0.1], material: 0, blend: "Union", smooth: 0 }],
                 behavior { faces [{ name: "portal", shapeId: 0 }] }
             } }]
-            placements { rows [{
+            placements [{
                 id: "arch1", prototypeId: arch, position [0, 0, 0], yawDegrees: 0, scale: 1,
                 faceSources [{ face: "portal", source { "$type": "none" } }]
-            }] }
+            }]
             ground floor { size [12m, 8m] }
         }
         module parlorRoom() {
@@ -395,6 +401,9 @@ public sealed class GeneratedNameReversalLawTests {
         new(Label: "source instance name a hand document spells", Site: Views, Check: static () => RefusedDocument(document: HandDocument(row: GeneratedName.Join("source", "qr", "0123456789abcdef")), name: GeneratedName.Join("source", "qr", "0123456789abcdef"))),
         new(Label: "shared scene name a hand document spells", Site: Views, Check: static () => RefusedDocument(document: HandDocument(row: GeneratedName.Append(name: GeneratedName.Join("session", "0"), part: "shared")), name: GeneratedName.Append(name: GeneratedName.Join("session", "0"), part: "shared"))),
         new(Label: "placeholder key a hand document spells", Site: Deal, Check: static () => RefusedDocument(document: HandDocument(row: GeneratedName.Join(WorldPlacementDeal.PlaceholderHead, "0")), name: GeneratedName.Join(WorldPlacementDeal.PlaceholderHead, "0"))),
+        new(Label: "library declaration hidden from its importer a hand document spells", Site: ModuleResolver, Check: static () => RefusedDocument(document: HandDocument(row: GeneratedName.Join("mod", "1", "score")), name: GeneratedName.Join("mod", "1", "score"))),
+        new(Label: "identity fact qualified under its package a hand document spells", Site: FactsCompiler, Check: static () => RefusedDocument(document: HandDocument(row: GeneratedName.Qualify(head: "package", name: "score")), name: GeneratedName.Qualify(head: "package", name: "score"))),
+        new(Label: "probe ring key of a world shown through a screen a hand document spells", Site: ProbeKeys, Check: static () => RefusedDocument(document: HandDocument(row: GeneratedName.Join("inner", "ring")), name: GeneratedName.Join("inner", "ring"))),
         new(Label: "probe instance key a hand document spells", Site: Probes, Check: static () => RefusedDocument(document: HandDocument(row: GeneratedName.Join("head", "2")), name: GeneratedName.Join("head", "2"))),
     ];
 

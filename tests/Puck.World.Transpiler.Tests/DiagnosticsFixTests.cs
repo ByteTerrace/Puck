@@ -243,7 +243,8 @@ public class DiagnosticsFixTests {
             """);
 
         Assert.False(condition: accepted.HasErrors, userMessage: accepted.FormatReport());
-        var position = Assert.IsType<JsonArray>(@object: Assert.IsType<JsonObject>(@object: Assert.IsType<JsonArray>(@object: acceptedJson["placements"])[0])["position"]);
+        var rows = Assert.IsType<JsonArray>(@object: Assert.IsType<JsonObject>(@object: acceptedJson["placements"])["rows"]);
+        var position = Assert.IsType<JsonArray>(@object: Assert.IsType<JsonObject>(@object: rows[0])["position"]);
 
         Assert.Equal(expected: 1d, actual: position[0].AsNumber()!.Value);
         Assert.Equal(expected: 0.5d, actual: position[1].AsNumber()!.Value);

@@ -734,32 +734,6 @@ public sealed partial class DocumentScope {
         values: [],
         vocabulary: Vocabulary
     ) { RuleBinders = RuleBinders };
-    /// <summary>Creates a scope identical to this one that reports diagnostics into <paramref name="diagnostics"/>,
-    /// for speculative probes that must not pollute the caller's bag.</summary>
-    /// <param name="diagnostics">The bag the derived scope reports into.</param>
-    /// <returns>The derived scope.</returns>
-    public DocumentScope WithDiagnostics(DiagnosticBag diagnostics) {
-        ArgumentNullException.ThrowIfNull(argument: diagnostics);
-
-        return new(
-            annotations: Annotations,
-            arguments: m_arguments,
-            basePath: BasePath,
-            budget: Budget,
-            constants: Constants,
-            currentPointer: CurrentPointer,
-            diagnostics: diagnostics,
-            evaluating: m_evaluating,
-            locals: Locals,
-            schema: Schema,
-            sourceMap: SourceMap,
-            sourcePath: SourcePath,
-            templates: Templates,
-            templateScopes: m_templateScopes,
-            values: m_values,
-            vocabulary: Vocabulary
-        ) { RuleBinders = RuleBinders };
-    }
     /// <summary>Creates a scope identical to this one but carrying a different local set: the only locals a function's
     /// body sees, or another scope's locals carried over.</summary>
     /// <param name="lambdaLocals">The locals the nested scope sees.</param>

@@ -182,6 +182,21 @@ public sealed class DiagnosticBag : IReadOnlyList<Diagnostic> {
     }
     /// <inheritdoc/>
     public IEnumerator<Diagnostic> GetEnumerator() => m_diagnostics.GetEnumerator();
+    /// <summary>Drops every diagnostic added after the bag held <paramref name="count"/> of them, so a speculative
+    /// evaluation that reports through scopes it did not create (a template's own lexical scope) leaves no trace.</summary>
+    /// <param name="count">A <see cref="Count"/> read before the speculation began.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="count"/> is negative or exceeds <see cref="Count"/>.</exception>
+    public void TruncateTo(int count) {
+        ArgumentOutOfRangeException.ThrowIfNegative(value: count);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(other: m_diagnostics.Count, value: count);
+        for (var index = count; (index < m_diagnostics.Count); index++) {
+            m_held.Remove(item: m_diagnostics[index]);
+        }
+        m_diagnostics.RemoveRange(
+            count: (m_diagnostics.Count - count),
+            index: count
+        );
+    }
     /// <summary>Removes every diagnostic <paramref name="match"/> selects.</summary>
     /// <param name="match">The predicate selecting the diagnostics to remove.</param>
     /// <returns>The number removed.</returns>

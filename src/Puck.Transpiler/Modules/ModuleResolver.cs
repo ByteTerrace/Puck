@@ -681,8 +681,12 @@ public static class ModuleResolver {
                     : (hasExplicit ? explicitSet : new HashSet<string>(collection: import.Names, comparer: StringComparer.Ordinal)));
             }
 
+            // A name is judged once per load, so a library that declares one name twice keeps both declarations visible
+            // and the scope reports the repeat under the name the author wrote.
+            var judged = new HashSet<string>(comparer: StringComparer.Ordinal);
+
             foreach (var statement in nested) {
-                if ((DeclarationName(statement: statement) is not { } name) || GeneratedName.IsGenerated(name: name)) { continue; }
+                if ((DeclarationName(statement: statement) is not { } name) || GeneratedName.IsGenerated(name: name) || !judged.Add(item: name)) { continue; }
                 var hide = (((exposed is not null) && !exposed.Contains(item: name)) || !emitted.Add(item: (pathKey, nextNamespace, name)));
 
                 if (hide) {

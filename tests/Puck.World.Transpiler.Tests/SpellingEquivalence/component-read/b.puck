@@ -26,9 +26,7 @@ state {
   }
 }
 
-rules {
-  rule "check" {
-    when count == kit.wide[1]
-    count = kit.wide[2]
-  }
+rule "check" {
+  when count == kit.wide[1]
+  count = kit.wide[2]
 }

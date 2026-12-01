@@ -724,7 +724,11 @@ internal sealed class WorldShadeLowering {
         literal = null!;
         if ((Qualified(node: expression) is { } name) && SdfShadeOps.Inputs.Any(predicate: i => i.Name.StartsWith(comparisonType: StringComparison.Ordinal, value: name))) { return false; }
         JsonNode? value;
-        var probe = scope.WithDiagnostics(diagnostics: new DiagnosticBag());
+        // The probe is speculative: whatever it reports, through this scope or a template's own lexical one, is dropped,
+        // since a read of the program's own values is no error of the document.
+        var diagnostics = scope.Diagnostics;
+        var mark = diagnostics.Count;
+        var refused = false;
 
         try {
             // A name the program reads at run time evaluates to its own text, which an index would take a character of.
@@ -734,12 +738,15 @@ internal sealed class WorldShadeLowering {
                 _ => null,
             };
 
-            if ((indexed is not null) && (DocumentLowering.EvaluateValue(RequireStructural(expression: indexed, scope: probe), probe) is JsonValue { } text) && text.TryGetValue<string>(value: out _)) {
+            if ((indexed is not null) && (DocumentLowering.EvaluateValue(RequireStructural(expression: indexed, scope: scope), scope) is JsonValue { } text) && text.TryGetValue<string>(value: out _)) {
                 return false;
             }
-            value = DocumentLowering.EvaluateValue(RequireStructural(expression: expression, scope: probe), probe);
-        } catch (SdfShadeException) { return false; } catch (DocumentEvaluationException) { return false; }
-        if (probe.Diagnostics.HasErrors || (value is not (JsonValue or JsonArray))) { return false; }
+            value = DocumentLowering.EvaluateValue(RequireStructural(expression: expression, scope: scope), scope);
+            for (var index = mark; (index < diagnostics.Count); index++) {
+                refused |= (diagnostics[index].Severity == DiagnosticSeverity.Error);
+            }
+        } catch (SdfShadeException) { return false; } catch (DocumentEvaluationException) { return false; } finally { diagnostics.TruncateTo(count: mark); }
+        if (refused || (value is not (JsonValue or JsonArray))) { return false; }
         literal = Literal(expected: expected, node: value);
         return true;
     }

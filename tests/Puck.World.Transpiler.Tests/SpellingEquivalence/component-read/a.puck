@@ -26,9 +26,7 @@ state {
   }
 }
 
-rules {
-  rule "check" {
-    when count == kit.wide.y
-    count = kit.wide.z
-  }
+rule "check" {
+  when count == kit.wide.y
+  count = kit.wide.z
 }
