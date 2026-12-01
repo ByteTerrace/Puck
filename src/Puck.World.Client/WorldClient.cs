@@ -76,23 +76,44 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     private static bool TryRouteInput(WorldAuthorityRoute route, Principal principal, out WorldInputPublication publication) =>
         (route.Endpoint.Mirror.TryInput(owner: principal, publication: out publication) || route.Endpoint.Mirror.TryInputOf(entity: route.Entity, publication: out publication));
 
-    /// <summary>Reads the engagement context state the seat's routed authority published with the seat's input: the
-    /// context a seat playing from another machine binds in, which no grant table in this process holds. A seat whose
-    /// authority's clock runs in this process reads that authority's grant table directly instead.</summary>
+    /// <summary>Reads the engagement context the seat's routed authority published with the seat's input
+    /// (<see cref="WorldEngagementContext.Of"/>, derived there over that authority's grant table): the context group a
+    /// seat playing from another machine binds in, and the screen or tabletop its view frames, which no grant table in this
+    /// process holds. A seat whose authority's clock runs in this process reads that authority's grant table directly
+    /// instead.</summary>
     /// <param name="slot">The 0-based seat slot.</param>
-    /// <param name="state">The published engagement state, one of <see cref="WorldContextFamilies"/>' engagement states,
-    /// or <see langword="null"/> when this returns <see langword="false"/>.</param>
-    /// <returns>Whether the seat's routed authority published an engagement state for it.</returns>
-    public bool TryRoutedEngagement(int slot, out string? state) {
-        state = (TryRemotePublication(slot: slot, publication: out var publication) ? publication.Engagement : null);
-        return (state is not null);
+    /// <param name="context">The published context, its screen and tabletop the routed world's own, possessing nothing;
+    /// default when this returns <see langword="false"/>.</param>
+    /// <param name="screens">The screens the routed world declares, which its <see cref="WorldEngagementContext.Screen"/>
+    /// indexes; empty when this returns <see langword="false"/>.</param>
+    /// <returns>Whether the seat's routed authority published an engagement context for it.</returns>
+    public bool TryRoutedEngagement(int slot, out WorldEngagementContext context, out IReadOnlyList<WorldScreen> screens) {
+        if (!TryRemotePublication(slot: slot, publication: out var publication, route: out var route) || (publication.Engagement is null)) {
+            context = default;
+            screens = [];
+
+            return false;
+        }
+
+        context = new WorldEngagementContext(State: publication.Engagement, Possessed: -1, Screen: publication.Screen, Tabletop: publication.Tabletop);
+        screens = route.Endpoint.Definition.Screens;
+
+        return true;
     }
     // The input publication of a seat whose authority's clock runs on another machine, the one record that carries
     // what the seat's applications engage there; a seat whose authority runs here reads that authority directly.
-    private bool TryRemotePublication(int slot, out WorldInputPublication publication) {
+    private bool TryRemotePublication(int slot, out WorldInputPublication publication) => TryRemotePublication(slot: slot, publication: out publication, route: out _);
+    private bool TryRemotePublication(int slot, out WorldInputPublication publication, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out WorldAuthorityRoute? route) {
         publication = default;
-        return (!m_roster.IsPending(slot: slot) && (m_seatRouter.TryRoute(slot: slot) is { Endpoint.ClockOwnedHere: false } route) &&
-            TryRouteInput(principal: m_roster.PrincipalOf(slot: slot), publication: out publication, route: route));
+        route = null;
+
+        if (m_roster.IsPending(slot: slot) || (m_seatRouter.TryRoute(slot: slot) is not { Endpoint.ClockOwnedHere: false } routed)) {
+            return false;
+        }
+
+        route = routed;
+
+        return TryRouteInput(principal: m_roster.PrincipalOf(slot: slot), publication: out publication, route: routed);
     }
     /// <summary>Reports whether the seat's input source registry is currently admitted by its routed authority.</summary>
     public bool IsSeatInputAdmitted(int slot) => (!m_roster.IsPending(slot: slot) && (m_roster.Seat(slot: slot)?.Input is { Admitted: true }));

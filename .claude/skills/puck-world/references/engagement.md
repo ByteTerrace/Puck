@@ -270,11 +270,13 @@ tabletop (`visitorAdmissionRow(controls: …)`, the station's
 (`NextHumanOccupied`, under `OccupantPrincipal`) and arms the chosen channel on
 the body (`WorldBody.ArmEngageProbe`), so the edge is consumed in whichever pass
 steps it, a peer's kit partition included. The authority publishes what the
-owner's applications engage with its input (`WorldInputPublication.Engagement`
-and `DrivesDevice`, derived by `WorldEngagementContext.Of`, the derivation a
-local seat's `WorldSeatContextSync` reads its own grant table through), so a
-remote seat's client binds in the tabletop group and submits the table's
-presses unrotated, exactly as a local seat does.
+owner's applications engage with its input (`WorldInputPublication.Engagement`,
+`Screen`, `Tabletop` and `DrivesDevice`, derived by `WorldEngagementContext.Of`,
+the derivation a local seat's `WorldSeatContextSync` reads its own grant table
+through; `WorldClient.TryRoutedEngagement` rebuilds the context), so a remote
+seat's client binds in the tabletop group, submits the table's presses
+unrotated, and eases its view onto the board or the screen's glass of the world
+it is presented in, exactly as a local seat does.
 
 
 `FoldTick` routes a placement member nowhere: the game is the world's rules,

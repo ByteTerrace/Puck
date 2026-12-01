@@ -41,6 +41,8 @@ public static partial class WorldWireCodec {
             foreach (var cell in publication.SeatStates.Span) { writer.WriteString(value: cell.Family); writer.WriteString(value: cell.State); }
             writer.WriteString(value: publication.Engagement);
             writer.WriteBoolean(value: publication.DrivesDevice);
+            writer.WriteInt32(value: publication.Screen);
+            writer.WriteNullableString(value: publication.Tabletop);
         }
         return true;
     }
@@ -72,8 +74,11 @@ public static partial class WorldWireCodec {
 
             var engagement = reader.ReadRequiredString("input engagement");
             var drivesDevice = reader.ReadBoolean();
+            var screen = reader.ReadInt32();
+            var tabletop = reader.ReadNullableString(field: "input engaged tabletop");
 
-            publications[index] = new(Baseline: baseline, Body: body, Boundary: boundary, DrivesDevice: drivesDevice, Engagement: engagement, Epoch: epoch, Generation: generation, Mapping: mapping, Owner: owner, Revision: revision, SeatStates: states, Sources: sources);
+            if (screen < -1) { reader.Fail(detail: "input engaged screen is invalid", refusal: WireRefusal.PayloadMalformed); break; }
+            publications[index] = new(Baseline: baseline, Body: body, Boundary: boundary, DrivesDevice: drivesDevice, Engagement: engagement, Epoch: epoch, Generation: generation, Mapping: mapping, Owner: owner, Revision: revision, Screen: screen, SeatStates: states, Sources: sources, Tabletop: tabletop);
         }
         return publications;
     }

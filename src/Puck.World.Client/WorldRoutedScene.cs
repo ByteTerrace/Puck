@@ -40,6 +40,8 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
     private readonly WorldSessionSceneEmitter m_emitter;
     /// <summary>The body presentation registrations of this routed authority.</summary>
     public WorldCreationInstances BodyStamps => m_emitter.BodyStamps;
+    /// <summary>Gets the world read as the source its stamps are rooted on (<see cref="WorldSessionSceneEmitter.Source"/>).</summary>
+    public IWorldStampSource Source => m_emitter.Source;
     private readonly Func<SdfFrame?> m_hostFrame;
     private readonly List<SdfViewSnapshot> m_views = [];
     // The roster slot each latched seat view belongs to (-1 for none), which decides the one view the guess overlay reaches.
@@ -449,6 +451,10 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
             ray: ray
         );
     }
+    /// <summary>Returns the world's presentation query field, which a seat presented in it clears its chase camera
+    /// against and walks its cut through (<see cref="WorldSessionSceneEmitter.QueryField"/>).</summary>
+    /// <returns>The field, or <see langword="null"/> while its first build runs or after a build that left none.</returns>
+    public WorldQueryField? QueryField() => m_emitter.QueryField();
 
     // Attaches a window after every window already attached.
     internal WorldRoutedWindow Attach() {
