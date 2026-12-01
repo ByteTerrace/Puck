@@ -1,0 +1,39 @@
+using Puck.Abstractions.Counting;
+
+namespace Puck.Abstractions.Tests;
+
+/// <summary>
+/// Laws for <see cref="CollectorWatch"/>: an induced collection after the watch starts is timed as a pause, split into
+/// its suspension and its work, and counted as induced, and the bytes a body allocates are sampled under their type.
+/// </summary>
+public sealed class CollectorWatchLawTests {
+    private static object? Sink;
+
+    // The type the allocating body makes; its name is what the sampled types must carry.
+    private sealed class WatchedAllocation {
+        public long Payload { get; } = 1L;
+    }
+
+    [Fact]
+    public void AnInducedCollectionIsTimedAndTheAllocatingTypeIsSampled() {
+        CollectorWatch.Start();
+
+        var before = CollectorWatch.Read();
+
+        // Several sampling distances' worth of one type, so the runtime samples it.
+        for (var index = 0; (index < 200_000); index++) { Sink = new WatchedAllocation(); }
+        GC.Collect(generation: 0, mode: GCCollectionMode.Forced, blocking: true);
+
+        CollectorReading after = default;
+        var deadline = (Environment.TickCount64 + 5_000L);
+
+        // The runtime dispatches its events to the listener after the collection, on a thread of its own.
+        while ((Environment.TickCount64 < deadline) && ((after = CollectorWatch.Read()).Pauses <= before.Pauses || after.Induced <= before.Induced)) { Thread.Sleep(millisecondsTimeout: 20); }
+
+        Assert.True(condition: (after.Pauses > before.Pauses), userMessage: CollectorWatch.Describe(since: in before));
+        Assert.True(condition: (after.Induced > before.Induced), userMessage: CollectorWatch.Describe(since: in before));
+        Assert.True(condition: ((after.WorkTicks - before.WorkTicks) > 0L), userMessage: CollectorWatch.Describe(since: in before));
+        Assert.Contains(expectedSubstring: nameof(WatchedAllocation), actualString: CollectorWatch.Describe(since: in before));
+        GC.KeepAlive(obj: Sink);
+    }
+}

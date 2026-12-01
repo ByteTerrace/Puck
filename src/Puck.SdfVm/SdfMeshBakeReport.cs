@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
+using Puck.Abstractions.Counting;
 using Puck.Abstractions.Jobs;
 using Puck.Hosting.Jobs;
 
@@ -112,6 +113,8 @@ internal static class SdfMeshBakeReport {
         // The managed bytes each stage allocated on the thread that ran it; work a stage forks to other threads (a
         // parallel loop's bodies) is not among them.
         private readonly long[] m_stageAllocated = new long[Enum.GetValues<Stage>().Length];
+        // The times each stage ran, so its allocation reads per run.
+        private readonly long[] m_stageRuns = new long[Enum.GetValues<Stage>().Length];
         /// <summary>Each gate site's entries, the Stopwatch ticks it waited for the gate and held it, and its longest
         /// hold; written under the gate.</summary>
         public readonly long[] GateEntries = new long[GateSites];
@@ -134,6 +137,8 @@ internal static class SdfMeshBakeReport {
         // The collector's latest collection index, and the process account's authoring reclaims, when the bake started.
         private long m_gcIndexAtStart;
         private long m_reclaimsAtStart;
+        // The collector watch's reading when the bake started, which the done line reports the bake's part of.
+        private CollectorReading m_collectorAtStart;
 
         public long Batches;
         // The grid lattices bounded before sampling (SdfMeshPathBake.Bounds.cs), those whose CPU field could not bound
@@ -154,6 +159,11 @@ internal static class SdfMeshBakeReport {
         public long Discarded;
         public long Returned;
         public long Dispatches;
+        // The sample windows a lattice too large for one job was dispatched in (SdfMeshBakeGpuWork.Sampling), and their
+        // samples: a dispatch so split counts once in Dispatches however many windows it takes. Added on the recording
+        // thread (NoteWindow).
+        public long Windows;
+        public long WindowSamples;
         public long FlyingGroups;
         public long FrameGateWaitMax;
         public long FrameGateWaitsSlow;
@@ -205,12 +215,13 @@ internal static class SdfMeshBakeReport {
             Array.Clear(array: m_stageCpuTicks);
             Array.Clear(array: m_stageCpuUnavailable);
             Array.Clear(array: m_stageAllocated);
+            Array.Clear(array: m_stageRuns);
             Array.Clear(array: KindSamples);
             Takes = IdleTakes = Batches = StopTaps = StopSamples = StopBatch = StopDrained = StopReadback = 0;
             ReadbackWaits = RefinementWaits = CopyWaits = Readmissions = 0;
             WaitingGroups = FlyingGroups = WorkingGroups = 0;
             FrameGateWaitMax = FrameGateWaitTotal = FrameGateWaitsSlow = 0;
-            Dispatches = Samples = Taps = Discarded = Returned = RefinedCells = CutEdges = Softened = Merged = Loaded = 0;
+            Dispatches = Windows = WindowSamples = Samples = Taps = Discarded = Returned = RefinedCells = CutEdges = Softened = Merged = Loaded = 0;
             Joined = JoinedLanded = JoinedAbandoned = JoinedStalled = SamplesSaved = 0;
             BoundLattices = BoundRefused = BoundWalks = BoundAffineWalks = BoundAffineSettled = BoundSkipped = MaterialsDecided = MaterialWalks = 0;
             Array.Clear(array: GateEntries);
@@ -224,6 +235,8 @@ internal static class SdfMeshBakeReport {
             m_gen1AtStart = GC.CollectionCount(generation: 1);
             m_gen2AtStart = GC.CollectionCount(generation: 2);
             m_gcIndexAtStart = GC.GetGCMemoryInfo(kind: GCKind.Any).Index;
+            CollectorWatch.Start();
+            m_collectorAtStart = CollectorWatch.Read();
             m_reclaimsAtStart = MemoryAccount.Shared.Reclaims;
             SampleHits = SampleMisses = ContourHits = ContourMisses = SimplifyHits = SimplifyMisses = 0;
         }
@@ -271,6 +284,7 @@ internal static class SdfMeshBakeReport {
             }
             _ = Interlocked.Add(location1: ref StageTicks[index], value: ticks);
             _ = Interlocked.Add(location1: ref m_stageAllocated[index], value: Math.Max(val1: 0L, val2: (GC.GetAllocatedBytesForCurrentThread() - since.Allocated)));
+            _ = Interlocked.Increment(location: ref m_stageRuns[index]);
 
             return ticks;
         }
@@ -288,7 +302,7 @@ internal static class SdfMeshBakeReport {
                     ? "unavailable"
                     : string.Create(provider: CultureInfo.InvariantCulture, handler: $"{TimeSpan.FromTicks(value: Interlocked.Read(location: ref m_stageCpuTicks[index])).TotalSeconds:0.00}s"));
 
-                return string.Create(provider: CultureInfo.InvariantCulture, handler: $"{stage.ToString().ToLowerInvariant()}:wall={wall:0.00}s/cpu={cpu}/alloc={(Interlocked.Read(location: ref m_stageAllocated[index]) / 1.0e6):0.0}MB");
+                return string.Create(provider: CultureInfo.InvariantCulture, handler: $"{stage.ToString().ToLowerInvariant()}:wall={wall:0.00}s/cpu={cpu}/alloc={(Interlocked.Read(location: ref m_stageAllocated[index]) / 1.0e6):0.0}MB/runs={Interlocked.Read(location: ref m_stageRuns[index])}");
             }));
             var takes = Math.Max(val1: 1L, val2: Takes);
             var kinds = string.Join(separator: ",", values: Enumerable.Range(start: 0, count: KindNames.Length).Select(selector: kind => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{KindNames[kind]}:{KindSamples[kind]}")));
@@ -313,7 +327,7 @@ internal static class SdfMeshBakeReport {
                 ? string.Create(provider: CultureInfo.InvariantCulture, handler: $"full-blocking:[index:{blocking.Index - m_gcIndexAtStart},pause:{PauseOf(info: blocking):0.000}s,compacted:{(blocking.Compacted ? 1 : 0)},load:{LoadOf(info: blocking)}]")
                 : "full-blocking:none");
 
-            return string.Create(provider: CultureInfo.InvariantCulture, handler: $"allocated:{((GC.GetTotalAllocatedBytes(precise: false) - m_allocatedAtStart) / 1.0e9):0.00}GB,gc-pause:{(GC.GetTotalPauseDuration() - m_pausedAtStart).TotalSeconds:0.00}s,collections:{(GC.CollectionCount(generation: 0) - m_gen0AtStart)}/{(GC.CollectionCount(generation: 1) - m_gen1AtStart)}/{(GC.CollectionCount(generation: 2) - m_gen2AtStart)},{full},latest-load:{LoadOf(info: latest)},reclaims:{(MemoryAccount.Shared.Reclaims - m_reclaimsAtStart)}");
+            return string.Create(provider: CultureInfo.InvariantCulture, handler: $"allocated:{((GC.GetTotalAllocatedBytes(precise: false) - m_allocatedAtStart) / 1.0e9):0.00}GB,gc-pause:{(GC.GetTotalPauseDuration() - m_pausedAtStart).TotalSeconds:0.00}s,collections:{(GC.CollectionCount(generation: 0) - m_gen0AtStart)}/{(GC.CollectionCount(generation: 1) - m_gen1AtStart)}/{(GC.CollectionCount(generation: 2) - m_gen2AtStart)},{full},latest-load:{LoadOf(info: latest)},reclaims:{(MemoryAccount.Shared.Reclaims - m_reclaimsAtStart)},collector:[{CollectorWatch.Describe(since: in m_collectorAtStart)}]");
 
             static double PauseOf(GCMemoryInfo info) {
                 var pause = TimeSpan.Zero;
@@ -426,7 +440,7 @@ internal static class SdfMeshBakeReport {
         // The groups that finished with no mesh, each with why: a group the bake drops renders nothing.
         var empty = string.Join(separator: "; ", values: groups.Where(predicate: static group => (group.Mesh is null)).Select(selector: static group => $"{group.Selector}: {group.Outcome}"));
 
-        Say(line: (($"[sdf.mesh-bake] done residency={residency} residency-id={residencyId} groups={groups.Count} meshes={meshes} dispatches={accounts.Dispatches} samples={accounts.Samples} discarded={accounts.Discarded} returned={accounts.Returned} taps={accounts.Taps} refined={accounts.RefinedCells} edges={accounts.CutEdges} softened={accounts.Softened} merged={accounts.Merged} loaded={accounts.Loaded} skinned={skinned} triangles={triangles} vertices={vertices} levelled={levelled}{levels} seconds={seconds:0.000}" + accounts.Describe(dispatches: dispatches)) + ((empty.Length > 0) ? $" empty=[{empty}]" : string.Empty)));
+        Say(line: (($"[sdf.mesh-bake] done residency={residency} residency-id={residencyId} groups={groups.Count} meshes={meshes} dispatches={accounts.Dispatches} samples={accounts.Samples} windows={accounts.Windows}/{accounts.WindowSamples} discarded={accounts.Discarded} returned={accounts.Returned} taps={accounts.Taps} refined={accounts.RefinedCells} edges={accounts.CutEdges} softened={accounts.Softened} merged={accounts.Merged} loaded={accounts.Loaded} skinned={skinned} triangles={triangles} vertices={vertices} levelled={levelled}{levels} seconds={seconds:0.000}" + accounts.Describe(dispatches: dispatches)) + ((empty.Length > 0) ? $" empty=[{empty}]" : string.Empty)));
     }
     /// <summary>Writes the line for a stage that held one group's worker past <see cref="SlowStageSeconds"/>, so the
     /// bake's long poles can be found; a faster stage writes nothing.</summary>
