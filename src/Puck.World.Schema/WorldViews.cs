@@ -268,12 +268,17 @@ public enum WorldSeatYawReference : byte {
 /// own body, so the row frames only the seats that satisfy it.</param>
 /// <param name="Near">The framing's near-plane distance from its eye, in world units, so nothing nearer draws (a
 /// seated avatar between the eye and what it frames); zero keeps the camera's own. Non-negative.</param>
+/// <param name="Look">Whether the seat's live look turns the row's program, as it turns a camera mode's: its orbits add
+/// the look to their angles and a look-at with no subject looks where the seat looks, so a player aims the framing (a
+/// first-person view the player runs about in). <see langword="false"/>, the default, holds the program at its authored
+/// angles.</param>
 [System.Text.Json.Serialization.JsonUnmappedMemberHandling(System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow)]
 public sealed record WorldSeatFraming(
     [property: DocumentText("a seat framing id")] string Id,
     [property: DocumentText("a camera program name")] string Program,
     BindableScalar When,
-    float Near = 0f
+    float Near = 0f,
+    bool Look = false
 );
 /// <summary>The <see cref="WorldSeatFraming"/> bounds <c>WorldDefinitionValidator</c> enforces.</summary>
 public static class WorldSeatFramingCapacity {

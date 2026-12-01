@@ -1051,6 +1051,52 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
     /// consumer cannot recover from.</remarks>
     public bool Raycast(FixedPosition origin, FixedVector3 dir, FixedQ4816 maxDist, out RayHit hit) =>
         SdfFieldMarch.Raycast(direction: dir, hit: out hit, marcher: this, maxDistance: maxDist, origin: origin);
+    /// <summary>Reads the union of one or two fields at a point, the field a set of parts answers as one (a static field's
+    /// fixed and responding parts): the lesser distance and the material of the surface it measures. Either field may
+    /// decline the point; the union declines it only when both do.</summary>
+    /// <param name="first">The field.</param>
+    /// <param name="second">A second field, or <see langword="null"/> for none.</param>
+    /// <param name="position">The point.</param>
+    /// <param name="distance">The union's signed distance, when the method returns <see langword="true"/>.</param>
+    /// <param name="material">The material id of the nearer field's surface, when the method returns
+    /// <see langword="true"/>.</param>
+    /// <returns>Whether either field answered.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="first"/> is <see langword="null"/>.</exception>
+    public static bool TryUnionDistance(IFieldEvaluator first, IFieldEvaluator? second, FixedPosition position, out FixedQ4816 distance, out int material) {
+        ArgumentNullException.ThrowIfNull(argument: first);
+
+        var found = first.TryDistance(distance: out distance, material: out material, position: position);
+
+        if ((second is not null) && second.TryDistance(distance: out var other, material: out var otherMaterial, position: position) && (!found || (other < distance))) {
+            distance = other;
+            material = otherMaterial;
+            found = true;
+        }
+        return found;
+    }
+    /// <summary>Walks a point ray through the union of one or two fields and records each solid stretch it passes
+    /// through, nearest first (<see cref="SdfRayCrossing"/>): the <c>k</c>-th surface along a line of sight is the far
+    /// side of the <c>k</c>-th crossing. The walk is the shared march's, lowered to intervals: it reads the fields through
+    /// the same samples, accepts a surface within the same band and advances by the same certified step, the smaller of
+    /// the two fields' step scales. Deterministic in the fields and the ray.</summary>
+    /// <param name="first">The field.</param>
+    /// <param name="second">A second field the ray crosses as one with <paramref name="first"/> (their lesser distance),
+    /// or <see langword="null"/> for none.</param>
+    /// <param name="origin">The ray's origin.</param>
+    /// <param name="direction">The ray's direction; any length but zero.</param>
+    /// <param name="maxDistance">The farthest distance, in world units, the walk reaches.</param>
+    /// <param name="crossings">The buffer the crossings are written to, nearest first; the walk stops once it is
+    /// full.</param>
+    /// <returns>How many crossings were written: none for a zero direction, a non-positive reach, an empty buffer or a
+    /// clear ray. A walk that ends inside a solid writes that solid last, marked open.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="first"/> is <see langword="null"/>.</exception>
+    public static int Crossings(SdfFieldEvaluator first, SdfFieldEvaluator? second, FixedPosition origin, FixedVector3 direction, FixedQ4816 maxDistance, Span<SdfRayCrossing> crossings) {
+        ArgumentNullException.ThrowIfNull(argument: first);
+
+        var sampler = new SdfFieldMarch.ExactSampler(evaluator: first, second: second);
+        var scale = ((second is null) ? first.m_stepScale : FixedQ4816.Min(x: first.m_stepScale, y: second.m_stepScale));
+        return SdfFieldMarch.Crossings(budget: SdfFieldMarch.IterationsFor(stepScale: scale), crossings: crossings, direction: direction, maxDistance: maxDistance, origin: origin, sampler: ref sampler, stepScale: scale);
+    }
     /// <inheritdoc/>
     /// <remarks>Non-convergence resolves as a hit, exactly as in
     /// <see cref="Raycast(FixedPosition, FixedVector3, FixedQ4816, out RayHit)"/>.</remarks>

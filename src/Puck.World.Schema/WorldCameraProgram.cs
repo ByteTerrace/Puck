@@ -64,6 +64,7 @@ public abstract record WorldCameraSubject {
 [System.Text.Json.Serialization.JsonDerivedType(typeof(WorldCameraProgramOp.SelectProgram), typeDiscriminator: "selectProgram")]
 [System.Text.Json.Serialization.JsonDerivedType(typeof(WorldCameraProgramOp.FirstPerson), typeDiscriminator: "firstPerson")]
 [System.Text.Json.Serialization.JsonDerivedType(typeof(WorldCameraProgramOp.Clearance), typeDiscriminator: "clearance")]
+[System.Text.Json.Serialization.JsonDerivedType(typeof(WorldCameraProgramOp.Cut), typeDiscriminator: "cut")]
 [System.Text.Json.Serialization.JsonPolymorphic(TypeDiscriminatorPropertyName = "$type")]
 public abstract record WorldCameraProgramOp {
     private WorldCameraProgramOp() {
@@ -76,6 +77,7 @@ public abstract record WorldCameraProgramOp {
         Blend => "blend",
         ClampPitch => "clampPitch",
         Clearance => "clearance",
+        Cut => "cut",
         Dynamics => "dynamics",
         FieldOfView => "fieldOfView",
         FirstPerson => "firstPerson",
@@ -171,6 +173,36 @@ public abstract record WorldCameraProgramOp {
         BindableScalar ObstructedTargetSkin,
         DocumentVector3? CloseTargetOffset = null
     ) : WorldCameraProgramOp;
+    /// <summary>
+    /// <para>Cuts the view just past the <paramref name="Surface"/>-th surface its centre ray crosses: the seat walks the
+    /// ray from the eye through the static geometry it holds and moves the near plane to the far side of that surface
+    /// plus <paramref name="Skin"/>, so every wall before it is seen through and the geometry beyond draws as usual. The
+    /// cut holds the wall it focuses while the ray still crosses that wall, so running and turning keep it steady: it
+    /// takes another wall only when its wall leaves the line (no crossing within <paramref name="Hold"/> of where the
+    /// wall stood) or the surface number changes, and every such change eases on the program's
+    /// <see cref="Dynamics"/>. With fewer surfaces on the line than asked for, it cuts past the last one; with none, or a
+    /// surface number below one, it cuts nothing. The geometry seen through is the static field the client holds; what
+    /// stands behind a wall draws only as the authority discloses it. At most one per program; read by a seat's camera
+    /// (its chase rig, a camera mode's program, or a held framing's).</para>
+    /// <para>Every parameter is a literal or a <c>state.&lt;row&gt;[.&lt;key&gt;]</c> binding. Distances are metres.</para>
+    /// </summary>
+    /// <param name="Surface">The surface the cut lies past, counted from the eye: one is the first wall, rounded to the
+    /// nearest whole number.</param>
+    /// <param name="Skin">How far past the surface's far side the near plane lies, so the surface's own back is not
+    /// drawn edge-on.</param>
+    /// <param name="Reach">The farthest the centre ray is walked; a wall beyond it is never cut.</param>
+    /// <param name="Hold">How far the focused wall's far side may move along the ray between two frames, past what the
+    /// eye's own travel explains, and still be the same wall.</param>
+    /// <param name="LeadFieldOfView">The field of view, in radians, the view is heading to (a zoom's stored target,
+    /// <c>.$target</c>), which the residency is asked to make ready with the cut's own goal before the view eases onto
+    /// them; absent leads with the drawn field of view.</param>
+    public sealed record Cut(
+        BindableScalar Surface,
+        BindableScalar Skin,
+        BindableScalar Reach,
+        BindableScalar Hold,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] BindableScalar? LeadFieldOfView = null
+    ) : WorldCameraProgramOp;
     /// <summary>Orbits the eye about its pivot. <paramref name="Yaw"/> and <paramref name="Pitch"/> are live-bindable
     /// like <see cref="FieldOfView"/>'s field of view: a seat rig whose yaw reads a state cell turns the CAMERA when that cell
     /// changes — look behind is <c>state.look.behind</c> flipping between 0 and π — while the seat's facing (what
@@ -250,16 +282,33 @@ public abstract record WorldCameraProgramOp {
 /// <param name="Program">The candidate program's name — the same blend namespace <see cref="WorldCameraProgramOp.Blend"/>
 /// resolves against (every <c>cameras[].rig</c>, plus <c>views.seatRig</c>/<c>views.programs</c>).</param>
 public sealed record WorldCameraSelectCase(long Value, [property: DocumentText("a camera program name")] string Program);
+/// <summary>What temporal history a view keeps while a camera program frames it (<see cref="WorldCameraProgram.History"/>):
+/// an author's trade between a view that resolves its samples over frames and one that does no temporal work at all.
+/// Either way a pixel a cut or a moved near plane uncovers never shows the surface that stood in front of it.</summary>
+[System.Text.Json.Serialization.JsonConverter(typeof(StrictEnumConverter<WorldCameraHistory>))]
+public enum WorldCameraHistory {
+    /// <summary>The view keeps its temporal history: it jitters and resolves its samples over frames, and a pixel a cut
+    /// uncovers starts its history afresh, because every history read is validated against the surface the pixel shows
+    /// now.</summary>
+    Kept,
+    /// <summary>The view keeps no temporal history while the program frames it: it renders its view's non-temporal
+    /// passes, with no jitter, resolve history, stationary window, reflection reuse or probe reuse, so nothing is
+    /// computed and discarded. Entering and leaving the program changes the view's pass graph.</summary>
+    None,
+}
 /// <summary>An authored camera program — the ordered op list a rig resolves through every frame.</summary>
 /// <param name="Name">The stable name a <see cref="WorldCameraProgramOp.Blend"/> op selects this program by.</param>
 /// <param name="Version">The instruction-set version.</param>
 /// <param name="Operations">The selected ops, in authored evaluation order.</param>
 /// <param name="Bloom">The camera's optical scatter override; absent inherits the world.</param>
+/// <param name="History">What temporal history the view keeps while this program frames it; absent keeps the view's
+/// own (<see cref="WorldCameraHistory.Kept"/>).</param>
 public sealed record WorldCameraProgram(
     [property: DocumentText("a camera program name")] string Name,
     [property: DocumentText("a schema or program version")] string Version,
     IReadOnlyList<WorldCameraProgramOp> Operations,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] Puck.Hosting.CameraBloom? Bloom = null
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] Puck.Hosting.CameraBloom? Bloom = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] WorldCameraHistory? History = null
 ) {
     /// <summary>The supported camera-program instruction-set version.</summary>
     public const string CurrentVersion = "puck.camera.program.v1";

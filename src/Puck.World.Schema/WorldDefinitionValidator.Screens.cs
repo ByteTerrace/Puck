@@ -382,6 +382,7 @@ public static partial class WorldDefinitionValidator {
         var seenSelect = false;
         var seenFirstPerson = false;
         var seenClearance = false;
+        var seenCut = false;
         var aimedAtSubject = false;
 
         for (var index = 0; (index < operations.Count); index++) {
@@ -447,6 +448,25 @@ public static partial class WorldDefinitionValidator {
                         errors: errors,
                         path: opPath
                     );
+
+                    break;
+                case WorldCameraProgramOp.Cut cut:
+                    if (seenCut) {
+                        errors.Add(item: $"{opPath} is a second 'cut' op — at most one is admitted.");
+                    }
+
+                    seenCut = true;
+                    foreach (var (field, scalar) in (ReadOnlySpan<(WorldValueField, BindableScalar)>)[
+                        (WorldValueFields.CutSurface, cut.Surface),
+                        (WorldValueFields.CutSkin, cut.Skin),
+                        (WorldValueFields.CutReach, cut.Reach),
+                        (WorldValueFields.CutHold, cut.Hold),
+                    ]) {
+                        JudgeScalar(definition: definition, errors: errors, field: field, path: $"{opPath}.{field.Name}", scalar: scalar);
+                    }
+                    if (cut.LeadFieldOfView is { } lead) {
+                        JudgeScalar(definition: definition, errors: errors, field: WorldValueFields.CutLeadFieldOfView, path: $"{opPath}.leadFieldOfView", scalar: lead);
+                    }
 
                     break;
                 case WorldCameraProgramOp.LookAt lookAt:

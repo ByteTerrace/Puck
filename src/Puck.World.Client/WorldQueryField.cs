@@ -80,6 +80,16 @@ public sealed class WorldQueryField {
     private static bool CastPart(SdfFieldEvaluator part, FixedPosition origin, FixedVector3 dir, FixedQ4816? radius, FixedQ4816 maxDist, out RayHit hit) => ((radius is { } sphere)
         ? part.SphereCast(dir: dir, hit: out hit, maxDist: maxDist, origin: origin, radius: sphere)
         : part.Raycast(dir: dir, hit: out hit, maxDist: maxDist, origin: origin));
+    /// <summary>Walks a point ray through the union and records each solid stretch it passes through, nearest first
+    /// (<see cref="SdfFieldEvaluator.Crossings"/>): the far side of the <c>k</c>-th is the <c>k</c>-th surface the ray
+    /// sees through.</summary>
+    /// <param name="origin">The ray's origin.</param>
+    /// <param name="dir">The ray's direction.</param>
+    /// <param name="maxDist">The farthest distance walked.</param>
+    /// <param name="crossings">The buffer the crossings are written to.</param>
+    /// <returns>How many crossings were written.</returns>
+    public int Crossings(FixedPosition origin, FixedVector3 dir, FixedQ4816 maxDist, Span<SdfRayCrossing> crossings) =>
+        SdfFieldEvaluator.Crossings(crossings: crossings, direction: dir, first: Fixed, maxDistance: maxDist, origin: origin, second: Responding);
     /// <summary>Tests whether a sphere overlaps any part (<see cref="IWorldQuery.Overlap"/>).</summary>
     /// <param name="center">The sphere's center.</param>
     /// <param name="radius">The sphere's radius.</param>
@@ -90,15 +100,8 @@ public sealed class WorldQueryField {
     /// <param name="position">The point.</param>
     /// <param name="distance">The distance, metres, or default where no part answered.</param>
     /// <returns>Whether any part answered: a part with no shape, or a point outside its frame, answers nothing.</returns>
-    public bool TryDistance(FixedPosition position, out FixedQ4816 distance) {
-        var found = Fixed.TryDistance(distance: out distance, material: out _, position: position);
-
-        if ((Responding is { } responding) && responding.TryDistance(distance: out var other, material: out _, position: position) && (!found || (other < distance))) {
-            distance = other;
-            found = true;
-        }
-        return found;
-    }
+    public bool TryDistance(FixedPosition position, out FixedQ4816 distance) =>
+        SdfFieldEvaluator.TryUnionDistance(distance: out distance, first: Fixed, material: out _, position: position, second: Responding);
     /// <summary>Reads the surface normal at a point from the part whose surface is nearer it.</summary>
     /// <param name="position">The point.</param>
     /// <param name="normal">The unit normal, or default.</param>

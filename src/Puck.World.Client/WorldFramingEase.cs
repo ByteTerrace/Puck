@@ -3,11 +3,14 @@ using Puck.SdfVm.Views;
 namespace Puck.World.Client;
 
 /// <summary>
-/// The weight a seat camera eases between its ordinary framing (0) and an engaged framing (1) by, timed by the seat
-/// rig's own reported dynamics: a second-order response toward the goal each frame, settling exactly onto it once
-/// within a thousandth, and cutting straight to it when the rig reports no dynamics. Presentation only.
+/// One eased value of a seat camera's framing, timed by a rig's reported dynamics: a second-order response toward the
+/// goal each frame, settling exactly onto it once within a thousandth, and cutting straight to it when the rig reports
+/// no dynamics. A bounded ease is a weight in [0, 1] between the seat's ordinary framing (0) and an engaged framing (1);
+/// an unbounded one is any distance, such as how far a cut stands from the wall it now focuses (<see cref="Shift"/>).
+/// Presentation only.
 /// </summary>
-public sealed class WorldFramingEase {
+/// <param name="bounded">Whether the value is a weight held in [0, 1].</param>
+public sealed class WorldFramingEase(bool bounded = true) {
     // The weight within this of its goal settles onto it, so a finished ease is exactly the seat camera or the framing.
     private const float SettleEpsilon = 1e-3f;
 
@@ -64,13 +67,23 @@ public sealed class WorldFramingEase {
             velocity = 0f;
         }
 
-        m_weight = Math.Clamp(
-            max: 1f,
-            min: 0f,
-            value: weight
-        );
+        m_weight = (bounded
+            ? Math.Clamp(
+                max: 1f,
+                min: 0f,
+                value: weight
+            )
+            : weight);
         m_velocity = velocity;
 
         return m_weight;
+    }
+    /// <summary>Moves the value by an amount and keeps its motion, so an ease whose goal is rebased (a cut that takes
+    /// another wall) carries on from where it stood without a jump in value or speed.</summary>
+    /// <param name="by">The amount; a bounded ease holds the result in [0, 1].</param>
+    public void Shift(float by) {
+        var value = (m_weight + by);
+
+        m_weight = (bounded ? Math.Clamp(max: 1f, min: 0f, value: value) : value);
     }
 }

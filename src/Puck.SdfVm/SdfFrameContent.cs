@@ -45,6 +45,14 @@ public readonly record struct SdfFrameContent(SdfProgram Program, bool ProgramCh
     /// height its sizes are measured in (<see cref="SdfViewSnapshot.DemandHeight"/>), since its region places it in
     /// the other residency's output. Empty, the default, for a frame whose world no other residency shows.</summary>
     public IReadOnlyList<SdfViewSnapshot> DemandViews { get; init; } = [];
+    /// <summary>Where this frame's views are heading: each a view of this frame whose camera is easing toward another
+    /// (a cut moving to another wall, a zoom narrowing), at the camera it is heading to. They render nothing and are
+    /// demand points alone (<see cref="SdfMeshDemand"/>), read after the frame's views, so what a view is about to
+    /// reveal is demanded at the tier it will be drawn at before the view reaches it. Unlike
+    /// <see cref="DemandViews"/>, they say nothing about which residency draws the world. Borrowed until the producer's
+    /// next capture, as <see cref="Views"/> is. Empty, the default, for a frame whose views stand where they are
+    /// going.</summary>
+    public IReadOnlyList<SdfViewSnapshot> AnticipatedViews { get; init; } = [];
     /// <summary>What names the world this frame draws among the presentation's residencies, compared by reference: the
     /// residency that draws the world for the presentation (a frame with no <see cref="DemandViews"/>) and each that
     /// draws a second scene of it (a frame that carries them) hold the same object. A second scene's bake draws each

@@ -118,6 +118,17 @@ public abstract record SdfCameraOp {
         SdfCameraScalar MinimumBoom, SdfCameraScalar FadeStart, SdfCameraScalar FadeEnd, Vector3? CloseTargetOffset,
         SdfCameraScalar CloseTargetStartFraction, SdfCameraScalar CloseTargetFullFraction, SdfCameraScalar NearMargin,
         SdfCameraScalar RetractionSkin, SdfCameraScalar ObstructedTargetSkin) : SdfCameraOp;
+    /// <summary>Reports where the view's near plane cuts through the walls on its centre ray, resolved as
+    /// <see cref="SdfCameraPose.Cut"/>. It never moves the resolved pose: finding the surfaces is the caller's, which
+    /// alone holds the geometry.</summary>
+    /// <param name="Surface">The surface the cut lies past, counted from the eye; below one cuts nothing.</param>
+    /// <param name="Skin">How far past the surface's far side the near plane lies, in metres.</param>
+    /// <param name="Reach">The farthest the centre ray is walked, in metres.</param>
+    /// <param name="Hold">How far the focused wall may move along the ray between frames and still be held, in
+    /// metres.</param>
+    /// <param name="LeadFieldOfView">The field of view the view is heading to, in radians; zero or less leads with the
+    /// drawn one.</param>
+    public sealed record Cut(SdfCameraScalar Surface, SdfCameraScalar Skin, SdfCameraScalar Reach, SdfCameraScalar Hold, SdfCameraScalar LeadFieldOfView) : SdfCameraOp;
     /// <summary>Places the eye by orbiting the current subject's pose.</summary>
     /// <param name="Distance">The orbit distance.</param>
     /// <param name="Yaw">The orbit heading in radians.</param>
@@ -247,7 +258,18 @@ public readonly record struct SdfCameraPose(Vector3 Eye, Vector3 Target, float F
     public SdfCameraClearance? Clearance { get; init; }
     /// <summary>The winning program's first-person destination and transition, if authored.</summary>
     public SdfCameraFirstPerson? FirstPerson { get; init; }
+    /// <summary>The winning program's cut through the walls on its centre ray, or <see langword="null"/> when it
+    /// authors none.</summary>
+    public SdfCameraCut? Cut { get; init; }
 }
+/// <summary>One frame's resolved <see cref="SdfCameraOp.Cut"/>: every parameter a number.</summary>
+/// <param name="Surface">The surface the cut lies past, counted from the eye; zero cuts nothing.</param>
+/// <param name="Skin">How far past the surface's far side the near plane lies, in metres.</param>
+/// <param name="Reach">The farthest the centre ray is walked, in metres.</param>
+/// <param name="Hold">How far the focused wall may move along the ray between frames and still be held, in metres.</param>
+/// <param name="LeadFieldOfView">The field of view the view is heading to, in radians, or zero to lead with the drawn
+/// one.</param>
+public readonly record struct SdfCameraCut(int Surface, float Skin, float Reach, float Hold, float LeadFieldOfView);
 /// <summary>A first-person eye point in the reference body's local axes at full size, with its authored request
 /// and transition parameters. The host applies the body's presented pose and live scale.</summary>
 public readonly record struct SdfCameraFirstPerson(Vector3 EyePoint, bool Active, float TransitionSeconds, float HideRadius);
@@ -380,6 +402,7 @@ public static class SdfCameraProgramEvaluator {
         var dynamics = SdfCameraDynamics.None;
         SdfCameraClearance? clearance = null;
         SdfCameraFirstPerson? firstPerson = null;
+        SdfCameraCut? cut = null;
         // The latest look-at that aimed at a subject: where its subject stood, its target offset and their axes, which a
         // clearance's close target is placed against.
         var aimed = false;
@@ -396,6 +419,18 @@ public static class SdfCameraProgramEvaluator {
                     firstPerson = new SdfCameraFirstPerson(firstPersonOp.EyePoint,
                         (firstPersonOp.Active.Resolve(scalars: scalars) >= 0.5f),
                         firstPersonOp.TransitionSeconds, firstPersonOp.HideRadius);
+                    break;
+                case SdfCameraOp.Cut cutOp:
+                    var surface = cutOp.Surface.Resolve(scalars: scalars);
+
+                    cut = new SdfCameraCut(
+                        Hold: cutOp.Hold.Resolve(scalars: scalars),
+                        LeadFieldOfView: cutOp.LeadFieldOfView.Resolve(scalars: scalars),
+                        Reach: cutOp.Reach.Resolve(scalars: scalars),
+                        Skin: cutOp.Skin.Resolve(scalars: scalars),
+                        Surface: ((float.IsFinite(f: surface) && (surface >= 0.5f)) ? ((int)MathF.Min(x: MathF.Round(x: surface), y: int.MaxValue)) : 0)
+                    );
+
                     break;
                 case SdfCameraOp.Anchor anchor:
                     subject = ResolveSubject(
@@ -569,6 +604,8 @@ public static class SdfCameraProgramEvaluator {
                         ? SdfCameraClearance.Lerp(from: in clearanceA, to: in clearanceB, weight: weight)
                         : (resolvedA.Clearance ?? resolvedB.Clearance));
                     firstPerson = ((weight < 0.5f) ? resolvedA.FirstPerson : resolvedB.FirstPerson);
+                    // A surface count has no halfway: the nearer side's cut stands, as its first-person request does.
+                    cut = ((weight < 0.5f) ? resolvedA.Cut : resolvedB.Cut);
                     target = Vector3.Lerp(
                         amount: weight,
                         value1: resolvedA.Target,
@@ -608,6 +645,7 @@ public static class SdfCameraProgramEvaluator {
                     dynamics = resolvedSelect.Dynamics;
                     clearance = resolvedSelect.Clearance;
                     firstPerson = resolvedSelect.FirstPerson;
+                    cut = resolvedSelect.Cut;
                     haveTarget = true;
 
                     break;
@@ -621,7 +659,7 @@ public static class SdfCameraProgramEvaluator {
             Target: (haveTarget
             ? target
             : (eye + (Forward(orientation: subject.Orientation) * DefaultFocusDistance)))
-        ) { Clearance = clearance, FirstPerson = firstPerson };
+        ) { Clearance = clearance, Cut = cut, FirstPerson = firstPerson };
     }
     private static Vector3 Forward(Quaternion orientation) => Vector3.Transform(
         rotation: orientation,
@@ -712,6 +750,9 @@ public sealed class SdfCameraProgramRig : ISdfCameraRig {
     public SdfCameraClearance? Clearance { get; private set; }
     /// <summary>The last resolved program's first-person destination.</summary>
     public SdfCameraFirstPerson? FirstPerson { get; private set; }
+    /// <summary>Gets the last resolved program's cut through the walls on its centre ray, or <see langword="null"/>
+    /// when it authors none.</summary>
+    public SdfCameraCut? Cut { get; private set; }
     /// <summary>Gets the live look sample added to every <see cref="SdfCameraOp.Orbit"/> that applies it.</summary>
     public SdfCameraLook Look { get; set; }
     /// <summary>Gets the compiled set this rig resolves.</summary>
@@ -750,6 +791,7 @@ public sealed class SdfCameraProgramRig : ISdfCameraRig {
         Dynamics = pose.Dynamics;
         Clearance = pose.Clearance;
         FirstPerson = pose.FirstPerson;
+        Cut = pose.Cut;
 
         return pose;
     }

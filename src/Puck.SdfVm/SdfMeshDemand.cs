@@ -194,8 +194,9 @@ public sealed class SdfMeshDemand {
     private long m_version;
 
 
-    /// <summary>Reads the demand points from a frame's views, and after them from the views of its world another residency
-    /// renders (<see cref="SdfFrameContent.DemandViews"/>): each view's eye, and its pixels a metre one metre in front of
+    /// <summary>Reads the demand points from a frame's views, after them from the views of its world another residency
+    /// renders (<see cref="SdfFrameContent.DemandViews"/>), and last from where its views are heading
+    /// (<see cref="SdfFrameContent.AnticipatedViews"/>): each view's eye, and its pixels a metre one metre in front of
     /// it, from the height its sizes are measured in (<see cref="SdfViewSnapshot.DemandHeight"/>) or else its share of
     /// the output's height, and its field of view. A view that demands only inside its frustum
     /// demands nothing of a box wholly outside it, widened by
@@ -223,7 +224,8 @@ public sealed class SdfMeshDemand {
     private void Stage(SdfFrame frame, uint height) {
         var views = frame.Views;
         var others = frame.Content.DemandViews;
-        var total = (views.Count + others.Count);
+        var ahead = frame.Content.AnticipatedViews;
+        var total = (views.Count + others.Count + ahead.Count);
         var count = 0;
         var undisplayed = 0;
 
@@ -235,7 +237,9 @@ public sealed class SdfMeshDemand {
             Array.Resize(array: ref m_stagedCuts, newSize: capacity);
         }
         for (var index = 0; (index < total); index++) {
-            var view = ((index < views.Count) ? views[index] : others[index - views.Count]);
+            var view = ((index < views.Count)
+                ? views[index]
+                : ((index < (views.Count + others.Count)) ? others[index - views.Count] : ahead[index - views.Count - others.Count]));
             var camera = view.Camera;
             var tan = camera.TanHalfFieldOfView;
 
