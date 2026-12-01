@@ -106,9 +106,13 @@ public sealed partial class WorldBody {
 
         // An exclusive move owns the translation: the step starts from where the body stands, whatever its program
         // integrated, and the body carries no velocity out of the move but what it gains after it ends. It is off its
-        // support for the move's whole length, so the ground snap never holds it to the surface it is leaving.
+        // support for the move's whole length, so the ground snap never holds it to the surface it is leaving. The
+        // contact resolve after this proposal writes the step's velocity back into the channels
+        // (ResolveProgramContacts), so the step's velocity is the move's too: zero, or the exit velocity on its last
+        // tick, never what the program integrated from the velocity the body held as the move began.
         if (m_timedMove.Motion.Exclusive) {
             scratch.NextPosition = m_position;
+            scratch.Velocity = FixedVector3.Zero;
             m_planarVelocity = FixedVector3.Zero;
             m_verticalVelocity = FixedQ4816.Zero;
             m_verticalVelocityAccumulator.Reset();
@@ -132,6 +136,7 @@ public sealed partial class WorldBody {
             // An exclusive move ends at rest unless it hands the body on at a speed.
             if (m_timedMove.Motion.Exclusive) {
                 m_planarVelocity = m_timedMove.ExitVelocity;
+                scratch.Velocity = m_timedMove.ExitVelocity;
             }
 
             m_timedMove = default;
