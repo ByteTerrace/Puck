@@ -335,8 +335,8 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     /// <summary>Returns whether this client mirrors an endpoint's world, so that world's bodies, poses and rows are this
     /// client's own: the endpoint is an authority this process steps (<see cref="WorldAuthorityEndpoint.ClockOwnedHere"/>)
     /// under the identity this client's deliveries are stamped with. The one test of "the boot presentation's own world":
-    /// an authority in another process is never mirrored here, even when it carries the same identity (both halves of a
-    /// pair boot one staged document, whose <c>host.authorityNamespace</c> each takes as its identity).</summary>
+    /// an authority in another process is never mirrored here, even were it to carry the same identity (a join
+    /// that would make it so is refused at the handshake, by name).</summary>
     /// <param name="endpoint">The endpoint.</param>
     /// <returns><see langword="true"/> when the endpoint's world is the one this client mirrors.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="endpoint"/> is <see langword="null"/>.</exception>
@@ -345,6 +345,14 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
 
         return (endpoint.ClockOwnedHere && string.Equals(a: endpoint.Authority, b: m_authority, comparisonType: StringComparison.Ordinal));
     }
+    /// <summary>Returns whether two document identities name one document. An unstamped definition (a placeholder the
+    /// authority has not yet delivered over) names no document, so two of them are never the same one: the one test every
+    /// presentation read of "the same document" asks.</summary>
+    /// <param name="left">One definition's <see cref="WorldDefinition.DocumentId"/>.</param>
+    /// <param name="right">The other's.</param>
+    /// <returns><see langword="true"/> when both are stamped and equal.</returns>
+    public static bool SameDocument(string? left, string? right) =>
+        (left is { Length: > 0 }) && string.Equals(a: left, b: right, comparisonType: StringComparison.Ordinal);
     /// <summary>The client's own world definition: the boot definition, then whatever the authority last delivered after
     /// an applied mutation batch or swap, each adopted through the state view so every state-bound value in it reads the
     /// cells this client was delivered, never the authority's arena. The frame source reads scene/screens from here on

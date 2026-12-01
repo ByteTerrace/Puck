@@ -1251,6 +1251,12 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
         // boot world included. An IO failure here is a refusal like any other; nothing about it is worth the whole
         // session.
         try {
+            // A declared namespace is the identity entity addresses and custody are keyed by, so a second world declaring one
+            // this host already answers to would silently replace the first as a custody peer: it is refused by name.
+            if ((definition!.Host.AuthorityNamespace is { Length: > 0 } declared) && m_custodyPeers.ContainsKey(key: declared)) {
+                throw new InvalidOperationException(message: $"its document declares host.authorityNamespace '{declared}', which another world in this federation already answers to; two worlds cannot share a namespace");
+            }
+
             var server = new WorldServer(
                 definition: definition!,
                 population: new WorldPopulation(definition: definition!),

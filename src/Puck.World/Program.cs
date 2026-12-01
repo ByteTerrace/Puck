@@ -207,6 +207,12 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         DefaultValueFactory = static _ => null,
         Description = "A deployment-secret file holding this authority's own PKCS8 ECDSA P-256 private key (raw DER bytes) — the SignsDirectly signing identity peers pin against this world's host.authority (or its \"boot\" instance identity when host.authority is absent). Absent disables federation while leaving ordinary admitted-peer listening available.",
     };
+    // This run's own name in the federation, for a client of a world whose document names the authority it joins: the
+    // document's host.authorityNamespace is that authority's, so a client booting the same document signs under its own.
+    var federationSubjectOption = new Option<string?>(name: "--federation-subject") {
+        DefaultValueFactory = static _ => null,
+        Description = "The subject this world signs its federation claims under, which its admitted peers' rows name: its own namespace in the federation, never the authority's. Requires --federation-key-file. Absent uses the document's host.authorityNamespace, else the boot instance's name.",
+    };
     var peerJitterMsOption = new Option<int?>(name: "--peer-jitter-ms") {
         CustomParser = static result => {
             if ((result.Tokens.Count == 1) && int.TryParse(s: result.Tokens[0].Value, provider: System.Globalization.CultureInfo.InvariantCulture, result: out var jitter) && (jitter >= 0) && (jitter <= 2000)) {
@@ -274,6 +280,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         controlOption,
         devicesOption,
         federationKeyFileOption,
+        federationSubjectOption,
         peerJitterMsOption,
         peerJitterSeedOption,
         authenticationConfigFileOption,
@@ -578,9 +585,11 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         // The exact fallback WorldServer.AuthorityIdentity itself applies for the boot instance (host.authorityNamespace absent
         // means "colocated with the resolver", per its own doc comment) — reusing it here means authoring a signing key
         // never has to also change what every LOCAL entity in this world is addressed under.
-        var federationSubject = ((worldSource.Definition.Host.AuthorityNamespace is { Length: > 0 } authored)
-            ? authored
-            : Puck.World.WorldDefinitionLoader.BootInstanceName
+        var federationSubject = ((parseResult.GetValue(option: federationSubjectOption) is { Length: > 0 } named)
+            ? named
+            : ((worldSource.Definition.Host.AuthorityNamespace is { Length: > 0 } authored)
+                ? authored
+                : Puck.World.WorldDefinitionLoader.BootInstanceName)
         );
         var clientSession = (((connectTarget is not null) && ((parseResult.GetValue(option: listenOption) ?? worldSource.Definition.Host.Listen) is null))
             ? Guid.NewGuid()
