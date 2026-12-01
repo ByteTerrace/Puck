@@ -285,7 +285,6 @@ public static class SdfMeshAudit {
     private const float GradientCells = 0.125f;
     // A triangle is a sliver when twice its area over its longest edge squared falls below this: a height under a
     // twentieth of that edge.
-    private const float SliverRatio = 0.05f;
     // A flipped triangle or a fold whose smallest height is under this share of the mesh's cell lies between two rows of
     // vertices a few hundredths of a cell apart along a crease; under a whole cell, it lies on a face narrower than the cell.
     private const float CreaseSliverHeight = 0.1f;
@@ -524,7 +523,7 @@ public static class SdfMeshAudit {
 
             var ratio = ((longest <= 0f) ? 0f : (cross.Length() / longest));
 
-            sliver[triangle] = (ratio < SliverRatio);
+            sliver[triangle] = (ratio < SdfContourFacing.SliverRatio);
             heights[triangle] = ((longest > 0f) ? (cross.Length() / MathF.Sqrt(x: longest)) : 0f);
             faceNormals[triangle] = FaceNormal(a: a, b: b, c: c);
             centroids[triangle] = centroid;

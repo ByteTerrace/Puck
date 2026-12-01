@@ -2506,7 +2506,7 @@ public sealed partial class SdfMeshPathBake {
             factor = Math.Max(val1: factor, val2: ownFactor);
         }
 
-        factor = Math.Max(factor, AddGapRegions(group, spacing, regions, tierCell));
+        AddGapRegions(group, spacing, regions, tierCell);
 
         return new FinalLattice(lattice: lattice, allocator: group.Allocator, owner: group.Memory) {
             Factor = factor,
@@ -2745,7 +2745,8 @@ public sealed partial class SdfMeshPathBake {
         var (x, y, z) = final.Lattice.Dims;
         var fine = (fineSamples ?? final.PlannedFine ?? SdfSampledLattice.FineSampleBound(factor: ThinSplit(final: final, factor: FactorOf(final: final)), samplesX: x, samplesY: y, samplesZ: z));
 
-        return checked(((((long)final.Lattice.Samples) + fine) * WorkspaceBytesPerSample));
+        var gapSlots = fineSamples == 0L ? 0L : (final.Sampled?.PlannedGapSlotBytes ?? 0L);
+        return checked(((((long)final.Lattice.Samples) + fine) * WorkspaceBytesPerSample) + gapSlots);
     }
     // The room a group's admission must leave beside it: its refinement's peak with no fine sample past what the admission
     // holds, the least its refinement asks of the door, and one readback window for the answers of the groups in flight.

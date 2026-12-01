@@ -16,6 +16,9 @@ namespace Puck.SignedDistance.Baking;
 /// vertex has already turned.
 /// </summary>
 public static class SdfContourFacing {
+    /// <summary>The triangle height as a share of its longest edge below which a triangle is a sliver.</summary>
+    public const float SliverRatio = 0.05f;
+
     // The cosine between a triangle's facing and its lattice edge within which the triangle lies edge-on to the edge and
     // its corners' patches judge it: fifteen degrees. A quad squashed into a neighbouring face lies in that face to
     // within its vertices' rounding, which over a strip a few hundredths of a cell wide tilts a triangle several
