@@ -291,15 +291,35 @@ void sdfShadeExecute(SdfShadeBinding binding, uint phase, SdfShadeStamp stamp, S
 
         return EmitValues(phase: phase, plan: null, program: program);
     }
+    /// <summary>Returns the values a program's light phase carries across the light walk: the invariant values, other than
+    /// constants, that a light-dependent value or a light output reads, each one 16-byte slot of
+    /// <c>SdfShadeCarry</c> computed once a pixel before the walk.</summary>
+    /// <param name="program">The program.</param>
+    /// <returns>The carried values; zero for a program with no light phase.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="program"/> is <see langword="null"/>.</exception>
+    public static int CarriedValues(SdfShadeProgram program) {
+        ArgumentNullException.ThrowIfNull(program);
+
+        return LightPlan.Of(program: program).Carried.Length;
+    }
 
     // A program's light phase split for the walk: Invariant marks each value that reads no light input (a constant, a
     // parameter, a stamp member of another phase, or an op over such values only), and Carried lists, in order, the
     // invariant values other than constants that a light-dependent value or an output reads, which the carry holds.
     // Constants are re-emitted where they are read, costing no carried register.
-    internal sealed record LightPlan(bool[] Invariant, int[] Carried) {
+    //
+    // Rematerialized marks the invariant values each light recomputes rather than carries: a constant, a parameter (a
+    // read of the material's slice), a stamp input (which the walk's own surface state holds live already), or an op of
+    // at most RematerializedWork; such an op reads its operands per light, so an expensive invariant operand is carried in
+    // its place. A carried value is a register live across the whole walk, where the views kernels' registers peak, so a
+    // few cheap instructions a light cost less than the occupancy a register held across the loop takes.
+    internal sealed record LightPlan(bool[] Invariant, bool[] Rematerialized, int[] Carried) {
+        private const uint RematerializedWork = 8u;
+
         public static LightPlan Of(SdfShadeProgram program) {
             var values = program.Straight.Phases[(int)SdfShadePhase.Light];
             var invariant = new bool[values.Count];
+            var rematerialized = new bool[values.Count];
 
             for (var i = 0; (i < values.Count); i++) {
                 var value = values[i];
@@ -309,15 +329,20 @@ void sdfShadeExecute(SdfShadeBinding binding, uint phase, SdfShadeStamp stamp, S
                     SdfShadeOp.Input => (SdfShadeOps.Inputs[(int)value.Immediate].Phase != SdfShadePhase.Light),
                     _ => value.Operands.All(predicate: operand => invariant[operand.Index]),
                 };
+                rematerialized[i] = value.Op switch {
+                    SdfShadeOp.Constant or SdfShadeOp.Parameter => true,
+                    SdfShadeOp.Input => invariant[i],
+                    _ => (invariant[i] && ((SdfShadeOps.Get(op: value.Op).Work - SdfShadeOps.DispatchWork) <= RematerializedWork)),
+                };
             }
             var read = new bool[values.Count];
 
             for (var i = 0; (i < values.Count); i++) {
-                if (invariant[i]) { continue; }
+                if (invariant[i] && !rematerialized[i]) { continue; }
                 foreach (var operand in values[i].Operands) { read[operand.Index] = true; }
             }
             foreach (var output in program.Straight.Outputs.Where(predicate: static o => (o.Phase == SdfShadePhase.Light))) { read[output.Value.Index] = true; }
-            return new(invariant, [.. Enumerable.Range(start: 0, count: values.Count).Where(predicate: i => (invariant[i] && read[i] && (values[i].Op != SdfShadeOp.Constant)))]);
+            return new(invariant, rematerialized, [.. Enumerable.Range(start: 0, count: values.Count).Where(predicate: i => (invariant[i] && read[i] && !rematerialized[i]))]);
         }
     }
 
@@ -331,7 +356,7 @@ void sdfShadeExecute(SdfShadeBinding binding, uint phase, SdfShadeStamp stamp, S
         for (var i = 0; (i < values.Count); i++) {
             var value = values[i];
 
-            if ((plan is null) || (carryOnly ? plan.Invariant[i] : !plan.Invariant[i] || (value.Op == SdfShadeOp.Constant))) {
+            if ((plan is null) || (carryOnly ? plan.Invariant[i] : (!plan.Invariant[i] || plan.Rematerialized[i]))) {
                 AppendValue(program: program, text: text, value: value);
                 operations++;
             } else if (!carryOnly && (Array.IndexOf(array: plan.Carried, value: i) is var slot and >= 0)) {
