@@ -391,6 +391,40 @@ camera. The lab's air is clear (a fog density of 0.0002 a metre) so a mark reads
 at 40 m. A sign outside the stage's doorway says where each station lies. Settled when the bake is done; the look stage
 is judged in stills, everything else in motion.
 
+### Physics
+
+[physics.puck](physics.puck): how bodies meet ground and each other, on a studio floor under the held midday. The
+lab only lays out the standard's pieces: the courses of
+[contact-course.puck](../../standard/contact-course.puck), the rigid pieces of
+[kits.puck](../../standard/kits.puck) (`pieceKit`, `rigidPiece`) under the soft-contact response of
+[physics.puck](../../standard/physics.puck).
+
+North of the hero spawn, along one foot line, the walker's courses: step-ups from 0.1 to 0.5 m about her 0.3 m step
+height, slabs from 10 to 70 degrees (orange past the 60 degree limit), a flight of 0.25 m risers and one of 0.35 m,
+and drums with sharp, rounded and chamfered rims, low ones to stand on and tall ones to brush past. South of it: crates
+stacked three and four high, a row of pucks to knock, balls let go at the top of a 20 degree ramp, walls 2, 5 and
+20 cm thick across a lane, and a solid screen turned off the world's axes.
+
+Places: `hero`, `physics-steps`, `physics-slopes`, `physics-stairs`, `physics-drums`, `physics-pieces`,
+`physics-ramp`, `physics-walls` and `physics-screen`; `debug.go <place>` poses a body there, facing its subject.
+What decides each, once the bake's done line has printed:
+
+- **Steps and stairs.** `body.motion` after walking each counts a step-up for the 0.1 to 0.3 m blocks and the
+  0.25 m flight, and a step refusal (`stepRefusals`) at the 0.35 m and higher ones, never a snag on a block she
+  steps.
+- **Slopes.** She walks up every slab to 58 degrees; at 62 and 70 she slides back (`slopeRefusals`).
+- **Drums.** Standing on a low drum's top, `body.where`'s support height reads the drawn top (0.25 m) on every rim, not
+  0.1 m under it; walking into a tall drum's side, a windowed look shows her body against the drawn surface, not
+  sunk into a rounded or chamfered side.
+- **Pieces.** Once settled, each stack's base crate's `body.where` height stays at half a crate over the floor and
+  `body.motion`'s `penetration` stays within the rest band; the stacks park (`asleep=`), and walking into a puck
+  knocks it along the floor.
+- **Ramp.** The balls roll down the ramp and off its foot, south, and come to rest on the floor.
+- **Walls.** A body walking, running or flung at the walls stops at the first, the 2 cm one, and never comes out the
+  far side.
+- **Screen.** Walking at the turned screen's face and edges, she stops at the drawn slab: never at an invisible wall in
+  front of it or past its corners, where its world-axis box would have held her.
+
 ### Shapes
 
 [shapes.puck](shapes.puck): one display station holding the whole catalog, as

@@ -43,7 +43,6 @@ internal sealed class WorldDiagnostics(WorldServer server, WorldRenderProbe? ren
     public string Presentation { get; set; } = "default";
     public string Instance { get; set; } = "world";
 
-    public bool Amber { get; set; }
     public bool DrawnReady {
         get {
             if ((render?.Residency is not { Frame: { } frame } residency) || residency.MeshPathBake.Pending || !Equals(objA: frame.DiagnosticSource, objB: server.DocumentVersion)) { return false; }
@@ -93,9 +92,9 @@ internal sealed class WorldDiagnostics(WorldServer server, WorldRenderProbe? ren
             m_collectedTick = tick;
         }
 
-        return ((ReferenceEquals(objA: m_copy.Report, objB: report) &&(m_copy.Mode == Mode) && (m_copy.Presentation == Presentation) && (m_copy.Amber == Amber))
+        return ((ReferenceEquals(objA: m_copy.Report, objB: report) &&(m_copy.Mode == Mode) && (m_copy.Presentation == Presentation))
             ? m_copy
-            : (m_copy = new WorldDiagnosticCopy(Amber: Amber, Mode: Mode, Presentation: Presentation, Report: report)));
+            : (m_copy = new WorldDiagnosticCopy(Mode: Mode, Presentation: Presentation, Report: report)));
     }
 
     private sealed record ContactInput(int Index, ContactSupportWitness? DiagnosticSupport, bool IsRigid,

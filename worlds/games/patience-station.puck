@@ -112,19 +112,8 @@ template patienceDeck() {
   }
 
   looks: concat(
-    map(patienceFaces, name => {
-      motion { cues [], replayFrames: false, secondsPerFrame: 0 }
-      name: name
-      scale: patienceCardScale
-      source: creation(prototypeId: name)
-      transition: holodeckTransition
-    }),
-    map(["patienceCursor", "patienceHeld"], name => {
-      motion { cues [], replayFrames: false, secondsPerFrame: 0 }
-      name: name
-      scale: 1
-      source: creation(prototypeId: name)
-    })
+    map(stillLooks(patienceFaces, patienceCardScale), look => look with { transition: holodeckTransition }),
+    stillLooks(["patienceCursor", "patienceHeld"])
   )
 
   // A card keeps the attitude it is posed at, pitch included: the drive frame carries the pose's pitch within the kit's

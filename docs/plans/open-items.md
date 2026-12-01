@@ -3519,9 +3519,6 @@ left worse, then the valley sectors' buried colliders.
   the floor plane (`terrainFloorCut`) while contact collides each mass whole.
   Either contact takes the same cut, or the report counts those witnesses as
   buried.
-- A solid screen collides as its world-axis bounds
-  (`WorldColliderSet.ScreenBox`); it needs a rotation from its `Right` and
-  `Up` frame.
 - [low] The presentation query field excludes the solid placement
   `desk-chair`, whose evaluator refuses a `RepeatPolar` fold, so the chase
   camera and limb probes see no chair. Give the fixed-point query twin the

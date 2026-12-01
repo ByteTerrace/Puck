@@ -363,10 +363,7 @@ A field row’s `simulationOnly` flag keeps the height scale in `FieldLattice.St
   [Portals in play](../../../docs/plans/portals-in-play.md#2-queries-through-doors)
   designs the one layer that carries every ray through, composed where the
   opening and seam layers are.
-- **Approximations the reference names.** Rounded or chamfered circular rims
-  use a contained cylinder core with a reported inward bound (diagnostics name
-  an error within it a known approximation and one beyond it red, and never
-  apply the bound to outward error; the fix is an exact rim contact); a superellipsoid above exponent two and the carved
+- **Approximations the reference names.** A superellipsoid above exponent two and the carved
   primitives stay bounded approximations in the analytic provider (an
   exponent-2 collider measures its exact distance through
   `FixedEllipsoidProjection`, and a spheroid is the field's own surface); a
@@ -385,6 +382,11 @@ A field row’s `simulationOnly` flag keeps the height scale in `FieldLattice.St
   contact kernels, sweeps, the rigid solver's mechanism and sabotage cases,
   navigation, lattices, neighborhoods), filtered to the class you touched.
   Body integration laws are in `tests/Puck.World.Server.Tests`.
+- The physics lab (`worlds/debug/labs/physics.puck`) is where contact and rigid
+  bodies are judged together: the standard's contact courses
+  (`worlds/standard/contact-course.puck`: step-ups, slopes, stairs, rimmed
+  drums, thin walls), stacked and knocked `rigidPiece`s, a ramp of rolling
+  balls and a turned solid screen. Its README section names what decides each.
 - Scenarios boot a World, so the lead runs them from a lane's verification
   request: `puck test worlds/debug/tree-walk-tests.puck --jobs 1` (on the tree
   lab: stepping, snaps, airborne and stuck runs and landings over the gallery

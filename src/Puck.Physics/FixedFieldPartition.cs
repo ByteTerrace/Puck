@@ -66,8 +66,8 @@ public readonly record struct FixedFieldReach(FixedAabb Box, FixedColliderFrame 
 /// when it has one.</summary>
 /// <param name="Reach">Where the piece's own field can read at or below zero.</param>
 /// <param name="Exact">The piece's analytic collider when that collider's surface is the piece's own surface in the
-/// field, margin included; <see langword="null"/> when its collider only bounds it (an oriented-box stand-in, a
-/// cylinder's contained core).</param>
+/// field, margin included; <see langword="null"/> when its collider only bounds it (an oriented-box stand-in, a dilated
+/// chamfered cylinder).</param>
 public readonly record struct FixedFieldPiece(FixedFieldReach Reach, FixedStaticCollider? Exact);
 /// <summary>The structure of a composed field that lets a query confined to a box read an analytic collider in its place:
 /// its hard-union pieces and its carves' reaches.</summary>

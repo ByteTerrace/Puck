@@ -23,7 +23,7 @@ namespace Puck.World.Server;
 /// additive. Boxes retain the drawn fillet through <see cref="FixedStaticCollider.RoundedBox"/>; chamfered Boxes
 /// and Superellipsoids use their exact convex support maps, a round capsule is the rounded box around its segment, and a
 /// capsule scaled unlike in X and Z is the superellipsoid elongated along its segment. Spheres and plain circular cylinders
-/// use their closest-point geometry; rounded/chamfered circular rims use contained cores with computed error bounds.
+/// use their closest-point geometry, a rounded or chamfered rim included.
 /// A creation whose shapes carve, smooth or otherwise blend each other, or that carries relief, collides as its composed
 /// field (<see cref="CollidesAsField"/>); any other finite primitive uses its oriented bounding box
 /// (<see cref="FixedStaticCollider.Box"/>). A
