@@ -49,16 +49,6 @@ internal static class OrderStatisticsClaims {
         return null;
     }
 
-    private static bool Throws<TException>(Action action) where TException : Exception {
-        try {
-            action();
-        } catch (TException) {
-            return true;
-        }
-
-        return false;
-    }
-
     private static string? QuantileHandComputed() {
         var tens = Enumerable.Range(start: 1, count: 10).Select(selector: static value => ((double)value)).ToArray();
         var thousand = Enumerable.Range(start: 1, count: 1000).Select(selector: static value => ((double)value)).ToArray();

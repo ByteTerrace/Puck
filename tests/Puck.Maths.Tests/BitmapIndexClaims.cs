@@ -42,15 +42,15 @@ internal static class BitmapIndexClaims {
             if (Check(index: index, copy: copy, lower: lower, width: width) is { } last) { return $"after sets {lower}/{width}/{lanes}: {last}"; }
         }
 
-        if (!Throws(action: static () => _ = new BitmapIndex(lower: 0L, width: 0, lanes: 1))) { return "a zero width is not refused"; }
-        if (!Throws(action: static () => _ = new BitmapIndex(lower: 0L, width: 65, lanes: 1))) { return "a width past 64 is not refused"; }
-        if (!Throws(action: static () => _ = new BitmapIndex(lower: 0L, width: 1, lanes: 0))) { return "a zero lane count is not refused"; }
-        if (!Throws(action: static () => _ = new BitmapIndex(lower: (long.MaxValue - 62L), width: 64, lanes: 1))) { return "a window past long.MaxValue is not refused"; }
-        if (!Throws(action: static () => new BitmapIndex(lower: 0L, width: 1, lanes: 2).Set(lane: 2, value: 0L))) { return "a lane past the last is not refused"; }
-        if (!Throws(action: static () => new BitmapIndex(lower: 0L, width: 1, lanes: 2).Load(values: new long[1]))) { return "a short load is not refused"; }
-        if (!Throws(action: static () => new BitmapIndex(lower: 0L, width: 1, lanes: 65).Range(lower: 0L, upper: 0L, destination: new ulong[1]))) { return "a short destination is not refused"; }
-        if (!Throws(action: static () => _ = new BitmapIndex(lower: 0L, width: BitmapIndex.MaxWidth, lanes: (BitmapIndex.MaxLanes + 1)))) { return "MaxLanes is not the most lanes an index takes"; }
-        if (!Throws(action: static () => _ = new BitmapIndex(lower: 0L, width: (BitmapIndex.MaxWidth + 1), lanes: 1))) { return "MaxWidth is not the widest window an index takes"; }
+        if (!Throws<ArgumentException>(action: static () => _ = new BitmapIndex(lower: 0L, width: 0, lanes: 1))) { return "a zero width is not refused"; }
+        if (!Throws<ArgumentException>(action: static () => _ = new BitmapIndex(lower: 0L, width: 65, lanes: 1))) { return "a width past 64 is not refused"; }
+        if (!Throws<ArgumentException>(action: static () => _ = new BitmapIndex(lower: 0L, width: 1, lanes: 0))) { return "a zero lane count is not refused"; }
+        if (!Throws<ArgumentException>(action: static () => _ = new BitmapIndex(lower: (long.MaxValue - 62L), width: 64, lanes: 1))) { return "a window past long.MaxValue is not refused"; }
+        if (!Throws<ArgumentException>(action: static () => new BitmapIndex(lower: 0L, width: 1, lanes: 2).Set(lane: 2, value: 0L))) { return "a lane past the last is not refused"; }
+        if (!Throws<ArgumentException>(action: static () => new BitmapIndex(lower: 0L, width: 1, lanes: 2).Load(values: new long[1]))) { return "a short load is not refused"; }
+        if (!Throws<ArgumentException>(action: static () => new BitmapIndex(lower: 0L, width: 1, lanes: 65).Range(lower: 0L, upper: 0L, destination: new ulong[1]))) { return "a short destination is not refused"; }
+        if (!Throws<ArgumentException>(action: static () => _ = new BitmapIndex(lower: 0L, width: BitmapIndex.MaxWidth, lanes: (BitmapIndex.MaxLanes + 1)))) { return "MaxLanes is not the most lanes an index takes"; }
+        if (!Throws<ArgumentException>(action: static () => _ = new BitmapIndex(lower: 0L, width: (BitmapIndex.MaxWidth + 1), lanes: 1))) { return "MaxWidth is not the widest window an index takes"; }
 
         return null;
     }
@@ -116,14 +116,5 @@ internal static class BitmapIndexClaims {
         }
 
         return null;
-    }
-    private static bool Throws(Action action) {
-        try {
-            action();
-        } catch (ArgumentException) {
-            return true;
-        }
-
-        return false;
     }
 }

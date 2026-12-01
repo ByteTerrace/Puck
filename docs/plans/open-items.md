@@ -4698,6 +4698,23 @@ what they leave open:
 Owner: maths lane · ordinary · Next: segment durations as ticks or decimals on
 the wire, then the float duration fields' schema migration.
 
+- `ShiftAutomaton` (shift-packed state machines) needs its consumers and a
+  stronger packer:
+  - wire the first real consumers: map where the rules engine, the input
+    patterns and the codecs step small automata today (states, symbols, how
+    many run per tick), then compile the hottest to a packed table and step
+    many entities at once through `StepLanes`, measured by counts and a trace
+    before and after;
+  - the packer is a plain depth-first search: sparse automata of more than
+    about 12 states mostly find no packing under the default budget, though
+    structured ones (RFC 3629's nine-state UTF-8) pack into 32-bit words. A
+    most-constrained-first order with forward checking, or an exact SAT
+    encoding, is the next step, judged by the pack rate of seeded sparse
+    automata of 12 to 32 states;
+  - `StepLanes` gathers only for 32-bit words; a 64-bit gather path and an
+    interleaved multi-chain `Run` (independent runs over one stream joined
+    through a synchronising state, as orlp's validator does) are open.
+
 - Eradicate duplicated mathematics (the owner's ruling), never trading away
   ergonomics or performance. What remains after the shared kernels
   ([maths-usage](../../.claude/skills/maths-usage/SKILL.md)):

@@ -49,14 +49,4 @@ internal static class DecayedLineFitClaims {
     }
 
     private static bool Near(double actual, double expected) => (Math.Abs(value: (actual - expected)) <= (Tolerance * Math.Max(val1: 1.0, val2: Math.Abs(value: expected))));
-
-    private static bool Throws<TException>(Action action) where TException : Exception {
-        try {
-            action();
-        } catch (TException) {
-            return true;
-        }
-
-        return false;
-    }
 }
