@@ -44,7 +44,7 @@ public static class WorldSeatContextSync {
     /// <param name="screens">The screens the delivered document declares, which say whether a captured screen shows a
     /// window or monitor capture (the engagement family's <c>passthrough</c> state).</param>
     /// <param name="client">The client whose routes say which seats play against another machine's authority, whose
-    /// published engagement state those seats bind in; <see langword="null"/> before any seat is routed.</param>
+    /// published engagement context those seats bind in and frame; <see langword="null"/> before any seat is routed.</param>
     public static void Publish(WorldSeatBindings seatBindings, PlayerRoster roster, IWorldGrantsView grants, WorldPerceptionAnchor anchor, string activeLayout, IReadOnlyList<WorldScreen> screens, WorldClient? client = null) {
         for (var slot = 0; (slot < WorldSeatBindings.SeatCount); slot++) {
             var principal = roster.PrincipalOf(slot: slot);
@@ -53,7 +53,17 @@ public static class WorldSeatContextSync {
                 ownBody: principal.Index,
                 screens: screens
             );
-            var screenRow = WorldScreen.Find(index: context.Screen, screens: screens);
+            var engagedScreens = screens;
+
+            // A seat playing from another machine binds in, and frames the screen or board of, the context its authority
+            // derived and published, since this process holds none of its applications; its screen indexes that
+            // authority's world. Possession stays this grant table's, which places a body of the boot world alone.
+            if ((client is not null) && client.TryRoutedEngagement(slot: slot, context: out var routed, screens: out var routedScreens)) {
+                context = (routed with { Possessed = context.Possessed });
+                engagedScreens = routedScreens;
+            }
+
+            var screenRow = WorldScreen.Find(index: context.Screen, screens: engagedScreens);
 
             seatBindings.SetContextState(
                 slot: slot,
@@ -66,9 +76,7 @@ public static class WorldSeatContextSync {
             seatBindings.SetContextState(
                 family: WorldContextFamilies.Engagement,
                 slot: slot,
-                // A seat playing from another machine binds in the context its authority published, since this
-                // process holds none of its applications.
-                state: (((client is not null) && client.TryRoutedEngagement(slot: slot, state: out var routed)) ? routed! : context.State)
+                state: context.State
             );
             seatBindings.SetContextState(
                 family: WorldContextFamilies.Layout,

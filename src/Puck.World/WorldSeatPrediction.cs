@@ -1,5 +1,6 @@
 using Puck.Abstractions.Collections;
 using Puck.Commands;
+using Puck.Hosting;
 using Puck.Maths;
 using Puck.World.Client;
 using Puck.World.Protocol;
@@ -52,7 +53,8 @@ namespace Puck.World;
 /// its render-error easer, or snaps past the world's smoothing bound; both are counted, with the distances by which the
 /// authority's continuation missed the presented body.</para>
 /// <para>Nothing a prediction does reaches an authority or the delivered mirror: its population and arena are its own.
-/// Every member runs on the host pump.</para>
+/// Every member runs on the host pump; a seat's private population alone is built on the thread pool and adopted on the
+/// pump.</para>
 /// </remarks>
 /// <param name="client">The presentation client whose seats are predicted.</param>
 /// <param name="packageDocument">Returns the client's own whole copy of the document a documentId names, from the package it
@@ -94,6 +96,8 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
     private sealed class Seat {
         public WorldDefinition? Definition;
         public WorldPopulation? Population;
+        // The population being built off the pump, and the document it is built from.
+        public (WorldDefinition For, BackgroundBuild<WorldPopulation> Build)? Building;
         public ReadOnlyMemory<byte> EntryBytes;
         public WorldPopulationEntryCheckpoint Entry;
         public WorldAttachedSolidCheckpoint[] Attached = [];
@@ -762,7 +766,9 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
         _ = body.TakeOwnerInput(applied: in applied);
     }
     // The private population of the delivered document: built once for each document whose contact, kits or motion
-    // differ, never for a delivery that moved only state.
+    // differ, never for a delivery that moved only state. Building one compiles the document's colliders and seeds a
+    // store, so it runs on the thread pool (one build a seat, the population its own until it is adopted here): until
+    // it is done the seat is not predicted and steers from what was delivered, as it does before its first answer.
     // A document that builds none is not tried again until another is delivered. Answers null, or why none is built.
     private string? TryPopulation(WorldDefinition definition, Seat seat) {
         if (ReferenceEquals(objA: seat.Definition, objB: definition)) {
@@ -776,25 +782,39 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
         }
 
         seat.PathLive = false;
-        try {
-            var population = new WorldPopulation(definition: definition, fields: false);
+        if (!ReferenceEquals(objA: seat.Building?.For, objB: definition)) {
+            seat.Building?.Build.Cancel();
 
-            population.BindActionStateLane(
-                arena: WorldSlotLanes.Seeded(definition: definition),
-                definition: definition
-            );
-            seat.Population = population;
-            seat.Definition = definition;
-            seat.EntryBytes = default;
-            seat.Decoded = false;
-            PopulationsBuilt++;
-            return null;
-        } catch (Exception failure) {
+            var build = new BackgroundBuild<WorldPopulation>();
+
+            build.Start(build: _ => BuildPopulation(definition: definition));
+            seat.Building = (definition, build);
+        }
+        if (!seat.Building.Value.Build.TryTake(error: out var failure, result: out var population)) {
+            return "the seat's private population is being built";
+        }
+        seat.Building = null;
+        seat.Definition = definition;
+        if (population is null) {
             seat.Population = null;
-            seat.Definition = definition;
-            seat.PopulationRefusal = $"the delivered document builds no population: {failure.GetType().Name}: {failure.Message}";
+            seat.PopulationRefusal = $"the delivered document builds no population: {failure?.GetType().Name}: {failure?.Message}";
             return seat.PopulationRefusal;
         }
+        seat.Population = population;
+        seat.EntryBytes = default;
+        seat.Decoded = false;
+        PopulationsBuilt++;
+        return null;
+    }
+    // Builds a prediction's population of a document, which no authority steps. Runs on the thread pool.
+    private static WorldPopulation BuildPopulation(WorldDefinition definition) {
+        var population = new WorldPopulation(definition: definition, fields: false);
+
+        population.BindActionStateLane(
+            arena: WorldSlotLanes.Seeded(definition: definition),
+            definition: definition
+        );
+        return population;
     }
     private static bool TryDecode(in WorldOwnBody own, Seat seat) {
         if (seat.Decoded && own.Entry.Equals(other: seat.EntryBytes)) {

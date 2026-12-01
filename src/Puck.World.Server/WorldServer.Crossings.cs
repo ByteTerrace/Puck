@@ -121,6 +121,9 @@ public sealed partial class WorldServer {
         return durability;
     }
 
+    /// <summary>Gets whether this authority writes its crossing records to a log; without one a record is folded and
+    /// dropped once it is made.</summary>
+    internal bool LogsCrossings => (m_crossingLog is not null);
     /// <summary>Gets whether a crossing record of this authority is in flight to its log. No other record is sent and
     /// no checkpoint is captured until it settles. The caller holds the authority gate.</summary>
     internal bool CrossingInFlight => (m_crossingStep is not null);

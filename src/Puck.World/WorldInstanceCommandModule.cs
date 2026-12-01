@@ -206,7 +206,7 @@ internal sealed class WorldInstanceCommandModule(WorldInstanceHost instances, Cl
             bindability: CommandBindability.Unbindable,
             name: "world.instance.status",
             forms: WorldInstanceStatusForms,
-            description: $"Reports every running world instance, or one by name: {WorldInstanceStatusForms.Spelling}. Per instance: source path, document id, schema, completed ticks, population capacity, simulated count, journal dirty count and the account directory every instance shares. The world this process booted with is listed like any other, under the name 'boot'. Immediate.",
+            description: $"Reports every running world instance, or one by name: {WorldInstanceStatusForms.Spelling}. Per instance: source path, document id, authority identity, schema, completed ticks, population capacity, simulated count, journal dirty count and the account directory every instance shares. The world this process booted with is listed like any other, under the name 'boot'. Immediate.",
             handler: (context, args) => {
                 if (args.Count == 0) {
                     var names = m_instances.Names;
@@ -243,7 +243,7 @@ internal sealed class WorldInstanceCommandModule(WorldInstanceHost instances, Cl
 
                 return new CommandResult(Output: string.Create(
                     provider: CultureInfo.InvariantCulture,
-                    handler: $"[world.instance.status {name}: source {instance.SourcePath} document {definition.DocumentId} schema {definition.Schema} tick {instance.CompletedTicks} capacity {instance.Server.Population.Capacity} simulated {instance.Server.Population.SimulatedCount} dirty {instance.Server.JournalLength} owned-worlds {((m_instances.AccountDirectory is { } account) ? Puck.Abstractions.PuckPaths.Normalize(path: account) : "none")} custody: {custody}{(stopping ? " (stopping)" : string.Empty)}]"
+                    handler: $"[world.instance.status {name}: source {instance.SourcePath} document {definition.DocumentId} authority {instance.Server.AuthorityIdentity} schema {definition.Schema} tick {instance.CompletedTicks} capacity {instance.Server.Population.Capacity} simulated {instance.Server.Population.SimulatedCount} dirty {instance.Server.JournalLength} owned-worlds {((m_instances.AccountDirectory is { } account) ? Puck.Abstractions.PuckPaths.Normalize(path: account) : "none")} custody: {custody}{(stopping ? " (stopping)" : string.Empty)}]"
                 ));
             },
             routing: CommandRouting.Immediate

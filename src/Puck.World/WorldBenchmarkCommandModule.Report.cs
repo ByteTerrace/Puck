@@ -244,12 +244,35 @@ public sealed partial class WorldBenchmarkCommandModule {
             return null;
         }
 
+        var boot = timeline.Boot;
+        var end = Math.Min(val1: m_bootEnd, val2: boot.Count);
+        var slowest = new JsonArray();
+
+        // The boot's slowest iterations, each with the frame thread's parts, so a long join or first document names the
+        // part of the step that held it.
+        foreach (var index in Enumerable.Range(start: 0, count: end).OrderByDescending(keySelector: index => boot.Samples[index].Work).ThenBy(keySelector: static index => index).Take(count: BootSlowestListed)) {
+            var sample = boot.Samples[index];
+
+            slowest.Add(item: new JsonObject {
+                ["iteration"] = index,
+                ["tick"] = sample.Tick,
+                ["atSeconds"] = (boot.Milliseconds(ticks: (sample.Start - boot.Samples[0].Start)) / 1000.0),
+                ["workMs"] = boot.Milliseconds(ticks: sample.Work),
+                ["commandsMs"] = boot.Milliseconds(ticks: sample.Commands),
+                ["simulateMs"] = boot.Milliseconds(ticks: sample.Simulate),
+                ["frameThread"] = DescribeFrameThread(recording: boot, first: index, end: (index + 1)),
+            });
+        }
+
         return new JsonObject {
             ["iterations"] = m_bootEnd,
             ["truncated"] = (m_bootDropped > 0),
-            ["frames"] = Describe(statistics: timeline.Boot.Statistics(budgetMilliseconds: m_budget, from: 0, to: m_bootEnd)),
+            ["frames"] = Describe(statistics: boot.Statistics(budgetMilliseconds: m_budget, from: 0, to: m_bootEnd)),
+            ["slowest"] = slowest,
         };
     }
+    // The boot iterations a run report lists with their parts.
+    private const int BootSlowestListed = 4;
 
     private JsonObject Describe(Chapter chapter, HostFrameRecording? recording, HostFrameStatistics? statistics) {
         var (failed, unjudged, read) = Arrival(chapter: chapter);

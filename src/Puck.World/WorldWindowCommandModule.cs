@@ -54,7 +54,7 @@ internal sealed class WorldWindowCommandModule(HostWindowPlacement? window, Worl
                 var request = ((args.Count == 2) ? args[1].ToString() : "auto");
                 var adapter = deviceProfile.Current.Adapter;
 
-                if (WorldDeviceProfiles.FrameBarOf(adapterName: adapter, refusal: out refusal, render: server.ReadView(context).Definition.Render, request: request) is not { FrameBar: { } bar } profile) {
+                if (WorldDeviceProfiles.FrameBarOf(adapterName: adapter, refusal: out refusal, render: server.ReadView(context).Render, request: request) is not { FrameBar: { } bar } profile) {
                     return CommandResult.Error(output: $"[{Verb} frame-bar {request}: {refusal}]");
                 }
 
