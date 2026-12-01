@@ -305,7 +305,9 @@ public sealed class WorldValueDomainLawTests {
         Surface: new BindableScalar(literal: 1f),
         Skin: new BindableScalar(literal: 0.1f),
         Reach: new BindableScalar(literal: 20f),
-        Hold: new BindableScalar(literal: 0.5f)
+        Hold: new BindableScalar(literal: 0.5f),
+        Radius: new BindableScalar(literal: 1.1f),
+        Spread: new BindableScalar(literal: 0.02f)
     );
     private static Case CutCase(string member, Func<WorldCameraProgramOp.Cut, BindableScalar, WorldCameraProgramOp.Cut> author) => new(
         Author: s => Fixtures.BuildDocument() with {
