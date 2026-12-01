@@ -109,6 +109,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
         m_owner = (host as IRuleOwner);
         m_additionalFamilies = additionalFamilies;
         m_dueLists = new RuleDueList?[additionalFamilies.Length + 1];
+        m_dueSteps = new ulong[additionalFamilies.Length + 1];
     }
 
     /// <inheritdoc/>
@@ -379,6 +380,31 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
         for (var index = 0; (index < schedule.Facts.Length); index++) {
             cache[(rows.Length + index)] = (TryFactVersion(fact: schedule.Facts[index], version: out var version) ? version : 0UL);
         }
+    }
+    // The earliest tick a verdict captured now over a schedule's clock rows can no longer stand by its versions: the
+    // first engine tick one of them moves by itself (StateArena.NextLiveChange), and the simulation tick a due list
+    // wakes the binding at, no later than that engine tick reaches. A step's span is fixed per rate, so the tick is
+    // `tick + (engineWake - now) / stepTicks`, floored and at least one tick on; the stand itself checks the engine
+    // tick exactly, so a wake that comes early only judges again.
+    private ulong ClockWake(RuleSchedule schedule, ulong tick, ulong stepTicks, out ulong engineWake) {
+        engineWake = ulong.MaxValue;
+        if (schedule.ClockRows.Length == 0) {
+            return ulong.MaxValue;
+        }
+
+        var arena = m_host.Arena;
+        var time = m_host.Time;
+
+        foreach (var row in schedule.ClockRows) {
+            engineWake = Math.Min(val1: engineWake, val2: arena.NextLiveChange(rowOrdinal: row, time: in time));
+        }
+        if (engineWake == ulong.MaxValue) {
+            return ulong.MaxValue;
+        }
+
+        var ahead = ((engineWake > time.EngineTick) ? (engineWake - time.EngineTick) : 0UL);
+
+        return (tick + Math.Max(val1: 1UL, val2: ((stepTicks == 0UL) ? 1UL : (ahead / stepTicks))));
     }
     // The rows of a schedule the binding in flight depends on: every row when no row is one member's alone, else the
     // projection for the family index the binding's own key selects (the twin of the due list's member marks).
@@ -1040,6 +1066,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
             (standing is { Volatile: false }) &&
             ReferenceEquals(objA: scheduling.Owner, objB: standing) &&
             (tick < scheduling.WakeTick) &&
+            (m_host.EngineTick < scheduling.EngineWake) &&
             (!refires || (scheduling.StepTicks == stepTicks)) &&
             VersionsMatch(
             cached: scheduling.Versions,
@@ -1104,8 +1131,8 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
                 schedule: reads
             );
             scheduling.Owner = reads;
-            scheduling.WakeTick = judged.WakeTick;
-            m_minWake = Math.Min(val1: m_minWake, val2: judged.WakeTick);
+            scheduling.WakeTick = Math.Min(val1: judged.WakeTick, val2: ClockWake(engineWake: out scheduling.EngineWake, schedule: reads, stepTicks: stepTicks, tick: tick));
+            m_minWake = Math.Min(val1: m_minWake, val2: scheduling.WakeTick);
         }
 
         // A Level gate that holds fires again next tick, unless its firing below proves it changes nothing.
@@ -1180,8 +1207,8 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
             );
             scheduling.Owner = settles;
             scheduling.StepTicks = stepTicks;
-            scheduling.WakeTick = judged.WakeTick;
-            m_minWake = Math.Min(val1: m_minWake, val2: judged.WakeTick);
+            scheduling.WakeTick = Math.Min(val1: judged.WakeTick, val2: ClockWake(engineWake: out scheduling.EngineWake, schedule: settles!, stepTicks: stepTicks, tick: tick));
+            m_minWake = Math.Min(val1: m_minWake, val2: scheduling.WakeTick);
             m_rerun = false;
         } else if (fires && level) {
             scheduling.Owner = null;
@@ -1471,8 +1498,10 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
             if (memos is { } cached) {
                 var bindingSchedule = localSchedules[ordinal];
 
+                // A local reading a clock row is computed afresh: a memo keeps no wake of its own.
                 if (
                     !bindingSchedule.Volatile &&
+                    (bindingSchedule.ClockRows.Length == 0) &&
                     (cached[ordinal] is { } memo) &&
                     ReferenceEquals(
                     objA: memo.Owner,
@@ -1509,7 +1538,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
                 return local;
             }
 
-            if (memos is { } cache) {
+            if ((memos is { } cache) && (localSchedules[ordinal].ClockRows.Length == 0)) {
                 var memo = (cache[ordinal] ??= new RuleLatch.BindingMemo());
                 var bindingSchedule = localSchedules[ordinal];
                 var versions = memo.Versions;

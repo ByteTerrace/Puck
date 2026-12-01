@@ -104,7 +104,7 @@ public sealed partial class WorldRuleHost {
             }
             var row = DocumentRowOrdinal(name: name);
             if (row < 0) { return false; }
-            if (Arena.Layout[row].HasTraits) { return false; }
+            if (Arena.Layout[row].VariesWithTime) { return false; }
             if (Arena.Catalog.Descriptors[row].HostOwned) {
                 if (!TryScheduleHostOwnedRow(facts: facts, rowOrdinal: row)) { return false; }
             } else {

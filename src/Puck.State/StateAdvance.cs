@@ -558,6 +558,57 @@ public sealed record StateAdvance(
         return row.ClampToEnvelope(value: baseValue.AddSaturating(right: delta));
     }
 
+    /// <summary>Returns the first engine tick after <paramref name="currentEngineTick"/> at which
+    /// <see cref="ComputeCurrentValue"/> answers differently, read off the accumulation's inverse
+    /// (<see cref="CompiledDiscreteMeasure64.TryLowerBound"/>) in one step rather than by stepping the clock: the read
+    /// value moves only when the accumulated whole units do, so a slow clock (a day a hundred times a world's length)
+    /// moves its read value once every many ticks, and a reader that read it may stand until then.</summary>
+    /// <param name="row">The carrying row.</param>
+    /// <param name="baseValue">The row's stored raw cell value.</param>
+    /// <param name="currentEngineTick">The engine tick the value was read as of.</param>
+    /// <param name="epochEngineTick">The carrying cell's own <see cref="StateCellClock.EpochEngineTick"/>.</param>
+    /// <param name="engineTick">The engine tick the read value next moves at; <see cref="ulong.MaxValue"/> when it never
+    /// moves again (a zero rate, or a value the row's envelope holds still); <c>currentEngineTick + 1</c> when the
+    /// change cannot be bounded (a nested advance, or a span past the compiled measure).</param>
+    /// <returns><see langword="true"/> when <paramref name="engineTick"/> is the exact next change or never;
+    /// <see langword="false"/> when it is only the next tick.</returns>
+    public bool TryNextChange(StateRow row, long baseValue, ulong currentEngineTick, long epochEngineTick, out ulong engineTick) {
+        ArgumentNullException.ThrowIfNull(argument: row);
+
+        engineTick = (currentEngineTick + 1UL);
+        if (IsNested) {
+            return false;
+        }
+        if (PerSecondNumerator == 0) {
+            engineTick = ulong.MaxValue;
+
+            return true;
+        }
+
+        var epoch = ((ulong)Math.Max(val1: epochEngineTick, val2: 0L));
+        var elapsed = ((currentEngineTick > epoch) ? (currentEngineTick - epoch) : 0UL);
+        var compiled = CompiledFor(scale: ((row.Kind == CellKind.Fixed) ? (1L << FixedQ4816.FractionBitCount) : 1L));
+
+        // The read value is the measure's amount over [0, elapsed), so it moves at the first boundary whose cumulative
+        // amount passes the one reached now.
+        if (!compiled.IsValid || (elapsed > long.MaxValue) || !compiled.TryCumulative(index: (long)elapsed, cumulative: out var reached) || (reached == long.MaxValue) ||
+            !compiled.TryLowerBound(amount: (reached + 1L), index: out var next) || (next <= (long)elapsed) || (next < 0L)) {
+            return false;
+        }
+
+        var candidate = (epoch + (ulong)next);
+
+        if (candidate <= currentEngineTick) {
+            return false;
+        }
+        // The value moves monotonically with the clock, so a step the envelope absorbs is the last it ever makes.
+        engineTick = ((ComputeCurrentValue(baseValue: baseValue, currentEngineTick: candidate, epochEngineTick: epochEngineTick, row: row) ==
+            ComputeCurrentValue(baseValue: baseValue, currentEngineTick: currentEngineTick, epochEngineTick: epochEngineTick, row: row))
+            ? ulong.MaxValue
+            : candidate);
+
+        return true;
+    }
     /// <summary>Returns the turn a <see cref="CellKind.Fixed"/> row's current value stands at, where one whole unit is one
     /// turn: the fractional part of the exact accumulation, as a fraction of a turn scaled by 2^64. The read value
     /// (<see cref="ComputeCurrentValue"/>) keeps only the carrier's sixteen fractional bits, so a clock read through it
