@@ -34,6 +34,12 @@ public sealed class CollectorWatchLawTests {
         Assert.True(condition: (after.Induced > before.Induced), userMessage: CollectorWatch.Describe(since: in before));
         Assert.True(condition: ((after.WorkTicks - before.WorkTicks) > 0L), userMessage: CollectorWatch.Describe(since: in before));
         Assert.Contains(expectedSubstring: nameof(WatchedAllocation), actualString: CollectorWatch.Describe(since: in before));
+        // A window holding no pause reads no longest pause either: the longest is the window's, never the process's.
+        // Another law's collection on another thread may land in the window, which then proves nothing.
+        var quiet = CollectorWatch.Read();
+        var described = CollectorWatch.Describe(since: in quiet);
+
+        if (CollectorWatch.Read().Pauses == quiet.Pauses) { Assert.StartsWith(expectedStartString: "pauses:0,suspend:0.00s/most:0.0ms,work:0.00s/most:0.0ms", actualString: described); }
         GC.KeepAlive(obj: Sink);
     }
 }

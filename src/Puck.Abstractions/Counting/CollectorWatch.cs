@@ -28,6 +28,9 @@ public static class CollectorWatch {
     private const uint NonConcurrentType = 0u;
     private const uint InducedReason = 1u;
     private const uint InducedNotForcedReason = 7u;
+    // GCSuspendEEBegin's Reason values for a collection and for its preparation (SUSPEND_FOR_GC, SUSPEND_FOR_GC_PREP).
+    private const ulong SuspendForCollection = 1UL;
+    private const ulong SuspendForCollectionPreparation = 6UL;
     private const int TypesNamed = 6;
 
     private static readonly Lock Gate = new();
@@ -43,8 +46,9 @@ public static class CollectorWatch {
     public static CollectorReading Read() => (Volatile.Read(location: ref Watching)?.Read() ?? default);
 
     /// <summary>Describes what the collections between two readings spent and what the process allocated meanwhile, as
-    /// <c>key:value</c> pairs: the pauses, their suspension and work in seconds and the longest of each in milliseconds,
-    /// the blocking full collections and the induced ones, then the types sampled most by bytes.</summary>
+    /// <c>key:value</c> pairs: the pauses, their suspension and work in seconds and the longest of each among those
+    /// pauses in milliseconds, the blocking full collections and the induced ones, the runtime's other suspensions and
+    /// what they stood, then the types sampled most by bytes.</summary>
     /// <param name="since">The earlier reading.</param>
     /// <returns>One comma-separated clause, or <c>unwatched</c> before <see cref="Start"/>.</returns>
     public static string Describe(in CollectorReading since) {
@@ -53,8 +57,10 @@ public static class CollectorWatch {
         var now = listener.Read();
         var builder = new StringBuilder();
 
+        var (mostSuspend, mostWork) = listener.MostBetween(first: since.Pauses, end: now.Pauses);
+
         _ = builder.Append(provider: CultureInfo.InvariantCulture,
-            handler: $"pauses:{now.Pauses - since.Pauses},suspend:{Seconds(ticks: now.SuspendTicks - since.SuspendTicks):0.00}s/most:{Milliseconds(ticks: now.MostSuspendTicks):0.0}ms,work:{Seconds(ticks: now.WorkTicks - since.WorkTicks):0.00}s/most:{Milliseconds(ticks: now.MostWorkTicks):0.0}ms,blocking-full:{now.BlockingFull - since.BlockingFull},induced:{now.Induced - since.Induced}");
+            handler: $"pauses:{now.Pauses - since.Pauses},suspend:{Seconds(ticks: now.SuspendTicks - since.SuspendTicks):0.00}s/most:{Milliseconds(ticks: mostSuspend):0.0}ms,work:{Seconds(ticks: now.WorkTicks - since.WorkTicks):0.00}s/most:{Milliseconds(ticks: mostWork):0.0}ms,blocking-full:{now.BlockingFull - since.BlockingFull},induced:{now.Induced - since.Induced},other-suspensions:{now.OtherSuspensions - since.OtherSuspensions}/{Seconds(ticks: now.OtherTicks - since.OtherTicks):0.00}s");
         _ = builder.Append(value: ",sampled:[");
         _ = builder.Append(value: listener.DescribeTypes(since: since.Types, named: TypesNamed));
         _ = builder.Append(value: ']');
@@ -69,7 +75,26 @@ public static class CollectorWatch {
         private readonly Dictionary<string, long> m_types = new(comparer: StringComparer.Ordinal);
         private long m_suspendBegan;
         private long m_suspendEnded;
+        private bool m_forCollection;
         private CollectorReading m_reading;
+        // The latest pauses' suspension and work, by pause number modulo the ring, so a window's longest of each reads
+        // the pauses in that window alone, not the longest since the listener started.
+        private readonly long[] m_suspends = new long[PauseRing];
+        private readonly long[] m_works = new long[PauseRing];
+        private const int PauseRing = 4096;
+
+        // The longest suspension and work among pauses numbered [first, end), as far back as the ring holds.
+        public (long Suspend, long Work) MostBetween(long first, long end) {
+            lock (m_gate) {
+                var (suspend, work) = (0L, 0L);
+
+                for (var pause = Math.Max(val1: first, val2: (end - PauseRing)); (pause < end); pause++) {
+                    suspend = Math.Max(val1: suspend, val2: m_suspends[(int)(pause % PauseRing)]);
+                    work = Math.Max(val1: work, val2: m_works[(int)(pause % PauseRing)]);
+                }
+                return (suspend, work);
+            }
+        }
 
         public CollectorReading Read() {
             lock (m_gate) { return m_reading with { Types = new Dictionary<string, long>(dictionary: m_types, comparer: StringComparer.Ordinal) }; }
@@ -102,22 +127,30 @@ public static class CollectorWatch {
             lock (m_gate) {
                 switch (eventData.EventId) {
                     case SuspendBeginEventId:
+                        // The runtime stops its threads for more than a collection (tiered compilation's call counting,
+                        // a debugger, a profiler): only a collection's, or its preparation's, is a collector pause.
                         m_suspendBegan = at;
+                        m_suspendEnded = 0L;
+                        m_forCollection = (Field(eventData: eventData, name: "Reason") is SuspendForCollection or SuspendForCollectionPreparation);
                         break;
                     case SuspendEndEventId:
                         if (m_suspendBegan == 0L) { break; }
                         m_suspendEnded = at;
-
-                        var suspend = Math.Max(val1: 0L, val2: (at - m_suspendBegan));
-
-                        m_reading = m_reading with { SuspendTicks = (m_reading.SuspendTicks + suspend), MostSuspendTicks = Math.Max(val1: m_reading.MostSuspendTicks, val2: suspend) };
                         break;
                     case RestartBeginEventId:
-                        if (m_suspendEnded == 0L) { break; }
+                        if ((m_suspendBegan == 0L) || (m_suspendEnded == 0L)) { break; }
 
+                        var suspend = Math.Max(val1: 0L, val2: (m_suspendEnded - m_suspendBegan));
                         var work = Math.Max(val1: 0L, val2: (at - m_suspendEnded));
 
-                        m_reading = m_reading with { Pauses = (m_reading.Pauses + 1L), WorkTicks = (m_reading.WorkTicks + work), MostWorkTicks = Math.Max(val1: m_reading.MostWorkTicks, val2: work) };
+                        if (m_forCollection) {
+                            var pause = (int)(m_reading.Pauses % PauseRing);
+
+                            (m_suspends[pause], m_works[pause]) = (suspend, work);
+                            m_reading = m_reading with { Pauses = (m_reading.Pauses + 1L), SuspendTicks = (m_reading.SuspendTicks + suspend), WorkTicks = (m_reading.WorkTicks + work) };
+                        } else {
+                            m_reading = m_reading with { OtherSuspensions = (m_reading.OtherSuspensions + 1L), OtherTicks = (m_reading.OtherTicks + suspend + work) };
+                        }
                         (m_suspendBegan, m_suspendEnded) = (0L, 0L);
                         break;
                     case GcStartEventId:
@@ -143,15 +176,16 @@ public static class CollectorWatch {
     }
 }
 
-/// <summary>What <see cref="CollectorWatch"/> has seen since it started: the pauses timed, the stopwatch ticks spent
-/// suspending threads and working in all and the longest of each, the blocking full collections, the induced ones, and the
-/// bytes sampled by type.</summary>
-/// <param name="Pauses">The pauses timed from suspension to restart.</param>
-/// <param name="SuspendTicks">The <see cref="Stopwatch"/> ticks spent suspending the managed threads, in all.</param>
-/// <param name="MostSuspendTicks">The longest suspension, in <see cref="Stopwatch"/> ticks.</param>
-/// <param name="WorkTicks">The <see cref="Stopwatch"/> ticks spent collecting while the threads stood, in all.</param>
-/// <param name="MostWorkTicks">The longest such work, in <see cref="Stopwatch"/> ticks.</param>
+/// <summary>What <see cref="CollectorWatch"/> has seen since it started: the collector pauses timed and the stopwatch ticks
+/// they spent suspending threads and working, the blocking full collections, the induced ones, the runtime's other
+/// suspensions (tiered compilation, a debugger, a profiler) and their ticks, and the bytes sampled by type. The longest
+/// pause of a window is read from the watch (<see cref="CollectorWatch.Describe"/>), never from one reading.</summary>
+/// <param name="Pauses">The collector pauses timed from suspension to restart.</param>
+/// <param name="SuspendTicks">The <see cref="Stopwatch"/> ticks those pauses spent suspending the managed threads.</param>
+/// <param name="WorkTicks">The <see cref="Stopwatch"/> ticks they spent collecting while the threads stood.</param>
 /// <param name="BlockingFull">The full collections that ran blocking rather than in the background.</param>
 /// <param name="Induced">The collections the process asked for.</param>
+/// <param name="OtherSuspensions">The runtime's suspensions for anything but a collection.</param>
+/// <param name="OtherTicks">The <see cref="Stopwatch"/> ticks those stood, from suspension to restart.</param>
 /// <param name="Types">The bytes sampled by type name, or <see langword="null"/> for a zero reading.</param>
-public readonly record struct CollectorReading(long Pauses, long SuspendTicks, long MostSuspendTicks, long WorkTicks, long MostWorkTicks, long BlockingFull, long Induced, IReadOnlyDictionary<string, long>? Types = null);
+public readonly record struct CollectorReading(long Pauses, long SuspendTicks, long WorkTicks, long BlockingFull, long Induced, long OtherSuspensions, long OtherTicks, IReadOnlyDictionary<string, long>? Types = null);
