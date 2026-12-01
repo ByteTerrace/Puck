@@ -19,7 +19,7 @@ internal sealed class SdfSurface {
     // Per quad, the lattice corner at the outside end of the sign-changing edge the quad crosses: the field there is
     // nearest the surface the edge crosses, so its winning shape is that surface's, where the inside end of a shell thinner
     // than a cell can lie in the shape beneath.
-    public required Memory<int> QuadCorners { get; init; }
+    public required Memory<long> QuadCorners { get; init; }
     // Per quad, the lattice edge it crosses as a signed axis (SdfContourFacing): the direction from the edge's inside
     // sample to its outside one, which every triangle of the quad faces along.
     public required Memory<sbyte> QuadAxes { get; init; }
@@ -51,9 +51,9 @@ internal interface ISdfContourLattice {
     // the collector, or null for offline work, whose scratch is rented from RentedArrays.
     IAllocator? Allocator { get; }
     double CellSize { get; }
-    int Corner(int x, int y, int z);
-    bool Inside(int corner);
-    double Value(int corner, int x, int y, int z);
+    long Corner(int x, int y, int z);
+    bool Inside(long corner);
+    double Value(int x, int y, int z);
     double Crossing(int x, int y, int z, int axis, int length, out int index);
     (double X, double Y, double Z) World(double x, double y, double z);
     bool TryNormal(double x, double y, double z, out double nx, out double ny, out double nz);
@@ -83,6 +83,7 @@ internal interface ISdfRefinedContourLattice : ISdfContourLattice {
     // with CellsX + 1 and CellsY + 1 sample strides; Mask holds the eight signs after sheet closure.
     ReadOnlySpan<long> CrossingKeys { get; }
     ReadOnlySpan<SdfCrossedCell> CrossedFineCells { get; }
+    (int X, int Y, int Z) Coordinates(long corner);
     // Fine cells along each axis of a coarse cell, at least two; the lattice's cells along each axis are a multiple of it.
     int Refinement { get; }
     // Whether the coarse cell at coarse coordinates (x, y, z) contours its fine cells. Every fine sample on the faces of
@@ -101,7 +102,7 @@ internal interface ISdfRefinedContourLattice : ISdfContourLattice {
     // fine corner's coordinates.
     bool CoarseInside(int x, int y, int z);
 }
-internal readonly record struct SdfCrossedCell(int Corner, byte Mask);
+internal readonly record struct SdfCrossedCell(long Corner, byte Mask);
 /// <summary>
 /// Extracts a <see cref="SdfSurface"/> by manifold dual contouring: a vertex per surface patch of a cell, and one quad
 /// per sign-changing lattice edge joining the patch vertices of the four cells around it. A cell's patches are the
@@ -432,9 +433,7 @@ internal static class SdfDualContouring {
                     // the vertex order the dense scan used, including coarse cells interleaved with refined ones.
                     for (; (nextCrossed < crossed.Length); nextCrossed++) {
                         var crossedCell = crossed[nextCrossed];
-                        var fx = (crossedCell.Corner % (cells[0] + 1));
-                        var fy = ((crossedCell.Corner / (cells[0] + 1)) % (cells[1] + 1));
-                        var fz = (crossedCell.Corner / ((cells[0] + 1) * (cells[1] + 1)));
+                        var (fx, fy, fz) = grid.Coordinates(crossedCell.Corner);
 
                         if (((fx / factor) != cx) || ((fy / factor) != cy) || ((fz / factor) != cz)) { break; }
                         var key = FineKey(x: fx, y: fy, z: fz);
@@ -497,14 +496,14 @@ internal static class SdfDualContouring {
         }
 
         using var quads = new OwnedBuffer<int>(allocator: grid.Allocator, observer: grid.Workspace);
-        using var quadCorners = new OwnedBuffer<int>(allocator: grid.Allocator, observer: grid.Workspace);
+        using var quadCorners = new OwnedBuffer<long>(allocator: grid.Allocator, observer: grid.Workspace);
         using var quadAxes = new OwnedBuffer<sbyte>(allocator: grid.Allocator, observer: grid.Workspace);
         Span<int> ring = stackalloc int[4];
         Span<int> at = stackalloc int[3];
         Span<int> cell = stackalloc int[3];
         Span<int> home = stackalloc int[3];
 
-        void Emit(Span<int> around, int axis, bool firstInside, int firstCorner, int secondCorner) {
+        void Emit(Span<int> around, int axis, bool firstInside, long firstCorner, long secondCorner) {
             // The ring with its repeated neighbours dropped, in order around the edge.
             Span<int> distinct = stackalloc int[4];
             var count = 0;
@@ -619,13 +618,9 @@ internal static class SdfDualContouring {
         foreach (var crossingKey in grid.CrossingKeys) {
             if ((crossingKey & 1L) != 0) { continue; }
             var axis = (int)((crossingKey >> 1) % 3);
-            var startCorner = (int)(crossingKey / 6);
-            var row = startCorner / (cells[0] + 1);
             var u = (axis + 1) % 3;
             var v = (axis + 2) % 3;
-            at[0] = startCorner % (cells[0] + 1);
-            at[1] = row % (cells[1] + 1);
-            at[2] = row / (cells[1] + 1);
+            (at[0], at[1], at[2]) = grid.Coordinates(crossingKey / 6);
 
             if ((at[u] < 1) || (at[u] >= cells[u]) || (at[v] < 1) || (at[v] >= cells[v])) {
                 continue;
@@ -633,12 +628,12 @@ internal static class SdfDualContouring {
 
             var firstCorner = grid.Corner(x: at[0], y: at[1], z: at[2]);
             var first = grid.Inside(corner: firstCorner);
-            var firstValue = grid.Value(corner: firstCorner, x: at[0], y: at[1], z: at[2]);
+            var firstValue = grid.Value(x: at[0], y: at[1], z: at[2]);
 
             at[axis]++;
 
             var secondCorner = grid.Corner(x: at[0], y: at[1], z: at[2]);
-            var secondValue = grid.Value(corner: secondCorner, x: at[0], y: at[1], z: at[2]);
+            var secondValue = grid.Value(x: at[0], y: at[1], z: at[2]);
 
             at[axis]--;
 
@@ -839,7 +834,7 @@ internal static class SdfDualContouring {
     // `unheld` names by their roots (fine vertex indices) split at their creases first (SplitAtCreases), which gives
     // their fine vertices new owners in `owners`; `returned` names, the same way, every piece whose merged vertex the
     // settle returned, or is null where it returned none.
-    private static SdfSurface Merge<TLattice>(TLattice grid, RentedScope? products, OwnedBuffer<double> positions, OwnedBuffer<double> normals, OwnedBuffer<double> anchors, OwnedBuffer<double> patches, OwnedBuffer<bool> features, OwnedBuffer<bool> solveds, OwnedBuffer<int> owners, OwnedBuffer<int> quads, OwnedBuffer<int> quadCorners, OwnedBuffer<sbyte> quadAxes, OwnedBuffer<double> planeData, OwnedBuffer<int> planeStarts, OwnedBuffer<int> planeEnds, OwnedBuffer<sbyte> besides, OwnedBuffer<(int Vertex, double X, double Y, double Z)> handoffs, Func<double, double, double, int> cellVertex, Func<int, (int X, int Y, int Z, int Size)> block, IReadOnlySet<int>? unheld, out HashSet<int>? returned) where TLattice : ISdfRefinedContourLattice {
+    private static SdfSurface Merge<TLattice>(TLattice grid, RentedScope? products, OwnedBuffer<double> positions, OwnedBuffer<double> normals, OwnedBuffer<double> anchors, OwnedBuffer<double> patches, OwnedBuffer<bool> features, OwnedBuffer<bool> solveds, OwnedBuffer<int> owners, OwnedBuffer<int> quads, OwnedBuffer<long> quadCorners, OwnedBuffer<sbyte> quadAxes, OwnedBuffer<double> planeData, OwnedBuffer<int> planeStarts, OwnedBuffer<int> planeEnds, OwnedBuffer<sbyte> besides, OwnedBuffer<(int Vertex, double X, double Y, double Z)> handoffs, Func<double, double, double, int> cellVertex, Func<int, (int X, int Y, int Z, int Size)> block, IReadOnlySet<int>? unheld, out HashSet<int>? returned) where TLattice : ISdfRefinedContourLattice {
         var vertexCount = owners.Length;
         var faces = SplitAtCreases(block: block, grid: grid, owners: owners, planeData: planeData, planeEnds: planeEnds, planeStarts: planeStarts, positions: positions, quads: quads, unheld: unheld);
 
@@ -1046,7 +1041,7 @@ internal static class SdfDualContouring {
         }
 
         var mergedQuads = RentedScope.Allocate<int>(products, 4 * keptQuads);
-        var mergedCorners = RentedScope.Allocate<int>(products, keptQuads);
+        var mergedCorners = RentedScope.Allocate<long>(products, keptQuads);
         var mergedAxes = RentedScope.Allocate<sbyte>(products, keptQuads);
 
         keptQuads = 0;
@@ -2903,10 +2898,10 @@ internal static class SdfDualContouring {
     // edge along axis a are visited counter-clockwise about +a, which faces +a; the quad is reversed when the edge runs
     // from outside to inside, so every quad faces out of the surface. Each cell lends the vertex of the patch the edge
     // belongs to.
-    private static (Memory<int> Quads, Memory<int> QuadCorners, Memory<sbyte> QuadAxes) Connect<TLattice>(TLattice grid, RentedScope? products, OwnedBuffer<byte> maskOfCell, OwnedBuffer<int> vertexOfPatch) where TLattice : ISdfContourLattice {
+    private static (Memory<int> Quads, Memory<long> QuadCorners, Memory<sbyte> QuadAxes) Connect<TLattice>(TLattice grid, RentedScope? products, OwnedBuffer<byte> maskOfCell, OwnedBuffer<int> vertexOfPatch) where TLattice : ISdfContourLattice {
         Span<int> cells = [grid.CellsX, grid.CellsY, grid.CellsZ];
         using var quads = new OwnedBuffer<int>(allocator: grid.Allocator, observer: grid.Workspace);
-        using var quadCorners = new OwnedBuffer<int>(allocator: grid.Allocator, observer: grid.Workspace);
+        using var quadCorners = new OwnedBuffer<long>(allocator: grid.Allocator, observer: grid.Workspace);
         using var quadAxes = new OwnedBuffer<sbyte>(allocator: grid.Allocator, observer: grid.Workspace);
         Span<int> ring = stackalloc int[4];
         Span<int> at = stackalloc int[3];
@@ -2973,6 +2968,6 @@ internal static class SdfDualContouring {
             }
         }
 
-        return (RentedScope.Copy<int>(products, quads.GetSpan()), RentedScope.Copy<int>(products, quadCorners.GetSpan()), RentedScope.Copy<sbyte>(products, quadAxes.GetSpan()));
+        return (RentedScope.Copy<int>(products, quads.GetSpan()), RentedScope.Copy<long>(products, quadCorners.GetSpan()), RentedScope.Copy<sbyte>(products, quadAxes.GetSpan()));
     }
 }
