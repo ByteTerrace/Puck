@@ -45,6 +45,42 @@ public static class WorldStateReader {
 
     private static StateArena ReadArena(WorldDefinition definition) => (TryBoundArena(definition: definition, arena: out var arena) ? arena : Seed(definition));
 
+    /// <summary>Builds a separate arena for a document and restores a captured image of a live one into it: what a
+    /// checkpoint restore prepares before it validates the rest, and what a composition reads off the thread that steps
+    /// the live arena. Nothing of the live arena is shared but its immutable catalog.</summary>
+    /// <param name="definition">The document the snapshot's arena runs.</param>
+    /// <param name="snapshot">The captured image (<see cref="StateArena.CaptureSnapshot"/>).</param>
+    /// <param name="time">The clocks the arena is created at: the tick the snapshot was captured at.</param>
+    /// <returns>The restored arena, which the caller owns.</returns>
+    /// <exception cref="InvalidOperationException">The state section does not load into an arena, or the snapshot does
+    /// not fit its declarations.</exception>
+    public static StateArena Restore(WorldDefinition definition, ArenaSnapshot snapshot, in ArenaTime time) {
+        ArgumentNullException.ThrowIfNull(argument: definition);
+        ArgumentNullException.ThrowIfNull(argument: snapshot);
+        if (!StateArena.TryCreate(catalog: definition.StateCatalog, section: definition.StateRaw,
+            options: WorldSlotLanes.Options(definition: definition), time: in time, arena: out var arena, reason: out var reason)) {
+            throw new InvalidOperationException(message: $"the arena cannot be constructed: {reason}");
+        }
+        arena.RestoreSnapshot(snapshot: snapshot);
+        return arena;
+    }
+    /// <summary>Detaches a runtime projection from its live arena: a copy of the document bound to a separate arena
+    /// restored from <paramref name="snapshot"/> (<see cref="Restore"/>), so that every read of the copy, those that
+    /// resolve the document's bound arena included, answers the state as the snapshot captured it while the live arena
+    /// moves on.</summary>
+    /// <param name="definition">The live document.</param>
+    /// <param name="snapshot">The live arena's image.</param>
+    /// <param name="time">The tick the snapshot was captured at.</param>
+    /// <returns>The detached copy and its arena.</returns>
+    /// <exception cref="InvalidOperationException">The snapshot does not restore (<see cref="Restore"/>).</exception>
+    public static (WorldDefinition Definition, StateArena Arena) Detach(WorldDefinition definition, ArenaSnapshot snapshot, in ArenaTime time) {
+        var arena = Restore(definition: definition, snapshot: snapshot, time: in time);
+        var detached = (definition with { });
+
+        Bind(definition: detached, arena: arena);
+        return (detached, arena);
+    }
+
     /// <summary>Gets the read-only view of a document's declaration seeds an admission or edit boundary reads.</summary>
     /// <remarks>The view is a function of the state section alone (its rows and the catalog compiled from them), so
     /// it is built once per section and every definition holding that section reads the same one: a candidate that

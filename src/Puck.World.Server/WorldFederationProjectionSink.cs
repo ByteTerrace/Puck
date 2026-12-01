@@ -112,6 +112,13 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
 
     private bool m_invalidated;
 
+    // A generation's first document while a pool thread composes it (WorldProjectionFeed.TryBeginWhole): its stamp and
+    // version were taken at the tick it was asked at, and every record stamped after it waits behind it in m_heldBack, so
+    // the peer reads the stream in stamp order. Invariant: no record stamped after the document reaches m_frames before
+    // the document does; Write is the one door to m_frames and holds every record back while a document is pending.
+    private (WorldProjectionPending Composition, WorldStreamStamp Stamp, WorldDocumentVersion Version)? m_document;
+    private readonly List<Record> m_heldBack = [];
+
     /// <summary>The number of encoded records currently retained for this subscriber.</summary>
     public int PendingDeliveries => m_frames.Reader.Count;
 
@@ -288,6 +295,10 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
             var time = server!.DeliveryTime;
 
             m_feed.Release();
+            if (m_feed.TryBeginWhole(cursor: m_cursor, view: m_view) is { } pending) {
+                HoldDocument(pending: pending);
+                return;
+            }
             Present(
                 delivery: m_feed.Compose(cursor: m_cursor, view: m_view),
                 engineTick: time.EngineTick,
@@ -317,6 +328,17 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
         if (m_invalidated) {
             return;
         }
+        if (m_document is not null) {
+            // Held behind a pending document, bounded as the wire queue is: past it the stream is behind and catches up
+            // whole, as a full queue makes it.
+            if (m_behind || (m_heldBack.Count >= PendingDeliveryLimit)) {
+                m_behind = true;
+                m_routeOwed |= (record.Kind == WorldFederationResponse.Route);
+            } else {
+                m_heldBack.Add(item: record);
+            }
+            return;
+        }
         if (!WorldFederationCodec.WithinResponseCap(kind: record.Kind, length: (((long)record.Head.Length) + record.Bodies.Length + record.Tail.Length))) {
             // The peer's reader refuses a record over its kind's cap and drops the stream without a reason; detach by
             // name here so it reopens knowing why, rather than receiving a record it must refuse.
@@ -334,6 +356,40 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
         }
     }
 
+    // Stamps a generation's first document now, at the tick its composition was asked at, and holds every later record
+    // behind it until it is composed. The route a cut held back is the record after it, as WriteRecord sends it.
+    private void HoldDocument(WorldProjectionPending pending) {
+        var opens = m_opening;
+        var version = Version;
+
+        m_document = (pending, StampRecord(kind: WorldFederationResponse.Definition), version);
+        if (opens) { WriteOwedRoute(); }
+    }
+    // Sends a pending first document once it is composed, then the records held behind it in their order, then what
+    // moved since its tick as the composition that follows it. A disclosure refusal ends the stream by name, as a
+    // composition on the tick does; any other failure is a fault the hub detaches the sink for.
+    private void AdoptDocument() {
+        if ((m_document is not { } held) || !held.Composition.IsCompleted || m_invalidated) {
+            return;
+        }
+        m_document = null;
+        WorldProjectionDelivery delivery;
+
+        try {
+            delivery = m_feed!.Adopt(pending: held.Composition);
+        } catch (WorldDisclosureException) {
+            m_heldBack.Clear();
+            End(reason: DisclosureDetachReason);
+            return;
+        }
+        Write(WorldFederationResponse.Definition, WorldFederationCodec.Stamped(
+            body: WorldFederationCodec.DocumentLeaf(payload: delivery.Payload, tier: tier, version: held.Version), stream: held.Stamp));
+        var heldBack = m_heldBack.ToArray();
+
+        m_heldBack.Clear();
+        foreach (var record in heldBack) { Write(record); }
+        DeliverDocument(replaced: false);
+    }
     public void DeliverAnswer(in QueryAnswer answer) { }
     public void DeliverComposition(WorldComposition composition) { }
     public void DeliverCut(in WorldStreamStamp stream, bool terminal) {
@@ -344,6 +400,7 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
     // Queues what a document owes the peer: replaced is whether it came through the whole-document door (a shape change
     // or a jump) rather than a state delivery whose frame moved.
     private void DeliverDocument(bool replaced, WorldPresentationRows? rows = null) {
+        AdoptDocument();
         if (!Current()) {
             return;
         }
@@ -354,12 +411,25 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
         _ = ObserveBodies();
 
         if (m_feed is not null) {
+            // A pending first document is followed, once adopted, by a composition of everything that moved since its
+            // tick (AdoptDocument), so nothing is composed meanwhile.
+            if (m_feed.Pending) { return; }
             var time = server!.DeliveryTime;
             var cut = false;
 
             // Only a disclosure refusal ends the stream by name; any other failure to compose is a fault, which the
             // hub detaches the sink for.
             try {
+                // A generation's first document, the whole projection, is composed off the tick from this tick's image.
+                if ((rows is null) && ((m_feed.Held is null) || m_cursor.CutOwed)) {
+                    cut = TakeCut();
+                    if (cut) { m_feed.Release(); }
+                    if (m_feed.TryBeginWhole(cursor: m_cursor, view: m_view) is { } pending) {
+                        HoldDocument(pending: pending);
+                        if (cut) { PrimeSnapshot(); }
+                        return;
+                    }
+                }
                 var delivery = rows is null ? m_feed.Compose(m_view, m_cursor) : m_feed.ComposeAppearance(m_view, m_cursor, rows);
 
                 if (TakeCut()) {
@@ -438,6 +508,7 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
     void IWorldInterestSink.DeliverSnapshot(in WorldSnapshot snapshot, WorldInterestFrame frame) => DeliverSnapshot(snapshot, frame);
 
     private void DeliverSnapshot(in WorldSnapshot snapshot, WorldInterestFrame frame) {
+        AdoptDocument();
         if (!Current()) {
             return;
         }
@@ -528,7 +599,8 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
             InputAnswers = ((recipient is { } answerOwner) ? WorldOwnedRecords.ForOwner(projected.InputAnswers, answerOwner, ref m_answerDisclosure) : default),
             OwnBodies = ((recipient is { } bodyOwner) ? WorldOwnedRecords.ForOwner(projected.OwnBodies, bodyOwner, ref m_ownBodyDisclosure) : default),
         };
-        if (TakeCut()) {
+        // A cut decided while a first document is pending is taken once it is sent: its generation is still opening.
+        if ((m_document is null) && TakeCut()) {
             PrimeAfterCut();
             if (m_view is not null) { projected = projected with { FieldCells = m_rows.Advance(m_view, m_cursor, cells, replica) }; }
         }
@@ -578,6 +650,8 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
     /// <summary>Releases what the peer's feed holds, its anchor rows included: the peer is gone. Called under the
     /// authority gate once the sink is detached, so no delivery follows it.</summary>
     public void Release() {
+        m_document = null;
+        m_heldBack.Clear();
         m_machineHold?.Dispose();
         m_history.Clear();
         m_feed?.Release(); m_cursor.Release(); server?.DetachCursor(cursor: m_cursor, recipient: recipient);

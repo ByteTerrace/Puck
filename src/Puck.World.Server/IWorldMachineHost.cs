@@ -270,8 +270,14 @@ public interface IWorldMachineHost : IWorldExtensionRuntime, IWorldMachineMemory
     /// runtime image.</exception>
     /// <exception cref="InvalidOperationException">This host already holds machines.</exception>
     void AdoptReplica(WorldMachineReplicaImage image) => throw new InvalidOperationException(message: "this machine host cannot copy another's machines");
-    /// <summary>Digests each running machine's state, in instance-name order, after every accepted step completed.</summary>
+    /// <summary>Begins digesting each running machine's state, in instance-name order, as the work accepted before this
+    /// call leaves it: the call orders each runtime's capture behind that work
+    /// (<see cref="Puck.Abstractions.Machines.IMachineCheckpointRuntime.BeginCaptureCheckpoint"/>) and returns, and the
+    /// completion waits for the captures and hashes them on whichever thread asks, however far the machines step
+    /// meanwhile.</summary>
     /// <param name="withheld">The machines to leave out, or <see langword="null"/> for none.</param>
-    /// <returns>Each machine's name and the digest of its runtime image (<see cref="WorldMachineRelay.Digest"/>).</returns>
-    IReadOnlyList<KeyValuePair<string, ulong>> CaptureDigests(IReadOnlySet<string>? withheld) => [];
+    /// <returns>The completion that answers each machine's name and the digest of its runtime image
+    /// (<see cref="WorldMachineRelay.Digest"/>); called once, on any thread. It throws
+    /// <see cref="InvalidOperationException"/> when a runtime's capture fails.</returns>
+    Func<IReadOnlyList<KeyValuePair<string, ulong>>> BeginCaptureDigests(IReadOnlySet<string>? withheld) => static () => [];
 }
