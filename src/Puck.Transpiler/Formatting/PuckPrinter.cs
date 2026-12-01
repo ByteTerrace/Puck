@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Puck.State;
 using Puck.Transpiler.Ast;
 using Puck.Transpiler.Diagnostics;
@@ -15,6 +17,18 @@ namespace Puck.Transpiler.Formatting;
 /// the comments, blank lines, and array or object line breaks the parse carried in on
 /// <see cref="SyntaxTrivia"/>.</remarks>
 public static partial class PuckPrinter {
+    /// <summary>Prints a lowered value as a standalone Puck literal.</summary>
+    public static string PrintValue(JsonNode? value) => PrintExpression(expression: ValueSyntax(value: value));
+
+    private static ExpressionNode ValueSyntax(JsonNode? value) => value switch {
+        null => new LiteralExpressionNode(Value: null),
+        JsonArray array => new ArrayExpressionNode(Elements: [.. array.Select(selector: ValueSyntax)]),
+        JsonObject record => new ObjectExpressionNode(Properties: [.. record.Select(selector: pair =>
+            new PropertyNode(Name: pair.Key, Value: ValueSyntax(value: pair.Value)))]),
+        JsonValue scalar when (scalar.GetValueKind() == JsonValueKind.String) => new LiteralExpressionNode(Value: scalar.GetValue<string>()),
+        JsonValue scalar when (scalar.GetValueKind() is JsonValueKind.True or JsonValueKind.False) => new LiteralExpressionNode(Value: scalar.GetValue<bool>()),
+        _ => PuckParser.ParseExpression(source: value.ToJsonString()),
+    };
     /// <summary>The spaces one indentation level costs. A <c>.puck</c> source has exactly one layout, so no caller,
     /// editor setting, or command-line option changes it.</summary>
     public const int IndentWidth = 2;

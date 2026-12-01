@@ -390,10 +390,12 @@ public static class WorldModuleNamespace {
     /// <param name="module">The fragment's composed tree; mutated.</param>
     /// <param name="alias">The alias, admissible under <see cref="WorldImport.TryValidateAlias"/>.</param>
     /// <param name="reason">The one-line refusal, or empty on success.</param>
+    /// <param name="origins">The authored scalar origins to preserve when qualifying names.</param>
     /// <returns><see langword="true"/> when the alias was admissible and the rewrite applied.</returns>
-    public static bool TryApply(JsonObject module, string alias, out string reason) => TryApply(
+    public static bool TryApply(JsonObject module, string alias, out string reason, WorldDocumentOrigins? origins = null) => TryApply(
         alias: alias,
         module: module,
+        origins: origins,
         qualified: out _,
         reason: out reason
     );
@@ -404,8 +406,9 @@ public static class WorldModuleNamespace {
     /// <param name="qualified">Every declaration's qualified name, <c>&lt;alias&gt;$&lt;name&gt;</c>; empty on
     /// refusal.</param>
     /// <param name="reason">The one-line refusal, or empty on success.</param>
+    /// <param name="origins">The authored scalar origins to preserve when qualifying names.</param>
     /// <returns><see langword="true"/> when the alias was admissible and the rewrite applied.</returns>
-    public static bool TryApply(JsonObject module, string alias, out IReadOnlyCollection<string> qualified, out string reason) {
+    public static bool TryApply(JsonObject module, string alias, out IReadOnlyCollection<string> qualified, out string reason, WorldDocumentOrigins? origins = null) {
         ArgumentNullException.ThrowIfNull(argument: module);
         qualified = [];
 
@@ -429,7 +432,7 @@ public static class WorldModuleNamespace {
 
         DeclareRosterKeys(declared: declared, module: module);
 
-        var rewriter = new Rewriter(names: declared);
+        var rewriter = new Rewriter(names: declared, origins: origins);
 
         Visit(
             node: module,
@@ -445,7 +448,7 @@ public static class WorldModuleNamespace {
                 );
             }
         );
-        QualifyRosterCellKeys(declared: declared, module: module);
+        QualifyRosterCellKeys(declared: declared, module: module, origins: origins);
 
         reason = string.Empty;
 
@@ -470,7 +473,7 @@ public static class WorldModuleNamespace {
     }
     // A row's declared cell keys are local text the registry does not visit (StateCell.Key), so a roster key among
     // them is qualified here, to the spelling every key read of the fragment was rewritten to.
-    private static void QualifyRosterCellKeys(JsonObject module, DeclaredNames declared) {
+    private static void QualifyRosterCellKeys(JsonObject module, DeclaredNames declared, WorldDocumentOrigins? origins) {
         if ((module["state"] is not JsonObject state) || (state["world"] is not JsonArray rows)) {
             return;
         }
@@ -487,7 +490,9 @@ public static class WorldModuleNamespace {
                     key.TryGetValue<string>(value: out var text) &&
                     declared.TryMapKey(key: text, mapped: out var qualified)
                 ) {
-                    entry["key"] = qualified;
+                    var rewritten = JsonValue.Create(value: qualified);
+                    origins?.Copy(source: key, target: rewritten);
+                    entry["key"] = rewritten;
                 }
             }
         }
@@ -528,7 +533,7 @@ public static class WorldModuleNamespace {
     }
     /// <summary>Applies provider metadata to an imported module.</summary>
     public static bool TryApply(JsonObject module, string alias, IMachineValidationCatalog catalog,
-        string sourceDocumentPath, string targetDocumentPath, out string reason) {
+        string sourceDocumentPath, string targetDocumentPath, out string reason, WorldDocumentOrigins? origins = null) {
         ArgumentNullException.ThrowIfNull(catalog);
 
         var declared = CollectDeclaredNames(
@@ -539,6 +544,7 @@ public static class WorldModuleNamespace {
         if (!TryApply(
             alias: alias,
             module: module,
+            origins: origins,
             reason: out reason
         )) {
             return false;
@@ -1323,7 +1329,7 @@ public static class WorldModuleNamespace {
         keySelector: static channel => channel.Name
     );
 
-    private sealed class Rewriter(INameMap names) {
+    private sealed class Rewriter(INameMap names, WorldDocumentOrigins? origins = null) {
         public JsonNode? Scope { get; set; }
 
         private bool IsInstanceBinding(string name) {
@@ -1471,11 +1477,16 @@ public static class WorldModuleNamespace {
                             (list[index: index] is JsonValue element) &&
                             element.TryGetValue<string>(value: out var item)
                         ) {
-                            list[index: index] = Rewrite(
+                            var rewrittenItem = Rewrite(
                                 kind: field.Kind,
                                 role: field.Role,
                                 text: item
                             );
+                            if (rewrittenItem != item) {
+                                var replacement = JsonValue.Create(value: rewrittenItem);
+                                origins?.Copy(source: element, target: replacement);
+                                list[index: index] = replacement;
+                            }
                         }
                     }
 
@@ -1487,10 +1498,11 @@ public static class WorldModuleNamespace {
                         text: text
                     );
 
-                    parent[propertyName: name] = ((value is JsonObject)
-                        ? WorldChannelNodes.Node(spelling: rewritten)
-                        : rewritten
-                    );
+                    if ((rewritten != text) || (value is JsonObject)) {
+                        var replacement = ((value is JsonObject) ? WorldChannelNodes.Node(spelling: rewritten) : JsonValue.Create(value: rewritten));
+                        origins?.Copy(source: value, target: replacement);
+                        parent[propertyName: name] = replacement;
+                    }
 
                     break;
             }

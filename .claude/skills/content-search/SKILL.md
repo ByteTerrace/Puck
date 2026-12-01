@@ -1,6 +1,6 @@
 ---
 name: content-search
-description: "Searches Puck repo text with puck search, not grep or rg: files or lines mentioning a verb, flag or key, regex, contains-A-not-B, counts, uncapped file lists. C# usages go to symbol-analysis."
+description: "Searches Puck repo text with puck search: files or lines mentioning a verb, flag or key, regex, contains-A-not-B, counts, uncapped file lists. C# usages go to symbol-analysis and .puck names go to puck-dsl."
 ---
 
 # Content search
@@ -50,6 +50,9 @@ host tool.
 - Text occurrences do not prove C# references, implementers, overrides, rename
   safety or deletion safety. Route those questions to `symbol-analysis`, whose
   verbs are `puck references` and `puck declarations`.
+- For a `.puck` name, use `puck declarations puck <file> <name>` or
+  `puck references puck <file> <name>`. Use `puck eval <file> "<expression>"`
+  for a compile-time value in that scope. See [puck-dsl](../puck-dsl/SKILL.md).
 - Quote patterns for the active shell; do not silently rewrite regex syntax.
 - The walk reads `.puck` DSL sources by default. Cartridge JSON twins are never
   committed (AGENTS.md, derived products are caches): search the authored source

@@ -426,7 +426,9 @@ puck lint <file> --strict
 puck compile <file>                   # writes <source>.world.json (and its .puckb) or <source>.cartridge.json beside the source; all derived, never committed
 puck compile <file> --validate        # a world source writes nothing without --output; a cartridge source still writes its JSON beside it
 puck test <path-or-dir>               # boots each test block headless, one verdict a line
-puck eval <file> "<expression>"       # a compile-time value in the file's scope (lets, functions, imports), as JSON
+puck eval <file> "<expression>"       # a compile-time value in the file's scope, printed as Puck
+puck declarations puck <file> <name>  # where a name in that scope was declared
+puck references puck <file> <name>    # declaration and uses, including importers
 ```
 
 - Compilation refuses unknown document members by name, including members
