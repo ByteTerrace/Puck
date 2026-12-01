@@ -1,0 +1,15 @@
+// Unit-annotated template and function parameters lower identically to bare values in the canonical unit.
+schema: "puck.world.definition.v1"
+documentId: "pair"
+
+prototypes {
+  prototype "p" {
+    document {
+      schema: "puck.creation.v2"
+      shape Box "plinth" {
+        position [0, 0.5, 0]
+        scale [1, 2, 1]
+      }
+    }
+  }
+}

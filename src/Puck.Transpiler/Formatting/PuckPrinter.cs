@@ -558,6 +558,32 @@ public static partial class PuckPrinter {
             m_builder.Append(value: " else");
             Body(closing: branch.Trivia.Alternate, construct: m_construct, level: level, statements: otherwise);
         }
+        private void PrintParameters(IReadOnlyList<TemplateParameterNode> parameters, int level) {
+            m_builder.Append(value: '(');
+            for (var index = 0; (index < parameters.Count); index++) {
+                var parameter = parameters[index];
+
+                if (index > 0) { m_builder.Append(value: ", "); }
+                if (parameter.IsStructural) { m_builder.Append(value: "structural "); }
+                m_builder.Append(value: parameter.Name);
+                if (parameter.Kind is { } kind) {
+                    m_builder.Append(value: ": ").Append(value: kind);
+                    if (parameter.RequiredExports.Count > 0) {
+                        m_builder.Append(value: " exporting ").AppendJoin(separator: ", ", values: parameter.RequiredExports);
+                    }
+                } else if (parameter.Unit is { } unit) {
+                    m_builder.Append(value: ": ").Append(value: unit);
+                }
+                if (parameter.DefaultValue is { } fallback) {
+                    m_builder.Append(value: " = ");
+                    Expression(
+                        expression: fallback,
+                        level: level
+                    );
+                }
+            }
+            m_builder.Append(value: ')');
+        }
         private void Statement(StatementNode statement, int level) {
             // A test's given, when and expect blocks hold one cell, step or expectation a line.
             if (statement is TestDeclarationNode) {
@@ -617,21 +643,18 @@ public static partial class PuckPrinter {
                         break;
                     }
                 case LetNode { Value: FunctionExpressionNode function } declaration: {
-                        m_builder.Append(value: "function ").Append(value: declaration.Name).Append(value: '(');
-                        for (var index = 0; (index < function.Parameters.Count); index++) {
-                            if (index > 0) { m_builder.Append(value: ", "); }
-                            m_builder.Append(value: function.Parameters[index].Name);
-                            if (function.Parameters[index].DefaultValue is { } fallback) {
-                                m_builder.Append(value: " = ");
-                                Expression(
-                                    expression: fallback,
-                                    level: level
-                                );
-                            }
+                        m_builder.Append(value: "function ").Append(value: declaration.Name);
+                        PrintParameters(level: level, parameters: function.Parameters);
+
+                        var body = function.Body;
+
+                        if (body is UnitAnnotationNode annotated) {
+                            m_builder.Append(value: ": ").Append(value: annotated.Unit);
+                            body = annotated.Value;
                         }
-                        m_builder.Append(value: ") = ");
+                        m_builder.Append(value: " = ");
                         Expression(
-                            expression: function.Body,
+                            expression: body,
                             level: level
                         );
 
@@ -658,26 +681,8 @@ public static partial class PuckPrinter {
                 case TemplateNode template: {
                         m_builder.Append(value: (template.IsShade ? "shade template" : (template.IsModule ? "module" : (template.IsRuleBody ? "rule template" : "template"))));
                         InlineHeader(trivia: template.Trivia);
-                        m_builder.Append(value: ' ').Append(value: template.Name).Append(value: '(');
-                        for (var index = 0; (index < template.Parameters.Count); index++) {
-                            if (index > 0) { m_builder.Append(value: ", "); }
-                            if (template.Parameters[index].IsStructural) { m_builder.Append(value: "structural "); }
-                            m_builder.Append(value: template.Parameters[index].Name);
-                            if (template.Parameters[index].Kind is { } kind) {
-                                m_builder.Append(value: ": ").Append(value: kind);
-                                if (template.Parameters[index].RequiredExports.Count > 0) {
-                                    m_builder.Append(value: " exporting ").AppendJoin(separator: ", ", values: template.Parameters[index].RequiredExports);
-                                }
-                            }
-                            if (template.Parameters[index].DefaultValue is { } fallback) {
-                                m_builder.Append(value: " = ");
-                                Expression(
-                                    expression: fallback,
-                                    level: level
-                                );
-                            }
-                        }
-                        m_builder.Append(value: ')');
+                        m_builder.Append(value: ' ').Append(value: template.Name);
+                        PrintParameters(level: level, parameters: template.Parameters);
                         Body(
                             closing: template.Body.Trivia.Inner,
                             construct: false,

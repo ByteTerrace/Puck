@@ -479,6 +479,10 @@ internal sealed class WorldShadeLowering {
                 return value;
             case DocumentBoundExpression argument:
                 return Expression(argument.Source, argument.Scope, expected);
+            case UnitAnnotationNode annotated:
+                return (TryStructuralLiteral(expected: expected, expression: annotated, literal: out var unitLiteral, scope: scope)
+                    ? unitLiteral
+                    : Expression(annotated.Value, scope, expected));
             case Runtime parameter:
                 return Slot(parameter: parameter.Parameter, expected: expected);
             case IdentifierExpressionNode id:

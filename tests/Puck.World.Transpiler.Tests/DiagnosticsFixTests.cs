@@ -225,4 +225,85 @@ public class DiagnosticsFixTests {
             effect["delaySeconds"]!.GetValue<decimal>()
         );
     }
+    [Fact]
+    public void TemplateAndFunctionParameterUnitAnnotationsCheckConvertAndRoundTrip() {
+        var (acceptedJson, accepted) = Compile(body: """
+            function half(span: m): m = (span / 2)
+
+            template pillar(height: m = 2, inset: cm = 50) {
+              placements {
+                placement "p" {
+                  prototype: x
+                  position [half(200cm), inset, height]
+                }
+              }
+            }
+
+            pillar(height: 300cm)
+            """);
+
+        Assert.False(condition: accepted.HasErrors, userMessage: accepted.FormatReport());
+        var position = Assert.IsType<JsonArray>(@object: Assert.IsType<JsonObject>(@object: Assert.IsType<JsonArray>(@object: acceptedJson["placements"])[0])["position"]);
+
+        Assert.Equal(expected: 1d, actual: position[0].AsNumber()!.Value);
+        Assert.Equal(expected: 0.5d, actual: position[1].AsNumber()!.Value);
+        Assert.Equal(expected: 3d, actual: position[2].AsNumber()!.Value);
+
+        var (_, badTemplateArg) = Compile(body: """
+            template pillar(height: m = 2) {
+              placements {
+                placement "p" {
+                  prototype: x
+                  position [0, height, 0]
+                }
+              }
+            }
+
+            pillar(height: 2s)
+            """);
+
+        Assert.Contains(collection: badTemplateArg, filter: static d => (d.Code == PuckDiagnosticCodes.DimensionMismatch));
+
+        var (_, badFunctionArg) = Compile(body: """
+            function half(span: m): m = (span / 2)
+
+            placements {
+              placement "p" {
+                prototype: x
+                position [half(2s), 0, 0]
+              }
+            }
+            """);
+
+        Assert.Contains(collection: badFunctionArg, filter: static d => (d.Code == PuckDiagnosticCodes.DimensionMismatch));
+
+        var (_, badReturnField) = Compile(body: """
+            function half(span: m): m = (span / 2)
+
+            placements {
+              placement "p" {
+                prototype: x
+                yawDegrees: half(2m)
+              }
+            }
+            """);
+
+        Assert.Contains(collection: badReturnField, filter: static d => (d.Code == PuckDiagnosticCodes.UnitNotAdmitted));
+
+        const string RoundTripSource = """
+            schema: "puck.world.definition.v1"
+
+            function half(span: m): m = (span / 2)
+
+            template pillar(height: m = 2, inset: cm = 50) {
+              documentId: "ok"
+            }
+
+            """;
+
+        var formatted = PuckFormat.Format(source: RoundTripSource);
+
+        Assert.Equal(expected: RoundTripSource, actual: formatted);
+        Assert.Equal(expected: formatted, actual: PuckFormat.Format(source: formatted));
+    }
 }

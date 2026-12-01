@@ -265,6 +265,8 @@ public sealed partial record TemplateParameterNode(
 ) {
     /// <summary>Gets the optional module parameter kind.</summary>
     public string? Kind { get; init; }
+    /// <summary>Gets the optional physical unit annotation (<c>height: m</c>) checked when an argument binds this parameter.</summary>
+    public string? Unit { get; init; }
     /// <summary>Gets whether this shade parameter shapes the program rather than its runtime data.</summary>
     public bool IsStructural { get; init; }
     /// <summary>Gets the exports a <c>Module</c> argument must provide.</summary>

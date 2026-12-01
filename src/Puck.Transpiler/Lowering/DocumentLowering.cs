@@ -2224,9 +2224,24 @@ public static partial class DocumentLowering {
                     if (!ValidateModuleArgument(parameter: param, scope: argScope, value: boundValue)) {
                         yield break;
                     }
+                    ExpressionNode boundArgument = boundValue;
+
+                    if (param.Unit is { } paramUnit) {
+                        var annotated = new UnitAnnotationNode(
+                            Column: boundValue.Column,
+                            Length: boundValue.Length,
+                            Line: boundValue.Line,
+                            Offset: boundValue.Offset,
+                            Unit: paramUnit,
+                            Value: boundValue
+                        );
+
+                        _ = DocumentDimensions.ReadsInUnit(annotation: annotated, scope: argScope);
+                        boundArgument = annotated;
+                    }
                     invocationScope.BindArgument(
                         param.Name,
-                        (bindArgument?.Invoke(param, boundValue, argScope) ?? boundValue),
+                        (bindArgument?.Invoke(param, boundArgument, argScope) ?? boundArgument),
                         argScope
                     );
                 } catch (DocumentEvaluationException error) when (!error.SourceAttributed) {
