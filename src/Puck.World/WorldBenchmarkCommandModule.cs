@@ -214,6 +214,9 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
     private bool m_lockstepAtEntry;
     private bool m_running;
     private bool? m_overlay;
+    // Whether the playing run was asked to hide the overlay for its own span (route.play's quiet), which an operator's
+    // overlay on|off still overrides.
+    private bool m_quiet;
     private bool m_overlayAtEntry;
     private bool m_overlayChanged;
     private bool m_registeredReadings;
@@ -233,7 +236,7 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
     private JsonObject? m_prepared;
 
     private int CurrentChapter => m_chapters.FindLastIndex(static chapter => chapter.BeginIndex >= 0);
-    private bool OverlayVisible => m_overlay ?? m_running;
+    private bool OverlayVisible => m_overlay ?? (m_running && !m_quiet);
 
     private void RegisterReadings() {
         if (m_registeredReadings || readings is null) { return; }
@@ -1296,6 +1299,7 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
 
                 if (!m_running && (m_preparing is null) && (m_finishOwed is null)) {
                     m_budgetSource = budgetSource;
+                    m_quiet = false;
                     m_seatCount = seats;
                 }
 
@@ -1306,16 +1310,19 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
             audience: CommandAudience.Local,
             bindability: CommandBindability.Unbindable,
             name: "route.play",
-            description: $"Plays a route of the running world on the seat that asks, as world.benchmark run plays it: {RoutePlayForms.Spelling}. Each chapter's steps are played by the route's seat program through that seat's own controls, the chapter whose name starts with the prefix first (every chapter with none or '-'), and the run reports like world.benchmark's, which reads its progress and whose stop ends it. For recording, run 'world.benchmark overlay off' before playing. 'world.benchmark overlay auto' restores automatic visibility. A seat line plays the route on its own seat, so a test's when block plays a route as one step (seat1: route.play <route>), its expectations read at the export tick; the console plays it on the seat the route names. Refused while a run plays or world.at lines other than the asking line are armed.",
+            description: $"Plays a route of the running world on the seat that asks, as world.benchmark run plays it: {RoutePlayForms.Spelling}. Each chapter's steps are played by the route's seat program through that seat's own controls, the chapter whose name starts with the prefix first (every chapter with none or '-'), and the run reports like world.benchmark's, which reads its progress and whose stop ends it. 'quiet' as the last word plays it without the benchmark overlay for the run's span alone, for recording; 'world.benchmark overlay on|off' still overrides it. A seat line plays the route on its own seat, so a test's when block plays a route as one step (seat1: route.play <route>), its expectations read at the export tick; the console plays it on the seat the route names. Refused while a run plays or world.at lines other than the asking line are armed.",
             forms: RoutePlayForms,
             handler: (context, args) => {
                 var named = ((args.Count > 0) ? args[0].ToString() : string.Empty);
+                var quiet = ((args.Count > 1) && args.Is(index: (args.Count - 1), value: "quiet"));
+                var words = (quiet ? (args.Count - 1) : args.Count);
 
-                if ((args.Count is not (1 or 2)) || (server?.Definition.Routes.Any(predicate: candidate => string.Equals(a: candidate.Name, b: named, comparisonType: StringComparison.Ordinal)) != true)) {
+                if ((words is not (1 or 2)) || (server?.Definition.Routes.Any(predicate: candidate => string.Equals(a: candidate.Name, b: named, comparisonType: StringComparison.Ordinal)) != true)) {
                     return RoutePlayForms.Refuse(args: in args);
                 }
                 if (!m_running && (m_preparing is null) && (m_finishOwed is null)) {
                     m_seatCount = 1;
+                    m_quiet = quiet;
                     m_budgetSource = DeviceBudget().Source;
                 }
 
@@ -1325,7 +1332,7 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
                     context: context,
                     loops: 1,
                     output: null,
-                    prefix: (((args.Count == 2) && !args.Is(index: 1, value: "-")) ? args[1].ToString() : string.Empty),
+                    prefix: (((words == 2) && !args.Is(index: 1, value: "-")) ? args[1].ToString() : string.Empty),
                     reference: named,
                     playSeat: ((context.Principal.Kind == PrincipalKind.Seat) ? (context.Principal.Index + 1) : null),
                     timeout: DefaultTimeoutSeconds
@@ -1334,7 +1341,7 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
         );
     }
 
-    private static readonly CommandForms RoutePlayForms = CommandForms.Of(verb: "route.play", "<route> [<chapter name prefix>|-]");
+    private static readonly CommandForms RoutePlayForms = CommandForms.Of(verb: "route.play", "<route> [<chapter name prefix>|-] [quiet]");
 
     // The places a route's capture pass frames (its `captures`), each with its region's centre and half extents read from
     // the running document's places, as one JSON line; refuses, naming them, places the document does not author.

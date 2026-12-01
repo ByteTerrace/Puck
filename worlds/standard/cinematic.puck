@@ -1,0 +1,156 @@
+// A cinematic shot, a library: a seat's camera leaves its own view for an authored move, a dolly of the eye and a pan of
+// the look that start at rest, carry through the middle and settle, and hands the view back.
+//
+//   import "../../standard/cinematic"
+//   cinematicShot(name: "dolly", command: "lab.dolly", keys: [
+//     { eye: [0, 1.7, 0], target: [0.4, 1.7, 0.9] }
+//     { eye: [0.9, 1.7, -0.2], target: null }
+//     { eye: [2.4, 1.7, -0.1], target: [2.3, 1.68, 0.9] }
+//   ])
+//
+// `keys` are eye and look-target points in world coordinates, in order. The first and last are the shot's start and end
+// and are held exactly. The keys between are a rough of the path and the pan, never points the shot passes through: the
+// eye moves along one cubic Bézier from the first eye to the last, and the look target along another from the first
+// target to the last, each fitted to the middle keys by least squares (`shotCurve`), so a stutter in the rough does not
+// reach the move. A middle key whose look was not recorded writes `target: null` and shapes the path alone. Each middle
+// key is placed along the move by its share of the eyes' chord length. `stiffness` pulls the two inner control points
+// toward the straight line between the ends, evenly spaced, which keeps the curve low in curvature and its speed even;
+// with no middle keys the move is that straight line, so a stiffness above zero is needed.
+//
+// The move runs on one clock: the shot holds the first key for `hold` seconds, moves for `move` and holds the last key
+// for `settle`, every time in seconds. The fraction along both curves eases in and out over the move (the keyed value's
+// `Smooth` ease, `t² (3 − 2t)`), so the dolly and the pan leave from rest, carry through the middle and settle, both
+// continuous in position and speed. The clock is a state clock over the `<name>Time` row, which advances one turn every
+// `hold + move + settle` seconds and is clamped just under a turn, so a finished shot holds its last key rather than
+// starting again.
+//
+// The shot is a seat framing (`views.framings`) held while the `<name>Shown` row is 1, so a seat's camera eases onto it
+// and back as it does onto any framing, on the chase rig's response unless `ease` names a `dynamics` row of the shot's
+// own. In first person the framing hides the seat's body while the eye stands within its head (the chase camera's hide
+// radius), and `near` (metres) clips what stands nearer the eye than that. `fieldOfView` (radians, vertical) is the
+// shot's lens; the standard chase camera's is 0.96, so a shot that starts from a seat's own first-person view reads as
+// continuous with it. `command` starts it from the first key (`<command>`, which writes the time to zero before it
+// shows the framing) and `<command>.stop` hands the view back. A route plays it with the same two writes as `line`
+// steps, granting its seat Edit over both rows.
+//
+// How the curves are carried: the camera program `<name>` is de Casteljau's construction written in the camera
+// program's own `blend` op. Four programs stand at the curves' control points (`<name>-0-0` to `<name>-0-3`, each an
+// eye and a target), three blend neighbouring pairs by the eased fraction, two blend those, and the last blends the two,
+// so the eye and the target it resolves are the two cubic Béziers at that fraction exactly, the field of view held.
+
+// The cubic Bernstein weights at `t`: what each of a cubic Bézier's four control points contributes there.
+function cubicWeights(t) = [
+  (1 - t) * (1 - t) * (1 - t),
+  3 * (1 - t) * (1 - t) * t,
+  3 * (1 - t) * t * t,
+  t * t * t
+]
+
+// The four control points of the cubic Bézier from `first` to `last` that passes nearest the `points`, each sampled at
+// its parameter in `params` (from 0 to 1, one for each point): the inner control points minimise the squared distances
+// from the curve at each parameter to its point, plus `stiffness` times their squared distances from the evenly spaced
+// points of the straight line between the ends. A 2 by 2 linear system, shared by every axis and solved in closed form.
+function shotCurve(first, last, points, params, stiffness) =
+  let towardFirst = first + ((last - first) / 3) in
+  let towardLast = first + (((last - first) * 2) / 3) in
+  let weights = map(params, t => cubicWeights(t)) in
+  let indices = range(0, length(points)) in
+  let m11 = stiffness + sum(map(weights, w => w[1] * w[1])) in
+  let m12 = sum(map(weights, w => w[1] * w[2])) in
+  let m22 = stiffness + sum(map(weights, w => w[2] * w[2])) in
+  let residuals = map(indices, i => points[i] - (first * weights[i][0]) - (last * weights[i][3])) in
+  let r1 = reduce(indices, towardFirst * stiffness, (total, i) => total + (residuals[i] * weights[i][1])) in
+  let r2 = reduce(indices, towardLast * stiffness, (total, i) => total + (residuals[i] * weights[i][2])) in
+  let determinant = (m11 * m22) - (m12 * m12) in
+  [first, ((r1 * m22) - (r2 * m12)) / determinant, ((r2 * m11) - (r1 * m12)) / determinant, last]
+
+// The straight-line distance between two points.
+function shotDistance(a, b) = squareRoot(dot(b - a, b - a))
+
+// The name of the program at `level` of the shot's construction: the control points' four at level 0, the shot itself at
+// level 3.
+function shotLevel(name, level, index) = (level == 3) ? name : $"{name}-{level}-{index}"
+
+template cinematicShot(name, command, keys, hold = 1, move = 2, settle = 2, stiffness = 0.25, fieldOfView = 0.96, near = 0, ease = null) {
+  let last = length(keys) - 1
+  let eyes = map(keys, key => key.eye)
+  let chords = map(range(0, last), i => shotDistance(eyes[i], eyes[i + 1]))
+  let along = scan(chords)
+  let total = sum(chords)
+  let middle = range(1, last)
+  let looked = filter(middle, i => keys[i].target != null)
+  let eyeCurve = shotCurve(eyes[0], eyes[last], map(middle, i => eyes[i]), map(middle, i => along[i] / total), stiffness)
+  let lookCurve = shotCurve(keys[0].target, keys[last].target, map(looked, i => keys[i].target), map(looked, i => along[i] / total), stiffness)
+  let span = hold + move + settle
+  // The eased fraction along both curves: held at 0, eased to 1 over the move, held at 1.
+  let progress = {
+    clock: name
+    keys: concat(
+      ((hold > 0) ? [{ at: 0, value: 0 }] : []),
+      [{ at: hold, value: 0, ease: Smooth }, { at: hold + move, value: 1, ease: Step }]
+    )
+  }
+
+  timeline {
+    clocks [{ name: name, state: $"{name}Time", spanSeconds: span }]
+  }
+
+  state {
+    world [
+      {
+        name: $"{name}Time"
+        kind: "Fixed"
+        value: "0.999"
+        min: "0"
+        max: "0.999"
+        advance { perSecondNumerator: 1000, perSecondDenominator: round(span * 1000) }
+      }
+      { name: $"{name}Shown", kind: "Int", value: 0, min: 0, max: 1 }
+    ]
+  }
+
+  commands [
+    {
+      name: command
+      help: $"Plays the cinematic shot '{name}' from its first key: the seat's camera eases onto it, holds the first key {hold} s, moves {move} s and holds the last key until {command}.stop."
+      lines [
+        $"world.state.cell.set {name}Time $value 0"
+        $"world.state.cell.set {name}Shown $value 1"
+      ]
+    }
+    {
+      name: $"{command}.stop"
+      help: $"Hands the view back from the cinematic shot '{name}' to the seat's own camera."
+      lines [
+        $"world.state.cell.set {name}Shown $value 0"
+      ]
+    }
+  ]
+
+  views {
+    programs: concat(
+      map(range(0, 4), k => {
+        name: shotLevel(name, 0, k)
+        version: "puck.camera.program.v1"
+        operations: concat(
+          [
+            anchor(subject: worldPoint(point: eyeCurve[k]))
+            lookAt(subject: worldPoint(point: lookCurve[k]), worldAxes: true)
+            fieldOfView(fieldOfViewRadians: fieldOfView)
+          ],
+          ((ease == null) ? [] : [dynamics(row: ease)])
+        )
+      }),
+      flatMap(range(1, 4), level => map(range(0, 4 - level), k => {
+        name: shotLevel(name, level, k)
+        version: "puck.camera.program.v1"
+        operations [
+          blend(a: shotLevel(name, level - 1, k), b: shotLevel(name, level - 1, k + 1), weight: progress)
+        ]
+      }))
+    )
+    framings [
+      { id: name, program: name, when: $"state.{name}Shown", near: near }
+    ]
+  }
+}

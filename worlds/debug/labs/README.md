@@ -190,6 +190,20 @@ temporal history and trailing what its cut uncovers (`history: Trail`): a
 zoom step dissolves the wall it cuts through, halving its share every 0.15 s,
 instead of removing it at once.
 
+### Cinematic
+
+[cinematic.puck](cinematic.puck): the standard's cinematic shot
+([cinematic.puck](../../standard/cinematic.puck)) on the stage, with a gold mark
+at its middle and three posts to the north. The shot `labDolly` starts at the
+seat's own first-person view, holds a second, dollies 2.8 m east along a curve
+fitted to four noisy middle keys while the look pans north over two seconds,
+and holds its last key. `route.play dolly quiet` poses the body, shows the shot,
+walks the body onto the mark while the eye moves and hands the view back, with
+no benchmark panel; `lab.dolly` and `lab.dolly.stop` play and end the shot
+alone. `world.view.camera` names the held framing (`labDolly`). The shot is
+judged in motion, on a presented burst: no step in the dolly or the pan, a
+start and stop from rest, and no glimpse of the body. Places: `cinematic`.
+
 ### Surface
 
 [surface.puck](surface.puck): the standard's patterns (fractal noise, ridged
