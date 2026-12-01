@@ -1,3 +1,4 @@
+using Puck.World.Client;
 using Puck.World.Protocol;
 using Puck.World.Server;
 
@@ -17,17 +18,46 @@ public static class WorldPresentationCopy {
             ? new WorldHistoryWindow(Cursor: cursor, Head: head, Oldest: oldest, WindowTicks: history.WindowTicks)
             : null);
     }
-    /// <summary>Copies the sessions every running world's screens and infinity layers observe, each running instance's
-    /// render envelope and the boot endpoint. Call on the pump inside the boundary window, after the host settled its
-    /// sessions.</summary>
+    /// <summary>The lists a copy of the observation table reuses from one collect to the next.</summary>
+    public sealed class ObservationScratch {
+        internal List<(WorldAuthorityEndpoint Endpoint, IReadOnlyList<WorldRelayedSession> Sessions)> Relays { get; } = [];
+        internal List<KeyValuePair<(string Owner, int Screen), WorldObservedSession>> Relayed { get; } = [];
+    }
+
+    // The identity of one screen session another authority relayed: the endpoint presenting its world and the relayed
+    // row, kept while both stand, so a feed keeps its session across deliveries; and the delivered world its source was
+    // last found in.
+    private sealed class RelayedSessionToken(WorldAuthorityEndpoint endpoint, WorldRelayedSession relayed) {
+        public WorldAuthorityEndpoint Endpoint { get; } = endpoint;
+        public WorldRelayedSession Relayed { get; } = relayed;
+        public WorldDefinition? FoundIn { get; set; }
+    }
+
+    /// <summary>Copies the sessions every running world's screens and infinity layers observe, and those another
+    /// authority relayed for the screens of a world this process presents from its delivery
+    /// (<see cref="WorldInstanceHost.RemoteSessions"/>), each running instance's render envelope and the boot endpoint.
+    /// Call on the pump inside the boundary window, after the host settled its sessions.</summary>
     /// <param name="instances">The running world instances.</param>
     /// <param name="held">The table the last copy made, returned again when nothing it holds moved; each session whose
     /// values did not move keeps its record.</param>
+    /// <param name="scratch">The lists the copy reuses, or <see langword="null"/> to allocate them.</param>
     /// <returns>The table.</returns>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
-    public static WorldObservationTable Observations(WorldInstanceHost instances, WorldObservationTable held) {
+    public static WorldObservationTable Observations(WorldInstanceHost instances, WorldObservationTable held, ObservationScratch? scratch = null) {
         ArgumentNullException.ThrowIfNull(argument: instances);
         ArgumentNullException.ThrowIfNull(argument: held);
+
+        scratch ??= new ObservationScratch();
+        scratch.Relays.Clear();
+        scratch.Relayed.Clear();
+        instances.RemoteSessions(into: scratch.Relays);
+        foreach (var (presented, sessions) in scratch.Relays) {
+            foreach (var session in sessions) {
+                if (Relayed(endpoint: presented, held: held, session: session) is { } relayed) {
+                    scratch.Relayed.Add(item: new(key: (presented.Identity, session.Screen), value: relayed));
+                }
+            }
+        }
 
         var changed = false;
         var running = held.Running;
@@ -59,23 +89,28 @@ public static class WorldPresentationCopy {
 
         changed |= !ReferenceEquals(objA: boot, objB: held.BootEndpoint);
 
-        var screens = CopySessions(changed: ref changed, held: held.Screens, instances: instances, published: instances.ScreenSessions);
-        var layers = CopySessions(changed: ref changed, held: held.Layers, instances: instances, published: instances.InfinitySessions);
+        var screens = CopySessions(changed: ref changed, held: held.Screens, instances: instances, published: instances.ScreenSessions, relayed: scratch.Relayed);
+        var layers = CopySessions(changed: ref changed, held: held.Layers, instances: instances, published: instances.InfinitySessions, relayed: []);
 
         return (changed ? new WorldObservationTable(bootEndpoint: boot, layers: layers, running: running, screens: screens) : held);
     }
-    // Copies one index of published sessions, keeping each record whose values did not move and the held index itself
-    // when no record moved and no key came or went.
+    // Copies one index of published sessions and the relayed ones beside them, keeping each record whose values did not
+    // move and the held index itself when no record moved and no key came or went.
     private static IReadOnlyDictionary<TKey, WorldObservedSession> CopySessions<TKey>(WorldInstanceHost instances,
-        IReadOnlyDictionary<TKey, WorldObservationSession> published, IReadOnlyDictionary<TKey, WorldObservedSession> held, ref bool changed)
+        IReadOnlyDictionary<TKey, WorldObservationSession> published, List<KeyValuePair<TKey, WorldObservedSession>> relayed,
+        IReadOnlyDictionary<TKey, WorldObservedSession> held, ref bool changed)
         where TKey : notnull {
         // The host publishes its indexes as dictionaries, whose enumerator a steady collect walks without allocating.
         var sessions = ((published as Dictionary<TKey, WorldObservationSession>) ?? new Dictionary<TKey, WorldObservationSession>(collection: published));
-        var moved = (sessions.Count != held.Count);
+        var moved = ((sessions.Count + relayed.Count) != held.Count);
 
         foreach (var (key, session) in sessions) {
             if (moved) { break; }
             moved = (!held.TryGetValue(key: key, value: out var was) || !ReferenceEquals(objA: Session(held: was, instances: instances, session: session), objB: was));
+        }
+        foreach (var (key, session) in relayed) {
+            if (moved) { break; }
+            moved = (!held.TryGetValue(key: key, value: out var was) || !ReferenceEquals(objA: session, objB: was));
         }
         if (!moved) {
             return held;
@@ -83,12 +118,63 @@ public static class WorldPresentationCopy {
 
         changed = true;
 
-        var copied = new Dictionary<TKey, WorldObservedSession>(capacity: sessions.Count);
+        var copied = new Dictionary<TKey, WorldObservedSession>(capacity: (sessions.Count + relayed.Count));
 
         foreach (var (key, session) in sessions) {
             copied[key] = Session(held: held.GetValueOrDefault(key: key), instances: instances, session: session);
         }
+        // A world this process both runs and presents from another authority's delivery keeps its own sessions.
+        foreach (var (key, session) in relayed) {
+            _ = copied.TryAdd(key: key, value: session);
+        }
         return copied;
+    }
+    // One relayed screen session's record: the held one while its endpoint, its relayed row and the source the delivered
+    // world names for it stand; none when the delivered world carries no session screen at its index. A screen whose
+    // picture is the stream's own observes through an admission whose window is the endpoint the world is presented
+    // through, so a presentation draws it from the scene it already renders that world with.
+    private static WorldObservedSession? Relayed(WorldAuthorityEndpoint endpoint, WorldRelayedSession session, WorldObservationTable held) {
+        var definition = endpoint.Definition;
+        var was = held.Screen(owner: endpoint.Identity, screen: session.Screen);
+        var token = (((was?.Token is RelayedSessionToken kept) && ReferenceEquals(objA: kept.Endpoint, objB: endpoint) && (kept.Relayed == session)) ? kept : null);
+
+        if ((token is not null) && ReferenceEquals(objA: token.FoundIn, objB: definition)) {
+            return was;
+        }
+        if (WorldSessionRelay.SourceOf(definition: definition, session: in session) is not { } source) {
+            return null;
+        }
+        if ((token is not null) && (was!.Source == source)) {
+            token.FoundIn = definition;
+            return was;
+        }
+        token ??= new RelayedSessionToken(endpoint: endpoint, relayed: session);
+        token.FoundIn = definition;
+
+        return new WorldObservedSession(
+            GenerationId: 0UL,
+            InstanceName: endpoint.Identity,
+            Mirror: endpoint.Mirror,
+            Observation: ((session.Withheld is null)
+                ? new WorldObservationAdmission(
+                    CanObserve: true,
+                    // Nothing measures a remote world's envelope here: its authority sizes it.
+                    Disclose: static _ => null,
+                    Ended: false,
+                    // The authority proved the session is disclosed what the stream is, so the scene the stream feeds is
+                    // the session's for every delivery the endpoint takes.
+                    Proof: new WorldSceneShare(End: null, First: 0UL, Scene: default, SharesAuthority: true),
+                    ProofHolds: true,
+                    Session: default,
+                    Tier: session.Tier,
+                    Token: token,
+                    Window: endpoint
+                )
+                : null),
+            Refusal: session.Withheld,
+            Source: source,
+            Token: token
+        );
     }
     // One session's record: the held one while every value it copies is the same.
     private static WorldObservedSession Session(WorldObservationSession session, WorldObservedSession? held, WorldInstanceHost instances) {

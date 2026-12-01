@@ -422,6 +422,11 @@ public ref struct WireReader {
 
         return value;
     }
+    /// <summary>Reads a fixed-width run of bytes a fixed-size codec of another layer decodes, with no length prefix.</summary>
+    /// <param name="count">The number of bytes.</param>
+    /// <returns>The bytes, aliasing the reader's input; empty once a refusal has latched, which this latches when fewer
+    /// than <paramref name="count"/> remain.</returns>
+    public ReadOnlySpan<byte> ReadFixedBytes(int count) => Take(count: count);
     /// <summary>Reads whatever bytes remain, refusing a block larger than its cap.</summary>
     /// <param name="field">The field name used in the refusal narration.</param>
     /// <param name="maxBytes">The hard cap on the block.</param>

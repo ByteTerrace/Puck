@@ -1168,10 +1168,42 @@ its picture needs.
    the same painting adds no composition on the authority, counted; revoking
    the traveller's sight of a screen ends its relay with a terminal cut,
    counted; a creation only the destination names is fetched through the relay.
-   *Not built yet.* The gallery root's level-3 paintings are mirrors whose
-   session is the gallery itself (the `selves` a routed face names in
-   `WorldInstanceHost.ScreenSessions`), so on a client the relay is the
-   authority's own world over the traveler's stream, not a second connection.
+   *Built for a screen that observes its own world, ahead of the order above:*
+   the lead superseded the order for the Steam Machine's client work and ran
+   this step after step 6. The gallery root's level-3 paintings are mirrors
+   whose session is the gallery itself (the self route a routed face falls back
+   to), so the relay is the traveler's own stream. The host publishes each
+   world's sites on its server (`WorldServer.ObservingSites`); a stream that
+   presents the world (`WorldFederationProjectionSink`'s `presents`, set by
+   `WorldTravelerProjection`) composes a table of them each tick
+   (`WorldSessionRelay.Compose`) and sends it as
+   `WorldFederationResponse.Sessions` when it moves or after a tick the stream
+   missed. A screen observing its own world is shown from the stream's picture
+   while its session is disclosed exactly what the stream is, whatever either's
+   tier (`WorldRecipientView.DisclosesAlike`: the audience key less its
+   ceiling), and the world's observer disclosure redacts no body; otherwise it
+   is withheld by name. A screen observing another world is withheld without
+   naming its destination. The client finds each screen's source in its own
+   delivery (`WorldSessionRelay.SourceOf`) and publishes the session in the
+   frame's observation table under the endpoint's identity, with an admission
+   whose window is that endpoint (`WorldPresentationCopy.Observations`), so the
+   binder draws the mirror from the routed scene it already renders, at every
+   nesting depth. The invariant: a client is told of a session only through the
+   stream that already delivers it the world holding the screen, and is shown a
+   picture only where the session is disclosed what that stream is. What
+   enforces it: `WorldSessionRelay.Compose` is the only producer of the table,
+   and runs inside the stream's own delivery, behind the sink's `isCurrent`
+   test. Where it stops: a screen observing another world (the gallery has
+   none while it is isolated) shows nothing remotely until its relay, a second
+   sink on the destination multiplexed onto the stream, is built; a sky layer
+   is not relayed; and the table lists every session screen of the world, not
+   only those whose placement the recipient's projection carries.
+   *Checked* on the loopback pair (`benchmark serve` of the gallery root and a
+   headless client joined with its bundle): after 1200 ticks the client's
+   `world.nesting` listed all twelve painting screens (64 to 75) as `$self
+   relayed`, with `session-tables-adopted 1` (one table over the run, no
+   churn) and no new connection. The windowed look, a second client and the
+   revocation cut were not run.
 8. **The lease.** Decision 6.
    *Check:* with the authority's listener stopped for less than the lease the
    client's mirror keeps its delivery, and for longer it is withdrawn; a

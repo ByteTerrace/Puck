@@ -302,6 +302,13 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
         get => Volatile.Read(location: ref m_machines);
         set => Volatile.Write(location: ref m_machines, value: value);
     }
+
+    private WorldRelayedSession[]? m_sessions;
+
+    /// <summary>Gets what each screen of this authority's world observes, as its observation stream last relayed it
+    /// (<see cref="WorldSessionRelay"/>), or <see langword="null"/> before the stream relayed any. Each table replaces the
+    /// last whole. Safe from any thread.</summary>
+    public IReadOnlyList<WorldRelayedSession>? Sessions => Volatile.Read(location: ref m_sessions);
     /// <summary>Gets the number of deliveries recorded while the host's boundary window was closed and not yet replayed.</summary>
     public int PendingDeliveries => m_outbox.PendingRecords;
 
@@ -1069,6 +1076,22 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
                             } else if (m_narrationHub is { HasNarrationSink: true }) {
                                 m_narrationHub.Narrate(channel: "world.projection", text: $"[world.projection: remote observer '{Endpoint}' could not read a machine record ({undecoded})]");
                             }
+                        }
+                        break;
+                    }
+                case WorldFederationResponse.Sessions: {
+                        if (!Admits(opens: false, record: frame.Body.Span, stamp: out _, body: out var sessionBody, failure: out var sessionFailure)) {
+                            if (m_narrationHub is { HasNarrationSink: true }) {
+                                m_narrationHub.Narrate(channel: "world.projection", text: $"[world.projection: remote observer '{Endpoint}' refused a session table ({sessionFailure})]");
+                            }
+
+                            return false;
+                        }
+                        if (WorldSessionRelay.TryDecode(body: sessionBody, failure: out var unread, sessions: out var sessions)) {
+                            Volatile.Write(location: ref m_sessions, value: sessions);
+                            WorldProjectionWork.Count(kind: WorldProjectionWork.SessionTablesAdopted);
+                        } else if (m_narrationHub is { HasNarrationSink: true }) {
+                            m_narrationHub.Narrate(channel: "world.projection", text: $"[world.projection: remote observer '{Endpoint}' could not read a session table ({unread})]");
                         }
                         break;
                     }

@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Numerics;
 using Puck.Abstractions.Machines;
 using Puck.Maths;
 using Puck.Networking;
@@ -110,30 +109,16 @@ public static class WorldMachineRelay {
             }
         }
     }
+    // A pad crosses the wire in its own one encoding (MachinePadState.Encode), the bytes a machine checkpoint holds it in.
     private static void WritePad(WireWriter writer, in MachinePadState pad) {
-        writer.WriteUInt32(value: (uint)pad.Buttons);
-        writer.WriteSingle(value: pad.LeftStick.X); writer.WriteSingle(value: pad.LeftStick.Y);
-        writer.WriteSingle(value: pad.RightStick.X); writer.WriteSingle(value: pad.RightStick.Y);
-        writer.WriteSingle(value: pad.LeftTrigger); writer.WriteSingle(value: pad.RightTrigger);
-        writer.WriteSingle(value: pad.Tilt.X); writer.WriteSingle(value: pad.Tilt.Y);
-        writer.WriteByte(value: pad.LightLevel);
-        writer.WriteBoolean(value: pad.Pointer.OnScreen);
-        writer.WriteUInt16(value: pad.Pointer.X); writer.WriteUInt16(value: pad.Pointer.Y);
+        Span<byte> bytes = stackalloc byte[MachinePadState.EncodedBytes];
+        pad.Encode(destination: bytes);
+        writer.WriteBytes(value: bytes);
     }
     private static MachinePadState ReadPad(ref WireReader reader) {
-        var buttons = (MachineButtons)reader.ReadUInt32();
-        var left = new Vector2(x: reader.ReadSingle(), y: reader.ReadSingle());
-        var right = new Vector2(x: reader.ReadSingle(), y: reader.ReadSingle());
-        var leftTrigger = reader.ReadSingle();
-        var rightTrigger = reader.ReadSingle();
-        var tilt = new Vector2(x: reader.ReadSingle(), y: reader.ReadSingle());
-        var light = reader.ReadByte();
-        var onScreen = reader.ReadBoolean();
-        var x = reader.ReadUInt16();
-        var y = reader.ReadUInt16();
+        var bytes = reader.ReadFixedBytes(count: MachinePadState.EncodedBytes);
 
-        return new MachinePadState(Buttons: buttons, LeftStick: left, RightStick: right, LeftTrigger: leftTrigger, RightTrigger: rightTrigger,
-            Tilt: tilt, LightLevel: light, Pointer: (onScreen ? new MachinePointer(x: x, y: y) : MachinePointer.Off));
+        return (bytes.IsEmpty ? MachinePadState.Neutral : MachinePadState.Decode(source: bytes));
     }
 
     /// <summary>Replays one tick's encoded calls into a replica host, in the order the authority made them.</summary>
@@ -192,7 +177,7 @@ public static class WorldMachineRelay {
                         return "an unknown machine call";
                 }
             }
-        } catch (ArgumentException exception) {
+        } catch (Exception exception) when (exception is ArgumentException or InvalidDataException) {
             return exception.Message;
         }
 

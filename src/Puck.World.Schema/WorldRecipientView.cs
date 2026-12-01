@@ -107,6 +107,21 @@ public sealed partial class WorldRecipientView(Func<WorldDefinition> definition,
     /// under the world's observer disclosure. A row no scene reads never moves it. Read on the thread that steps the
     /// world; <see langword="null"/> for a view that does not observe at <see cref="WorldDisclosureTier.Replica"/>.</summary>
     public Puck.Assets.ContentPin? SceneIdentity => (Observes && (ceiling == WorldDisclosureTier.Replica)) ? images.SceneIdentity(this) : null;
+    /// <summary>Returns whether another view of the same world is disclosed exactly what this one is, whatever either's
+    /// ceiling above <see cref="WorldDisclosureTier.Frames"/>: both observe, and every disclosure policy the world holds,
+    /// and whether the recipient reads unrestricted, answer both alike (the audience key less its ceiling). A projection
+    /// composed for one is then the projection of the other's disclosed document. Body redaction is not part of the
+    /// answer: <see cref="Bodies"/> carries it. Read on the thread that steps the world.</summary>
+    /// <param name="other">The other view.</param>
+    /// <returns><see langword="true"/> when both views observe one world and its policies answer them alike.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="other"/> is <see langword="null"/>.</exception>
+    public bool DisclosesAlike(WorldRecipientView other) {
+        ArgumentNullException.ThrowIfNull(argument: other);
+        if (!ReferenceEquals(images, other.Images) || !Observes || !other.Observes) { return false; }
+        var mine = images.Audience(this).Text;
+        var theirs = images.Audience(other).Text;
+        return mine.AsSpan(start: 1).SequenceEqual(other: theirs.AsSpan(start: 1));
+    }
     /// <summary>Gets the first row a scene reads that this view does not read whole, by name, or <see langword="null"/>
     /// when it reads every one whole: an operator's account of why a stream's scene differs from a whole reader's.</summary>
     public string? FirstSceneRowWithheld => Observes ? images.FirstSceneRowWithheld(this) : null;

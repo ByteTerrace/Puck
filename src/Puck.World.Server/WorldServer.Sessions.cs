@@ -15,6 +15,17 @@ public sealed partial class WorldServer {
     // it.
     private readonly List<Principal> m_observerEndedSessions = [];
 
+    private volatile IReadOnlyList<WorldObservationSession> m_observingSites = [];
+
+    /// <summary>Gets the sessions this world's own screens and sky layers observe through, as the host that runs it last
+    /// published them (<see cref="WorldInstanceHost.ScreenSessions"/>); empty for a world no host holds sessions for. A
+    /// stream that presents this world on another authority relays them (<see cref="WorldSessionRelay"/>). Safe from any
+    /// thread.</summary>
+    public IReadOnlyList<WorldObservationSession> ObservingSites {
+        get => m_observingSites;
+        internal set => m_observingSites = value;
+    }
+
     /// <inheritdoc cref="WorldGrants.EndSession"/>
     public bool EndSession(Principal session, out string refusal) => m_grants.EndSession(
         refusal: out refusal,
