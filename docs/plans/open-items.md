@@ -6719,12 +6719,11 @@ content on the owner's call.
   world-to-machine channel (the emulated link port is a candidate); its ride
   as an authored motion profile with easing and a settle. Today the panels
   are baked SDF variants swapping material slots.
-- Tabletop chairs (`engage.seats`, `WorldTabletopFrame.SeatSide`) leave the
-  avatar where it stood: sitting should pose the body at its chair, and a
-  chair needs an occupant, which local and remote play at one table, and
-  addon seats at the tables, want. The
-  granary board deals its pieces in cell order, right to left from its -Z
-  chair.
+- The granary board deals its pieces in cell order, right to left from its -Z
+  chair. Tabletop chairs beyond the game station's (the granaries, alchemy,
+  go and reversi tables author none yet) take a `setback` when their boards
+  are next touched, and an addon's seat at a table is checked against a
+  chair's occupant (`world.tabletop`).
 - The faerie: small, abstract and original beside the Moth, its animation
   rich and reactive, dodging a swat through one generic threat input
   (`companion.threat`) a body or the seat's pointer drives today and a

@@ -1,27 +1,32 @@
 // Visitor admission for a federated world: an arriving body or party receives exclusive Drive and Observe over the
 // body its admission assigns, at the presentation tier unless the caller widens it. A library: it hands its importers
-// a function and a template, and emits no document.
+// a function and a template, and emits no document. `controls` names the subjects (a `placement:<id>` tabletop, a
+// `screen:<n>`) a visitor may also compose its control set onto, which is what sitting at a table or engaging a screen
+// asks of the authority; a world's visitors sit only where it lists.
 
-function visitorAdmissionRow(domain = "*", driveBudget = 8, observeBudget = 64, disclosure = Presentation) = {
+function visitorAdmissionRow(domain = "*", driveBudget = 8, observeBudget = 64, disclosure = Presentation, controls = []) = {
   admits: Visitor
   disclosure: disclosure
   domain: domain
-  grants [
-    {
-      budget: driveBudget
-      capability: Drive
-      exclusive: true
-    }
-    {
-      budget: observeBudget
-      capability: Observe
-    }
-  ]
+  grants: concat(
+    [
+      {
+        budget: driveBudget
+        capability: Drive
+        exclusive: true
+      }
+      {
+        budget: observeBudget
+        capability: Observe
+      }
+    ],
+    map(controls, subject => { capability: Control, subject: subject })
+  )
   mode: FederatedAuthority
 }
 
-template visitorAdmission(domain = "*", driveBudget = 8, observeBudget = 64, disclosure = Presentation) {
+template visitorAdmission(domain = "*", driveBudget = 8, observeBudget = 64, disclosure = Presentation, controls = []) {
   admission [
-    visitorAdmissionRow(domain: domain, driveBudget: driveBudget, observeBudget: observeBudget, disclosure: disclosure)
+    visitorAdmissionRow(domain: domain, driveBudget: driveBudget, observeBudget: observeBudget, disclosure: disclosure, controls: controls)
   ]
 }

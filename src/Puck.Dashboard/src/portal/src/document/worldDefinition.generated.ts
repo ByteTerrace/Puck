@@ -17046,6 +17046,14 @@ export type WorldTabletopSeat = {
    * The chair's facing relative to the board, in the convention of a spawn point's and a body's yaw: 0 faces the board's -Z (the chair stands at its +Z edge), 90 faces its -X, 180 its +Z and 270 its +X. The board turns with the placement that carries it, so a chair's world facing is this plus that placement's yaw, and a chair faces across one of the board's four edges: a whole number of quarter turns.
    */
   yawDegrees: number;
+  /**
+   * How far beyond the board's footprint edge, in world units, the chair holds the body that sits in it: the authority poses the body there, facing across the board, every tick it sits, and leaves it to its own motion when it leaves. Absent, the chair still takes one occupant but leaves the body where it stood. Non-negative.
+   */
+  setback?: number | null;
+  /**
+   * The height above the topology's origin, in world units, of the seated body's origin. Absent, the body keeps the height it stands at.
+   */
+  height?: number | null;
 };
 
 export type WorldTargetRegister = {
