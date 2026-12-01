@@ -79,18 +79,22 @@ SdfShadeStamp sdfShadeStamp(SdfMaterialData material, float3 position, float3 la
     bool hasDirection, float3x3 direction) {
     SdfShadeStamp stamp = (SdfShadeStamp)0;
     [unroll] for (uint input = 0u; input < SDF_SHADE_INPUTS; input++) { sdfShadeStampInputs[input] = 0u; }
-    stamp.layerRotation = rotation;
     uint record = hit.record;
+    float3x3 drawDirection;
     if (hasDirection) {
-        stamp.drawDirection = direction;
+        drawDirection = direction;
     } else if (frameSlot != SDF_TRANSFORM_SLOT_NONE) {
-        stamp.drawDirection = float3x3(1,0,0,0,1,0,0,0,1);
+        drawDirection = float3x3(1,0,0,0,1,0,0,0,1);
     } else {
-        stamp.drawDirection = transpose(float3x3(
+        drawDirection = transpose(float3x3(
             sdfMeshCarryDirection(record, sdfMeshWorldDirection(record, float3(1,0,0))),
             sdfMeshCarryDirection(record, sdfMeshWorldDirection(record, float3(0,1,0))),
             sdfMeshCarryDirection(record, sdfMeshWorldDirection(record, float3(0,0,1)))));
     }
+    sdfShadeStampInputs[SDF_SHADE_FRAME] = asuint(rotation);
+    sdfShadeStampInputs[SDF_SHADE_FRAME + 1u] = uint4(asuint(drawDirection[0]), 0u);
+    sdfShadeStampInputs[SDF_SHADE_FRAME + 2u] = uint4(asuint(drawDirection[1]), 0u);
+    sdfShadeStampInputs[SDF_SHADE_FRAME + 3u] = uint4(asuint(drawDirection[2]), 0u);
     sdfShadeSet_surface_position(stamp, position);
     sdfShadeSet_surface_layerPosition(stamp, layerPosition);
     sdfShadeSet_surface_objectPosition(stamp, frameSlot != SDF_TRANSFORM_SLOT_NONE ? layerPosition : sdfMeshObjectPoint(record, position));
