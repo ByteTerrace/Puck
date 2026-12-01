@@ -32,9 +32,7 @@ public sealed class WorldSeatContextSyncTabletopLawTests {
         _ = fixture.Server.ApplySession(request: new SessionRequest.Join(
             IdentityName: null,
             Principal: seat,
-            Slot: 0,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        ));
+            Slot: 0        ));
 
         void Engage(GrantSubject target, bool capture, IReadOnlyList<WorldScreen> screens) {
             // Back to the own-body default first (a no-op when already there), so each case holds one target.

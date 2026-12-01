@@ -107,8 +107,11 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
     private const uint StructureTypePhysicalDeviceDescriptorIndexingFeatures = 1000161001;
     private const int StorageBufferArrayNonUniformIndexingFlag = 5;
     // VK_EXT_memory_priority and VK_EXT_pageable_device_local_memory, each with its feature structure whose first VkBool32
-    // is the feature (memoryPriority, pageableDeviceLocalMemory), read for the capability record and never enabled.
-    private const string MemoryPriorityExtension = "VK_EXT_memory_priority";
+    // is the feature (memoryPriority, pageableDeviceLocalMemory), read for the capability record; a device is created with
+    // the first, which VulkanMemoryArena's blocks chain a priority through, and never with the second.
+    /// <summary>The extension whose presence among a device's enabled extensions says its memory blocks may carry a
+    /// priority (<see cref="GpuResidencyPriority"/>).</summary>
+    public const string MemoryPriorityExtension = "VK_EXT_memory_priority";
     private const string PageableDeviceLocalMemoryExtension = "VK_EXT_pageable_device_local_memory";
     private const uint StructureTypePhysicalDeviceMemoryPriorityFeatures = 1000238000;
     private const uint StructureTypePhysicalDevicePageableDeviceLocalMemoryFeatures = 1000412000;
@@ -240,13 +243,11 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
     /// <summary>Returns the backing a physical device offers (<see cref="GpuBackingSupport"/>), beyond what its sparse
     /// properties already put in its capabilities: the sparse base features, a queue family that binds sparse memory,
     /// storage-buffer array indexing, and the memory priority and pageable device-local memory extensions, each present
-    /// with its feature reported. These support readings enable no optional feature.</summary>
+    /// with its feature reported. These readings enable nothing themselves: the device is created with the memory priority
+    /// extension where it reports it (<see cref="MemoryPriorityExtension"/>).</summary>
     private GpuBackingSupport BackingOf(VulkanInstanceCommands instance, nint physicalDeviceHandle, IReadOnlyList<bool> support, IReadOnlyList<VkQueueFamilyInfo> families) {
         bool Base(int index) => ((index < support.Count) && support[index]);
-        bool Extension(string name, uint structureType) => (
-            m_physicalDeviceApi.HasDeviceExtension(extensionName: name, instance: instance, physicalDeviceHandle: physicalDeviceHandle) &&
-            m_physicalDeviceApi.IsExtensionFeatureSupported(instance: instance, physicalDeviceHandle: physicalDeviceHandle, structureType: structureType)
-        );
+        bool Extension(string name, uint structureType) => SupportsExtensionFeature(extension: name, instance: instance, physicalDeviceHandle: physicalDeviceHandle, structureType: structureType);
 
         var backing = GpuBackingSupport.None;
 
@@ -266,6 +267,11 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
 
         return backing;
     }
+    // Whether a physical device has an extension with its feature structure's first feature reported.
+    private bool SupportsExtensionFeature(string extension, VulkanInstanceCommands instance, nint physicalDeviceHandle, uint structureType) => (
+        m_physicalDeviceApi.HasDeviceExtension(extensionName: extension, instance: instance, physicalDeviceHandle: physicalDeviceHandle) &&
+        m_physicalDeviceApi.IsExtensionFeatureSupported(instance: instance, physicalDeviceHandle: physicalDeviceHandle, structureType: structureType)
+    );
     /// <summary>Gets the optional capabilities every device this factory creates is created without even where it reports
     /// them (<see cref="GpuDeviceCapabilities.Withheld"/>). The presenter registration sets it from
     /// <c>GpuDeviceOptions.Withheld</c>.</summary>
@@ -321,10 +327,7 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
         }
         Console.Error.WriteLine(value: $"[draw-indirect-count] {VulkanDeviceCommands.DrawIndirectCountExtension} {(drawIndirectCount ? "ENABLED" : "unavailable")}");
 
-        var deviceFault = (m_physicalDeviceApi.HasDeviceExtension(
-            extensionName: VulkanDeviceFault.ExtensionName, instance: instance, physicalDeviceHandle: physicalDeviceHandle) &&
-            m_physicalDeviceApi.IsExtensionFeatureSupported(
-                instance: instance, physicalDeviceHandle: physicalDeviceHandle, structureType: VulkanDeviceFault.FeatureStructureType));
+        var deviceFault = SupportsExtensionFeature(extension: VulkanDeviceFault.ExtensionName, instance: instance, physicalDeviceHandle: physicalDeviceHandle, structureType: VulkanDeviceFault.FeatureStructureType);
 
         if (deviceFault) {
             extensions.Add(item: VulkanDeviceFault.ExtensionName);
@@ -350,20 +353,14 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
         Console.Error.WriteLine(value: $"[device-fault] {VulkanDeviceCheckpoints.ExtensionName} {(checkpoints ? "ENABLED" : "unavailable")}");
 
         // A fault's addresses name the objects they fall in only through the instance's address record.
-        var addressBindings = (reportsAddresses && m_physicalDeviceApi.HasDeviceExtension(
-            extensionName: VulkanDeviceAddressBindings.ExtensionName, instance: instance, physicalDeviceHandle: physicalDeviceHandle) &&
-            m_physicalDeviceApi.IsExtensionFeatureSupported(
-                instance: instance, physicalDeviceHandle: physicalDeviceHandle, structureType: VulkanDeviceAddressBindings.FeatureStructureType));
+        var addressBindings = (reportsAddresses && SupportsExtensionFeature(extension: VulkanDeviceAddressBindings.ExtensionName, instance: instance, physicalDeviceHandle: physicalDeviceHandle, structureType: VulkanDeviceAddressBindings.FeatureStructureType));
 
         if (addressBindings) {
             extensions.Add(item: VulkanDeviceAddressBindings.ExtensionName);
             featureStructureTypes.Add(item: VulkanDeviceAddressBindings.FeatureStructureType);
         }
         Console.Error.WriteLine(value: $"[device-fault] {VulkanDeviceAddressBindings.ExtensionName} {(addressBindings ? "ENABLED" : "unavailable")}");
-        if (SupportsPipelineExecutableProperties(
-            instance: instance,
-            physicalDeviceHandle: physicalDeviceHandle
-        )) {
+        if (SupportsExtensionFeature(extension: PipelineExecutablePropertiesExtension, instance: instance, physicalDeviceHandle: physicalDeviceHandle, structureType: StructureTypePhysicalDevicePipelineExecutablePropertiesFeaturesKhr)) {
             extensions.Add(item: PipelineExecutablePropertiesExtension);
             featureStructureTypes.Add(item: StructureTypePhysicalDevicePipelineExecutablePropertiesFeaturesKhr);
         }
@@ -418,6 +415,15 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
             extensions.AddRange(collection: RayQueryExtensions);
             featureStructureTypes.AddRange(collection: RayQueryFeatureStructureTypes);
         }
+
+        // Each memory block carries the priority its owner was marked with (VulkanMemoryArena), where the device takes one.
+        var memoryPriority = SupportsExtensionFeature(extension: MemoryPriorityExtension, instance: instance, physicalDeviceHandle: physicalDeviceHandle, structureType: StructureTypePhysicalDeviceMemoryPriorityFeatures);
+
+        if (memoryPriority) {
+            extensions.Add(item: MemoryPriorityExtension);
+            featureStructureTypes.Add(item: StructureTypePhysicalDeviceMemoryPriorityFeatures);
+        }
+        Console.Error.WriteLine(value: $"[memory-priority] {MemoryPriorityExtension} {(memoryPriority ? "ENABLED" : "unavailable")}");
 
         return (extensions, featureStructureTypes);
     }
@@ -486,20 +492,6 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
         return new VkQueue(
             familyIndex: queueFamilyIndex,
             handle: queueHandle
-        );
-    }
-    private bool SupportsPipelineExecutableProperties(VulkanInstanceCommands instance, nint physicalDeviceHandle) {
-        return (
-            m_physicalDeviceApi.HasDeviceExtension(
-            extensionName: PipelineExecutablePropertiesExtension,
-            instance: instance,
-            physicalDeviceHandle: physicalDeviceHandle
-        ) &&
-            m_physicalDeviceApi.IsExtensionFeatureSupported(
-            instance: instance,
-            physicalDeviceHandle: physicalDeviceHandle,
-            structureType: StructureTypePhysicalDevicePipelineExecutablePropertiesFeaturesKhr
-        )
         );
     }
     /// <summary>Whether the device supports the full present-timing bundle (both extensions AND both features), so the

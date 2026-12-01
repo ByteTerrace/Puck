@@ -138,9 +138,7 @@ public sealed class InstrumentClockSourceLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: seat,
             Slot: seat.Index,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            IdentityName: null        )).Accepted);
         fixture.Step();
 
         if (engage) {

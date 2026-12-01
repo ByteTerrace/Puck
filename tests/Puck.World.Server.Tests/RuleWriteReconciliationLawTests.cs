@@ -90,9 +90,7 @@ public sealed class RuleWriteReconciliationLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             IdentityName: null,
             Principal: actor,
-            Slot: actor.Index,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            Slot: actor.Index        )).Accepted);
     }
 
     [Fact]

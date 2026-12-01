@@ -5,6 +5,7 @@
         <IsAotCompatible>false</IsAotCompatible>
         <PuckKind>Production</PuckKind>
         <PuckLayer>Engine services</PuckLayer>
+        <PuckWireSource>true</PuckWireSource>
     </PropertyGroup>
     <ItemGroup>
         <ProjectReference Include="../Puck.Assets/Puck.Assets.csproj" />

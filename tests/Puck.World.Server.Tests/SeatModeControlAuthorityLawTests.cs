@@ -53,15 +53,11 @@ public sealed class SeatModeControlAuthorityLawTests {
         _ = fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: Principal.Seat(slot: TargetBody),
             Slot: TargetBody,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        ));
+            IdentityName: null        ));
         _ = fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: actor,
             Slot: actor.Index,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        ));
+            IdentityName: null        ));
 
         Laws.RefusalWithControl(
             lawId: "player.mode.acting-principal-drive-required",

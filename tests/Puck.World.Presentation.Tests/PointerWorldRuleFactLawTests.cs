@@ -90,9 +90,7 @@ public sealed class PointerWorldRuleFactLawTests {
     private static void Join(WorldFixture fixture) => Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
         Principal: Principal.Seat(slot: 0),
         Slot: 0,
-        IdentityName: null,
-        WireProtocolKey: WorldProtocol.WireProtocolKey
-    )).Accepted);
+        IdentityName: null    )).Accepted);
     private static IntentSubmission Pointing(WorldServer server, ulong tick, SourceRay? ray, IServerLink? link = null) => Fixtures.Input(
         server: server,
         link: link,

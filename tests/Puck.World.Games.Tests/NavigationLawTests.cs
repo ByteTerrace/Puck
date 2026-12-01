@@ -250,9 +250,7 @@ public sealed partial class NavigationLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: actor,
             Slot: actor.Index,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            IdentityName: null        )).Accepted);
         var body = fixture.Server.Body(index: actor.Index)!;
 
         body.SetIntentSource(source: IntentSource.Producer(name: ProducerName));
@@ -1035,9 +1033,7 @@ public sealed partial class NavigationLawTests {
             Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
                 Principal.Seat(slot: 0),
                 0,
-                null,
-                WorldProtocol.WireProtocolKey
-            )).Accepted);
+                null            )).Accepted);
             var body = fixture.Server.Body(index: 0)!;
 
             body.Pose(
@@ -1054,9 +1050,7 @@ public sealed partial class NavigationLawTests {
             Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
                 Principal.Seat(slot: 1),
                 1,
-                null,
-                WorldProtocol.WireProtocolKey
-            )).Accepted);
+                null            )).Accepted);
             var other = fixture.Server.Body(index: 1)!;
 
             other.Pose(

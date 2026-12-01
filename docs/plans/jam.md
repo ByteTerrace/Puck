@@ -57,7 +57,8 @@ standard module the lab, the gallery and any author compose.
   stale v1 frame is fixed. Lab readings and the joint constraint wait for the lead.
 - **Client/server** (Steam Machine partner): `puck benchmark serve` stages a pair across a LAN and `--pair-bundle`
   joins it; the stager adds only the arrival kinds a world lacks; the Steam Machine has a device profile (60 fps at
-  1920 by 1080, 6 GiB device and 8 GiB host); the wire key derives from the protocol's source. A Steam Machine seat
+  1920 by 1080, 6 GiB device and 8 GiB host); the build's wire identity derives from every wire source it carries and a seat of another build is refused at the
+  peer handshake, once, naming both identities. A Steam Machine seat
   played the whole `gallery-quick` route against a `gallery-root` authority on the RTX 4070. Every correction lands in
   the carriers, every restore is inexact and the authority's clock falls behind the seat's, which the partner's
   prediction lane takes next.

@@ -1475,9 +1475,7 @@ public sealed partial class WorldTransferEscrow {
             reply = m_server.ApplySession(request: new SessionRequest.Join(
                 IdentityName: null,
                 Principal: reservationMember.Principal,
-                Slot: slot,
-                WireProtocolKey: WorldProtocol.WireProtocolKey
-            ));
+                Slot: slot            ));
         }
         if (reply.Accepted) {
             Land(

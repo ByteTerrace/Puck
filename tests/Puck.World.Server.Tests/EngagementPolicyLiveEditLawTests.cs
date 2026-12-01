@@ -67,9 +67,7 @@ public sealed class EngagementPolicyLiveEditLawTests {
         _ = fixture.Server.ApplySession(request: new SessionRequest.Join(
             IdentityName: null,
             Principal: seat,
-            Slot: 0,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        ));
+            Slot: 0        ));
         Assert.True(condition: fixture.Server.Engagement.Compose(
             entityIndex: 0,
             target: GrantSubject.Screen(index: fixture.Server.Definition.Screens[0].Index),

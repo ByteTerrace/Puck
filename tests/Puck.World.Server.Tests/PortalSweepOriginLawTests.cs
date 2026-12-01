@@ -25,9 +25,7 @@ public sealed class PortalSweepOriginLawTests {
         _ = fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: actor,
             Slot: actor.Index,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        ));
+            IdentityName: null        ));
 
         var body = fixture.Server.Body(index: actor.Index)!;
         var spawnPosition = body.FixedPosition;
@@ -67,9 +65,7 @@ public sealed class PortalSweepOriginLawTests {
         _ = fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: actor,
             Slot: actor.Index,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        ));
+            IdentityName: null        ));
 
         var body = fixture.Server.Body(index: actor.Index)!;
 
@@ -116,9 +112,7 @@ public sealed class PortalSweepOriginLawTests {
         _ = fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: actor,
             Slot: actor.Index,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        ));
+            IdentityName: null        ));
 
         var body = fixture.Server.Body(index: actor.Index)!;
 

@@ -334,9 +334,7 @@ public sealed class CompanionCustodyLawTests {
             Assert.True(condition: source.Server.ApplySession(request: new SessionRequest.Join(
                 IdentityName: null,
                 Principal: Principal.Seat(slot: slot),
-                Slot: slot,
-                WireProtocolKey: WorldProtocol.WireProtocolKey
-            )).Accepted);
+                Slot: slot            )).Accepted);
         }
 
         var name = $"custody-{Guid.NewGuid():N}";

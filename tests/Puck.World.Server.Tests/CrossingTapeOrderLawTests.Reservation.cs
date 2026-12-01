@@ -124,9 +124,7 @@ public sealed partial class CrossingTapeOrderLawTests {
             request: new SessionRequest.Join(
                 IdentityName: null,
                 Principal: Principal.Seat(slot: 0),
-                Slot: 0,
-                WireProtocolKey: WorldProtocol.WireProtocolKey
-            )
+                Slot: 0            )
         );
         Assert.True(condition: joined?.Accepted, userMessage: joined?.Reason);
         Assert.NotEqual(expected: departedGeneration, actual: scenario.Source.Server.Population.Generation(index: 0));

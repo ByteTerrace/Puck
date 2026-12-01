@@ -304,16 +304,12 @@ internal sealed class CrossingWorld : IDisposable {
         Assert.True(condition: source.Server.ApplySession(request: new SessionRequest.Join(
             IdentityName: null,
             Principal: Principal.Seat(slot: 0),
-            Slot: 0,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            Slot: 0        )).Accepted);
         // A second seat keeps the source from being reaped empty once the traveler leaves it.
         Assert.True(condition: source.Server.ApplySession(request: new SessionRequest.Join(
             IdentityName: null,
             Principal: Principal.Seat(slot: 1),
-            Slot: 1,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            Slot: 1        )).Accepted);
 
         var world = new CrossingWorld(
             destination: destination,

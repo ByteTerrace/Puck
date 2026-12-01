@@ -268,9 +268,7 @@ public static class DeterminismRecorder {
             if (!server.ApplySession(request: new SessionRequest.Join(
                 IdentityName: null,
                 Principal: principal,
-                Slot: principal.Index,
-                WireProtocolKey: WorldProtocol.WireProtocolKey
-            )).Accepted) {
+                Slot: principal.Index            )).Accepted) {
                 error = $"{scenario.Name}: seat {seat} is not admitted";
 
                 return false;

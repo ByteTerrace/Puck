@@ -172,9 +172,7 @@ public sealed class SeamCrossingOrchestrationLawTests {
             Assert.True(condition: rowAServer.ApplySession(request: new SessionRequest.Join(
                 IdentityName: null,
                 Principal: actor,
-                Slot: actor.Index,
-                WireProtocolKey: WorldProtocol.WireProtocolKey
-            )).Accepted);
+                Slot: actor.Index            )).Accepted);
 
             // Settle the fresh join under ordinary stepping before moving the body — the same shape every two-row
             // scenario in HostRoundtripFixture starts from.

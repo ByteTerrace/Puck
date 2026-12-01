@@ -319,6 +319,9 @@ public static class WorldIssuanceClient {
                 remoteKeyHash: remoteKeyHash
             ), cancellationToken: cancellationToken).GetAwaiter().GetResult();
         } catch (Exception exception) when (exception is IOException or OperationCanceledException or System.Net.Quic.QuicException or System.Net.Sockets.SocketException or PlatformNotSupportedException) {
+            if (PeerWireProtocol.IsIdentityMismatch(exception: exception, failure: out var refused)) {
+                throw new InvalidOperationException(message: $"the issuer at {PeerEndpoint.Format(endpoint: endpoint)} runs another build: {refused.Detail}", innerException: exception);
+            }
             throw new InvalidOperationException(message: $"the issuer at {PeerEndpoint.Format(endpoint: endpoint)} could not be reached: {exception.Message}", innerException: exception);
         }
     }

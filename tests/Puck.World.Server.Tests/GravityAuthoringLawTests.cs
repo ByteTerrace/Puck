@@ -159,9 +159,7 @@ public sealed class GravityAuthoringLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             actor,
             actor.Index,
-            null,
-            WorldProtocol.WireProtocolKey
-        )).Accepted);
+            null        )).Accepted);
         fixture.Server.Population.EntryBody(index: 0)!.Pose(
             pitchRadians: 0f,
             rollRadians: 0f,
@@ -585,9 +583,7 @@ public sealed class GravityAuthoringLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             actor,
             actor.Index,
-            null,
-            WorldProtocol.WireProtocolKey
-        )).Accepted);
+            null        )).Accepted);
         fixture.Server.Population.EntryBody(index: 0)!.Pose(
             pitchRadians: 0f,
             rollRadians: 0f,
@@ -992,7 +988,7 @@ public sealed class GravityAuthoringLawTests {
         };
         using var fixture = Fixtures.FreshServer(definition: definition);
         var actor = Principal.Seat(slot: 0);
-        Assert.True(fixture.Server.ApplySession(new SessionRequest.Join(actor, actor.Index, null, WorldProtocol.WireProtocolKey)).Accepted);
+        Assert.True(fixture.Server.ApplySession(new SessionRequest.Join(actor, actor.Index, null)).Accepted);
         var population = fixture.Server.Population;
         Assert.Equal(1, population.SetSimulatedCount(count: 1));
         var target = WorldBodiesLimits.LocalSeatCount;
@@ -1034,15 +1030,11 @@ public sealed class GravityAuthoringLawTests {
         Assert.True(condition: inside.Server.ApplySession(request: new SessionRequest.Join(
             actor,
             actor.Index,
-            null,
-            WorldProtocol.WireProtocolKey
-        )).Accepted);
+            null        )).Accepted);
         Assert.True(condition: outside.Server.ApplySession(request: new SessionRequest.Join(
             actor,
             actor.Index,
-            null,
-            WorldProtocol.WireProtocolKey
-        )).Accepted);
+            null        )).Accepted);
         inside.Server.Population.EntryBody(index: 0)!.Pose(
             pitchRadians: 0f,
             rollRadians: 0f,

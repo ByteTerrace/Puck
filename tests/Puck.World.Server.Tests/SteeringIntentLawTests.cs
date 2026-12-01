@@ -164,9 +164,7 @@ public sealed class SteeringIntentLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: actor,
             Slot: actor.Index,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            IdentityName: null        )).Accepted);
 
         var body = fixture.Server.Body(index: actor.Index)!;
 
@@ -187,9 +185,7 @@ public sealed class SteeringIntentLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: actor,
             Slot: actor.Index,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            IdentityName: null        )).Accepted);
 
         var body = fixture.Server.Body(index: actor.Index)!;
 
@@ -211,9 +207,7 @@ public sealed class SteeringIntentLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: Principal.Seat(slot: slot),
             Slot: slot,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            IdentityName: null        )).Accepted);
 
         var body = fixture.Server.Body(index: slot)!;
 
@@ -479,9 +473,7 @@ public sealed class SteeringIntentLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: actor,
             Slot: actor.Index,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            IdentityName: null        )).Accepted);
 
         var body = fixture.Server.Body(index: actor.Index)!;
 

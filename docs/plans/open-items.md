@@ -2056,11 +2056,12 @@ The frame's GPU side:
   RTX 2060's hosted leg before the next change to it.
 - [medium] The RTX 2060 ran past its local video-memory budget on Direct3D
   12, so the memory manager moved storage every frame touches into system
-  memory and passes that read it ran at bus speed. Puck sets no residency
-  priority (`GpuBackingSupport.MemoryPriority` is read and never used). Give
-  per-frame render-graph storage a high priority
-  (`ID3D12Device1::SetResidencyPriority`, `VK_EXT_memory_priority`) and bring
-  the fixed class under the device's spend limit. The glass sums no longer
+  memory and passes that read it ran at bus speed. Per-frame render-graph
+  storage now carries a high residency priority on both backends
+  (`IGpuDeviceContext.PrioritizeMemory`); it owes its first reading on the 2060
+  (`host.memory`'s over-limit and refusal counts beside the pass times), and the
+  fixed class is still to be brought under the device's spend limit
+  (the item on the GI owners breaking the RTX 2060's device bar). The glass sums no longer
   clear whole and nested rows no longer flip their graphs at a band's edge,
   which removes two of the symptoms and not the cause.
 - [medium] The views pass's coarse shading rate saves nothing at rate 1:
@@ -2444,14 +2445,21 @@ check; this packet holds the defects beside it.
   1920×1080), device memory peaked well past the 4.6 GB cap, with thousands of refusals, led by
   the probe-trace hit cache, mesh irradiance, probe feedback and the temporal resolve's window
   (`historyWindow`); the debug route's second loop fell to about two thirds of the first's
-  iteration rate once device memory passed its budget, and never recovered. Size these owners
-  from the device's quality table and stream what is far or unseen, rather than holding them
-  whole. The resolve's window (`SdfWorldPackage.HistoryWindowWords` words an output pixel)
-  follows the display and not the device's table, so a shorter period on the 2060 is a
-  reconstruction choice for its table, which the frame budget owns. The D3D12 residency-priority
-  item in [frame-time findings](#other-frame-time-findings) is the same card's other symptom.
-  Check: the same route on the 2060 holds device memory under its cap, and the second loop
-  matches the first.
+  iteration rate once device memory passed its budget, and never recovered. Read from the code,
+  the hit cache, the irradiance table and the feedback already follow the device's table: each is
+  sized from the layout the quality table's `indirect` tier and `indirectLevels` pick
+  (`SdfMeshIrradiance.Layout`, `HitCapacityOf`), so a byte cap below that layout's cells would only
+  make the trace re-run for the cells that lost their hits, and the lever is the tier's levels. Two
+  things do not follow the table. The resolve's window (`SdfWorldPackage.HistoryWindowWords` words
+  an output pixel) follows the display and a compile-time period (`SdfWorldPackage.TemporalPeriod`,
+  generated into the kernels as `SDF_TEMPORAL_PERIOD` and unrolled in `sdf-resolve.comp.hlsl`), so a
+  shorter period on the 2060 is a reconstruction choice for its table, which the frame budget owns,
+  and needs the resolve kernels compiled once per period. And the lighting, the render graph and the
+  shadows are `MemoryClass.Fixed` reservations that read over the limit rather than refuse
+  (`SdfLightingHold`), which leaves the elastic mesh region the whole shortfall. The residency
+  priority half is built (`IGpuDeviceContext.PrioritizeMemory`). Check: the same route on the 2060
+  holds device memory under its cap, and the second loop matches the first; `host.memory families`
+  names the owners that hold the bytes before any sizing change is chosen.
 - [high] **Host memory: the large object heap is mostly gaps, held open by a few long-lived arrays.**
   On the 2060's player build the managed heap held 4.4 GB, 2.8 GB of it on the LOH, while a heap
   dump found about 0.2 GB of live objects of a megabyte or more: large rentals of differing sizes

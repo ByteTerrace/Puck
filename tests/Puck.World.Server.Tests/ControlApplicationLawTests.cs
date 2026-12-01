@@ -26,9 +26,7 @@ public sealed class ControlApplicationLawTests {
         _ = fixture.Server.ApplySession(request: new SessionRequest.Join(
             IdentityName: null,
             Principal: principal,
-            Slot: slot,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        ));
+            Slot: slot        ));
 
         return principal;
     }

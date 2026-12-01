@@ -222,9 +222,7 @@ public sealed partial class WorldInstanceHost {
             var reply = boot.Server.ApplySession(request: new Protocol.SessionRequest.Join(
                 IdentityName: m_routedSeatIdentities[slot],
                 Principal: Principal.Seat(slot: slot),
-                Slot: slot,
-                WireProtocolKey: Protocol.WorldProtocol.WireProtocolKey
-            ));
+                Slot: slot            ));
 
             seated = (reply.Accepted ? ", seated again as a new body" : $", and its seat could not be taken again ({reply.Reason})");
         }
