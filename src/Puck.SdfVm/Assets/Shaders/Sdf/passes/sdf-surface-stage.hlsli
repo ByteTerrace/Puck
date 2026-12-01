@@ -2,7 +2,8 @@
 // visibility record (frame/sdf-visibility.hlsli) from the rasterized mesh target, evaluates screen-space ambient occlusion
 // and cascaded shadow blocker searches on a shared reduced-rate cell grid (`passGroup.surfaceQuality`) with tangent-plane
 // bilateral upsampling, skips non-penumbra tiles, narrows optical extinction reads to glass shadow blocks, and evaluates
-// penumbra percentage-closer filtering with single-instruction 2x2 GatherRed quads.
+// penumbra percentage-closer filtering with single-instruction 2x2 GatherRed quads, reconstructed by the cubic B-spline over
+// 4x4 texels where the penumbra is narrower than the map resolves (sdfMeshShadowSplineTap).
 #ifndef PASSES_SDF_SURFACE_STAGE_HLSLI
 #define PASSES_SDF_SURFACE_STAGE_HLSLI
 #ifdef SDF_SURFACE_PASS
@@ -11,6 +12,7 @@
 #include "../frame/sdf-shadow-optical.hlsli"
 #include "../frame/sdf-shadow-blocks.hlsli"
 #include "Shared/low-discrepancy.hlsli"
+#include "Shared/reconstruction.hlsli"
 
 static const float SdfMeshAoBias = 0.1;
 static const float SdfMeshAoLift = 2.0;
@@ -461,105 +463,100 @@ float sdfMeshShadowSearchPenumbraWorld(uint2 patternPixel, SdfShadowReceiver r, 
     return max((sizing * r.slope), 1.0e-5);
 }
 
-// Single center 2x2 GatherRed check for Filter pixels whose surrounding reduced-rate cells all searched lit (`0.0`):
-// confirms sunlit receivers in one instruction while catching sub-cell contact casters directly over the pixel.
-bool sdfMeshShadowCenterBlocker(SdfShadowReceiver r, out float maxGap) {
-    float2 centre = (r.texel - 0.5);
-    float2 base = floor(centre);
-    float invSide = (1.0 / float(r.side));
-    float4 raw = sdfMeshShadowGather4(r.cascade, base, invSide, r.exit);
-    float span = (r.c.far - r.c.near);
+// The glass a filter tap reads over its texels: whether glass extinction stands over the tap's centre texel, the
+// nearest glass caster there and the extinction it casts. A tap reads it once at its centre rather than at each texel.
+struct SdfShadowGlass {
+    bool held;
+    float caster;
+    float3 occlusion;
+};
+SdfShadowGlass sdfMeshShadowGlassAt(SdfShadowReceiver r, int2 texel) {
+    SdfShadowGlass glass;
 
-    maxGap = 0.0;
-    [unroll]
-    for (uint corner = 0u; (corner < 4u); corner++) {
-        float depth = ((corner == 0u) ? raw.w : ((corner == 1u) ? raw.z : ((corner == 2u) ? raw.x : raw.y)));
-        float caster = (r.c.far - (depth * span));
-        float2 next = float2(float(corner & 1u), float(corner >> 1u));
-        float2 delta = (((base + next) + 0.5) - r.texel);
-        float lateral = length(delta);
-        float gapX = (((r.receiver + dot(r.gradient, delta)) - (r.texelWorld * sdfMeshShadowCleared(r.clearance, lateral))) - caster);
+    glass.held = false;
+    glass.caster = r.c.far;
+    glass.occlusion = float3(0.0, 0.0, 0.0);
+    if (r.optical != SdfShadowOpticalNone) {
+        glass.held = sdfMeshShadowSampleOptical(r.optical, r.cascade, r.c, r.side, texel, glass.caster, glass.occlusion);
+    }
+    return glass;
+}
+// Adds one shadow texel's test to a filter's sums, weighed by `share`: the texel at index `at`, whose reversed-Z depth
+// is `depth`, against the receiver's plane carried to the texel (its gradient), blocked over a ramp of `soft` metres past
+// the caster, and where no opaque caster blocks it, by the glass over the tap (`glass`).
+void sdfMeshShadowTexelTerm(SdfShadowReceiver r, float2 at, float depth, float share, float soft, SdfShadowGlass glass, inout float3 lit, inout float3 known) {
+    float caster = (r.c.far - (depth * (r.c.far - r.c.near)));
+    float2 delta = ((at + 0.5) - r.texel);
+    float lateral = length(delta);
+    float cleared = (r.texelWorld * sdfMeshShadowCleared(r.clearance, lateral));
+    float coneDrop = (r.texelWorld * max(((lateral - SdfMeshShadowNearTexels) * r.cone), 0.0));
+    float gapX = (((r.receiver + dot(r.gradient, delta)) - cleared) - caster);
+    float gapY = ((r.receiver - coneDrop) - caster);
+    float3 occlusion = float3(1.0, 1.0, 1.0);
 
-        maxGap = max(maxGap, gapX);
+    if (glass.held && (gapX <= 0.0)) {
+        gapX = (((r.receiver + dot(r.gradient, delta)) - cleared) - glass.caster);
+        gapY = ((r.receiver - coneDrop) - glass.caster);
+        occlusion = glass.occlusion;
     }
 
-    if ((r.optical != SdfShadowOpticalNone) && (maxGap <= 0.0)) {
-        float glassCaster;
-        float3 glassOcclusion;
+    float3 blocked = (saturate(gapX / soft) * occlusion);
+    float3 open = (1.0 - blocked);
 
-        if (sdfMeshShadowSampleOptical(r.optical, r.cascade, r.c, r.side, int2(floor(r.texel)), glassCaster, glassOcclusion)) {
-            maxGap = max(maxGap, (r.receiver - glassCaster));
-        }
-    }
-
-    return (maxGap > 0.0);
+    lit += (share * open);
+    known += (share * (open + (blocked * saturate(gapY / soft))));
+}
+// One of a gathered quad's texels, as sdfMeshShadowGather4 orders them: w=(0,0), z=(1,0), x=(0,1), y=(1,1).
+float sdfMeshShadowQuadDepth(float4 raw, uint corner) {
+    return ((corner == 0u) ? raw.w : ((corner == 1u) ? raw.z : ((corner == 2u) ? raw.x : raw.y)));
 }
 
-// One bilinearly weighted 2x2 PCF tap fetched with a single GatherRed instruction; when coloured/grey glass extinction is
-// active in the block, optical depth is read once at the tap center rather than four times at its corners.
+// One bilinearly weighted 2x2 PCF tap fetched with a single GatherRed instruction, its glass read once at its centre.
 void sdfMeshShadowFilterTap(SdfShadowReceiver r, float invSide, float2 offset, float soft, inout float3 lit, inout float3 known) {
     float2 centre = ((r.texel + offset) - 0.5);
     float2 base = floor(centre);
     float2 fraction = (centre - base);
     float4 raw = sdfMeshShadowGather4(r.cascade, base, invSide, r.exit);
-    float span = (r.c.far - r.c.near);
-
-    bool hasGlass = false;
-    float glassCaster = r.c.far;
-    float3 glassOcclusion = float3(0.0, 0.0, 0.0);
-
-    if (r.optical != SdfShadowOpticalNone) {
-        hasGlass = sdfMeshShadowSampleOptical(r.optical, r.cascade, r.c, r.side, int2(floor(r.texel + offset)), glassCaster, glassOcclusion);
-    }
+    SdfShadowGlass glass = sdfMeshShadowGlassAt(r, int2(floor(r.texel + offset)));
 
     [unroll]
     for (uint corner = 0u; (corner < 4u); corner++) {
-        float depth = ((corner == 0u) ? raw.w : ((corner == 1u) ? raw.z : ((corner == 2u) ? raw.x : raw.y)));
-        float caster = (r.c.far - (depth * span));
         float2 next = float2(float(corner & 1u), float(corner >> 1u));
         float2 shares = lerp((1.0 - fraction), fraction, next);
-        float share = (shares.x * shares.y);
-        float2 delta = (((base + next) + 0.5) - r.texel);
-        float lateral = length(delta);
-        float cleared = (r.texelWorld * sdfMeshShadowCleared(r.clearance, lateral));
-        float coneDrop = (r.texelWorld * max(((lateral - SdfMeshShadowNearTexels) * r.cone), 0.0));
-        float gapX = (((r.receiver + dot(r.gradient, delta)) - cleared) - caster);
-        float gapY = ((r.receiver - coneDrop) - caster);
-        float3 occlusion = float3(1.0, 1.0, 1.0);
 
-        if (hasGlass && (gapX <= 0.0)) {
-            gapX = (((r.receiver + dot(r.gradient, delta)) - cleared) - glassCaster);
-            gapY = ((r.receiver - coneDrop) - glassCaster);
-            occlusion = glassOcclusion;
+        sdfMeshShadowTexelTerm(r, (base + next), sdfMeshShadowQuadDepth(raw, corner), (shares.x * shares.y), soft, glass, lit, known);
+    }
+}
+// The texel-limited filter: the receiver's own position reconstructed over the 4x4 texels about it by the cubic B-spline
+// (puckCubicBSplineWeights), four gathers, its glass read once at its texel. A filter of a texel or less, of the bilinear
+// taps' binary tests, draws the texel lattice along every edge as a staircase: a shadow map resolves an edge no finer than
+// its texel, and the spline's read of it is smooth across texels at about the width of one, where a sharper penumbra
+// than the map holds is the texel's edge.
+void sdfMeshShadowSplineTap(SdfShadowReceiver r, float invSide, float soft, inout float3 lit, inout float3 known) {
+    float2 centre = (r.texel - 0.5);
+    float2 corner = floor(centre);
+    float4 wx = puckCubicBSplineWeights(centre.x - corner.x);
+    float4 wy = puckCubicBSplineWeights(centre.y - corner.y);
+    SdfShadowGlass glass = sdfMeshShadowGlassAt(r, int2(floor(r.texel)));
+
+    [unroll]
+    for (uint quad = 0u; (quad < 4u); quad++) {
+        uint2 first = uint2((2u * (quad & 1u)), (2u * (quad >> 1u)));
+        float2 base = ((corner - 1.0) + float2(first));
+        float4 raw = sdfMeshShadowGather4(r.cascade, base, invSide, r.exit);
+
+        [unroll]
+        for (uint texel = 0u; (texel < 4u); texel++) {
+            uint2 at = (first + uint2((texel & 1u), (texel >> 1u)));
+
+            sdfMeshShadowTexelTerm(r, (base + float2(at - first)), sdfMeshShadowQuadDepth(raw, texel), (wx[at.x] * wy[at.y]), soft, glass, lit, known);
         }
-
-        float3 blocked = (saturate(gapX / soft) * occlusion);
-        float3 open = (1.0 - blocked);
-
-        lit += (share * open);
-        known += (share * (open + (blocked * saturate(gapY / soft))));
     }
 }
 
-float sdfMeshShadowFilter(uint2 pixel, SdfShadowReceiver r, float filterTexels, float contactTexels, uint maxFilterTaps, out float3 transmitted) {
-    float2 pattern = sdfMeshPattern(pixel);
-    float rotation = (pattern.x * 6.2831853);
-    float invSide = (1.0 / float(r.side));
-    float soft = (SdfMeshShadowSoftTexels * r.texelWorld);
-    uint minTaps = min(4u, maxFilterTaps);
-    float tapShare = saturate((filterTexels - contactTexels) / max(((SdfMeshShadowMaxTexels * 0.65) - contactTexels), 0.25));
-    uint taps = clamp(uint(round(lerp(float(minTaps), float(maxFilterTaps), tapShare))), minTaps, maxFilterTaps);
-    float3 lit = float3(0.0, 0.0, 0.0);
-    float3 known = float3(0.0, 0.0, 0.0);
-
-    [loop]
-    for (uint tap = 0u; (tap < taps); tap++) {
-        float radius = sqrt((float(tap) + pattern.y) / float(taps));
-        float angle = ((float(tap) * PuckGoldenAngle) + rotation);
-
-        sdfMeshShadowFilterTap(r, invSide, (float2(cos(angle), sin(angle)) * (radius * filterTexels)), soft, lit, known);
-    }
-
+// The visibility of a role's filtered tests, `lit` over `known` (sdfMeshShadowTexelTerm), the most of any channel, and the
+// colour it transmits.
+float sdfMeshShadowFiltered(float3 lit, float3 known, out float3 transmitted) {
     float3 channels = float3(
         ((known.x > 0.0) ? (lit.x / known.x) : 1.0),
         ((known.y > 0.0) ? (lit.y / known.y) : 1.0),
@@ -569,6 +566,46 @@ float sdfMeshShadowFilter(uint2 pixel, SdfShadowReceiver r, float filterTexels, 
 
     transmitted = ((visibility > 0.0) ? saturate(channels / visibility) : float3(1.0, 1.0, 1.0));
     return visibility;
+}
+
+// A role's visibility through a filter of `filterTexels` texels' radius: the texel-limited spline (sdfMeshShadowSplineTap)
+// at a texel or less, the rotated spiral of bilinear taps from two texels, and between the two each weighed by its share,
+// so a penumbra estimate that crosses a texel's width widens the filter continuously.
+float sdfMeshShadowFilter(uint2 pixel, SdfShadowReceiver r, float filterTexels, float contactTexels, uint maxFilterTaps, out float3 transmitted) {
+    float invSide = (1.0 / float(r.side));
+    float soft = (SdfMeshShadowSoftTexels * r.texelWorld);
+    float spline = saturate(2.0 - filterTexels);
+    float3 lit = float3(0.0, 0.0, 0.0);
+    float3 known = float3(0.0, 0.0, 0.0);
+
+    if (spline > 0.0) {
+        float3 splineLit = float3(0.0, 0.0, 0.0);
+        float3 splineKnown = float3(0.0, 0.0, 0.0);
+
+        sdfMeshShadowSplineTap(r, invSide, soft, splineLit, splineKnown);
+        lit += (spline * splineLit);
+        known += (spline * splineKnown);
+    }
+    if (spline < 1.0) {
+        float2 pattern = sdfMeshPattern(pixel);
+        float rotation = (pattern.x * 6.2831853);
+        uint minTaps = min(4u, maxFilterTaps);
+        float tapShare = saturate((filterTexels - contactTexels) / max(((SdfMeshShadowMaxTexels * 0.65) - contactTexels), 0.25));
+        uint taps = clamp(uint(round(lerp(float(minTaps), float(maxFilterTaps), tapShare))), minTaps, maxFilterTaps);
+        float3 spiralLit = float3(0.0, 0.0, 0.0);
+        float3 spiralKnown = float3(0.0, 0.0, 0.0);
+
+        [loop]
+        for (uint tap = 0u; (tap < taps); tap++) {
+            float radius = sqrt((float(tap) + pattern.y) / float(taps));
+            float angle = ((float(tap) * PuckGoldenAngle) + rotation);
+
+            sdfMeshShadowFilterTap(r, invSide, (float2(cos(angle), sin(angle)) * (radius * filterTexels)), soft, spiralLit, spiralKnown);
+        }
+        lit += (((1.0 - spline) / float(taps)) * spiralLit);
+        known += (((1.0 - spline) / float(taps)) * spiralKnown);
+    }
+    return sdfMeshShadowFiltered(lit, known, transmitted);
 }
 
 // Elects one hit representative per `rate x rate` cell directly from the 256 active threads (rotating subpixel preference
@@ -928,33 +965,23 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
                             }
                         }
 
+                        // Where no cell's search met a blocker, the smallest filter decides. A sparse search proves no
+                        // edge absent, so a receiver it passed over within the smallest filter's reach of an edge reads
+                        // that edge as the filter does; a lit answer from a narrower test would cut the filter's ramp
+                        // off on the texel lattice, a staircase along every sharp edge.
                         if (blockerWeightSum > 1.0e-4) {
                             filterTexels = clamp(((penumbraSum / blockerWeightSum) / receiver.texelWorld), shadowContactTexels, maxFilterTexels);
                         } else if (validWeightSum > 0.2) {
-                            float centerGap;
-
-                            if (sdfMeshShadowCenterBlocker(receiver, centerGap)) {
-                                filterTexels = clamp(((centerGap * receiver.slope) / receiver.texelWorld), shadowContactTexels, maxFilterTexels);
-                            } else {
-                                roleVisibility = 1.0;
-                            }
+                            filterTexels = shadowContactTexels;
                         } else {
                             float fallbackWorld = sdfMeshShadowSearchPenumbraWorld(pixel, receiver, max((shadowSearchTaps >> 1u), 4u));
 
-                            if (fallbackWorld > 0.0) {
-                                filterTexels = clamp((fallbackWorld / receiver.texelWorld), shadowContactTexels, maxFilterTexels);
-                            } else {
-                                roleVisibility = 1.0;
-                            }
+                            filterTexels = clamp((fallbackWorld / receiver.texelWorld), shadowContactTexels, maxFilterTexels);
                         }
                     } else {
                         float worldWidth = sdfMeshShadowSearchPenumbraWorld(pixel, receiver, shadowSearchTaps);
 
-                        if (worldWidth > 0.0) {
-                            filterTexels = clamp((worldWidth / receiver.texelWorld), shadowContactTexels, maxFilterTexels);
-                        } else {
-                            roleVisibility = 1.0;
-                        }
+                        filterTexels = clamp((worldWidth / receiver.texelWorld), shadowContactTexels, maxFilterTexels);
                     }
 
                     if (filterTexels > 0.0) {
