@@ -28,7 +28,7 @@ public sealed partial class SdfProgramBuilder {
     /// <summary>The floor <see cref="GaussianPush"/> clamps each <c>radii</c> component against, so the Gaussian
     /// exponent's divisor is never zero.</summary>
     public const float GaussianPushMinRadius = 0.001f;
-    /// <summary>The most octaves one <see cref="NoiseDisplace"/> may declare. The interpreter loops the count at
+    /// <summary>The most octaves one <see cref="SdfOp.NoiseDisplace"/> instruction may declare. The interpreter loops the count at
     /// runtime (Blend lane), so this bounds the per-sample hash cost (8 corner hashes per octave) and the
     /// <c>lacunarity^octaves</c> term inside the Lipschitz step clamp.</summary>
     public const int MaxNoiseOctaves = 8;

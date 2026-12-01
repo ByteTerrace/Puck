@@ -2231,6 +2231,7 @@ public static partial class WorldModelShape {
             [
                 M("frequency", typeof(global::Puck.Assets.Documents.DocumentVector3), typeof(global::Puck.World.Authoring.ShapeDisplaceDocument), "Frequency", Read | Write | Required, static value => ((global::Puck.World.Authoring.ShapeDisplaceDocument)value).Frequency, kind: WorldNameKind.State, role: WorldNameRole.Binding, facet: WorldExportFacet.Binding),
                 M("amplitude", typeof(global::System.Single), typeof(global::Puck.World.Authoring.ShapeDisplaceDocument), "Amplitude", Read | Write | Required, static value => ((global::Puck.World.Authoring.ShapeDisplaceDocument)value).Amplitude),
+                M("noise", typeof(global::System.Boolean), typeof(global::Puck.World.Authoring.ShapeDisplaceDocument), "Noise", Read | Write, static value => ((global::Puck.World.Authoring.ShapeDisplaceDocument)value).Noise),
                 M("reach", typeof(global::System.Single), typeof(global::Puck.World.Authoring.ShapeDisplaceDocument), "Reach", Read, static value => ((global::Puck.World.Authoring.ShapeDisplaceDocument)value).Reach),
             ],
             []),

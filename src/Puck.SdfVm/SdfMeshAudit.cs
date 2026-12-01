@@ -512,26 +512,35 @@ public static class SdfMeshAudit {
         var loose = new List<Vector3>();
         var slivers = 0;
 
-        for (var triangle = 0; (triangle < triangles); triangle++) {
-            var (a, b, c) = SdfMeshTriangle.Corners(indices: indices, positions: positions, triangle: triangle);
+        var centroids = new Vector3[triangles];
+        var sliver = new bool[triangles];
+        var positionMemory = surfaceHeld.Positions;
+        var indexMemory = surfaceHeld.Indices;
+        _ = Parallel.For(fromInclusive: 0, toExclusive: triangles, body: triangle => {
+            var (a, b, c) = SdfMeshTriangle.Corners(indices: indexMemory.Span, positions: positionMemory.Span, triangle: triangle);
             var cross = Vector3.Cross(vector1: (b - a), vector2: (c - a));
             var longest = MathF.Max(x: Vector3.DistanceSquared(value1: a, value2: b), y: MathF.Max(x: Vector3.DistanceSquared(value1: b, value2: c), y: Vector3.DistanceSquared(value1: c, value2: a)));
             var centroid = (((a + b) + c) / 3f);
 
             var ratio = ((longest <= 0f) ? 0f : (cross.Length() / longest));
 
-            slivers += ((ratio < SliverRatio) ? 1 : 0);
+            sliver[triangle] = (ratio < SliverRatio);
             heights[triangle] = ((longest > 0f) ? (cross.Length() / MathF.Sqrt(x: longest)) : 0f);
             faceNormals[triangle] = FaceNormal(a: a, b: b, c: c);
-            centroidErrors[triangle] = Off(cell: cell, field: field, flagged: flagged, point: centroid, threshold: threshold);
-            var slope = Slope(field: field, point: centroid, step: step);
+            centroids[triangle] = centroid;
+            centroidErrors[triangle] = MathF.Abs(x: Distance(field: field, point: centroid));
+            var slope = field.TryExactGradient(position: Fixed(centroid), gradient: out var exact)
+                ? exact.ToVector3()
+                : Slope(field: field, point: centroid, step: step);
             var steepness = slope.Length();
 
             gradients[triangle] = ((steepness > 0f) ? (slope / steepness) : Vector3.Zero);
             deficits[triangle] = ((steepness > 0f) ? (1f - steepness) : float.NaN);
-            if ((steepness > 0f) && (steepness < options.LooseSlope)) {
-                loose.Add(item: centroid);
-            }
+        });
+        for (var triangle = 0; (triangle < triangles); triangle++) {
+            slivers += (sliver[triangle] ? 1 : 0);
+            FlagOff(cell: cell, error: centroidErrors[triangle], flagged: flagged, point: centroids[triangle], threshold: threshold);
+            if (deficits[triangle] > (1f - options.LooseSlope)) { loose.Add(item: centroids[triangle]); }
         }
 
         // The mesh winds one way; a triangle is judged against the way most of them wind.
@@ -541,7 +550,7 @@ public static class SdfMeshAudit {
         var shadingErrors = new float[(normals.IsEmpty ? 0 : triangles)];
 
         for (var triangle = 0; (triangle < triangles); triangle++) {
-            var (a, b, c) = SdfMeshTriangle.Corners(indices: indices, positions: positions, triangle: triangle);
+            var centroid = centroids[triangle];
 
             // A flat field or a degenerate triangle gives nothing to judge a facing against.
             if ((gradients[triangle] == Vector3.Zero) || (faceNormals[triangle] == Vector3.Zero)) {
@@ -568,7 +577,7 @@ public static class SdfMeshAudit {
                 }
                 shadingErrors[triangle] = worst;
                 if (worst > options.NormalDegrees) {
-                    flagged.Add(item: new Sample(Kind: SampleKind.Shaded, Position: (((a + b) + c) / 3f), Severity: (worst / 90f), Value: worst) { Facing = straying, Gradient = gradients[triangle] });
+                    flagged.Add(item: new Sample(Kind: SampleKind.Shaded, Position: centroid, Severity: (worst / 90f), Value: worst) { Facing = straying, Gradient = gradients[triangle] });
                 }
             }
 
@@ -577,10 +586,10 @@ public static class SdfMeshAudit {
             normalErrors[triangle] = degrees;
             if (Flips(faceNormal: faceNormals[triangle], gradient: gradients[triangle], winding: winding)) {
                 flipped++;
-                defects.Add(item: (Narrowness(cell: cell, height: heights[triangle]), (((a + b) + c) / 3f)));
+                defects.Add(item: (Narrowness(cell: cell, height: heights[triangle]), centroid));
             }
             if (degrees > options.NormalDegrees) {
-                flagged.Add(item: new Sample(Kind: SampleKind.Turned, Position: (((a + b) + c) / 3f), Severity: (degrees / 90f), Value: degrees) { Facing = (winding * faceNormals[triangle]), Gradient = gradients[triangle] });
+                flagged.Add(item: new Sample(Kind: SampleKind.Turned, Position: centroid, Severity: (degrees / 90f), Value: degrees) { Facing = (winding * faceNormals[triangle]), Gradient = gradients[triangle] });
             }
         }
 
@@ -682,7 +691,7 @@ public static class SdfMeshAudit {
         ArgumentNullException.ThrowIfNull(argument: program);
 
         try {
-            field = new SdfFieldEvaluator(program: program, reading: SdfFieldReading.Render);
+            field = RenderEvaluator(program);
             refusal = null;
 
             return true;
@@ -706,6 +715,10 @@ public static class SdfMeshAudit {
 
         return (field.TryDistance(distance: out var distance, material: out _, position: Fixed(point: point)) ? (float)((double)distance) : float.NaN);
     }
+
+    // A short tape costs less to walk directly than to index and look up a region.
+    internal static SdfFieldEvaluator RenderEvaluator(SdfProgram program) =>
+        new(program: program, reading: SdfFieldReading.Render, regional: program.Instructions.Count > 32);
 
     // A dynamic transform as the translation and rotation the group posed its slot at; a shape as itself, detail or not.
     private static IEnumerable<SdfInstruction> Posed(SdfMeshBakeGroup group, SdfInstruction instruction, IReadOnlyDictionary<int, DynamicTransform>? poses = null) {
@@ -731,11 +744,14 @@ public static class SdfMeshAudit {
     private static float Off(SdfFieldEvaluator field, List<Sample> flagged, float cell, Vector3 point, float threshold) {
         var error = MathF.Abs(x: Distance(field: field, point: point));
 
+        FlagOff(cell: cell, error: error, flagged: flagged, point: point, threshold: threshold);
+        return error;
+    }
+
+    private static void FlagOff(List<Sample> flagged, float cell, Vector3 point, float threshold, float error) {
         if (error > threshold) {
             flagged.Add(item: new Sample(Kind: SampleKind.Off, Position: point, Severity: (error / cell), Value: error));
         }
-
-        return error;
     }
     // The field's gradient at a point by central differences a step either way along each axis, unnormalized: a distance
     // field's has length one, a loose bound's less.
@@ -1050,19 +1066,45 @@ public static class SdfMeshAudit {
         if (shapes.Count == 0) { return []; }
 
         var tally = new Dictionary<string, int>(comparer: StringComparer.Ordinal);
+        var buckets = new Dictionary<(int X, int Y, int Z), int[]>();
+        var side = new Vector3(MathF.Max(8f * reach, SdfMeshCpuField.ResolutionSpacing));
 
         foreach (var point in points) {
-            var near = shapes
-                .Select(selector: shape => (shape.Name, shape.Field, Distance: MathF.Abs(x: Distance(field: shape.Field, point: point))))
-                .Where(predicate: static shape => float.IsFinite(f: shape.Distance))
-                .ToArray();
-
-            if (near.Length == 0) { continue; }
-
-            var within = near.Where(predicate: shape => (shape.Distance <= reach)).ToArray();
-            var named = ((within.Length > 0) ? within : near).MinBy(keySelector: shape => Slope(field: shape.Field, point: point, step: step).Length()).Name;
-
+            var key = SdfMeshLattice.CellOf(point, side);
+            if (!buckets.TryGetValue(key, out var candidates)) {
+                var low = new Vector3(key.X, key.Y, key.Z) * side;
+                // One bounds walk per occupied bucket can rule out an operand for every point in the bucket.
+                // Pad the bucket for float indexing and the evaluator's point quantization.
+                var pad = Vector3.Abs(low + side) * (4f * 1.1920929e-7f) + new Vector3(SdfMeshCpuField.ResolutionSpacing);
+                var lower = Fixed(low - pad);
+                var upper = Fixed(low + side + pad);
+                candidates = [.. Enumerable.Range(0, shapes.Count).Where(index =>
+                    !shapes[index].Field.TryDistanceBounds(lower, upper, out var bound) ||
+                    ((float)(double)bound.Lower <= reach && (float)(double)bound.Upper >= -reach))];
+                buckets.Add(key, candidates);
+            }
+            var best = -1;
+            var slope = float.PositiveInfinity;
+            foreach (var index in candidates) {
+                var field = shapes[index].Field;
+                if (!(MathF.Abs(Distance(field, point)) <= reach)) { continue; }
+                Take(index, field);
+            }
+            // Preserve the audit's fallback attribution when none of the operands is near the composed surface.
+            if (best < 0) {
+                for (var index = 0; index < shapes.Count; index++) {
+                    var field = shapes[index].Field;
+                    if (float.IsFinite(Distance(field, point))) { Take(index, field); }
+                }
+            }
+            if (best < 0) { continue; }
+            var named = shapes[best].Name;
             tally[named] = (tally.GetValueOrDefault(key: named) + 1);
+
+            void Take(int index, SdfFieldEvaluator field) {
+                var candidate = Slope(field, point, step).Length();
+                if ((best < 0) || (candidate < slope)) { (best, slope) = (index, candidate); }
+            }
         }
 
         return [.. tally

@@ -13873,7 +13873,7 @@
       "title": "ShapeWarpDocument"
     },
     "ShapeDisplaceDocument": {
-      "description": "The authored form of Displace: a bounded separable sine relief added to the shape\u0027s own field inside its own scope, the SDF-native height map (the relief is real geometry, so it shadows and self-occludes). Admitted on every closed primitive (Displace), evaluated at the shape\u0027s rigid frame like Cells. Render-only: contact rides the undisplaced primitive.",
+      "description": "A bounded sine or noise relief added to the shape\u0027s own field inside its own scope, the SDF-native height map (the relief is real geometry, so it shadows and self-occludes). Admitted on every closed primitive (Displace), evaluated at the shape\u0027s rigid frame like Cells. Render-only: contact rides the undisplaced primitive.",
       "type": [
         "object",
         "null"
@@ -13881,11 +13881,16 @@
       "properties": {
         "frequency": {
           "$ref": "#/$defs/DocumentVector3",
-          "description": "The per-axis angular frequency, radians per creation unit (each clamped to [-MaxFrequency, MaxFrequency])."
+          "description": "The per-axis frequency, in radians for sine or lattice cells for noise, per creation unit (each clamped to [-MaxFrequency, MaxFrequency])."
         },
         "amplitude": {
           "description": "The relief\u0027s height either way, creation units (clamped to [-MaxAmplitude, MaxAmplitude]).",
           "type": "number"
+        },
+        "noise": {
+          "description": "Use fractal value noise in the shape\u0027s local axes. Lower frequencies stretch the relief along their axes. The default uses a product of sines.",
+          "type": "boolean",
+          "default": false
         },
         "reach": {
           "description": "The farthest the relief carries the surface outward.",
@@ -14217,7 +14222,7 @@
         },
         "displace": {
           "$ref": "#/$defs/ShapeDisplaceDocument",
-          "description": "The shape\u0027s sine relief (null = none) \u2014 see ShapeDisplaceDocument. Added to the shape\u0027s own field inside its own scope. Render-only.",
+          "description": "The shape\u0027s geometric relief (null = none) \u2014 see ShapeDisplaceDocument. Added to the shape\u0027s own field inside its own scope. Render-only.",
           "default": null
         },
         "elongate": {

@@ -39,16 +39,14 @@ internal static class MeshFieldLevels {
         if (!(cell > 0f) || !SdfMeshAudit.TryEvaluator(field: out var auditField, program: program, refusal: out _)) { return null; }
 
         var work = new Work();
-        using var union = new Field(program: program, work: work);
+        var union = new Field(program: program, work: work);
         var members = SdfMeshAudit.MemberFields(group: group, program: scene.Program);
-        var pieceFields = new List<Field>();
         var pieces = new List<(ISdfMeshLevelField Field, byte Member)>();
 
         if (members.Count > 1) {
             for (var index = 0; (index < members.Count); index++) {
                 var piece = new Field(program: members[index].Field, work: work);
 
-                pieceFields.Add(item: piece);
                 pieces.Add(item: (piece, ((index == 0) ? SdfMesh.NoMember : (byte)(index - 1))));
             }
         }
@@ -108,8 +106,6 @@ internal static class MeshFieldLevels {
             field.Add(item: new Row(Audit: SdfMeshAudit.Audit(accounted: Accounted(level0: level0, vanished: error.VanishedTriangles), field: auditField, mesh: kept, options: new SdfMeshAuditOptions { Clusters = 0 }, shapes: []), Cell: level.Cell, Error: error, Level: level.Level, Offset: level.Offset, Skipped: null, Triangles: kept.TriangleCount, Vanished: level.VanishedComponents, Whole: (level.Whole?.TriangleCount ?? kept.TriangleCount)));
         }
         oracleCycles += ((ThreadCycles.Now() - started) - (work.Inside - inside));
-
-        foreach (var piece in pieceFields) { piece.Dispose(); }
 
         var measured = new Group(
             BakeEvaluations: bakeEvaluations,
@@ -324,12 +320,11 @@ internal static class MeshFieldLevels {
         }
     }
     // CLI-only attribution around the engine's shared CPU sampler.
-    private sealed class Field(SdfProgram program, Work work) : ISdfMeshLevelField, IDisposable {
+    private sealed class Field(SdfProgram program, Work work) : ISdfMeshLevelField {
         private readonly SdfMeshCpuField m_field = new(program: program);
 
         public float StepScale => m_field.StepScale;
 
-        public void Dispose() => m_field.Dispose();
         public void Values(ReadOnlySpan<Vector3> points, Span<float> values, Span<int> materials, SdfMeshLevelWork kind) {
             var started = ThreadCycles.Now();
 

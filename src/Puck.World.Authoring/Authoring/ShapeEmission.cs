@@ -46,7 +46,7 @@ public interface IShapeEmissionFrame {
 /// <summary>Emits one creation shape's render chain: its pose and point deformations, the primitive, its field ops,
 /// panel, relief and trims, under the field scope it needs. Static stamps and pooled instances both emit through it,
 /// differing only in their <see cref="IShapeEmissionFrame"/>.</summary>
-/// <remarks>The field ops run in one order. A sine relief (<see cref="SdfProgramBuilder.Displace"/>) follows the
+/// <remarks>The field ops run in one order. Shape relief follows the
 /// primitive at once, so it displaces the shape's own surface before a dilation, an onion's shell or a panel acts on
 /// the result: an onion then hollows the relieved surface, both walls carrying the relief, and a panel's recess or
 /// raise stays flat. A cellular relief follows the panel. A panel copy carries the plate's erosion, sampled at the
@@ -60,7 +60,7 @@ public static class ShapeEmission {
     /// <param name="shape">The shape to emit.</param>
     /// <param name="material">The shape's resolved program material id.</param>
     /// <param name="inScope">Whether the caller already holds a field scope around this emission (a blend group's or
-    /// the whole creation's): a shape whose field op or warp would otherwise open its own scope rides it, and no trim
+    /// the whole creation's): the noise of a single shape still takes a separate scope before blending, and no trim
     /// is emitted, since validation refuses trims there.</param>
     /// <exception cref="ArgumentNullException"><paramref name="builder"/>, <paramref name="shapes"/> or
     /// <paramref name="shape"/> is <see langword="null"/>.</exception>
@@ -82,6 +82,7 @@ public static class ShapeEmission {
         // A primitive alone never needs one: every primitive is 1-Lipschitz. A pop-only blend composes at a pop alone.
         var ownScope = (
             (!inScope && ((dilate != 0f) || (onion != 0f) || (panel is not null) || ShapePointOps.NeedsScope(shape: shape))) ||
+            (shape.Displace is { Noise: true }) ||
             ShapeScope.IsPopOnly(blend: blend)
         );
 
@@ -195,12 +196,15 @@ public static class ShapeEmission {
                 to: erode.To
             )
             : chain);
-    // The sine relief on the shape's rigid frame: frequency and amplitude convert inversely, preserving its bound.
+    // The relief on the shape's rigid frame: frequency and amplitude convert inversely, preserving its bound.
     private static void EmitDisplace<TFrame>(SdfProgramBuilder builder, in TFrame frame, ShapeDocument shape) where TFrame : struct, IShapeEmissionFrame {
         if (shape.Displace is not { } displace) { return; }
 
-        _ = frame.Relief(builder: builder, shape: shape)
-            .Displace(amplitude: (displace.Amplitude * frame.FacetScale), frequency: (displace.Frequency.Value / frame.FacetScale));
+        var relief = frame.Relief(builder: builder, shape: shape);
+        var amplitude = (displace.Amplitude * frame.FacetScale);
+        var frequency = (displace.Frequency.Value / frame.FacetScale);
+        _ = displace.Noise ? relief.NoiseDisplace(frequency: frequency, amplitude: amplitude)
+            : relief.Displace(frequency: frequency, amplitude: amplitude);
     }
     // The panel copy: the same primitive on a chain of its own (the plate's emission may leave a persistent Scale op
     // behind), offset and eroded as ShapePanelDocument.Resolve places it and composed against the plate inside the

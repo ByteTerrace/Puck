@@ -432,6 +432,7 @@ public sealed partial class SdfMeshPathBake {
     /// the store does not hold logs why, by the identity's parts (<see cref="SdfMeshStore.ExplainMisses"/>).</summary>
     public SdfMeshBakeIdentity Identity { get; set; } = new(value: UInt128.Zero);
 
+
     private readonly Lock m_gate = new();
 
     // Reads a taken batch's ticket under the gate it is written under (SdfMeshBakeBatch.StateOf).
@@ -2297,10 +2298,13 @@ public sealed partial class SdfMeshPathBake {
         // An empty result is a fact about the geometry, stored whether or not the group is still planned.
         if (empty) { StoreEmpty(group); }
         using (EnterGate(site: BakeGate.Refine)) {
-            group.InFlight = false;
-            if (!GroupList.Holds(group: group)) { return; }
+            if (!GroupList.Holds(group: group)) {
+                group.InFlight = false;
+                return;
+            }
             m_accounts.KindSamples[0] += dispatched;
             if (empty) {
+                group.InFlight = false;
                 group.FoundNoSurface(how: $" after {group.Refinements} refinements");
                 group.Next = null;
                 group.Done = true;
@@ -2317,17 +2321,31 @@ public sealed partial class SdfMeshPathBake {
 
             var converged = ((after.X >= (Converged * before.X)) && (after.Y >= (Converged * before.Y)) && (after.Z >= (Converged * before.Z)));
 
-            if (converged || (group.Refinements >= MaxRefinements)) {
-                StartFinal(group: group);
+            if (!converged && (group.Refinements < MaxRefinements)) {
+                group.Next = Lattice(gradients: false, group: group, longest: CoarseSamples, minimum: RefineMinimum);
+                group.InFlight = false;
                 return;
             }
-            group.Next = Lattice(gradients: false, group: group, longest: CoarseSamples, minimum: RefineMinimum);
         }
+        // The answer keeps this group in flight. Size the final lattice and its member regions before the frame can
+        // contend for the bake gate. Publication is the only part that needs the gate.
+        var final = FinalFor(group);
+        using (EnterGate(site: BakeGate.Refine)) {
+            group.InFlight = false;
+            if (GroupList.Holds(group: group)) {
+                StartFinal(group, final);
+                return;
+            }
+        }
+        final.Dispose();
     }
     // Gives a group its final lattice over its box as it stands, a union's for several members, and makes that lattice's
     // first slab its next request. The lattice holds its description alone until that slab is answered (FinalLattice).
-    private static void StartFinal(Group group) {
-        group.Final = ((group.Members.Count > 1) ? UnionFinal(group: group) : OwnFinal(group: group));
+    private static FinalLattice FinalFor(Group group) =>
+        (group.Members.Count > 1) ? UnionFinal(group: group) : OwnFinal(group: group);
+
+    private static void StartFinal(Group group, FinalLattice? final = null) {
+        group.Final = final ?? FinalFor(group);
         group.Next = SlabOf(group: group);
     }
     // The final lattice of a group of one member (SdfMeshBakeGroup.Members): FinalSamples along its longest axis, no finer
@@ -2463,6 +2481,8 @@ public sealed partial class SdfMeshPathBake {
             ));
             factor = Math.Max(val1: factor, val2: ownFactor);
         }
+
+        factor = Math.Max(factor, AddGapRegions(group, spacing, regions, tierCell));
 
         return new FinalLattice(lattice: lattice, allocator: group.Allocator, owner: group.Memory) {
             Factor = factor,
@@ -3167,7 +3187,7 @@ public sealed partial class SdfMeshPathBake {
             var contoured = mesh.TriangleCount;
             var started = Stopwatch.GetTimestamp();
 
-            mesh = SimplificationStage.Run(mesh, group.Dynamic, group.Glass, group.Instances, group.Geometry.ContainsGlyph, group.Memory, group.Allocator);
+            mesh = SimplificationStage.Run(mesh, group.Dynamic, group.Glass, group.Instances, group.Geometry.ContainsGlyph, group.Memory, group.Allocator, Library.SurfaceOnly);
             merged = (contoured - mesh.TriangleCount);
             Account(detail: new(Count: contoured, Kept: mesh.TriangleCount), group: group, since: started, stage: BakeStage.Land);
             KeepCheckpoint(group, mesh, simplified: true);
