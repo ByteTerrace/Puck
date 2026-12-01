@@ -80,6 +80,44 @@ public sealed class WorldWatchLawTests {
         Poll(watch, now: At(milliseconds: 3000));
         Assert.Equal(actual: count, expected: 2);
     }
+    // A burst of saves while a reload is in flight holds one reload, queued after the verdict and a fresh quiet window,
+    // and every decision is one stderr line; a refusal's diagnostics print once and an unchanged source prints its own line.
+    [Fact]
+    public void ASaveBurstDuringAReloadFoldsIntoOneReloadAndEveryDecisionIsOneLine() {
+        using var files = new TemporaryDirectory();
+        var root = files.WriteText(name: "root.puck", text: "state { world { slot value = 1 } }");
+        var lines = new List<string>();
+        var count = 0;
+        var watch = new WorldSourceWatch(() => [root]) { Narrate = lines.Add };
+
+        watch.Start(submitReload: () => count++);
+        File.WriteAllText(contents: "state { world { slot value = 2 } }", path: root);
+        Poll(watch, now: At(milliseconds: 1000));
+        Poll(watch, now: At(milliseconds: 1150));
+        Assert.Equal(actual: count, expected: 1);
+        Assert.Empty(collection: lines);
+        File.WriteAllText(contents: "state { world { slot value = 3 } }", path: root);
+        Poll(watch, now: At(milliseconds: 1200));
+        File.WriteAllText(contents: "state { world { slot value = 4 } }", path: root);
+        Poll(watch, now: At(milliseconds: 1300));
+        Poll(watch, now: At(milliseconds: 1600));
+        Assert.Equal(actual: count, expected: 1);
+        Assert.Single(collection: lines, predicate: static line => line.Contains(value: "reload held"));
+        watch.NoteUnsubmitted(label: string.Empty, result: CommandResult.Error(output: "[world.reload: root.puck(1,2) does not compile: PUCK001 bad]"));
+        watch.Complete(result: CommandResult.Error(output: "[world.reload: root.puck(1,2) does not compile: PUCK001 bad]"));
+        Poll(watch, now: At(milliseconds: 1700));
+        Assert.Equal(actual: count, expected: 1);
+        Poll(watch, now: At(milliseconds: 1850));
+        Assert.Equal(actual: count, expected: 2);
+        Assert.Contains(collection: lines, filter: static line => line.Contains(value: "coalesced 2 saves"));
+        Assert.Single(collection: lines, predicate: static line => line.Contains(value: "refused: 1 diagnostic(s)"));
+        Assert.Single(collection: lines, predicate: static line => line.Contains(value: "does not compile: PUCK001"));
+        watch.NoteUnsubmitted(label: string.Empty, result: CommandResult.Error(output: "[world.reload: root.puck(1,2) does not compile: PUCK001 bad]"));
+        Assert.Equal(actual: lines.Count(predicate: static line => line.Contains(value: "refused")), expected: 2);
+        Assert.Single(collection: lines, predicate: static line => line.Contains(value: "does not compile: PUCK001"));
+        watch.NoteUnsubmitted(label: string.Empty, result: CommandResult.None);
+        Assert.Contains(collection: lines, filter: static line => line.Contains(value: "unchanged"));
+    }
     // A poll stats every input and reads contents only where a stamp moved: an unchanged tree hashes nothing per poll, a
     // same-length edit under a new stamp is read once and reloads, and a touch that leaves the bytes alone is read once and
     // reloads nothing.

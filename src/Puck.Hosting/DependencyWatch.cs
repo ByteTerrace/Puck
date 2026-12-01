@@ -58,6 +58,9 @@ public sealed class DependencyWatch<TKey, TStamp> where TKey : notnull {
 
     /// <summary>Gets the lifetime count of changed dependency observations.</summary>
     public int ChangeCount { get; private set; }
+    /// <summary>Gets the lifetime count of finished reads that found at least one dependency moved: one per observed burst of
+    /// writes, however many dependencies it touched, so an owner counts the saves a debounced request folded together.</summary>
+    public int ChangedReadCount { get; private set; }
     /// <summary>Gets the lifetime count of stamp reads started: one per poll interval for a watch that reads on its
     /// interval, one per notified change for a watch the host notifies.</summary>
     public long ReadCount { get; private set; }
@@ -138,6 +141,9 @@ public sealed class DependencyWatch<TKey, TStamp> where TKey : notnull {
         if (!m_reading.TryTake(error: out var error, result: out var reading)) { return; }
         if (error is not null) { System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(source: error); }
         if (reading!.Generation != m_generation) { return; }
+
+        var moved = false;
+
         for (var index = 0; (index < reading.Keys.Length); index++) {
             var key = reading.Keys[index];
             var after = reading.Stamps[index];
@@ -147,7 +153,9 @@ public sealed class DependencyWatch<TKey, TStamp> where TKey : notnull {
             ChangeCount++;
             m_changedAt = now;
             m_changed = true;
+            moved = true;
         }
+        if (moved) { ChangedReadCount++; }
     }
     /// <summary>Schedules a request after a quiet period, without inventing a dependency change.</summary>
     /// <param name="now">The caller's monotonic presentation timestamp.</param>

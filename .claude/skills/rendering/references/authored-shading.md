@@ -306,8 +306,10 @@ editing it changes only those outputs' content keys. `world prepare` uses the
 same plans and exports each output separately. No interpreter arm is embedded
 in a specialized permutation.
 
-`SdfWorldResidency.PrepareShade` owns a build per program. It first schedules
-programs on visible draws, then other active programs, then unused declarations.
+`SdfWorldResidency.PrepareShade` owns a build per program. It starts every
+active program's build at once, those on visible draws first, and leaves the
+compile turnstile (`ShaderCompileTurns`) to bound how many tools run; unused
+declarations start once no active build is queued or pending.
 A build compiles only the kernels the program's uses record it with: the views
 kernel of the residency's binning (`ViewsShade` while bins are on, `Views`
 otherwise) and `Glass` where glass runs the program (`SdfWorldTables.GlassShadeIdentities`).
@@ -427,6 +429,11 @@ the lead checks both backends in the gallery.
 Check changes with the `shade-*` spelling pairs and `ShadeLoweringTests` in
 `Puck.World.Transpiler.Tests`, plus `puck test` of those authored admission worlds.
 The pairs compare canonical documents, program words, identities and costs.
+`ShadeTierEquivalenceTests` executes the tree lab's programs symbolically both
+ways, the interpreter over the admitted words and the straight-line arm over
+`SdfShadeProgram.Straight`, and holds every output to one expression, so a
+visible change when a specialization replaces the interpreter is not in the
+program's instruction streams.
 `puck shaders generate --check` checks generated-table drift. CPU shader
 compilation can check both backend formats. `SdfShadeDispatchTests` checks padded
 group coverage and work bounds. GPU comparisons use non-lockstep settled stills

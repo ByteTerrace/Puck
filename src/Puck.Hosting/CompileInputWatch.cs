@@ -42,6 +42,9 @@ public sealed class CompileInputWatch {
     /// <summary>Gets the comparer that tells two facts of one question apart from facts of another: the same kind of
     /// fact about the same path, whatever either answered.</summary>
     public static IEqualityComparer<CompileInput> Questions { get; } = new QuestionComparer();
+    /// <summary>Gets the number of finished reads in the watch's lifetime that found a watched fact moved: one per observed
+    /// save, however many files it touched.</summary>
+    public int ChangedReadCount => m_watch.ChangedReadCount;
     /// <summary>Gets the number of input stamps the watch has read in its lifetime: one per watched input per read.</summary>
     public long StampReads => Interlocked.Read(location: ref m_stampReads);
     /// <summary>Gets the number of file contents hashed and directories listed in the watch's lifetime, which a read does
