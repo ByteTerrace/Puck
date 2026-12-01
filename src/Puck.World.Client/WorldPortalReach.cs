@@ -127,7 +127,7 @@ public sealed class WorldPortalReach(WorldSeatSenses? senses) {
 
         for (var slot = 0; (slot < WorldSeatBindings.SeatCount); slot++) {
             if (!senses!.TryBody(body: out var body, route: out var route, slot: slot)
-                || !(ReferenceEquals(objA: route.Endpoint.Definition, objB: world) || string.Equals(a: route.Endpoint.Definition.DocumentId, b: world.DocumentId, comparisonType: StringComparison.Ordinal))) {
+                || !(ReferenceEquals(objA: route.Endpoint.Definition, objB: world) || WorldClient.SameDocument(left: route.Endpoint.Definition.DocumentId, right: world.DocumentId))) {
                 continue;
             }
 
