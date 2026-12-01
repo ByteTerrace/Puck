@@ -983,10 +983,14 @@ image's eight phases, its colour in a shared-exponent word and its alpha as a
 half float, whose mean it shows once every phase is held. That is the same
 stationary window the opaque image keeps, under the same stillness and
 phase-change tests. The window is pooled by output tile, with as many slots
-as the glass pool. A tile claims a free or lapsed slot while any of its
-footprints shows glass. A tile the pool has no slot for shows the current glass,
-as a moving footprint does. A pixel the glass pass marks reactive (a
-refracting silhouette) is never still, so it keeps no window. Captures, the capture gate
+as the glass pool. A pixel is windowed while its footprint meets glass at
+any jitter offset (`sdfResolveGlassNear`, the 3×3 samples about it), not
+only this frame's, so a silhouette's pixel keeps every phase and shows their
+mean whichever side the jitter samples. A tile claims a free or lapsed slot
+while any of its pixels is near glass. A tile the pool has no slot for shows
+the current glass, as a moving footprint does. A still windowed pixel
+composites with the air its opaque window holds, not the spatial filter's
+nearest tap, which flips across a depth edge with the jitter. Captures, the capture gate
 and its taint rules see glass as any surface: the glass passes read nothing
 external. A debug view's image passes through the glass pass unshaded, and the
 pick reads the visibility record, the opaque hit behind the glass.

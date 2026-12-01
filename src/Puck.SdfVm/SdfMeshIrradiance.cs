@@ -949,8 +949,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     /// (<see cref="Settling"/>), or, under a lighting that changes every frame (a moving sun, a keyed sky: a run of captures
     /// with no frame finding the lighting unchanged between them), its geometry is
     /// settled (no scene build, trace or window refill owed and every traced probe written) and the latest relight cycle
-    /// kept every level's oldest probe within its age bound, so the light it shows trails the lighting by no more than
-    /// the budget allows. <see langword="false"/> before a relight cycle has been measured under a changing lighting.</summary>
+    /// kept every level's oldest probe a reader can read within its age bound, so the light it shows trails the lighting
+    /// by no more than the budget allows. A probe no view or bounce can read is relit once a reader can, and is not
+    /// judged. <see langword="false"/> before a relight cycle has been measured under a changing lighting.</summary>
     public bool Converged {
         get {
             lock (m_gate) {
@@ -1956,8 +1957,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                     for (var x = low.X; (x < (low.X + dims.X)); x++) {
                         if (!m_levels[level].Cache.TryGetValue(key: (x, y, z), value: out var probe, hold: in hold)) { continue; }
                         var center = (new Vector3(x: (x + .5f), y: (y + .5f), z: (z + .5f)) * m_layout.SpacingOf(level: level));
-                        var next = Math.Clamp(((probe.Lighting + 1) - m_versionBase), 0, (m_versionTimes.Length - 1));
-                        var age = (ChangeOf(in probe, m_lighting, m_layout.SpacingOf(level), center, m_scene, comparisons) == InputChange.None ? 0 : (float)Time.GetElapsedTime(m_versionTimes.Span[next], now).TotalSeconds);
+                        var age = (ChangeOf(in probe, m_lighting, m_layout.SpacingOf(level), center, m_scene, comparisons) == InputChange.None ? 0 : (float)Time.GetElapsedTime(StaleSince(lighting: probe.Lighting, versionBase: m_versionBase, versionTimes: m_versionTimes), now).TotalSeconds);
 
                         ages.Add(item: age);
 
@@ -3009,10 +3009,12 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         m_inputChanges.Clear();
         m_listingLightCheck = 0;
 
+        m_listDeferred = 0;
         if (ages is not null) {
             ages.Clear();
             Array.Clear(array: m_listAgeMax);
             Array.Clear(array: m_listAgeCount);
+            m_listUnread = 0;
         }
         if (GpuTrace is not null) { return ListGpu(ages: ages, all: all, candidates: candidates, interleave: interleave, snapshot: in snapshot); }
         var stale = false;
@@ -3046,18 +3048,15 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                         var priority = ProbePriority((x, y, z), low, center, snapshot.Camera, spacing);
                         var age = ((!present || current) ? 0 : (float)Time.GetElapsedTime(StaleSince(lighting: probe.Lighting, snapshot: in snapshot), now).TotalSeconds);
                         var bound = SdfMeshProbeRelight.AgeBoundOf(level: level, target: snapshot.AgeTarget);
-
-                        if (present) {
-                            RecordAge(age: age, ages: ages, level: level, changed: !current);
-                        }
+                        var (visible, read) = Readable(age: age, ages: ages, cell: (x, y, z), center: center, changed: !current, level: level, present: present, snapshot: in snapshot, spacing: spacing);
                         var slot = layout.OffsetOf(level) + SlotOf(x, y, z, dims);
                         var required = trace || rebase || !Holds(records.Words[(slot * SdfMeshIrradianceProbe.ProbeWords)..], (x, y, z));
                         var owed = (!all && OwedAfterJump(center: center, present: present, probe: in probe, snapshot: in snapshot, spacing: spacing));
                         if (!required && !owed && !OwesRelight(in probe, change, in snapshot, all, interleave, level, age, bound, ProbePhase(x, y, z), now, ref stale)) { continue; }
-                        var visible = InAnyView(center: center, reach: 0f, snapshot: in snapshot, spacing: spacing);
+                        if (DefersUnread(all: all, read: read)) { continue; }
                         candidates.Add(item: new Candidate(Cell: (x, y, z), Band: priority.Band, Morton: priority.Morton, Level: level, LitAt: (present ? probe.LitAt : 0L), Trace: trace,
                             Overdue: ((bound > 0) && (age >= bound)), Stale: (present && !current), Urgency: AgePriority(age, bound, visible, probe.Moved), Visible: visible, Seen: owed,
-                            Unread: !HasReceiver(visible, level, (x, y, z), center, spacing, in snapshot)));
+                            Unread: !read));
                     }
                 }
             }
@@ -3066,11 +3065,12 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         return stale;
     }
     private void OrderCandidates(List<Candidate> candidates, bool all) {
+        Counters.Add(kind: UnreadDeferred, amount: m_listDeferred);
+        m_listDeferred = 0;
         if (all) {
             candidates.Sort(comparison: static (a, b) => ((a.Level != b.Level) ? a.Level.CompareTo(value: b.Level) : CompareSpatial(a: a, b: b)));
             return;
         }
-        Counters.Add(kind: UnreadDeferred, amount: candidates.RemoveAll(static candidate => candidate.Unread));
         candidates.Sort(comparison: static (a, b) => {
             if (a.Trace != b.Trace) { return a.Trace ? -1 : 1; }
             if (a.Trace && a.Visible != b.Visible) { return a.Visible ? -1 : 1; }
@@ -3093,12 +3093,38 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
         return ((int)Math.Clamp(Math.Floor(d: ((((double)relative) * weight) * 8)), 0, int.MaxValue));
     }
-    private void RecordAge(List<float>? ages, int level, float age, bool changed) {
-        if (ages is null) { return; }
+    // Whether a view shows a probe, and whether a reader can read it (HasReceiver); records a present probe's lighting age
+    // into the listing's verdict (Measure) only when a reader can, and counts it among the unread otherwise.
+    // Invariant: the verdict (m_behind, the behind line's ages) judges exactly the probes the worker relights outside a
+    // drain. A listing relights no probe a reader cannot read (DefersUnread), so such a probe's age grows with the wall
+    // clock until a reader comes, and judging it would call the volume behind while every probe a view reads is within its
+    // bound. This is the one place a listing records an age, and both listings (List, ListGpu) decide readability here.
+    private (bool Visible, bool Read) Readable(in Snapshot snapshot, List<float>? ages, int level, (int X, int Y, int Z) cell, Vector3 center, Vector3 spacing, bool present, float age, bool changed) {
+        var visible = InAnyView(center: center, reach: 0f, snapshot: in snapshot, spacing: spacing);
+        var read = HasReceiver(visible: visible, level: level, cell: cell, center: center, spacing: spacing, snapshot: in snapshot);
+
+        if (!present || (ages is null)) { return (visible, read); }
+        if (!read) {
+            m_listUnread++;
+            return (visible, read);
+        }
         ages.Add(item: age);
         m_listAgeMax[level] = MathF.Max(x: m_listAgeMax[level], y: age);
         if (changed) { m_listAgeCount[level]++; }
+        return (visible, read);
     }
+    // Whether a listing passes over a probe owed work because no reader can read it: never in a drain, which lights every
+    // probe, and otherwise counted (UnreadDeferred, added once a listing as it is ordered). A reader coming back lists it
+    // again, overdue, ahead of the rest.
+    private bool DefersUnread(bool all, bool read) {
+        if (all || read) { return false; }
+        m_listDeferred++;
+        return true;
+    }
+    // The present probes the latest listing found no reader can read, which its verdict leaves out (Readable), and the
+    // owed probes it passed over for that (DefersUnread); the worker's alone.
+    private int m_listUnread;
+    private int m_listDeferred;
     private static int ProbePhase(int x, int y, int z) => (x & 1) | ((y & 1) << 1) | ((z & 1) << 2);
     private static int CompareSpatial(Candidate a, Candidate b) => ((a.Band != b.Band) ? a.Band.CompareTo(value: b.Band) : a.Morton.CompareTo(value: b.Morton));
     // Eight-cell radial bands retain near-first demand while adjacent probes share hierarchy cache lines.
@@ -3106,10 +3132,11 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private static (int Band, uint Morton) ProbePriority((int X, int Y, int Z) cell, (int X, int Y, int Z) low, Vector3 center, Vector3 camera, Vector3 spacing) =>
         (((int)(((center - camera) / spacing).Length() / 8)), BinaryIntegerFunctions.BitwiseTriple<uint, uint>(second: ((uint)(cell.Y - low.Y)), third: ((uint)(cell.Z - low.Z)), value: ((uint)(cell.X - low.X))));
     // When a probe's lighting went stale: the capture of the version after its own, or the oldest capture remembered.
-    private long StaleSince(int lighting, in Snapshot snapshot) {
-        var index = ((lighting + 1) - snapshot.VersionBase);
+    private long StaleSince(int lighting, in Snapshot snapshot) => StaleSince(lighting: lighting, versionBase: snapshot.VersionBase, versionTimes: snapshot.VersionTimes);
+    private long StaleSince(int lighting, int versionBase, ReadOnlyMemory<long> versionTimes) {
+        var index = ((lighting + 1) - versionBase);
 
-        return ((snapshot.VersionTimes.Length == 0) ? Time.GetTimestamp() : snapshot.VersionTimes.Span[Math.Clamp(value: index, min: 0, max: (snapshot.VersionTimes.Length - 1))]);
+        return ((versionTimes.Length == 0) ? Time.GetTimestamp() : versionTimes.Span[Math.Clamp(value: index, min: 0, max: (versionTimes.Length - 1))]);
     }
     // Records the lighting age a listing found and the relight rate of the cycle it closes, and reports a cycle whose
     // oldest lighting is past the budget's age target; under the gate.
@@ -3150,7 +3177,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         m_behindAt = now;
 
         Console.Error.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture,
-            handler: $"[sdf.mesh-gi] behind level={worst} age-max={m_listAgeMax[worst]:0.##} target={SdfMeshProbeRelight.AgeBoundOf(level: worst, target: m_budget.Age):0.##} combined-age-p50={m_ageMedian:0.##} probes={ages.Count} relit-per-second={m_cycleRate:0} needed-per-second={needed:0} shortfall-per-second={MathF.Max(x: 0f, y: (needed - m_cycleRate)):0} budget-relight-per-frame={m_budget.RelightPerFrame}"));
+            handler: $"[sdf.mesh-gi] behind level={worst} age-max={m_listAgeMax[worst]:0.##} target={SdfMeshProbeRelight.AgeBoundOf(level: worst, target: m_budget.Age):0.##} combined-age-p50={m_ageMedian:0.##} probes={ages.Count} unread={m_listUnread} relit-per-second={m_cycleRate:0} needed-per-second={needed:0} shortfall-per-second={MathF.Max(x: 0f, y: (needed - m_cycleRate)):0} budget-relight-per-frame={m_budget.RelightPerFrame}"));
     }
     // Traces and relights one batch of the listed probes on the pool, then lands it. The batch reads the cache as it stood
     // before the batch, so its probes' bounce does not depend on the order the pool runs them in. A pass of zero or more

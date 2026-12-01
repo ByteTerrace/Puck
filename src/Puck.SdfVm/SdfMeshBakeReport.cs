@@ -87,14 +87,15 @@ internal static class SdfMeshBakeReport {
     /// <param name="Mesh">The mesh it drew, or <see langword="null"/>.</param>
     /// <param name="Outcome">Why it holds no mesh, when it does not.</param>
     public readonly record struct Finished(int Selector, SdfMesh? Mesh, string? Outcome);
-    /// <summary>Where one stage began on its thread: the wall clock and the thread's CPU time
-    /// (<see cref="ThreadCycles"/>), which <see cref="Accounts.Add"/> subtracts from the stage's end.</summary>
+    /// <summary>Where one stage began on its thread: the wall clock, the thread's CPU time (<see cref="ThreadCycles"/>) and
+    /// the managed bytes the thread had allocated, which <see cref="Accounts.Add"/> subtracts from the stage's end.</summary>
     /// <param name="Wall">The <see cref="Stopwatch"/> timestamp.</param>
     /// <param name="Cpu">The thread's CPU time so far, or null when unavailable.</param>
-    public readonly record struct StageStart(long Wall, TimeSpan? Cpu) {
+    /// <param name="Allocated">The managed bytes the thread had allocated (<see cref="GC.GetAllocatedBytesForCurrentThread"/>).</param>
+    public readonly record struct StageStart(long Wall, TimeSpan? Cpu, long Allocated = 0L) {
         /// <summary>Returns where a stage beginning now on the calling thread begins.</summary>
         /// <returns>The start.</returns>
-        public static StageStart Now() => new(Wall: Stopwatch.GetTimestamp(), Cpu: ThreadCycles.CpuTime());
+        public static StageStart Now() => new(Wall: Stopwatch.GetTimestamp(), Cpu: ThreadCycles.CpuTime(), Allocated: GC.GetAllocatedBytesForCurrentThread());
     }
     /// <summary>The counters the done line reports. A bake clears them as a new bake starts; the threads that count
     /// into them each own a field, or add through <see cref="Interlocked"/> (the stage ticks).</summary>
@@ -108,6 +109,9 @@ internal static class SdfMeshBakeReport {
         public readonly long[] StageTicks = new long[Enum.GetValues<Stage>().Length];
         private readonly long[] m_stageCpuTicks = new long[Enum.GetValues<Stage>().Length];
         private readonly bool[] m_stageCpuUnavailable = new bool[Enum.GetValues<Stage>().Length];
+        // The managed bytes each stage allocated on the thread that ran it; work a stage forks to other threads (a
+        // parallel loop's bodies) is not among them.
+        private readonly long[] m_stageAllocated = new long[Enum.GetValues<Stage>().Length];
         /// <summary>Each gate site's entries, the Stopwatch ticks it waited for the gate and held it, and its longest
         /// hold; written under the gate.</summary>
         public readonly long[] GateEntries = new long[GateSites];
@@ -127,6 +131,9 @@ internal static class SdfMeshBakeReport {
         private int m_gen0AtStart;
         private int m_gen1AtStart;
         private int m_gen2AtStart;
+        // The collector's latest collection index, and the process account's authoring reclaims, when the bake started.
+        private long m_gcIndexAtStart;
+        private long m_reclaimsAtStart;
 
         public long Batches;
         // The grid lattices bounded before sampling (SdfMeshPathBake.Bounds.cs), those whose CPU field could not bound
@@ -197,6 +204,7 @@ internal static class SdfMeshBakeReport {
             Array.Clear(array: StageTicks);
             Array.Clear(array: m_stageCpuTicks);
             Array.Clear(array: m_stageCpuUnavailable);
+            Array.Clear(array: m_stageAllocated);
             Array.Clear(array: KindSamples);
             Takes = IdleTakes = Batches = StopTaps = StopSamples = StopBatch = StopDrained = StopReadback = 0;
             ReadbackWaits = RefinementWaits = CopyWaits = Readmissions = 0;
@@ -215,6 +223,8 @@ internal static class SdfMeshBakeReport {
             m_gen0AtStart = GC.CollectionCount(generation: 0);
             m_gen1AtStart = GC.CollectionCount(generation: 1);
             m_gen2AtStart = GC.CollectionCount(generation: 2);
+            m_gcIndexAtStart = GC.GetGCMemoryInfo(kind: GCKind.Any).Index;
+            m_reclaimsAtStart = MemoryAccount.Shared.Reclaims;
             SampleHits = SampleMisses = ContourHits = ContourMisses = SimplifyHits = SimplifyMisses = 0;
         }
         /// <summary>Counts one entry of the bake's gate, under the gate as the entry leaves it.</summary>
@@ -260,6 +270,7 @@ internal static class SdfMeshBakeReport {
                 Volatile.Write(location: ref m_stageCpuUnavailable[index], value: true);
             }
             _ = Interlocked.Add(location1: ref StageTicks[index], value: ticks);
+            _ = Interlocked.Add(location1: ref m_stageAllocated[index], value: Math.Max(val1: 0L, val2: (GC.GetAllocatedBytesForCurrentThread() - since.Allocated)));
 
             return ticks;
         }
@@ -277,7 +288,7 @@ internal static class SdfMeshBakeReport {
                     ? "unavailable"
                     : string.Create(provider: CultureInfo.InvariantCulture, handler: $"{TimeSpan.FromTicks(value: Interlocked.Read(location: ref m_stageCpuTicks[index])).TotalSeconds:0.00}s"));
 
-                return string.Create(provider: CultureInfo.InvariantCulture, handler: $"{stage.ToString().ToLowerInvariant()}:wall={wall:0.00}s/cpu={cpu}");
+                return string.Create(provider: CultureInfo.InvariantCulture, handler: $"{stage.ToString().ToLowerInvariant()}:wall={wall:0.00}s/cpu={cpu}/alloc={(Interlocked.Read(location: ref m_stageAllocated[index]) / 1.0e6):0.0}MB");
             }));
             var takes = Math.Max(val1: 1L, val2: Takes);
             var kinds = string.Join(separator: ",", values: Enumerable.Range(start: 0, count: KindNames.Length).Select(selector: kind => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{KindNames[kind]}:{KindSamples[kind]}")));
@@ -290,8 +301,29 @@ internal static class SdfMeshBakeReport {
 
             return string.Join(separator: ",", values: Enum.GetValues<Gate>().Where(predicate: site => (GateEntries[((int)site)] > 0)).Select(selector: site => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{site.ToString().ToLowerInvariant()}:{GateEntries[((int)site)]}/wait:{Milliseconds(GateWaitTicks[((int)site)]):0.0}ms/hold:{Milliseconds(GateHoldTicks[((int)site)]):0.0}ms/max:{Milliseconds(GateHoldMax[((int)site)]):0.00}ms")));
         }
-        // The process's managed allocation, collector pause and collections by generation since the bake started.
-        private string DescribeManaged() => string.Create(provider: CultureInfo.InvariantCulture, handler: $"allocated:{((GC.GetTotalAllocatedBytes(precise: false) - m_allocatedAtStart) / 1.0e9):0.00}GB,gc-pause:{(GC.GetTotalPauseDuration() - m_pausedAtStart).TotalSeconds:0.00}s,collections:{(GC.CollectionCount(generation: 0) - m_gen0AtStart)}/{(GC.CollectionCount(generation: 1) - m_gen1AtStart)}/{(GC.CollectionCount(generation: 2) - m_gen2AtStart)}");
+        // The process's managed allocation, collector pause and collections by generation since the bake started; then
+        // what says which collections paused: the latest full blocking collection when one ran in the bake (its pause,
+        // whether it compacted, and the machine's memory load against the load at which the collector turns to full
+        // compacting collections), the latest collection's load against the same mark, and the account's authoring
+        // reclaims (MemoryAccount.Reclaims, each a forced full collection) in the bake.
+        private string DescribeManaged() {
+            var blocking = GC.GetGCMemoryInfo(kind: GCKind.FullBlocking);
+            var latest = GC.GetGCMemoryInfo(kind: GCKind.Any);
+            var full = ((blocking.Index > m_gcIndexAtStart)
+                ? string.Create(provider: CultureInfo.InvariantCulture, handler: $"full-blocking:[index:{blocking.Index - m_gcIndexAtStart},pause:{PauseOf(info: blocking):0.000}s,compacted:{(blocking.Compacted ? 1 : 0)},load:{LoadOf(info: blocking)}]")
+                : "full-blocking:none");
+
+            return string.Create(provider: CultureInfo.InvariantCulture, handler: $"allocated:{((GC.GetTotalAllocatedBytes(precise: false) - m_allocatedAtStart) / 1.0e9):0.00}GB,gc-pause:{(GC.GetTotalPauseDuration() - m_pausedAtStart).TotalSeconds:0.00}s,collections:{(GC.CollectionCount(generation: 0) - m_gen0AtStart)}/{(GC.CollectionCount(generation: 1) - m_gen1AtStart)}/{(GC.CollectionCount(generation: 2) - m_gen2AtStart)},{full},latest-load:{LoadOf(info: latest)},reclaims:{(MemoryAccount.Shared.Reclaims - m_reclaimsAtStart)}");
+
+            static double PauseOf(GCMemoryInfo info) {
+                var pause = TimeSpan.Zero;
+
+                foreach (var span in info.PauseDurations) { pause += span; }
+                return pause.TotalSeconds;
+            }
+            static string LoadOf(GCMemoryInfo info) => string.Create(provider: CultureInfo.InvariantCulture,
+                handler: $"{(info.MemoryLoadBytes / 1.0e9):0.00}/{(info.HighMemoryLoadThresholdBytes / 1.0e9):0.00}GB");
+        }
     }
 
     // When the bake's pool last took work with more still queued behind every worker (PoolSaturated): the done line

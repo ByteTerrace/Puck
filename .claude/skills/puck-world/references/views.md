@@ -460,9 +460,13 @@ owns resolves seat 1.
 A named camera's `reference` is its own `anchor` (or the winning `anchors`
 candidate), or the picture's face for a camera a carried screen names
 (`carry.camera`). A camera with neither rides the world frame, so a program of
-its naming `reference` is refused by name. A named camera's anchor that resolves
-nothing holds its last pose. A named camera's `dynamics` op eases its boom
-(`SdfCameraBoomFollower`) in the main window and in a filmed view alike.
+its naming `reference` is refused by name. The main window, filmed views and
+session projections frame named cameras through `WorldNamedCameraFramer`. It
+selects the ranked anchor, holds the last completed camera pose while the
+anchor is absent, and starts from the world reference before the anchor first
+draws. The program's `dynamics` ease the boom. A session checks ranked
+conditions against the destination's delivered state, with seat and
+presentation facts absent.
 
 `ridingCamera` (`worlds/standard/camera.puck`) authors a camera row that rides
 one subject and frames another with an optional `dynamics` lag
@@ -562,9 +566,9 @@ bench, an instrument or a desk, with no board topology and no engagement.
   or a `placement`. Its field of view eases in with its eye and target.
 - **The ease.** The camera eases onto the framing and back
   (`WorldSeatFramings`, `WorldEasedFraming`) on the program's own `dynamics` op,
-  or the chase rig's when it authors none. It runs after the chase eye's boom,
-  clearance and door carry, so none of those reads the framing, and look input
-  does not turn it.
+  or the chase rig's when it authors none. When the row releases, the seat
+  takes the framing's last displayed direction before the chase runs. The
+  returning eye eases onto that camera while it follows the seat's look.
 - **`near`** is the framed camera's near plane, in world units from its eye: it
   keeps the seated body out of the picture.
 

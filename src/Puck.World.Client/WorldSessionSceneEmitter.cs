@@ -270,20 +270,21 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
             TextFault = exception.Message.ReplaceLineEndings(replacementText: " ");
         }
     }
-    // The rig each authored camera program compiles to against one state mirror, recompiled only when the cache's
-    // inputs move. A rig ResolveCamera resolves holds no history (its look and spread stay at rest), so the cached
-    // rig answers what a fresh compile would.
-    private static readonly Puck.Abstractions.CodeDerivedTable<WorldStateMirror, Puck.Abstractions.CodeDerivedTable<WorldCameraProgram, WorldCameraRigCompiler.Cache>> ResolvedRigs = new();
-    // Each destination mirror's resolver over its mirrored poses (WorldAnchorPoses.Over), so a resolve allocates none: a
-    // placement rides its presented root, an entity its mirrored body, and what the mirror cannot answer (a part, a seat,
-    // since the presentation seats no one in the destination) resolves nothing. A camera's own anchor and its program's
-    // subjects read it alike.
-    private static readonly Puck.Abstractions.CodeDerivedTable<WorldSessionMirror, WorldAnchorResolver> AnchorResolvers = new();
+    private static readonly Puck.Abstractions.CodeDerivedTable<WorldSessionMirror, SessionCameras> Cameras = new();
 
-    private static WorldAnchorResolver AnchorResolver(WorldSessionMirror mirror) => AnchorResolvers.GetValue(
-        key: mirror,
-        derive: static held => WorldAnchorPoses.Over(source: new WorldSessionStampSource(mirror: held))
-    );
+    private sealed class SessionCameras(WorldSessionMirror mirror) : IOverlayPredicateEvaluator {
+        public WorldAnchorResolver Anchors { get; } = WorldAnchorPoses.Over(source: new WorldSessionStampSource(mirror: mirror));
+        public Puck.Abstractions.CodeDerivedTable<WorldCamera, WorldNamedCameraFramer> Framers { get; } = new();
+        public WorldStateMirror State { get; set; } = null!;
+        private Func<int, OverlayPredicate, bool>? m_fact;
+
+        public bool Evaluate(int slot, OverlayPredicate? predicate) =>
+            OverlayPredicateLogic.Evaluate(slot: slot, predicate: predicate, fact: m_fact ??= EvaluateFact);
+        public bool EvaluateAnySeat(OverlayPredicate? predicate) => Evaluate(slot: 0, predicate: predicate);
+
+        private bool EvaluateFact(int slot, OverlayPredicate predicate) =>
+            (predicate is OverlayPredicate.State state) && OverlayStateComparison.Holds(mirror: State, state: state);
+    }
 
     /// <summary>Resolves the camera a session's ordinary projection renders a destination through this frame: the named
     /// camera if the destination still declares it, else the destination's first declared camera, else a fixed overview
@@ -308,51 +309,31 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
         );
 
         if (row is { } cameraRow) {
-            // An unanchored camera, and an anchor the mirror cannot answer, frame the world frame.
-            var anchors = AnchorResolver(mirror: mirror);
-            var (position, orientation) = (((cameraRow.Anchor is { } cameraAnchor) && anchors(anchor: cameraAnchor, pose: out var anchorPose))
-                ? (anchorPose.Position, anchorPose.Orientation)
-                : (Vector3.Zero, Quaternion.Identity));
-            var state = mirror.FollowState();
-            var cache = ResolvedRigs.GetValue(key: state, derive: static _ => new()).GetValue(key: cameraRow.Rig, derive: static _ => new());
-            IWorldCameraProgramRig rig;
+            var cameras = Cameras.GetValue(key: mirror, derive: static held => new SessionCameras(mirror: held));
+            var clock = new SdfCameraClock(
+                AuthoritativeTick: mirror.Tick,
+                PresentationSeconds: (float)((mirror.Tick + (double)mirror.InterpolationAlpha) * mirror.StepSeconds)
+            );
+            WorldNamedCameraPose pose;
 
-            lock (cache) {
-                rig = cache.Resolve(
-                    anchors: anchors,
+            lock (cameras) {
+                cameras.State = mirror.FollowState();
+                var framer = cameras.Framers.GetValue(key: cameraRow, derive: static _ => new WorldNamedCameraFramer());
+
+                pose = framer.Resolve(
+                    anchors: cameras.Anchors,
+                    camera: cameraRow,
+                    client: null,
+                    clock: in clock,
                     definition: definition,
                     domains: domains,
-                    mirror: state,
-                    program: cameraRow.Rig
+                    facts: cameras,
+                    mirror: cameras.State,
+                    slot: 0
                 );
             }
-            var anchor = new SdfAnchor(
-                Orientation: orientation,
-                Position: position
-            );
-            var clock = new SdfCameraClock(
-                PresentationSeconds: 0f,
-                AuthoritativeTick: mirror.Tick
-            );
 
-            var (eye, target, fieldOfView) = rig.Resolve(
-                anchor: in anchor,
-                clock: in clock
-            );
-
-            return CameraSnapshot.LookAt(
-                position: eye,
-                target: target,
-                fieldOfViewRadians: fieldOfView,
-                viewportWidth: Math.Max(
-                    val1: 1u,
-                    val2: width
-                ),
-                viewportHeight: Math.Max(
-                    val1: 1u,
-                    val2: height
-                )
-            );
+            return pose.Project(width: Math.Max(1u, width), height: Math.Max(1u, height));
         }
 
         return WorldOverviewCamera.Resolve(

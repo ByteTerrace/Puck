@@ -474,7 +474,16 @@ burst could not read), the presentation its image was rendered on (an earlier
 one is marked `standing`: the display repeated an image), its tick, and against
 the frame before it the changed pixels and the mean and largest absolute Rec.
 709 luma change, over the region (fractions of the frame, origin top-left) or
-the whole frame; then a summary line. Fence it with `world.wait captures
+the whole frame; then a summary line. A burst of two or more frames adds a
+range line (`PresentedFrameRange`): over the same region, the pixels whose
+8-bit Rec. 709 luma ranged across the burst's frames by more than 4, 10, 20
+and 40, and a map PNG (`<path>-range.png`, four grey levels a luma step).
+That is the flicker count: a still view under steady light ranges by
+nothing, and shimmer on the jitter cycle, which frame-to-frame differences
+spread over many pairs, gathers there into one count. Take it over a whole
+jitter period and one frame more (17 frames covers two 8-frame periods), with
+the day held and the simulation paused (`world.rate pause`), so moving bodies
+do not count. Fence it with `world.wait captures
 <seconds>`. The PNGs are encoded on the thread pool, so the pump pays only the
 readback per frame; a burst is still not free, since each readback waits for
 the GPU.

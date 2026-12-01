@@ -150,6 +150,115 @@ public sealed record PresentedFrameLevel(double Red, double Green, double Blue) 
         return new PresentedFrameLevel(Blue: (blue / pixels), Green: (green / pixels), Red: (red / pixels));
     }
 }
+/// <summary>How far each pixel's luma ranged over a presented burst, over the burst's region or the whole frame: the
+/// pixels whose largest and smallest 8-bit Rec. 709 luma across the burst's frames differ by more than each of
+/// <see cref="Thresholds"/>. A still view under steady light ranges by nothing; shimmer that recurs on a cycle, which
+/// frame-to-frame differences spread over many pairs, gathers here into one count a pixel and one map.</summary>
+/// <param name="Frames">The frames measured: every frame of the first frame's extent.</param>
+/// <param name="Pixels">The pixels measured in each frame.</param>
+/// <param name="Over">The pixels ranging by more than each of <see cref="Thresholds"/>, in order.</param>
+/// <param name="MapPath">The PNG of each pixel's range, four grey levels a luma step (a range of 64 or more is white),
+/// or <see langword="null"/> when none was written.</param>
+public sealed record PresentedFrameRange(int Frames, long Pixels, IReadOnlyList<long> Over, string? MapPath) {
+    /// <summary>Gets the ranges, in 8-bit luma steps, a burst counts the pixels exceeding.</summary>
+    public static IReadOnlyList<int> Thresholds { get; } = [4, 10, 20, 40];
+}
+/// <summary>Accumulates each pixel's smallest and largest luma over a presented burst's frames, in any order and from
+/// any thread.</summary>
+internal sealed class PresentedFrameRangeAccumulator {
+    private readonly Lock m_gate = new();
+    private byte[]? m_low;
+    private byte[]? m_high;
+    private int m_width;
+    private int m_height;
+    private int m_columns;
+    private int m_rows;
+    private int m_frames;
+
+    /// <summary>Adds one RGBA8 frame; a frame of another extent than the first added is not measured.</summary>
+    public void Add(ReadOnlySpan<byte> rgba, int width, int height, FrameCaptureRegion? region) {
+        var (left, top, columns, rows) = (region?.PixelsOf(height: height, width: width) ?? (0, 0, width, height));
+        var count = (columns * rows);
+        var luma = System.Buffers.ArrayPool<byte>.Shared.Rent(minimumLength: count);
+
+        try {
+            for (var row = 0; (row < rows); row++) {
+                var span = rgba.Slice(length: (columns * 4), start: ((((top + row) * width) + left) * 4));
+                var line = luma.AsSpan(length: columns, start: (row * columns));
+
+                for (var column = 0; (column < columns); column++) {
+                    var offset = (column * 4);
+
+                    // Rec. 709 luma of the display values, rounded to a display step.
+                    line[column] = (byte)((((2126 * span[offset]) + (7152 * span[(offset + 1)]) + (722 * span[(offset + 2)])) + 5000) / 10000);
+                }
+            }
+
+            lock (m_gate) {
+                if (m_low is null) {
+                    (m_width, m_height, m_columns, m_rows) = (width, height, columns, rows);
+                    m_low = luma.AsSpan(start: 0, length: count).ToArray();
+                    m_high = luma.AsSpan(start: 0, length: count).ToArray();
+                    m_frames = 1;
+                    return;
+                }
+                if ((width != m_width) || (height != m_height)) {
+                    return;
+                }
+
+                var low = m_low.AsSpan();
+                var high = m_high.AsSpan();
+                var index = 0;
+
+                for (; (index <= (count - System.Numerics.Vector<byte>.Count)); index += System.Numerics.Vector<byte>.Count) {
+                    var value = new System.Numerics.Vector<byte>(values: luma.AsSpan(start: index));
+
+                    System.Numerics.Vector.Min(left: new System.Numerics.Vector<byte>(values: low[index..]), right: value).CopyTo(destination: low[index..]);
+                    System.Numerics.Vector.Max(left: new System.Numerics.Vector<byte>(values: high[index..]), right: value).CopyTo(destination: high[index..]);
+                }
+                for (; (index < count); index++) {
+                    low[index] = Math.Min(val1: low[index], val2: luma[index]);
+                    high[index] = Math.Max(val1: high[index], val2: luma[index]);
+                }
+
+                m_frames++;
+            }
+        } finally {
+            System.Buffers.ArrayPool<byte>.Shared.Return(array: luma);
+        }
+    }
+    /// <summary>Returns the burst's range, writing its map through an encoder when one is given; <see langword="null"/>
+    /// when fewer than two frames were measured.</summary>
+    public PresentedFrameRange? Finish(string mapPath, Action<string, byte[], int, int>? encode) {
+        lock (m_gate) {
+            if ((m_low is null) || (m_high is null) || (m_frames < 2)) {
+                return null;
+            }
+
+            var thresholds = PresentedFrameRange.Thresholds;
+            var over = new long[thresholds.Count];
+            var map = ((encode is null) ? null : new byte[(m_low.Length * 4)]);
+
+            for (var index = 0; (index < m_low.Length); index++) {
+                var range = (m_high[index] - m_low[index]);
+
+                for (var threshold = 0; (threshold < thresholds.Count); threshold++) {
+                    over[threshold] += ((range > thresholds[threshold]) ? 1L : 0L);
+                }
+                if (map is not null) {
+                    var grey = (byte)Math.Min(val1: 255, val2: (range * 4));
+
+                    (map[(index * 4)], map[((index * 4) + 1)], map[((index * 4) + 2)], map[((index * 4) + 3)]) = (grey, grey, grey, 255);
+                }
+            }
+            if (map is not null) {
+                encode!(arg1: mapPath, arg2: map, arg3: m_columns, arg4: m_rows);
+            }
+
+            return new PresentedFrameRange(Frames: m_frames, MapPath: ((map is null) ? null : mapPath), Over: over, Pixels: m_low.Length);
+        }
+    }
+}
 /// <summary>One frame of a presented capture, as the display showed it.</summary>
 /// <param name="Index">The frame's position in the burst, from zero.</param>
 /// <param name="Path">The PNG the frame was written to.</param>
@@ -175,8 +284,9 @@ public static class PresentedFrameReport {
     /// <param name="region">The region the differences measure, or <see langword="null"/> for the whole frame.</param>
     /// <param name="measurementStamp">The host's settled-state stamp (<see cref="Counting.MeasurementState.Stamp"/>)
     /// when the capture was taken, or <see langword="null"/> when none was recorded.</param>
+    /// <param name="range">The burst's per-pixel luma range, or <see langword="null"/> when none was measured.</param>
     /// <returns>The report, lines separated by <c>\n</c>.</returns>
-    public static string Format(IReadOnlyList<PresentedFrame> frames, FrameCaptureRegion? region, string? measurementStamp = null) {
+    public static string Format(IReadOnlyList<PresentedFrame> frames, FrameCaptureRegion? region, string? measurementStamp = null, PresentedFrameRange? range = null) {
         ArgumentNullException.ThrowIfNull(argument: frames);
 
         var text = new StringBuilder();
@@ -223,6 +333,9 @@ public static class PresentedFrameReport {
         }
 
         _ = text.Append(culture, $"\n[capture: {pairs} pair{((pairs == 1) ? "" : "s")} compared, {changedFrames} changed, most changed {maximumChanged} px, largest mean |dY| {maximumMean:0.####}; {repeats} standing frame{((repeats == 1) ? "" : "s")}; {gaps} presentation{((gaps == 1) ? "" : "s")} skipped]");
+        if (range is not null) {
+            _ = text.Append(culture, $"\n[capture: luma range over {range.Frames} frames of {range.Pixels} px, more than {string.Join(separator: '/', values: PresentedFrameRange.Thresholds)}: {string.Join(separator: '/', values: range.Over)} px{((range.MapPath is null) ? "" : $"; map {range.MapPath}")}]");
+        }
 
         return text.ToString();
     }

@@ -109,10 +109,7 @@ public sealed partial class WorldFramePresenter {
             }
 
             // The camera views film this frame, with the transforms and route choices its dress reads.
-            m_binder.PresentFrame(
-                authoritativeTick: m_client.Tick,
-                transforms: m_transforms
-            );
+            m_binder.PresentFrame(transforms: m_transforms);
             PlaceComposedFrame();
 
             PresentationProbe?.Observer?.Record(tick: m_client.Tick, frame: frame, deltaSeconds: deltaSeconds,

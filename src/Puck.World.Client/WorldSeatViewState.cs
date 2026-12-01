@@ -191,6 +191,35 @@ public sealed class WorldSeatViewState {
     // The rig's authored pitch, for the live-pitch clamp: a BOUND pitch has no single authored value, so the clamp
     // is taken about the rest angle.
     private static float AuthoredPitch(WorldViewDefaults views) => (WorldCameraPrograms.SeatOrbit(views: views)?.Pitch.Value.Literal ?? 0f);
+
+    // Measure the change against the resolved chase, so a selected or state-bound orbit contributes its actual aim.
+    internal bool AdoptFramingLook(Vector3 direction, Vector3 chaseDirection, WorldViewDefaults views, Quaternion bodyOrientation, IWorldCameraProgramRig chase) {
+        if ((VectorFunctions.NormalizeOr(value: direction, fallback: Vector3.Zero) == Vector3.Zero) ||
+            (VectorFunctions.NormalizeOr(value: chaseDirection, fallback: Vector3.Zero) == Vector3.Zero)) {
+            return false;
+        }
+
+        var up = Vector3.Transform(value: Vector3.UnitY, rotation: bodyOrientation);
+        var alignment = CarriedUpAlignment(up: up);
+        var local = Vector3.Transform(value: direction, rotation: Quaternion.Conjugate(value: alignment));
+        var look = chase.Look;
+        var yawChange = (VectorFunctions.YawOf(facing: local) - VectorFunctions.YawOf(facing: chaseDirection));
+        var pitchChange = (VectorFunctions.PitchOf(facing: chaseDirection) - VectorFunctions.PitchOf(facing: local));
+        var referenceYaw = WorldSeatCameraResolver.Look(yawReference: views.SeatControl.YawReference, bodyOrientation: bodyOrientation, liveYaw: 0f, livePitch: 0f).Yaw;
+
+        lock (m_gate) {
+            m_yaw = VectorFunctions.WrapAngle(radians: (look.Yaw + yawChange - referenceYaw));
+            m_pitch = ClampLivePitch(authoredPitch: AuthoredPitch(views: views), control: views.SeatControl, livePitch: (look.Pitch + pitchChange));
+            m_tickStartYaw = m_yaw;
+            m_tickStartPitch = m_pitch;
+            CutTickStep();
+            m_boom.Reseed();
+            chase.Look = look with { Yaw = (m_yaw + referenceYaw), Pitch = m_pitch };
+        }
+
+        return true;
+    }
+
     // min/max pitch bound the TOTAL orbit pitch (the authored rig's pitch plus the live delta), so the live
     // delta is clamped against the bounds shifted by the authored pitch.
     private static float ClampLivePitch(float livePitch, float authoredPitch, WorldSeatViewControl control) => Math.Clamp(

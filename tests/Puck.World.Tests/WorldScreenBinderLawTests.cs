@@ -739,7 +739,7 @@ public sealed class WorldScreenBinderLawTests {
         Assert.True(condition: binder.TryDescribeSession(description: out described, index: BinderScene.Session));
         Assert.True(condition: described.InstanceGone);
         binder.ReconcileScreens(materials: [], screens: [scene.Rows[0]]);
-        binder.PresentFrame(authoritativeTick: 1UL, transforms: []);
+        binder.PresentFrame(transforms: []);
     }
     [Fact]
     public void ASessionTheAuthorityRepointsIsFollowedAtTheNextFrame() {

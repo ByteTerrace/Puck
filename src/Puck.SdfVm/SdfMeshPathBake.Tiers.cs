@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Numerics;
 using Puck.Abstractions.Memory;
 using Puck.Maths;
@@ -667,9 +668,50 @@ public sealed partial class SdfMeshPathBake {
             Bias: bias,
             Ladders: ladders
         );
+        var quiet = (hold.Holds ? 0 : Math.Min(val1: (m_detailQuiet + elapsed), val2: SdfMeshTier.SettleFrames));
 
+        // The decision that would settle the detail first proves the attention list held every group it had to read.
+        if ((quiet >= SdfMeshTier.SettleFrames) && (m_detailQuiet < SdfMeshTier.SettleFrames) && (board is null) && (AuditUnattended() is var missed and > 0)) {
+            hold = hold with { Missed = missed };
+            quiet = 0;
+        }
         m_detailHold = hold;
-        Volatile.Write(location: ref m_detailQuiet, value: (hold.Holds ? 0 : Math.Min(val1: (m_detailQuiet + elapsed), val2: SdfMeshTier.SettleFrames)));
+        Volatile.Write(location: ref m_detailQuiet, value: quiet);
+    }
+    // The groups the latest settle audits found the attention list missed (AuditUnattended), since the bake began.
+    private long m_watchMissed;
+    // Proves, where the detail is about to settle, the invariant the tier decisions rest on: a group off the attention
+    // list demands the tier it draws (the demand watch's header). Measures every listed group off the list that draws a
+    // mesh of its own afresh (MeasurePixel), and attends each whose demand asks a finer tier than it draws, with that
+    // pixel, so the next decision owes it that tier and the detail stays unsettled until it lands; the first such group
+    // is named on stderr, since a miss is a hole in the watch's routes. Answers how many it found. A group no point
+    // demands (an infinite pixel), or one whose tier another residency leads (the caller audits no follower), owes no
+    // finer tier here. Runs only at the settle edge, so a settled scene pays one walk per settling. Under the gate, on the
+    // frame's thread.
+    private int AuditUnattended() {
+        var missed = 0;
+
+        foreach (var group in m_groups) {
+            if (group.Retired || !group.Listed || !group.HasDemandBox || m_attention.Holds(group: group)) { continue; }
+
+            var drawing = (group.Replaces ?? group);
+
+            if (!drawing.Done || drawing.Failed || (drawing.Mesh is null)) { continue; }
+
+            var stored = group.DemandPixel;
+            var pixel = MeasurePixel(group: group, point: out _);
+            var demanded = DemandedTierOf(group: group, pixel: pixel);
+
+            if (!float.IsFinite(f: pixel) || (demanded >= drawing.Tier)) { continue; }
+            if (missed++ == 0) {
+                Console.Error.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture,
+                    handler: $"[sdf.mesh-bake] watch-missed residency={Residency} {group.State()} drawn-tier={drawing.Tier} demanded-tier={demanded} pixel={pixel:0.####} stored-pixel={stored:0.####} demanded-before={group.DemandedTier} measured-at={group.Watch.Stamp} frustum-watch={group.FrustumWatch}"));
+            }
+            group.DemandPixel = pixel;
+            Attend(group: group);
+        }
+        m_watchMissed += missed;
+        return missed;
     }
     // The groups a second scene's decision moves to the tier the world's own residency draws, the tiers it has followed,
     // and the board revision and product revision it last read and published at.
@@ -758,8 +800,8 @@ public sealed partial class SdfMeshPathBake {
     // tier started this decision, replacements still baking or landing ahead of the draws, owed finer tiers waiting their
     // hold, first details in flight or owed, a budget that presses on something it can still coarsen (over its budget,
     // with spare groups or the bias short of its most), and a ladder still being filled.
-    private readonly record struct DetailHold(bool Replaced, int InFlight, int Landing, int OwedWaiting, int FirstsInFlight, int FirstsOwed, bool Pressing, bool Over, int Spares, int Bias, LadderHold Ladders) {
-        public bool Holds => (Replaced || (InFlight > 0) || (Landing > 0) || (OwedWaiting > 0) || (FirstsInFlight > 0) || (FirstsOwed > 0) || Pressing || Ladders.Holds);
+    private readonly record struct DetailHold(bool Replaced, int InFlight, int Landing, int OwedWaiting, int FirstsInFlight, int FirstsOwed, bool Pressing, bool Over, int Spares, int Bias, LadderHold Ladders, int Missed = 0) {
+        public bool Holds => (Replaced || (InFlight > 0) || (Landing > 0) || (OwedWaiting > 0) || (FirstsInFlight > 0) || (FirstsOwed > 0) || Pressing || Ladders.Holds || (Missed > 0));
 
         public override string ToString() {
             var parts = new List<string>();
@@ -772,6 +814,7 @@ public sealed partial class SdfMeshPathBake {
             if (FirstsOwed > 0) { parts.Add(item: $"{FirstsOwed} first detail(s) owed"); }
             if (Pressing) { parts.Add(item: $"the budget presses (over={(Over ? 1 : 0)} spares={Spares} bias={Bias}/{SdfMeshTier.MaxBias})"); }
             if (Ladders.Holds) { parts.Add(item: $"a ladder is still filling ({Ladders})"); }
+            if (Missed > 0) { parts.Add(item: $"{Missed} group(s) owing a finer tier the demand watch missed"); }
             return string.Join(separator: ", ", values: parts);
         }
     }

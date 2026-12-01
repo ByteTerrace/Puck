@@ -904,10 +904,9 @@ measured.**
     ([the valley's terrain](#the-valleys-terrain)), the contour rule and the
     moving cutter ([bake detail](#bake-detail)). They compete for the same
     rendering lanes and run in the order written here (the lead's decision).
-24. [high] [Temporal](#temporal-shimmer-and-cadence-flicker): a still view's
-    glass silhouettes still cycle with the jitter, because the glass pass marks
-    them reactive and a reactive pixel keeps no window. The jitter period that
-    follows the render scale
+24. [high] [Temporal](#temporal-shimmer-and-cadence-flicker): a still view
+    keeps faint (one or two luma steps) edge shimmer at depth and ink edges.
+    The jitter period that follows the render scale
     ([rendering P15](rendering.md#p15--temporal-reconstruction)) is a separate
     step.
 25. [high] [Bake proportional to change](#bake-proportional-to-change): the
@@ -3358,17 +3357,14 @@ item 1).
   the resolve's clamp at that column. Beside it at the same view, red and
   blue single-pixel dots along the output's bottom row (y about 1075 of
   1080), faint on the default build.
-- [medium] Glass silhouettes and stained-glass lead lines still cycle on the
-  8-frame jitter period in a still view. The glass window
-  ([glass](../rendering/sdf/handbook/frame-rendering.md#glass-after-the-opaque-image)) holds every
-  still glass footprint, but the glass pass marks a refracting silhouette
-  reactive, and a reactive pixel keeps no window. The fix tells refraction's
-  reactivity (static in a still scene) from a screen's (which changes every
-  frame), so the first keeps its window. This is the same fix as the edge
-  shimmer item under [water](#water) (`sdfGlassLitAt`). Recipe: gallery-root,
+- [medium] A still view at the glass pose keeps faint shimmer, one or two
+  luma steps, along depth and ink edges, through glass and beside it; every
+  pixel near glass holds a complete glass window there
+  ([glass](../rendering/sdf/handbook/frame-rendering.md#glass-after-the-opaque-image)).
+  Recipe: gallery-root,
   `view.override camera look 52 10.65 18.4 59.7 8 27 74`, day held,
-  temporal on, simulation paused, a 17-frame burst, then the per-pixel range
-  over the frames. Judge the still region alone: a capture's changed-pixel
+  temporal on, simulation paused, a 17-frame presented burst, whose range
+  line and map count it. Judge the still region alone: a capture's changed-pixel
   counts include every moving body in frame. The press's shaken words smear
   because the history averages moving glyphs
   ([the press](../game/press.md#what-it-does-not-do-yet)), which is a separate
