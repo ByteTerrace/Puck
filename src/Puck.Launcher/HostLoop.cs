@@ -115,7 +115,11 @@ public sealed class HostLoop(
     // one pacer period, so the waits it takes through HostWaits before the next control phase block for at most that.
     // The console drains only at a tick boundary; while a step is held across wait slices its lines wait for it.
     private void ControlPhase(bool atBoundary) {
-        if (atBoundary) { HostConsoleDrain.Collect(output: output, source: textSource); }
+        if (atBoundary) {
+            using var lines = HostFrameWork.Measure(part: HostFrameWorkPart.Console);
+
+            HostConsoleDrain.Collect(output: output, source: textSource);
+        }
         timeline.NoteControlPhase();
         HostWaits.BeginPumpIteration(allowance: TimeSpan.FromSeconds(value: (1.0 / m_ratePerSecond)));
         m_controlPhases++;
@@ -214,11 +218,14 @@ public sealed class HostLoop(
                 captureInput?.Invoke(frame);
                 timeline.Mark(phase: HostFramePhase.Input);
                 // The pump owns the drain even on zero-step iterations and while a frame holds the tick.
-                // The first step reuses it; additional catch-up steps drain between ticks as before.
-                if (pump is not null) {
-                    pump.BeginIteration();
-                } else {
-                    ControlPhase(atBoundary: true);
+                // The first step reuses it; additional catch-up steps drain between ticks as before. Its boundary
+                // window's collects and its console lines are measured as named parts, as a step's are.
+                using (timeline.FrameWork.Bind()) {
+                    if (pump is not null) {
+                        pump.BeginIteration();
+                    } else {
+                        ControlPhase(atBoundary: true);
+                    }
                 }
                 if ((exitAt is { } deadline) && (time.GetTimestamp() >= deadline)) {
                     terminal.RequestExit();

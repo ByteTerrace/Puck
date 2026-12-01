@@ -527,8 +527,10 @@ the replica tier, which carries everything.
   remote authority `simulateMs` is what the process still simulates locally,
   which today is its whole boot world: `--connect` moves the seat's body and
   stops nothing ([open items](open-items.md#the-benchmark)).
-- Each chapter's `frameThread.simulatePartsMs`: the simulate phase's total
-  milliseconds by named part. Besides the authority's tick parts
+- Each chapter's `frameThread.simulatePartsMs`: the control and simulate
+  phases' total milliseconds by named part, read against both phases, since a
+  control phase opens the boundary window whose collects and console lines
+  (`Console`) are parts too. Besides the authority's tick parts
   (`TickIngress` to `TickReplay`) it names what the host's step does around
   them, which is all a client of a remote authority runs: `TickCommandSnapshot`
   (the input router's commands for the tick), `TickSourceWatch`,
@@ -540,8 +542,8 @@ the replica tier, which carries everything.
   ticks included), `TickPublish` (the completed tick published to console
   waits, captures, scripted lines and the route's seat driver, which plans and
   steers there), `TickHostPost` and `TickPresentation` (what the frame reads of
-  the authorities copied for it). `other` is the simulate phase not in a named
-  part; a tick executing on the step thread beside the frame counts in its own
+  the authorities copied for it). `other` is the two phases' time not in a
+  named part; a tick executing on the step thread beside the frame counts in its own
   parts and not in the phase, so the parts can sum past it.
 - `authority`, on a run whose pair this verb started (`--remote local` and
   `--remote issued`): the remote authority's own tick accounting over the span
@@ -670,7 +672,8 @@ lighting would get less wall time per tick than play gives them.
 as well as its ring. The recording is allocated before the run, bounded by
 `HostFrameRecording.MaxCapacity`, and counts every iteration past its
 capacity as dropped; the report states the count. The run writes
-`frames.csv` (one row per iteration, with its loop, chapter and tick) and
+`frames.csv` (one row per iteration, with its loop, chapter, tick, phases and
+the named parts that took at least half a millisecond in it) and
 `run.json` (`puck.benchmark.run.v2`); `puck benchmark` folds the run into its
 `report.json` (`puck.bench.v1`) beside the conditions it ran under.
 

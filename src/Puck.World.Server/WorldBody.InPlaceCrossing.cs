@@ -59,7 +59,12 @@ public sealed partial class WorldBody {
             m_overlayVelocity = Rate(rate: m_overlayVelocity);
             m_ballisticTangent = Rate(rate: m_ballisticTangent);
             m_timedMove = m_timedMove with {
-                Motion = m_timedMove.Motion with { Displacement = Rate(rate: m_timedMove.Motion.Displacement) }
+                Motion = m_timedMove.Motion with {
+                    Displacement = Rate(rate: m_timedMove.Motion.Displacement),
+                    Arc = Rate(rate: m_timedMove.Motion.Arc),
+                },
+                ExitVelocity = Rate(rate: m_timedMove.ExitVelocity),
+                Owed = Rate(rate: m_timedMove.Owed),
             };
             m_rigidVelocity = Rate(rate: m_rigidVelocity);
             // A remainder is a per-axis numerator of a rate the pair just turned or scaled, below one raw unit.

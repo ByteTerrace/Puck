@@ -3,6 +3,7 @@
 import "gallery/layout"
 import "gallery/shell"
 import "gallery/lift-route"
+import "gallery/rentals"
 import "../standard/cinematic"
 
 let westBridge = bayX(1)
@@ -30,6 +31,19 @@ function walkTo(x, level, z, pace = "walk", within = 0.35) = goTo(
   within,
   true
 )
+
+// Level 1's south-east rental stall (gallery/rentals.puck) stands in the south aisle between `eastAisle` and the south
+// lift, so the walk to that lift goes round its back: past its west arm's south end, then north beyond its north arm's
+// east end to the lift's line. The points are in the stall's own frame, `stallClear` metres clear of its counter.
+let stallClear = 1
+let southEastStall = rentalStalls[0]
+let stallBehind = rentalPlan(southEastStall, (0 - (rentalCounterHalfDepth + stallClear)), (0 - (rentalArmLength + stallClear)))
+let stallBeyond = rentalPlan(southEastStall, (rentalArmLength + stallClear), (0 - (rentalArmLength + stallClear)))
+let roundStall = [
+  walkTo(stallBehind[0], toyboxLevel, stallBehind[1], "run")
+  walkTo(stallBeyond[0], toyboxLevel, stallBeyond[1], "run")
+  walkTo(stallBeyond[0], toyboxLevel, southAisle, "run")
+]
 
 function quickStop(name, spawn, steps) = {
   name: name
@@ -128,12 +142,14 @@ routes [
       {
         name: "board-game room"
         steps: concat(
+          roundStall,
           rideLift(southLift, 1, 2, "run", callSeconds: 3, doorsSeconds: 0.8, aisle: liftAisle),
           [
             walkTo(eastAisle, 2, southAisle)
             walkTo(eastAisle, 2, southTables)
-            walkTo(westBridge, 2, southTables)
-            walkTo(westBridge, 2, northTables)
+            // Across the bridge along rest bay 2: level 2's south bench ends at bay 1's middle (shell.puck's shellBenches).
+            walkTo(westRest, 2, southTables)
+            walkTo(westRest, 2, northTables)
             walkTo(eastAisle, 2, northTables)
             walkTo(eastAisle, 2, northAisle)
           ]
