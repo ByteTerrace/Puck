@@ -40,8 +40,9 @@ standard module the lab, the gallery and any author compose.
    its exception and IRQ structure from Cult-of-GBA/BIOS, and `math.c` takes its ArcTan coefficients from that
    project's documentation. Rewrite the entry point from GBATEK's documented contract, and derive the coefficients
    from a standard approximation. Then drop the upstream copyright from the firmware `LICENSE`, the file headers and
-   the provenance section of the firmware README, and take the firmware out of `THIRD-PARTY-NOTICES.md`. The README
-   already describes the result. Re-run the AGB firmware fixtures.
+   the provenance section of the firmware README, and re-run the AGB firmware fixtures. The README and
+   `THIRD-PARTY-NOTICES.md` already describe the result, so this lands before `main` moves: until it does, the
+   package `LICENSE` and file headers are the notices the inherited code still requires.
 3. **Lighting reports and converges truthfully.** These reproduce on the RTX 4070, the RTX 2060 and the Steam Machine.
    - Floor admission never fires: under a device budget below the fixed owners' total, `forced-jobs` stays 0 and
      refusals climb. The refusing owner is `sdf.gpu-work/probe` on the 4070 and `world shadows` on the 2060 and the

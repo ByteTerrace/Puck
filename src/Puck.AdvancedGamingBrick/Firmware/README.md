@@ -47,9 +47,8 @@ interface, not a package API.
 ## Provenance and compatibility scope
 
 The exception/IRQ foundation was adapted from the MIT-licensed
-[Cult-of-GBA/BIOS](https://github.com/Cult-of-GBA/BIOS/tree/a30e9a96df083628b650724b7d4d7112b4070b98)
-at commit `a30e9a96df083628b650724b7d4d7112b4070b98`; its copyright notice is
-retained. The C implementations are original code using the public contracts
+[Cult-of-GBA/BIOS](https://github.com/Cult-of-GBA/BIOS/tree/a30e9a96df083628b650724b7d4d7112b4070b98);
+its copyright notice is retained. The C implementations are original code using the public contracts
 in [GBATEK](https://mgba-emu.github.io/gbatek/#biosfunctions), the independently
 documented [M4A song format](https://github.com/ipatix/m4a2s/blob/master/sappy%20(by%20Bregalad).txt),
 and player-management facts from the [GBA BIOS Reference](https://retrointernals.github.io/gba-bios-reference/).
