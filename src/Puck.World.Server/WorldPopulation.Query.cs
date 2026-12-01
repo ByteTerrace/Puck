@@ -941,8 +941,30 @@ public sealed partial class WorldPopulation {
         )) {
             body.ResetDurableState();
         }
+        // An avatar-guarded selector reads the claim, so a reseat that changes it selects the body's rows again at the
+        // next resync (SyncBodyCells), which a moved revision runs whole.
+        if (!string.Equals(a: body.Profile?.Avatar, b: profile.Avatar, comparisonType: StringComparison.Ordinal)) {
+            m_revision++;
+        }
         body.Profile = profile;
         entry.BodyColor = profile.Color;
+    }
+    /// <summary>Sets the avatar a body's seated identity claims, and selects the body's rows again at the next resync
+    /// (<see cref="SyncBodyCells"/>), since an avatar-guarded selector reads the claim.</summary>
+    /// <param name="bodyIndex">The 0-based entity index.</param>
+    /// <param name="key">The claimed module's content key, or <see langword="null"/> for none.</param>
+    /// <returns>The identity whose claim was set, or <see langword="null"/> when the body is inactive or seats no
+    /// identity.</returns>
+    public WorldIdentity? SetAvatarClaim(int bodyIndex, string? key) {
+        if ((((uint)bodyIndex) >= ((uint)m_entries.Length)) || (m_entries[bodyIndex].Body?.Profile is not { } profile)) {
+            return null;
+        }
+        if (!string.Equals(a: profile.Avatar, b: key, comparisonType: StringComparison.Ordinal)) {
+            profile.SetAvatar(key: key);
+            m_revision++;
+        }
+
+        return profile;
     }
     /// <summary>The most recent <c>body.stop</c> refusal for a body, or <see cref="string.Empty"/> when its last
     /// attempt succeeded (or none has been made). <c>body.stop</c>'s handler checks this before

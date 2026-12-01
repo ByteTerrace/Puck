@@ -97,7 +97,7 @@ otherwise writes **[opened]** (`src/Puck.World.Schema/WorldIdentity.cs:503-508`,
 ```
 
 The write lands on the owned document, or on the travelling row of an identity
-rebuilt from a projection **[opened]** (`src/Puck.World.Schema/WorldIdentity.cs:615-624`):
+rebuilt from a projection **[opened]** (`src/Puck.World.Schema/WorldIdentity.cs:641-650`):
 
 ```csharp
     // The facts row lives on the owned document, or on the travelling row of an identity that arrived as a projection.
@@ -903,7 +903,7 @@ and `TryAdopt` mints from it (`:577`) **[opened]**. Nothing restores the
 resolver's map. But **[opened]**:
 
 - A continuation's generation id is narration only, never re-verified
-  (`src/Puck.World.Server/WorldInstanceHost.Transfers.cs:2522-2524`):
+  (`src/Puck.World.Server/WorldInstanceHost.Transfers.cs:2533-2535`):
 
   ```csharp
     /// <param name="FrozenGenerationId">The resolver-issued generation id the resolve produced — carried purely for

@@ -129,27 +129,7 @@ let mothScoutSuit = playerForm(
   ]
 )
 
-let mothBellSuit = playerForm(
-  name: "bell",
-  kit: "bell",
-  look: "moth-bell",
-  height: 2.06,
-  radius: 0.35,
-  value: 3,
-  speed: 5,
-  camera: mothSuitCamera,
-  wornScreen: mothWornScreen,
-  actions: [
-    sprintAction()
-    jumpAction(speed: 5.1, airJumps: 1, when: [notFlying])
-    dashAction(speed: 15, duration: 0.2, cooldown: 0.8)
-    mantleAction(height: 1.9, seconds: mothMantleSeconds, when: [notFlying])
-    jetpackAction(speed: 10)
-    climbAction()
-    swimAction(equilibriumOffset: 1.25, settleRate: 2.5, speed: 2.5)
-    lockAction()
-    strafeAction()
-  ]
-)
+// The bell suit grants what the mech suit does; only what it wears differs.
+let mothBellSuit = mothMechSuit with { name: "bell", kit: "bell", look: "moth-bell", value: 3 }
 
 let mothAvatar = playerAvatar(name: "moth", body: mothBody, suits: [mothMechSuit, mothScoutSuit, mothBellSuit], worn: 1)

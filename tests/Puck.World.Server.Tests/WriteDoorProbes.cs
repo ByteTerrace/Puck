@@ -34,7 +34,7 @@ internal static partial class WriteDoorProbes {
     public static IReadOnlyList<(Type Kind, PropertyInfo Member, Type Model, bool List)> SubmittedModels() {
         var found = new List<(Type, PropertyInfo, Type, bool)>();
         foreach (var kind in typeof(WorldMutation).GetNestedTypes().Where(kind => typeof(WorldMutation).IsAssignableFrom(kind) && !kind.IsAbstract)) {
-            if (SectionOf(kind).IsProgram()) { continue; }
+            if (SectionOf(kind).IsProgram() || WorldRecipientMutations.AuthorityOnly.Contains(kind)) { continue; }
             // A mutation's principal is the ingress-stamped actor, never a value it submits.
             foreach (var member in kind.GetProperties(BindingFlags.Public | BindingFlags.Instance).Where(member => member.PropertyType != typeof(Commands.Principal))) {
                 var type = Nullable.GetUnderlyingType(member.PropertyType) ?? member.PropertyType;

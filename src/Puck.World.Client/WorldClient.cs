@@ -76,23 +76,44 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     private static bool TryRouteInput(WorldAuthorityRoute route, Principal principal, out WorldInputPublication publication) =>
         (route.Endpoint.Mirror.TryInput(owner: principal, publication: out publication) || route.Endpoint.Mirror.TryInputOf(entity: route.Entity, publication: out publication));
 
-    /// <summary>Reads the engagement context state the seat's routed authority published with the seat's input: the
-    /// context a seat playing from another machine binds in, which no grant table in this process holds. A seat whose
-    /// authority's clock runs in this process reads that authority's grant table directly instead.</summary>
+    /// <summary>Reads the engagement context the seat's routed authority published with the seat's input
+    /// (<see cref="WorldEngagementContext.Of"/>, derived there over that authority's grant table): the context group a
+    /// seat playing from another machine binds in, and the screen or tabletop its view frames, which no grant table in this
+    /// process holds. A seat whose authority's clock runs in this process reads that authority's grant table directly
+    /// instead.</summary>
     /// <param name="slot">The 0-based seat slot.</param>
-    /// <param name="state">The published engagement state, one of <see cref="WorldContextFamilies"/>' engagement states,
-    /// or <see langword="null"/> when this returns <see langword="false"/>.</param>
-    /// <returns>Whether the seat's routed authority published an engagement state for it.</returns>
-    public bool TryRoutedEngagement(int slot, out string? state) {
-        state = (TryRemotePublication(slot: slot, publication: out var publication) ? publication.Engagement : null);
-        return (state is not null);
+    /// <param name="context">The published context, its screen and tabletop the routed world's own, possessing nothing;
+    /// default when this returns <see langword="false"/>.</param>
+    /// <param name="screens">The screens the routed world declares, which its <see cref="WorldEngagementContext.Screen"/>
+    /// indexes; empty when this returns <see langword="false"/>.</param>
+    /// <returns>Whether the seat's routed authority published an engagement context for it.</returns>
+    public bool TryRoutedEngagement(int slot, out WorldEngagementContext context, out IReadOnlyList<WorldScreen> screens) {
+        if (!TryRemotePublication(slot: slot, publication: out var publication, route: out var route) || (publication.Engagement is null)) {
+            context = default;
+            screens = [];
+
+            return false;
+        }
+
+        context = new WorldEngagementContext(State: publication.Engagement, Possessed: -1, Screen: publication.Screen, Tabletop: publication.Tabletop);
+        screens = route.Endpoint.Definition.Screens;
+
+        return true;
     }
     // The input publication of a seat whose authority's clock runs on another machine, the one record that carries
     // what the seat's applications engage there; a seat whose authority runs here reads that authority directly.
-    private bool TryRemotePublication(int slot, out WorldInputPublication publication) {
+    private bool TryRemotePublication(int slot, out WorldInputPublication publication) => TryRemotePublication(slot: slot, publication: out publication, route: out _);
+    private bool TryRemotePublication(int slot, out WorldInputPublication publication, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out WorldAuthorityRoute? route) {
         publication = default;
-        return (!m_roster.IsPending(slot: slot) && (m_seatRouter.TryRoute(slot: slot) is { Endpoint.ClockOwnedHere: false } route) &&
-            TryRouteInput(principal: m_roster.PrincipalOf(slot: slot), publication: out publication, route: route));
+        route = null;
+
+        if (m_roster.IsPending(slot: slot) || (m_seatRouter.TryRoute(slot: slot) is not { Endpoint.ClockOwnedHere: false } routed)) {
+            return false;
+        }
+
+        route = routed;
+
+        return TryRouteInput(principal: m_roster.PrincipalOf(slot: slot), publication: out publication, route: routed);
     }
     /// <summary>Reports whether the seat's input source registry is currently admitted by its routed authority.</summary>
     public bool IsSeatInputAdmitted(int slot) => (!m_roster.IsPending(slot: slot) && (m_roster.Seat(slot: slot)?.Input is { Admitted: true }));
@@ -335,8 +356,8 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     /// <summary>Returns whether this client mirrors an endpoint's world, so that world's bodies, poses and rows are this
     /// client's own: the endpoint is an authority this process steps (<see cref="WorldAuthorityEndpoint.ClockOwnedHere"/>)
     /// under the identity this client's deliveries are stamped with. The one test of "the boot presentation's own world":
-    /// an authority in another process is never mirrored here, even when it carries the same identity (both halves of a
-    /// pair boot one staged document, whose <c>host.authorityNamespace</c> each takes as its identity).</summary>
+    /// an authority in another process is never mirrored here, even were it to carry the same identity (a join
+    /// that would make it so is refused at the handshake, by name).</summary>
     /// <param name="endpoint">The endpoint.</param>
     /// <returns><see langword="true"/> when the endpoint's world is the one this client mirrors.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="endpoint"/> is <see langword="null"/>.</exception>
@@ -345,6 +366,14 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
 
         return (endpoint.ClockOwnedHere && string.Equals(a: endpoint.Authority, b: m_authority, comparisonType: StringComparison.Ordinal));
     }
+    /// <summary>Returns whether two document identities name one document. An unstamped definition (a placeholder the
+    /// authority has not yet delivered over) names no document, so two of them are never the same one: the one test every
+    /// presentation read of "the same document" asks.</summary>
+    /// <param name="left">One definition's <see cref="WorldDefinition.DocumentId"/>.</param>
+    /// <param name="right">The other's.</param>
+    /// <returns><see langword="true"/> when both are stamped and equal.</returns>
+    public static bool SameDocument(string? left, string? right) =>
+        (left is { Length: > 0 }) && string.Equals(a: left, b: right, comparisonType: StringComparison.Ordinal);
     /// <summary>The client's own world definition: the boot definition, then whatever the authority last delivered after
     /// an applied mutation batch or swap, each adopted through the state view so every state-bound value in it reads the
     /// cells this client was delivered, never the authority's arena. The frame source reads scene/screens from here on

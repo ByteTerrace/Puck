@@ -61,7 +61,8 @@ debug world itself whose references reach it, directly or through a document it
 reaches, naming the reference and the chain
 (`WorldSemanticValidator.ValidateReachedDocuments`). So the gallery roots and
 labs reference none of the debug world's showcase places (each one's way back
-is the debug world), and a lab links to no world. This file
+is the debug world), and a lab links to no world unless crossing is its subject
+(the avatar lab, `labs/avatars.puck` and `labs/avatars-visit.puck`). This file
 calls the fixtures and tools that need the debug world "held"; they wait for
 the ruling to lift. A held fixture keeps
 `documentId: "debug"` when it expects the debug world's same-world portals to
@@ -733,6 +734,21 @@ producer continuation section, so checkpoints, replays and scoped replays carry
 them; `worlds/debug/possession-tests.puck` holds the crossing and possession
 scenarios. A craft a seat flies (a ship) is the same mechanism: a body with a
 producer, possessed.
+
+**A claimed avatar enters a world through one door.** A world exports avatars (`seatDefaults.avatars`, written by
+the standard player module), `WorldAvatarModule.TryExport` gathers one into a module (a `WorldDefinition` fragment of
+kits, looks, creations, motion programs, registers and selectors) named by its content key (a `ContentPin`), and an
+identity claims a key (`WorldIdentity.Avatar`, carried in its projection). `WorldAvatarInstall.Install` is the only
+way a module's rows enter a world: the authority-only `InstallAvatar` mutation composes through it under the world's
+`seatDefaults.admit` (`Accept`, `Restyle`, `Substitute`, tried in order; the standard's is in `character.puck`),
+naming every row under the module's hash and installing a marker selector, so a second install adds nothing. Two
+doors submit it, both as the world's own program: `identity.avatar <avatar|none>` (the taped `ClaimAvatar` command,
+which derives the install untaped and sets the claim) and a committed arrival (`WorldTransferEscrow` through
+`WorldServer.InstallClaimedAvatars`, taped, since it resolves the module from the host's `WorldAvatarModuleTable`,
+which holds every admitted world's exports and every claimed module). Installed selectors carry the module's key
+(`WorldRowSelector.Avatar`) and select only bodies whose identity claims it; never author a selector or row by hand to
+give a visitor a look. The avatar lab proves the crossing; what remains is
+[H10](../../../docs/plans/hub-and-saves.md#build-order).
 
 **Narrate through the hub.** Server never writes to `System.Console`; every line
 is a `WorldOutputHub.Narrate` call, bound to stderr (or stdout for answers) by

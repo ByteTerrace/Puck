@@ -80,11 +80,29 @@ public static partial class DocumentLowering {
                     ((shadowed?.Contains(item: call.Name) != true) && (CallableNamed(call.Name, scope, deferFactoryArguments: true) is { } callee)):
                     return ApplyCall(call: call, callee: callee);
                 case CallExpressionNode fold when ListFolds.Shaped(arguments: fold.Arguments.Count, name: fold.Name, secondIsLambda: true):
-                    return base.RewriteExpression(expression: InlineFoldCallbacks(fold: fold));
+                    return base.RewriteExpression(expression: InlineFoldCallbacks(fold: KnownFoldList(fold: fold)));
             }
             return base.RewriteExpression(expression: expression);
         }
 
+        // A fold's list that an authored function computes from values the compiler knows, evaluated as the document
+        // value it is and written in as a list literal, so the fold unrolls over it as over a `let`. Inlined instead, the
+        // function's body (a map or filter over lambdas) would stand in an operand the rule language cannot hold.
+        private CallExpressionNode KnownFoldList(CallExpressionNode fold) {
+            if ((fold.Arguments[0] is not { Name: null, Value: CallExpressionNode { IsBuiltin: false } list } argument) ||
+                (shadowed?.Contains(item: list.Name) == true) ||
+                (CallableNamed(list.Name, scope, deferFactoryArguments: true) is not { Builtin: null } callee) ||
+                !list.Arguments.All(predicate: item => Known(expression: item.Value, scope: scope, binders: shadowed)) ||
+                !Known(expression: callee.Body, scope: callee.Scope, binders: ParameterNames(callee: callee)) ||
+                callee.Parameters.Any(predicate: parameter => ((parameter.DefaultValue is { } fallback) && !Known(expression: fallback, scope: callee.Scope, binders: null))) ||
+                (LowerValue(list, scope) is not System.Text.Json.Nodes.JsonArray value)) {
+                return fold;
+            }
+            var arguments = fold.Arguments.ToArray();
+
+            arguments[0] = argument with { Value = PuckPrinter.ValueSyntax(value: value) };
+            return fold with { Arguments = arguments };
+        }
         private CallExpressionNode InlineFoldCallbacks(CallExpressionNode fold) {
             ArgumentNode[]? changed = null;
             var last = (((fold.Name == "first") && (fold.Arguments.Count == 4)) ? 2 : 1);
@@ -106,7 +124,11 @@ public static partial class DocumentLowering {
             return ((changed is null) ? fold : fold with { Arguments = changed });
         }
         private ExpressionNode ApplyCall(CallExpressionNode call, DocumentCallable callee) {
-            if (callee.Builtin is not null) { return base.RewriteExpression(expression: callee.BuiltinCall(call: call)); }
+            if (callee.Builtin is not null) {
+                var builtin = callee.BuiltinCall(call: call);
+
+                return base.RewriteExpression(expression: (ListFolds.Shaped(arguments: builtin.Arguments.Count, name: builtin.Name, secondIsLambda: true) ? KnownFoldList(fold: builtin) : builtin));
+            }
             var refused = new LiteralExpressionNode(0m, Offset: call.Offset, Length: call.Length, Line: call.Line, Column: call.Column);
             var bodyScope = BindCall(call, callee, scope,
                 (argument, lexical) => new OperandArgument(argument, lexical, ExpandingFunctions(scope: lexical), inBody, (ReferenceEquals(objA: lexical, objB: scope) ? shadowed : null)));
@@ -117,4 +139,49 @@ public static partial class DocumentLowering {
             return result with { Parenthesized = (call.Parenthesized || result.Parenthesized) };
         }
     }
+
+    // Whether the compiler knows an expression's value in a scope: every name it reads is a literal, a constant, a
+    // binder the expression or its caller bound, or an argument bound to such a value, and every call is a builtin or an
+    // authored function over such values. A name the scope does not bind (a row, a rule's subject, a register) makes it a
+    // value the rule reads, which is never evaluated here.
+    private static bool Known(ExpressionNode expression, DocumentScope scope, IReadOnlySet<string>? binders) {
+        switch (expression) {
+            case LiteralExpressionNode or ColorExpressionNode:
+                return true;
+            case IdentifierExpressionNode id:
+                // A dotted name (`avatar.forms`) reads through its root.
+                var name = ((id.Name.IndexOf(value: '.') is var dot and > 0) ? id.Name[..dot] : id.Name);
+
+                if ((binders?.Contains(item: name) == true) || scope.Locals.ContainsKey(key: name) || DocumentBuiltins.NamedConstants.ContainsKey(key: name)) {
+                    return true;
+                }
+                if (!scope.TryGetExpression(name, out var bound, out _) || (bound is null)) {
+                    return false;
+                }
+                return ((bound is not DocumentBoundExpression argument) || Known(expression: argument.Source, scope: argument.Scope, binders: null));
+            case MemberAccessExpressionNode access:
+                return Known(expression: access.Target, scope: scope, binders: binders);
+            case IndexExpressionNode index:
+                return (Known(expression: index.Target, scope: scope, binders: binders) && Known(expression: index.Index, scope: scope, binders: binders));
+            case UnaryExpressionNode unary:
+                return Known(expression: unary.Operand, scope: scope, binders: binders);
+            case BinaryExpressionNode binary:
+                return (Known(expression: binary.Left, scope: scope, binders: binders) && Known(expression: binary.Right, scope: scope, binders: binders));
+            case ConditionalExpressionNode conditional:
+                return (Known(expression: conditional.Condition, scope: scope, binders: binders) && Known(expression: conditional.WhenTrue, scope: scope, binders: binders) &&
+                    Known(expression: conditional.WhenFalse, scope: scope, binders: binders));
+            case ArrayExpressionNode array:
+                return array.Elements.All(predicate: item => Known(expression: item, scope: scope, binders: binders));
+            case LambdaExpressionNode lambda:
+                return Known(expression: lambda.Body, scope: scope, binders: new HashSet<string>(collection: (binders ?? Enumerable.Empty<string>()).Concat(second: lambda.Parameters), comparer: StringComparer.Ordinal));
+            case CallExpressionNode call when call.Arguments.All(predicate: item => Known(expression: item.Value, scope: scope, binders: binders)):
+                return ((binders?.Contains(item: call.Name) == true) || DocumentBuiltins.Names.Contains(item: call.Name) ||
+                    ListFolds.Shaped(arguments: call.Arguments.Count, name: call.Name, secondIsLambda: ((call.Arguments.Count > 1) && (call.Arguments[1].Value is LambdaExpressionNode))) ||
+                    ((CallableNamed(call.Name, scope, deferFactoryArguments: true) is { Builtin: null } callee) &&
+                     Known(expression: callee.Body, scope: callee.Scope, binders: ParameterNames(callee: callee))));
+            default:
+                return false;
+        }
+    }
+    private static HashSet<string> ParameterNames(DocumentCallable callee) => new(collection: callee.Parameters.Select(selector: static parameter => parameter.Name), comparer: StringComparer.Ordinal);
 }

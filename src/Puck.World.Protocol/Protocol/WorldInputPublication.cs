@@ -45,9 +45,13 @@ public readonly record struct WorldInputSeatState(string Family, string State);
 /// states: the context group a client binds the owner's input in.</param>
 /// <param name="DrivesDevice">Whether the owner drives a device (a screen's pad or a tabletop's rules), whose controls
 /// a client submits as pressed rather than rotated into the world.</param>
+/// <param name="Screen">The index of the screen the owner is captured on, or -1: the screen a client frames the owner's
+/// view onto.</param>
+/// <param name="Tabletop">The placement id of the tabletop the owner sits at, or <see langword="null"/>: the board a
+/// client eases the owner's view down onto.</param>
 public readonly record struct WorldInputPublication(Principal Owner, int Body, int Generation, uint Revision, ulong Epoch,
     ushort Mapping, PlayerIntent Baseline, ReadOnlyMemory<WorldInputSourceState> Sources, WorldInputSwitch Boundary,
-    ReadOnlyMemory<WorldInputSeatState> SeatStates, string Engagement, bool DrivesDevice) : IWorldOwnedRecord;
+    ReadOnlyMemory<WorldInputSeatState> SeatStates, string Engagement, bool DrivesDevice, int Screen, string? Tabletop) : IWorldOwnedRecord;
 /// <summary>The last input the authority answered for one owner, taken or refused: what tells a client that an input it
 /// sent has had its answer, where an acknowledgement that a submission arrived does not. Disclosed only to its owner.</summary>
 /// <param name="Owner">The input owner.</param>

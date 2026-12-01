@@ -1,6 +1,6 @@
 // What every lab (README.md) shares: its debug command, the colour of its portal frames and a plain studio floor. A
 // module library: it hands its importers lets, functions and templates and emits no document. A lab links to no other
-// world: it boots alone.
+// world, unless crossing is its subject (the avatar lab's two worlds): it boots alone.
 
 // The colour the labs' portal frames wear: a dark teal, apart from the painting wing's gilt, black and brass, with posts
 // and lintel `labFramePost` thick.

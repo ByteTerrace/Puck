@@ -40,12 +40,21 @@ public sealed partial class WorldColliderSet {
         m_movingHoldable.Clear(); m_movingHoldableRows.Clear(); m_movingGripOverrides.Clear();
         m_previousAttachedColliders.Clear(); m_previousAttachedColliderRows.Clear();
         m_previousAttachedSet.Refresh(colliders: []);
+        m_previousAttachedSetHolds = 0UL;
         Array.Clear(array: m_previousAttachedResolved);
         Array.Clear(array: m_liveFields);
         m_refreshHash = Fnv1aHash.Create();
+        m_reposed = false;
+
+        // The restored sample is the published content when every row stands where the latest content posed it and no
+        // row poses afresh (m_posedRows' invariant): a prediction restores the same sample tick after tick.
+        var moved = false;
+
         for (var row = 0; (row < rows.Count); row++) {
             var image = rows[row];
 
+            moved |= ((image.Resolved != m_attachedResolved[row]) || (image.Resolved && ((image.Origin != m_attachedOrigins[row]) ||
+                (image.Rotation != m_attachedRotations[row]) || (image.Scale != m_attachedScales[row]))));
             m_attachedResolved[row] = image.Resolved;
             m_attachedOrigins[row] = image.Origin;
             m_attachedRotations[row] = image.Rotation;
@@ -55,6 +64,7 @@ public sealed partial class WorldColliderSet {
         m_attachedHash = m_refreshHash.Value;
         m_holdableRevision++;
         m_attachedMoves = default;
+        if (moved || m_reposed || (m_attachedContent == 0UL)) { m_attachedContent = ++m_attachedContentCount; }
         PublishAttached();
         RefreshExcluded();
     }
@@ -111,6 +121,7 @@ public sealed partial class WorldColliderSet {
         }
         posed.Colliders.Clear();
         posed.Kinds.Clear();
+        m_reposed = true;
         m_capturing = posed;
         try {
             PoseAttachedRow(origin: origin, rotation: rotation, row: row, scale: scale);

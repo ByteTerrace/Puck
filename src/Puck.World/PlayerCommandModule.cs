@@ -233,6 +233,15 @@ internal sealed partial class PlayerCommandModule(PlayerRoster roster, WorldScre
         yield return CommandDefinition.WithWireArgs(
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Bindable,
+            name: "identity.avatar",
+            description: $"Sets the avatar a body's identity claims: {IdentityAvatarForms.Spelling}. The avatar is one this world exports (seatDefaults.avatars), or none. The world installs its module through its admission (seatDefaults.admit: accepted, restyled or substituted, clamped by its envelopes) and the body wears it from its next selection; the claim is saved with the character and travels with it, so a world it enters admits the same module. Echoes the claim's content key. The optional trailing body index is 0..4095 (default 0).",
+            forms: IdentityAvatarForms,
+            handler: AvatarHandler,
+            ackOnly: true
+        );
+        yield return CommandDefinition.WithWireArgs(
+            audience: CommandAudience.Anyone,
+            bindability: CommandBindability.Bindable,
             name: "body.fly",
             description: "Enqueues a six-role timed segment on a body's tape: " + BodyFlyForms.Spelling + " — each channel a float clamped to [-1,1], held for <seconds>. The body's authored motion program decides which roles it reads: ApplyHold consumes up through a hold row's own thrust alongside its gravity arc, while IntegrateLocalAttitude + ComputeLocalTargetVelocity provide body-frame 6DOF. This is the ONE scripted-tape verb: a planar segment is this verb with up/pitch/roll zeroed — body.fly <forward> <strafe> 0 <turn> 0 0 <seconds>. The optional trailing body index is 0..4095 (default 0) — 0..3 local seats, 4..4095 simulated entries. A trailing instance:<name> token addresses that running instance's body by the same index.",
             forms: BodyFlyForms,

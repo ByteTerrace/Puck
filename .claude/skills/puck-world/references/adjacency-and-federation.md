@@ -960,7 +960,12 @@ are not exercised either.
 For federation transport changes, both sides need the same
 `--federation-key-file`, or the authority runs an issuer (`--issuer-config-file`)
 and the client signs in through it (`--authentication-config-file`), as
-`puck benchmark --remote issued` stages; inspect both stdout and stderr. Authentication must
+`puck benchmark --remote issued` stages; inspect both stdout and stderr. Two worlds in
+one federation never share an authority namespace (entity addresses and custody peers are
+keyed by it): a document's `host.authorityNamespace` is the authority's, a client booting
+that same document signs under its own `--federation-subject`, a join expecting a namespace
+the joining host already answers to is refused by name, and so is a second local world
+declaring a namespace another one holds. Authentication must
 precede observe, reserve, commit, status, intent, and submission operations.
 Omitting the federation key disables federation by name without changing the
 ordinary admitted-player socket.

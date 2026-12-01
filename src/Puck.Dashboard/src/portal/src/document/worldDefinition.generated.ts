@@ -6581,6 +6581,62 @@ export type WorldAutonomyFar = {
   steeringSeconds?: number;
 };
 
+export type WorldAvatarAdmission = {
+  /**
+   * The policies, tried in order until one installs.
+   */
+  policies: WorldAvatarPolicy[];
+  /**
+   * The bound every installed kit's move speed and speed envelope is clamped into, or null for none. A held multiplier (a sprint) multiplies after the clamp, as it does for the world's own kits.
+   */
+  speed?: MotionScalarEnvelope | null;
+  /**
+   * The tallest collider an installed kit may stand, metres, or null for no bound. A collider cannot be clamped without parting it from the look drawn about it, so a taller one fails the policy and the next is tried.
+   */
+  height?: number | null;
+  /**
+   * The widest collider radius an installed kit may have, metres, or null for no bound, held as Height is.
+   */
+  radius?: number | null;
+  /**
+   * The world's own look a restyled module's wearers wear, which Restyle needs.
+   */
+  restyle?: string | null;
+  /**
+   * The world's own exported avatar a substituted module's wearers wear, or null for the world's default seat kit and its own look assignment.
+   */
+  substitute?: string | null;
+};
+
+export type WorldAvatarExport = {
+  /**
+   * The avatar's name, unique among the world's exports.
+   */
+  name: string;
+  /**
+   * The kit a body wearing the avatar is born in.
+   */
+  kit: string;
+  /**
+   * The look a body wearing the avatar is born in.
+   */
+  look: string;
+  /**
+   * Every kit the avatar wears, or null for Kit alone.
+   */
+  kits?: (string | null)[] | null;
+  /**
+   * Every look the avatar wears, or null for Look alone.
+   */
+  looks?: (string | null)[] | null;
+  /**
+   * The state.body registers the avatar's kits, looks and selectors read, or null for none.
+   */
+  registers?: (string | null)[] | null;
+};
+
+export type WorldAvatarPolicy = "Accept" | "Restyle" | "Substitute";
+
 export type WorldBackendPreference = "auto" | "directx" | "vulkan";
 
 /**
@@ -10347,6 +10403,10 @@ export type WorldIdentityDefinition = {
    */
   facts?: WorldIdentityFacts | null;
   /**
+   * The content key of the avatar module the identity claims (Key), or null for none: the world a body enters then seats it in its own avatar.
+   */
+  avatar?: string | null;
+  /**
    * Gets the immutable travel classes of the identity's crossing pools.
    */
   travel?: (WorldIdentityPool | null)[] | null;
@@ -12520,6 +12580,8 @@ export type WorldPlayerDefaults = {
   pickerNeutralBlend?: number;
   seatCameraFeel?: WorldSeatCameraFeel | null;
   identityTemplate?: string | null;
+  avatars?: (WorldAvatarExport | null)[] | null;
+  admit?: WorldAvatarAdmission | null;
 };
 
 /**
@@ -15246,7 +15308,7 @@ export type WorldRowAssignment = {
 };
 
 /**
- * A per-body row selector inside a WorldRowAssignment: each body's own value of a state.body counter picks the row the case for that value names. A body whose register holds a value no case of any selector names keeps the row the assignment's sequence gives it. The register is body state, so the choice is the body's and goes where the body goes: a kit action or a rule's setBodyState moves the row, a replay moves it at the same tick, a checkpoint restores it with the register, and a crossing to another world carries the register with the body (a destination declaring the same register under the same kind selects by the carried value). The look assignment's selectors change only what a body wears; the kit assignment's selectors change how it moves and what it collides as, so a collider change is its own authored mapping and a look never changes a kit.
+ * A per-body row selector inside a WorldRowAssignment: each body's own value of a state.body counter picks the row the case for that value names. A body whose register holds a value no case of any selector names keeps the row the assignment's sequence gives it. The register is body state, so the choice is the body's and goes where the body goes: a kit action or a rule's setBodyState moves the row, a replay moves it at the same tick, a checkpoint restores it with the register, and a crossing to another world carries the register with the body (a destination declaring the same register under the same kind selects by the carried value). The look assignment's selectors change only what a body wears; the kit assignment's selectors change how it moves and what it collides as, so a collider change is its own authored mapping and a look never changes a kit. A selector can also be guarded by an avatar claim (Avatar): it then reads only the bodies whose seated identity claims that avatar, so the rows an installed avatar module brings select its wearers and nobody else (WorldAvatarInstall). Such a selector may carry an Otherwise row, which a wearer whose register names no case takes, and may then name no register at all.
  */
 export type WorldRowSelector = {
   /**
@@ -15254,13 +15316,21 @@ export type WorldRowSelector = {
    */
   name: string;
   /**
-   * The state.body counter whose value selects.
+   * The state.body counter whose value selects, or empty for an avatar-guarded selector that gives its Otherwise row alone.
    */
   bodyState: string;
   /**
    * The value-to-row mapping, each value at most once.
    */
   cases: (WorldRowSelectorCase | null)[];
+  /**
+   * The content key of the avatar module whose wearers this selector reads (Avatar), or null for a selector every body reads.
+   */
+  avatar?: string | null;
+  /**
+   * The row a body the guard admits takes when its register names no case, or null for none; only an avatar-guarded selector carries one.
+   */
+  otherwise?: string | null;
 };
 
 /**

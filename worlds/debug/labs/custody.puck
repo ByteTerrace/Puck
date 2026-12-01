@@ -1,0 +1,32 @@
+// The custody lab (README.md): a world that declares its own `host.authorityNamespace` and opens a second instance of
+// itself, as a portal back into its own world does. Boot it with `--world worlds/debug/labs/custody.puck`, then
+// `world.instance.start again worlds/debug/labs/custody.puck`: both instances run, and `world.instance.status boot` and
+// `world.instance.status again` name distinct authority identities (the namespace for the boot instance, the namespace
+// joined to its lifetime for the second), so entities and custody each mints stay addressed to their own instance.
+//
+// Its document id is `lab-custody`.
+
+schema: "puck.world.definition.v1"
+basis: "../stage"
+documentId: "lab-custody"
+
+import "../still-noon"
+import "lab-standard"
+import "lab-kit"
+
+metadata {
+  title: "Custody lab"
+  description: "A bare floor under a declared authority namespace, for opening a second instance of the same world."
+}
+
+host {
+  authorityNamespace: "lab-custody"
+}
+
+labFloor(halfX: 8, halfZ: 8)
+
+spawnPoints [
+  { id: "hero", position [0, 0, 0], yawDegrees: 0 }
+]
+
+commands [goCommand(help: "Poses a body at the lab's one place: hero, at the floor's middle.")]

@@ -306,6 +306,12 @@ public static partial class WorldSubmissionCodec {
                     Principal: principal,
                     SpawnId: reader.ReadRequiredString(field: "PoseSpawn.SpawnId")
                 );
+            case 17:
+                return new WorldCommand.ClaimAvatar(
+                    Avatar: reader.ReadNullableString(field: "ClaimAvatar.Avatar"),
+                    EntityIndex: entity,
+                    Principal: principal
+                );
             default:
                 throw new LeafCodecException(failure: Fail(
                     detail: $"command discriminant {discriminant} is not declared",
@@ -1122,6 +1128,10 @@ public static partial class WorldSubmissionCodec {
                 }
                 writer.WriteByte(value: 16);
                 writer.WriteString(value: value.SpawnId);
+                break;
+            case WorldCommand.ClaimAvatar value:
+                writer.WriteByte(value: 17);
+                writer.WriteNullableString(value: value.Avatar);
                 break;
             default:
                 throw UnknownLeaf(value: command);

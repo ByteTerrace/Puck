@@ -43,6 +43,9 @@ public enum WorldEditEchoKind {
 
     /// <summary>A body motion program switch outcome (<c>body.motion</c>).</summary>
     BodyMotion,
+
+    /// <summary>An avatar claim outcome (<c>identity.avatar</c>).</summary>
+    Avatar,
 }
 /// <summary>One edit-boundary outcome echoed beside the loud stderr line — the payload of
 /// <see cref="WorldServer.EchoTap"/>, so a UI surface (the overlay toast, the edit-echo cue lane) narrates outcomes
@@ -566,6 +569,9 @@ public sealed partial class WorldServer : IWorldServerHost {
     /// <summary>Gets or sets the composition-root route for a federated peer that subsequently leaves this
     /// authority. Null when this server is not hosted by a multi-authority composition.</summary>
     public IWorldTransferForwarder? TransferForwarder { get; set; }
+    /// <summary>Gets or sets the avatar modules this authority resolves a claim to: its own table, or the one its host
+    /// shares among every authority it runs (<see cref="WorldInstanceHost.Admit"/>).</summary>
+    public WorldAvatarModuleTable AvatarModules { get; set; } = new();
     /// <summary>Reads bounded transfer transaction, mobility credential, and in-flight mobility-lease counts.</summary>
     public WorldTransferTableCounts TransferTableCounts =>
         ExecuteAuthorityOperation(operation: () => m_transferEscrow.Counts);
@@ -796,9 +802,9 @@ public sealed partial class WorldServer : IWorldServerHost {
     /// <exception cref="ArgumentException"><paramref name="instanceIdentity"/> is empty, admission or machine
     /// preparation refuses, or the supplied admission names a different definition or machine catalog.</exception>
     /// <param name="landingRefusal">Optional transfer admission policy fixed at composition; null admits each reserved member.</param>
-    /// <param name="authorityIdentity">The namespace this authority's entity addresses are minted under when the
-    /// document names no <c>host.authorityNamespace</c>, or <see langword="null"/> for <paramref name="instanceIdentity"/>. A
-    /// host starting a name again passes a fresh one, so the incarnations of the bodies the new lifetime seats never
+    /// <param name="authorityIdentity">The namespace this authority's entity addresses are minted under, or
+    /// <see langword="null"/> for the document's <c>host.authorityNamespace</c>, else <paramref name="instanceIdentity"/>. A
+    /// host starting a name again, or a second instance of a document that declares a namespace, passes a fresh one, so the incarnations of the bodies the new lifetime seats never
     /// equal an incarnation the earlier lifetime minted; a replay or history shadow passes the live authority's.</param>
     /// <param name="drawKeys">The installed authority sampler. Omission refuses private draws by name.</param>
     /// <param name="scenario">Whether this server runs in an isolated, deterministic scenario.</param>
@@ -851,10 +857,10 @@ public sealed partial class WorldServer : IWorldServerHost {
         Jobs = jobs;
         PreparesRebuildsOffTick = jobs is { Serial: false };
         InstanceIdentity = instanceIdentity;
-        AuthorityIdentity = ((definition.Host.AuthorityNamespace is { Length: > 0 } authority)
-            ? authority
-            : ((authorityIdentity is { Length: > 0 } lifetime)
-                ? lifetime
+        AuthorityIdentity = ((authorityIdentity is { Length: > 0 } lifetime)
+            ? lifetime
+            : ((definition.Host.AuthorityNamespace is { Length: > 0 } authority)
+                ? authority
                 : instanceIdentity)
         );
         BootDerivedFaceScreens = definition.DerivedFaceScreens;

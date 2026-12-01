@@ -3265,9 +3265,11 @@ puck benchmark compare <baseline report.json or directory> <candidate report.jso
   size; `--profile <name>` names the profile whose bar applies. The World refuses a boot whose adapter no profile with a
   bar matches, naming the profiles that author one.
 - **Topology and seats.** `--remote local` stages a delta over the world's entry beside it (its own namespace, a
-  wildcard arrival row admitting one remote player, and a row pinning the pair's own federation key), boots it as a
-  listening authority headless, boots the measured World with `--connect` to it and `--connect-authority` naming the
-  namespace the staged authority proves, and waits on `world.benchmark topology`
+  wildcard arrival row admitting one remote player, and a row pinning the authority's federation key under its namespace and one pinning the
+  client's own key under the client's subject, the namespace joined to `-client`), boots it as a listening authority headless, boots the measured World
+  with `--connect` to it, `--connect-authority` naming the namespace the staged authority proves and
+  `--federation-subject` naming the client's own, so the two sides never share a namespace (`world.benchmark topology`
+  reads them as `authority` and `own`), and waits on `world.benchmark topology`
   until the seat's body is delivered by the remote authority; a reservation the authority refuses ends the wait at once
   with its line, and the staged document is removed when the leg ends. `--remote issued` stages the same authority
   without the key row and runs it with an issuer (`--issuer-config-file`, a fresh root and one `puck.accounts`

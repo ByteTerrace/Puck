@@ -96,21 +96,23 @@ public sealed partial class WorldInputRuntime {
             var input = owner.Input;
 
             // What the owner's applications engage, so a client binds a remote seat's input in the context group and
-            // the frame a local seat's own grant table selects (WorldSeatContextSync, WorldClient's move frame).
+            // the frame a local seat's own grant table selects, and frames its view on the screen or board it engages
+            // (WorldSeatContextSync, WorldClient's move frame).
             var engagement = WorldEngagementContext.Of(
                 applications: m_host.GrantTable.Applications(principal: owner.Principal),
                 ownBody: owner.Principal.Index,
                 screens: m_host.Document.Definition.Screens
-            ).State;
+            );
             var drivesDevice = ((owner.Body >= 0) && m_host.Engagement.DrivesDevice(bodyIndex: owner.Body));
 
             if ((owner.Publication.Revision != input.Revision) || (owner.Publication.Epoch != input.Epoch) ||
-                !ReferenceEquals(objA: owner.Publication.Engagement, objB: engagement) || (owner.Publication.DrivesDevice != drivesDevice)) {
+                !ReferenceEquals(objA: owner.Publication.Engagement, objB: engagement.State) || (owner.Publication.DrivesDevice != drivesDevice) ||
+                (owner.Publication.Screen != engagement.Screen) || !string.Equals(a: owner.Publication.Tabletop, b: engagement.Tabletop, comparisonType: StringComparison.Ordinal)) {
                 owner.Publication = new(owner.Principal, owner.Body, owner.Generation, input.Revision, input.Epoch,
                     input.Mapping.Id, input.Image, input.Sources.ToArray(), input.LastSwitch,
                     owner.SeatStates.OrderBy(static cell => cell.Key, StringComparer.Ordinal)
                         .Select(selector: static cell => new WorldInputSeatState(Family: cell.Key, State: cell.Value)).ToArray(),
-                    engagement, drivesDevice);
+                    engagement.State, drivesDevice, engagement.Screen, engagement.Tabletop);
             }
             m_publications[count++] = owner.Publication;
         }

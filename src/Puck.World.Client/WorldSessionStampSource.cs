@@ -37,10 +37,14 @@ public sealed class WorldSessionStampSource : IWorldStampSource {
     /// <inheritdoc/>
     public float? SolidScale(string placementId) => m_mirror.SolidScale(placementId: placementId);
 
+    /// <summary>Gets what answers <see cref="StaticField"/>: the destination's presentation query field as its scene last
+    /// adopted it (<see cref="WorldSessionSceneEmitter.QueryField"/>). <see langword="null"/>, the default, answers
+    /// none.</summary>
+    public Func<WorldQueryField?>? Field { get; init; }
     /// <inheritdoc/>
-    /// <remarks>A session mirrors no static solid field, so an effector finds no ground to plant on and holds its
-    /// authored pose.</remarks>
-    public WorldQueryField? StaticField => null;
+    /// <remarks>The destination's presentation query field (<see cref="Field"/>); without one an effector finds no ground
+    /// to plant on and holds its authored pose.</remarks>
+    public WorldQueryField? StaticField => Field?.Invoke();
 
     /// <inheritdoc/>
     public WorldEntityAddress EntityAddress(int index) => m_mirror.Address(index: index);

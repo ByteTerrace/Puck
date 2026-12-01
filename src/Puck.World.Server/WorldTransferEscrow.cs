@@ -1393,6 +1393,11 @@ public sealed partial class WorldTransferEscrow {
         }
         m_committedIncarnations[key] = committedIncarnations;
         var adopted = AdoptHomeProfiles(arrival: arrival);
+
+        // The world admits what its arrivals claim once the commit stands; a re-landing reads the install from the tape.
+        if (!m_relanding) {
+            _ = m_server.InstallClaimedAvatars(slots: arrival.Slots);
+        }
         // Reported once the commit stands, with the generation each traveler landed at and the projection each
         // traveler that came home is bound to.
         var bindings = WorldCompanionCustody.Bindings(arrival: arrival);

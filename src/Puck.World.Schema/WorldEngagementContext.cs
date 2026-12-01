@@ -1,11 +1,12 @@
 using Puck.World.Protocol;
 
-namespace Puck.World.Server;
+namespace Puck.World;
 
 /// <summary>What a participant's control-application set engages: the one derivation of the engagement context family
 /// (<see cref="WorldContextFamilies.Engagement"/>), read by a local seat's binding sync over its own grant table and by
-/// an authority publishing a remote seat's input (<see cref="WorldInputRuntime.Publish"/>), so a seat playing from
-/// another machine switches to a tabletop's or a craft's controls exactly as a local seat does.</summary>
+/// an authority publishing a remote seat's input (<c>WorldInputRuntime.Publish</c>), whose client rebuilds it from the
+/// publication, so a seat playing from another machine switches to a tabletop's or a craft's controls, and frames the
+/// screen or board it engages, exactly as a local seat does.</summary>
 /// <param name="State">The engagement family's state: one of the <see cref="WorldContextFamilies"/> engagement
 /// states.</param>
 /// <param name="Possessed">The body the set drives in place of the participant's own, or -1.</param>
