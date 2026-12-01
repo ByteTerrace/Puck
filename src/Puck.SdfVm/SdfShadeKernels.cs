@@ -28,14 +28,19 @@ public sealed class SdfShadeKernels {
     /// <param name="kernels">The running kernel set whose interpreter the specialization replaces: each specialized kernel
     /// compiles the source its interpreter was compiled from (<see cref="SdfKernelSet.SourceOf"/>), and the set's identity
     /// carries the kernels' (<see cref="InterpreterOf"/>), so a reload that changes them makes another request.</param>
+    /// <param name="ready">The readiness bits (<see cref="ReadyOf"/>) of the kernels the request specializes, a subset of
+    /// <see cref="Specialized"/>; every one when omitted.</param>
     /// <exception cref="ArgumentNullException"><paramref name="programs"/> or <paramref name="kernels"/> is
     /// <see langword="null"/>.</exception>
-    public SdfShadeKernels(IEnumerable<SdfShadeProgram> programs, SdfKernelSet kernels) {
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="ready"/> names no specialized kernel.</exception>
+    public SdfShadeKernels(IEnumerable<SdfShadeProgram> programs, SdfKernelSet kernels, uint ready = AllReady) {
         ArgumentNullException.ThrowIfNull(programs);
         ArgumentNullException.ThrowIfNull(kernels);
+        if ((ready & AllReady) == 0u) { throw new ArgumentOutOfRangeException(paramName: nameof(ready), actualValue: ready, message: "A request specializes at least one kernel."); }
         m_programs = SdfShadeHlsl.Canonical(programs: programs);
         m_sources = [.. Specialized.Select(selector: kernels.SourceOf)];
         m_sourceRefusals = [.. Specialized.Select(selector: kernels.SourceRefusalOf)];
+        Ready = (ready & AllReady);
         Interpreter = InterpreterOf(kernels: kernels);
         Identity = ContentDigest.HexOfText(
             text: $"{Interpreter}\n{SdfShadeOps.Fingerprint}\n{string.Join(separator: '\n', values: m_programs.Select(static p => p.Identity))}");
@@ -46,6 +51,24 @@ public sealed class SdfShadeKernels {
     public string Identity { get; }
     /// <summary>Gets the identity of the kernels whose interpreter this set replaces (<see cref="InterpreterOf"/>).</summary>
     public string Interpreter { get; }
+    /// <summary>Gets the readiness bits of the kernels this request specializes (<see cref="ReadyOf"/>).</summary>
+    public uint Ready { get; }
+
+    /// <summary>Every specialized kernel's readiness bit.</summary>
+    public const uint AllReady = (SdfShadeHlsl.ReadyViews | SdfShadeHlsl.ReadyGlass | SdfShadeHlsl.ReadyViewsBinned);
+
+    /// <summary>Returns a specialized kernel's readiness bit: the bit a material's readiness word carries when its program's
+    /// published unit holds that kernel, which the kernel's interpreter tests to leave the material to the unit
+    /// (<c>sdfShadeOwnsMaterial</c>).</summary>
+    /// <param name="kernel">The kernel, one of <see cref="Specialized"/>.</param>
+    /// <returns>The bit.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="kernel"/> is not specialized.</exception>
+    public static uint ReadyOf(SdfKernel kernel) => kernel switch {
+        SdfKernel.Views => SdfShadeHlsl.ReadyViews,
+        SdfKernel.Glass => SdfShadeHlsl.ReadyGlass,
+        SdfKernel.ViewsShade => SdfShadeHlsl.ReadyViewsBinned,
+        _ => throw new ArgumentOutOfRangeException(paramName: nameof(kernel), actualValue: kernel, message: "Not a specialized kernel."),
+    };
     /// <summary>Gets the canonical programs, ordered by identity.</summary>
     public IReadOnlyList<SdfShadeProgram> Programs => m_programs;
 
@@ -83,14 +106,15 @@ public sealed class SdfShadeKernels {
     /// <param name="target">The target the kernels compile to.</param>
     /// <param name="sources">The source of each kernel in <see cref="Specialized"/> order: the running interpreter's
     /// (<see cref="SdfKernelSet.SourceOf"/>), or a tree's (<see cref="SourcesOf"/>).</param>
-    /// <returns>Three plans per canonical program, each in <see cref="Specialized"/> order.</returns>
+    /// <param name="ready">The readiness bits (<see cref="ReadyOf"/>) of the kernels to plan; every one when omitted.</param>
+    /// <returns>One plan per canonical program and kernel planned, each program's in <see cref="Specialized"/> order.</returns>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException"><paramref name="sources"/> does not hold one source per specialized
     /// kernel.</exception>
     /// <exception cref="ShaderClosureRefusedException">A kernel's closure reaches an include its source does not
     /// hold.</exception>
     /// <exception cref="InvalidOperationException">A kernel's closure does not reach the generated include.</exception>
-    public static IReadOnlyList<(SdfKernel Kernel, ShaderOutputPlan Plan)> Plan(IEnumerable<SdfShadeProgram> programs, ShaderCompiler compiler, ShaderTarget target, IReadOnlyList<SdfKernelSource> sources) {
+    public static IReadOnlyList<(SdfKernel Kernel, ShaderOutputPlan Plan)> Plan(IEnumerable<SdfShadeProgram> programs, ShaderCompiler compiler, ShaderTarget target, IReadOnlyList<SdfKernelSource> sources, uint ready = AllReady) {
         ArgumentNullException.ThrowIfNull(programs);
         ArgumentNullException.ThrowIfNull(compiler);
         ArgumentNullException.ThrowIfNull(sources);
@@ -103,7 +127,8 @@ public sealed class SdfShadeKernels {
         return [.. SdfShadeHlsl.Canonical(programs).SelectMany(program => {
             var text = SdfShadeHlsl.Specialize(programs: [program]);
             var hash = ShaderSourceClosure.HashOf(text: text);
-            return Specialized.Select(selector: (kernel, index) => {
+            return Specialized.Select(selector: (kernel, index) => (kernel, index)).Where(predicate: pair => ((ReadyOf(kernel: pair.kernel) & ready) != 0u)).Select(selector: pair => {
+                var (kernel, index) = pair;
                 var source = sources[index];
                 // A kernel's entry point lies in its tree's passes directory, beside the tree's isa directory; the closure
                 // resolves each include to Path.GetFullPath's spelling and looks generated text up by it.
@@ -142,7 +167,7 @@ public sealed class SdfShadeKernels {
                 : $"The running '{SdfKernelSet.StemOf(kernel: Specialized[missing])}' was installed without its source, so no specialization can describe it; shading stays interpreted."));
         }
 
-        return CompileAsync(compiler: compiler, plans: Plan(compiler: compiler, programs: m_programs, sources: [.. m_sources.Select(selector: static source => source!)], target: target), cancellationToken: cancellationToken);
+        return CompileAsync(compiler: compiler, plans: Plan(compiler: compiler, programs: m_programs, ready: Ready, sources: [.. m_sources.Select(selector: static source => source!)], target: target), cancellationToken: cancellationToken);
     }
     /// <summary>Compiles planned kernels off the calling thread on the shared compile turns, the shorter recorded compile
     /// first.</summary>

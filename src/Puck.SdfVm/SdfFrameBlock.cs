@@ -19,14 +19,15 @@ namespace Puck.SdfVm;
 /// <param name="Field">The field views the field pass and the composite read, all zero for none.</param>
 /// <param name="Lights">The lights the tables packed (<see cref="SdfWorldTables.Lights"/>: the frame's lights and its
 /// screens' face lights), or <see langword="null"/> for the frame's own.</param>
-/// <param name="ShadeDefaultReady">Whether the default program has a published straight-line permutation.</param>
+/// <param name="ShadeDefaultReady">The readiness bits of the default program's published straight-line permutation
+/// (<see cref="SdfShadeKernels.ReadyOf"/>), zero for none.</param>
 /// <param name="FrameLightCount">The count of the frame's own lights before face lights, or <see langword="null"/> for <c>frame.Lights.Count</c>.</param>
 /// <param name="PosedVertices">The vertices one pose set of the posed vertices holds (<see cref="SdfWorldTables.PosedVertices"/>),
 /// which a view's set starts at that many times its set (<see cref="SdfPoseOverlay.SetOf"/>).</param>
 /// <param name="ShadeViews">The first vector of the binding table each view of the frame wears, by view, zero for a view
 /// that wears its materials' own (<see cref="SdfViewShade"/>), or <see langword="null"/> for none; a new list whenever the
 /// tables repack it.</param>
-public readonly record struct SdfPassValues(uint ScreenCount, uint InstanceMaskWordCount, uint MeshDraws, int DebugMode, SdfViewExposures? Exposures = null, uint ShadeDefaultFirst = 0, DebugViewOptions DebugOptions = default, SdfFieldValues Field = default, SdfLights? Lights = null, bool ShadeDefaultReady = false, uint? FrameLightCount = null, uint PosedVertices = 0, IReadOnlyList<uint>? ShadeViews = null) {
+public readonly record struct SdfPassValues(uint ScreenCount, uint InstanceMaskWordCount, uint MeshDraws, int DebugMode, SdfViewExposures? Exposures = null, uint ShadeDefaultFirst = 0, DebugViewOptions DebugOptions = default, SdfFieldValues Field = default, SdfLights? Lights = null, uint ShadeDefaultReady = 0u, uint? FrameLightCount = null, uint PosedVertices = 0, IReadOnlyList<uint>? ShadeViews = null) {
     /// <summary>Returns the first vector of the binding table a view wears (<c>SdfWorldPackage.ShadeView</c>).</summary>
     /// <param name="view">The view's index in the frame.</param>
     /// <returns>The vector, or zero for a view that wears its materials' own.</returns>
@@ -331,7 +332,8 @@ public static partial class SdfFrameBlock {
         WriteSingle(block: block, offset: LightScale, value: (tables.Exposures?.LightScaleOf(view: view) ?? 1f));
         WriteFlag(block, Offset(SdfWorldPackage.ShadePrograms), frame.ShadePrograms);
         WriteShadeDefault(block, tables.ShadeDefaultFirst, frame.ShadeDefault);
-        WriteSingle(block, Offset(SdfWorldPackage.ShadeDemand) + 12, tables.ShadeDefaultReady ? 1f : 0f);
+        // The bits as a float, exact at their few small values; the kernels read them back with uint().
+        WriteSingle(block, Offset(SdfWorldPackage.ShadeDemand) + 12, tables.ShadeDefaultReady);
         WriteUInt32(block: block, offset: ShadeView, value: (frame.ShadePrograms ? tables.ShadeViewOf(view: view) : 0u));
         WriteSingle(block: block, offset: ToonMode, value: frame.Toon.Mode);
         // One unit for a line's width, the display pixel: a view shown at its own output spans one over its render

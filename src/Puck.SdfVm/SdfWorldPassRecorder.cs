@@ -723,7 +723,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                     m_shadePlan = (m_binned
                         ? m_owner.ShadePlanOf(instance: m_context.Instance, frame: residency.Frame!, width: recording.Width, height: recording.Height, tableLights: tables.Lights.Count, selectedLights: selectedLights)
                         : SdfShadeDispatch.For(previous: m_shadePlan, frame: residency.Frame!, view: Math.Min(val1: m_view.View, val2: (residency.Frame!.Views.Count - 1)), width: recording.Width, height: recording.Height,
-                            tableLights: tables.Lights.Count, selectedLights: selectedLights, glass: false, tier: residency.ShadeTier));
+                            tableLights: tables.Lights.Count, selectedLights: selectedLights, glass: false, tier: residency.ShadeTierOf(binned: false)));
                     m_decided.Selection = m_shade.RecordSelection(plan: m_shadePlan, residency: residency, slot: recording.Slot);
                     break;
                 }

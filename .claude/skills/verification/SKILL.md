@@ -250,8 +250,11 @@ is settled when:
 - every residency has landed (`world.residency` reads `all-landed`);
 - the shade programs are specialized (`world.shaders.tier` shows no program
   `compiling`);
-- the lighting has settled (the lighting counters, `world.counters
-  sdf.mesh-gi`, hold steady across two reads);
+- the lighting has converged (`SdfMeshIrradiance.MeasurementPending`, the
+  answer the edit loop's `lit` stage reads too): nothing left to trace or
+  relight and no history fill owed, or, under a lighting that changes every
+  frame (a day clock), its geometry settled and its relight within its age
+  bound;
 - the GPU clock is at speed (`world.gpu-timing`'s `gpu-clock:` line).
 
 A reading taken before all of these hold is marked partial and names what was

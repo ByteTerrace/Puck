@@ -34,10 +34,11 @@ six stages true:
 - `frame`: the frame renders the edited document, or a reloaded kernel, with
   the program its content calls for. A look value shows here.
 - `shaded`: every shading program the frame runs draws with its own kernel
-  (`SdfWorldResidency.ShadesWhole`). An edited or added shading program draws
-  as a material with no program until the specialization that holds it
-  publishes; the frame never falls back to the interpreter
-  ([the decision](../decisions/rendering.md#authored-shading)).
+  (`SdfWorldResidency.ShadesWhole`). An edited or added shading program runs
+  through the interpreter until the specialization that holds it publishes
+  ([the decision](../decisions/rendering.md#authored-shading)); a program
+  compiles only the kernels its uses record it with, so an opaque program is
+  one compile, not three.
 - `shown`: every mesh group draws its own geometry at some tier, with no
   stand-in left from before the edit and no hole. A changed form shows whole
   here.
@@ -45,9 +46,11 @@ six stages true:
   mesh region.
 - `lit`: the irradiance volume has converged
   (`SdfMeshIrradiance.Converged`): nothing is left to trace or relight, or,
-  under a lighting that changes every frame such as a day clock, its geometry
-  is settled and its relight keeps every probe within its age bound. This is
-  the settled frame.
+  under a lighting that changes every frame such as a day clock (a run of
+  lighting captures with no frame finding the lighting unchanged), its
+  geometry is settled and its relight keeps every probe within its age bound.
+  This is the settled frame, and the settled stamp reads the same answer
+  (`SdfMeshIrradiance.MeasurementPending`).
 
 The boot is a loop timed from process start; `world.reload` (by hand or from
 `world.watch`), `world.shaders.reload` and a hot-reload edit (from the

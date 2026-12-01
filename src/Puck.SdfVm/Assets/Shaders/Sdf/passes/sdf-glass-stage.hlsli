@@ -971,7 +971,7 @@ void CSMain(uint3 group : SV_GroupID, uint place : SV_GroupIndex) {
     if (!needed) { return; }
     uint farReused = 0u;
     uint farLightWalks = 0u;
-    bool ownsPixel = (slotted && covered && (singleShade || sdfShadeOwnsMaterial(sdfGlassProgramMaterial(pixel, slot))));
+    bool ownsPixel = (slotted && covered && (singleShade || sdfShadeOwnsMaterial(sdfGlassProgramMaterial(pixel, slot), SDF_SHADE_READY_GLASS)));
     SdfLightList tileLights = sdfGlassTileLights(pixel, slot, extent, place, ownsPixel);
     if (ownsPixel) {
         SdfMeshProbes probes = sdfMeshProbesNone();

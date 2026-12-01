@@ -1143,11 +1143,12 @@ public sealed partial class SdfMeshPathBake {
     private static bool OwesFrame(Group group) => (!group.Done && !group.Retired && (group.Leader is null) && (group.Joined is null) &&
         ((group.Shown is null) || group.FirstDetail || (group.InView && (group.Replaces is { } drawn) && ((drawn.Tier - group.Tier) >= SdfMeshTier.OwedRungs))));
 
-    // A partly sampled lattice keeps its original field and ticket until the whole answer is available.
+    // A partly sampled lattice keeps its ticket until the whole answer is available, under any program sharing the field
+    // the bake meshes (SdfProgram.SharesField): a presentation edit's program samples the same field.
     internal bool CanResume(SdfMeshBakeBatch batch, SdfProgram field, out bool owed) {
         using (EnterFrameGate(site: BakeGate.Take)) {
             owed = false;
-            if (!ReferenceEquals(field, m_program)) { return false; }
+            if (!field.SharesField(other: m_program)) { return false; }
             if (batch.Tickets[0] is Group group) {
                 owed = OwesFrame(group) && !Dormant(group);
                 return !group.Retired;
@@ -1490,9 +1491,14 @@ public sealed partial class SdfMeshPathBake {
         // A batch abandoned before its samples were copied gives back the readback bytes its take granted it; a copy
         // already made gives them back itself when it is freed.
         ReleaseReadback(bytes: batch.TakeReadback());
+
+        var returned = false;
+
         using (EnterGate(site: BakeGate.Ticket)) {
-            for (var index = 0; (index < batch.Tickets.Length); index++) { _ = MoveTicket(batch: batch, index: index, to: SdfMeshBakeTicket.Returned, sampled: sampled); }
+            for (var index = 0; (index < batch.Tickets.Length); index++) { returned |= MoveTicket(batch: batch, index: index, to: SdfMeshBakeTicket.Returned, sampled: sampled); }
         }
+        // A returned lattice is offered again, which a background service resting since it was taken learns only here.
+        if (returned) { Offer(); }
     }
     /// <summary>Answers a dispatched batch with the samples its readback copied, each lattice its own slice: each group's
     /// lattice is decoded on the calling thread and answered on the bake's workers. A lattice answered or returned already

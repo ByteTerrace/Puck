@@ -7,7 +7,8 @@ public sealed partial class SdfWorldTables {
     private SdfShadeProgram? m_shadeDefault;
     private SdfProgram? m_shadeDefaultProgram;
     private uint m_shadeDefaultFirst;
-    private bool m_shadeDefaultReady;
+    // The default program's readiness bits (PublishShadeSelection), which the pass block's shadeDemand.w carries.
+    private uint m_shadeDefaultReady;
     // The shading tail PackShadePrograms last packed: its words, each view's bindings and table vector (zero for none),
     // the distinct tables, and a revision that moves with every repack.
     private int m_shadeTailWords;
@@ -59,29 +60,39 @@ public sealed partial class SdfWorldTables {
     }
 
     // Baked glass groups contain only glass shapes (SdfProgram.IsGlassRange). An explicit host draw can mark any
-    // triangle palette as glass, so it keeps the full selection. Both paths still interpret mixed interface stacks.
+    // triangle palette as glass, so it keeps the full selection. Both paths still interpret mixed interface stacks. A unit
+    // built without the glass kernel (its program ran on no glass when it was requested) leaves its glass pixels to the
+    // interpreter, as their readiness says.
     internal SdfShadePipelines[] GlassShadeSelection(SdfFrame frame, SdfShadePipelines[] ready) {
         if (ready.Length == 0) { return ready; }
-        if (CheckHostSuppliesGlass(frame: frame)) { return ready; }
+        if (CheckHostSuppliesGlass(frame: frame)) { return Array.FindAll(ready, static unit => unit.Holds(kernel: SdfKernel.Glass)); }
 
-        // One selection serves every view of the frame, so it holds every program any view's glass runs: the palette's, and
-        // those the views that carry their own bind their glass to.
+        // One selection serves every view of the frame, so it holds every program any view's glass runs.
         var key = (frame.Program.Appearance, frame.ShadeDefault, m_shadeViewRevision, ready);
         if (m_glassSelectionKey != key) {
-            var identities = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var material in frame.Program.Appearance.Materials) {
-                if (material.IsGlass && (material.Shade ?? frame.ShadeDefault) is { } shade) {
-                    identities.Add(shade.Identity);
-                }
-            }
-            foreach (var (bindings, _) in m_shadeViewTables) {
-                foreach (var shade in bindings.GlassPrograms) { identities.Add(shade.Identity); }
-            }
-            m_glassSelection = Array.FindAll(ready, unit => identities.Contains(unit.Request.Programs[0].Identity));
+            var identities = GlassShadeIdentities(frame: frame, views: m_shadeViewBindings)!;
+            m_glassSelection = Array.FindAll(ready, unit => unit.Holds(kernel: SdfKernel.Glass) && identities.Contains(unit.Request.Programs[0].Identity));
             m_glassSingleShade = (identities.Count == 1) && (m_glassSelection.Length == 1);
             m_glassSelectionKey = key;
         }
         return m_glassSelection;
+    }
+    // The identities of the programs a frame's glass runs: its palette's glass materials' (or the default's, which a glass
+    // material without one inherits) and those each view's own bindings give their glass; null where a host-supplied glass
+    // draw can name any palette row, so any program may run on glass.
+    internal HashSet<string>? GlassShadeIdentities(SdfFrame frame, IReadOnlyList<SdfViewShade.Bindings?> views) {
+        if (CheckHostSuppliesGlass(frame: frame)) { return null; }
+
+        var identities = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var material in frame.Program.Appearance.Materials) {
+            if (material.IsGlass && (material.Shade ?? frame.ShadeDefault) is { } shade) { identities.Add(shade.Identity); }
+        }
+        foreach (var bindings in views) {
+            if (bindings is null) { continue; }
+            foreach (var shade in bindings.GlassPrograms) { identities.Add(shade.Identity); }
+        }
+        return identities;
     }
 
     // True when every programmed glass material in the scene resolves to the one specialized pipeline in `selection`;
@@ -95,25 +106,28 @@ public sealed partial class SdfWorldTables {
 
     internal void InvalidateShadeSelection() => m_programRevision++;
 
-    // Readiness is presentation data in the ring-uploaded material rows, never in the authored program's words.
-    // Together with the frame's pinned pipeline selection it partitions the interpreter and straight-line writes.
+    // Readiness is presentation data in the ring-uploaded material rows, never in the authored program's words: a word a
+    // material, one bit a kernel its program's published unit holds (SdfShadeKernels.ReadyOf). Together with the frame's
+    // pinned pipeline selection it partitions the interpreter and straight-line writes kernel by kernel.
     internal void PublishShadeSelection(SdfFrame frame, SdfShadePipelines[] selection) {
         if (m_shadePublished == (frame.Program, selection)) { return; }
         m_shadePublished = (frame.Program, selection);
-        var ready = selection.Select(p => p.Request.Programs[0].Identity).ToHashSet(StringComparer.Ordinal);
-        m_shadeDefaultReady = frame.ShadeDefault is { } fallback && ready.Contains(fallback.Identity);
+        var ready = new Dictionary<string, uint>(capacity: selection.Length, comparer: StringComparer.Ordinal);
+        foreach (var unit in selection) { ready[unit.Request.Programs[0].Identity] = unit.Ready; }
+        uint ReadyOf(string identity) => (ready.TryGetValue(key: identity, value: out var bits) ? bits : 0u);
+        m_shadeDefaultReady = ((frame.ShadeDefault is { } fallback) ? ReadyOf(identity: fallback.Identity) : 0u);
         var materialFirst = frame.Program.FieldWords[SdfProgram.ProgramMaterialOffsetLane];
         Span<uint> flag = stackalloc uint[1];
         var materials = frame.Program.Appearance.Materials;
         for (var i = 0; i < materials.Count; i++) {
-            flag[0] = materials[i].Shade is { } shade && ready.Contains(shade.Identity) ? 1u : 0u;
+            flag[0] = ((materials[i].Shade is { } shade) ? ReadyOf(identity: shade.Identity) : 0u);
             var offset = checked(((int)materialFirst + i * SdfAppearance.MaterialVectorsPerEntry + 33) * 16 + 8);
             _ = m_programRegion.Write(bytes: MemoryMarshal.AsBytes(flag), offset: offset);
         }
         // A view's own table carries the same readiness word in each binding's second vector.
         foreach (var (bindings, first) in m_shadeViewTables) {
             for (var i = 0; i < bindings.ByMaterial.Count; i++) {
-                flag[0] = ready.Contains(bindings.ByMaterial[i].Identity) ? 1u : 0u;
+                flag[0] = ReadyOf(identity: bindings.ByMaterial[i].Identity);
                 _ = m_programRegion.Write(bytes: MemoryMarshal.AsBytes(flag), offset: checked((((int)first + (2 * i) + 1) * 16) + 8));
             }
         }

@@ -300,6 +300,12 @@ in a specialized permutation.
 
 `SdfWorldResidency.PrepareShade` owns a build per program. It first schedules
 programs on visible draws, then other active programs, then unused declarations.
+A build compiles only the kernels the program's uses record it with: the views
+kernel of the residency's binning (`ViewsShade` while bins are on, `Views`
+otherwise) and `Glass` where glass runs the program (`SdfWorldTables.GlassShadeIdentities`).
+A use that needs another kernel later (the bins lever, a material turned glass)
+builds the unit again with it; the kernels the published unit holds join their
+pipelines in the cache, and that unit stands until the larger one replaces it.
 Each completed unit publishes independently at a frame boundary. Pending or
 failed programs keep running through the fixed interpreter. An edit retains
 every unaffected unit; a kernel reload retires units built from replaced sources.
@@ -310,9 +316,14 @@ reflection and driver pipeline creation.
 The frame's selection is an immutable array of ready units.
 `SdfWorldTables.PublishShadeSelection` writes readiness into material row 33.z
 and the default program's `shadeDemand.w`, in the same ring-uploaded data as the
-bindings. The generated `sdfShadeOwnsMaterial` gives unpublished programs and
-unprogrammed pixels to the interpreter, and each ready identity to its own
-permutation. The views stage decides ownership after the tile's barriers and
+bindings: one bit a kernel the program's unit holds (`SdfShadeKernels.ReadyOf`,
+generated as `SDF_SHADE_READY_*`). The generated `sdfShadeOwnsMaterial` takes the
+calling kernel's bit and gives unprogrammed pixels, and every program no unit of
+that kernel holds, to the interpreter, and each ready identity to its own
+permutation. A recording takes only the units holding its kernel
+(`SdfShadeSlots.RecordSelection`), and a views plan is priced at
+`SdfWorldResidency.ShadeTierOf` its binning, which is the interpreter's tier
+while an active program's unit lacks that binning's kernel. The views stage decides ownership after the tile's barriers and
 before the light walk; its caller stores only owned pixels. Publication
 invalidates shading once, so a standing scene and the tier diagnostic show the
 arrival immediately, without clearing history or rebaking geometry. Parameter

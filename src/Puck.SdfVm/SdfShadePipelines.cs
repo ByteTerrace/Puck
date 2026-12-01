@@ -5,7 +5,7 @@ using System.Diagnostics;
 
 namespace Puck.SdfVm;
 
-// One program set's specialized views and glass pipelines, fully built before the residency can publish it, each a lease
+// One program set's specialized views and glass pipelines (those its request names), fully built before the residency can publish it, each a lease
 // on the composition's pass-pipeline cache under its kernel's own description (so its sets bind as the fixed kernel's
 // do) and a name of its own (sdf-world-views.shade-<set>) that captures and pipeline statistics tell apart. The residency
 // owns the leases. A recording pins each unit it records with (SdfShadeSlots.RecordSelection) and the pin moves to the
@@ -22,6 +22,9 @@ internal sealed class SdfShadePipelines : IDisposable {
     }
 
     internal SdfShadeKernels Request { get; }
+    // The readiness bits of the kernels the unit holds (SdfShadeKernels.ReadyOf), which its materials' readiness words carry.
+    internal uint Ready => Request.Ready;
+    internal bool Holds(SdfKernel kernel) => ((Ready & SdfShadeKernels.ReadyOf(kernel: kernel)) != 0u);
     internal int Pins => Volatile.Read(location: ref m_pins);
 
     internal void Pin() => Interlocked.Increment(location: ref m_pins);
