@@ -144,7 +144,7 @@ public sealed partial class WorldBody {
             (m_contactField is { } field) &&
             (m_collider is { } collider)
         ) {
-            var volumes = ScaledColliderVolumes();
+            var volumes = StaticContactVolumes();
 
             resolution = SweepContact(
                 field: field,

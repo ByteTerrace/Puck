@@ -1,0 +1,38 @@
+// Recovery: a body that falls out of the world comes back. A module library: it hands its importers templates and emits
+// no document. The depths ride place.puck's carrier, so a world that uses it imports that too.
+//
+//   import "../standard/place"
+//   import "../standard/recovery"
+//   fallRecovery(spawn: "hero")    // every body that falls under the floor stands at the hero spawn again
+//
+// A world that chooses where a fallen body stands by where it fell (the debug valley's sectors) lays the depths with
+// `fallDepths` and writes its own rule over `region(<name>)`.
+
+// The depths under a world as a place: a region `reach` metres out each way from `centre` ([x, z]) and `depth` deep, its
+// top `floor` metres up. A body down there is out of the world whichever way it got there (off an edge, through a seam),
+// and a rule that sweeps the region reads only the few bodies standing in it, never every body; `capacity` is how many
+// it holds at once.
+template fallDepths(name = "fall-recovery", floor = -40, centre = [0, 0], reach = 4000, depth = 5000, capacity = 4) {
+  placements {
+    placement $"{name}" {
+      prototype: "place"
+      position [centre[0], (floor - depth), centre[1]]
+      region {
+        halfExtents [reach, depth, reach]
+        capacity: capacity
+      }
+    }
+  }
+}
+
+// A body that falls out of the world stands at the spawn point `spawn` again: the depths (`fallDepths`, under
+// the same name and extent) and the rule that poses every body standing in them.
+template fallRecovery(spawn, name = "fall-recovery", floor = -40, centre = [0, 0], reach = 4000, depth = 5000, capacity = 4) {
+  fallDepths(name: name, floor: floor, centre: centre, reach: reach, depth: depth, capacity: capacity)
+
+  rule $"{name}" {
+    mode: Level
+    forEach: region($"{name}")
+    pose(key: $each, spawnPoint: spawn)
+  }
+}

@@ -152,10 +152,9 @@ public sealed class BoxPlacementColliderLawTests {
             Assert.InRange(actual: ((double)distance), high: budget, low: -budget);
         }
 
-        // The collider's far end is the drawn one's: the segment's end plus the radius along the capsule's own axis, in the
-        // engine frame, which negates the author frame's X and Z.
-        var authored = Vector3.Transform(value: Vector3.UnitY, rotation: Quaternion.CreateFromAxisAngle(Vector3.UnitZ, ((angle * MathF.PI) / 180)));
-        var axis = new Vector3(x: -authored.X, y: authored.Y, z: -authored.Z);
+        // The collider's far end is the drawn one's: the segment's end plus the radius along the capsule's own axis, the
+        // shape's rotation applied as authored, since a creation is authored in the engine's frame.
+        var axis = Vector3.Transform(value: Vector3.UnitY, rotation: Quaternion.CreateFromAxisAngle(Vector3.UnitZ, ((angle * MathF.PI) / 180)));
         var end = (axis * (((0.5f * length) + radius) * scale));
         var support = collider.SupportPoint(direction: FixedVector3.FromVector3(value: axis));
 

@@ -58,6 +58,15 @@ stands), and `repeatingTimer(name, period, cue)` strikes every period, counting
 its strikes and emitting its cue. A ping (marks.puck) is a lapsing flag, and the
 rules lab (`../debug/labs/rules.puck`) holds a body with one.
 
+[recovery.puck](recovery.puck) brings back a body that falls out of the world:
+`fallRecovery(spawn)` lays the depths under the floor as a place (a region
+under [place.puck](place.puck)'s carrier) and stands every body found there at
+the spawn point, so the rule reads only the few bodies in the depths. A world
+that chooses where a body stands by where it fell lays the depths alone with
+`fallDepths` and writes its own rule over them, as the debug valley does by
+sector. The physics lab (`../debug/labs/physics.puck`) recovers its pieces
+with it.
+
 [agreement.puck](agreement.puck) is an agreement between two worlds, each owning
 its half: `agreementOffers` in the offering world (the offer and its lease, whom
 it admits, the partner's grant it follows, and whether the agreement stands),

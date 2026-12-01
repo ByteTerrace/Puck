@@ -15,6 +15,12 @@ namespace Puck.Physics;
 /// <param name="Separation">The signed gap; negative means overlapping.</param>
 /// <param name="SourceId">The identity of the generator that produced the candidate.</param>
 /// <param name="FeatureId">The identity of the contact feature within that generator's output.</param>
+/// <param name="RadiusA">The non-negative radius of body A's round core behind the contact point, in metres: the
+/// distance along <c>-Normal</c> from <paramref name="AnchorA"/> to the core point its surface stands out from, zero for a
+/// corner, an edge or a face. The solve measures the gap from that core point as the body turns, since a round surface's
+/// contact point slides over it rather than turning with it.</param>
+/// <param name="RadiusB">The non-negative radius of body B's round core behind the contact point, in metres, along
+/// <c>+Normal</c> from <paramref name="AnchorB"/>.</param>
 public readonly record struct FixedTwoBodyContact(
     int BodyIdA,
     int BodyIdB,
@@ -23,7 +29,9 @@ public readonly record struct FixedTwoBodyContact(
     FixedVector3 Normal,
     FixedQ4816 Separation,
     int SourceId,
-    int FeatureId
+    int FeatureId,
+    FixedQ4816 RadiusA,
+    FixedQ4816 RadiusB
 ) : IManifoldCandidate {
     /// <summary>Sorts a candidate list into canonical order in place.</summary>
     /// <param name="candidates">The candidates to order.</param>
@@ -112,6 +120,14 @@ public readonly record struct FixedTwoBodyContact(
 
         if (order != 0) { return order; }
 
-        return left.AnchorB.Z.Value.CompareTo(value: right.AnchorB.Z.Value);
+        order = left.AnchorB.Z.Value.CompareTo(value: right.AnchorB.Z.Value);
+
+        if (order != 0) { return order; }
+
+        order = left.RadiusA.Value.CompareTo(value: right.RadiusA.Value);
+
+        if (order != 0) { return order; }
+
+        return left.RadiusB.Value.CompareTo(value: right.RadiusB.Value);
     }
 }

@@ -39,12 +39,16 @@ running `ResolveDriveFrame`, as the card table's `cardSlab` kit does),
 applied through `WorldBody.Pose` as the world's own act — no `WorldMutation`, no
 journal, and deliberately outside the `gatesDrive` check, which is what lets a
 `dead == 1 && $tick >= respawnIn` rule move a body its own gate row has frozen.
-A body that falls out of the world comes back the same way: the debug world's
-`fall-respawn` rule sweeps `forEach: $bodies` (every live body, ascending
-index, `each`/`$each` bound to it; `RuleFacts.ForEachBodies`, served by
-`WorldRuleHost` as `ILiveBodies`), gates on `bodyPosition(each, y)`
-(`$bodyPosition:<bodyRef>:x|y|z`, the live position in fixed-point metres) and
-fires `pose(key: $each, spawnPoint: hero)`.
+A body that falls out of the world comes back the same way, through the
+standard's `fallRecovery(spawn)` (`worlds/standard/recovery.puck`): the depths
+under the floor are a region, and its rule sweeps `forEach: region(<name>)` (only
+the bodies standing there) and fires `pose(key: $each, spawnPoint: <spawn>)`. The
+debug valley lays the depths alone (`fallDepths`) and picks the spawn by where
+the body fell, gating on `bodyPosition(each, x)` and `z`
+(`$bodyPosition:<bodyRef>:x|y|z`, the live position in fixed-point metres). A
+rule over every live body sweeps `forEach: $bodies` (ascending index,
+`each`/`$each` bound to it; `RuleFacts.ForEachBodies`, served by
+`WorldRuleHost` as `ILiveBodies`).
 `setState` with `text` writes a `kind=Text` cell (exactly one of `value`/
 `valueSeconds`/`fromState`/`text`); because `lookAssignment.rows` and creation
 palettes bind to text cells, and a state write re-resolves every bound value

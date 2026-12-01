@@ -429,11 +429,14 @@ lab only lays out the standard's pieces: the courses of
 North of the hero spawn, along one foot line, the walker's courses: step-ups from 0.1 to 0.5 m about her 0.3 m step
 height, slabs from 10 to 70 degrees (orange past the 60 degree limit), a flight of 0.25 m risers and one of 0.35 m,
 and drums with sharp, rounded and chamfered rims, low ones to stand on and tall ones to brush past. South of it: crates
-stacked three and four high, a row of pucks to knock, balls let go at the top of a 20 degree ramp, walls 2, 5 and
-20 cm thick across a lane, and a solid screen turned off the world's axes.
+stacked three and four high, a row of pucks to knock, balls let go at the top of a 20 degree ramp that faces another
+across a 2 m flat, walls 2, 5 and 20 cm thick across a lane, and a solid screen turned off the world's axes. A body
+that falls off the floor's edge stands at `physics-recovery` again, through the standard's
+[recovery.puck](../../standard/recovery.puck).
 
 Places: `hero`, `physics-steps`, `physics-slopes`, `physics-stairs`, `physics-drums`, `physics-pieces`,
-`physics-ramp`, `physics-walls` and `physics-screen`; `debug.go <place>` poses a body there, facing its subject.
+`physics-ramp`, `physics-walls`, `physics-screen` and `physics-recovery`; `debug.go <place>` poses a body there,
+facing its subject.
 What decides each, once the bake's done line has printed:
 
 - **Steps and stairs.** `body.motion` after walking each counts a step-up for the 0.1 to 0.3 m blocks and the
@@ -446,7 +449,9 @@ What decides each, once the bake's done line has printed:
 - **Pieces.** Once settled, each stack's base crate's `body.where` height stays at half a crate over the floor and
   `body.motion`'s `penetration` stays within the rest band; the stacks park (`asleep=`), and walking into a puck
   knocks it along the floor.
-- **Ramp.** The balls roll down the ramp and off its foot, south, and come to rest on the floor.
+- **Ramp.** The balls roll down the ramp, up the facing one and back, each pass shorter, and come to rest on the flat
+  between them; `body.where` reads them `grounded` on every tick they roll, with `vel=` falling to zero, and none
+  leaves the floor.
 - **Walls.** A body walking, running or flung at the walls stops at the first, the 2 cm one, and never comes out the
   far side.
 - **Screen.** Walking at the turned screen's face and edges, she stops at the drawn slab: never at an invisible wall in
