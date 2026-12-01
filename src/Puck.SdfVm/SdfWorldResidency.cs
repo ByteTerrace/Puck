@@ -170,6 +170,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
         m_instanceCapacity = instanceCapacity;
         m_kernels = kernels;
         m_pipelines = new SdfWorldPipelineSource(catalog: pipelines);
+        m_shadeParked = new ContentAddressedLruCache<string, SdfShadePipelines>(capacity: ParkedShadeCapacity, onEvicted: m_shadeRetired.Add);
         m_skyDetails = pipelines.SkyDetails;
         m_programWordCapacity = programWordCapacity;
         m_screenSources = screenSources;

@@ -21,30 +21,30 @@ public sealed class SdfShadeDispatch {
     // program: a plan a view keeps while it stops rendering must not keep a replaced program's words alive.
     // A view that binds its materials a program of its own (SdfViewShade) prices its bindings' programs alone, and keys on
     // them in place of the palette.
-    private readonly struct PlanKey(SdfAppearance? scene, SdfShadeProgram? fallback, bool enabled, uint width, uint height, uint lights, bool glass, bool glassNarrowed, bool binned, SdfShadeTier tier, SdfViewShade.Bindings? bindings = null) : IEquatable<PlanKey> {
+    private readonly struct PlanKey(SdfAppearance? scene, SdfShadeProgram? fallback, bool enabled, uint width, uint height, uint lights, bool glass, IReadOnlyList<SdfShadeProgram>? glassPrograms, bool binned, SdfShadeTier tier, SdfViewShade.Bindings? bindings = null) : IEquatable<PlanKey> {
         public readonly SdfAppearance? Scene = scene;
         public readonly SdfShadeProgram? Fallback = fallback;
         public readonly SdfViewShade.Bindings? Bindings = bindings;
+        public readonly IReadOnlyList<SdfShadeProgram>? GlassPrograms = glassPrograms;
         public readonly uint Width = width;
         public readonly uint Height = height;
         public readonly uint Lights = lights;
         public readonly SdfShadeTier Tier = tier;
         public readonly bool Enabled = enabled;
         public readonly bool Glass = glass;
-        public readonly bool GlassNarrowed = glassNarrowed;
         public readonly bool Binned = binned;
 
         public bool Equals(PlanKey other) =>
             ReferenceEquals(objA: Scene, objB: other.Scene) &&
             ReferenceEquals(objA: Fallback, objB: other.Fallback) &&
             ReferenceEquals(objA: Bindings, objB: other.Bindings) &&
+            ReferenceEquals(objA: GlassPrograms, objB: other.GlassPrograms) &&
             (Width == other.Width) &&
             (Height == other.Height) &&
             (Lights == other.Lights) &&
             (Tier == other.Tier) &&
             (Enabled == other.Enabled) &&
             (Glass == other.Glass) &&
-            (GlassNarrowed == other.GlassNarrowed) &&
             (Binned == other.Binned);
     }
 
@@ -126,7 +126,8 @@ public sealed class SdfShadeDispatch {
         if (glass && tier == SdfShadeTier.Straight) { tier = SdfShadeTier.Interpreted; }
 
         var lights = WalkBound(selectedLights: selectedLights, tableLights: tableLights);
-        var glassNarrowed = (glass && (glassPrograms is not null));
+        var narrowedGlass = (glass ? glassPrograms : null);
+        var glassNarrowed = (narrowedGlass is not null);
         var bindings = frame.ShadeBindingsOf(view: view);
         var key = new PlanKey(
             bindings: bindings,
@@ -134,7 +135,7 @@ public sealed class SdfShadeDispatch {
             enabled: frame.ShadePrograms,
             fallback: frame.ShadeDefault,
             glass: glass,
-            glassNarrowed: glassNarrowed,
+            glassPrograms: narrowedGlass,
             height: height,
             lights: lights,
             scene: frame.Program.Appearance,
@@ -169,7 +170,7 @@ public sealed class SdfShadeDispatch {
             enabled: false,
             fallback: null,
             glass: false,
-            glassNarrowed: false,
+            glassPrograms: null,
             height: height,
             lights: 0u,
             scene: null,
