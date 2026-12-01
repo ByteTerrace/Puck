@@ -114,7 +114,15 @@ write keeps the directory to `MaxPersistedEntries` entries and removes the tempo
 Concurrent misses on one source compile it once, the rest waiting for that compile, and every file fact a compile
 records is a full path. A failed compile is never held. Each compile and each answer counts under the `world.boot` work source (`world.boot.compiles`,
 `world.boot.puck-cache-hits`). The session's `TryLoadForAdmission` admits a compiled single-document source exactly as
-the game boots one.
+the game boots one. A persisted entry's file facts are proved from the start of the entry, before the rest is read or
+its digest checked.
+
+Within a compile the session keeps finer products too (`WorldCompileSession.Kept`, a `DocumentKeptEvaluations`): every
+call of a document-level `function` with value arguments and every document-level `let`'s value, each with a record of
+what it read, so a later compile, an edit's included, is served each one whose reads still stand and evaluates again
+only what read what the edit changed. A served compile is the compile a session holding nothing makes, byte for byte
+and work unit for work unit (`IncrementalCompositionLawTests`); `world.boot.kept-served` and `world.boot.kept-work`
+count what was served.
 
 A cold source compile composes its basis to read inherited enum declarations.
 The composer attributes that work to `world.boot.compile-documents-read`,
