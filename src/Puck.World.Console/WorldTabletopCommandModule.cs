@@ -47,7 +47,9 @@ public sealed class WorldTabletopCommandModule(IWorldConsoleAuthority authority)
             return;
         }
 
-        var occupants = engagement.Occupants(placementId: placementId);
+        var occupants = new List<(int Side, int Body)>();
+
+        engagement.Occupants(into: occupants, placementId: placementId);
 
         _ = text.Append(value: " chairs={");
 

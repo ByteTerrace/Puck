@@ -1,9 +1,10 @@
-using Puck.Commands;
 using Puck.World.Protocol;
 
 namespace Puck.World.Server;
 
 public sealed partial class WorldEngagement {
+    private readonly List<(int Side, int Body)> m_chairScratch = new();
+
     /// <summary>Finds the chair a body takes at a tabletop: the free chair its position most directly faces. A chair is
     /// held by the control application that names its side as its port (<see cref="ControlApplication.Port"/>), so
     /// occupancy is the grant table's own state, which a checkpoint holds and a restored authority reads again.</summary>
@@ -23,9 +24,20 @@ public sealed partial class WorldEngagement {
             return true;
         }
 
+        var held = 0;
+
+        m_chairScratch.Clear();
+        Occupants(placementId: placementId, into: m_chairScratch);
+
+        foreach (var (heldSide, occupant) in m_chairScratch) {
+            if (occupant != bodyIndex) {
+                held |= (1 << heldSide);
+            }
+        }
+
         side = WorldTabletopFrame.SeatSide(
             engage: engage,
-            held: HeldChairs(except: m_population.OccupantPrincipal(index: bodyIndex), placementId: placementId),
+            held: held,
             position: body.FixedPosition,
             topology: topology
         );
@@ -44,11 +56,15 @@ public sealed partial class WorldEngagement {
             target: GrantSubject.Placement(id: placementId)
         ));
     }
-    /// <summary>Lists who sits where at a tabletop.</summary>
+    /// <summary>Lists who sits where at a tabletop, the one walk of its holders: <see cref="TryFreeChair"/> and the
+    /// console read-back both read it.</summary>
     /// <param name="placementId">The tabletop placement's id.</param>
-    /// <returns>Each held chair's side and its occupant's 0-based body index, in side order.</returns>
-    public IReadOnlyList<(int Side, int Body)> Occupants(string placementId) {
-        var occupants = new List<(int Side, int Body)>();
+    /// <param name="into">The empty list each held chair's side and its occupant's 0-based body index are added to, in
+    /// side order.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="into"/> is <see langword="null"/>.</exception>
+    public void Occupants(string placementId, List<(int Side, int Body)> into) {
+        ArgumentNullException.ThrowIfNull(argument: into);
+
         var target = GrantSubject.Placement(id: placementId);
 
         m_grants.CollectApplicationHolders(into: m_holderScratch, target: target);
@@ -58,35 +74,12 @@ public sealed partial class WorldEngagement {
                 (Body(index: holder.Index) is not null) &&
                 (WorldTabletopFrame.SideOfPort(port: HeldPort(applications: m_grants.Applications(principal: holder), target: target)) is var side and >= 0)
             ) {
-                occupants.Add(item: (side, holder.Index));
+                into.Add(item: (side, holder.Index));
             }
         }
 
         m_holderScratch.Clear();
-        occupants.Sort(comparison: static (a, b) => a.Side.CompareTo(value: b.Side));
-
-        return occupants;
-    }
-    // The sides of a tabletop other principals hold, one bit per side.
-    private int HeldChairs(Principal except, string placementId) {
-        var target = GrantSubject.Placement(id: placementId);
-        var held = 0;
-
-        m_grants.CollectApplicationHolders(into: m_holderScratch, target: target);
-
-        foreach (var holder in m_holderScratch) {
-            if (
-                (holder != except) &&
-                (Body(index: holder.Index) is not null) &&
-                (WorldTabletopFrame.SideOfPort(port: HeldPort(applications: m_grants.Applications(principal: holder), target: target)) is var side and >= 0)
-            ) {
-                held |= (1 << side);
-            }
-        }
-
-        m_holderScratch.Clear();
-
-        return held;
+        into.Sort(comparison: static (a, b) => a.Side.CompareTo(value: b.Side));
     }
     // The pose of the chair a body sits in under its control set, when that chair poses it: the set holds a tabletop
     // application with a chair's port, and leaves the body's own body out.

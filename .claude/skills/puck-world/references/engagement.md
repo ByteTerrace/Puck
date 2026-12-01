@@ -256,6 +256,15 @@ by its own step from the chair. A remote seat's pose is the authority's, and the
 seat's own-body prediction (`WorldSeatPrediction`) restores the delivered
 continuation, so the move arrives as a correction the client eases.
 
+A seat on another authority sits through the same verbs: `body.engage` routes a
+placement target to the authority that holds the seat's body
+(`PlayerCommandModule.RouteControl`), and that authority keeps the set under
+the body's own identity (`WorldEngagement.OwnerOf`, which adds the generation a
+peer's identity carries), so `FoldTick`, `ResolveMounts` and the chair reads
+find it. The authority's admission must grant visitors Control over the
+tabletop (`visitorAdmissionRow(controls: …)`, the station's
+`gameStationControls`); the context button's probe runs for local seats only.
+
 
 `FoldTick` routes a placement member nowhere: the game is the world's rules,
 which read the seat's channels (`channel(<seat>, <name>)`) and three fixed-point
