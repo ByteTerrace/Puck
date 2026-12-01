@@ -98,6 +98,20 @@ public static class FixedCylinderContact {
             + ((cylinder.Radius == FixedQ4816.Zero) ? FixedVector3.Zero : (direction.Normalize() * cylinder.Radius)));
     }
 
+    // The chamfered core's distance from the point a fraction along a segment, keeping the nearest answer read.
+    private struct SegmentDistance(FixedVector3 first, FixedVector3 last, FixedQ4816 radius, FixedQ4816 halfHeight, FixedQ4816 chamfer,
+        (FixedVector3 Point, FixedVector3 Normal, FixedQ4816 Distance) nearest) : IFixedLineObjective {
+        public (FixedVector3 Point, FixedVector3 Normal, FixedQ4816 Distance) Nearest = nearest;
+
+        public FixedQ4816 Score(FixedQ4816 parameter) {
+            var answer = FixedCylinderContact.Nearest(chamfer: chamfer, halfHeight: halfHeight,
+                point: FixedVector3.Lerp(amount: parameter, from: first, to: last), radius: radius);
+
+            if (answer.Distance < Nearest.Distance) { Nearest = answer; }
+            return answer.Distance;
+        }
+    }
+
     internal static bool TryPush(in FixedStaticCollider cylinder, FixedVector3 position,
         in FixedQuaternion orientation, in FixedBodyColliderVolume volume, FixedQ4816 skin,
         out FixedContactPush push) {
@@ -162,23 +176,12 @@ public static class FixedCylinderContact {
             var endpoint = Nearest(chamfer: chamfer, halfHeight: halfHeight, point: last, radius: cylinderRadius);
 
             if (endpoint.Distance < nearest.Distance) { nearest = endpoint; }
-            // Distance to a convex cylinder along a segment is convex. Narrow the interval on the fixed
-            // parameter grid, retaining endpoints and deterministic left ties. No floating arithmetic.
-            var low = FixedQ4816.Zero;
-            var high = FixedQ4816.One;
-            var three = FixedQ4816.FromInteger(value: 3);
+            // Distance to a convex solid along a segment is convex, so its least lies where the line search narrows to;
+            // the objective keeps the nearest answer it reads, the ends' included.
+            var along = new SegmentDistance(chamfer: chamfer, first: first, halfHeight: halfHeight, last: last, nearest: nearest, radius: cylinderRadius);
 
-            for (var iteration = 0; ((iteration < 32) && ((high - low) > FixedQ4816.Epsilon)); iteration++) {
-                var third = ((high - low) / three);
-                var left = (low + third);
-                var right = (high - third);
-                var a = Nearest(chamfer: chamfer, halfHeight: halfHeight, point: FixedVector3.Lerp(amount: left, from: first, to: last), radius: cylinderRadius);
-                var b = Nearest(chamfer: chamfer, halfHeight: halfHeight, point: FixedVector3.Lerp(amount: right, from: first, to: last), radius: cylinderRadius);
-
-                if (a.Distance < nearest.Distance) { nearest = a; }
-                if (b.Distance < nearest.Distance) { nearest = b; }
-                if (a.Distance <= b.Distance) { high = right; } else { low = left; }
-            }
+            _ = FixedLineSearch.Minimize(high: FixedQ4816.One, low: FixedQ4816.Zero, objective: ref along);
+            nearest = along.Nearest;
         }
         if (nearest.Distance >= radius) {
             push = default;
