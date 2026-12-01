@@ -1135,13 +1135,14 @@ public sealed partial class SdfMeshPathBake {
     // The groups that owed the frame as of the latest Prioritize.
     private int m_owedGroups;
 
-    // Whether a group owes the frame work it can bake: not done, baking for itself, and either drawing nothing yet, an
-    // arrival's first detail (Group.FirstDetail), or a finer tier in view replacing a mesh at least SdfMeshTier.OwedRungs
-    // coarser, whose facets a view shows (a floor a camera jump brought near). A follower's mesh is its leader's work,
-    // which takes the follower's view (Prioritize); a group waiting on another residency's bake of its geometry holds no
-    // lattice.
+    // Whether a group owes the frame work it can bake: not done, baking for itself, and either drawing nothing of its own
+    // yet (nothing at all, or the stand-in it took from the group it replaced, which shows the form before an edit:
+    // Group.DrawsOwn), an arrival's first detail (Group.FirstDetail), or a finer tier in view replacing a mesh at least
+    // SdfMeshTier.OwedRungs coarser, whose facets a view shows (a floor a camera jump brought near). A follower's mesh is
+    // its leader's work, which takes the follower's view (Prioritize); a group waiting on another residency's bake of its
+    // geometry holds no lattice.
     private static bool OwesFrame(Group group) => (!group.Done && !group.Retired && (group.Leader is null) && (group.Joined is null) &&
-        ((group.Shown is null) || group.FirstDetail || (group.InView && (group.Replaces is { } drawn) && ((drawn.Tier - group.Tier) >= SdfMeshTier.OwedRungs))));
+        (!group.DrawsOwn || group.FirstDetail || (group.InView && (group.Replaces is { } drawn) && ((drawn.Tier - group.Tier) >= SdfMeshTier.OwedRungs))));
 
     // A partly sampled lattice keeps its ticket until the whole answer is available, under any program sharing the field
     // the bake meshes (SdfProgram.SharesField): a presentation edit's program samples the same field.
@@ -1704,7 +1705,7 @@ public sealed partial class SdfMeshPathBake {
                     + (((3L * mesh.TriangleCount) + (mesh.HasTriangleMaterials ? mesh.TriangleCount : 0)) * sizeof(uint)));
             }
 
-            return $"[sdf.mesh-bake] residency={Residency} groups={m_groups.Count} meshes={meshes} pending={m_groups.Count(predicate: static group => !group.Done)} dispatches={m_accounts.Dispatches} samples={m_accounts.Samples} windows={Interlocked.Read(location: ref m_accounts.Windows)}/{Interlocked.Read(location: ref m_accounts.WindowSamples)} discarded={m_accounts.Discarded} returned={m_accounts.Returned} taps={m_accounts.Taps} refined={m_accounts.RefinedCells} edges={m_accounts.CutEdges} softened={m_accounts.Softened} merged={m_accounts.Merged} loaded={m_accounts.Loaded} skinned={m_groups.Count(predicate: static group => (group.Mesh is { VertexMembers.IsEmpty: false }))} triangles={triangles} vertices={vertices} bytes={bytes} seconds={(m_reported ? m_seconds : m_clock.Elapsed.TotalSeconds):0.000} {m_accounts.DescribeCheckpoints()}";
+            return $"[sdf.mesh-bake] residency={Residency} groups={m_groups.Count} meshes={meshes} pending={m_groups.Count(predicate: static group => !group.Done)} dispatches={m_accounts.Dispatches} samples={m_accounts.Samples} windows={Interlocked.Read(location: ref m_accounts.Windows)}/{Interlocked.Read(location: ref m_accounts.WindowSamples)}/masks-reused:{Interlocked.Read(location: ref m_accounts.MasksReused)} discarded={m_accounts.Discarded} returned={m_accounts.Returned} taps={m_accounts.Taps} refined={m_accounts.RefinedCells} edges={m_accounts.CutEdges} softened={m_accounts.Softened} merged={m_accounts.Merged} loaded={m_accounts.Loaded} skinned={m_groups.Count(predicate: static group => (group.Mesh is { VertexMembers.IsEmpty: false }))} triangles={triangles} vertices={vertices} bytes={bytes} seconds={(m_reported ? m_seconds : m_clock.Elapsed.TotalSeconds):0.000} {m_accounts.DescribeCheckpoints()}";
         }
     }
 

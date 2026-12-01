@@ -1,5 +1,4 @@
 using Puck.Maths;
-using System.Diagnostics.Tracing;
 using System.Runtime;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -24,9 +23,9 @@ namespace Puck.Abstractions.Counting;
 /// (<see cref="GcMode"/>).
 /// </para>
 /// <para>
-/// A non-zero verdict is diagnosed before it is reported: the body runs again under an <see cref="EventListener"/>
-/// enabled for the runtime's <c>AllocationSampled</c> event (event 303 of <c>Microsoft-Windows-DotNETRuntime</c>,
-/// keyword <c>AllocationSamplingKeyword</c> = <c>0x80000000000</c>), and the thrown
+/// A non-zero verdict is diagnosed before it is reported: the body runs again while the process's one listener on the
+/// runtime's events (<see cref="CollectorWatch"/>) hands over the runtime's <c>AllocationSampled</c> events (event 303 of
+/// <c>Microsoft-Windows-DotNETRuntime</c>, keyword <c>AllocationSamplingKeyword</c> = <c>0x80000000000</c>), and the thrown
 /// <see cref="AllocationWindowException"/> names the types sampled on this thread. The runtime samples about one
 /// allocation per 100 KB allocated, so the diagnosis repeats the body until it has allocated several sampling
 /// intervals' worth, within a bounded number of runs. The event reaches an in-process listener on the runtime's
@@ -120,7 +119,8 @@ public static class AllocationWindow {
     // bytes first.
     private static IReadOnlyList<AllocationSample> Diagnose(Action window, long least) {
         var thread = CurrentOsThreadId();
-        using var listener = new SamplingListener();
+        var listener = new Samples();
+        using var subscription = CollectorWatch.Subscribe(sample: listener.Add);
         var runs = ((int)Math.Clamp(
             max: MaximumDiagnosisRuns,
             min: 1L,
@@ -159,7 +159,9 @@ public static class AllocationWindow {
         [DllImport(dllName: "libc", EntryPoint = "gettid")]
         public static extern int GetCurrentThreadIdLinux();
     }
-    private sealed class SamplingListener : EventListener {
+    // The allocations the runtime sampled while a diagnosis ran, as the process's one runtime listener hands them over
+    // (CollectorWatch.Subscribe) on its dispatch thread.
+    private sealed class Samples {
         private readonly Lock m_gate = new();
         private readonly List<(long Thread, string Type, long Bytes)> m_samples = [];
 
@@ -193,23 +195,9 @@ public static class AllocationWindow {
             }
         }
 
-        protected override void OnEventSourceCreated(EventSource eventSource) {
-            if (RuntimeEvents.IsRuntime(eventSource: eventSource)) {
-                EnableEvents(
-                    eventSource: eventSource,
-                    level: EventLevel.Informational,
-                    matchAnyKeyword: ((EventKeywords)RuntimeEvents.AllocationSamplingKeyword)
-                );
-            }
-        }
-        protected override void OnEventWritten(EventWrittenEventArgs eventData) {
-            if (eventData.EventId != RuntimeEvents.AllocationSampledEventId) { return; }
-
-            var type = ((RuntimeEvents.Field(eventData: eventData, name: "TypeName") as string) ?? "?");
-            var bytes = ((RuntimeEvents.Field(eventData: eventData, name: "ObjectSize") is { } size) ? Convert.ToInt64(value: size, provider: System.Globalization.CultureInfo.InvariantCulture) : 0L);
-
+        public void Add(long thread, string type, long bytes) {
             lock (m_gate) {
-                m_samples.Add(item: (eventData.OSThreadId, type, bytes));
+                m_samples.Add(item: (thread, type, bytes));
             }
 
             _ = Interlocked.Increment(location: ref m_delivered);
