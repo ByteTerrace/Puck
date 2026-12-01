@@ -7,9 +7,9 @@ deterministically, drawn from signed-distance fields, and joined to one another
 as peers. A zone, a dungeon, a card table, a player's character and the server
 many players share are all the same kind of thing in Puck: a world, written in
 a `.puck` document, compiled, and run by whichever machine is its authority.
-The engine is built toward a massively multiplayer game at the scale of World
-of Warcraft, where every zone, character and server is its own world and
-players see, cross and act between them.
+The engine is built toward a massively multiplayer game in which every zone,
+character and server is its own world, and players see, cross and act between
+them.
 
 <p align="center">
   <img src="docs/assets/readme/gallery-jitter-tumble.jpg" width="100%"
@@ -60,7 +60,7 @@ and which other worlds' signed claims it accepts, so there is no central
 operator that every world must trust.
 
 **Machines run inside the world.** Puck includes its own deterministic cores for
-the Game Boy and Game Boy Color, the Game Boy Advance, and the NES. A world
+classic 8-bit and 32-bit handheld and home consoles, the GamingBrick machines. A world
 places them behind screens that players walk up to and play, and they support
 snapshots and forks. Cartridges can be authored in the Puck language and
 compiled to native ROMs that run on those cores.
@@ -148,7 +148,7 @@ flowchart TD
     subgraph Authority["One authority per world: Puck.World.Server"]
         Rules["State and rules<br/>Puck.State, Puck.State.Rules"]
         Physics["Bodies and contact<br/>Puck.Physics, fixed point"]
-        Machines["Hosted machines<br/>Game Boy, Game Boy Advance, NES"]
+        Machines["Hosted machines<br/>the GamingBrick consoles"]
     end
     Protocol["Commands and snapshots<br/>Puck.World.Protocol"]
     Peers["Other worlds' authorities<br/>portals, adjacency, transfer"]
