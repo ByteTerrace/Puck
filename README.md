@@ -17,7 +17,7 @@ players see, cross and act between them.
 </p>
 <p align="center">
   <img src="docs/assets/readme/gallery-tree-nave.jpg" width="49%"
-       alt="The gallery's nave seen from a balcony: a great tree with a spiral stair climbs through three floors of teal arches under a glass roof, with clouds of tumbling cubes on the exhibit displays below.">
+       alt="The gallery's nave seen from a balcony: a great tree with a spiral stair climbs through three floors of teal arches under a glass roof, above exhibit displays showing a cloud of tumbling cubes, a sunlit gold sphere, a tiled slab, a flow volume and a sine-relief box.">
   <img src="docs/assets/readme/gallery-mirror-portal.jpg" width="49%"
        alt="A row of portal frames along a top-floor wall, each showing the gallery from its own angle; the nearest shows the Moth standing before the tree's canopy.">
 </p>
