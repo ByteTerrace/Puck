@@ -709,8 +709,10 @@ The common mathematical abbreviations are accepted spellings of their canonical 
 `sqrt` (`squareRoot`), `abs` (`absolute`), `sin` (`sine`), `cos` (`cosine`), `asin` (`arcSine`), `acos` (`arcCosine`),
 `atan` (`arcTangent`), `atan2` (`arcTangent2`), `hypot` (`hypotenuse`), `ceil` (`ceiling`) and `pow` (`power`),
 from `ExpressionVocabulary.Aliases`, and in a document value `fract` and `frac` (`fraction`). Each lowers to the
-canonical name before anything reads the call, so the two spellings compile alike. `min` and `max` are not
-aliases: the rule language spells its reductions with them.
+canonical name before anything reads the call, so the two spellings compile alike, in a document value, a rule operand
+and a shade program ([one function for a value and a shade program](#one-function-a-value-and-a-shade-program)). `min`
+and `max` are not aliases: the rule language spells its reductions with them, a document value spells them `minimum`
+and `maximum`, and a shade program reads either spelling.
 
 This is why there is no `//` integer-division operator: `//` opens a line comment (`PuckWhiteSpaceParser` skips it
 everywhere, not only at statement starts), so `a // b` can only ever read as `a` followed by a comment. `floorDivide(a, b)` is the spelling of
@@ -840,6 +842,38 @@ noise converges on its mean instead of shimmering. `pixel` is the footprint in t
 by 4 passes `pixel: surface.footprint * 4`, as the edge helpers do. `filterScale` is 1 by default, blurs sooner above it,
 and keeps every octave at any distance at 0. The shade language has no branch that skips work, so a faded octave still
 runs its lattice, and the fade costs a smoothstep and a multiply an octave.
+
+## One function, a value and a shade program
+
+A `function` serves a document value and a shade program alike when its body uses only words both read. Neither
+language has a variant spelling of its own: `sin` and `sine`, `sqrt` and `squareRoot`, `abs` and `absolute`, `pow` and
+`power`, `ceil` and `ceiling`, `asin`, `acos`, `atan` and `atan2` with their long names, `minimum` and `maximum` (which
+a shade program also spells `min` and `max`) are the same call in both. The words a body can share:
+
+- Arithmetic and comparison operators, the conditional, `let name = value in body`, and a call of another `function`.
+- `floor`, `round`, `fraction` (`fract`, `frac`), `clamp`, `sign`, `hypotenuse` and a two-argument `logarithm`, and the
+  constant `pi`. A shade program lowers `fraction`, `clamp`, `sign`, `hypotenuse` and `logarithm` to the operations that
+  make them, so no shade word is added for them, and `round` is one operation that rounds halves to even, as the
+  document's `round` does.
+- A component of a vector or an array, read as `.x`, `.y`, `.z` and `.w` or by a whole-number index (`v[0]` to `v[3]`).
+  A document reads both on a compile-time array, and a shade program on a vector.
+
+The words that differ are the ones only one side has:
+
+- A shade program alone reads the stamp (`surface.*`, `material.*`, `light.*`, `compose.*`, `lanes.*`, `clock`) and
+  names the operations of its table (`mix`, `smoothstep`, `saturate`, `select`, `lattice`, `cells`, `normalize`,
+  `cross`, `tilt`, ...). A function using one of them is a shade function; called from a value it is refused by name.
+- A document alone has the collection builtins (`map`, `filter`, `range`, `concat`, ...), text, records, `with` and the
+  integer family (`greatestCommonDivisor`, `hexIndex`, ...). A shade program reads them only on a structural value,
+  where they compute while the document compiles (`reduce` over a structural array unrolls); otherwise it refuses by
+  name.
+- `min` and `max` are the shade spelling and the rule language's reductions, and a document value spells them
+  `minimum` and `maximum`; a shade program reads both spellings.
+- `length` counts a document array's elements and is the Euclidean norm of a shade vector.
+
+A name bound to a value (a template parameter, a `let`, a loop variable) hides a `function` of the same name in its
+scope, as the innermost binding of a name wins everywhere else in the language; calling it is refused with the two
+names (PUCK041 in a value, PUCK126 in a shade program).
 
 ## A section written twice composes
 

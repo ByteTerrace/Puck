@@ -453,7 +453,11 @@ public sealed partial class SdfShadeProgram {
                     var input = SdfShadeOps.Inputs.ToList().FindIndex(match: i => (i.Name == expression.Name));
                     if (input < 0) { Fail(code: "PUCK126", message: $"Unknown shade stamp member '{expression.Name}'."); }
                     var field = SdfShadeOps.Inputs[input];
-                    if (field.AfterSurface && (phase == SdfShadePhase.Surface)) { Fail(code: "PUCK126", message: $"'{field.Name}' is available after the surface phase."); }
+                    if (field.AfterSurface && (phase == SdfShadePhase.Surface)) {
+                        var material = $"material.{field.Name[(field.Name.IndexOf(value: '.') + 1)..]}";
+
+                        Fail(code: "PUCK126", message: $"'{field.Name}' is available after the surface phase.{(SdfShadeOps.Inputs.Any(predicate: i => (i.Name == material)) ? $" Read '{material}' in the surface phase." : string.Empty)}");
+                    }
                     if ((field.Phase is { } required) && (phase != required)) { Fail(code: "PUCK126", message: $"'{field.Name}' is available only in {required}."); }
                     type = field.Type; immediate = ((uint)input); break;
                 case SdfShadeOp.Component:

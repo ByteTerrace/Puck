@@ -165,7 +165,7 @@ public sealed partial class SdfShadeProgram {
 
                         return Each(width: width, row: i => Select(Make(SdfShadeOp.Equal, At(value: clamped, index: i), At(value: A(), index: i)), Row(rows: da, index: i), null));
                     // Piecewise constant: flat on both sides of every step.
-                    case SdfShadeOp.Floor or SdfShadeOp.Ceil or SdfShadeOp.Step or SdfShadeOp.Equal or SdfShadeOp.Less or SdfShadeOp.LessEqual:
+                    case SdfShadeOp.Floor or SdfShadeOp.Ceil or SdfShadeOp.Round or SdfShadeOp.Step or SdfShadeOp.Equal or SdfShadeOp.Less or SdfShadeOp.LessEqual:
                         return null;
                     case SdfShadeOp.Mix:
                         return Rows(node: compiler.Make(SdfShadeOp.Add, a!, compiler.Make(SdfShadeOp.Multiply, compiler.Make(SdfShadeOp.Subtract, b!, a!), node.Args[2])));

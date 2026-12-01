@@ -228,6 +228,14 @@ public static partial class DocumentLowering {
 
                     return walked;
                 }
+                // The same dotted name over a binding holding an array reads a component: `v.y` is `v[1]`.
+                if ((QualifiedName.Parse(text: ident.Name) is { IsQualified: true, Head.Length: > 0, Segments.Count: 2 } twoPart) &&
+                    scope.TryEvaluateBinding(fieldKey: null, name: twoPart.Head, value: out var vectorHead) && (vectorHead is JsonArray vectorValue) &&
+                    TryComponent(member: twoPart.Segments[1], index: out var componentIndex)) {
+                    owned = false;
+
+                    return ReadComponent(vector: vectorValue, index: componentIndex, member: twoPart.Segments[1], span: ident.Span, scope: scope);
+                }
                 if (scope.TryQualify(qualified: out var instanceName, reference: ident.Name)) {
                     return JsonValue.Create(value: instanceName);
                 }
@@ -255,6 +263,12 @@ public static partial class DocumentLowering {
 
                     return (members.TryGetPropertyValue(jsonNode: out var member, propertyName: memberAccess.Member) ? member : null);
                 }
+                // A binding holding an array reads a component, as `binding[0]` does: `.x` is its first element.
+                if ((target is JsonArray vector) && TryComponent(member: memberAccess.Member, index: out var component)) {
+                    owned = false;
+
+                    return ReadComponent(vector: vector, index: component, member: memberAccess.Member, span: memberAccess.Span, scope: scope);
+                }
                 // A name a module instance of this scope declares: `alias.name`.
                 if (scope.TryQualify(qualified: out var instanceMember, reference: qualified)) {
                     return JsonValue.Create(value: instanceMember);
@@ -267,15 +281,22 @@ public static partial class DocumentLowering {
                         return JsonValue.Create(value: nestedMember);
                     }
                     // Any other object read at compile time, such as `legend[glyph].noun`, reads its member the same way.
-                    if (EvaluateValue(expr: memberAccess.Target, scope: scope) is JsonObject read) {
+                    var read = EvaluateValue(expr: memberAccess.Target, scope: scope);
+
+                    if (read is JsonObject readObject) {
                         owned = false;
 
-                        return (read.TryGetPropertyValue(jsonNode: out var readMember, propertyName: memberAccess.Member) ? readMember : null);
+                        return (readObject.TryGetPropertyValue(jsonNode: out var readMember, propertyName: memberAccess.Member) ? readMember : null);
+                    }
+                    if ((read is JsonArray readVector) && TryComponent(member: memberAccess.Member, index: out var readComponent)) {
+                        owned = false;
+
+                        return ReadComponent(vector: readVector, index: readComponent, member: memberAccess.Member, span: memberAccess.Span, scope: scope);
                     }
                     scope.Diagnostics.ReportError(
                         code: PuckDiagnosticCodes.IndexRefused,
                         message: DiagnosticText.Compose(
-                            fix: "Read a member of an object the document computes at compile time, such as a 'let' bound to an object literal",
+                            fix: "Read a member of an object the document computes at compile time, such as a 'let' bound to an object literal, or '.x', '.y', '.z' or '.w' of an array",
                             problem: $"The member '{memberAccess.Member}' is read from something that is not an object known at compile time"
                         ),
                         span: memberAccess.Span
@@ -443,6 +464,11 @@ public static partial class DocumentLowering {
                         !scope.Templates.ContainsKey(key: call.Name) &&
                         !scope.Vocabulary.NamesArm(callName: call.Name)
                     ) {
+                        if (ValueCalledAsFunction(call: call, scope: scope) is { } hidden) {
+                            scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.BuiltinRefused, message: hidden, span: call.Span);
+
+                            return null;
+                        }
                         var hint = ((DocumentBuiltins.SpellingFor(written: call.Name) is { } spelling)
                             ? $" Write '{spelling}' instead."
                             : DocumentNearestNames.Suggestion(
@@ -572,6 +598,37 @@ public static partial class DocumentLowering {
         ArgumentNullException.ThrowIfNull(argument: scope);
 
         return ((!scope.Locals.ContainsKey(key: name) && scope.Constants.TryGetValue(key: name, value: out var value) && (value is FunctionExpressionNode function)) ? function : null);
+    }
+    /// <summary>Explains a call whose name is bound, in the innermost scope that binds it, to a value rather than a
+    /// function. The innermost binding wins, so a parameter, a <c>let</c> or a loop variable hides a function of the same
+    /// name, and a value cannot be called.</summary>
+    /// <param name="call">The call.</param>
+    /// <param name="scope">The lowering scope the call is read in.</param>
+    /// <param name="valueIs">What the binding is, in words, when the caller knows more than its expression shows (a
+    /// vocabulary's own binding of a template parameter); <see langword="null"/> to quote the bound expression.</param>
+    /// <returns>The message, naming the value and, when one is visible where the value was bound, the function it hides;
+    /// <see langword="null"/> when the name is bound to no value.</returns>
+    /// <param name="where">Where the call stands, such as <c> at line 4, column 9</c>, for a message the use site does not
+    /// locate; empty when the diagnostic's own span does.</param>
+    public static string? ValueCalledAsFunction(CallExpressionNode call, DocumentScope scope, string? valueIs = null, string where = "") {
+        ArgumentNullException.ThrowIfNull(argument: call);
+        ArgumentNullException.ThrowIfNull(argument: scope);
+        string what;
+        FunctionExpressionNode? hidden = null;
+
+        if (scope.Locals.TryGetValue(key: call.Name, value: out var local)) {
+            what = (valueIs ?? $"a local value ({local?.ToJsonString() ?? "null"})");
+        } else if (scope.TryGetExpression(name: call.Name, expression: out var bound, lexical: out var lexical) && (bound is not null) && (bound is not FunctionExpressionNode)) {
+            hidden = FunctionNamed(name: call.Name, scope: lexical);
+            what = (valueIs ?? $"the value '{ExpressionDescription.Quote(expression: bound)}'");
+        } else {
+            return null;
+        }
+
+        return DiagnosticText.Compose(
+            fix: "Rename the value or the function so the two names differ; the innermost binding of a name wins, and a value cannot be called",
+            problem: $"'{call.Name}'{where} is called like a function, but here it names {what}{((hidden is null) ? ", which hides any function of that name" : $", which hides the function '{call.Name}' declared at line {hidden.Span.Line.ToString(provider: CultureInfo.InvariantCulture)}")}"
+        );
     }
     /// <summary>Matches a call's arguments to a function's parameters: positional arguments in order, then named ones by
     /// name, and a parameter no argument supplies takes its default. A missing argument, a name no parameter has, a
@@ -1310,6 +1367,26 @@ public static partial class DocumentLowering {
             span: bin.Span
         );
     }
+    // `.x`, `.y`, `.z` and `.w` name an array's first four elements, as a shade program reads a vector's components. A
+    // rule operand's member read reaches here as an index by the member's name.
+    private static bool TryComponent(string member, out int index) {
+        index = ((member.Length == 1) ? "xyzw".IndexOf(value: member[0]) : -1);
+
+        return (index >= 0);
+    }
+    private static JsonNode? ReadComponent(JsonArray vector, int index, string member, SourceSpan span, DocumentScope scope) {
+        if (index < vector.Count) { return vector[index]; }
+        scope.Diagnostics.ReportError(
+            code: PuckDiagnosticCodes.IndexRefused,
+            message: DiagnosticText.Compose(
+                fix: "Read a component the array holds: '.x' is its first element, '.y' its second, '.z' its third and '.w' its fourth",
+                problem: $"The component '.{member}' is read from an array that holds {vector.Count.ToString(provider: CultureInfo.InvariantCulture)} elements"
+            ),
+            span: span
+        );
+
+        return null;
+    }
     private static JsonNode? EvaluateIndex(IndexExpressionNode indexed, DocumentScope scope, string? fieldKey) {
         var target = EvaluateValue(
             expr: indexed.Target,
@@ -1331,6 +1408,9 @@ public static partial class DocumentLowering {
                 propertyName: name
             );
             return member;
+        }
+        if ((target is JsonArray vector) && (index is JsonValue component) && component.TryGetValue<string>(value: out var letter) && TryComponent(member: letter, index: out var at)) {
+            return ReadComponent(vector: vector, index: at, member: letter, span: indexed.Span, scope: scope);
         }
 
         // A string indexes like the array of its UTF-16 code units, the unit length(value) counts, and yields the
