@@ -34,7 +34,8 @@ public readonly record struct FixedContactPush(FixedVector3 Normal, FixedQ4816 P
 /// <summary>An analytic fixed-point static collider.</summary>
 /// <remarks>A sphere carries its radius in <see cref="Extent"/>.X, an axis-aligned box carries world-axis
 /// half-extents, an oriented box carries its own half-extents and the unit <see cref="Rotation"/> that turns its axes
-/// into world space. A cylinder carries radius in X/Z and half-height in Y, with the same local-to-world rotation.
+/// into world space. A cylinder carries its core's radius in X/Z and half-height in Y, with the same local-to-world
+/// rotation, the 45-degree rim cut of its core in Chamfer and the sphere its core is offset by in Radius.
 /// A rounded box carries inner half-extents in Extent and the spherical offset in Radius.
 /// A chamfered box carries the drawing builder's inset half-extents, inset Chamfer and final Radius offset.
 /// A superellipsoid carries its per-axis radii in Extent, its Lp Exponent, the spherical offset in Radius and, swept along
@@ -215,19 +216,14 @@ public readonly record struct FixedStaticCollider(FixedStaticColliderKind Kind, 
         }
 
         // Each axis is a signed world unit, so the projection below only permutes the half-extents, exactly.
-        return AxisAlignedBox(
-            center: center,
-            halfExtents: new FixedVector3(
-                X: (((FixedQ4816.Abs(value: axisX.X) * halfExtents.X) + (FixedQ4816.Abs(value: axisY.X) * halfExtents.Y)) + (FixedQ4816.Abs(value: axisZ.X) * halfExtents.Z)),
-                Y: (((FixedQ4816.Abs(value: axisX.Y) * halfExtents.X) + (FixedQ4816.Abs(value: axisY.Y) * halfExtents.Y)) + (FixedQ4816.Abs(value: axisZ.Y) * halfExtents.Z)),
-                Z: (((FixedQ4816.Abs(value: axisX.Z) * halfExtents.X) + (FixedQ4816.Abs(value: axisY.Z) * halfExtents.Y)) + (FixedQ4816.Abs(value: axisZ.Z) * halfExtents.Z))
-            )
-        );
+        return AxisAlignedBox(center: center, halfExtents: FixedAabb.OrientedHalfExtent(axisX: axisX, axisY: axisY, axisZ: axisZ, halfExtent: halfExtents));
     }
 
-    // A rotated unit axis that lands exactly on a world axis: two of its components are exactly zero and the third is
-    // exactly one in magnitude.
-    internal static bool IsWorldAxis(FixedVector3 axis) =>
+    /// <summary>Returns whether a unit axis lies exactly on a world axis: two of its components are exactly zero and the
+    /// third is exactly one in magnitude, so a box turned onto such axes is a world-axis box with permuted extents.</summary>
+    /// <param name="axis">The axis.</param>
+    /// <returns><see langword="true"/> when the axis is a signed world unit vector.</returns>
+    public static bool IsWorldAxis(FixedVector3 axis) =>
         ((((((axis.X == FixedQ4816.Zero) ? 1 : 0) + ((axis.Y == FixedQ4816.Zero) ? 1 : 0)) + ((axis.Z == FixedQ4816.Zero) ? 1 : 0)) == 2) &&
          (FixedVector3.L1Norm(value: axis) == FixedQ4816.One));
 
@@ -238,15 +234,21 @@ public readonly record struct FixedStaticCollider(FixedStaticColliderKind Kind, 
             Extent: normal,
             Kind: FixedStaticColliderKind.HalfSpace
         );
-    /// <summary>Creates a capped circular cylinder, including a thin disc.</summary>
+    /// <summary>Creates a capped circular cylinder, including a thin disc: a core whose rims a 45-degree chamfer may cut,
+    /// offset by a sphere. A drawn cylinder rounded by <c>r</c> is the core inset by <c>r</c> offset by <c>r</c>, and a
+    /// margin adds to the offset.</summary>
     /// <param name="center">The cylinder center.</param>
-    /// <param name="radius">The circular radius.</param>
-    /// <param name="halfHeight">The half-height along local Y.</param>
+    /// <param name="radius">The core's circular radius, in metres.</param>
+    /// <param name="halfHeight">The core's half-height along local Y, in metres.</param>
     /// <param name="rotation">The cylinder-to-world rotation.</param>
+    /// <param name="chamfer">The leg, in metres, of the 45-degree cut across each rim of the core (the revolved chamfered
+    /// rectangle); zero for sharp rims, and at most the lesser of the radius and half-height.</param>
+    /// <param name="offset">The radius, in metres, of the sphere the core is offset by; zero for none.</param>
     /// <returns>The cylinder collider.</returns>
-    public static FixedStaticCollider Cylinder(FixedVector3 center, FixedQ4816 radius, FixedQ4816 halfHeight, FixedQuaternion rotation) =>
+    public static FixedStaticCollider Cylinder(FixedVector3 center, FixedQ4816 radius, FixedQ4816 halfHeight, FixedQuaternion rotation, FixedQ4816 chamfer = default, FixedQ4816 offset = default) =>
         new(Kind: FixedStaticColliderKind.Cylinder, Center: center,
-            Extent: new FixedVector3(X: radius, Y: halfHeight, Z: radius), Rotation: rotation.Normalize());
+            Extent: new FixedVector3(X: radius, Y: halfHeight, Z: radius), Rotation: rotation.Normalize(), Radius: offset,
+            Chamfer: FixedQ4816.Clamp(value: chamfer, minimum: FixedQ4816.Zero, maximum: FixedQ4816.Min(x: radius, y: halfHeight)));
     /// <summary>Creates a static sphere.</summary>
     public static FixedStaticCollider Sphere(FixedVector3 center, FixedQ4816 radius) =>
         new(
@@ -272,9 +274,7 @@ public readonly record struct FixedStaticCollider(FixedStaticColliderKind Kind, 
         if (Kind is FixedStaticColliderKind.ChamferedBox or FixedStaticColliderKind.Superellipsoid) {
             point = FixedConvexGeometry.Support(collider: in this, direction: local);
         } else if (Kind == FixedStaticColliderKind.Cylinder) {
-            var radial = (new FixedVector3(X: local.X, Y: FixedQ4816.Zero, Z: local.Z).Normalize() * Extent.X);
-
-            point = (radial + (FixedVector3.UnitY * ((local.Y == FixedQ4816.Zero) ? FixedQ4816.Zero : FixedQ4816.CopySign(Extent.Y, local.Y))));
+            point = FixedCylinderContact.Support(cylinder: in this, direction: local);
         } else {
             point = new FixedVector3(
                 X: ((local.X == FixedQ4816.Zero) ? FixedQ4816.Zero : FixedQ4816.CopySign(Extent.X, local.X)),
@@ -313,10 +313,10 @@ public readonly record struct FixedStaticCollider(FixedStaticColliderKind Kind, 
     /// <returns>The padded box; <see cref="FixedAabb.Everywhere"/> for a solid without bounds, which may meet any body.</returns>
     public FixedAabb WorldBox() => ((WorldHalfExtent() is { } extent) ? FixedAabb.FromCenter(center: Center, extent: extent) : FixedAabb.Everywhere);
     // A solid turned by Rotation reaches no further than this along each of its own axes about Center, unpadded: the
-    // outer face of a rounded box, the support of a chamfered box or superellipsoid (both symmetric about Center), and
-    // Extent for an oriented box, a cylinder's radius and half-height, or a field's frame.
+    // outer face of a rounded box or offset cylinder, the support of a chamfered box or superellipsoid (both symmetric
+    // about Center), and Extent for an oriented box or a field's frame.
     internal FixedVector3 LocalHalfExtent() => Kind switch {
-        FixedStaticColliderKind.RoundedBox => (Extent + new FixedVector3(X: Radius, Y: Radius, Z: Radius)),
+        FixedStaticColliderKind.RoundedBox or FixedStaticColliderKind.Cylinder => (Extent + new FixedVector3(X: Radius, Y: Radius, Z: Radius)),
         FixedStaticColliderKind.ChamferedBox or FixedStaticColliderKind.Superellipsoid => new FixedVector3(
             X: FixedQ4816.Abs(value: FixedConvexGeometry.Support(collider: in this, direction: FixedVector3.UnitX).X),
             Y: FixedQ4816.Abs(value: FixedConvexGeometry.Support(collider: in this, direction: FixedVector3.UnitY).Y),

@@ -1,0 +1,91 @@
+// Contact courses: the pieces a world lays out to try how bodies meet ground. Step-ups in a row, slabs tilted to a row
+// of angles, stair flights, and drums whose rims are sharp, rounded or chamfered, each the shapes of one creation. A
+// module library: it hands its importers shape templates and emits no document. Each template takes the palette slots
+// its pieces wear, so a world brings its own palette.
+//
+// Every piece is authored in the creation frame: a course runs along +X, each item's foot line at z 0, and the item
+// climbs north toward -Z, the way a walker at yaw 0 faces. A world places the creation where the course begins and
+// marks it `solid`. What each item tests is the body's own tuning (a kit's `stepHeight` and the world's
+// `collision.maxSlopeDegrees`), so the same course reads at any size of walker.
+
+// A row of step-ups, one block per height, `spacing` apart along +X from `x`, each `width` across and `depth` deep
+// toward -Z from its foot line.
+template stepUpRow(material, heights, x = 0, spacing = 3, width = 2.4, depth = 3) {
+  for (h, k) in heights {
+    shape Box $"step-{k}" {
+      material: material
+      position [(x + (spacing * k)), (h / 2), (0 - (depth / 2))]
+      scale [(width / 2), (h / 2), (depth / 2)]
+    }
+  }
+}
+
+// A row of slabs, one per angle in degrees, `spacing` apart along +X from `x`: each slab's top face passes through the
+// row's foot line and climbs north at its angle over `length` metres of slope, its low end sunk into the floor. A slab
+// steeper than `limit` degrees wears `steep`, so the angle a walker can no longer climb reads at a glance.
+template slopeRow(material, steep, angles, limit, x = 0, spacing = 3, width = 2.4, length = 3, thickness = 0.4) {
+  for (a, k) in angles {
+    let rise = slopeTop(a, 1)
+    let run = slopeRun(a, 1)
+
+    shape Box $"slope-{a}" {
+      material: ((a <= limit) ? material : steep)
+      position [
+        (x + (spacing * k)),
+        (((length / 2) * rise) - ((thickness / 2) * run)),
+        (0 - (((length / 2) * run) + ((thickness / 2) * rise)))
+      ]
+      rotation: rotate([1, 0, 0], a)
+      scale [(width / 2), (thickness / 2), (length / 2)]
+    }
+  }
+}
+// How high and how far north a slope of `a` degrees and `length` metres reaches: a board or a camera stands past it.
+function slopeTop(a, length = 3) = (length * sine(a * 0.017453292519943295))
+function slopeRun(a, length = 3) = (length * cosine(a * 0.017453292519943295))
+
+// A flight of `treads` steps at `x`, each `riser` higher and `treadDepth` deeper toward -Z than the last, every tread
+// solid to the floor, then a landing `landingDepth` deep at the top that wears `landing`. `name` keeps two flights'
+// shapes apart in one creation.
+template stairFlight(name, material, landing, x, riser, treads = 8, treadDepth = 0.4, width = 2.4, landingDepth = 2) {
+  for n in range(1, (treads + 1)) {
+    shape Box $"{name}-tread-{n}" {
+      material: material
+      position [x, ((riser * n) / 2), (0 - ((treadDepth * (n - 1)) + (treadDepth / 2)))]
+      scale [(width / 2), ((riser * n) / 2), (treadDepth / 2)]
+    }
+  }
+  shape Box $"{name}-landing" {
+    material: landing
+    position [x, ((riser * treads) / 2), (0 - ((treadDepth * treads) + (landingDepth / 2)))]
+    scale [(width / 2), ((riser * treads) / 2), (landingDepth / 2)]
+  }
+}
+
+// A row of drums standing on the floor `spacing` apart along +X from `x`, each centred `depth` north of the foot line:
+// `rims` lists each drum's { radius, height, rounding, chamfer } (zero for none), so a sharp, a rounded and a chamfered
+// rim stand side by side. A walker steps onto a low drum's top and brushes past a tall one's side; contact meets the
+// drawn rim either way.
+template drumRow(material, rims, x = 0, spacing = 3, depth = 1.5) {
+  for (rim, k) in rims {
+    shape Cylinder $"drum-{k}" {
+      material: material
+      position [(x + (spacing * k)), (rim.height / 2), (0 - depth)]
+      scale [rim.radius, (rim.height / 2), rim.radius]
+      rounding: rim.rounding
+      chamfer: rim.chamfer
+    }
+  }
+}
+
+// A row of upright walls across the course, `spacing` apart toward -Z from `z`, each `width` across, `height` tall and
+// `thickness` thick: a body running or flung through them must stop at the first, however thin (the certified sweep).
+template wallRow(material, thicknesses, z = 0, width = 2.4, height = 2, spacing = 1.5) {
+  for (t, k) in thicknesses {
+    shape Box $"wall-{k}" {
+      material: material
+      position [0, (height / 2), (z - (spacing * k))]
+      scale [(width / 2), (height / 2), (t / 2)]
+    }
+  }
+}

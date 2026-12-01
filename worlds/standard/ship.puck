@@ -392,12 +392,5 @@ template shipLook(name = "ship", hull = "#E8DCC4", trim = "#C5533A", metal = "#4
     }
   }
 
-  looks [
-    {
-      name: name
-      scale: 1
-      source: creation(prototypeId: name)
-      motion { cues [], replayFrames: false, secondsPerFrame: 0 }
-    }
-  ]
+  looks: stillLooks([name])
 }

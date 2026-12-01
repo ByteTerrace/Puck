@@ -173,18 +173,8 @@ public sealed partial class StateArena {
         var end = (layout.CellStart + extent);
 
         while (position < extent) {
-            slot = CellSlotAt(layout: layout, position: position);
-            var wordIndex = (slot >> 6);
-            var word = m_presence[wordIndex] & (ulong.MaxValue << (slot & 63));
-
-            while ((word == 0UL) && (((wordIndex + 1) * 64) < end)) {
-                word = m_presence[++wordIndex];
-            }
-            if (word == 0UL) {
-                break;
-            }
-            slot = ((wordIndex * 64) + System.Numerics.BitOperations.TrailingZeroCount(value: word));
-            if (slot >= end) {
+            slot = BitWords.NextMember(end: end, from: CellSlotAt(layout: layout, position: position), words: m_presence);
+            if (slot < 0) {
                 break;
             }
             position = (slot - layout.CellStart);

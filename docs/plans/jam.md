@@ -27,4 +27,34 @@ standard module the lab, the gallery and any author compose.
 
 ## Landed
 
-None yet.
+- **Rules engine** (`jam-rules`): a binding's verdict cache names only its own family member's rows, so one station's move no longer
+  unseats every station's verdicts (board-games-stress: version-door skips 138194 to 868432 of 1663495 evaluations over
+  1801 ticks, state hash unchanged); a search judge's fresh latch mints no binding entries; per-tick allocations of the
+  rules and search parts cut (TickSearch 2798 to 1126 bytes a tick). The benchmark reads the rule, search and arena
+  counters, keeps the measured rule sheet per chapter and reports the bytes each frame-thread part allocates. One
+  next-member scan over bit words (`BitWords.NextMember`, `NextAbsent`) replaces four copies. The standard gains
+  `timers.puck` (a lapsing flag, which can hold a body's drive, and a repeating timer with a cue), which marks' ping
+  now uses, and the rules lab (`worlds/debug/labs/rules.puck`) composes ordering, a capped sweep, a fixpoint group,
+  the timers and a drive hold. `puck test --reproduce` passes on the rules lab, board-games-stress and chess-tests.
+- **Physics and contact** (`jam-physics`): rounded and chamfered cylinders and turned solid screens collide as drawn
+  (`FixedCylinderContact`, `WorldColliderSet.ScreenCollider`, `FixedQuaternion.FromBasis`); an unproved field solve
+  tries three slabs before it gives up, so a body just clear of a slope is proved clear; the contact kernels' two
+  ternary searches are one golden-section `FixedLineSearch`; the standard gains `contact-course.puck`, `rigidPiece`
+  and `stillLooks`, and the physics lab (`worlds/debug/labs/physics.puck`) composes them. Headless, the Moth stands on
+  every low drum's top whatever its rim. In the same lab the rolled balls leave the floor and fall without bound, and a
+  4-high crate stack settles 2 cm, both briefed to the physics continuation.
+- **Client/server** (Steam Machine partner): `puck benchmark serve` stages a pair across a LAN and `--pair-bundle`
+  joins it; the stager adds only the arrival kinds a world lacks; the Steam Machine has a device profile (60 fps at
+  1920 by 1080, 6 GiB device and 8 GiB host); the wire key derives from the protocol's source. A Steam Machine seat
+  played the whole `gallery-quick` route against a `gallery-root` authority on the RTX 4070. Every correction lands in
+  the carriers, every restore is inexact and the authority's clock falls behind the seat's, which the partner's
+  prediction lane takes next.
+- **Shade edit loop** (`jam-shade`): retired specialized shade units park in a bounded `ContentAddressedLruCache`
+  (`ParkedShadeCapacity = 32`) keyed by `SdfShadeKernels.Identity` (cleared on interpreter change and device loss),
+  so reverting a shade edit publishes the parked unit at once with no recompile; `SdfWorldTables.HostGlassRevision`
+  and `UpdateGlassMaterials` derive glass shade programs and identities per host glass draw's own materials in one
+  cached walk (never null) and feed `PrepareShade`'s change key; `SdfShadeHlsl` generates both tiers' `Constant`,
+  `Parameter`, `Input` and `Component` arms from one `SpecialOps` table and routes all stage hooks through
+  `sdfShadeHeader`, with `ShadeTierEquivalenceTests` extended to execute the real generated HLSL over every shade
+  admitted by `gallery-root.puck` and `tree.puck`. Builds, shader regeneration, and the tree-lab edit-and-revert and
+  pinned-exposure tier stills wait for the lead.

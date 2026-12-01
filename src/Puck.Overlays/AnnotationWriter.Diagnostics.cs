@@ -6,13 +6,12 @@ namespace Puck.Overlays;
 /// <param name="Id">Finding id, shared with the report.</param>
 /// <param name="Anchor">Projected witness.</param>
 /// <param name="Evidence">Protected x, y, width, height.</param>
-/// <param name="Amber">Whether the suspicion uses amber instead of red.</param>
 /// <param name="Occluded">Whether depth proves the witness hidden.</param>
 /// <param name="Offscreen">Whether the witness docks at the viewport edge.</param>
 /// <param name="DepthDelta">Occluding depth difference, metres.</param>
 /// <param name="CaliperEnd">Optional support caliper endpoint.</param>
 /// <param name="NormalDirection">Projected contact normal, displayed outside the evidence.</param>
-public sealed record DiagnosticOverlayPin(string Id, Vector2 Anchor, Vector4 Evidence, bool Amber, bool Occluded,
+public sealed record DiagnosticOverlayPin(string Id, Vector2 Anchor, Vector4 Evidence, bool Occluded,
     bool Offscreen, float DepthDelta, Vector2? CaliperEnd = null, Vector2 NormalDirection = default);
 
 /// <summary>One retained frame's diagnostic presentation.</summary>
@@ -71,7 +70,7 @@ public sealed partial class AnnotationWriter {
         var viewport = frame.Viewport;
         foreach (var pin in frame.Pins) {
             if (count == MaxDiagnosticPins) { break; }
-            var role = pin.Amber ? OverlayColorRole.Warning : OverlayColorRole.Danger;
+            var role = OverlayColorRole.Danger;
             var minimum = new Vector2(viewport.X, viewport.Y) + new Vector2(18) / dims;
             var maximum = Vector2.Max(minimum, new Vector2(viewport.X + viewport.Z, viewport.Y + viewport.W) - new Vector2(18) / dims);
             var label = pin.Occluded ? $"{pin.Id} +{pin.DepthDelta:0.00}m behind" : pin.Id;
