@@ -479,15 +479,23 @@ internal sealed class WorldShadeLowering {
                 return value;
             case DocumentBoundExpression argument:
                 return Expression(argument.Source, argument.Scope, expected);
+            case UnitAnnotationNode annotated:
+                return (TryStructuralLiteral(expected: expected, expression: annotated, literal: out var unitLiteral, scope: scope)
+                    ? unitLiteral
+                    : Expression(annotated.Value, scope, expected));
             case Runtime parameter:
                 return Slot(parameter: parameter.Parameter, expected: expected);
             case IdentifierExpressionNode id:
-                if ((id.Name.Length > 2) && (id.Name[^2] == '.') && ("xyzw".IndexOf(value: id.Name[^1]) is var channel) && (channel >= 0)) {
-                    var parent = id.Name[..^2];
-                    var target = (scope.TryGetExpression(expression: out var selected, lexical: out var selectedScope, name: parent)
-                        ? Expression(selected!, selectedScope) : Read(parent));
+                if ((id.Name.Length > 2) && (id.Name[^2] == '.') && DocumentLowering.TryComponentIndex(member: id.Name[^1..], index: out var channel)) {
+                    var parent = new IdentifierExpressionNode(Name: id.Name[..^2]) with { Offset = id.Offset, Length = (id.Length - 2), Line = id.Line, Column = id.Column };
 
-                    return new("component", [target], Name: channel.ToString(provider: CultureInfo.InvariantCulture));
+                    return LowerIndex(
+                        expected: expected,
+                        index: new LiteralExpressionNode(Value: channel),
+                        scope: scope,
+                        site: id,
+                        target: parent
+                    );
                 }
                 if (scope.Locals.TryGetValue(key: id.Name, value: out var local)) { return Local(local: local, expected: expected); }
                 if (scope.TryGetExpression(id.Name, out var declared, out var lexical)) {
@@ -499,9 +507,15 @@ internal sealed class WorldShadeLowering {
                 return Read(at: id, name: id.Name);
             case MemberAccessExpressionNode member:
                 if ((Qualified(node: member) is { } qualified) && SdfShadeOps.Inputs.Any(predicate: i => (i.Name == qualified))) { return Read(at: member, name: qualified); }
-                if ((member.Target is IndexExpressionNode or MemberAccessExpressionNode) && TryStructuralLiteral(expected: expected, expression: member, literal: out var record, scope: scope)) { return record; }
-                if ((member.Member.Length == 1) && ("xyzw".IndexOf(value: member.Member[0]) is var component) && (component >= 0)) {
-                    return new("component", [Expression(member.Target, scope)], Name: component.ToString(provider: CultureInfo.InvariantCulture));
+                if (TryStructuralLiteral(expected: expected, expression: member, literal: out var record, scope: scope)) { return record; }
+                if (DocumentLowering.TryComponentIndex(member: member.Member, index: out var component)) {
+                    return LowerIndex(
+                        expected: expected,
+                        index: new LiteralExpressionNode(Value: component),
+                        scope: scope,
+                        site: member,
+                        target: member.Target
+                    );
                 }
                 return Read(at: member, name: (Qualified(node: member) ?? member.Member));
             case IndexExpressionNode index when (Qualified(node: index.Target) is "lanes.slot" or "lanes.world"):
@@ -510,15 +524,9 @@ internal sealed class WorldShadeLowering {
                     throw new SdfShadeException(code: "PUCK127", message: DiagnosticText.Compose(example: "'lanes.slot[2]'", fix: "Index with a whole number from 0 to 3 that is known when the program is compiled", problem: "A shade lane selector is not a whole number from 0 to 3"));
                 }
                 return Read(name: $"{Qualified(node: index.Target)}{lane}");
-            case IndexExpressionNode structuralIndex when TryStructuralLiteral(expected: expected, expression: structuralIndex, literal: out var item, scope: scope):
-                return item;
-            // A vector's component by a number the compiler knows: `v[0]` is `v.x`.
+            // A vector's component by a number the compiler knows: `v[0]` and `v.x` share this one path.
             case IndexExpressionNode vector:
-                var position = DocumentLowering.EvaluateValue(RequireStructural(expression: vector.Index, scope: scope), scope);
-                if (!int.TryParse(position?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var ordinal) || (ordinal is < 0 or > 3)) {
-                    throw new SdfShadeException(code: "PUCK127", message: DiagnosticText.Compose(example: "'v[1]' or 'v.y'", fix: "Index a vector with a whole number from 0 to 3 that is known when the program is compiled", problem: $"A shade vector is indexed by something other than 0, 1, 2 or 3{Where(expression: vector)}"));
-                }
-                return new("component", [Expression(vector.Target, scope)], Name: ordinal.ToString(provider: CultureInfo.InvariantCulture));
+                return LowerIndex(expected: expected, index: vector.Index, scope: scope, site: vector, target: vector.Target);
             // `let x = value in body`: the value is bound for the body alone, as a shade `let` binds it for a phase.
             case LetExpressionNode letIn:
                 if (scope.Locals.ContainsKey(key: letIn.Name)) {
@@ -695,21 +703,43 @@ internal sealed class WorldShadeLowering {
         }
         return running;
     }
-    // Reads a member or element of compile-time data (`stops[i].color`, `size[0]`) as the literal it evaluates to, or
-    // answers false when the expression reads anything the program supplies at run time.
+    // The one path for a component or index read (`v[1]` and `v.y`): fold compile-time data first, then emit a
+    // runtime vector component read.
+    private SdfShadeExpression LowerIndex(ExpressionNode target, ExpressionNode index, ExpressionNode site, DocumentScope scope, SdfShadeType? expected) {
+        var indexed = ((site as IndexExpressionNode) ?? new IndexExpressionNode(Target: target, Index: index, Offset: site.Offset, Length: site.Length, Line: site.Line, Column: site.Column));
+
+        if (TryStructuralLiteral(expected: expected, expression: indexed, literal: out var item, scope: scope)) {
+            return item;
+        }
+        var position = DocumentLowering.EvaluateValue(RequireStructural(expression: index, scope: scope), scope);
+
+        if (!int.TryParse(position?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var ordinal) || (ordinal is < 0 or > 3)) {
+            throw new SdfShadeException(code: "PUCK127", message: DiagnosticText.Compose(example: "'v[1]' or 'v.y'", fix: "Index a vector with a whole number from 0 to 3 that is known when the program is compiled", problem: $"A shade vector is indexed by something other than 0, 1, 2 or 3{Where(expression: site)}"));
+        }
+        return new("component", [Expression(target, scope)], Name: ordinal.ToString(provider: CultureInfo.InvariantCulture));
+    }
+    // Reads a member or element of compile-time data (`stops[i].color`, `size[0]`, `wide.y`) as the literal it
+    // evaluates to, or answers false when the expression reads anything the program supplies at run time.
     private bool TryStructuralLiteral(ExpressionNode expression, DocumentScope scope, SdfShadeType? expected, out SdfShadeExpression literal) {
         literal = null!;
         if ((Qualified(node: expression) is { } name) && SdfShadeOps.Inputs.Any(predicate: i => i.Name.StartsWith(comparisonType: StringComparison.Ordinal, value: name))) { return false; }
         JsonNode? value;
+        var probe = scope.WithDiagnostics(diagnostics: new DiagnosticBag());
 
         try {
             // A name the program reads at run time evaluates to its own text, which an index would take a character of.
-            if ((expression is IndexExpressionNode { Target: var indexed }) && (DocumentLowering.EvaluateValue(RequireStructural(expression: indexed, scope: scope), scope) is JsonValue { } text) && text.TryGetValue<string>(value: out _)) {
+            var indexed = expression switch {
+                IndexExpressionNode i => i.Target,
+                MemberAccessExpressionNode m => m.Target,
+                _ => null,
+            };
+
+            if ((indexed is not null) && (DocumentLowering.EvaluateValue(RequireStructural(expression: indexed, scope: probe), probe) is JsonValue { } text) && text.TryGetValue<string>(value: out _)) {
                 return false;
             }
-            value = DocumentLowering.EvaluateValue(RequireStructural(expression: expression, scope: scope), scope);
+            value = DocumentLowering.EvaluateValue(RequireStructural(expression: expression, scope: probe), probe);
         } catch (SdfShadeException) { return false; } catch (DocumentEvaluationException) { return false; }
-        if (value is not (JsonValue or JsonArray)) { return false; }
+        if (probe.Diagnostics.HasErrors || (value is not (JsonValue or JsonArray))) { return false; }
         literal = Literal(expected: expected, node: value);
         return true;
     }

@@ -1,13 +1,56 @@
 using System.Globalization;
+using System.Text;
 
 namespace Puck.Transpiler.Diagnostics;
 
-/// <summary>A related source location for a diagnostic (for example, the call site that expanded an imported
-/// template or the import statement that pulled in a library).</summary>
+/// <summary>A link in the chain of related source locations for a diagnostic (for example, the import statements
+/// that pulled in a library, or the call sites that expanded an imported template).</summary>
 /// <param name="SourcePath">The source file that owns <paramref name="Span"/>, or <see langword="null"/> for the compilation root.</param>
 /// <param name="Span">The source span in that file.</param>
 /// <param name="Message">Why this location relates to the diagnostic.</param>
-public sealed record DiagnosticRelated(string? SourcePath, SourceSpan Span, string Message);
+/// <param name="Next">The enclosing related location, or <see langword="null"/> at the compilation root.</param>
+public sealed record DiagnosticRelated(
+    string? SourcePath,
+    SourceSpan Span,
+    string Message,
+    DiagnosticRelated? Next = null
+) {
+    /// <summary>Walks this link and every enclosing link in order, innermost first.</summary>
+    /// <returns>Each link from the immediate site back to the root.</returns>
+    public IEnumerable<DiagnosticRelated> Chain() {
+        for (var current = this; (current is not null); current = current.Next) {
+            yield return current;
+        }
+    }
+    /// <summary>Formats this link as a single line (<c>imported from file(line,col): message</c> for an import edge,
+    /// or <c>from file(line,col): message</c> for a call or expansion site), substituting
+    /// <paramref name="rootFilePath"/> when <see cref="SourcePath"/> is <see langword="null"/>.</summary>
+    /// <param name="rootFilePath">The compilation root's path, if known.</param>
+    /// <returns>The formatted single-line link without leading indentation.</returns>
+    public string FormatLine(string? rootFilePath = null) {
+        var path = (SourcePath ?? rootFilePath);
+        var loc = ((Span.Line > 0)
+            ? $"({Span.Line.ToString(provider: CultureInfo.InvariantCulture)},{Span.Column.ToString(provider: CultureInfo.InvariantCulture)})"
+            : ""
+        );
+        var location = (string.IsNullOrEmpty(value: path)
+            ? loc
+            : $"{path}{loc}"
+        );
+        var label = (Message.StartsWith(value: "Imported ", comparisonType: StringComparison.Ordinal)
+            ? "imported from"
+            : "from");
+
+        if (string.IsNullOrEmpty(value: location)) {
+            return (string.IsNullOrEmpty(value: Message) ? label : $"{label}: {Message}");
+        }
+
+        return (string.IsNullOrEmpty(value: Message)
+            ? $"{label} {location}"
+            : $"{label} {location}: {Message}"
+        );
+    }
+}
 /// <summary>Represents a compiler diagnostic message with location and severity.</summary>
 /// <param name="Code">The unique diagnostic identifier (e.g. PUCK001).</param>
 /// <param name="Message">The human-readable diagnostic message.</param>
@@ -45,8 +88,10 @@ public sealed record Diagnostic(string Code, string Message, DiagnosticSeverity 
             Severity: DiagnosticSeverity.Error,
             Span: span
         );
-    /// <summary>Formats the diagnostic in standard compiler format: "file(line,col): severity code: message".</summary>
+    /// <summary>Formats the diagnostic in standard compiler format: "file(line,col): severity code: message",
+    /// followed by one indented line per link in <see cref="Related"/> when present.</summary>
     public string Format(string? filePath = null) {
+        var rootFilePath = filePath;
         filePath = (SourcePath ?? filePath);
         var prefix = (string.IsNullOrEmpty(value: filePath)
             ? ""
@@ -57,8 +102,7 @@ public sealed record Diagnostic(string Code, string Message, DiagnosticSeverity 
             : ""
         );
         var sev = Severity.ToString().ToLowerInvariant();
-
-        return (string.IsNullOrEmpty(value: prefix)
+        var head = (string.IsNullOrEmpty(value: prefix)
             ? string.Format(
                 CultureInfo.InvariantCulture,
                 "{0}: {1} {2}: {3}",
@@ -80,6 +124,18 @@ public sealed record Diagnostic(string Code, string Message, DiagnosticSeverity 
                 Message
             )
         );
+
+        if (Related is null) {
+            return head;
+        }
+
+        var builder = new StringBuilder(value: head);
+
+        foreach (var link in Related.Chain()) {
+            builder.Append(value: '\n').Append(value: "  ").Append(value: link.FormatLine(rootFilePath: rootFilePath));
+        }
+
+        return builder.ToString();
     }
     /// <summary>Lists the errors among <paramref name="diagnostics"/>, one indented line each with its file, line and
     /// column, so a message about a source that failed can carry what to fix instead of telling the author to go

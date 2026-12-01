@@ -1,0 +1,39 @@
+// Equivalent authored shading: shade-component-wide. A component read over a five-element list folds like an index read.
+schema: "puck.world.definition.v1"
+documentId: "shade-pair"
+
+let wide = [0.1, 0.2, 0.3, 0.4, 0.5]
+
+shade template program(structural extra) {
+  surface {
+    let v = surface.position
+    roughness: wide[1] + extra[3] + v[2]
+    albedo: material.albedo
+  }
+}
+
+prototypes {
+  prototype "p" {
+    document {
+      schema: "puck.creation.v2"
+      palette [{ color: "#808080", shade: program(wide) }]
+      shape Box "box" {
+        scale [1, 1, 1]
+      }
+    }
+  }
+}
+
+state {
+  world {
+    table shadeCheck {
+      admitted = 1
+    }
+  }
+}
+
+test "shade admission" {
+  expect {
+    shadeCheck.admitted == 1
+  }
+}

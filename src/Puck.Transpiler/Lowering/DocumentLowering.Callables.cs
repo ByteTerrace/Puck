@@ -197,14 +197,25 @@ public static partial class DocumentLowering {
         DocumentScope? lexical = null;
 
         for (var at = 0; (at < bound.Length); at++) {
-            var parameter = callee.Parameters[at].Name;
-            var argument = ((bound[at] >= 0) ? call.Arguments[bound[at]].Value : callee.Parameters[at].DefaultValue!);
+            var formal = callee.Parameters[at];
+            var parameter = formal.Name;
+            var argument = ((bound[at] >= 0) ? call.Arguments[bound[at]].Value : formal.DefaultValue!);
             var written = ((bound[at] >= 0) ? scope : callee.Scope);
+            var annotated = ((formal.Unit is { } paramUnit)
+                ? new UnitAnnotationNode(
+                    Column: argument.Column,
+                    Length: argument.Length,
+                    Line: argument.Line,
+                    Offset: argument.Offset,
+                    Unit: paramUnit,
+                    Value: argument
+                )
+                : argument);
 
             if ((bind is null) && !IsCallable(builtinName: builtinName, expression: argument, scope: written)) {
-                var value = EvaluateValue(expr: argument, fieldKey: DocumentDimensions.ArgumentPosition, scope: written);
+                var value = EvaluateValue(expr: annotated, fieldKey: DocumentDimensions.ArgumentPosition, scope: written);
 
-                DocumentDimensions.Carry(argument: argument, scope: written, value: value);
+                DocumentDimensions.Carry(argument: annotated, scope: written, value: value);
                 locals[parameter] = value;
                 continue;
             }
@@ -216,7 +227,7 @@ public static partial class DocumentLowering {
                 return null;
             }
             lexical ??= callee.Scope.WithConstants(invocationConstants: callee.Scope.Constants.Derive());
-            lexical.BindArgument(caller: written, expression: (bind?.Invoke(argument, written) ?? argument), name: parameter);
+            lexical.BindArgument(caller: written, expression: (bind?.Invoke(annotated, written) ?? annotated), name: parameter);
         }
         return (lexical ?? callee.Scope).WithLocals(lambdaLocals: locals);
     }

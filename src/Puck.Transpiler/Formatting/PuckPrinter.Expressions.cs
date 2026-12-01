@@ -49,16 +49,43 @@ public static partial class PuckPrinter {
             return keeps;
         }
         // Whether an operator chain, written on one line with no layout of its author's inside it, is wider than the
-        // line. Such a chain breaks after its operators, so no group inside it breaks only to keep the chain's first
-        // and last lines in the width (`a and f(` … `) or b`); a chain with a break its author wrote keeps its layout.
-        private bool WrapsPastWidth(ExpressionNode expression, int level) {
+        // line and breaks cleanly with every operand staying on a line of its own. Such a chain breaks after its
+        // operators, so no group inside it breaks only to keep the chain's first and last lines in the width
+        // (`a and f(` … `) or b`). When an operand would still break even after the chain broke (as in
+        // `count(a, b) == 0`), a second print would read that broken operand as multi-line and drop into Fits, so pass
+        // one defers to Fits directly and reaches a fixed point in one pass.
+        private bool WrapsPastWidth(BinaryExpressionNode binary, int level) {
             if (!Wraps) {
                 return false;
             }
 
-            var text = Capture(expression: expression, level: level);
+            var text = Capture(print: () => Unparenthesized(expression: binary, level: level));
+            var closing = (binary.Parenthesized ? 1 : 0);
 
-            return ((text.IndexOf(value: '\n') < 0) && ((Column() + text.Length) > LineWidth));
+            if ((text.IndexOf(value: '\n') >= 0) || ((Column() + text.Length + closing) <= LineWidth)) {
+                return false;
+            }
+
+            var precedence = Precedence(@operator: binary);
+            var (operands, _) = FlattenChain(binary: binary);
+            var firstColumn = Column();
+
+            for (var index = 0; (index < operands.Count); index++) {
+                var operand = operands[index];
+                var operandLevel = ((index == 0) ? level : (level + 1));
+                var startColumn = ((index == 0) ? firstColumn : (operandLevel * IndentWidth));
+                var parenthesize = ((index == 0)
+                    ? (Precedence(@operator: operand) < precedence)
+                    : (Precedence(@operator: operand) <= precedence));
+                var operandText = Capture(expression: operand, level: operandLevel);
+                var extra = ((parenthesize && !operand.Parenthesized) ? 2 : 0);
+
+                if ((startColumn + operandText.Length + extra) > LineWidth) {
+                    return false;
+                }
+            }
+
+            return true;
         }
         // Whether an argument starts a line of its own: every one when the printer breaks the list, and the ones its
         // author put on a line (or gave a comment) when the list keeps that layout.
@@ -323,7 +350,7 @@ public static partial class PuckPrinter {
 
                         break;
                     }
-                case BinaryExpressionNode binary when (WrapsPastWidth(expression: binary, level: level) || !Fits(node: binary, print: () => Unparenthesized(expression: binary, level: level))): {
+                case BinaryExpressionNode binary when (WrapsPastWidth(binary: binary, level: level) || !Fits(node: binary, print: () => Unparenthesized(expression: binary, level: level))): {
                         BrokenChain(binary: binary, level: level);
 
                         break;
@@ -669,13 +696,10 @@ public static partial class PuckPrinter {
 
             return ((text.Length > 0) && (text[0] is '-' or '('));
         }
-        private string Capture(ExpressionNode expression, int level) {
+        private string Capture(Action print) {
             var start = m_builder.Length;
 
-            Flat(print: () => Expression(
-                expression: expression,
-                level: level
-            ));
+            Flat(print: print);
 
             var text = m_builder.ToString(
                 length: (m_builder.Length - start),
@@ -686,5 +710,9 @@ public static partial class PuckPrinter {
 
             return text;
         }
+        private string Capture(ExpressionNode expression, int level) => Capture(print: () => Expression(
+            expression: expression,
+            level: level
+        ));
     }
 }

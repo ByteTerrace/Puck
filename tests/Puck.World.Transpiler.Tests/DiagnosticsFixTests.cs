@@ -225,4 +225,129 @@ public class DiagnosticsFixTests {
             effect["delaySeconds"]!.GetValue<decimal>()
         );
     }
+    [Fact]
+    public void TemplateAndFunctionParameterUnitAnnotationsCheckConvertAndRoundTrip() {
+        var (acceptedJson, accepted) = Compile(body: """
+            function half(span: m): m = (span / 2)
+
+            template pillar(height: m = 2, inset: cm = 50) {
+              placements {
+                placement "p" {
+                  prototype: x
+                  position [half(200cm), inset, height]
+                }
+              }
+            }
+
+            pillar(height: 300cm)
+            """);
+
+        Assert.False(condition: accepted.HasErrors, userMessage: accepted.FormatReport());
+        var position = Assert.IsType<JsonArray>(@object: Assert.IsType<JsonObject>(@object: Assert.IsType<JsonArray>(@object: acceptedJson["placements"])[0])["position"]);
+
+        Assert.Equal(expected: 1d, actual: position[0].AsNumber()!.Value);
+        Assert.Equal(expected: 0.5d, actual: position[1].AsNumber()!.Value);
+        Assert.Equal(expected: 3d, actual: position[2].AsNumber()!.Value);
+
+        var (_, badTemplateArg) = Compile(body: """
+            template pillar(height: m = 2) {
+              placements {
+                placement "p" {
+                  prototype: x
+                  position [0, height, 0]
+                }
+              }
+            }
+
+            pillar(height: 2s)
+            """);
+
+        Assert.Contains(collection: badTemplateArg, filter: static d => (d.Code == PuckDiagnosticCodes.DimensionMismatch));
+
+        var (_, badFunctionArg) = Compile(body: """
+            function half(span: m): m = (span / 2)
+
+            placements {
+              placement "p" {
+                prototype: x
+                position [half(2s), 0, 0]
+              }
+            }
+            """);
+
+        Assert.Contains(collection: badFunctionArg, filter: static d => (d.Code == PuckDiagnosticCodes.DimensionMismatch));
+
+        var (_, badReturnField) = Compile(body: """
+            function half(span: m): m = (span / 2)
+
+            placements {
+              placement "p" {
+                prototype: x
+                yawDegrees: half(2m)
+              }
+            }
+            """);
+
+        Assert.Contains(collection: badReturnField, filter: static d => (d.Code == PuckDiagnosticCodes.UnitNotAdmitted));
+
+        const string RoundTripSource = """
+            schema: "puck.world.definition.v1"
+
+            function half(span: m): m = (span / 2)
+
+            template pillar(height: m = 2, inset: cm = 50) {
+              documentId: "ok"
+            }
+
+            """;
+
+        var formatted = PuckFormat.Format(source: RoundTripSource);
+
+        Assert.Equal(expected: RoundTripSource, actual: formatted);
+        Assert.Equal(expected: formatted, actual: PuckFormat.Format(source: formatted));
+    }
+    [Fact]
+    public void DepthRepeatedMemberAndTemplateArgumentDiagnosticsLinkTheirCauses() {
+        var (_, depthDiagnostics) = Compile(body: """
+            template a() { b() }
+            template b() { a() }
+            a()
+            """);
+        var depthError = Assert.Single(collection: depthDiagnostics, predicate: static d => (d.Code == PuckDiagnosticCodes.EvaluationLimit));
+
+        Assert.NotNull(@object: depthError.Related);
+        var depthFrames = depthError.Related!.Chain().ToArray();
+
+        Assert.True(condition: (depthFrames.Length >= 2));
+        Assert.Contains(expectedSubstring: "Expanded 'a' here.", actualString: depthError.Format());
+        Assert.Contains(expectedSubstring: "Expanded 'b' here.", actualString: depthError.Format());
+
+        var (_, repeatedDiagnostics) = Compile(body: """
+            metadata {
+              title: "First"
+            }
+            metadata {
+              title: "Second"
+            }
+            """);
+        var repeated = Assert.Single(collection: repeatedDiagnostics, predicate: static d => (d.Code == PuckDiagnosticCodes.RepeatedMember));
+
+        Assert.NotNull(@object: repeated.Related);
+        Assert.Contains(expectedSubstring: "'metadata.title' was first written here.", actualString: repeated.Related!.Message);
+        Assert.True(condition: (repeated.Span.Line > repeated.Related.Span.Line));
+
+        var (_, templateArgDiagnostics) = Compile(body: """
+            template panel(width = 1, height = 2) {
+              documentId: "ok"
+            }
+            panel(width: 1, width: 2, depth: 3)
+            """);
+        var duplicateArg = Assert.Single(collection: templateArgDiagnostics, predicate: static d => ((d.Code == PuckDiagnosticCodes.TemplateArgument) && d.Message.Contains(value: "more than once", comparisonType: StringComparison.Ordinal)));
+        var unknownArg = Assert.Single(collection: templateArgDiagnostics, predicate: static d => ((d.Code == PuckDiagnosticCodes.TemplateArgument) && d.Message.Contains(value: "no parameter 'depth'", comparisonType: StringComparison.Ordinal)));
+
+        Assert.NotNull(@object: duplicateArg.Related);
+        Assert.Contains(expectedSubstring: "Earlier argument for 'width' passed here.", actualString: duplicateArg.Related!.Message);
+        Assert.NotNull(@object: unknownArg.Related);
+        Assert.Contains(expectedSubstring: "Template 'panel' declared here.", actualString: unknownArg.Related!.Message);
+    }
 }

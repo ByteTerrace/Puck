@@ -6,6 +6,7 @@ using Puck.State;
 using Puck.Transpiler.Ast;
 using Puck.Transpiler.Diagnostics;
 using Puck.Transpiler.Lowering;
+using Puck.Transpiler.Units;
 
 namespace Puck.Transpiler.Parsing;
 
@@ -489,19 +490,33 @@ public static partial class PuckParser {
             }
         }
 
-        // `function name(p, q = d) = expression`: a value function, held as the let it lowers to.
+        // `function name(p, q = d) = expression`, with optional parameter and result unit annotations (`p: m`, `): m =`).
         if (TryMatchStatementKeyword(context: context, keyword: "function")) {
             SkipWhiteSpace(context: context);
             if (!TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out var functionName)) {
                 throw CreateException(context: context, message: "Expected a name after 'function'");
             }
-            var parameters = ParseDefaultedParameters(context: context, owner: $"function '{functionName}'");
+            var parameters = ParseParameterList(context: context, owner: $"function '{functionName}'");
 
             SkipWhiteSpace(context: context);
+            string? returnUnit = null;
+
+            if (TryConsume(c: ':', context: context)) {
+                SkipWhiteSpace(context: context);
+                returnUnit = ScanUnit(context: context);
+                if (returnUnit is null) {
+                    throw CreateException(context: context, message: $"Expected a return unit after ':' in function '{functionName}'");
+                }
+                SkipWhiteSpace(context: context);
+            }
             if (!TryConsume(c: '=', context: context)) {
                 throw CreateException(context: context, message: $"Expected '=' and the expression function '{functionName}' stands for");
             }
             var body = ParseExpression(context: context);
+
+            if (returnUnit is not null) {
+                body = new UnitAnnotationNode(Column: body.Column, Length: body.Length, Line: body.Line, Offset: body.Offset, Unit: returnUnit, Value: body);
+            }
             var functionLength = (context.Scanner.Cursor.Offset - startOffset);
 
             return new LetNode(Column: col, Length: functionLength, Line: line, Name: functionName, Offset: startOffset,
@@ -578,9 +593,26 @@ public static partial class PuckParser {
                 throw CreateException(context: context, message: "Expected string path after 'import'");
             }
 
+            var selectedNames = new List<string>();
             string? alias = null;
 
             SkipWhiteSpace(context: context);
+            if (TryConsume(c: '{', context: context)) {
+                SkipWhiteSpace(context: context);
+                while (!cursor.Eof && (cursor.Current != '}')) {
+                    if (!TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out var selected)) {
+                        throw CreateException(context: context, message: "Expected an exported declaration name inside 'import \"...\" { ... }'");
+                    }
+                    selectedNames.Add(item: selected);
+                    SkipWhiteSpace(context: context);
+                    if (!TryConsume(c: ',', context: context)) { break; }
+                    SkipWhiteSpace(context: context);
+                }
+                if (!TryConsume(c: '}', context: context)) {
+                    throw CreateException(context: context, message: "Expected '}' closing selective import list");
+                }
+                SkipWhiteSpace(context: context);
+            }
             if (TryMatchKeyword(context: context, keyword: "as")) {
                 SkipWhiteSpace(context: context);
                 if (!TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out alias)) {
@@ -589,7 +621,7 @@ public static partial class PuckParser {
             }
 
             var len = (context.Scanner.Cursor.Offset - startOffset);
-            var import = new ImportNode(Alias: alias, Column: col, Length: len, Line: line, Offset: startOffset, Path: importPath);
+            var import = new ImportNode(Alias: alias, Column: col, Length: len, Line: line, Offset: startOffset, Path: importPath) { Names = selectedNames };
 
             if (import.NamesFile) {
                 diagnostics?.ReportError(
@@ -696,84 +728,8 @@ public static partial class PuckParser {
                 throw CreateException(context: context, message: "Expected identifier after 'template'");
             }
 
-            SkipWhiteSpace(context: context);
-            if (!TryConsume(c: '(', context: context)) {
-                throw CreateException(context: context, message: $"Expected '(' after template name '{templateName}'");
-            }
-
-            var parameters = new List<TemplateParameterNode>();
-
-            SkipWhiteSpace(context: context);
-            while (!cursor.Eof && (cursor.Current != ')')) {
-                var paramStart = cursor.Offset;
-
-                var (pLine, pCol) = GetLineAndColumn(buffer: context.Scanner.Buffer, offset: paramStart);
-                var structural = (isShade && TryMatchKeyword(context: context, keyword: "structural"));
-
-                if (structural) { SkipWhiteSpace(context: context); }
-                if (!TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out var paramName)) {
-                    throw CreateException(context: context, message: "Expected parameter name in template definition");
-                }
-
-                string? kind = null;
-                var requiredExports = new List<string>();
-                ExpressionNode? defaultVal = null;
-
-                SkipWhiteSpace(context: context);
-                if (isModule && TryConsume(c: ':', context: context)) {
-                    SkipWhiteSpace(context: context);
-                    if (!TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out kind)) {
-                        throw CreateException(context: context, message: $"Expected parameter kind after '{paramName}:'");
-                    }
-                    SkipWhiteSpace(context: context);
-                    if (string.Equals(a: kind, b: "Module", comparisonType: StringComparison.Ordinal) && TryMatchKeyword(context: context, keyword: "exporting")) {
-                        while (true) {
-                            SkipWhiteSpace(context: context);
-                            if (!TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out var required)) {
-                                throw CreateException(context: context, message: "Expected export name after 'exporting'");
-                            }
-                            requiredExports.Add(item: required);
-                            SkipWhiteSpace(context: context);
-                            var beforeComma = cursor.Position;
-
-                            if (!TryConsume(c: ',', context: context)) { break; }
-                            SkipWhiteSpace(context: context);
-                            var afterComma = cursor.Position;
-
-                            if (cursor.Current == ')') {
-                                cursor.ResetPosition(position: beforeComma);
-                                break;
-                            }
-                            if (TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out _)) {
-                                SkipWhiteSpace(context: context);
-                                if (cursor.Current == ':') {
-                                    cursor.ResetPosition(position: beforeComma);
-                                    break;
-                                }
-                            }
-                            cursor.ResetPosition(position: afterComma);
-                        }
-                    }
-                }
-                if (TryConsume(c: '=', context: context)) {
-                    defaultVal = ParseExpression(context: context);
-                }
-
-                var pLen = (cursor.Offset - paramStart);
-
-                parameters.Add(item: new TemplateParameterNode(Column: pCol, DefaultValue: defaultVal, Length: pLen, Line: pLine, Name: paramName, Offset: paramStart) { IsStructural = structural, Kind = kind, RequiredExports = requiredExports });
-
-                SkipWhiteSpace(context: context);
-                if (TryConsume(c: ',', context: context)) {
-                    SkipWhiteSpace(context: context);
-                    continue;
-                }
-                break;
-            }
-
-            if (!TryConsume(c: ')', context: context)) {
-                throw CreateException(context: context, message: "Expected ')' closing template parameters");
-            }
+            var owner = (isShade ? $"shade template '{templateName}'" : (isModule ? $"module '{templateName}'" : $"template '{templateName}'"));
+            var parameters = ParseParameterList(allowModuleKinds: isModule, allowStructural: isShade, context: context, owner: owner);
 
             SkipWhiteSpace(context: context);
             if (cursor.Current != '{') {
@@ -1032,6 +988,7 @@ public static partial class PuckParser {
         var condition = ParseExpression(context: context);
 
         SkipWhiteSpace(context: context);
+        var openOffset = cursor.Offset;
         if (!TryConsume(c: '{', context: context)) {
             throw CreateException(context: context, message: "Expected '{' starting an 'if' body");
         }
@@ -1061,7 +1018,7 @@ public static partial class PuckParser {
             cursor.ResetPosition(position: savedPosition);
         }
 
-        return new ConditionalStatementNode(condition, then, otherwise, startOffset, (cursor.Offset - startOffset), line, col);
+        return new ConditionalStatementNode(condition, then, otherwise, startOffset, (cursor.Offset - startOffset), line, col) { BodyOpenOffset = openOffset };
     }
     // The statements of a compile-time body after its opening brace, through its closing one. `body` parses one statement
     // where the body stands somewhere other than a document block; null parses document statements.
@@ -1864,8 +1821,10 @@ public static partial class PuckParser {
     // A statement keyword followed by ':', '{' or '[' is an ordinary property or block of that name instead
     // (`template: "{state.title}"` in an element row), as `world`, `border`, `door` and `parameter` are, so a
     // document-level or block member never needs quoting for spelling one.
-    // `(p, q = d)`: a function's or a rule template's parameters, each a name with an optional default.
-    private static List<TemplateParameterNode> ParseDefaultedParameters(ParseContext context, string owner) {
+    // `(p, q: m = d)`: the one parameter-list reader for templates, modules, shade templates, rule templates and
+    // functions. Every binder takes an optional unit annotation (`p: m`) and default; a module parameter may also
+    // declare a kind (`Point`, `Module exporting a, b`), and a shade parameter may carry `structural`.
+    private static List<TemplateParameterNode> ParseParameterList(ParseContext context, string owner, bool allowModuleKinds = false, bool allowStructural = false) {
         var cursor = context.Scanner.Cursor;
         var parameters = new List<TemplateParameterNode>();
 
@@ -1878,14 +1837,85 @@ public static partial class PuckParser {
             var parameterStart = cursor.Offset;
 
             var (parameterLine, parameterColumn) = GetLineAndColumn(buffer: context.Scanner.Buffer, offset: parameterStart);
+            var structural = (allowStructural && TryMatchKeyword(context: context, keyword: "structural"));
 
+            if (structural) { SkipWhiteSpace(context: context); }
             if (!TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out var parameterName)) {
                 throw CreateException(context: context, message: $"Expected a parameter name in {owner}");
             }
+
+            string? kind = null;
+            string? unit = null;
+            var requiredExports = new List<string>();
+
             SkipWhiteSpace(context: context);
+            if (TryConsume(c: ':', context: context)) {
+                SkipWhiteSpace(context: context);
+                if (allowModuleKinds) {
+                    var beforeAnnotation = cursor.Position;
+                    var scannedUnit = ScanUnit(context: context);
+
+                    if ((scannedUnit is not null) && UnitConversion.TryRead(degrees: false, unit: scannedUnit, value: out _)) {
+                        unit = scannedUnit;
+                        SkipWhiteSpace(context: context);
+                    } else {
+                        cursor.ResetPosition(position: beforeAnnotation);
+                        if (!TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out kind)) {
+                            throw CreateException(context: context, message: $"Expected parameter kind or unit after '{parameterName}:'");
+                        }
+                        SkipWhiteSpace(context: context);
+                        if (string.Equals(a: kind, b: "Module", comparisonType: StringComparison.Ordinal) && TryMatchKeyword(context: context, keyword: "exporting")) {
+                            while (true) {
+                                SkipWhiteSpace(context: context);
+                                if (!TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out var required)) {
+                                    throw CreateException(context: context, message: "Expected export name after 'exporting'");
+                                }
+                                requiredExports.Add(item: required);
+                                SkipWhiteSpace(context: context);
+                                var beforeComma = cursor.Position;
+
+                                if (!TryConsume(c: ',', context: context)) { break; }
+                                SkipWhiteSpace(context: context);
+                                var afterComma = cursor.Position;
+
+                                if (cursor.Current == ')') {
+                                    cursor.ResetPosition(position: beforeComma);
+                                    break;
+                                }
+                                if (TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out _)) {
+                                    SkipWhiteSpace(context: context);
+                                    if (cursor.Current == ':') {
+                                        cursor.ResetPosition(position: beforeComma);
+                                        break;
+                                    }
+                                }
+                                cursor.ResetPosition(position: afterComma);
+                            }
+                        }
+                    }
+                } else {
+                    unit = ScanUnit(context: context);
+                    if (unit is null) {
+                        throw CreateException(context: context, message: $"Expected a unit after '{parameterName}:'");
+                    }
+                    SkipWhiteSpace(context: context);
+                }
+            }
             var fallback = (TryConsume(c: '=', context: context) ? ParseExpression(context: context) : null);
 
-            parameters.Add(item: new TemplateParameterNode(Column: parameterColumn, DefaultValue: fallback, Length: (cursor.Offset - parameterStart), Line: parameterLine, Name: parameterName, Offset: parameterStart));
+            parameters.Add(item: new TemplateParameterNode(
+                Column: parameterColumn,
+                DefaultValue: fallback,
+                Length: (cursor.Offset - parameterStart),
+                Line: parameterLine,
+                Name: parameterName,
+                Offset: parameterStart
+            ) {
+                IsStructural = structural,
+                Kind = kind,
+                RequiredExports = requiredExports,
+                Unit = unit,
+            });
             SkipWhiteSpace(context: context);
             if (!TryConsume(c: ',', context: context)) { break; }
             SkipWhiteSpace(context: context);
@@ -1903,7 +1933,7 @@ public static partial class PuckParser {
         if (!TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out var templateName)) {
             throw CreateException(context: context, message: "Expected a name after 'rule template'");
         }
-        var parameters = ParseDefaultedParameters(context: context, owner: $"rule template '{templateName}'");
+        var parameters = ParseParameterList(context: context, owner: $"rule template '{templateName}'");
 
         SkipWhiteSpace(context: context);
         var bodyStart = cursor.Offset;

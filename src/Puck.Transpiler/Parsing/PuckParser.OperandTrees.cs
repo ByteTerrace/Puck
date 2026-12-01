@@ -146,6 +146,18 @@ public static partial class PuckParser {
         return original with { Syntax = syntax, Text = text, Atoms = rebuilt, SyntaxError = string.Empty };
     }
 
+    /// <summary>Returns the innermost target at the base of a chain of member accesses and index reads.</summary>
+    /// <param name="node">The operand syntax node.</param>
+    /// <returns>The root target node.</returns>
+    public static Syntax.SyntaxNode OperandRoot(Syntax.SyntaxNode node) {
+        while (true) {
+            switch (node) {
+                case Syntax.SourceAccess access: node = access.Target; break;
+                case Syntax.SourceIndex index: node = index.Target; break;
+                default: return node;
+            }
+        }
+    }
     private static Syntax.SyntaxNode Name(string text) {
         if ((text.Length >= 2) && (text[0] == '`') && (text[^1] == '`')) {
             return new Syntax.SourceName(text[1..^1], Quoted: true);
