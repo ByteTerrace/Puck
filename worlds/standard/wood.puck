@@ -41,50 +41,85 @@ function grainAt(p, mode, frame, twist, seam) = mode == 1 ? grainAxial(p, seam) 
   grainAxial(p, seam).x
 ] : grainPoint(p, frame, twist))
 
-// Bark plates: the cellular pattern of `cells` over the grain point scaled by `size` (a plate's length along the grain
-// and its width across, metres, as [along, across, across]). Its y is the gap to the nearest plate border, 0 in a furrow's
-// middle, so `barkPlate` (0 over a furrow's floor, half of `furrow`, rising to 1 at `furrow`) is the plates' mask, and
-// its z the plate's own tone.
-function barkCells(p, frame, twist, size, seed) = cells(grainPoint(p, frame, twist) / size, seed)
-function barkPlate(c, furrow) = smoothstep(furrow * 0.5, furrow, c.y)
-// The bark's height in metres: plates `depth` proud of their furrows, their faces checked across by fine splits and
-// swelling a little plate by plate.
-function barkHeight(p, frame, twist, size, seed, depth, furrow) = depth * barkPlate(barkCells(p, frame, twist, size, seed), furrow) *
-  (0.8 + 0.2 * barkCells(p, frame, twist, size, seed).z -
-    0.25 * pow(1 - abs(lattice(grainPoint(p, frame, twist) / size * [6, 0.7, 0.7] + 31, seed + uint(7))), 8))
+// The grain point in ridge units (`size`, a ridge's length along the grain and its width across, metres, as [along,
+// across, across]), wandering slowly across the grain so no two ridges run parallel for long.
+function barkWander(q, seed) = q + [0, 0.7, 0.7] * lattice(q * [0.2, 0.45, 0.45] + 3, seed + uint(9))
+function barkGrain(p, frame, twist, size, seed) = barkWander(grainPoint(p, frame, twist) / size, seed)
+// The ridges: 1 on a ridge's face, 0 in a furrow. A furrow runs where the stretched lattice crosses zero, so furrows
+// split and rejoin as an old broadleaf's do rather than closing into cells; a second, finer lattice cuts shallower
+// splits into the ridges' faces. `furrow` is a furrow's width, a share of a ridge's.
+function barkRidges(q, seed, furrow) = min(
+  smoothstep(0, furrow, abs(lattice(q * [0.18, 1, 1], seed))),
+  mix(1, smoothstep(0, furrow * 0.6, abs(lattice(q * [1, 0.25, 0.25] + 17, seed + uint(1)))), 0.6)
+)
+// How old the bark reads, 0 (young, smooth) to 1 (old, deeply furrowed), from the stem's girth: its surface curvature
+// (1/m, a thin stem's high) passing `youngCurvature`, and, with `ageHeight` above 0, smoother toward that height in
+// the draw's frame.
+function barkAge(p, curvature, youngCurvature, ageHeight) = (1 - smoothstep(0.4, youngCurvature, curvature)) * mix(
+  1,
+  0.55,
+  smoothstep(0, max(ageHeight, 0.001), p.y) * min(ageHeight * 1000, 1)
+)
+// A furrow's width where the stem is `age` old, opened wider over the flare below `flareHeight` metres.
+function barkFurrow(furrow, age, p, flareHeight) = furrow * mix(0.45, 1.4, age) * (1 + 0.3 * (1 - smoothstep(0, max(flareHeight, 0.001), p.y)) * min(flareHeight * 1000, 1))
+// The bark's height in metres for its relief: ridges `depth` proud of their furrows where the bark is old.
+function barkHeight(p, frame, twist, size, seed, depth, furrow, age, flareHeight) = depth * age * barkRidges(
+  barkGrain(p, frame, twist, size, seed),
+  seed,
+  barkFurrow(furrow, age, p, flareHeight)
+)
 
-// The bark's colour: plates of the row's own colour, each its own tone, crusted toward `crest` in broad patches where
-// they weather, split by furrows of `under`; `lichen` freckling the plates and `moss` greening the furrows and the faces
-// that look up, thicker toward the foot (`mossHeight` metres in the draw's frame) and in broad patches. Fine detail fades
-// to the plates' mean colour as a plate shrinks under a few pixels, so the bark never shimmers far off.
-shade template barkFace(under, crest, lichen, moss, seed, size, frame, furrow = 0.3, twist = 0, mossHeight = 2, mossCover = 0.5) {
+// The bark's colour, answering the form it grows on:
+// - ridges of the row's own colour in broad tones, split by furrows of `under`, deep and wide where the stem is old and
+//   opening over the flare, fading to smooth young bark on thin stems (barkAge);
+// - wrinkled across the grain in a concave crease, the collar where a limb leaves its parent;
+// - bleached toward `crest` on faces that look up, darkened by rain streaks running down the grain and on undersides;
+// - `lichen` in colonies on the ridges (`lichenCover`), `moss` in the furrows, on faces that look up and toward the foot
+//   (`mossHeight`), as much as `mossCover`.
+// `toon` 1 draws it flat for an inked style: two tones, hard edges, and `ink` lines along every furrow's lip. Fine detail
+// fades to its mean as it shrinks under a few pixels, so the bark never shimmers far off.
+shade template barkFace(under, crest, lichen, moss, seed, size, frame, furrow = 0.3, twist = 0, mossHeight = 2, mossCover = 0.5, lichenCover = 0.5, youngCurvature = 4, ageHeight = 0, flareHeight = 0, ink = [
+  0.08, 0.055, 0.045
+], structural toon = 0) {
   surface {
     let p = surface.objectPosition
-    let g = grainPoint(p, frame, twist)
-    let c = barkCells(p, frame, twist, size, seed)
+    let age = barkAge(p, surface.curvature, youngCurvature, ageHeight)
+    let q = barkGrain(p, frame, twist, size, seed)
     let fade = shadeFade(surface.footprint / size.y)
-    let plate = mix(0.8, barkPlate(c, furrow), fade)
-    let tone = mix(0.86, 1.14, mix(0.5, c.z, fade))
-    let crusted = shadeStep(lattice(g / size * [0.35, 0.9, 0.9] + 11, seed + uint(1)), 0.25, 0.4) * fade
-    let plateColor = mix(material.albedo * tone, crest, 0.55 * crusted)
-    let colony = shadeStep(lattice(g / size * [0.2, 0.6, 0.6] + 41, seed + uint(4)), 0.35, 0.2)
-    let freckle = shadeStep(lattice(g / size * [3, 7, 7] + 23, seed + uint(2)), 0.5, 0.15) * colony *
-      shadeFade(surface.footprint / size.y * 7)
-    let plateColor = mix(plateColor, lichen, 0.55 * freckle * plate)
-    let lush = saturate(0.5 + 0.5 * lattice(g * 0.6 + 5, seed + uint(3)))
-    let low = 1 - smoothstep(0, mossHeight, p.y)
-    let wet = saturate(max(surface.normal.y, 0) * 1.4 + low) * mossCover
-    let mossy = shadeStep(lush * (wet + (1 - plate) * 0.4), 0.42, 0.15)
-    albedo: mix(mix(under, plateColor, plate), moss, mossy)
+    let collar = smoothstep(-1, -3, surface.curvature)
+    let wrinkle = pow(1 - abs(lattice(q * [2.5, 0.35, 0.35] + 5, seed + uint(11))), 8) * collar
+    let ridges = min(barkRidges(q, seed, barkFurrow(furrow, age, p, flareHeight)), 1 - wrinkle)
+    let ridge = mix(0.8, ridges, fade * mix(0.2, 1, age))
+    let edge = max(0.06, 2 * surface.footprint / size.y)
+    let face = toon ? shadeStep(ridge, 0.42, edge) : smoothstep(0.08, 0.3, ridge)
+    let broad = lattice(q * [0.12, 0.3, 0.3] + 11, seed + uint(1))
+    let tone = toon ? mix(0.9, 1.1, shadeStep(broad, 0.1, 0.05)) : mix(0.84, 1.16, 0.5 + 0.5 * broad)
+    let up = max(surface.normal.y, 0)
+    let streak = 1 - smoothstep(-0.2, 0.35, lattice(q * [0.05, 1.1, 1.1] + 13, seed + uint(5)))
+    let damp = saturate(streak * 0.7 + max(-surface.normal.y, 0) * 0.6)
+    let bleach = saturate(up * 0.6 + 0.4 * shadeStep(broad, 0.45, 0.2))
+    let plateColor = mix(material.albedo * tone, crest, (toon ? 0.35 : 0.45) * bleach) * (1 - (toon ? 0.18 : 0.3) * damp)
+    let colony = shadeStep(lattice(q * [0.08, 0.3, 0.3] + 41, seed + uint(4)), 1 - lichenCover, 0.15)
+    let freckle = shadeStep(lattice(q * [2.5, 6, 6] + 23, seed + uint(2)), 0.4, toon ? 0.02 : 0.15) * colony *
+      shadeFade(surface.footprint / size.y * 3) * shadeStep(ridge, 0.6, 0.1)
+    let plateColor = mix(plateColor, lichen, 0.5 * freckle)
+    let lush = saturate(0.5 + 0.5 * lattice(q * [0.15, 0.4, 0.4] + 5, seed + uint(3)))
+    let low = 1 - smoothstep(0, max(mossHeight, 0.001), p.y)
+    let wet = saturate(up * 1.2 + low + (1 - face) * 0.5) * mossCover
+    let mossy = shadeStep(lush * wet, 0.4, toon ? 0.03 : 0.15)
+    let lip = toon ? shadeRange(ridge, 0.22, 0.42, edge) * fade : 0
+    albedo: mix(mix(mix(under, plateColor, face), moss, mossy), ink, lip)
     roughness: 0.96
     specular: 0.02
   }
 }
 // A palette row of bark: colour `color`, its furrows `under`, its weathered crust `crest`, lichen and moss, the grain
-// running along `frame` (the turn whose local +X runs along the stem, twisting `twist` radians a metre) in plates `size`
-// [along, across, across] metres, `depth` deep. Its relief raises the plates over their furrows in the shading normal,
-// from the same pattern barkFace colours.
-function barkSurface(color, under, crest, lichen, moss, seed, size, frame, depth = 0.05, twist = 0, mossHeight = 2, mossCover = 0.5) = {
+// running along `frame` (the turn whose local +X runs along the stem, twisting `twist` radians a metre) in ridges `size`
+// [along, across, across] metres, `depth` deep where the bark is old, its furrows `furrow` of a ridge's width. Its relief raises the ridges over their furrows in
+// the shading normal, from the same pattern barkFace colours; the rest of its parameters are barkFace's.
+function barkSurface(color, under, crest, lichen, moss, seed, size, frame, depth = 0.05, furrow = 0.3, twist = 0, mossHeight = 2, mossCover = 0.5, lichenCover = 0.5, youngCurvature = 4, ageHeight = 0, flareHeight = 0, toon = 0, ink = [
+  0.08, 0.055, 0.045
+]) = {
   color: color
   roughness: 0.96
   specular: 0.02
@@ -97,11 +132,18 @@ function barkSurface(color, under, crest, lichen, moss, seed, size, frame, depth
       seed,
       size,
       frame,
+      furrow: furrow,
       twist: twist,
       mossHeight: mossHeight,
-      mossCover: mossCover
+      mossCover: mossCover,
+      lichenCover: lichenCover,
+      youngCurvature: youngCurvature,
+      ageHeight: ageHeight,
+      flareHeight: flareHeight,
+      ink: ink,
+      toon: toon
     ),
-    relief(q => barkHeight(q, frame, twist, size, seed, depth, 0.3), 1, steepest: 0.9, world: 0)
+    relief(q => barkHeight(q, frame, twist, size, seed, depth, furrow, barkAge(q, surface.curvature, youngCurvature, ageHeight), flareHeight), 1, steepest: 0.9, world: 0)
   ]
 }
 
