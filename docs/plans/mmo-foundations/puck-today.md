@@ -38,7 +38,7 @@ its ownership face, from poses and collider shapes the neighbour delivers, and
 the code itself names that input as not replay-deterministic. No
 avatar claim exists, so A12's bake question is moot until H10. Companion
 custody steps 1 to 5 are in the code; the records for steps 6 and 7 decode and
-fold but nothing mints them. Branch `lane/companion-v1` is superseded for
+fold but nothing mints them. Branch companion-v1 (a lane branch since deleted from the remote) is superseded for
 custody and trust and holds unlanded step 9 and 10 prior art.
 
 ## 1. Identity worlds
@@ -727,7 +727,7 @@ widening is not checked here. Step 9's `worlds/standard/` row declaring
 `TryRoleVerdict` is not (a search over `src/` finds no match) **[opened]**.
 Step 10, the debug world's faerie trip, is not checked here **[unverified]**.
 
-### Branch `lane/companion-v1`
+### Branch companion-v1 (a lane branch since deleted from the remote)
 
 `git log --oneline lead/velocity..lane/companion-v1` lists eight commits, three
 of them merges of the integration line of that time, branched from an earlier
@@ -1095,7 +1095,7 @@ Code and documents opened at this tree:
 `WorldBootComposition.cs`), `src/Puck.Azure.Resources/main.bicepparam`,
 `worlds/debug/debug.puck`, `worlds/debug/garden.puck`,
 `worlds/debug/night.puck`, `worlds/standard/companions.puck`, and the history
-of `lane/companion-v1` against the integration branch of that time (since landed and deleted).
+of companion-v1 (a lane branch since deleted from the remote) against the integration branch of that time (since landed and deleted).
 
 ---
 
