@@ -31,8 +31,8 @@ public static partial class CompileCommand {
 
         private readonly long m_start = Stopwatch.GetTimestamp();
         private readonly long m_allocated = GC.GetTotalAllocatedBytes(precise: true);
-        private readonly long m_contentReads = CompileInputs.ContentReads;
-        private readonly long m_stampReads = CompileInputs.StampReads;
+        private readonly long m_contentReads = CompileInputs.Process.ContentReads;
+        private readonly long m_stampReads = CompileInputs.Process.StampReads;
         private readonly long m_recordedFacts = CompileInputs.RecordedFacts;
         private readonly long[] m_sessionWork = [.. SessionWork.Select(selector: static kind => WorldBootWork.Process.Read(kind: kind))];
         private readonly List<(string Path, long Work)> m_work = [];
@@ -61,7 +61,7 @@ public static partial class CompileCommand {
             // The file reads the compile's door made: contents read and directories listed, the stats that vouched for
             // an answer without one, and the distinct files and directories those answers cover.
             Console.Error.WriteLine(string.Create(CultureInfo.InvariantCulture,
-                $"compile measure: file-content-reads={CompileInputs.ContentReads - m_contentReads} file-stamp-reads={CompileInputs.StampReads - m_stampReads} files-known={CompileInputs.RememberedPaths}"));
+                $"compile measure: file-content-reads={CompileInputs.Process.ContentReads - m_contentReads} file-stamp-reads={CompileInputs.Process.StampReads - m_stampReads} files-known={CompileInputs.RememberedPaths}"));
             // The facts the compiles rest on: recorded counts each once per log that holds it (every held compile and
             // composition its own), and the distinct facts by kind.
             Console.Error.WriteLine(value: ("compile measure: facts-recorded=" + (CompileInputs.RecordedFacts - m_recordedFacts).ToString(provider: CultureInfo.InvariantCulture) + " " +

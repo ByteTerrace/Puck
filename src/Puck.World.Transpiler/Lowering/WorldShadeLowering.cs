@@ -67,9 +67,33 @@ internal sealed class WorldShadeLowering {
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<DocumentEvaluationBudget, Compilation> Compilations = new();
 
     /// <summary>Returns the programs a compilation's <c>shade</c> values lowered, each under its key, in the order they
-    /// were first lowered; empty when it lowered none. The nodes are the compilation's own: a caller copies them.</summary>
+    /// were first lowered; empty when it lowered none. Each node is the program's held JSON (<see cref="JsonOf"/>),
+    /// which no document holds: the canonical walk places a clone of each its document keeps
+    /// (<see cref="WorldDocumentMembers"/>), so none of the document's own walks reads a program.</summary>
     internal static IReadOnlyDictionary<string, JsonNode> ProgramsOf(DocumentEvaluationBudget budget) => (Compilations.TryGetValue(key: budget, value: out var compilation)
         ? compilation.Programs : new Dictionary<string, JsonNode>());
+
+    /// <summary>A program's document form: its JSON, which is canonical as serialized (the document's canonical walks
+    /// write it as they found it), and what placing it in a compilation's output charges.</summary>
+    /// <param name="Node">The JSON. It is held and never placed or changed: a document places a clone, which shares the
+    /// node's parsed bytes until something reads it.</param>
+    /// <param name="Charge">What the program costs a compilation that places it.</param>
+    internal sealed record ProgramJson(JsonNode Node, DocumentCharge Charge);
+
+    // Each admitted program's JSON, derived once: SdfShadeProgram.Compile answers equal source content with one held
+    // program, whose definition is this table's key, so a reload that lowers the programs it lowered before serializes,
+    // parses and measures none of them again.
+    private static readonly Puck.Abstractions.CodeDerivedTable<SdfShadeDefinition, ProgramJson> Serialized = new();
+
+    /// <summary>Returns <paramref name="program"/>'s document form, derived the first time any compilation asks.</summary>
+    /// <param name="program">The admitted program.</param>
+    /// <returns>The held form.</returns>
+    internal static ProgramJson JsonOf(SdfShadeProgram program) => Serialized.GetValue(key: program.Definition, derive: static definition => {
+        var node = JsonSerializer.SerializeToNode(definition, CreationJsonContext.Document.SdfShadeDefinition)!;
+
+        // Measured through a clone, so the held node itself is only ever cloned, never read node by node.
+        return new ProgramJson(Charge: DocumentEvaluationBudget.Measure(value: node.DeepClone()), Node: node);
+    });
 
     public static JsonNode? Lower(ExpressionNode expression, DocumentScope scope) {
         // A use written as a key is the document's own spelling of a use: it names a row of the root `shades` table, which
@@ -97,7 +121,10 @@ internal sealed class WorldShadeLowering {
             var key = ShadeReference.KeyOf(definition: program.Definition);
 
             if (!compilation.Programs.ContainsKey(key: key)) {
-                compilation.Programs[key] = scope.Budget.Adopt(value: JsonSerializer.SerializeToNode(program.Definition, CreationJsonContext.Document.SdfShadeDefinition), span: expression.Span)!;
+                var json = JsonOf(program: program);
+
+                scope.Budget.Spend(charge: json.Charge, span: expression.Span);
+                compilation.Programs[key] = json.Node;
             }
             if (cacheKey is not null) { compilation.Lowered[cacheKey] = key; }
             return scope.Budget.Adopt(value: JsonValue.Create(value: key), span: expression.Span);

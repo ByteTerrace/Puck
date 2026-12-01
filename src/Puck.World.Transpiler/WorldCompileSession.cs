@@ -131,15 +131,6 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
         ],
         stopTypes: new HashSet<string>(collection: [typeof(CodeClosure).FullName!, typeof(CodeIdentity).FullName!], comparer: StringComparer.Ordinal)
     ));
-    private static bool Stands(IReadOnlyList<CompileInput> inputs, int from = 0) {
-        for (var index = from; (index < inputs.Count); index++) {
-            if (!inputs[index].StillHolds()) {
-                return false;
-            }
-        }
-
-        return true;
-    }
     // A served compilation reports into a bag of its caller's own, so nothing a caller reports reaches the held one.
     private static WorldCompilation WithOwnDiagnostics(WorldCompilation compilation) {
         var diagnostics = new DiagnosticBag();
@@ -314,9 +305,8 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
         if (m_state.Buffers.TryGetValue(key: key, value: out var held) &&
             string.Equals(a: held.Text, b: source, comparisonType: StringComparison.Ordinal) &&
             ReferenceEquals(objA: held.Vocabulary, objB: vocabulary) &&
-            Stands(from: 1, inputs: held.Compilation.Inputs)) {
+            CompileInputs.Stand(inputs: held.Compilation.Inputs, provenFrom: 1)) {
             WorldBootWork.Count(kind: WorldBootWork.PuckCacheHits);
-            CompileInputs.Restate(inputs: held.Compilation.Inputs);
 
             return WithOwnDiagnostics(compilation: held.Compilation);
         }
@@ -402,19 +392,21 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
 
     // A hit: the held compile if it still stands, else the persisted entry if it stands. Whichever is held is proved
     // against its file facts again before every serve, so an entry read back from disk that replaces a newer compile
-    // stored meanwhile costs that source one compile, never a stale answer.
+    // stored meanwhile costs that source one compile, never a stale answer. The compile reading this source's output
+    // (a child reading its basis's enums) rests on what the held compile read, as it would had it compiled the source
+    // itself, which proving it records (CompileInputs.Stand).
     private bool TryServe(string key, bool hold, out WorldCompiledSource? compiled) {
         var found = m_state.Held.TryGetValue(
             key: key,
             value: out var held
         );
 
-        if (found && Stands(inputs: held!.Inputs)) {
+        if (found && CompileInputs.Stand(inputs: held!.Inputs)) {
             compiled = held;
         } else if (TryReadPersisted(
             compiled: out var persisted,
             key: key
-        ) && Stands(inputs: persisted!.Inputs)) {
+        ) && CompileInputs.Stand(inputs: persisted!.Inputs)) {
             if (hold) {
                 m_state.Held.Set(key: key, value: persisted!);
             }
@@ -426,9 +418,6 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
         }
 
         WorldBootWork.Count(kind: WorldBootWork.PuckCacheHits);
-        // A compile reading this source's output (a child reading its basis's enums) rests on what the held compile
-        // read, as it would had it compiled the source itself.
-        CompileInputs.Restate(inputs: compiled!.Inputs);
 
         return true;
     }

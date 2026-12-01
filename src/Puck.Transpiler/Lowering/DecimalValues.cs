@@ -79,9 +79,10 @@ public static class DecimalValues {
         return (
             TryParseEvery(
                 number: out authored,
+                significantDigits: out var digits,
                 text: literal.RawText
             ) &&
-            (SignificantDigits(text: literal.RawText!).Length <= ExactLiteralDigits)
+            (digits <= ExactLiteralDigits)
         );
     }
     /// <summary>Reads the decimal a number's text spells, when a <see cref="decimal"/> holds every digit of it.</summary>
@@ -89,20 +90,41 @@ public static class DecimalValues {
     /// <param name="number">The decimal, on success.</param>
     /// <returns><see langword="false"/> for text that is no number, a magnitude above the type's range, and one whose
     /// digits a <see cref="decimal"/> would round away, a magnitude so small it would read as zero included.</returns>
-    public static bool TryParseEvery(string? text, out decimal number) => (
-        decimal.TryParse(
-            provider: CultureInfo.InvariantCulture,
-            result: out number,
-            s: text,
-            style: NumberStyles.Float
-        ) &&
-        (SignificantDigits(text: text!) == SignificantDigits(text: number.ToString(provider: CultureInfo.InvariantCulture)))
+    public static bool TryParseEvery(string? text, out decimal number) => TryParseEvery(
+        number: out number,
+        significantDigits: out _,
+        text: text
     );
-    // The digits a number spells, without its sign, point, exponent, or the zeros that only place them.
-    private static string SignificantDigits(string text) {
-        var exponent = text.AsSpan().IndexOfAny(value0: 'e', value1: 'E');
-        var mantissa = ((exponent < 0) ? text : text[..exponent]);
+    // Also gives how many significant digits the text spells. Every number literal reads its value through here, so
+    // the digits are compared where they stand, copying nothing to the heap.
+    private static bool TryParseEvery(string? text, out decimal number, out int significantDigits) {
+        significantDigits = 0;
+        if (!decimal.TryParse(provider: CultureInfo.InvariantCulture, result: out number, s: text, style: NumberStyles.Float)) {
+            return false;
+        }
+        // A decimal's longest invariant spelling is a sign, "0.", and twenty-eight digits.
+        Span<char> spelled = stackalloc char[64];
+        var writtenDigits = ((text!.Length <= 128) ? stackalloc char[128] : new char[text.Length]);
+        Span<char> spelledDigits = stackalloc char[64];
 
-        return new string(value: [.. mantissa.Where(predicate: char.IsAsciiDigit)]).Trim(trimChar: '0');
+        if (!number.TryFormat(charsWritten: out var length, destination: spelled, format: default, provider: CultureInfo.InvariantCulture)) {
+            return false;
+        }
+        var written = SignificantDigits(into: writtenDigits, text: text);
+
+        significantDigits = written.Length;
+        return written.SequenceEqual(other: SignificantDigits(into: spelledDigits, text: spelled[..length]));
+    }
+    // The digits a number spells, without its sign, point, exponent, or the zeros that only place them; `into` holds at
+    // least as many characters as `text`.
+    private static ReadOnlySpan<char> SignificantDigits(ReadOnlySpan<char> text, Span<char> into) {
+        var exponent = text.IndexOfAny(value0: 'e', value1: 'E');
+        var mantissa = ((exponent < 0) ? text : text[..exponent]);
+        var count = 0;
+
+        foreach (var digit in mantissa) {
+            if (char.IsAsciiDigit(c: digit)) { into[count++] = digit; }
+        }
+        return ((ReadOnlySpan<char>)into[..count]).Trim(trimChar: '0');
     }
 }

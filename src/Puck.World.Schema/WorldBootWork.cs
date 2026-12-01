@@ -213,11 +213,11 @@ public sealed class WorldBootWork : WorkLedger<WorkCounterSet> {
     /// install, so rows delivered over deliveries reads the rows each recipient received.</summary>
     public static WorkKind PresentationDeliveries { get; } = Registry.Declare("world.boot.presentation-deliveries", "count", WorkClass.Deterministic);
     /// <summary>Gets the kind counting the file and directory stamps a reload's preparation read through the compile
-    /// input door (<c>Puck.Assets.CompileInputs.StampReads</c>): what proving its sources and held compositions still
-    /// stand cost it.</summary>
+    /// input door, as the reload's own flow reads them (<c>Puck.Assets.CompileInputs.Measure</c>): what proving its
+    /// sources and held compositions still stand cost it.</summary>
     public static WorkKind CompileStampReads { get; } = Registry.Declare("world.boot.compile-stamp-reads", "count", WorkClass.Pacing);
     /// <summary>Gets the kind counting the file contents a reload's preparation read and the directories it listed
-    /// through the compile input door (<c>Puck.Assets.CompileInputs.ContentReads</c>).</summary>
+    /// through the compile input door, as the reload's own flow reads them.</summary>
     public static WorkKind CompileContentReads { get; } = Registry.Declare("world.boot.compile-content-reads", "count", WorkClass.Pacing);
     /// <summary>Gets the kind counting creation and shade rows delivered to local or replica clients.</summary>
     public static WorkKind PresentationRowsDelivered { get; } = Registry.Declare("world.boot.presentation-rows-delivered", "count", WorkClass.Deterministic);

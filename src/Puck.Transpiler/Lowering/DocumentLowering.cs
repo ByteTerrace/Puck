@@ -654,28 +654,29 @@ public static partial class DocumentLowering {
     /// parameter supplied twice and too many arguments are refused at the call.</summary>
     /// <param name="name">The function's name, for the refusal.</param>
     /// <param name="parameters">The function's parameters (<see cref="DocumentCallable.Parameters"/>).</param>
-    /// <param name="argumentNames">Each argument's name, or <see langword="null"/> for a positional one.</param>
+    /// <param name="arguments">The call's arguments, each named or positional (<see cref="ArgumentNode.Name"/>).</param>
     /// <param name="span">The call's span.</param>
     /// <param name="scope">The lowering scope, whose diagnostics take a refusal.</param>
     /// <returns>For each parameter, the index of its argument, or -1 for its default; <see langword="null"/> after a
     /// refusal.</returns>
-    public static int[]? BindFunctionArguments(string name, IReadOnlyList<TemplateParameterNode> parameters, IReadOnlyList<string?> argumentNames, SourceSpan span, DocumentScope scope) {
+    public static int[]? BindFunctionArguments(string name, IReadOnlyList<TemplateParameterNode> parameters, IReadOnlyList<ArgumentNode> arguments, SourceSpan span, DocumentScope scope) {
         ArgumentNullException.ThrowIfNull(argument: parameters);
-        ArgumentNullException.ThrowIfNull(argument: argumentNames);
+        ArgumentNullException.ThrowIfNull(argument: arguments);
         ArgumentNullException.ThrowIfNull(argument: scope);
-        var bound = Enumerable.Repeat(element: -1, count: parameters.Count).ToArray();
+        var bound = new int[parameters.Count];
         string? refusal = null;
 
-        for (var index = 0; ((index < argumentNames.Count) && (refusal is null)); index++) {
+        Array.Fill(array: bound, value: -1);
+        for (var index = 0; ((index < arguments.Count) && (refusal is null)); index++) {
             var at = index;
 
-            if (argumentNames[index] is { } named) {
+            if (arguments[index].Name is { } named) {
                 at = 0;
                 while ((at < parameters.Count) && (parameters[at].Name != named)) { at++; }
             }
 
             refusal = ((at >= bound.Length)
-                ? ((argumentNames[index] is { } unknown)
+                ? ((arguments[index].Name is { } unknown)
                     ? $"{DiagnosticText.Compose(problem: $"The function '{name}' has no parameter '{unknown}'")}{DocumentNearestNames.Suggestion(candidates: parameters.Select(selector: static parameter => parameter.Name), name: unknown)}"
                     : DiagnosticText.Compose(
                         fix: $"Pass at most {bound.Length.ToString(provider: CultureInfo.InvariantCulture)}: {string.Join(separator: ", ", values: parameters.Select(selector: static parameter => parameter.Name))}",

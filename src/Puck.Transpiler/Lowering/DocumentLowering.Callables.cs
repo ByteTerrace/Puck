@@ -190,7 +190,7 @@ public static partial class DocumentLowering {
     // too. Null after a refusal, which is reported at the call.
     private static DocumentScope? BodyScope(CallExpressionNode call, DocumentCallable callee, DocumentScope scope,
         Func<string, string?>? builtinName = null, Func<ExpressionNode, DocumentScope, ExpressionNode>? bind = null) {
-        if (BindFunctionArguments(argumentNames: [.. call.Arguments.Select(selector: static argument => argument.Name)], name: call.Name, parameters: callee.Parameters, scope: scope, span: call.Span) is not { } bound) {
+        if (BindFunctionArguments(arguments: call.Arguments, name: call.Name, parameters: callee.Parameters, scope: scope, span: call.Span) is not { } bound) {
             return null;
         }
         var locals = (callee.Captures ? callee.Scope.Locals.Derive() : new DocumentBindings<JsonNode?>());
