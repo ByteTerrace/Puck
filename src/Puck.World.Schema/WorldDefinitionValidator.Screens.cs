@@ -262,21 +262,47 @@ public static partial class WorldDefinitionValidator {
     // check (resolving a reference's Document is a future consumer's job). Returns the validated name set so a
     // later pass (a placement face's portal facet) can refuse an undeclared destination by name.
 
-    // One authored camera subject: a placement id must resolve, a world point must be finite; a reference needs no
-    // check of its own (it names the program's externally supplied reference pose).
-    private static void ValidateSubject(WorldCameraSubject? subject, string path, ISet<string> placementIds, List<string> errors) {
+    // Whether a program's own ops name its reference as a subject: an anchor op on it, or a lookAt aimed at it.
+    private static bool NamesReference(WorldCameraProgram program) {
+        foreach (var operation in (program?.Operations ?? [])) {
+            if (operation is WorldCameraProgramOp.Anchor { Subject: WorldCameraSubject.Reference } or WorldCameraProgramOp.LookAt { Subject: WorldCameraSubject.Reference }) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+    // Whether a screen's carry names the camera, whose program then runs against the carried picture's face.
+    private static bool CarriesCamera(WorldDefinition definition, string camera) {
+        foreach (var screen in definition.Screens) {
+            if (string.Equals(a: screen?.Carry?.Camera, b: camera, comparisonType: StringComparison.Ordinal)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+    // One authored camera subject: a subject naming a drawn thing is checked as the anchor it resolves through
+    // (WorldCameraSubject.AsAnchor), a world point must be finite; a reference needs no check of its own (it names the
+    // program's externally supplied reference pose, which the camera rows check).
+    private static void ValidateSubject(WorldCameraSubject? subject, WorldDefinition definition, string path, ISet<string> placementIds, List<string> errors) {
+        if (subject?.AsAnchor() is { } anchor) {
+            ValidateAnchor(
+                anchor: anchor,
+                creations: definition.Creations,
+                errors: errors,
+                path: path,
+                placementIds: placementIds,
+                placements: definition.Placements,
+                populationCapacity: definition.Population.Capacity
+            );
+
+            return;
+        }
+
         switch (subject) {
             case null:
             case WorldCameraSubject.Reference:
-                break;
-            case WorldCameraSubject.Placement placement:
-                if (
-                    string.IsNullOrWhiteSpace(value: placement.PlacementId) ||
-                    !placementIds.Contains(item: placement.PlacementId)
-                ) {
-                    errors.Add(item: $"{path} references undeclared placement '{placement.PlacementId}'.");
-                }
-
                 break;
             case WorldCameraSubject.WorldPoint worldPoint:
                 if (!VectorFunctions.IsFinite(vector: worldPoint.Point)) {
@@ -411,6 +437,7 @@ public static partial class WorldDefinitionValidator {
                     seenAnchor = true;
 
                     ValidateSubject(
+                        definition: definition,
                         errors: errors,
                         path: $"{opPath}.subject",
                         placementIds: placementIds,
@@ -497,6 +524,7 @@ public static partial class WorldDefinitionValidator {
                         }
 
                         ValidateSubject(
+                            definition: definition,
                             errors: errors,
                             path: $"{opPath}.subject",
                             placementIds: placementIds,
@@ -990,8 +1018,8 @@ public static partial class WorldDefinitionValidator {
             value: padPointer.ScrollSpeed
         );
     }
-    // A carried screen's picture rides an ungrouped box of its anchor's creation, so the anchor (a look and its pose, or
-    // attached placements) and the box must all resolve: the presentation reads the box's face as the picture.
+    // A carried screen's picture rides an ungrouped box of its anchor's creation, so the anchor (a look and any pose it
+    // names, or attached placements) and the box must all resolve: the presentation reads the box's face as the picture.
     private static void ValidateCarry(WorldDefinition definition, WorldScreenCarry carry, string path, List<string> errors) {
         if (
             (carry.Camera is { } camera) &&
@@ -1004,8 +1032,8 @@ public static partial class WorldDefinitionValidator {
 
             return;
         }
-        if ((carry.Look is null) || (carry.Pose is null)) {
-            errors.Add(item: $"{path} names neither a look and its pose nor placements: a carried picture rides one of the two.");
+        if (carry.Look is null) {
+            errors.Add(item: $"{path} names neither a look nor placements: a carried picture rides one of the two.");
 
             return;
         }
@@ -1028,7 +1056,7 @@ public static partial class WorldDefinitionValidator {
 
             return;
         }
-        if ((look.Motion.Poses is not { } poses) || !poses.ContainsKey(key: carry.Pose)) {
+        if ((carry.Pose is { } pose) && ((look.Motion.Poses is not { } poses) || !poses.ContainsKey(key: pose))) {
             errors.Add(item: $"{path}.pose '{carry.Pose}' is not a pose of look '{carry.Look}' (its motion.poses names the frames a body holds).");
         }
 

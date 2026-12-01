@@ -275,6 +275,50 @@ internal static class PixelToNv12Converter {
             width: width
         );
     }
+    /// <summary>
+    /// Fits a tightly packed 4-byte-per-pixel frame into another extent: scaled to fit with its aspect kept, centred,
+    /// nearest-sampled, the bars left black. A recording's track has one extent, so a frame of any other (a window
+    /// resized mid-take, a document's own track size) is fitted before it reaches the encoder.
+    /// </summary>
+    /// <param name="pixels">The source pixels.</param>
+    /// <param name="sourceWidth">The source width in pixels.</param>
+    /// <param name="sourceHeight">The source height in pixels.</param>
+    /// <param name="width">The destination width in pixels.</param>
+    /// <param name="height">The destination height in pixels.</param>
+    /// <param name="destination">The destination pixels, at least <paramref name="width"/> × <paramref name="height"/> × 4 bytes.</param>
+    public static void Fit(ReadOnlySpan<byte> pixels, int sourceWidth, int sourceHeight, int width, int height, Span<byte> destination) {
+        var source = MemoryMarshal.Cast<byte, uint>(span: pixels[..((sourceWidth * sourceHeight) * 4)]);
+        var target = MemoryMarshal.Cast<byte, uint>(span: destination[..((width * height) * 4)]);
+        // Height-limited when the source is relatively taller than the destination, else width-limited.
+        var heightLimited = ((((long)sourceWidth) * height) <= (((long)sourceHeight) * width));
+        var fittedWidth = (heightLimited
+            ? Math.Max(val1: 1, val2: ((int)((((long)sourceWidth) * height) / sourceHeight)))
+            : width
+        );
+        var fittedHeight = (heightLimited
+            ? height
+            : Math.Max(val1: 1, val2: ((int)((((long)sourceHeight) * width) / sourceWidth)))
+        );
+        var left = ((width - fittedWidth) / 2);
+        var top = ((height - fittedHeight) / 2);
+
+        target.Clear();
+
+        for (var row = 0; (row < fittedHeight); row++) {
+            var sourceRow = source.Slice(
+                length: sourceWidth,
+                start: (((int)((((long)row) * sourceHeight) / fittedHeight)) * sourceWidth)
+            );
+            var targetRow = target.Slice(
+                length: fittedWidth,
+                start: (((top + row) * width) + left)
+            );
+
+            for (var column = 0; (column < fittedWidth); column++) {
+                targetRow[column] = sourceRow[((int)((((long)column) * sourceWidth) / fittedWidth))];
+            }
+        }
+    }
     /// <summary>The tightly packed NV12 byte count for a frame extent (Y plane + half-size interleaved chroma).</summary>
     public static int Nv12Size(int width, int height) => checked(((width * height) + ((2 * width.CeilingDivide(divisor: 2)) * height.CeilingDivide(divisor: 2))));
 }

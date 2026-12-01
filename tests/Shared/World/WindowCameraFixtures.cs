@@ -12,6 +12,7 @@ internal static class WindowCameraFixtures {
     // The seat camera the presenter frames a body with: the seat's compiled chase rig, posed at the body.
     internal static (Vector3 Eye, Vector3 Target) Camera(WorldSeatViewState view, WorldDefinition definition, WorldStateMirror mirror, Vector3 position, Quaternion orientation) {
         var rig = view.ResolveChase(
+            anchors: ClientFixtures.NoAnchors,
             bodyOrientation: orientation,
             definition: definition,
             domains: new WorldValueDomainGuard(),

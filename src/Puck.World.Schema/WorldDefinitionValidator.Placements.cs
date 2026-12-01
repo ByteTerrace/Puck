@@ -57,7 +57,7 @@ public static partial class WorldDefinitionValidator {
     // Placement resolves its row and, when ShapeId is present, that the id
     // names a real shape in the referenced placement's creation document, the same rule
     // Puck.World.Authoring.CreationCameraDocument enforces.
-    private static void ValidateAnchor(WorldAnchor anchor, IReadOnlyList<WorldPlacement> placements, HashSet<string> placementIds, IReadOnlyList<WorldPrototype> creations, int populationCapacity, string path, List<string> errors) {
+    private static void ValidateAnchor(WorldAnchor anchor, IReadOnlyList<WorldPlacement> placements, ISet<string> placementIds,IReadOnlyList<WorldPrototype> creations, int populationCapacity, string path, List<string> errors) {
         switch (anchor) {
             case null:
                 errors.Add(item: $"{path} is required.");

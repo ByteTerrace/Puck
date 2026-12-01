@@ -18,7 +18,8 @@ Primary code:
   float twin). Parses no document and references no `Puck.World*` project.
 - `Puck.World.Client/WorldCameraRigCompiler.cs` — the translation: authored ops
   to IR, authored subjects and `state.<row>[.<key>]` bindings to per-frame
-  slots this rig refills from the live document.
+  slots this rig refills, a drawn subject through the caller's
+  `WorldAnchorResolver` (see "Camera subjects").
 - `Puck.World.Schema/WorldSeatCameraFeel.cs` — portable input preference.
 - `Puck.World.Client/WorldSeatViewState.cs` — the one live state per occupied
   seat, including yaw/pitch, the cached compiled rig, and the boom follower.
@@ -416,7 +417,7 @@ never a new engine type. `version` is `puck.camera.program.v1`
 
 | op | does |
 |---|---|
-| `anchor` | sets the current SUBJECT and re-seeds the eye at it. At most one, and it must lead. Subject is `reference` (the pose the caller hands in), `placement` (a stamped placement transform, position only), `worldPoint`, or `boundPoint` (each axis a literal or a `state.<row>[.<key>]` binding read as presented each frame, `$body` reading the framed body; the lock framing aims at one, `worlds/standard/lockon.puck`). |
+| `anchor` | sets the current SUBJECT and re-seeds the eye at it. At most one, and it must lead. Subject is `reference` (the pose the caller hands in), `placement` (`placementId`, optional `shapeId`), `entity` (a body by `index`, optional `partId`), `seat` (the seat's perceived body, optional 1-based `number` and `partId`), `worldPoint`, or `boundPoint` (each axis a literal or a `state.<row>[.<key>]` binding read as presented each frame, `$body` reading the framed body; the lock framing aims at one, `worlds/standard/lockon.puck`). See "Camera subjects" below for how a drawn subject resolves. |
 | `offset` | places the eye at `value` from the subject — in the subject's own axes unless `worldAxes`. `spreadPullback` widens it by the group spread (only meaningful when the caller's reference is a `group` anchor). |
 | `lookAt` | aims. `subject: null` looks along the current subject's forward at `focusDistance`; a subject aims at its pose plus `targetOffset`. |
 | `orbit` | places the eye by orbiting the subject at `distance`/`yaw`/`pitch` about `pivotOffset`. At most one. On `views.seatRig`, and every program it selects or blends, the seat's live look adds to yaw/pitch unless the orbit says `look: false`; everywhere else the authored angles render unchanged. |
@@ -439,6 +440,38 @@ are all refused by name.
 `views.seatRig` must reach an `orbit` op, its own or one its default path reaches
 among the `views` section's programs: `seatControl` declares a live yaw/pitch
 band, and only an orbit can express it. A seat mode can choose another named program for its view.
+
+### Camera subjects
+
+A subject that names a drawn thing (`placement`, `entity`, `seat`) is a
+`WorldAnchor` spelled as a subject (`WorldCameraSubject.AsAnchor`), validated as
+that anchor and resolved every frame by `WorldAnchorPoses.TryResolve` where the
+frame draws it: a body at its drawn root or part, a row that rides a body,
+shifts or turns at its presented root (`WorldTurnedPose.Root`, the one composer
+the stamp pool, the rigid copies and every anchor share), a shape at its
+animated pose. The rig reads them through the `WorldAnchorResolver` its caller
+hands `WorldCameraRigCompiler.Compile` or `Cache.Resolve` (a required argument):
+the presenter's per-seat scope (`WorldFramePresenter.AnchorResolver`), the screen
+binder's for a filmed view or HUD frame, a session's mirrored poses
+(`WorldAnchorPoses.Over`). A subject not drawn this frame holds its last pose,
+and the program's reference before its first. A `seat` subject in a view no seat
+owns resolves seat 1.
+
+A named camera's `reference` is its own `anchor` (or the winning `anchors`
+candidate), or the picture's face for a camera a carried screen names
+(`carry.camera`). A camera with neither rides the world frame, so a program of
+its naming `reference` is refused by name. A named camera's anchor that resolves
+nothing holds its last pose. A named camera's `dynamics` op eases its boom
+(`SdfCameraBoomFollower`) in the main window and in a filmed view alike.
+
+`ridingCamera` (`worlds/standard/camera.puck`) authors a camera row that rides
+one subject and frames another with an optional `dynamics` lag
+(`cameraOperatorResponse()`); an operator in the world is a body under its own
+program (the standard companion) ridden as `entity(index:)`. The camera-operator
+lab (`worlds/debug/labs/camera-operator.puck`) proves each subject kind and
+feeds a worn screen and a HUD frame.
+
+### Layouts and graphs
 
 Named `cameras` resolve through authored anchors independently of the seat
 state. `views.layouts` maps normalized slots to joined seats, named cameras,
