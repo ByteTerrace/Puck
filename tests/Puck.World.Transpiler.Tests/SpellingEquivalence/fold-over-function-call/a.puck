@@ -1,0 +1,35 @@
+// A fold in a rule over the list an authored function computes from values the compiler knows is the fold over that
+// list written out, even where the call stands in another function's body and its body maps and filters over lambdas:
+// the call evaluates as the document value it is, as a `let` holding it would.
+schema: "puck.world.definition.v1"
+documentId: "pair"
+
+let cast = {
+  name: "moth"
+  forms [
+    { value: 1, actions [{ name: "jetpack" }, { name: "dash" }] }
+    { value: 2, actions [{ name: "dash" }] }
+    { value: 3, actions [{ name: "jetpack" }] }
+  ]
+}
+
+function granting(avatar, action) = map(filter(avatar.forms, f => any(f.actions, a => (a.name == action))), f => f.value)
+function flies(worn) = any(granting(cast, "jetpack"), v => (worn == v))
+
+state {
+  world {
+    slot suit = 0
+    slot flying = 0
+    slot dashing = 0
+  }
+}
+
+rule "fly" {
+  when flies(suit)
+  flying = 1
+}
+
+rule "dash" {
+  when any(granting(cast, "dash"), v => (suit == v))
+  dashing = 1
+}

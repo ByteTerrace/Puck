@@ -363,8 +363,7 @@ state {
 
 // The suits that carry a jetpack: the forms whose actions grant one (contract.puck), the mech suit's two pods and the
 // bell suit's bell.
-let mothJetpackSuits = formsGranting(mothAvatar, "jetpack")
-function wearsJetpack(body) = any(mothJetpackSuits, v => (bodyState(body, suit) == v))
+function wearsJetpack(body) = any(formsGranting(mothAvatar, "jetpack"), v => (bodyState(body, suit) == v))
 
 // Fly: a player pressing rise without jump (the fly bindings, not Space or South, which press both) switches flight mode
 // on, so she takes off and climbs. Only a suit with a jetpack flies. One rule over every player's body, a seat's or a
