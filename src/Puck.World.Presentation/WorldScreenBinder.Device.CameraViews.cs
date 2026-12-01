@@ -187,6 +187,18 @@ public sealed partial class WorldScreenBinder {
             )
             : (Vector3.Zero, -Vector3.UnitZ, (MathF.PI / 3f))
         );
+
+        // The program's dynamics ease the eye's boom from its target over the presentation time since the view last
+        // filmed, as a seat's camera eases its own.
+        if (registration.Rig is { } eased) {
+            registration.Boom.Apply(
+                deltaSeconds: MathF.Max(x: 0f, y: (presentationSeconds - (registration.BoomSeconds ?? presentationSeconds))),
+                dynamics: eased.Dynamics,
+                eye: ref eye,
+                target: ref target
+            );
+            registration.BoomSeconds = presentationSeconds;
+        }
         // The declared extent sets the aspect, whatever extent the render graph schedules the view at.
         var camera = CameraSnapshot.LookAt(
             fieldOfViewRadians: fovRadians,

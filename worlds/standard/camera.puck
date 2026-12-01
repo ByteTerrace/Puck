@@ -48,6 +48,45 @@ function lookCamera(name, eye, target, fov, focusDistance = 6, width = 1280, hei
   }
 }
 
+// A camera row that rides one thing in the world and frames another, as a camera operator does, for a `cameras` section.
+// `rides` is the subject the eye stands on, read every frame where the frame draws it: `entity(index:)` a body (a
+// vehicle, another player, a companion flying under its own program), `seat()` the viewing seat's own body, or
+// `placement(placementId:, shapeId:)` a placed thing (one a body carries, a lift car, the tip of a turning arm).
+// `eyeOffset` is the eye's place in that subject's own axes: a body faces -Z, so +Z stands behind it. `frames` is the
+// subject the camera aims at and `aim` the aim's offset from it in world axes; with no `frames` the camera looks along
+// the ridden thing's facing, `focusDistance` metres out. `response` names a `dynamics` row the eye's boom from its aim
+// eases on, so the shot trails a quick move and settles as a hand-held camera does (`cameraOperatorResponse()` authors
+// one); with none the eye holds rigid on what it rides. `fov` is the vertical field of view in radians, and `width` by
+// `height` the pixels a screen or a HUD frame showing the camera renders.
+//
+// An operator in the world is a body that moves under its own program, ridden as `entity(index:)`: the standard's
+// companion (companion.puck) follows its owner everywhere, so `ridingCamera(rides: entity(index: <its slot>),
+// frames: seat(), aim: [0, 1.2, 0], response: "camera-operator")` films its owner from wherever it flies.
+function ridingCamera(name, rides, eyeOffset = [0, 0, 0], frames = null, aim = [0, 0, 0], fov = 1.0, focusDistance = 6, response = null, width = 960, height = 540) = {
+  name: name
+  renderHeight: height
+  renderWidth: width
+  rig {
+    name: name
+    version: "puck.camera.program.v1"
+    operations: concat(
+      [anchor(subject: rides), offset(value: eyeOffset)],
+      ((frames == null) ? [lookAt(focusDistance: focusDistance)] : [lookAt(subject: frames, targetOffset: aim, worldAxes: true)]),
+      [fieldOfView(fieldOfViewRadians: fov)],
+      ((response == null) ? [] : [dynamics(row: response)])
+    )
+  }
+}
+
+// The `camera-operator` response a `ridingCamera` eases on: a filming hand's lag, slower than the chase camera's boom
+// and a little under-damped, so the shot trails a turn and settles just past it. `frequency` is in hertz and `damping` a
+// ratio (1 never overshoots). Expand it in the document whose cameras name it.
+template cameraOperatorResponse(frequency = 1.4, damping = 0.8) {
+  dynamics [
+    { name: "camera-operator", f: frequency, r: 0, zeta: damping }
+  ]
+}
+
 // A `views` layout that shows one fixed camera of a `cameras` section across the whole window, for inspecting a creation
 // or framing a place from the same eye every time: `name` is the layout's, `camera` the camera's (the same by default).
 template cameraLayout(name, camera = name) {

@@ -6606,6 +6606,10 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `screens[].carry.pose` | `WorldScreenCarry.Pose` | a creation frame |
 | `cameras[].rig.name` | `WorldCameraProgram.Name` | a camera program name |
 | `cameras[].rig.version` | `WorldCameraProgram.Version` | a schema or program version |
+| `cameras[].rig.operations[][anchor].subject[entity].partId` | `WorldCameraSubject.Entity.PartId` | a part id local to a creation |
+| `cameras[].rig.operations[][anchor].subject[seat].partId` | `WorldCameraSubject.Seat.PartId` | a part id local to a creation |
+| `cameras[].rig.operations[][lookAt].subject[entity].partId` | `WorldCameraSubject.Entity.PartId` | a part id local to a creation |
+| `cameras[].rig.operations[][lookAt].subject[seat].partId` | `WorldCameraSubject.Seat.PartId` | a part id local to a creation |
 | `cameras[].rig.operations[][path].curve` | `WorldCameraProgramOp.Path.Curve` | a curve name |
 | `cameras[].rig.operations[][blend].a` | `WorldCameraProgramOp.Blend.A` | a camera program name |
 | `cameras[].rig.operations[][blend].b` | `WorldCameraProgramOp.Blend.B` | a camera program name |
@@ -8363,6 +8367,10 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `host.icon` | `WorldHostDefaults.Icon` | a path or document locator |
 | `views.seatRig.name` | `WorldCameraProgram.Name` | a camera program name |
 | `views.seatRig.version` | `WorldCameraProgram.Version` | a schema or program version |
+| `views.seatRig.operations[][anchor].subject[entity].partId` | `WorldCameraSubject.Entity.PartId` | a part id local to a creation |
+| `views.seatRig.operations[][anchor].subject[seat].partId` | `WorldCameraSubject.Seat.PartId` | a part id local to a creation |
+| `views.seatRig.operations[][lookAt].subject[entity].partId` | `WorldCameraSubject.Entity.PartId` | a part id local to a creation |
+| `views.seatRig.operations[][lookAt].subject[seat].partId` | `WorldCameraSubject.Seat.PartId` | a part id local to a creation |
 | `views.seatRig.operations[][path].curve` | `WorldCameraProgramOp.Path.Curve` | a curve name |
 | `views.seatRig.operations[][blend].a` | `WorldCameraProgramOp.Blend.A` | a camera program name |
 | `views.seatRig.operations[][blend].b` | `WorldCameraProgramOp.Blend.B` | a camera program name |
@@ -8381,6 +8389,10 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `views.quality[].name` | `WorldViewQuality.Name` | a render view instance name or the default selector * |
 | `views.programs[].name` | `WorldCameraProgram.Name` | a camera program name |
 | `views.programs[].version` | `WorldCameraProgram.Version` | a schema or program version |
+| `views.programs[].operations[][anchor].subject[entity].partId` | `WorldCameraSubject.Entity.PartId` | a part id local to a creation |
+| `views.programs[].operations[][anchor].subject[seat].partId` | `WorldCameraSubject.Seat.PartId` | a part id local to a creation |
+| `views.programs[].operations[][lookAt].subject[entity].partId` | `WorldCameraSubject.Entity.PartId` | a part id local to a creation |
+| `views.programs[].operations[][lookAt].subject[seat].partId` | `WorldCameraSubject.Seat.PartId` | a part id local to a creation |
 | `views.programs[].operations[][path].curve` | `WorldCameraProgramOp.Path.Curve` | a curve name |
 | `views.programs[].operations[][blend].a` | `WorldCameraProgramOp.Blend.A` | a camera program name |
 | `views.programs[].operations[][blend].b` | `WorldCameraProgramOp.Blend.B` | a camera program name |

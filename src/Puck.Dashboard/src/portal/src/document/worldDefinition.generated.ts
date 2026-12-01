@@ -7388,9 +7388,9 @@ export type WorldCameraSelectCase = {
 };
 
 /**
- * The subject an Anchor/LookAt op resolves against — the closed "what a camera program can key off" vocabulary. Distinct from WorldAnchor (WHERE a whole placeable camera or speaker rides, resolved OUTSIDE the program and handed in as one reference pose): this is presentation math INSIDE the program, so it stays float and needs no live entity table — a placement's pose is its rest pose (Puck.World.Client.WorldAnchorPoses.TryRestPlacement), the document-only branch of the resolver a placeable camera's own anchor and a speaker read live.
+ * The subject an Anchor/LookAt op resolves against — the closed "what a camera program can key off" vocabulary. A subject that names a thing drawn in the world (Placement, Entity, Seat) is a WorldAnchor spelled as a subject (AsAnchor), resolved every frame by the one resolver every anchor reads (Puck.World.Client.WorldAnchorPoses), so a program frames it where the frame draws it: a body at its interpolated pose, a row that rides a body, shifts or turns at its presented root, a shape at its animated pose.
  */
-export type WorldCameraSubject = WorldCameraSubjectReference | WorldCameraSubjectPlacement | WorldCameraSubjectWorldPoint | WorldCameraSubjectBoundPoint | null;
+export type WorldCameraSubject = WorldCameraSubjectReference | WorldCameraSubjectPlacement | WorldCameraSubjectEntity | WorldCameraSubjectSeat | WorldCameraSubjectWorldPoint | WorldCameraSubjectBoundPoint | null;
 
 /**
  * A world-space point whose axes are each a literal or a state.<row>[.<key>] binding, read from the state mirror every frame as presented (eased between ticks), so a program aims at something the rules place: a locked target, a point between two bodies. A $body key reads the body the program frames.
@@ -7412,12 +7412,27 @@ export type WorldCameraSubjectBoundPoint = {
 };
 
 /**
- * The subject an Anchor/LookAt op resolves against — the closed "what a camera program can key off" vocabulary. Distinct from WorldAnchor (WHERE a whole placeable camera or speaker rides, resolved OUTSIDE the program and handed in as one reference pose): this is presentation math INSIDE the program, so it stays float and needs no live entity table — a placement's pose is its rest pose (Puck.World.Client.WorldAnchorPoses.TryRestPlacement), the document-only branch of the resolver a placeable camera's own anchor and a speaker read live.
+ * Rides a body by its population index where the frame draws it: its drawn root, or a part its look publishes (Entity, EntityPart). A camera that rides or frames another body (a vehicle, a lift car, a companion that operates the camera) names it here.
  */
-export type WorldCameraSubjectNullable = WorldCameraSubjectReference | WorldCameraSubjectPlacement | WorldCameraSubjectWorldPoint | WorldCameraSubjectBoundPoint | null;
+export type WorldCameraSubjectEntity = {
+  $type?: "entity";
+  /**
+   * The 0-based entity index, bounded by the world's authored population capacity.
+   */
+  index: number;
+  /**
+   * The part id the body's look publishes, or null for its root.
+   */
+  partId?: string | null;
+};
 
 /**
- * Rides a placement's authored stamped transform (position only — a placement carries no live facing through this static resolve, the same limitation a placeable camera's own Placement arm and a speaker share).
+ * The subject an Anchor/LookAt op resolves against — the closed "what a camera program can key off" vocabulary. A subject that names a thing drawn in the world (Placement, Entity, Seat) is a WorldAnchor spelled as a subject (AsAnchor), resolved every frame by the one resolver every anchor reads (Puck.World.Client.WorldAnchorPoses), so a program frames it where the frame draws it: a body at its interpolated pose, a row that rides a body, shifts or turns at its presented root, a shape at its animated pose.
+ */
+export type WorldCameraSubjectNullable = WorldCameraSubjectReference | WorldCameraSubjectPlacement | WorldCameraSubjectEntity | WorldCameraSubjectSeat | WorldCameraSubjectWorldPoint | WorldCameraSubjectBoundPoint | null;
+
+/**
+ * Rides a placement where the frame draws it: its live root and facing, or the named shape's animated pose (Placement).
  */
 export type WorldCameraSubjectPlacement = {
   $type?: "placement";
@@ -7426,16 +7441,31 @@ export type WorldCameraSubjectPlacement = {
    */
   placementId: string;
   /**
-   * The referenced creation's own shape to ride, or null for the placement's stamped root transform.
+   * The referenced creation's own shape to ride, or null for the placement's root.
    */
   shapeId?: number | null;
 };
 
 /**
- * The program's externally supplied reference pose — a named camera's own WorldAnchor, or a seat rig's currently perceived body (the seat's own avatar, or a possessed camera body). Resolved outside the program and handed to it as the SdfAnchor the compiled rig receives every frame.
+ * The program's externally supplied reference pose: a named camera's own WorldAnchor, the picture's face a carried screen's camera runs against (Camera), or a seat rig's currently perceived body (the seat's own avatar, or a possessed camera body). Resolved outside the program and handed to it as the SdfAnchor the compiled rig receives every frame. A named camera that rides nothing and that no carry names has no reference to name (the validator refuses it there).
  */
 export type WorldCameraSubjectReference = {
   $type?: "reference";
+};
+
+/**
+ * Rides the body a seat perceives as its own, so possession follows (Seat), at its root or a part.
+ */
+export type WorldCameraSubjectSeat = {
+  $type?: "seat";
+  /**
+   * The 1-based seat, or null for the seat the view is resolved for (seat 1 for a view no seat owns).
+   */
+  number?: number | null;
+  /**
+   * The part id the body's look publishes, or null for its root.
+   */
+  partId?: string | null;
 };
 
 /**
@@ -15469,7 +15499,7 @@ export type WorldScreenCarry = {
    */
   look?: string | null;
   /**
-   * The look's Poses frame that holds while the body carries it; authored with Look and only then. Omitted from the wire when null.
+   * The look's Poses frame that holds while the body carries it, or null for a box the look always carries; authored only with Look. Omitted from the wire when null.
    */
   pose?: string | null;
   /**
@@ -15480,7 +15510,13 @@ export type WorldScreenCarry = {
    * The name of a Cameras row whose rig frames the body holding the device, or null for none (a seat engaged on the carried screen then starts on the framed picture, as at any device). The rig runs against an anchor at the picture's front face whose axes are the picture's: +X its right, +Y its up and +Z its normal, toward the body looking at it (offset and lookAt without worldAxes read in those axes).
    */
   camera?: string | null;
+  /**
+   * Which of the box's faces shows the picture: its front (-Z, a held device's glass, which the body holding it looks at) or its back (+Z, a worn device's glass, which faces out of the body that wears it). Omitted from the wire at its default, Front.
+   */
+  face?: WorldScreenCarryFace;
 };
+
+export type WorldScreenCarryFace = "Front" | "Back";
 
 export type WorldScreenDisplay = {
   /**

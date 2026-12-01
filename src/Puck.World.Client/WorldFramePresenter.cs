@@ -240,6 +240,8 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
     // The pose each named camera's anchor last resolved to, which a frame it resolves nothing in (a carrier gone, a
     // stamp not yet packed) holds, keyed by camera row name.
     private readonly Dictionary<string, SdfAnchor> m_namedCameraAnchors = new(comparer: StringComparer.Ordinal);
+    // The boom each named camera's program dynamics ease (SdfCameraBoomFollower), keyed by camera row name.
+    private readonly Dictionary<string, SdfCameraBoomFollower> m_namedCameraBooms = new(comparer: StringComparer.Ordinal);
     // Each seat's camera-subject resolver (NewAnchorResolvers), made on first use.
     private WorldAnchorResolver[]? m_anchorResolvers;
     private readonly WorldGroupAnchors m_groupAnchors = new();
@@ -1688,6 +1690,12 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             clock: in clock
         );
         target = aim;
+
+        // The program's dynamics ease the eye's boom from its target, as a seat's camera and a filmed view ease theirs.
+        if (!m_namedCameraBooms.TryGetValue(key: name, value: out var boom)) {
+            m_namedCameraBooms[name] = boom = new SdfCameraBoomFollower();
+        }
+        boom.Apply(deltaSeconds: deltaSeconds, dynamics: rig.Dynamics, eye: ref eye, target: ref target);
 
         var placed = PlacedExtent(height: height, region: region, width: width);
 

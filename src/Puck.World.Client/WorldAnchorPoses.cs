@@ -40,7 +40,8 @@ public delegate bool WorldAnchorResolver(WorldAnchor anchor, out SdfAnchor pose)
 
 /// <summary>
 /// The one resolver of a <see cref="WorldAnchor"/> to a pose, which every presentation consumer reads: cameras (the main
-/// window's named cameras, filmed views, session projections), lights, speakers and overlay subjects. An anchor
+/// window's named cameras, filmed views, session projections) and their programs' subjects
+/// (<see cref="WorldCameraSubject.AsAnchor"/>), lights, speakers and overlay subjects. An anchor
 /// resolves to the pose the frame draws the anchored thing at, position and facing both, so a camera, a light and a
 /// speaker on one anchor agree within a frame.
 /// </summary>

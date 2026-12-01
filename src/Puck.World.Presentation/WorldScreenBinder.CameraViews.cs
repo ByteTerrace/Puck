@@ -454,12 +454,15 @@ public sealed partial class WorldScreenBinder : IWorldViewScenes {
 
     // One camera view's registration: the WorldCamera row it embodies (advanced by edits in place) — the diff baseline
     // ReconcileCameras works against — the 1-based seat a seat-relative registration resolves for (1 for a shared
-    // registration), the rig and anchor that pose it, and the probe export its view's node renders into.
+    // registration), the rig and anchor that pose it, the boom its program's dynamics ease and the presentation time it
+    // last eased at, and the probe export its view's node renders into.
     private sealed class CameraRegistration {
         public ISdfAnchorSource? AnchorSource { get; set; }
+        public SdfCameraBoomFollower Boom { get; } = new();
+        public float? BoomSeconds { get; set; }
         public long CutRevision { get; set; }
         public IShaderPipelineOutputExport? Export { get; set; }
-        public ISdfCameraRig? Rig { get; set; }
+        public IWorldCameraProgramRig? Rig { get; set; }
         public required WorldCamera Row { get; set; }
         public required int Seat { get; init; }
     }

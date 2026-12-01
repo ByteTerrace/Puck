@@ -1,0 +1,310 @@
+// The camera operator's lab: cameras that ride things in the world and frame others, read where each frame draws what
+// they ride, on the stage's floor under a clear noon. Boot it with `--world worlds/debug/labs/camera-operator.puck`; the
+// seat starts on the stage. Each camera is the standard's `ridingCamera` (../../standard/camera.puck), shown in the
+// window with `view.override camera <name>` and back with `view.override camera auto`:
+//
+//   rear-view    rides a camera pod the Moth carries over her shoulder (an attached placement), looking back the way she
+//                came. It walks, turns and jumps with her.
+//   operator     rides her companion, a body flying under its own program as it follows her (../../standard/companion.puck),
+//                and frames her, its boom from her easing on `camera-operator`, so the shot trails her turns and settles.
+//   lift-camera  rides the lift platform, a row that shifts up and down by the `labLiftY` cell, and frames her from it.
+//   crane-camera rides the tip of the crane's arm, a row that turns on its clock, and frames her as it sweeps round.
+//
+// Two of them feed displays as they move: the wrist glass of her worn screen shows `rear-view` while her menu is open
+// (I, Escape or the pad's Menu button raise the arm and open its cover), and a HUD frame in the window's corner shows
+// `operator` all the while.
+//
+// The route `operator-run` (`route.play operator-run`) plays it: it shows each camera in turn while she walks past
+// what it rides, then opens her menu so the wrist shows the rear view.
+//
+// Its document id is `camera-operator-lab`.
+
+schema: "puck.world.definition.v1"
+basis: "../stage"
+documentId: "camera-operator-lab"
+
+import "lab-standard"
+import "../still-noon"
+import "../../standard/skies"
+import "../../standard/benchmark"
+import "../../standard/camera"
+import "../../standard/companion"
+
+metadata {
+  title: "Camera operator lab"
+  description: "Cameras that ride a carried pod, a companion, a shifting lift and a turning crane, feeding the wrist screen and a HUD frame."
+}
+
+// The companion inhabits the population's top slot, the only inhabitant here, and operates the `operator` camera.
+let operatorBody = 7
+// Where the lift and the crane stand, either side of the stage, and how high the lift climbs, in metres, at what speed.
+let labLiftAt = [6, 0, -3]
+let labLiftTop = 3
+let labLiftSpeed = 0.6
+let labCraneAt = [-6, 0, -3]
+let labCraneReach = 3.2
+let labCraneHeight = 2.8
+let labCraneTip = 3
+
+spawnPoints [
+  { id: "camera-operator", position [0, 0, 4], yawDegrees: 180 }
+]
+
+companionDesign(population: 8)
+companion(owner: 0, slot: operatorBody, position: [-1.2, 1.52, 5], roster: true)
+cameraOperatorResponse()
+
+cameras [
+  // The pod's lens looks along its own forward, which its carry turns to face behind her.
+  ridingCamera(name: "rear-view", rides: placement(placementId: "lab-rear-pod"), fov: 1.2, focusDistance: 8)
+  ridingCamera(name: "operator", rides: entity(index: operatorBody), frames: seat(), aim: [0, 1.2, 0], response: "camera-operator")
+  ridingCamera(name: "lift-camera", rides: placement(placementId: "lab-lift"), eyeOffset: [0, 1.6, 0], frames: seat(), aim: [0, 1, 0], fov: 0.9)
+  ridingCamera(name: "crane-camera", rides: placement(placementId: "lab-crane", shapeId: labCraneTip), eyeOffset: [0, -0.2, 0], frames: seat(), aim: [0, 1, 0], fov: 0.8)
+]
+
+// The lift climbs from the floor to its top and back at its speed, each leg timed from where the last ended on the
+// advancing clock, so the ride does not depend on the tick rate. The companion's own rows share the array form.
+state {
+  world [
+    { name: "labLiftClock", kind: "Fixed", value: "0", advance { perSecondNumerator: 1, perSecondDenominator: 1 } }
+    { name: "labLiftY", kind: "Fixed", value: "0" }
+    { name: "labLiftFrom", kind: "Fixed", value: "0" }
+    { name: "labLiftSince", kind: "Fixed", value: "0" }
+    { name: "labLiftDir", kind: "Int", value: 1 }
+    { name: "labCraneClock", kind: "Fixed", value: "0", advance { perSecondNumerator: 1, perSecondDenominator: 1 } }
+  ]
+}
+
+rule "lab-lift-rise" {
+  when labLiftDir == 1
+  mode: Level
+  labLiftY = labLiftFrom + ((labLiftClock - labLiftSince) * labLiftSpeed)
+}
+rule "lab-lift-fall" {
+  when labLiftDir == -1
+  mode: Level
+  labLiftY = labLiftFrom - ((labLiftClock - labLiftSince) * labLiftSpeed)
+}
+rule "lab-lift-top" {
+  when labLiftDir == 1 and labLiftY >= labLiftTop
+  mode: Level
+  labLiftDir = -1
+  labLiftFrom = labLiftTop
+  labLiftSince = labLiftClock
+}
+rule "lab-lift-floor" {
+  when labLiftDir == -1 and labLiftY <= 0
+  mode: Level
+  labLiftDir = 1
+  labLiftFrom = 0
+  labLiftSince = labLiftClock
+}
+
+placements {
+  // Over her right shoulder and a little behind her head, turned to face behind her: a body faces -Z.
+  placement "lab-rear-pod" {
+    prototype: "lab-camera-pod"
+    position [0, 0, 0]
+    attach {
+      bodyIndex: 0
+      localOffset [0.25, 1.95, 0.2]
+      localYawDegrees: 180
+    }
+  }
+  placement "lab-lift" {
+    prototype: "lab-lift"
+    position: labLiftAt
+    solid
+    shift {
+      y: "state.labLiftY"
+    }
+  }
+  placement "lab-crane" {
+    prototype: "lab-crane"
+    position: labCraneAt
+    turn {
+      clock: "state.labCraneClock"
+      rate: 0.05
+    }
+  }
+}
+
+prototypes {
+  prototype "lab-camera-pod" {
+    document {
+      name: "lab-camera-pod"
+      schema: "puck.creation.v2"
+      palette [
+        { color: "#2B2D31", roughness: 0.45, specular: 0.2, metal: 0.6 }
+        { color: "#1A3A5C", roughness: 0.1, specular: 0.6 }
+      ]
+      shape Box "body" {
+        material: 0
+        position [0, 0, 0]
+        scale [0.05, 0.04, 0.07]
+        rounding: 0.01
+      }
+      // The lens on the pod's forward (-Z) face.
+      shape Cylinder "lens" {
+        material: 1
+        position [0, 0, -0.075]
+        rotation [-0.7071068, 0, 0, 0.7071068]
+        scale [0.025, 0.01, 0.025]
+      }
+    }
+  }
+  prototype "lab-lift" {
+    document {
+      name: "lab-lift"
+      schema: "puck.creation.v2"
+      palette [
+        { color: "#3F6E8C", roughness: 0.6, specular: 0.1 }
+        { color: "#C9A227", roughness: 0.5, specular: 0.1 }
+      ]
+      shape Box "deck" {
+        material: 0
+        position [0, 0.1, 0]
+        scale [1.2, 0.1, 1.2]
+      }
+      for post in [[-1.1, -1.1], [1.1, -1.1], [-1.1, 1.1], [1.1, 1.1]] {
+        shape Box $"post-{post[0]}-{post[1]}" {
+          material: 1
+          position [post[0], 0.7, post[1]]
+          scale [0.05, 0.5, 0.05]
+        }
+      }
+    }
+  }
+  prototype "lab-crane" {
+    document {
+      name: "lab-crane"
+      schema: "puck.creation.v2"
+      palette [
+        { color: "#C9A227", roughness: 0.5, specular: 0.1 }
+        { color: "#2B2D31", roughness: 0.45, specular: 0.2, metal: 0.6 }
+      ]
+      shape Box "mast" {
+        id: 1
+        material: 0
+        position [0, (labCraneHeight / 2), 0]
+        scale [0.12, (labCraneHeight / 2), 0.12]
+      }
+      shape Box "arm" {
+        id: 2
+        material: 0
+        position [(labCraneReach / 2), labCraneHeight, 0]
+        scale [(labCraneReach / 2), 0.08, 0.08]
+      }
+      // The camera head the `crane-camera` rides, at the arm's tip.
+      shape Box "tip" {
+        id: labCraneTip
+        material: 1
+        position [labCraneReach, (labCraneHeight - 0.15), 0]
+        scale [0.1, 0.08, 0.12]
+      }
+    }
+  }
+}
+
+// The worn screen's left glass (../../standard/worn-screen.puck, on her mech suit's forearm) shows the rear view: its
+// glass reads from its outward face, and the look carries it whenever she wears the suit. The cover hides it until the
+// menu raises the arm.
+screens [
+  {
+    index: 0
+    origin [0, 1, 0]
+    right [1, 0, 0]
+    up [0, 1, 0]
+    halfWidth: 0.07
+    halfHeight: 0.055
+    halfDepth: 0.0045
+    round: 0
+    source: view(cameraName: `rear-view`)
+    route { engageable: false, engageRadius: 0 }
+    carry {
+      look: "moth"
+      shape: "wornScreenGlass-left"
+      face: Back
+    }
+  }
+]
+
+// The operator's feed in the window's top-right corner.
+hud {
+  panels [
+    {
+      id: "operator-feed"
+      rect { x: 0.74, y: 0.04, width: 0.24, height: 0.24 }
+      layer: Over
+      style: Panel
+      elements [
+        {
+          id: "feed"
+          kind: Frame
+          rect { x: 0, y: 0, width: 1, height: 1 }
+          style: Primary
+          source: view(cameraName: operator)
+          radius: 6
+        }
+      ]
+    }
+  ]
+}
+
+routes [
+  {
+    name: "operator-run"
+    program: "walker"
+    chapters [
+      {
+        name: "the rear view rides her shoulder"
+        steps [
+          { $type: "pose", point [0, 0, 4], yawDegrees: 180 }
+          { $type: "line", text: "view.override camera rear-view" }
+          { $type: "rest", seconds: 1 }
+          { $type: "go", point [0, 0, -2], pace: "walk", direct: true, within: 0.2 }
+          { $type: "go", point [2, 0, -2], pace: "run", direct: true, within: 0.2 }
+          { $type: "rest", seconds: 1 }
+        ]
+      }
+      {
+        name: "the operator follows and frames her"
+        steps [
+          { $type: "line", text: "view.override camera operator" }
+          { $type: "rest", seconds: 2 }
+          { $type: "go", point [-2, 0, 3], pace: "run", direct: true, within: 0.2 }
+          { $type: "go", point [2, 0, 4], pace: "walk", direct: true, within: 0.2 }
+          { $type: "rest", seconds: 2 }
+        ]
+      }
+      {
+        name: "the lift camera rides the shifting platform"
+        steps [
+          { $type: "line", text: "view.override camera lift-camera" }
+          { $type: "go", point [3.5, 0, -1], pace: "walk", direct: true, within: 0.2 }
+          { $type: "rest", seconds: 5 }
+        ]
+      }
+      {
+        name: "the crane camera sweeps round on the turning arm"
+        steps [
+          { $type: "line", text: "view.override camera crane-camera" }
+          { $type: "go", point [-3.5, 0, -1], pace: "walk", direct: true, within: 0.2 }
+          { $type: "rest", seconds: 6 }
+        ]
+      }
+      {
+        name: "the wrist shows the rear view"
+        steps [
+          { $type: "line", text: "view.override camera auto" }
+          { $type: "line", text: "body.press menu" }
+          { $type: "rest", seconds: 3 }
+          { $type: "go", point [0, 0, 2], pace: "walk", direct: true, within: 0.2 }
+          { $type: "rest", seconds: 2 }
+          { $type: "line", text: "body.press menu" }
+          { $type: "rest", seconds: 1 }
+        ]
+      }
+    ]
+  }
+]
