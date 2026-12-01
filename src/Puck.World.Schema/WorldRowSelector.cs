@@ -10,25 +10,39 @@ namespace Puck.World;
 /// it at the same tick, a checkpoint restores it with the register, and a crossing to another world carries the
 /// register with the body (a destination declaring the same register under the same kind selects by the carried value).
 /// The look assignment's selectors change only what a body wears; the kit assignment's selectors change how it moves
-/// and what it collides as, so a collider change is its own authored mapping and a look never changes a kit.</summary>
+/// and what it collides as, so a collider change is its own authored mapping and a look never changes a kit.
+/// <para>A selector can also be guarded by an avatar claim (<see cref="Avatar"/>): it then reads only the bodies whose
+/// seated identity claims that avatar, so the rows an installed avatar module brings select its wearers and nobody else
+/// (<see cref="WorldAvatarInstall"/>). Such a selector may carry an <see cref="Otherwise"/> row, which a wearer whose
+/// register names no case takes, and may then name no register at all.</para></summary>
 /// <param name="Name">The selector's name, unique within its assignment: the key a document importing another refines
 /// or drops this selector by.</param>
-/// <param name="BodyState">The <c>state.body</c> counter whose value selects.</param>
+/// <param name="BodyState">The <c>state.body</c> counter whose value selects, or empty for an avatar-guarded selector
+/// that gives its <paramref name="Otherwise"/> row alone.</param>
 /// <param name="Cases">The value-to-row mapping, each value at most once.</param>
+/// <param name="Avatar">The content key of the avatar module whose wearers this selector reads
+/// (<see cref="WorldIdentity.Avatar"/>), or <see langword="null"/> for a selector every body reads.</param>
+/// <param name="Otherwise">The row a body the guard admits takes when its register names no case, or
+/// <see langword="null"/> for none; only an avatar-guarded selector carries one.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WorldRowSelector(
     [property: DocumentText("a row selector's name")] string Name,
     [property: DocumentText("a per-body slot name")] string BodyState,
-    IReadOnlyList<WorldRowSelectorCase> Cases
+    IReadOnlyList<WorldRowSelectorCase> Cases,
+    [property: DocumentText("an avatar module's content key")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Avatar = null,
+    [property: DocumentText("a kit or look row name")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Otherwise = null
 ) {
-    /// <summary>Returns the row the first selector whose register holds a value one of its cases names picks: the one
-    /// reading every caller of an assignment's selectors shares, so the server's selection, its preview of a
-    /// replacement document and a work price agree on which selector wins.</summary>
+    /// <summary>Returns the row the first selector that applies to the body picks: the one reading every caller of an
+    /// assignment's selectors shares, so the server's selection, its preview of a replacement document and a work price
+    /// agree on which selector wins. A selector guarded by an avatar the body does not claim is passed over; one that
+    /// applies picks the row the case for its register's value names, else its <see cref="Otherwise"/> row.</summary>
     /// <typeparam name="TRegisters">The register reader's type, a struct so a per-body read allocates nothing.</typeparam>
     /// <param name="selectors">The selectors, in the order they are read.</param>
-    /// <param name="registers">The reader of each selector's register.</param>
-    /// <returns>The case's row name, or <see langword="null"/> when no selector's register holds a whole value a case
-    /// names. A register holding a fraction matches no case.</returns>
+    /// <param name="registers">The reader of each selector's register and of the body's avatar claim.</param>
+    /// <returns>The row name, or <see langword="null"/> when no selector picks one. A register holding a fraction
+    /// matches no case.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="selectors"/> is <see langword="null"/>.</exception>
     public static string? Match<TRegisters>(IReadOnlyList<WorldRowSelector> selectors, in TRegisters registers) where TRegisters : struct, IRegisters {
         ArgumentNullException.ThrowIfNull(argument: selectors);
@@ -36,17 +50,23 @@ public sealed record WorldRowSelector(
         const long Fraction = ((1L << Puck.Maths.FixedQ4816.FractionBitCount) - 1L);
 
         for (var index = 0; (index < selectors.Count); index++) {
-            if (!registers.TryRead(selector: index, raw: out var raw) || ((raw & Fraction) != 0L)) {
+            var selector = selectors[index];
+
+            if ((selector.Avatar is { } avatar) && !string.Equals(a: registers.Claim, b: avatar, comparisonType: StringComparison.Ordinal)) {
                 continue;
             }
+            if (registers.TryRead(selector: index, raw: out var raw) && ((raw & Fraction) == 0L)) {
+                var value = (raw >> Puck.Maths.FixedQ4816.FractionBitCount);
+                var cases = selector.Cases;
 
-            var value = (raw >> Puck.Maths.FixedQ4816.FractionBitCount);
-            var cases = selectors[index].Cases;
-
-            for (var caseIndex = 0; (caseIndex < cases.Count); caseIndex++) {
-                if (cases[caseIndex].Value == value) {
-                    return cases[caseIndex].Row;
+                for (var caseIndex = 0; (caseIndex < cases.Count); caseIndex++) {
+                    if (cases[caseIndex].Value == value) {
+                        return cases[caseIndex].Row;
+                    }
                 }
+            }
+            if (selector.Otherwise is { } otherwise) {
+                return otherwise;
             }
         }
 
@@ -59,8 +79,11 @@ public sealed record WorldRowSelector(
         /// <param name="selector">The selector's place in its assignment.</param>
         /// <param name="raw">The register's value as raw Q48.16 bits.</param>
         /// <returns><see langword="false"/> when the register cannot be read (undeclared, or not a counter), which
-        /// passes the selector over.</returns>
+        /// passes the selector's cases over.</returns>
         bool TryRead(int selector, out long raw);
+        /// <summary>Gets the content key of the avatar module the body's seated identity claims, or
+        /// <see langword="null"/> when it claims none.</summary>
+        string? Claim { get; }
     }
 }
 /// <summary>One case of a <see cref="WorldRowSelector"/>: the row a body's register value selects.</summary>

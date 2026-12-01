@@ -2333,8 +2333,31 @@ public static partial class WorldDefinitionValidator {
         // writes it: a case naming that value would select every body and re-kit the whole world.
         float? initial = null;
 
+        // An avatar-guarded selector reads only that avatar's wearers, so a case naming the register's initial value
+        // selects them and no one else, and its otherwise row stands in for a register it may not name.
+        if (select.Avatar is { } avatar) {
+            if (!WorldAvatarInstall.IsKey(key: avatar)) {
+                errors.Add(item: $"{path}.avatar '{avatar}' is not an avatar module's content key ('{Puck.Assets.AssetContentHash.Prefix}' and {Puck.Assets.AssetContentHash.HexLength} hex digits).");
+            }
+            if (select.Otherwise is { } otherwise) {
+                RequireDeclared(
+                    value: otherwise,
+                    declaredSet: rowNames,
+                    path: $"{path}.otherwise",
+                    field: "",
+                    rowNoun: rowNoun,
+                    errors: errors
+                );
+            }
+        } else if (select.Otherwise is not null) {
+            errors.Add(item: $"{path}.otherwise needs an avatar guard: without one every body would take it, a chess piece included.");
+        }
         if (string.IsNullOrEmpty(value: select.BodyState)) {
-            errors.Add(item: $"{path}.bodyState is required.");
+            if ((select.Avatar is null) || (select.Otherwise is null)) {
+                errors.Add(item: $"{path}.bodyState is required.");
+            }
+
+            return;
         } else if (definition.BodyState.FirstOrDefault(predicate: slot => string.Equals(
             a: slot.Name,
             b: select.BodyState,
@@ -2348,7 +2371,9 @@ public static partial class WorldDefinitionValidator {
         }
 
         if (select.Cases is not { Count: > 0 } cases) {
-            errors.Add(item: $"{path}.cases must name at least one value.");
+            if (select.Otherwise is null) {
+                errors.Add(item: $"{path}.cases must name at least one value.");
+            }
 
             return;
         }
@@ -2366,7 +2391,7 @@ public static partial class WorldDefinitionValidator {
                 errors.Add(item: $"{path}.cases[{index}] repeats value {selectCase.Value}.");
             }
 
-            if ((initial is { } born) && (born == selectCase.Value)) {
+            if ((select.Avatar is null) && (initial is { } born) && (born == selectCase.Value)) {
                 errors.Add(item: $"{path}.cases[{index}] value {selectCase.Value} is register '{select.BodyState}' initial value, which every body holds until it is written; the case would select every body. Leave the initial value to the sequence's own row and name only the values that deviate.");
             }
 

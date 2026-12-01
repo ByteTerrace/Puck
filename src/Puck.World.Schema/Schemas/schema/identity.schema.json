@@ -91,6 +91,14 @@
       "default": null,
       "title": "WorldIdentityFacts"
     },
+    "avatar": {
+      "description": "The content key of the avatar module the identity claims (Key), or null for none: the world a body enters then seats it in its own avatar.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
     "travel": {
       "description": "Gets the immutable travel classes of the identity\u0027s crossing pools.",
       "type": [

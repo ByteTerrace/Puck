@@ -5719,6 +5719,24 @@
       "additionalProperties": false,
       "title": "WorldSequence"
     },
+    "MotionScalarEnvelope": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "min": {
+          "description": "The least admitted value (inclusive).",
+          "type": "number"
+        },
+        "max": {
+          "description": "The greatest admitted value (inclusive) \u2014 WorldDefinitionValidator refuses Max \u003C Min by name. Equal to Min pins the scalar outright regardless of what a profile requests.",
+          "type": "number"
+        }
+      },
+      "additionalProperties": false,
+      "title": "MotionScalarEnvelope"
+    },
     "ShapeNonNullable9": {
       "enum": [
         "ToFixed",
@@ -11978,7 +11996,7 @@
       "title": "WorldRowSelectorCase"
     },
     "WorldRowSelector": {
-      "description": "A per-body row selector inside a WorldRowAssignment: each body\u0027s own value of a state.body counter picks the row the case for that value names. A body whose register holds a value no case of any selector names keeps the row the assignment\u0027s sequence gives it. The register is body state, so the choice is the body\u0027s and goes where the body goes: a kit action or a rule\u0027s setBodyState moves the row, a replay moves it at the same tick, a checkpoint restores it with the register, and a crossing to another world carries the register with the body (a destination declaring the same register under the same kind selects by the carried value). The look assignment\u0027s selectors change only what a body wears; the kit assignment\u0027s selectors change how it moves and what it collides as, so a collider change is its own authored mapping and a look never changes a kit.",
+      "description": "A per-body row selector inside a WorldRowAssignment: each body\u0027s own value of a state.body counter picks the row the case for that value names. A body whose register holds a value no case of any selector names keeps the row the assignment\u0027s sequence gives it. The register is body state, so the choice is the body\u0027s and goes where the body goes: a kit action or a rule\u0027s setBodyState moves the row, a replay moves it at the same tick, a checkpoint restores it with the register, and a crossing to another world carries the register with the body (a destination declaring the same register under the same kind selects by the carried value). The look assignment\u0027s selectors change only what a body wears; the kit assignment\u0027s selectors change how it moves and what it collides as, so a collider change is its own authored mapping and a look never changes a kit. A selector can also be guarded by an avatar claim (Avatar): it then reads only the bodies whose seated identity claims that avatar, so the rows an installed avatar module brings select its wearers and nobody else (WorldAvatarInstall). Such a selector may carry an Otherwise row, which a wearer whose register names no case takes, and may then name no register at all.",
       "type": [
         "object",
         "null"
@@ -11989,7 +12007,7 @@
           "type": "string"
         },
         "bodyState": {
-          "description": "The state.body counter whose value selects.",
+          "description": "The state.body counter whose value selects, or empty for an avatar-guarded selector that gives its Otherwise row alone.",
           "type": "string"
         },
         "cases": {
@@ -11998,6 +12016,22 @@
           "items": {
             "$ref": "#/$defs/WorldRowSelectorCase"
           }
+        },
+        "avatar": {
+          "description": "The content key of the avatar module whose wearers this selector reads (Avatar), or null for a selector every body reads.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "otherwise": {
+          "description": "The row a body the guard admits takes when its register names no case, or null for none; only an avatar-guarded selector carries one.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
         }
       },
       "required": [

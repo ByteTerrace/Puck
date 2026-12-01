@@ -941,6 +941,11 @@ public sealed partial class WorldPopulation {
         )) {
             body.ResetDurableState();
         }
+        // An avatar-guarded selector reads the claim, so a reseat that changes it selects the body's rows again at the
+        // next resync (SyncBodyCells), which a moved revision runs whole.
+        if (!string.Equals(a: body.Profile?.Avatar, b: profile.Avatar, comparisonType: StringComparison.Ordinal)) {
+            m_revision++;
+        }
         body.Profile = profile;
         entry.BodyColor = profile.Color;
     }

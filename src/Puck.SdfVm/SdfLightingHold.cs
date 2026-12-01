@@ -17,8 +17,10 @@ namespace Puck.SdfVm;
 /// (<see cref="SdfMeshIrradianceScene.EstimateGpuWords"/>), so the budget moves by what the built scene holds past or
 /// short of it, and the device's ray-query structures are not the lighting owner's.
 /// </para>
-/// The whole reservation is the residency's floor (fixed storage, never refused): a pool with no room for it reads over
-/// its limit rather than ending the lighting. <see cref="Reserve"/> runs on the thread that prepares the residency;
+/// The volume's layouts are a ladder, finest first (<see cref="MemoryAccount.DeviceReservation.ReserveRung"/>): a pool
+/// with no room for the layout the views ask for steps the lighting down to a coarser one rather than reading over its
+/// limit, and only the coarsest, the residency's floor (fixed storage, never refused), reads over the limit when even it
+/// has no room, rather than ending the lighting. <see cref="Reserve"/> runs on the thread that prepares the residency;
 /// <see cref="Describe"/> reads from any thread, a diagnostic that may see one part's update before another's.
 /// </summary>
 public sealed class SdfLightingHold : IDisposable {
@@ -40,26 +42,31 @@ public sealed class SdfLightingHold : IDisposable {
     /// <summary>Gets the bytes the residency reserves in all.</summary>
     public long Bytes => checked((TableBytes + CacheBytes) + TraceBytes);
 
-    /// <summary>Reserves the lighting's storage, raising or lowering the reservation to the parts' sum, all of it the
-    /// floor. Reserving the sum already held does nothing.</summary>
-    /// <param name="tableBytes">The bytes of the irradiance table.</param>
-    /// <param name="cacheBytes">The bytes of the hit, camera-sample and batch caches.</param>
+    /// <summary>Reserves the finest of the lighting's layouts the pool has room for, each its table and caches with the
+    /// trace words every layout shares, and the coarsest the floor (<see cref="MemoryAccount.DeviceReservation.ReserveRung"/>).
+    /// A disposed hold reserves nothing and answers the finest layout.</summary>
+    /// <param name="layouts">The layouts' table and cache bytes, finest first and the floor last.</param>
     /// <param name="traceBytes">The bytes of the trace words the standing static meshes need.</param>
-    /// <exception cref="ArgumentOutOfRangeException">A part is negative.</exception>
-    public void Reserve(long tableBytes, long cacheBytes, long traceBytes) {
-        ArgumentOutOfRangeException.ThrowIfNegative(value: tableBytes);
-        ArgumentOutOfRangeException.ThrowIfNegative(value: cacheBytes);
+    /// <returns>The layout held: an index into <paramref name="layouts"/>.</returns>
+    /// <exception cref="ArgumentException"><paramref name="layouts"/> is empty, or a part is negative.</exception>
+    public int Reserve(ReadOnlySpan<(long Table, long Cache)> layouts, long traceBytes) {
+        if (layouts.IsEmpty) { throw new ArgumentException(message: "The lighting holds at least its floor's layout.", paramName: nameof(layouts)); }
         ArgumentOutOfRangeException.ThrowIfNegative(value: traceBytes);
-        if (m_disposed) { return; }
+        if (m_disposed) { return 0; }
 
-        var peak = checked((tableBytes + cacheBytes) + traceBytes);
+        Span<long> peaks = stackalloc long[layouts.Length];
 
-        TableBytes = tableBytes;
-        CacheBytes = cacheBytes;
+        for (var at = 0; (at < layouts.Length); at++) {
+            if ((layouts[at].Table < 0L) || (layouts[at].Cache < 0L)) { throw new ArgumentException(message: "A layout's parts are at least zero.", paramName: nameof(layouts)); }
+            peaks[at] = checked((layouts[at].Table + layouts[at].Cache) + traceBytes);
+        }
+
+        var held = m_device.ReserveRung(peaks: peaks);
+
+        TableBytes = layouts[held].Table;
+        CacheBytes = layouts[held].Cache;
         TraceBytes = traceBytes;
-        if (peak == m_device.Peak) { return; }
-        // Within its floor a reservation is never refused.
-        _ = m_device.TryReserve(floor: peak, peak: peak);
+        return held;
     }
     /// <summary>Describes the reservation for <c>world.residency</c>: the residency's parts, and the owner's reservation
     /// over every residency (its peak, what its resources hold and the part still promised).</summary>
@@ -70,7 +77,7 @@ public sealed class SdfLightingHold : IDisposable {
         foreach (var reading in m_account.ReadReservations()) {
             if ((reading.Pool == m_device.Pool) && string.Equals(a: reading.Owner, b: m_device.Owner, comparisonType: StringComparison.Ordinal)) { owner = reading; break; }
         }
-        return string.Create(provider: CultureInfo.InvariantCulture, handler: $"lighting reserved={Bytes}B table={TableBytes}B caches={CacheBytes}B trace={TraceBytes}B | owner {m_device.Owner} peak={owner.Peak}B held={owner.Held}B promised={owner.Promised}B");
+        return string.Create(provider: CultureInfo.InvariantCulture, handler: $"lighting reserved={Bytes}B table={TableBytes}B caches={CacheBytes}B trace={TraceBytes}B rung={m_device.Rung} | owner {m_device.Owner} peak={owner.Peak}B held={owner.Held}B promised={owner.Promised}B stepped={owner.Stepped} step-downs={owner.StepDowns}");
     }
     /// <inheritdoc/>
     public void Dispose() {

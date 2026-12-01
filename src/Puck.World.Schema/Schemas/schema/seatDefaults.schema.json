@@ -197,6 +197,152 @@
         "null"
       ],
       "default": null
+    },
+    "avatars": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "description": "One avatar a world exports as a module: the kit and look a body is born in, every kit and look the avatar wears, and the body registers its kits, looks and selectors read. TryExport gathers the rows these name, the creations the looks wear and the motion programs the kits run into the portable module another world installs (WorldAvatarInstall).",
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "name": {
+            "description": "The avatar\u0027s name, unique among the world\u0027s exports.",
+            "type": "string"
+          },
+          "kit": {
+            "description": "The kit a body wearing the avatar is born in.",
+            "type": "string"
+          },
+          "look": {
+            "description": "The look a body wearing the avatar is born in.",
+            "type": "string"
+          },
+          "kits": {
+            "description": "Every kit the avatar wears, or null for Kit alone.",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "default": null
+          },
+          "looks": {
+            "description": "Every look the avatar wears, or null for Look alone.",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "default": null
+          },
+          "registers": {
+            "description": "The state.body registers the avatar\u0027s kits, looks and selectors read, or null for none.",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "default": null
+          }
+        },
+        "required": [
+          "name",
+          "kit",
+          "look"
+        ],
+        "additionalProperties": false,
+        "title": "WorldAvatarExport"
+      },
+      "default": null
+    },
+    "admit": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "policies": {
+          "description": "The policies, tried in order until one installs.",
+          "type": "array",
+          "items": {
+            "description": "One way a world admits a claimed avatar module, tried in the order its admission lists them (WorldAvatarAdmission).",
+            "enum": [
+              "Accept",
+              "Restyle",
+              "Substitute"
+            ],
+            "title": "WorldAvatarPolicy",
+            "x-enumDescriptions": {
+              "Accept": "The module\u0027s kits, looks, creations and registers are installed under the world\u0027s envelopes.",
+              "Restyle": "The module\u0027s kits are installed under the world\u0027s envelopes, and its wearers wear the world\u0027s own restyle look in place of the module\u0027s.",
+              "Substitute": "The module\u0027s wearers wear the world\u0027s own avatar; nothing of the module is installed."
+            }
+          }
+        },
+        "speed": {
+          "$ref": "./common.schema.json#/$defs/MotionScalarEnvelope",
+          "description": "The bound every installed kit\u0027s move speed and speed envelope is clamped into, or null for none. A held multiplier (a sprint) multiplies after the clamp, as it does for the world\u0027s own kits.",
+          "default": null
+        },
+        "height": {
+          "description": "The tallest collider an installed kit may stand, metres, or null for no bound. A collider cannot be clamped without parting it from the look drawn about it, so a taller one fails the policy and the next is tried.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
+        },
+        "radius": {
+          "description": "The widest collider radius an installed kit may have, metres, or null for no bound, held as Height is.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
+        },
+        "restyle": {
+          "description": "The world\u0027s own look a restyled module\u0027s wearers wear, which Restyle needs.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "substitute": {
+          "description": "The world\u0027s own exported avatar a substituted module\u0027s wearers wear, or null for the world\u0027s default seat kit and its own look assignment.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "policies"
+      ],
+      "additionalProperties": false,
+      "default": null,
+      "title": "WorldAvatarAdmission"
     }
   },
   "additionalProperties": false,

@@ -41,7 +41,13 @@ public readonly record struct MemoryOwnerReading(string Name, MemoryCategory Cat
 /// <param name="Promised">The part of <paramref name="Peak"/> not yet held: what the pool counts as promised.</param>
 /// <param name="Floor">The part of <paramref name="Peak"/> the owner cannot run without, reserved whatever the pool
 /// holds.</param>
-public readonly record struct MemoryReservationReading(string Owner, PhysicalMemory Pool, MemoryClass Class, long Peak, long Held, long Promised, long Floor);
+public readonly record struct MemoryReservationReading(string Owner, PhysicalMemory Pool, MemoryClass Class, long Peak, long Held, long Promised, long Floor) {
+    /// <summary>Gets how many of the owner's reservations hold a rung coarser than the finest of their ladders now
+    /// (<see cref="MemoryAccount.DeviceReservation.ReserveRung"/>).</summary>
+    public int Stepped { get; init; }
+    /// <summary>Gets the times one of the owner's reservations stepped down its ladder over the account's life.</summary>
+    public long StepDowns { get; init; }
+}
 /// <summary>A detached account reading and the charged/reserved owners that reconcile to it, captured under one
 /// account lock: the admitted owners' rows reconcile to the account's categories and reservations, the segment owners'
 /// to their pools' device blocks, and every other owner's to the parts named in the rows
@@ -117,6 +123,25 @@ public sealed record MemoryAdmissionReading(PhysicalMemory Pool, long? Limit, lo
     /// authoring work first holds or promises anything in the process (always, in a player's build), and from then on
     /// no more than the reading last taken before it.</summary>
     public long PlayBeyondHeld { get; init; }
+    /// <summary>Gets the authored host bar (<see cref="MemoryAccount.SetHostBar"/>), in bytes, or <see langword="null"/>
+    /// where no profile sets one and outside host memory.</summary>
+    public long? Bar { get; init; }
+    /// <summary>Gets the figure the authored host bar holds play to, in bytes: <see cref="Held"/> and
+    /// <see cref="PlayBeyondHeld"/> together, which pressure compares with <see cref="Bar"/>. A process's working set is
+    /// not this figure: it counts shared images and mapped files, and in a developer's process a bake's authoring storage,
+    /// none of which the bar bounds. Zero without a bar and outside host memory.</summary>
+    public long BarHeld { get; init; }
+    /// <summary>Gets the most <see cref="BarHeld"/> has read since the bar was set, sampled with the private bytes beyond
+    /// the owners (a quarter of a second apart at most while admissions run); zero without a bar and outside host
+    /// memory.</summary>
+    public long BarPeak { get; init; }
+    /// <summary>Gets the most private resident bytes the process has held at those samples, play's and authoring's
+    /// together, in bytes; zero without a bar and outside host memory.</summary>
+    public long PrivateResidentPeak { get; init; }
+    /// <summary>Gets the times a reservation stepped down its ladder in this pool over the account's life
+    /// (<see cref="MemoryAccount.DeviceReservation.ReserveRung"/>): the owner holds a coarser rung rather than reading
+    /// over the limit.</summary>
+    public long StepDowns { get; init; }
     /// <summary>Gets what authoring owners (<see cref="MemoryAllowance.Authoring"/>) hold in host memory apart from play,
     /// which <see cref="Held"/> leaves out; zero in a player's build, whose authoring is play's, and outside host
     /// memory.</summary>

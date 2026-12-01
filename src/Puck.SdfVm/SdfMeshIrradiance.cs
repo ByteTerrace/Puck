@@ -1005,9 +1005,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         m_write ??= WriteToTables;
         // A table the probe service retired since the last preparation stops being bound before anything stages.
         tables.SettleMeshIrradiance();
-        Reserve(frame: frame, hold: tables.Lighting, tier: tier);
 
-        var parameters = Stage(bakePending: bakePending, frame: frame, lights: tables.Lights, tier: tier, write: m_write);
+        var (heldTier, heldLevels) = Reserve(frame: frame, hold: tables.Lighting, tier: tier);
+        var parameters = Stage(bakePending: bakePending, frame: frame, levels: heldLevels, lights: tables.Lights, tier: heldTier, write: m_write);
 
         // The views read the volume only through a bound table, which none is while a relayout replaces the feedback.
         return (tables.BindsMeshIrradiance ? parameters : (parameters with { Enabled = false }));
@@ -1054,6 +1054,12 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         ArgumentNullException.ThrowIfNull(argument: frame);
         ArgumentNullException.ThrowIfNull(argument: write);
 
+        return Stage(bakePending: bakePending, frame: frame, levels: frame.IndirectLevels, lights: lights, tier: tier, write: write);
+    }
+    // Stages at the levels the residency's lighting reservation holds (Reserve), which may be fewer than the frame's views
+    // read where the pool had no room for them; a direct caller reads the frame's own.
+    private SdfMeshIrradianceParameters Stage(SdfFrame frame, SdfIndirectTier tier, int levels, bool bakePending, Action<ReadOnlyMemory<uint>> write, SdfLights? lights) {
+
         RayQueries = frame.RayQueries;
         if (frame.Views.Count == 0) { return default; }
 
@@ -1088,7 +1094,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             return Converging(stage: SdfMeshConvergenceStage.Scene);
         }
 
-        var layout = Layout.Of(tier: tier, bounces: frame.IndirectBounces, levels: frame.IndirectLevels, reach: MathF.Max(x: 1f, y: frame.FarDistance));
+        var layout = Layout.Of(tier: tier, bounces: frame.IndirectBounces, levels: levels, reach: MathF.Max(x: 1f, y: frame.FarDistance));
         bool drain;
 
         using (EnterStaging()) {

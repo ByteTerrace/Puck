@@ -2,13 +2,28 @@
 // (identity.puck), and the fact lane through which a world's rules read and write the character's facts
 // (`setIdentityFact`, `$identity:<body>:<fact>`). The lane holds one cell per seated body and fact, keyed
 // `<body>-<package>$<fact>`; a world reads only what a seat's character carries, and writes only its own package's facts.
+//
+// How a world admits the avatar a visiting character claims (the player module's exported avatars): it takes it as it
+// is, its kits held to a walk no slower than half a metre a second and no faster than eight, and its body no taller than
+// 2.5 m nor wider than half a metre in radius, which admits the standard's walker and anything near a person's size. An
+// avatar the world cannot take (one too large, or one reading rows the world lacks) is seated as the world's own avatar.
+// A world refines `admit` by its members, or lists `Restyle` with the look every visitor wears.
 
 seatDefaults {
   identityTemplate: "identity.puck"
+  admit {
+    policies [Accept, Substitute]
+    speed {
+      min: 0.5
+      max: 8
+    }
+    height: 2.5
+    radius: 0.5
+  }
 }
 
 state {
   world {
-    table identity capacity(1024) {}
+    table identity capacity(1024)
   }
 }

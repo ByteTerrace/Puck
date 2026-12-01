@@ -36,6 +36,7 @@ kind.
 | `pattern` | the document | block | `patterns[]` | One pattern over a row's tokens, compiled while it lowers so a refusal names the line that declared it. |
 | `placements` | the document | section | `placements` | Where prototypes stand in the world. |
 | `pool` | the document | declaration | `state.pools[]` | Declares a bounded typed instance pool with optional static seeds. |
+| `presenting` | the document | block | `placements.rows[].presentationFrame` | Gives the emitted placements, screens, looks and lights a common presentation frame. |
 | `prototypes` | the document | section | `prototypes` | The creation documents this world places. |
 | `record` | the document | block | `(nothing)` | A typed field set instantiated by pools. |
 | `replays` | the document | section | `replays` | Scoped input programs whose first live drive records a starting state and per-tick scope hashes; later drives restore and verify only that scope. |
@@ -282,6 +283,19 @@ pool name of Record capacity(capacity) = [{ field: value … } …]
 | `record` (required) | header | reference | — | `record` | — | The record type shared by every instance. |
 | `slots` (required) | header | number | — | `capacity` | — | The positive maximum number of simultaneously live instances. |
 | `initial` | body | value | — | `initial` | — | Static slot seeds, each overriding selected record fields. |
+
+Never printed back; the printer produces the statements its expansion produced in its place.
+
+### `presenting`
+
+```puck
+presenting "placement" { … }
+```
+
+| Member | Written | Kind | Admitted on | Lowers to | Default | Means |
+|---|---|---|---|---|---|---|
+| `name` (required) | header | name | — | `presentationFrame` | — | The placement whose presentation includes these rows. |
+| `body` | body | statements | — | — | — | The document statements and template calls that emit the rows. |
 
 Never printed back; the printer produces the statements its expansion produced in its place.
 

@@ -260,9 +260,10 @@ public sealed class MemoryAdmissionLawTests {
         Assert.True(condition: second.TryReserve(peak: (50L * Mebibyte)));
         second.PassForced();
         Assert.Equal(expected: (0L, (100L * Mebibyte)), actual: (Host().Forced, Host().Passed));
-        // The refined groups' readback is granted in the gap; the next head would take the window a further readback
-        // needs, so it is refused until the readback ends.
-        Assert.True(condition: readback.TryReserveProgress(peak: Readback));
+        // The refined groups' first readback window, with no answer in flight, is the forced job in the gap; the next
+        // head waits for the allowance until the readback ends.
+        Assert.False(condition: readback.TryReserve(peak: Readback));
+        Assert.True(condition: readback.TryReserveForced(peak: Readback));
         Assert.False(condition: third.TryReserveForced(peak: (200L * Mebibyte), spare: Readback));
         readback.ReleaseReservation();
         Assert.True(condition: third.TryReserveForced(peak: (200L * Mebibyte), spare: Readback));

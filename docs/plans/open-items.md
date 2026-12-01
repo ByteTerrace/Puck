@@ -906,7 +906,18 @@ each engine piece is proven in the lab before the exhibit uses it.
     gallery after. A flaw that meets an engine limit goes to the owning engine
     item before any look lane sculpts around it (the probe rule,
     [AGENTS.md](../../AGENTS.md#pucks-purpose)). [The visual
-    bar](#the-visual-bar) holds the open flaws.
+    bar](#the-visual-bar) holds the open flaws. The module mechanism is built
+    ([H10](hub-and-saves.md#build-order) holds its remainder), and the Moth
+    exports as a module, but she cannot travel as one yet: her suits' and
+    body's drivers read world rows her own rules write per body
+    (`state.dashPose.$body`, `airPose`, `bootBoost`, `blink`, the worn screen's
+    raise) and dynamics and curve rows (`gait-pace`, `moth-stride`), none of
+    which a module carries, so every world lacking them substitutes her.
+    The fix is in the module, not in each world: her per-body presentation
+    state moves to body registers the module carries, the dynamics and curve
+    rows her rig reads travel with it under its hash, and the rules that ease
+    her poses become part of what an avatar module brings (a design question
+    for the next lane: the plan's module holds no rules today).
 17. [medium] **Arithmetic in the right place:** affine bounds in `RuleBounds`
     where repeated reads of one value correlate, and units of measure on live
     state slots and rule parameters, erased before the tick loop.
