@@ -159,10 +159,10 @@ public sealed partial class SdfWorldTables {
     // the tail and of the views' table vectors (ShadeViewOf reads them), and it repacks whenever the program, the default
     // or any view's bindings changed, so a stale table is never named.
     private void PackShadePrograms(SdfFrame frame) {
-        if (ReferenceEquals(m_shadeDefault, frame.ShadeDefault) && ReferenceEquals(m_shadeDefaultProgram, frame.Program) && ViewShadesStand(frame: frame)) { return; }
+        if (ReferenceEquals(m_shadeDefault, frame.ShadeDefault) && ReferenceEquals(m_shadeDefaultProgram, frame.Program) && frame.ShadeBindingsStand(held: m_shadeViewBindings)) { return; }
 
         var views = frame.Views.Count;
-        var held = new SdfViewShade.Bindings?[views];
+        var held = frame.ShadeBindings();
         var firsts = new uint[views];
         var programFirsts = new Dictionary<SdfShadeProgram, uint>(comparer: ReferenceEqualityComparer.Instance);
         var tables = new List<(SdfViewShade.Bindings Bindings, uint First)>();
@@ -170,7 +170,7 @@ public sealed partial class SdfWorldTables {
         var cursor = checked(first + (uint)(ShadeWords(shade: frame.ShadeDefault) / 4));
 
         for (var view = 0; (view < views); view++) {
-            if ((held[view] = frame.ShadeBindingsOf(view: view)) is not { } bindings) { continue; }
+            if (held[view] is not { } bindings) { continue; }
             foreach (var program in bindings.Programs) {
                 if (programFirsts.TryAdd(key: program, value: cursor)) { cursor = checked(cursor + (uint)(ShadeWords(shade: program) / 4)); }
             }
@@ -219,14 +219,5 @@ public sealed partial class SdfWorldTables {
     private void WriteShadeProgram(SdfShadeProgram program, uint first) {
         _ = m_programRegion.Write(bytes: MemoryMarshal.AsBytes(program.Words), offset: checked((int)first * 16));
         _ = m_programRegion.Write(bytes: MemoryMarshal.AsBytes(program.ParameterWords), offset: checked(((int)first * 16) + (program.Words.Length * 4)));
-    }
-    // Whether every view of the frame binds what the tables last packed for it, so the tail stands.
-    private bool ViewShadesStand(SdfFrame frame) {
-        if (m_shadeViewBindings.Length != frame.Views.Count) { return false; }
-        for (var view = 0; (view < m_shadeViewBindings.Length); view++) {
-            if (!ReferenceEquals(objA: m_shadeViewBindings[view], objB: frame.ShadeBindingsOf(view: view))) { return false; }
-        }
-
-        return true;
     }
 }

@@ -685,6 +685,30 @@ public sealed record SdfFrame(
     /// <returns>The bindings, or <see langword="null"/>.</returns>
     public SdfViewShade.Bindings? ShadeBindingsOf(int view) =>
         ((ShadePrograms && ((uint)view < (uint)Views.Count) && (Views[view].Shade is { } shade)) ? shade.BindingsOf(appearance: Program.Appearance, fallback: ShadeDefault) : null);
+    /// <summary>Returns each view's bindings (<see cref="ShadeBindingsOf"/>), in view order, as a new array a consumer
+    /// holds to tell when they change (<see cref="ShadeBindingsStand"/>).</summary>
+    /// <returns>The bindings, one a view.</returns>
+    public SdfViewShade.Bindings?[] ShadeBindings() {
+        var bindings = new SdfViewShade.Bindings?[Views.Count];
+
+        for (var view = 0; (view < bindings.Length); view++) { bindings[view] = ShadeBindingsOf(view: view); }
+
+        return bindings;
+    }
+    /// <summary>Returns whether every view binds, by reference, what a consumer held for it (<see cref="ShadeBindings"/>),
+    /// with no view added or gone.</summary>
+    /// <param name="held">The bindings the consumer holds, one a view.</param>
+    /// <returns><see langword="true"/> when every view's bindings stand.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="held"/> is <see langword="null"/>.</exception>
+    public bool ShadeBindingsStand(IReadOnlyList<SdfViewShade.Bindings?> held) {
+        ArgumentNullException.ThrowIfNull(argument: held);
+        if (held.Count != Views.Count) { return false; }
+        for (var view = 0; (view < held.Count); view++) {
+            if (!ReferenceEquals(objA: held[view], objB: ShadeBindingsOf(view: view))) { return false; }
+        }
+
+        return true;
+    }
     /// <inheritdoc cref="SdfFrameSettings.ShadeDeclared"/>
     public IReadOnlyList<SdfShadeProgram> ShadeDeclared {
         get => m_settings.ShadeDeclared;

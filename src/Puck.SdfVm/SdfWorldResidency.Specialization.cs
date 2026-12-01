@@ -138,20 +138,13 @@ public sealed partial class SdfWorldResidency {
         m_tables!.PublishShadeSelection(frame, m_shadeSelection);
     }
 
-    // Whether every view binds what the active set was last derived with (SdfFrame.ShadeBindingsOf), recording what each
+    // Whether every view binds what the active set was last derived with (SdfFrame.ShadeBindingsStand), recording what each
     // binds now when one does not: a view taking or dropping a program of its own changes the active programs.
     private bool ShadeViewsStand(SdfFrame frame) {
-        var stands = (m_shadeViews.Length == frame.Views.Count);
+        if (frame.ShadeBindingsStand(held: m_shadeViews)) { return true; }
+        m_shadeViews = frame.ShadeBindings();
 
-        for (var view = 0; (stands && (view < frame.Views.Count)); view++) {
-            stands = ReferenceEquals(objA: m_shadeViews[view], objB: frame.ShadeBindingsOf(view: view));
-        }
-        if (!stands) {
-            m_shadeViews = new SdfViewShade.Bindings?[frame.Views.Count];
-            for (var view = 0; (view < frame.Views.Count); view++) { m_shadeViews[view] = frame.ShadeBindingsOf(view: view); }
-        }
-
-        return stands;
+        return false;
     }
 
     private void StartShadeBuild(IGpuDeviceContext device, ShadeBuild entry) {
