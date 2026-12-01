@@ -20,11 +20,23 @@ standard module the lab, the gallery and any author compose.
 
 ## Owner calls queued overnight
 
-- **The Codex subscription.** Codex hit its usage limit (it resets Dec 3), so the non-Claude lanes on the lead machine
-  run on Antigravity meanwhile. Swapping subscriptions is the owner's.
+- **The Codex subscription.** Codex hit its usage limit, so the non-Claude lanes on the lead machine run on
+  Antigravity until it resets. Swapping subscriptions is the owner's.
 - **The two parked lane branches,** `lane/restart-continuity` and `lane/pixel-shade`. Later work supersedes both, but
   they hold unmerged work, so deleting them is the owner's.
 
 ## Landed
 
-None yet.
+- **Physics and contact** (`jam-physics`): rounded and chamfered cylinders and turned solid screens collide as drawn
+  (`FixedCylinderContact`, `WorldColliderSet.ScreenCollider`, `FixedQuaternion.FromBasis`); an unproved field solve
+  tries three slabs before it gives up, so a body just clear of a slope is proved clear; the contact kernels' two
+  ternary searches are one golden-section `FixedLineSearch`; the standard gains `contact-course.puck`, `rigidPiece`
+  and `stillLooks`, and the physics lab (`worlds/debug/labs/physics.puck`) composes them. Headless, the Moth stands on
+  every low drum's top whatever its rim. In the same lab the rolled balls leave the floor and fall without bound, and a
+  4-high crate stack settles 2 cm, both briefed to the physics continuation.
+- **Client/server** (Steam Machine partner): `puck benchmark serve` stages a pair across a LAN and `--pair-bundle`
+  joins it; the stager adds only the arrival kinds a world lacks; the Steam Machine has a device profile (60 fps at
+  1920 by 1080, 6 GiB device and 8 GiB host); the wire key derives from the protocol's source. A Steam Machine seat
+  played the whole `gallery-quick` route against a `gallery-root` authority on the RTX 4070. Every correction lands in
+  the carriers, every restore is inexact and the authority's clock falls behind the seat's, which the partner's
+  prediction lane takes next.

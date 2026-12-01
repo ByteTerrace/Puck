@@ -32,6 +32,7 @@ import "lab-standard"
 import "../../standard/camera"
 import "lab-kit"
 import "../../standard/pad-kit"
+import "../../standard/contact-course"
 
 metadata {
   title: "Moth lab"
@@ -703,13 +704,7 @@ prototypes {
       name: "moth-steps"
       schema: "puck.creation.v2"
       palette: mothPalette
-      for (h, k) in mothStepHeights {
-        shape Box $"step-{k}" {
-          material: mothStone
-          position [(-16 + (3 * k)), (h / 2), -1.5]
-          scale [1.2, (h / 2), 1.5]
-        }
-      }
+      stepUpRow(material: mothStone, heights: mothStepHeights, x: -16)
     }
   }
   prototype "moth-slopes" {
@@ -717,22 +712,8 @@ prototypes {
       name: "moth-slopes"
       schema: "puck.creation.v2"
       palette: mothPalette
-      for (a, k) in mothSlopeAngles {
-        let rise = sine(mothRadians(a))
-        let run = cosine(mothRadians(a))
-
-        // The slab's top face passes through the row's foot line and climbs north at `a` degrees; its low end sinks into the floor.
-        shape Box $"slope-{a}" {
-          material: ((a < 60) ? mothTeal : mothOrange)
-          position [
-            (4 + (3 * k)),
-            (((mothSlopeLength / 2) * rise) - ((mothSlopeThickness / 2) * run)),
-            (0 - (((mothSlopeLength / 2) * run) + ((mothSlopeThickness / 2) * rise)))
-          ]
-          rotation: rotate([1, 0, 0], a)
-          scale [1.2, (mothSlopeThickness / 2), (mothSlopeLength / 2)]
-        }
-      }
+      slopeRow(material: mothTeal, steep: mothOrange, angles: mothSlopeAngles, limit: 60, x: 4, length: mothSlopeLength,
+        thickness: mothSlopeThickness)
     }
   }
   prototype "moth-stairs" {
@@ -741,18 +722,8 @@ prototypes {
       schema: "puck.creation.v2"
       palette: mothPalette
       for (flight, f) in mothStairs {
-        for n in range(1, (mothTreads + 1)) {
-          shape Box $"flight-{f}-tread-{n}" {
-            material: mothStone
-            position [flight.x, ((flight.riser * n) / 2), (0 - ((mothTreadDepth * (n - 1)) + (mothTreadDepth / 2)))]
-            scale [1.2, ((flight.riser * n) / 2), (mothTreadDepth / 2)]
-          }
-        }
-        shape Box $"flight-{f}-landing" {
-          material: mothOrange
-          position [flight.x, ((flight.riser * mothTreads) / 2), (0 - ((mothTreadDepth * mothTreads) + 1))]
-          scale [1.2, ((flight.riser * mothTreads) / 2), 1]
-        }
+        stairFlight(name: $"flight-{f}", material: mothStone, landing: mothOrange, x: flight.x, riser: flight.riser,
+          treads: mothTreads, treadDepth: mothTreadDepth)
       }
     }
   }
@@ -775,14 +746,12 @@ prototypes {
 // Each item's board stands 0.5 to 0.6 m behind its far end, on two posts, its middle 0.95 m over the item's top, so it reads
 // against the floor beyond and hides nothing from a camera to the south. Each group's banner stands behind its boards,
 // above the tallest.
-function mothSlopeTop(a) = (mothSlopeLength * sine(mothRadians(a)))
-function mothSlopeRun(a) = (mothSlopeLength * cosine(mothRadians(a)))
 function mothSlopeBoard(k) = let a = mothSlopeAngles[k] in
 mothBoard(
   $"{a} deg",
   (4 + (3 * k)),
-  (0 - (mothSlopeRun(a) + 0.6)),
-  (mothSlopeTop(a) + 0.95),
+  (0 - (slopeRun(a, mothSlopeLength) + 0.6)),
+  (slopeTop(a, mothSlopeLength) + 0.95),
   2,
   0.8,
   0.42

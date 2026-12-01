@@ -8,12 +8,11 @@ namespace Puck.World;
 /// </summary>
 /// <param name="Mode">The diagnostic view: <c>colliders</c>, <c>contacts</c> or <c>off</c>.</param>
 /// <param name="Presentation">How the view is drawn: <c>default</c>, <c>focus</c> or <c>pins-only</c>.</param>
-/// <param name="Amber">Whether known approximations are pinned beside contradictions.</param>
 /// <param name="Report">The latest report of the view, unfinished while its analysis runs, or <see langword="null"/>
 /// while the view is off.</param>
-public sealed record WorldDiagnosticCopy(string Mode, string Presentation, bool Amber, WorldDiagnosticReport? Report) {
+public sealed record WorldDiagnosticCopy(string Mode, string Presentation, WorldDiagnosticReport? Report) {
     /// <summary>Gets the copy published while no diagnostic view is on.</summary>
-    public static WorldDiagnosticCopy Off { get; } = new(Amber: false, Mode: "off", Presentation: "default", Report: null);
+    public static WorldDiagnosticCopy Off { get; } = new(Mode: "off", Presentation: "default", Report: null);
 
     /// <summary>Gets a value indicating whether the copy is of a view the overlay draws.</summary>
     public bool Drawn => (Mode is "colliders" or "contacts");

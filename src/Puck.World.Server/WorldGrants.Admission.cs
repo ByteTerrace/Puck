@@ -649,7 +649,7 @@ public sealed partial class WorldGrants {
                             Accepted: false,
                             AssignedIndex: -1,
                             RosterEcho: string.Empty,
-                            Reason: $"{helloRefusal}: wire key 0x{join.WireProtocolKey:x16} != server 0x{WorldProtocol.WireProtocolKey:x16}"
+                            Reason: WorldHelloDoor.Describe(refusal: helloRefusal, offeredKey: join.WireProtocolKey)
                         );
                     }
 

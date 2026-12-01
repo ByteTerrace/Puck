@@ -134,18 +134,17 @@ public static class WorldDiagnosticGeometry {
     // A radius about the centre containing the collider.
     private static float Reach(FixedStaticCollider collider) => collider.Kind switch {
         FixedStaticColliderKind.Sphere => collider.Extent.ToVector3().X,
-        FixedStaticColliderKind.Cylinder => new Vector2(x: collider.Extent.ToVector3().X, y: collider.Extent.ToVector3().Y).Length(),
+        FixedStaticColliderKind.Cylinder => (new Vector2(x: collider.Extent.ToVector3().X, y: collider.Extent.ToVector3().Y).Length() + ((float)collider.Radius)),
         _ => (collider.Extent.ToVector3().Length() + ((float)collider.Radius) + ((float)collider.Elongation)),
     };
 
     /// <summary>Names a signed boundary contradiction only outside the check's explained uncertainty.</summary>
     /// <param name="separation">Positive in authored air, negative inside the authored solid.</param>
     /// <param name="budget">The check's precision components.</param>
-    /// <returns>The violated relation, known-approximation for a bounded inward approximation, or null within precision.</returns>
+    /// <returns>The violated relation, or null within precision.</returns>
     public static string? ClassifyBoundary(double separation, WorldDiagnosticBudget budget) =>
         ((Math.Abs(value: separation) <= budget.Total) ? null : ((separation > 0)
-            ? "collider-outside-authored-solid" : ((-separation <= (budget.Total + budget.ConservativeInset))
-                ? "known-approximation" : "authored-solid-outside-collider")));
+            ? "collider-outside-authored-solid" : "authored-solid-outside-collider"));
     /// <summary>Conservative fixed-point rounding and quaternion-transform uncertainty, in metres.</summary>
     /// <param name="collider">The actual compiled solver input.</param>
     /// <returns>The rounding bound.</returns>
@@ -197,9 +196,8 @@ public static class WorldDiagnosticGeometry {
         if (collider.Kind == FixedStaticColliderKind.HalfSpace) { return Vector3.Dot(vector1: p, vector2: e); }
         if (collider.Kind == FixedStaticColliderKind.Sphere) { return (p.Length() - e.X); }
         if (collider.Kind == FixedStaticColliderKind.Cylinder) {
-            var d = new Vector2(x: (new Vector2(x: p.X, y: p.Z).Length() - e.X), y: (Math.Abs(value: p.Y) - e.Y));
-
-            return (Vector2.Max(value1: d, value2: Vector2.Zero).Length() + Math.Min(val1: Math.Max(val1: d.X, val2: d.Y), val2: 0));
+            // The contact kernel's own measure, chamfer and sphere offset included.
+            return (double)FixedCylinderContact.Nearest(cylinder: in collider, point: FixedVector3.FromVector3(value: p)).Distance;
         }
         var q = (Vector3.Abs(value: p) - e);
         // RoundedBox.Extent is the inner box, exactly as in FixedRoundedBoxContact:
@@ -238,7 +236,7 @@ public static class WorldDiagnosticGeometry {
                     if ((x == 0) && (y == 0) && (z == 0)) { continue; }
                     var direction = new Vector3(x: x, y: y, z: z);
 
-                    if (collider.Kind is FixedStaticColliderKind.ChamferedBox or FixedStaticColliderKind.Superellipsoid) {
+                    if (collider.Kind is FixedStaticColliderKind.ChamferedBox or FixedStaticColliderKind.Superellipsoid or FixedStaticColliderKind.Cylinder) {
                         yield return collider.SupportPoint(direction: collider.Rotation.Rotate(vector: FixedVector3.FromVector3(value: direction))).ToVector3();
                         continue;
                     }
@@ -246,17 +244,12 @@ public static class WorldDiagnosticGeometry {
 
                     if (collider.Kind == FixedStaticColliderKind.Sphere) {
                         local = (Vector3.Normalize(value: direction) * extent.X);
-                    } else if (collider.Kind == FixedStaticColliderKind.Cylinder) {
-                        var radial = new Vector2(x: x, y: z);
-
-                        if (radial != Vector2.Zero) { radial = (Vector2.Normalize(value: radial) * extent.X); }
-                        local = new Vector3(x: radial.X, y: (y * extent.Y), z: radial.Y);
                     } else if (collider.Kind == FixedStaticColliderKind.RoundedBox) {
                         // Six face centres, twelve fillet mid-edges and eight fillet corners.
                         // This also covers a collapsed inner box (the chamfer provider's axis rods).
                         local = ((direction * extent) + (Vector3.Normalize(value: direction) * ((float)collider.Radius)));
                     } else { local = (direction * extent); }
-                    yield return (center + ((collider.Kind is FixedStaticColliderKind.OrientedBox or FixedStaticColliderKind.RoundedBox or FixedStaticColliderKind.Cylinder)
+                    yield return (center + ((collider.Kind is FixedStaticColliderKind.OrientedBox or FixedStaticColliderKind.RoundedBox)
                         ? collider.Rotation.Rotate(vector: FixedVector3.FromVector3(value: local)).ToVector3() : local));
                 }
             }

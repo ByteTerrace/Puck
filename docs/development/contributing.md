@@ -1404,7 +1404,11 @@ and how a reading names
   layout, so a change to a format's layout raises its version (or the digit
   of its magic) in the same change, to a value it never had before; a version
   that stays put or returns while its layout moves misreads old data instead of
-  refusing it.
+  refusing it. The interactive and federation wire keys (`WorldProtocol` and
+  `WorldFederationCodec`) are the exception: `WireIdentityGenerator`
+  derives each from the token text of the source that defines the contract, so
+  nothing is bumped and a mismatched peer is refused at the Hello door with both
+  identities named.
 - A call through an unmanaged function pointer (`delegate* unmanaged`, any
   calling convention) may not use a signature that mentions a type parameter
   except behind a pointer: `Puck.Analyzers` fails the build with INTEROP001,

@@ -3435,13 +3435,13 @@ colliders and the field provider read one certified surface solve
   (`FixedFieldColliderContact.SolveVolume`): the support along the measured
   normal, not the volume's own nearest point. Cover the volume with core
   spheres as the certified sweep does (`FixedFieldContactSolver.WalkCores`).
-- [medium] Clearance within about a third of a metre of a slope is unproved:
-  the proof's box is axis-aligned, so on a slope its corners protrude past the
-  reach sphere, and a capsule 0.3 to 0.5 m above a 13° to 20° slope is
-  `Unproved`. The step-up's across move and the carry release refuse such a
-  pose. Three axis slabs cover the sphere with less excess, and an oriented
-  box in the surface's frame removes it; either costs more box walks per
-  unproved query, which are few.
+- [medium] Clearance just past a slope's reach is still unproved in a thin
+  band: an unproved core or volume now tries three axis slabs
+  (`Sampler.ClearsBySlabs`), which prove a sphere clear once its centre
+  stands about 1.13 to 1.21 reaches off a 13° to 45° slope, where the cube
+  needed 1.2 to 1.41; between the reach and that, the step-up's across move
+  and the carry release still refuse the pose. An oriented box in the
+  surface's frame removes the band, and needs field bounds over a turned box.
 - [medium] A body at a hard subtraction's convex crease is unproved: all of
   the headless sweep's `physics.contact.field-unproved` comes from
   `range-walker-10` on the river channel's bank (`riverChannel`), where
@@ -3519,9 +3519,6 @@ left worse, then the valley sectors' buried colliders.
   the floor plane (`terrainFloorCut`) while contact collides each mass whole.
   Either contact takes the same cut, or the report counts those witnesses as
   buried.
-- A solid screen collides as its world-axis bounds
-  (`WorldColliderSet.ScreenBox`); it needs a rotation from its `Right` and
-  `Up` frame.
 - [low] The presentation query field excludes the solid placement
   `desk-chair`, whose evaluator refuses a `RepeatPolar` fold, so the chase
   camera and limb probes see no chair. Give the fixed-point query twin the

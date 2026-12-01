@@ -1,0 +1,271 @@
+// The physics lab (README.md): how bodies meet ground and each other, on a studio floor under a held midday. Every
+// course is the standard's (../../standard/contact-course.puck) and every piece the standard's `pieceKit`
+// (../../standard/kits.puck) under its soft-contact response (../../standard/physics.puck); the lab only lays them out.
+//
+// North of the hero spawn, along one foot line, the walker's courses (each climbing north, the way she faces at yaw 0):
+//
+//   steps    step-ups from 0.1 to 0.5 m, either side of her 0.3 m step height
+//   slopes   slabs from 10 to 70 degrees; those past the world's 60 degree limit wear orange
+//   stairs   two flights, 0.25 m risers she steps and 0.35 m risers she must jump
+//   drums    low and tall drums with sharp, rounded and chamfered rims: she stands on a low one's top and brushes a tall
+//            one's side at the drawn surface, not inside it
+//
+// South of it, what moves on its own:
+//
+//   pieces   crates stacked three and four high, which must stand on their bases without sinking, and pucks to knock
+//   ramp     a 20 degree slab with balls let go at its top, which roll down and off it
+//   walls    walls 2, 5 and 20 cm thick across a lane, which a body running or flung at them stops at, however thin
+//   screen   a solid screen turned off the world's axes, which collides as the slab it draws, not as its world-axis box
+//
+// `debug.go <place>` poses a body at each place, facing its subject. Boot it with
+// `--world worlds/debug/labs/physics.puck`.
+
+schema: "puck.world.definition.v1"
+basis: "../stage"
+documentId: "lab-physics"
+
+import "../still-noon"
+import "lab-standard"
+import "lab-kit"
+import "../../standard/kits"
+import "../../standard/physics"
+import "../../standard/contact-course"
+
+metadata {
+  title: "Physics lab"
+  description: "Steps, slopes, stairs and rimmed drums to walk, stacked crates, pucks and rolling balls, thin walls and a turned solid screen."
+}
+
+bodies {
+  capacity: 40
+  localSeats: 4
+  networkPlayers: 8
+  seatSpawns [hero]
+}
+
+labFloor(halfX: 48, halfZ: 30)
+
+placements {
+  placement "floor" {
+    $drop: true
+  }
+}
+
+// Where the walker's courses begin: their shared foot line, 4 m north of the hero spawn.
+let physicsCourseAt = [0, 0, -4]
+let physicsStepHeights = [0.1, 0.2, 0.3, 0.35, 0.4, 0.5]
+let physicsSlopeAngles = [10, 20, 30, 40, 50, 58, 62, 70]
+let physicsSlopeLimit = 60
+let physicsStairs = [{ x: 19, riser: 0.25 }, { x: 23, riser: 0.35 }]
+// Low drums to stand on and tall ones to brush past, each rim sharp, rounded and chamfered.
+let physicsDrums = [
+  { radius: 1, height: 0.25, rounding: 0, chamfer: 0 }
+  { radius: 1, height: 0.25, rounding: 0.1, chamfer: 0 }
+  { radius: 1, height: 0.25, rounding: 0, chamfer: 0.1 }
+  { radius: 0.6, height: 1.6, rounding: 0, chamfer: 0 }
+  { radius: 0.6, height: 1.6, rounding: 0.25, chamfer: 0 }
+  { radius: 0.6, height: 1.6, rounding: 0, chamfer: 0.25 }
+]
+let physicsDrumsX = 28
+
+// The pieces' ground: two stacks of crates, a row of pucks, the ramp with its balls, the walls' lane and the screen.
+let physicsCrate = 0.5
+let physicsStacks = [{ x: -10, height: 3 }, { x: -7, height: 4 }]
+let physicsPiecesZ = 10
+let physicsPucks = 5
+let physicsRampAt = [6, 0, 14]
+let physicsRampAngle = 20
+let physicsBalls = 3
+let physicsWallsAt = [16, 0, 12]
+let physicsWallThicknesses = [0.02, 0.05, 0.2]
+let physicsScreen = { x: -20, y: 1.2, z: 10, yaw: 30, halfWidth: 1.6, halfHeight: 1.1 }
+
+// Stone for what a body stands on, teal for an accent, orange for what is past a limit, then the pieces' own.
+let physicsPalette = [
+  { color: "#B9B2A7", roughness: 0.8, specular: 0.04 }
+  { color: "#4B8F8C", roughness: 0.7, specular: 0.04 }
+  { color: "#D9822B", roughness: 0.7, specular: 0.04 }
+  { color: "#C49A6C", roughness: 0.75, specular: 0.04 }
+  { color: "#3A3F47", roughness: 0.5, specular: 0.06 }
+  { color: "#E8E2D6", roughness: 0.35, specular: 0.08 }
+]
+let physicsStone = 0
+let physicsTeal = 1
+let physicsOrange = 2
+let physicsWood = 3
+let physicsDark = 4
+let physicsIvory = 5
+
+spawnPoints [
+  { id: "hero", position [0, 0, 4], yawDegrees: 0 }
+  { id: "physics-steps", position [-16.5, 0, 0], yawDegrees: 0 }
+  { id: "physics-slopes", position [4.5, 0, 0], yawDegrees: 0 }
+  { id: "physics-stairs", position [21, 0, 0], yawDegrees: 0 }
+  { id: "physics-drums", position [35.5, 0, 0], yawDegrees: 0 }
+  { id: "physics-pieces", position [-8.5, 0, 6], yawDegrees: 180 }
+  { id: "physics-ramp", position [6, 0, 18], yawDegrees: 0 }
+  { id: "physics-walls", position [16, 0, 17], yawDegrees: 0 }
+  { id: "physics-screen", position [-20, 0, 15], yawDegrees: 0 }
+]
+
+commands [
+  goCommand(
+    help: "Poses a body at one of the physics lab's places (hero, physics-steps, physics-slopes, physics-stairs, physics-drums, physics-pieces, physics-ramp, physics-walls, physics-screen, or any spawn point) and returns the view to the play layout's chase camera."
+  )
+]
+
+prototypes {
+  prototype "physics-steps" {
+    document {
+      name: "physics-steps"
+      schema: "puck.creation.v2"
+      palette: physicsPalette
+      stepUpRow(material: physicsStone, heights: physicsStepHeights, x: -24)
+    }
+  }
+  prototype "physics-slopes" {
+    document {
+      name: "physics-slopes"
+      schema: "puck.creation.v2"
+      palette: physicsPalette
+      slopeRow(material: physicsTeal, steep: physicsOrange, angles: physicsSlopeAngles, limit: physicsSlopeLimit, x: -6)
+    }
+  }
+  prototype "physics-stairs" {
+    document {
+      name: "physics-stairs"
+      schema: "puck.creation.v2"
+      palette: physicsPalette
+      for (flight, f) in physicsStairs {
+        stairFlight(name: $"flight-{f}", material: physicsStone, landing: physicsOrange, x: flight.x, riser: flight.riser)
+      }
+    }
+  }
+  prototype "physics-drums" {
+    document {
+      name: "physics-drums"
+      schema: "puck.creation.v2"
+      palette: physicsPalette
+      drumRow(material: physicsTeal, rims: physicsDrums, x: physicsDrumsX)
+    }
+  }
+  prototype "physics-ramp" {
+    document {
+      name: "physics-ramp"
+      schema: "puck.creation.v2"
+      palette: physicsPalette
+      slopeRow(material: physicsStone, steep: physicsOrange, angles: [physicsRampAngle], limit: physicsSlopeLimit, width: 4)
+    }
+  }
+  prototype "physics-walls" {
+    document {
+      name: "physics-walls"
+      schema: "puck.creation.v2"
+      palette: physicsPalette
+      wallRow(material: physicsDark, thicknesses: physicsWallThicknesses)
+    }
+  }
+  prototype "physics-crate" {
+    document {
+      name: "physics-crate"
+      schema: "puck.creation.v2"
+      palette: physicsPalette
+      shape Box "crate" {
+        material: physicsWood
+        position [0, 0, 0]
+        scale [(physicsCrate / 2), (physicsCrate / 2), (physicsCrate / 2)]
+        rounding: 0.02
+      }
+    }
+  }
+  prototype "physics-puck" {
+    document {
+      name: "physics-puck"
+      schema: "puck.creation.v2"
+      palette: physicsPalette
+      shape Cylinder "puck" {
+        material: physicsDark
+        position [0, 0, 0]
+        scale [0.3, 0.06, 0.3]
+        rounding: 0.03
+      }
+    }
+  }
+  prototype "physics-ball" {
+    document {
+      name: "physics-ball"
+      schema: "puck.creation.v2"
+      palette: physicsPalette
+      shape Sphere "ball" {
+        material: physicsIvory
+        position [0, 0, 0]
+        scale [0.2, 0.2, 0.2]
+      }
+    }
+  }
+}
+
+looks: stillLooks(["physics-crate", "physics-puck", "physics-ball"])
+
+pieceKit(name: "physicsCrate", collider: fromCreation(prototypeId: `physics-crate`), mass: 4)
+pieceKit(name: "physicsPuck", collider: fromCreation(prototypeId: `physics-puck`), mass: 0.5, friction: 0.3)
+pieceKit(name: "physicsBall", collider: fromCreation(prototypeId: `physics-ball`), mass: 1, rollingResistance: 0.001)
+
+placements {
+  for name in ["steps", "slopes", "stairs", "drums"] {
+    placement $"physics-{name}" {
+      prototype: $"physics-{name}"
+      position: physicsCourseAt
+      solid
+    }
+  }
+  placement "physics-ramp" {
+    prototype: "physics-ramp"
+    position: physicsRampAt
+    solid
+  }
+  placement "physics-walls" {
+    prototype: "physics-walls"
+    position: physicsWallsAt
+    solid
+  }
+
+  // Each crate starts a hair above the one below it, so the stack settles onto its base rather than starting in contact.
+  for stack in physicsStacks {
+    for level in range(0, stack.height) {
+      rigidPiece(id: $"physics-crate-{stack.x}-{level}", prototype: "physics-crate", kit: "physicsCrate",
+        at: [stack.x, ((physicsCrate * (level + 0.5)) + (0.01 * (level + 1))), physicsPiecesZ])
+    }
+  }
+  for k in range(0, physicsPucks) {
+    rigidPiece(id: $"physics-puck-{k}", prototype: "physics-puck", kit: "physicsPuck", at: [(-2 + (0.8 * k)), 0.08, physicsPiecesZ])
+  }
+  // The balls are let go over the ramp's top, a ball's width apart across it, and roll south down it.
+  for k in range(0, physicsBalls) {
+    rigidPiece(id: $"physics-ball-{k}", prototype: "physics-ball", kit: "physicsBall",
+      at: [(physicsRampAt[0] + (0.6 * (k - 1))), (slopeTop(physicsRampAngle) + 0.35), (physicsRampAt[2] - (slopeRun(physicsRampAngle) - 0.3))])
+  }
+}
+
+// The screen stands on the floor turned `yaw` degrees and leaning back a little, so neither its face nor its edges lie
+// on a world axis; it is solid, nobody's to engage, and shows the test pattern.
+screens [
+  {
+    index: 0
+    origin [physicsScreen.x, physicsScreen.y, physicsScreen.z]
+    right [cosine(physicsScreen.yaw * 0.017453292519943295), 0, (0 - sine(physicsScreen.yaw * 0.017453292519943295))]
+    up [(0.2 * sine(physicsScreen.yaw * 0.017453292519943295)), 0.98, (0.2 * cosine(physicsScreen.yaw * 0.017453292519943295))]
+    halfWidth: physicsScreen.halfWidth
+    halfHeight: physicsScreen.halfHeight
+    halfDepth: 0.06
+    round: 0.03
+    source: producer(id: "testPattern", settings: { width: 480, height: 320 })
+    route {
+      engageable: false
+      engageRadius: 0
+    }
+    solid {
+      margin: 0
+    }
+  }
+]

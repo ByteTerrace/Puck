@@ -845,7 +845,7 @@ Desktop boot shares one network owner across the listener, transfers, observatio
 and intent streams; silo activations own their configured peer lifetime.
 
 One application stream carries the whole conversation: the federation wire key
-(`WorldFederationCodec.WireKey`, distinct from the interactive peer key), then
+(`WorldFederationCodec`'s generated wire key, distinct from the interactive peer key), then
 `Challenge`/`Authenticate`/`Authenticated` (reciprocal proofs and the destination namespace), then framed requests in order,
 request-then-response, until `Observe` or `IntentStream` takes the connection
 over and streams on it. There is no second hello and no correlation id.
