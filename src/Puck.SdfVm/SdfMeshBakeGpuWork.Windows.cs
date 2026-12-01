@@ -28,7 +28,8 @@ internal sealed partial class SdfMeshBakeGpuWork {
         }
         if (owed && !owesFrame) { return null; }
         if (queued && work < pending.LogicalBatch.SplitSampleWork) {
-            held = pending.LogicalBatch.SplitSampleWork;
+            // The window the hold drains the queue for is the least the rate sizes, which its price must name.
+            held = Math.Max(val1: pending.LogicalBatch.SplitSampleWork, val2: m_rate.LeastUnits(most: long.MaxValue));
             return null;
         }
         return pending.Take(work);

@@ -134,11 +134,14 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
         if (job is null) {
             ref var pending = ref (owed ? ref m_owedSampling : ref m_backgroundSampling);
             if (!m_bake.TryTakeGpu(field, out var batch, mostWork, allowance.Queued, owed, canSplit: pending is null, out var heldWork)) {
-                estimatedSeconds = m_rate.SecondsOf(heldWork == 0 ? held : heldWork);
+                var waits = ((heldWork == 0L) ? held : heldWork);
+
+                estimatedSeconds = m_rate.SecondsOf(units: ((waits == 0L) ? 0L : Math.Max(val1: waits, val2: m_rate.LeastUnits(most: long.MaxValue))));
                 return false;
             }
             job = batch.SplitSampleWork == 0L ? batch : (pending = new Sampling(field, batch)).Take(mostWork);
         }
+        if (job is BakeWindow window) { m_bake.NoteWindow(samples: window.Batch.Samples); }
         estimatedSeconds = m_rate.SecondsOf(DispatchOf(job).GpuWork);
         return true;
     }

@@ -31,8 +31,9 @@ public readonly record struct SdfGpuWorkAllowance(double Seconds, bool Queued) {
     /// <returns><see langword="true"/> when the job may be taken.</returns>
     public bool Admits(double seconds) => (!Queued || (seconds <= Seconds));
     /// <summary>Returns the most units of a kind a job may hold within the allowance at the kind's measured rate
-    /// (<see cref="SdfGpuWorkRate.UnitsWithin"/>): at least one with nothing queued, and none while work is queued and one
-    /// unit does not fit, in which case the client takes no job.</summary>
+    /// (<see cref="SdfGpuWorkRate.UnitsWithin"/>): at least the rate's least job (<see cref="SdfGpuWorkRate.LeastUnits"/>)
+    /// with nothing queued, and none while work is queued and that job does not fit, in which case the client takes no
+    /// job.</summary>
     /// <param name="rate">The kind's rate.</param>
     /// <param name="most">The most units a job holds whatever its price, at least one.</param>
     /// <returns>The units, zero when no job of the kind may be taken.</returns>
@@ -40,6 +41,6 @@ public readonly record struct SdfGpuWorkAllowance(double Seconds, bool Queued) {
     public long UnitsWithin(SdfGpuWorkRate rate, long most) {
         ArgumentNullException.ThrowIfNull(argument: rate);
 
-        return (Admits(seconds: rate.SecondsOf(units: 1L)) ? rate.UnitsWithin(most: most, seconds: Seconds) : 0L);
+        return (Admits(seconds: rate.SecondsOf(units: rate.LeastUnits(most: most))) ? rate.UnitsWithin(most: most, seconds: Seconds) : 0L);
     }
 }

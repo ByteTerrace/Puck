@@ -34,6 +34,11 @@ public sealed class SdfGpuWorkRate {
     private double m_perUnit;
     // A mean-following rate's line through its measurements, seconds over units.
     private DecayedLineFit m_fit = new(keep: (1.0 - Fall));
+    // The units of the latest measurement a mean-following rate fit, and whether its fit then left the part a unit
+    // unknown: its measurements did not spread enough in units to tell it from a job's fixed part (DecayedLineFit.TryLine),
+    // or the line's slope fell under the floor the part a unit is held to, so the floor, not a measurement, priced it.
+    private long m_lastUnits;
+    private bool m_exploring;
 
     /// <summary>Initializes a new instance of the <see cref="SdfGpuWorkRate"/> class at a prior rate, which the first
     /// measurement replaces.</summary>
@@ -74,18 +79,41 @@ public sealed class SdfGpuWorkRate {
         if (units <= 0L) { return 0.0; }
         lock (m_gate) { return (m_fixed + (units * m_perUnit)); }
     }
-    /// <summary>Returns the most units a job may hold whose estimate fits <paramref name="seconds"/>: at least one, so a
-    /// unit costlier than the whole span still runs alone, and at most <paramref name="most"/>, which an unbounded span
-    /// (<see cref="double.PositiveInfinity"/>, a held frame's own work) gives.</summary>
+    /// <summary>Returns the most units a job may hold whose estimate fits <paramref name="seconds"/>: at least
+    /// <see cref="LeastUnits"/>, so a unit costlier than the whole span still runs alone, and at most
+    /// <paramref name="most"/>, which an unbounded span (<see cref="double.PositiveInfinity"/>, a held frame's own work)
+    /// gives.</summary>
     /// <param name="seconds">The GPU time, in seconds, the job is to fit.</param>
     /// <param name="most">The most units a job holds whatever its estimate, at least one.</param>
     /// <returns>The units.</returns>
     public long UnitsWithin(double seconds, long most) {
         var bound = Math.Max(val1: 1L, val2: most);
         double units;
+        long least;
 
-        lock (m_gate) { units = ((seconds - m_fixed) / m_perUnit); }
-        return ((units >= bound) ? bound : Math.Max(val1: 1L, val2: (double.IsNaN(d: units) ? 1L : (long)units)));
+        lock (m_gate) {
+            units = ((seconds - m_fixed) / m_perUnit);
+            least = LeastUnitsLocked(bound: bound);
+        }
+        return ((units >= bound) ? bound : Math.Max(val1: least, val2: (double.IsNaN(d: units) ? 1L : (long)units)));
+    }
+    /// <summary>Returns the fewest units a job is sized to (<see cref="UnitsWithin"/>), at most <paramref name="most"/>:
+    /// one, except for a mean-following rate whose fit does not know the part a unit. That is a rate whose measurements are
+    /// all of one size, which cannot tell a job's fixed part from its part a unit and so charges the whole time to the
+    /// units, or one whose line's slope falls under the floor of half the measured time a unit, so the floor prices the
+    /// unit. Its next job holds at least twice the units of the latest one measured, so the measurements reach the sizes
+    /// that show the part a unit. Without that floor such a rate keeps its jobs as small as the ones it measured: a job
+    /// whose fixed part fills the span (a bake window's dispatch, mask and copy under a millisecond's allowance) prices
+    /// one more unit at about that whole part, sizes the next job at a unit or two, and measures the same again.</summary>
+    /// <param name="most">The most units a job holds, at least one.</param>
+    /// <returns>The units.</returns>
+    public long LeastUnits(long most) {
+        lock (m_gate) { return LeastUnitsLocked(bound: Math.Max(val1: 1L, val2: most)); }
+    }
+    // LeastUnits, under the gate.
+    private long LeastUnitsLocked(long bound) {
+        if ((m_rise >= 1.0) || !m_exploring || (m_lastUnits <= 0L)) { return 1L; }
+        return Math.Min(val1: bound, val2: ((m_lastUnits > (long.MaxValue / 2L)) ? long.MaxValue : (2L * m_lastUnits)));
     }
     /// <summary>Folds a completed job's measured GPU time into the rate.</summary>
     /// <param name="units">The job's units; a job of none measures nothing.</param>
@@ -116,10 +144,15 @@ public sealed class SdfGpuWorkRate {
 
         var ratio = (m_fit.SumY / m_fit.SumX);
         // Jobs of nearly one size cannot tell a job's part from its units': the whole time goes to the units.
-        var perUnit = (m_fit.TryLine(intercept: out _, slope: out var slope) ? slope : ratio);
-
+        var line = m_fit.TryLine(intercept: out _, slope: out var slope);
+        var perUnit = (line ? slope : ratio);
         // Half the measured time a unit over every measurement is the floor of the part a unit.
-        m_perUnit = Math.Max(val1: perUnit, val2: (0.5 * ratio));
+        var floor = (0.5 * ratio);
+
+        // Where no measurement priced the unit, the next job is sized larger (LeastUnits).
+        m_exploring = (!line || (slope < floor));
+        m_lastUnits = units;
+        m_perUnit = Math.Max(val1: perUnit, val2: floor);
         m_fixed = Math.Max(val1: 0.0, val2: ((m_fit.SumY - (m_perUnit * m_fit.SumX)) / m_fit.Weight));
     }
 }

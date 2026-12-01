@@ -873,19 +873,25 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
     /// charged with their measured GPU time, the steps that lowered and raised the share, the credit it holds, what it
     /// granted and what its services charged since it was made (their ratio is how much of the allowance the work used),
     /// how often one found it empty, the measurements no job could have made and the charges dropped at the debt's
-    /// floor; then the work queued ahead of the next frame and the holds begun while the frame was over its period with the one standing (<see cref="Hold"/>), and the frames judged against the background jobs' spans:
+    /// floor; then the work queued ahead of the next frame and the charged jobs in flight (a held frame's own work is
+    /// charged nothing, so a service's slots can hold more), and the holds begun while the frame was over its period with
+    /// the one standing now (<see cref="Hold"/>), and the frames judged against the background jobs' spans:
     /// those behind background work, those it may have cost (<see cref="FramesMissedBehind"/>), and the background
     /// GPU time ahead of the frames behind it, in all and at most; then each service's turn: its weight, the GPU time its
     /// jobs were charged and the takes its turn held back.</summary>
     /// <returns>One space-led field.</returns>
     public string Describe() {
+        var now = m_time.GetTimestamp();
+
         lock (m_gate) {
             var turns = new System.Text.StringBuilder();
+            // The hold as it stands now: one its holder stopped asking for lapses here as it does for a take.
+            var holder = HolderAt(now: now);
 
             foreach (var turn in m_turns) {
                 _ = turns.Append(provider: CultureInfo.InvariantCulture, handler: $"{((turns.Length == 0) ? string.Empty : ",")}{turn.Name}:{turn.Weight:0.000}/{(turn.Charged * 1000.0):0}ms/{turn.Holds}");
             }
-            return string.Create(provider: CultureInfo.InvariantCulture, handler: $" work-turns=[{turns}] work-budget=[gpu-share:{m_share:0.000},share-cap:{SdfGpuWork.GpuShare:0.00},frame-allowance:{(m_share * m_period * 1000.0):0.00}ms,period:{(m_period * 1000.0):0.00}ms,frame-gpu:{(m_frameSeconds * 1000.0):0.00}ms,over-period:{(m_over ? "yes" : "no")},interval:{(m_interval * 1000.0):0.00}ms,owed-allowance:{(m_owedFrame * 1000.0):0.00}ms,owed-ceiling:{(m_owedCeiling * 1000.0):0.00}ms,clock-share:{m_clockShare:0.00},owed-falls:{m_owedFalls},missed-refreshes:{m_missedRefreshes},owed-jobs:{m_owedJobs},owed-gpu:{(m_owedSeconds * 1000.0):0}ms,follows:{m_follows},falls:{m_falls},rises:{m_rises},gpu-credit:{(m_credit * 1000.0):0.00}ms,gpu-granted:{(m_granted * 1000.0):0}ms,gpu-charged:{(m_charged * 1000.0):0}ms,upload-rate:{SdfGpuWork.UploadBytesPerSecond:0}B/s,upload-credit:{m_uploadCredit:0}B,uploaded:{m_uploaded:0}B,wants:{m_wants},clamped:{m_clamped},floored:{m_floored},queued:{m_aheadJobs}/{(m_ahead * 1000.0):0.00}ms,in-flight:{m_queuedJobs}/{(m_queued * 1000.0):0.00}ms,holds:{m_holds},holding:{(m_holder?.Name ?? "none")}/{(m_heldSeconds * 1000.0):0.00}ms] frames-behind=[judged:{m_framesJudged},behind:{m_framesBehind},missed:{m_framesMissed},behind-gpu:{(m_behindSeconds * 1000.0):0.0}ms,most-behind:{(m_mostBehindSeconds * 1000.0):0.00}ms]");
+            return string.Create(provider: CultureInfo.InvariantCulture, handler: $" work-turns=[{turns}] work-budget=[gpu-share:{m_share:0.000},share-cap:{SdfGpuWork.GpuShare:0.00},frame-allowance:{(m_share * m_period * 1000.0):0.00}ms,period:{(m_period * 1000.0):0.00}ms,frame-gpu:{(m_frameSeconds * 1000.0):0.00}ms,over-period:{(m_over ? "yes" : "no")},interval:{(m_interval * 1000.0):0.00}ms,owed-allowance:{(m_owedFrame * 1000.0):0.00}ms,owed-ceiling:{(m_owedCeiling * 1000.0):0.00}ms,clock-share:{m_clockShare:0.00},owed-falls:{m_owedFalls},missed-refreshes:{m_missedRefreshes},owed-jobs:{m_owedJobs},owed-gpu:{(m_owedSeconds * 1000.0):0}ms,follows:{m_follows},falls:{m_falls},rises:{m_rises},gpu-credit:{(m_credit * 1000.0):0.00}ms,gpu-granted:{(m_granted * 1000.0):0}ms,gpu-charged:{(m_charged * 1000.0):0}ms,upload-rate:{SdfGpuWork.UploadBytesPerSecond:0}B/s,upload-credit:{m_uploadCredit:0}B,uploaded:{m_uploaded:0}B,wants:{m_wants},clamped:{m_clamped},floored:{m_floored},queued:{m_aheadJobs}/{(m_ahead * 1000.0):0.00}ms,charged-in-flight:{m_queuedJobs}/{(m_queued * 1000.0):0.00}ms,holds:{m_holds},holding:{(holder?.Name ?? "none")}/{(m_heldSeconds * 1000.0):0.00}ms] frames-behind=[judged:{m_framesJudged},behind:{m_framesBehind},missed:{m_framesMissed},behind-gpu:{(m_behindSeconds * 1000.0):0.0}ms,most-behind:{(m_mostBehindSeconds * 1000.0):0.00}ms]");
         }
     }
 

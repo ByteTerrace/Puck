@@ -581,6 +581,21 @@ public sealed class SdfResidencySelectorLawTests {
         Assert.Equal(expected: 1L, actual: new SdfGpuWorkAllowance(Queued: false, Seconds: (0.1 * allowance)).UnitsWithin(most: 100L, rate: rate));
     }
     [Fact]
+    public void ARateWhoseJobsAreAllOneSizeSizesTheNextLargerUntilItsLineSeparatesTheFixedPart() {
+        // Jobs costing a fixed millisecond whatever their units, the span one millisecond: measured only at one unit, the
+        // fit charges the millisecond to the unit and would size every job at one unit for good.
+        var rate = new SdfGpuWorkRate(priorSecondsPerUnit: 1e-9, rise: SdfGpuWorkRate.Fall);
+        var units = 1L;
+
+        for (var job = 0; (job < 12); job++) {
+            rate.Observe(units: units, seconds: 0.001);
+            units = rate.UnitsWithin(most: 1_000_000L, seconds: 0.001);
+        }
+        Assert.True(condition: (units >= 64L), userMessage: $"the jobs stayed at {units} units");
+        Assert.Equal(expected: 0L, actual: new SdfGpuWorkAllowance(Queued: true, Seconds: 0.0).UnitsWithin(most: 1_000_000L, rate: rate));
+        Assert.Equal(expected: 1L, actual: new SdfGpuWorkRate(priorSecondsPerUnit: 1e-9).LeastUnits(most: 100L));
+    }
+    [Fact]
     public void AJobEnteredBeforeAFramesSubmissionsNoLongerCountsAgainstTheNextFrame() {
         var budget = new SdfGpuWorkBudget(time: VirtualClock.ForDevice());
         var reader = budget.Join(name: "reader");

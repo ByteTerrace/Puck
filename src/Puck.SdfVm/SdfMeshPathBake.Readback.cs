@@ -94,6 +94,11 @@ public sealed partial class SdfMeshPathBake {
             m_readbackTaking = Math.Max(val1: 0L, val2: (m_readbackTaking - bytes));
         }
     }
+    // Counts a sample window of a split lattice handed to the GPU (Accounts.Windows); on the recording thread.
+    internal void NoteWindow(int samples) {
+        _ = Interlocked.Increment(location: ref m_accounts.Windows);
+        _ = Interlocked.Add(location1: ref m_accounts.WindowSamples, value: samples);
+    }
     // Gives back the output bytes a batch or probe was granted, once their storage is freed or was never made.
     internal void ReleaseReadback(long bytes) {
         if (bytes == 0L) { return; }
