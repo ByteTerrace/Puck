@@ -79,6 +79,12 @@ public sealed class WorldBootWork : WorkLedger<WorkCounterSet> {
     /// <summary>Gets the kind counting the compilations the compile cache answered without compiling, because every
     /// file the held compile read still holds the bytes it read.</summary>
     public static WorkKind PuckCacheHits { get; } = Registry.Declare(name: "world.boot.puck-cache-hits", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting the evaluations (a document-level function's call, a document-level binding's
+    /// value) a compile was served from what its session kept, because nothing each one read had changed.</summary>
+    public static WorkKind KeptServed { get; } = Registry.Declare(name: "world.boot.kept-served", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting the evaluation work units the served evaluations stood for: work a compile
+    /// counted against its budget, as a compile from nothing counts it, without doing it.</summary>
+    public static WorkKind KeptWork { get; } = Registry.Declare(name: "world.boot.kept-work", unit: "units", workClass: WorkClass.Pacing);
     /// <summary>Gets the kind counting strict document parses: one per composed JSON text bound to a
     /// <see cref="WorldDefinition"/>. A boot whose compiled world is keyed by its composed bytes parses only the drawn
     /// definition, and that <c>DEFN</c> load counts the one parse; a boot that parses its authored definition counts that

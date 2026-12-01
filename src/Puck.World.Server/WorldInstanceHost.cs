@@ -159,15 +159,17 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
             remote.CollectDeliveries();
         }
     }
-    /// <summary>Adds what a frame reads of each remote world's machines this process runs a copy of, keyed by the
-    /// authority identity its deliveries are stamped with, the name a screen of that world is resolved under. Call on
-    /// the pump.</summary>
+    /// <summary>Adds what a frame reads of each remote world's machines this process runs a copy of, keyed by the name
+    /// this host holds that authority under, which is the identity of the endpoint a seat is presented through
+    /// (<see cref="WorldAuthorityEndpoint.Identity"/>) and so the world a routed scene's screens resolve their machines
+    /// in. Never the identity its deliveries are stamped with (<see cref="WorldRemoteAuthority.Authority"/>), which no
+    /// screen is resolved under. Call on the pump.</summary>
     /// <param name="into">Receives each copy's presentation; a copy before its first image adds none.</param>
     public void RemoteMachines(List<KeyValuePair<string, WorldMachinePresentation>> into) {
         ArgumentNullException.ThrowIfNull(argument: into);
-        foreach (var remote in m_remoteAuthorities.Values) {
+        foreach (var (name, remote) in m_remoteAuthorities) {
             if (remote.Machines?.Presentation is { } presentation) {
-                into.Add(item: new(key: remote.Authority, value: presentation));
+                into.Add(item: new(key: name, value: presentation));
             }
         }
     }
@@ -182,30 +184,15 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
         m_remoteSessionEndpoints.Clear();
         AddRemoteSeatEndpoints(endpoints: m_remoteSessionEndpoints);
         foreach (var endpoint in m_remoteSessionEndpoints) {
-            foreach (var remote in m_remoteAuthorities.Values) {
-                if ((remote.Sessions is { } sessions) && string.Equals(a: remote.Authority, b: endpoint.Authority, comparisonType: StringComparison.Ordinal)) {
-                    into.Add(item: (endpoint, sessions));
-                    break;
-                }
+            // A remote endpoint's identity is the name its authority is held under (EndpointFor), the one key
+            // RemoteMachines publishes under too.
+            if (m_remoteAuthorities.TryGetValue(key: endpoint.Identity, value: out var remote) && (remote.Sessions is { } sessions)) {
+                into.Add(item: (endpoint, sessions));
             }
         }
     }
     // The endpoints RemoteSessions walks, reused so a steady collect allocates none.
     private readonly List<WorldAuthorityEndpoint> m_remoteSessionEndpoints = [];
-    /// <summary>Describes the copy of a remote world's machines this process runs, by the authority identity its
-    /// deliveries are stamped with (<see cref="WorldMachineReplica.Describe"/>), or <see langword="null"/> when it runs
-    /// none.</summary>
-    /// <param name="authority">The remote authority's identity.</param>
-    /// <returns>The description, or <see langword="null"/>.</returns>
-    public string? DescribeRemoteMachines(string authority) {
-        foreach (var remote in m_remoteAuthorities.Values) {
-            if ((remote.Machines is { } machines) && string.Equals(a: remote.Authority, b: authority, comparisonType: StringComparison.Ordinal)) {
-                return machines.Describe();
-            }
-        }
-
-        return null;
-    }
     // The transfer id a seat's crossing hold has already been announced under, so the held-crossing line prints
     // once per traversal rather than once per suppressed scan.
     private readonly Dictionary<(string Instance, int Seat), ulong> m_announcedCrossingHolds = [];

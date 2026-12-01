@@ -92,9 +92,8 @@ public sealed class IncrementalCompositionLawTests {
     // The tree's lab over a copy of the shipped worlds: an edit to a document it composes at load keeps its root compile,
     // and an edit to a library it imports recompiles that one source, which serves every document it reads held and is
     // the compile it would be from nothing.
-    [Fact]
-    public void AnEditInTheTreeLabRecompilesOnlyTheSourceThatReadsIt() {
-        using var files = new TemporaryDirectory();
+    // A copy of the shipped worlds, so a law can edit them; answers the tree lab's root in it.
+    private static string CopyShippedWorlds(TemporaryDirectory files) {
         var worlds = files.PathOf(name: "worlds");
 
         foreach (var file in Directory.EnumerateFiles(path: ShippedWorlds.FindDirectory(), searchOption: SearchOption.AllDirectories, searchPattern: "*")) {
@@ -103,20 +102,26 @@ public sealed class IncrementalCompositionLawTests {
             Directory.CreateDirectory(path: Path.GetDirectoryName(path: target)!);
             File.Copy(sourceFileName: file, destFileName: target);
         }
+        return Path.Combine(path1: worlds, path2: "debug", path3: "labs", path4: "tree.puck");
+    }
+    private static void Edit(string path, string from, string to) {
+        var text = File.ReadAllText(path: path);
 
-        var lab = Path.Combine(path1: worlds, path2: "debug", path3: "labs", path4: "tree.puck");
+        Assert.Contains(expectedSubstring: from, actualString: text);
+        File.WriteAllText(path: path, contents: text.Replace(oldValue: from, newValue: to));
+    }
+
+    [Fact]
+    public void AnEditInTheTreeLabRecompilesOnlyTheSourceThatReadsIt() {
+        using var files = new TemporaryDirectory();
+        var lab = CopyShippedWorlds(files: files);
+        var worlds = Path.GetDirectoryName(path: Path.GetDirectoryName(path: Path.GetDirectoryName(path: lab)))!;
         var session = new WorldCompileSession();
 
         Assert.True(condition: session.TryCompile(path: lab, compiled: out var before, failure: out var failure), userMessage: failure?.Diagnostics.FormatReport(File.ReadAllText(path: lab)));
 
         var first = Agree(session: session, root: lab, bytes: before!.Document!);
 
-        void Edit(string path, string from, string to) {
-            var text = File.ReadAllText(path: path);
-
-            Assert.Contains(expectedSubstring: from, actualString: text);
-            File.WriteAllText(path: path, contents: text.Replace(oldValue: from, newValue: to));
-        }
         (WorldCompiledSource Compiled, WorldBootWork Work) Recompile() {
             var work = new WorldBootWork();
             WorldCompiledSource? held;
@@ -124,8 +129,8 @@ public sealed class IncrementalCompositionLawTests {
             using (WorldBootWork.Attribute(work: work)) {
                 Assert.True(condition: session.TryCompile(path: lab, compiled: out held, failure: out var refused), userMessage: refused?.Diagnostics.FormatReport(File.ReadAllText(path: lab)));
             }
-            // Whatever it served or compiled again is the compile from nothing.
-            Assert.Equal(expected: WorldCompiledSource.From(compilation: session.CompileFile(allowMultiple: true, cancellationToken: TestContext.Current.CancellationToken, includeTests: false, path: lab)).Document, actual: held!.Document);
+            // Whatever it served or compiled again is the compile from nothing: a session that holds and keeps nothing.
+            Assert.Equal(expected: WorldCompiledSource.From(compilation: new WorldCompileSession().CompileFile(allowMultiple: true, cancellationToken: TestContext.Current.CancellationToken, includeTests: false, path: lab)).Document, actual: held!.Document);
             return (held, work);
         }
 
@@ -152,5 +157,55 @@ public sealed class IncrementalCompositionLawTests {
         Assert.Equal(expected: 1, actual: deckWork.Read(kind: WorldBootWork.PuckCacheHits));
         Assert.NotEqual(expected: coloured.Document, actual: deeper.Document);
         Assert.True(condition: Agree(session: session, root: lab, bytes: deeper.Document!).Composed);
+    }
+    // Kept evaluations equal clean ones: after each edit the session's compile of the tree lab, served every function
+    // call and binding whose reads stand, is the compile a session keeping nothing makes, byte for byte and work unit for
+    // work unit. The edits reach a library's number (read by some evaluations and not others), a library function's
+    // body, a declaration a kept evaluation found absent (a function that hides a builtin), and the edit's undoing.
+    [Fact]
+    public void AServedCompileOfTheTreeLabIsTheCleanCompile() {
+        using var files = new TemporaryDirectory();
+        var lab = CopyShippedWorlds(files: files);
+        var worlds = Path.GetDirectoryName(path: Path.GetDirectoryName(path: Path.GetDirectoryName(path: lab)))!;
+        var tree = Path.Combine(path1: worlds, path2: "debug", path3: "gallery", path4: "tree.puck");
+        var limbs = Path.Combine(path1: worlds, path2: "standard", path3: "limbs.puck");
+        var session = new WorldCompileSession();
+
+        Assert.True(condition: session.TryCompile(path: lab, compiled: out _, failure: out var failure), userMessage: failure?.Diagnostics.FormatReport(File.ReadAllText(path: lab)));
+        Assert.True(condition: (session.Kept.Count > 0));
+
+        string? Served(bool served = true) {
+            var kept = session.CompileFile(allowMultiple: true, cancellationToken: TestContext.Current.CancellationToken, includeTests: false, path: lab);
+            var clean = new WorldCompileSession().CompileFile(allowMultiple: true, cancellationToken: TestContext.Current.CancellationToken, includeTests: false, path: lab);
+
+            Assert.True(condition: clean.Success, userMessage: clean.Diagnostics.FormatReport());
+            Assert.Equal(expected: clean.Diagnostics.FormatReport(), actual: kept.Diagnostics.FormatReport());
+            Assert.Equal(expected: clean.Json!.ToJsonString(), actual: kept.Json!.ToJsonString());
+            Assert.Equal(expected: clean.EvaluationWork, actual: kept.EvaluationWork);
+            if (served) {
+                // A compile from nothing serves a call it already evaluated in the same compile; a later compile is served
+                // more of its work than that.
+                Assert.InRange(actual: kept.KeptWork, high: kept.EvaluationWork, low: (clean.KeptWork + 1));
+            }
+            return kept.Json.ToJsonString();
+        }
+
+        var before = Served();
+
+        Edit(from: "let treeDeck = 0.2\n", path: tree, to: "let treeDeck = 0.25\n");
+        var deck = Served();
+
+        Assert.NotEqual(expected: before, actual: deck);
+        Edit(from: "j => (0.7 + (0.6 * weylShare(", path: limbs, to: "j => (0.75 + (0.6 * weylShare(");
+        var planks = Served();
+
+        Assert.NotEqual(expected: deck, actual: planks);
+        // `fraction` was the builtin every kept call of weylShare read; a function of that name now answers instead.
+        Edit(from: "let treeDeck = 0.25\n", path: tree, to: "let treeDeck = 0.25\nfunction fraction(x) = ((x - floor(x)) * 0.5)\n");
+        var hidden = Served();
+
+        Assert.NotEqual(expected: planks, actual: hidden);
+        Edit(from: "function fraction(x) = ((x - floor(x)) * 0.5)\n", path: tree, to: string.Empty);
+        Assert.Equal(expected: planks, actual: Served());
     }
 }

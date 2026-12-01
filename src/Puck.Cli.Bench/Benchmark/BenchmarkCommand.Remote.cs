@@ -267,31 +267,37 @@ public static partial class BenchmarkCommand {
         File.Copy(sourceFileName: pair.Document, destFileName: Path.Combine(path1: bundle, path2: BundleDelta), overwrite: true);
         CliFiles.WriteJson(path: Path.Combine(path1: bundle, path2: BundleManifest), value: new JsonObject { ["namespace"] = pair.Namespace, ["listen"] = listen });
 
-        using var budget = new SuiteBudget(TimeSpan.FromSeconds(seconds: seconds), token);
+        // The authority's calls keep the backstop's grace past the serve and are unlinked from an interrupt, because the closing
+        // tick-window read runs after the serve has ended and a call under a passed budget is refused unread (SweepWorld.Run).
+        // The serve's own wait starts once the authority listens, so admission and boot spend none of it.
+        using var budget = new SuiteBudget(TimeSpan.FromSeconds(seconds: WorldLaunch.Backstop(TimeSpan.FromSeconds(seconds: seconds))));
         using var authority = BootAuthority(build: build, budget: budget, directory: Path.Combine(path1: directory, path2: "authority"), pair: pair, allowanceSeconds: seconds, jitter: PeerJitter.None);
+        using var serving = new SuiteBudget(TimeSpan.FromSeconds(seconds: seconds), token);
 
         Console.WriteLine(value: $"{Verb} serve: the authority for {PuckPaths.Normalize(path: world)} listens on {endpoint} for {seconds} s; its logs are in {PuckPaths.Normalize(path: directory)}");
         Console.WriteLine(value: $"{Verb} serve: copy {PuckPaths.Normalize(path: bundle)} to the client machine, then there run: puck {Verb} --world <its copy of the world> --remote <this machine's address>:{endpoint.Port} --pair-bundle <the copy> --route <route>");
 
-        var windowed = BeginAuthorityWindow(authority: authority);
+        if (!BeginAuthorityWindow(authority: authority)) {
+            return CliExit.Refuse($"{Verb} serve", "authority", "it opened no tick window (host.frames ticks begin), so the serve could report no authority figures");
+        }
 
-        _ = budget.Token.WaitHandle.WaitOne();
-        WriteServedWindow(authority: (windowed ? authority : null), directory: directory);
+        _ = serving.Token.WaitHandle.WaitOne();
 
-        return CliExit.Success;
+        return WriteServedWindow(authority: authority, directory: directory)
+            ? CliExit.Success
+            : CliExit.Refuse($"{Verb} serve", "authority", $"it answered no tick window when the serve ended (host.frames ticks end){((budget.Reason is { } over) ? $": {over}" : "")}; see its logs in {PuckPaths.Normalize(path: directory)}");
     }
     // Writes the served authority's own tick window, from its boot to the end of the serve, beside its logs: the ticks
     // it ran, the steps it shed, a tick's cost, and its clock against wall time (the ticks the window's wall seconds owe
-    // at the world's rate, less those it ran). Says so when the authority answers no window.
-    private static void WriteServedWindow(SweepWorld? authority, string directory) {
+    // at the world's rate, less those it ran). False when the authority answers no window.
+    private static bool WriteServedWindow(SweepWorld authority, string directory) {
         void Print(string line) => Console.Write(value: line);
 
         if (EndAuthorityWindow(authority: authority, name: "the serve", print: Print) is not { } window) {
-            Console.WriteLine(value: $"{Verb} serve: the authority answered no tick window, so its shed steps are unread");
-            return;
+            return false;
         }
 
-        var rate = ((authority!.Run("world.rate", 10) is { Ok: true } answer) && (System.Text.RegularExpressions.Regex.Match(input: answer.Output, pattern: @"rateHz (\d+)") is { Success: true } match))
+        var rate = ((authority.Run("world.rate", 10) is { Ok: true } answer) && (System.Text.RegularExpressions.Regex.Match(input: answer.Output, pattern: @"rateHz (\d+)") is { Success: true } match))
             ? int.Parse(s: match.Groups[1].Value, provider: CultureInfo.InvariantCulture)
             : 0;
 
@@ -308,6 +314,8 @@ public static partial class BenchmarkCommand {
 
         CliFiles.WriteJson(path: path, value: window);
         Console.WriteLine(value: $"{Verb} serve: the authority's tick window is in {PuckPaths.Normalize(path: path)}");
+
+        return true;
     }
 
     // Boots the pair's authority, headless and listening, and waits until it has bound its endpoint. It outlives the

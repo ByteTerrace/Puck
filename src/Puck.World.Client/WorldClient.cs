@@ -197,7 +197,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
         if ((BindGuessAudience(slot: out _) is not null) || (m_seatGuess.Route is not { } route)) { return null; }
         // The body index names a body of the route's world only, so no other world's scene is offered it.
         var here = ((endpoint is null)
-            ? string.Equals(a: route.Endpoint.Authority, b: m_authority, comparisonType: StringComparison.Ordinal)
+            ? Mirrors(endpoint: route.Endpoint)
             : ReferenceEquals(objA: route.Endpoint, objB: endpoint));
 
         return (here ? m_seatGuess : null);
@@ -332,6 +332,19 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
 
     /// <summary>The authority stamped on the latest delivered entity image.</summary>
     public string Authority => m_authority;
+    /// <summary>Returns whether this client mirrors an endpoint's world, so that world's bodies, poses and rows are this
+    /// client's own: the endpoint is an authority this process steps (<see cref="WorldAuthorityEndpoint.ClockOwnedHere"/>)
+    /// under the identity this client's deliveries are stamped with. The one test of "the boot presentation's own world":
+    /// an authority in another process is never mirrored here, even when it carries the same identity (both halves of a
+    /// pair boot one staged document, whose <c>host.authorityNamespace</c> each takes as its identity).</summary>
+    /// <param name="endpoint">The endpoint.</param>
+    /// <returns><see langword="true"/> when the endpoint's world is the one this client mirrors.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="endpoint"/> is <see langword="null"/>.</exception>
+    public bool Mirrors(WorldAuthorityEndpoint endpoint) {
+        ArgumentNullException.ThrowIfNull(argument: endpoint);
+
+        return (endpoint.ClockOwnedHere && string.Equals(a: endpoint.Authority, b: m_authority, comparisonType: StringComparison.Ordinal));
+    }
     /// <summary>The client's own world definition: the boot definition, then whatever the authority last delivered after
     /// an applied mutation batch or swap, each adopted through the state view so every state-bound value in it reads the
     /// cells this client was delivered, never the authority's arena. The frame source reads scene/screens from here on
@@ -402,14 +415,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     public WorldStateMirror StateMirrorFor(WorldAuthorityEndpoint endpoint) {
         ArgumentNullException.ThrowIfNull(argument: endpoint);
 
-        return (string.Equals(
-            a: endpoint.Authority,
-            b: m_authority,
-            comparisonType: StringComparison.Ordinal
-        )
-            ? m_stateMirror
-            : endpoint.FollowState()
-        );
+        return (Mirrors(endpoint: endpoint) ? m_stateMirror : endpoint.FollowState());
     }
 
     // The shared per-seat live orbit. Camera-relative movement reads only its already-integrated yaw while composing
@@ -1936,7 +1942,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
             foreach (var index in m_moving.AsSpan(start: 0, length: m_movingCount)) {
                 _ = ResolveRenderPose(index: index, alpha: alpha, changed: ref changed);
             }
-            PresentPredictedSeats(alpha: alpha, changed: ref changed);
+            PresentPredictedSeats(alpha: alpha);
             if (changed) {
                 m_renderPoseRevision++;
             }
@@ -1964,7 +1970,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
                 m_moving[moving++] = index;
             }
         }
-        PresentPredictedSeats(alpha: alpha, changed: ref changed);
+        PresentPredictedSeats(alpha: alpha);
         if (changed) {
             m_renderPoseRevision++;
         }
@@ -2090,10 +2096,11 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     private IWorldSeatPrediction? m_seatPrediction;
     private readonly PresentedSeat[] m_presentedSeats = [.. Enumerable.Range(start: 0, count: PlayerRoster.MaxSlots).Select(selector: static _ => new PresentedSeat())];
 
-    // What one seat's own body last presented: the body, whether from its prediction, the prediction's correction it
-    // last eased, the easer that carries a correction or a switch between the predicted and the delivered pose, and the
-    // pose shown.
+    // What one seat's own body last presented: the mirror of the world it was presented in and the body there, whether
+    // from its prediction, the prediction's correction it last eased, the easer that carries a correction or a switch
+    // between the predicted and the delivered pose, and the pose shown.
     private sealed class PresentedSeat {
+        public WorldSessionMirror? Mirror;
         public int Body = -1;
         public bool Predicted;
         public long Correction;
@@ -2101,39 +2108,46 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
         public double EasedAt = double.NaN;
         public Vector3 Position;
         public Quaternion Orientation = Quaternion.Identity;
+
+        // Hands the body back to its delivered blend in the world it was presented in.
+        public void Withdraw() {
+            Mirror?.WithdrawPresentedPose(index: Body);
+            Mirror = null;
+            Body = -1;
+        }
     }
 
     // Presents each joined seat routed to an authority in another process at its prediction, interpolated between the
-    // prediction's last two ticks as a delivered body is between its two poses. A correction of the prediction, and a
-    // switch between the predicted and the delivered pose, eases out with the render-error easer, or snaps past the
-    // world's smoothing bound. The authority's own correction easer still carries the delivered pose a seat falls back to.
-    private void PresentPredictedSeats(float alpha, ref bool changed) {
-        if (m_seatPrediction is not { } prediction) {
-            return;
-        }
-
+    // prediction's last two ticks as a delivered body is between its two poses, by setting the pose that world's mirror
+    // presents the body at (WorldSessionMirror.PresentPose), which its scene's stamps and the seat's camera both read. A
+    // correction of the prediction, and a switch between the predicted and the delivered pose, eases out with the
+    // render-error easer, or snaps past the world's smoothing bound. A seat with no prediction is presented at its
+    // delivered blend.
+    private void PresentPredictedSeats(float alpha) {
         for (var slot = 0; (slot < PlayerRoster.MaxSlots); slot++) {
             var shown = m_presentedSeats[slot];
 
-            if (m_roster.IsPending(slot: slot) || (m_roster.Seat(slot: slot) is null) ||
+            if ((m_seatPrediction is not { } prediction) || m_roster.IsPending(slot: slot) || (m_roster.Seat(slot: slot) is null) ||
                 (m_seatRouter.TryRoute(slot: slot) is not { } route) || route.Endpoint.ClockOwnedHere || (route.EntityIndex < 0) ||
-                !string.Equals(a: route.Endpoint.Authority, b: m_authority, comparisonType: StringComparison.Ordinal) ||
-                !m_poses.IsActive(index: route.EntityIndex)) {
-                shown.Body = -1;
+                !route.Endpoint.Mirror.IsActive(index: route.EntityIndex)) {
+                shown.Withdraw();
                 continue;
             }
 
             var index = route.EntityIndex;
+            var mirror = route.Endpoint.Mirror;
             var rate = Math.Max(val1: 1, val2: route.Endpoint.Definition.SimulationRateHz);
             var now = (SeatClockSeconds + ((double)alpha / rate));
 
-            if (shown.Body != index) {
+            if ((shown.Body != index) || !ReferenceEquals(objA: shown.Mirror, objB: mirror)) {
+                shown.Withdraw();
+                shown.Mirror = mirror;
                 shown.Body = index;
                 shown.Predicted = false;
                 shown.Easer.Reset();
                 shown.EasedAt = now;
-                shown.Position = m_renderPosition[index];
-                shown.Orientation = m_renderOrientation[index];
+                shown.Position = mirror.PresentedPosition(index: index);
+                shown.Orientation = mirror.PresentedOrientation(index: index);
             }
             if (now > shown.EasedAt) {
                 shown.Easer.Decay(deltaSeconds: (float)(now - shown.EasedAt));
@@ -2159,9 +2173,10 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
                 }
                 shown.Correction = body.Correction.Serial;
             } else {
-                position = WorldPoseInterpolation.Position(alpha: alpha, current: m_poses.CurrentPosition(index: index), previous: m_poses.PreviousPosition(index: index));
-                orientation = WorldPoseInterpolation.Orientation(alpha: alpha, current: m_poses.CurrentOrientation(index: index), previous: m_poses.PreviousOrientation(index: index));
-                m_easers[index].Apply(orientation: ref orientation, position: ref position);
+                var delivered = mirror.InterpolationAlpha;
+
+                position = WorldPoseInterpolation.Position(alpha: delivered, current: mirror.CurrentPosition(index: index), previous: mirror.PreviousPosition(index: index));
+                orientation = WorldPoseInterpolation.Orientation(alpha: delivered, current: mirror.CurrentOrientation(index: index), previous: mirror.PreviousOrientation(index: index));
                 if (shown.Predicted) {
                     shown.Easer.EaseFrom(bound: bound, orientation: orientation, position: position, seconds: (1f / rate), shownOrientation: shown.Orientation, shownPosition: shown.Position);
                 }
@@ -2170,12 +2185,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
             shown.Easer.Apply(orientation: ref orientation, position: ref position);
             shown.Position = position;
             shown.Orientation = orientation;
-            if ((m_renderPosition[index] != position) || (m_renderOrientation[index] != orientation)) {
-                m_renderPosition[index] = position;
-                m_renderOrientation[index] = orientation;
-                changed = true;
-                _ = m_changedBodies.Add(index: index);
-            }
+            mirror.PresentPose(index: index, orientation: orientation, position: position);
         }
     }
     /// <summary>Writes this client's program-rebuild watch counters side by side, never added together: the seat-metadata

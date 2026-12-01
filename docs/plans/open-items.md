@@ -293,6 +293,11 @@ serves instead. A deploy recovers from whatever its predecessor left
 
 ### Failing tests to route
 
+- **Quarantine breach.** `ProjectionLawTests`, `PrinterTriviaTests` and `SyntaxRewriterLawTests` iterate
+  `ShippedWorlds.Sources()`, which includes `worlds/debug/debug.puck`, so running the whole
+  `Puck.World.Transpiler.Tests` assembly compiles the debug world. `ShippedWorlds` must leave out the debug world and
+  every world based on it. Until it does, run that assembly only with a `--filter`.
+
 - `tests/Puck.World.Transpiler.Tests`: about 150 tests fail, among them the construct-table, generated-name,
   clock-spelling, LSP basis, constant-fold and projection laws.
 
