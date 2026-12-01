@@ -942,6 +942,58 @@ it peaks near 1.5 GB). The old
 indirect canaries and comparison workloads under `experimental/` describe a
 retired renderer and are not live verification scenes.
 
+## What counts as a lighting change
+
+A capture that replaces the one before it moves the lighting version, which owes
+every probe whose inputs moved a relight, and under a converging frame (lockstep
+stills, `world.wait bakes` under `world.lockstep on`) a drain that the frame
+waits for. So a value counts as a lighting change only when two things hold: the
+relight reads it, and it moved past the bound authored for it.
+
+- **The key is the relight's own inputs.** `RefreshLighting` keys each
+  directional light by `RelitDirectional`: its unit direction, colour, weight,
+  bounce and whether it casts. That is the record the capture stores
+  (`Lighting.Lights`) and the only part of it the relight reads (its light rows
+  in `SdfMeshIrradiance.Gpu.cs` and the CPU reference's `Shade`). A value only
+  the views read never recaptures: a directional's penumbra slope (`Param`),
+  which `WorldEnvironmentResolve.Sources.cs` derives every tick from a sourced
+  star's distance to the viewer, moves the views' shadows and nothing here.
+  Traced point, spot, line and face lights are read whole and keyed whole. The
+  projection is the one door: the capture stores nothing else, so a field the
+  relight comes to read must be added to `RelitDirectional`, or the relight reads
+  its zero.
+- **Each read value is measured on the authored grid**
+  (`render.indirect.lightingGrid`, `SdfIndirectLightingGrid`): a direction on
+  `directionDegrees`, a colour, a weight and a sky texel on `radiance`. The grid
+  is stateless, a function of the current frame and never of the last capture,
+  so a drain stays a function of the scene, the windows and the captured values.
+  Steady motion then recaptures when it crosses a grid line, a few times a
+  minute for the standard's day and its companion star, not every tick. This is
+  the same shape as the light-change windows in the resolve (a still pixel
+  restarts only when its phase moved past `SdfResolvePhaseChange`): a change is
+  counted by a measured bound, never by identity alone.
+- **The sky counts by the texels the relight reads** (`Lighting.SkyMatches`,
+  per probe `ChangeOf`'s sky groups). A layer only the camera sees
+  (`visibility: camera`; the standard's cumulus and stars) is not in the lighting
+  map (`SdfSkyEnvironment.IsLit`), so its drift recaptures nothing and the
+  probes do not follow it.
+- **A counted change is a change in full.** It moves the version, it is a jump
+  or a new epoch where `DirectionalsJump` and the lights' key say so, and each
+  probe is due, or waits for its age deadline, by `ChangeOf`'s per-probe bounds.
+
+`MeasurementPending`, which `world.wait bakes` and the edit loop's `lit` read,
+holds while any counted change is owed and at no other time. A held scene with
+ticks running therefore settles once its drain lands, and only the next grid
+crossing opens it again.
+
+The evidence that set this rule: on the tree lab with the day held, the volume
+captured the lighting at its interval cap (about ten times a second) and, under
+lockstep, once and with a whole drain on every tick. Holding the cumulus drift
+changed nothing, holding the `pair` clock (the companion star's orbit) stopped
+it, and giving the companion an authored angular radius (so no penumbra slope
+is derived from its distance) while the clock ran left three captures in 300
+ticks, its grid crossings. The commit that added this section carries the run.
+
 ## Debug-world corner and boundary checks
 
 These read the debug world's test room and hall, which no agent boots while
