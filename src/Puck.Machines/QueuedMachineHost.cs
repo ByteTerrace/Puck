@@ -161,10 +161,15 @@ public abstract class QueuedMachineHost : IMachineRuntime, IQueuedMachineRuntime
         )) != QueuedMachineSubmission.Rejected);
     }
     /// <inheritdoc/>
-    public byte[] CaptureCheckpoint() => m_worker.CaptureCheckpoint().Encode(
-        inputs: in m_inputs,
-        seats: m_seats.Length
-    );
+    public byte[] CaptureCheckpoint() => BeginCaptureCheckpoint()();
+    /// <inheritdoc/>
+    public Func<byte[]> BeginCaptureCheckpoint() {
+        var capture = m_worker.BeginCaptureCheckpoint();
+        var inputs = m_inputs;
+        var seats = m_seats.Length;
+
+        return () => capture().Encode(inputs: in inputs, seats: seats);
+    }
     /// <inheritdoc/>
     public void Dispose() =>
         m_worker.Dispose();

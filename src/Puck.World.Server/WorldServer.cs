@@ -401,7 +401,8 @@ public sealed partial class WorldServer : IWorldServerHost {
     public WorldMachineTape MachineTape { get; } = new();
     /// <summary>Adds the machine records a stream relaying this world's machines owes its recipient after
     /// <paramref name="tick"/>: the tick's step record, or, for a stream that starts here or whose epoch ended, an image
-    /// and the steps since it. Call on the tick thread, from the stream's delivery of the tick.</summary>
+    /// and the steps since it, which owes nothing until a later tick while the image is still being taken. Call on the
+    /// tick thread, from the stream's delivery of the tick.</summary>
     /// <param name="tick">The authoritative tick just completed.</param>
     /// <param name="epoch">The epoch the stream's recipient holds, or zero for none; set to the epoch it holds after
     /// these records.</param>
@@ -410,8 +411,9 @@ public sealed partial class WorldServer : IWorldServerHost {
         var step = MachineTape.Seal(definition: m_document.Definition, machines: m_machines, tick: tick);
 
         if (epoch != MachineTape.Epoch) {
-            MachineTape.Start(machines: m_machines, records: records, tick: tick);
-            epoch = MachineTape.Epoch;
+            if (MachineTape.Start(machines: m_machines, records: records, tick: tick)) {
+                epoch = MachineTape.Epoch;
+            }
             return;
         }
         records.Add(item: step);

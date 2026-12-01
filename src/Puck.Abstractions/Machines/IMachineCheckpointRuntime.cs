@@ -8,6 +8,16 @@ public interface IMachineCheckpointRuntime {
     /// state, a fault, or a closed runtime throws instead of producing a partial checkpoint.</summary>
     /// <returns>An independently owned complete checkpoint image.</returns>
     byte[] CaptureCheckpoint();
+    /// <summary>Begins the capture <see cref="CaptureCheckpoint"/> makes, of the state the work accepted before this call
+    /// leaves, and returns before it completes where the runtime can: a host keeps stepping the machine meanwhile and
+    /// still reads the checkpoint of the moment it asked. A runtime that cannot defer captures now.</summary>
+    /// <returns>The completion that answers the checkpoint, or throws as <see cref="CaptureCheckpoint"/> would; called
+    /// once, on any thread.</returns>
+    Func<byte[]> BeginCaptureCheckpoint() {
+        var checkpoint = CaptureCheckpoint();
+
+        return () => checkpoint;
+    }
     /// <summary>Restores a captured state after checking its content, configuration, and encoding identity.</summary>
     /// <param name="checkpoint">Owned checkpoint bytes; the runtime does not retain the caller's buffer.</param>
     void RestoreCheckpoint(ReadOnlyMemory<byte> checkpoint);

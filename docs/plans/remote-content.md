@@ -1154,8 +1154,9 @@ its picture needs.
    with a digest of every machine's checkpoint every 150 ticks. A stream that
    follows a traveler (`WorldTravelerProjection`) relays the records as
    `WorldFederationResponse.Machines`, every authoritative tick whether or
-   not the snapshot was sampled, behind an image (`WorldMachineHost.CaptureReplica`:
-   the host checkpoint, each machine's configuration and its prepared assets).
+   not the snapshot was sampled, behind an image (`WorldMachineHost.BeginCaptureReplica`:
+   the host checkpoint, each machine's configuration and its prepared assets,
+   ordered on the tick and captured and encoded on a pool thread).
    The client's `WorldMachineReplica` builds a machine host from the image
    (`WorldMachineHost.AdoptReplica`), replays each step through the same host
    calls on its own serial worker rather than the frame thread (a client
