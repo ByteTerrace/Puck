@@ -1,4 +1,11 @@
 <Project>
+    <!-- A build that names no configuration is Release. The SDK would default it to Debug after this file is read, and a
+         project built as a reference of something outside the tree (a file-based probe's #:project) gets no
+         configuration from its parent, so it built Debug with the JIT optimizer off and every timing through it read
+         tens of times slow. Debug stays one -c Debug away. -->
+    <PropertyGroup>
+        <Configuration Condition="'$(Configuration)' == ''">Release</Configuration>
+    </PropertyGroup>
     <PropertyGroup>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <AnalysisLevel>latest</AnalysisLevel>
