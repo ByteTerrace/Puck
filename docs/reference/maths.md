@@ -433,12 +433,10 @@ Fields laid side by side always satisfy every transition of a complete table:
 up to 6 states in 32-bit words and up to 10 in 64-bit words. Past that,
 neighbouring states' fields must overlap and agree on their shared bits, and an
 exact search looks for the offsets. Once offsets are chosen, each symbol
-class's word is a sliding-window problem: every field must take a value from an
-allowed set, and since each field shares all but one bit with the next, the
-words that satisfy them are walks in a de Bruijn graph, settled from the top bit
-down by carrying the set of reachable upper bits. The search places the state
-with the fewest feasible offsets next and keeps an offset only while every
-class's walk survives it. The budget counts those walks, so the work is
+class's word is a [windowed word](#windowed-words): every field must take a
+value from an allowed set, which `WindowedWord` settles exactly. The search
+places the state with the fewest feasible offsets next and keeps an offset only
+while every class's word still exists. The budget counts those walks, so the work is
 proportional to it.
 
 Structured automata, where most transitions fall to a few states or reject,
