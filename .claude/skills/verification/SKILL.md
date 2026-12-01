@@ -252,9 +252,10 @@ is settled when:
   `compiling`);
 - the lighting has converged (`SdfMeshIrradiance.MeasurementPending`, the
   answer the edit loop's `lit` stage reads too): nothing left to trace or
-  relight and no history fill owed, or, under a lighting that changes every
-  frame (a day clock), its geometry settled and its relight within its age
-  bound;
+  relight and no history fill owed, or, under a lighting that moves faster
+  than the volume settles (a day clock, a star crossing the lighting grid),
+  its geometry settled and its relight within its age bound
+  ([what counts as a lighting change](../rendering/references/mesh-gi.md#what-counts-as-a-lighting-change));
 - the GPU clock is at speed (`world.gpu-timing`'s `gpu-clock:` line).
 
 A reading taken before all of these hold is marked partial and names what was

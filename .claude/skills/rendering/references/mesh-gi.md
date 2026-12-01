@@ -981,10 +981,25 @@ relight reads it, and it moved past the bound authored for it.
   or a new epoch where `DirectionalsJump` and the lights' key say so, and each
   probe is due, or waits for its age deadline, by `ChangeOf`'s per-probe bounds.
 
-`MeasurementPending`, which `world.wait bakes` and the edit loop's `lit` read,
+`MeasurementPending`, which the settled stamp and the edit loop's `lit` read,
 holds while any counted change is owed and at no other time. A held scene with
 ticks running therefore settles once its drain lands, and only the next grid
 crossing opens it again.
+
+A lighting that keeps counting changes faster than the volume settles is a
+moving lighting (`MovingLighting`): eight captures in a row with no frame
+finding the volume at rest between them. It does not matter whether it moves
+every frame (an unsnapped day clock) or a grid step at a time (a star crossing
+the grid every few seconds while a drain takes longer). Under it the volume is
+converged once its geometry has settled and its relight cycle keeps every
+level within its age bound (`Converged`), the bound the light trails the
+lighting by. A frame that finds the lighting unchanged ends the run only once
+nothing is left to settle, so a single change, or one the volume drains before
+the next, is waited out in full. `world.wait bakes` reads the lighting only
+through the engine's readiness, which holds for it only while a frame converges
+its lighting (`SdfWorldResidency.LightingPending`): under `world.lockstep on`
+it waits for the drain, and free-running it does not, so a free-running reading
+of the light reads the settled stamp or `world.wait iteration`.
 
 The evidence that set this rule: on the tree lab with the day held, the volume
 captured the lighting at its interval cap (about ten times a second) and, under
@@ -992,7 +1007,11 @@ lockstep, once and with a whole drain on every tick. Holding the cumulus drift
 changed nothing, holding the `pair` clock (the companion star's orbit) stopped
 it, and giving the companion an authored angular radius (so no penumbra slope
 is derived from its distance) while the clock ran left three captures in 300
-ticks, its grid crossings. The commit that added this section carries the run.
+ticks, its grid crossings. With the key on the relight's inputs, the same lab
+moved its lighting version about once every three seconds as the companion
+crossed grid lines, while a drain after each took longer, so until a moving
+run counted those steps the edit loop's `lit` stayed pending for minutes. The
+commits that added this section carry the runs.
 
 ## Debug-world corner and boundary checks
 

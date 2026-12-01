@@ -23,8 +23,8 @@ namespace Puck.World;
 /// (<see cref="SdfMeshPathBake.DrawsOwn"/>), the moment a changed form shows whole. <c>meshes</c>: the bakes are settled
 /// at the detail their demand asks and resident in the mesh region (<see cref="IWorldBakeReadiness.IsResidentSince"/>),
 /// counted from the frame the edit reached. <c>lit</c>: the world residency's irradiance volume has converged
-/// (<see cref="SdfMeshIrradiance.Converged"/>: no tracing or relighting left, or under a lighting that changes every
-/// frame, its geometry settled and its relight keeping up), the settled frame. The line splits the wait from
+/// (<see cref="SdfMeshIrradiance.Converged"/>: no tracing or relighting left, or under a lighting that moves faster than
+/// the volume settles, its geometry settled and its relight keeping up), the settled frame. The line splits the wait from
 /// <c>frame</c> to <c>lit</c> by what kept the volume settling (<c>lit-waits</c>, <see cref="SdfMeshIrradiance.SettlingNow"/>),
 /// and the boot's line names where the time before its first frame went (<c>phases</c>, the process's marks,
 /// <see cref="Puck.Abstractions.ProcessClock.Mark"/>, in seconds from its start).
@@ -346,8 +346,8 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
     }
 
     // Whether the volume shows the loop's light: it answered a frame after the one that carried the edit, so it captured
-    // the edit's lighting, and it converged (SdfMeshIrradiance.Converged: settled, or under a lighting that changes every
-    // frame, its relight keeps within its age bound), the same answer the settled stamp reads (MeasurementPending).
+    // the edit's lighting, and it converged (SdfMeshIrradiance.Converged: settled, or under a moving lighting, its relight
+    // keeps within its age bound), the same answer the settled stamp reads (MeasurementPending).
     private static bool Lit(Loop loop, SdfMeshIrradiance volume) =>
         (volume.LightingMatches > loop.LightingMark) && volume.Converged;
 
