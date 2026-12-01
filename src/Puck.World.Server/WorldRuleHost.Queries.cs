@@ -334,7 +334,7 @@ public sealed partial class WorldRuleHost {
 
         switch (operand.Facet) {
             case BoardSeatFacet.Engaged:
-                return (Host.Engagement.SitsAt(bodyIndex: player, placementId: operand.PlacementId) ? 1L : 0L);
+                return (Host.Engagement.Applies(bodyIndex: player, target: GrantSubject.Placement(id: operand.PlacementId)) ? 1L : 0L);
             case BoardSeatFacet.Pointer:
                 return (((ReadPointerRay(bodyIndex: player) is { } ray) && WorldTabletopFrame.TryFind(Host.Definition, operand.PlacementId, out var pointerBoard, out var pointerTopology) && WorldTabletopFrame.TryPointerCell(
                     cell: out var cell,

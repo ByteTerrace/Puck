@@ -56,27 +56,6 @@ public sealed partial class WorldEngagement {
             target: GrantSubject.Placement(id: placementId)
         ));
     }
-    /// <summary>Reads whether a body's occupant, a local seat or a remote peer, sits at a tabletop: its control set names
-    /// the placement, in a chair or at a board that authors none.</summary>
-    /// <param name="bodyIndex">The 0-based body index.</param>
-    /// <param name="placementId">The tabletop placement's id.</param>
-    /// <returns><see langword="true"/> when a human occupies the body and its set names the placement.</returns>
-    public bool SitsAt(int bodyIndex, string placementId) {
-        if (!m_population.IsHumanOccupied(bodyIndex: bodyIndex)) {
-            return false;
-        }
-
-        var applications = m_grants.Applications(principal: m_population.OccupantPrincipal(index: bodyIndex));
-        var target = GrantSubject.Placement(id: placementId);
-
-        for (var index = 0; (index < applications.Count); index++) {
-            if (applications[index].Target == target) {
-                return true;
-            }
-        }
-
-        return false;
-    }
     /// <summary>Reads who holds one chair (<see cref="WorldTabletopFrame.ChairOrdinal"/>): the body whose occupant's
     /// control application holds the chair's port, a local seat's or a remote peer's alike, through the same walk as
     /// <see cref="Occupants"/>.</summary>

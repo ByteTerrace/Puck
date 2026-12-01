@@ -90,7 +90,7 @@ public static partial class WorldDefinitionValidator {
             if (row.Screen is { } screen) {
                 if (row.Instance is not null) {
                     errors.Add(item: $"{path} names both instance '{row.Instance}' and screen {screen}; a station captures one of them.");
-                } else if (definition.Screens.FirstOrDefault(predicate: candidate => (candidate.Index == screen)) is not { } shown) {
+                } else if (WorldScreen.Find(index: screen, screens: definition.Screens) is not { } shown) {
                     errors.Add(item: $"{path}.screen {screen} names no declared screen.");
                 } else if (shown.Source is not (WorldScreenSource.Machine or WorldScreenSource.Producer or WorldScreenSource.Probe)) {
                     errors.Add(item: $"{path}.screen {screen} shows no machine, producer or probe source, so it reads no source instance a capture can read.");

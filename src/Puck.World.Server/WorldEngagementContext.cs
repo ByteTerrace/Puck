@@ -50,7 +50,7 @@ public readonly record struct WorldEngagementContext(string State, int Possessed
 
         var state = ((tabletop is not null)
             ? WorldContextFamilies.EngagementTabletop
-            : (WorldImageProducerSettings.IsPassthroughCapture(source: FindScreen(screen: screen, screens: screens)?.Source)
+            : (WorldImageProducerSettings.IsPassthroughCapture(source: WorldScreen.Find(index: screen, screens: screens)?.Source)
             ? WorldContextFamilies.EngagementPassthrough
             : ((possessed >= 0)
             ? WorldContextFamilies.EngagementBody
@@ -59,16 +59,5 @@ public readonly record struct WorldEngagementContext(string State, int Possessed
             : WorldContextFamilies.EngagementNone))));
 
         return new(State: state, Possessed: possessed, Screen: screen, Tabletop: tabletop);
-    }
-    /// <summary>Returns the declared screen of an index.</summary>
-    /// <param name="screen">The screen's index, or a negative value for none.</param>
-    /// <param name="screens">The declared screens.</param>
-    /// <returns>The screen, or <see langword="null"/> when none is declared at that index.</returns>
-    public static WorldScreen? FindScreen(int screen, IReadOnlyList<WorldScreen> screens) {
-        if (screen < 0) { return null; }
-        for (var index = 0; (index < screens.Count); index++) {
-            if (screens[index].Index == screen) { return screens[index]; }
-        }
-        return null;
     }
 }

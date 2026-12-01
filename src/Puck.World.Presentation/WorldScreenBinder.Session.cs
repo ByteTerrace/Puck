@@ -313,20 +313,7 @@ public sealed partial class WorldScreenBinder {
             ? window
             : null);
     // The screen row ReconcileScreens last applied for an index, or null.
-    private WorldScreen? RowOf(int screen) => RowOf(
-        rows: m_rows,
-        screen: screen
-    );
-    // The row a screen list declares for an index, or null.
-    private static WorldScreen? RowOf(IReadOnlyList<WorldScreen> rows, int screen) {
-        for (var index = 0; (index < rows.Count); index++) {
-            if (rows[index].Index == screen) {
-                return rows[index];
-            }
-        }
-
-        return null;
-    }
+    private WorldScreen? RowOf(int screen) => WorldScreen.Find(index: screen, screens: m_rows);
 
     /// <summary>Reads back a screen index's session projection state, when it carries one.</summary>
     /// <param name="index">The engine screen-surface index.</param>

@@ -53,7 +53,7 @@ public static class WorldSeatContextSync {
                 ownBody: principal.Index,
                 screens: screens
             );
-            var screenRow = WorldEngagementContext.FindScreen(screen: context.Screen, screens: screens);
+            var screenRow = WorldScreen.Find(index: context.Screen, screens: screens);
 
             seatBindings.SetContextState(
                 slot: slot,

@@ -12,7 +12,7 @@ public sealed partial class WorldAddonRuntime {
     private const int MaxMachineSnapshotBytes = ((4 * 1024) * 1024);
 
     private string? MachineNameAtScreen(int index) =>
-        (m_server.Configuration.Screens.FirstOrDefault(predicate: screen => (screen.Index == index))?.Source as WorldScreenSource.Machine)?.Instance;
+        (WorldScreen.Find(index: index, screens: m_server.Configuration.Screens)?.Source as WorldScreenSource.Machine)?.Instance;
     private bool QueryAuthority(MountedAddon addon, in AddonQuerySubmission query, WorldCapability capability,
         out GrantSubject subject, out AddonVerdict verdict) {
         var grants = m_server.Grants;
