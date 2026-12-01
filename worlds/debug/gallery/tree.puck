@@ -101,6 +101,8 @@ let treeStems = {
   radius: (treeTrunk.base * [0.34, 0.17])
   bow: 0.1
   smooth: 0.1
+  wander: 16
+  vary: 0.2
 }
 // Shelf fungus brackets every `treeFungusEvery`-th tread; burls swell the bark between the spiral's turns at
 // golden-angle bearings.
@@ -235,12 +237,14 @@ let treeTwigPlates = [0.45, 0.12, 0.12]
 // outline is fluted as an old trunk's is and the bark's furrows are the real valleys between them.
 let treeRidges = {
   count: 12
-  segments: 4
+  segments: 6
   foot: -0.4
   out: (treeTrunk.base * [0.96, 0.48])
   radius: (treeTrunk.base * [0.2, 0.1])
   bow: 0.04
   smooth: 0.15
+  wander: 9
+  vary: 0.3
 }
 // Where the spiral's radial grain (wood.puck's grainAxial) has its one seam: on a riser, so no board shows it.
 let treeGrainSeam = (((((treeTreadStart + treeAuthorTurn) + 180) - (treeTreadStep / 2)) * pi) / 180)
@@ -266,7 +270,7 @@ let treeLight = celStyle with {
   form: 0.15
   bands: 4
 }
-function treeBarkRow(color, under, seed, frame, plates, twist = 0, mossHeight = 2.5, ageHeight = 0, flareHeight = 0, youngCurvature = 4, flutes = { count: 0, bearing: 0, turn: 0, span [0, 1], reach [0, 0] }) = barkSurface(
+function treeBarkRow(color, under, seed, frame, plates, twist = 0, mossHeight = 2.5, ageHeight = 0, flareHeight = 0, youngCurvature = 4, flutes = { count: 0, bearing: 0, turn: 0, wander: 0, span [0, 1], reach [0, 0] }) = barkSurface(
   color,
   under,
   lookTree.barkCrest,
@@ -304,7 +308,7 @@ let treeTrunkBark = celPaint(
     ageHeight: 14,
     flareHeight: 2.2,
     youngCurvature: treeTrunkYoung,
-    flutes: braidFlutes(treeRidges.count, treeRidges.foot, treeTrunk.top, treeRidges.out, treeRidges.radius, treeStems.turn)
+    flutes: braidFlutes(treeRidges.count, treeRidges.foot, treeTrunk.top, treeRidges.out, treeRidges.radius, treeStems.turn, treeRidges.wander)
   ),
   treeLight
 )
@@ -515,7 +519,9 @@ template galleryTree(frame) {
           turn: treeStems.turn,
           segments: treeStems.segments,
           bow: treeStems.bow,
-          smooth: treeStems.smooth
+          smooth: treeStems.smooth,
+          wander: treeStems.wander,
+          vary: treeStems.vary
         )
         braidedTrunk(
           label: "ridge",
@@ -528,7 +534,9 @@ template galleryTree(frame) {
           turn: treeStems.turn,
           segments: treeRidges.segments,
           bow: treeRidges.bow,
-          smooth: treeRidges.smooth
+          smooth: treeRidges.smooth,
+          wander: treeRidges.wander,
+          vary: treeRidges.vary
         )
         for (root, i) in treeRootRows {
           limb(
