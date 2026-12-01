@@ -9,7 +9,14 @@ namespace Puck.SdfVm;
 /// <param name="Name">The author name.</param>
 /// <param name="State">Specialized, compiling, queued, interpreted or failed. Pending programs keep their interpreter.</param>
 /// <param name="Error">The latest build failure, if any.</param>
-public sealed record SdfShadeStatus(string Identity, string Name, string State, string? Error);
+/// <param name="Kernels">The specialized kernels the program's published unit holds, with the driver's statistics for
+/// each; empty until a unit is published.</param>
+public sealed record SdfShadeStatus(string Identity, string Name, string State, string? Error, IReadOnlyList<SdfShadeKernelStatistics> Kernels);
+
+/// <summary>One specialized kernel of a program and what the driver reported about its compiled pipeline.</summary>
+/// <param name="Kernel">The kernel's file stem (<c>sdf-world-views-shade</c>).</param>
+/// <param name="Statistics">The driver's statistics, or <see langword="null"/> where the backend or driver reports none.</param>
+public sealed record SdfShadeKernelStatistics(string Kernel, GpuPipelineStatistics? Statistics);
 
 /// <summary>The kernels a frame's dispatch plan bounds, in increasing order of work.</summary>
 public enum SdfShadeTier {
@@ -214,7 +221,8 @@ public sealed partial class SdfWorldResidency {
     private void PublishShadeStatus() {
         Volatile.Write(ref m_shadeStatus, [.. m_shadeBuilds.Values.Select(e =>
             new SdfShadeStatus(e.Request.Programs[0].Identity, e.Request.Programs[0].Name,
-                m_interpretShade ? "interpreted" : e.Build.IsPending ? "compiling" : e.Ready is not null ? "specialized" : e.Error is not null ? "failed" : "queued", e.Error))]);
+                m_interpretShade ? "interpreted" : e.Build.IsPending ? "compiling" : e.Ready is not null ? "specialized" : e.Error is not null ? "failed" : "queued", e.Error,
+                e.Ready?.Statistics() ?? []))]);
 
         var compiling = 0;
         var queued = 0;

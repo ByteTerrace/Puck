@@ -8,11 +8,11 @@ namespace Puck.Cli.Mesh;
 
 /// <summary>
 /// <c>puck kernel-statistics</c>: creates each SDF kernel's compute pipeline, as a World creates it
-/// (<see cref="SdfKernelSet.PipelineOf"/>), on a headless Vulkan device, and the driver reports its statistics for
-/// it (registers, spills, scratch and shared memory, instruction counts: whatever
-/// <c>VK_KHR_pipeline_executable_properties</c> carries), one <c>[pipeline-statistics]</c> line per executable on
-/// standard error. A kernel's register pressure on any driver, and on any compile of the kernel tree, reads without
-/// booting a World. A kernel that needs a capability the device lacks is skipped and named. Exit codes: 0 every selected
+/// (<see cref="SdfKernelSet.PipelineOf"/>), on a headless Vulkan device, and prints what the driver reports for it:
+/// one line on standard output per kernel with <see cref="GpuPipelineStatistics.Summary"/> (registers, waves, spills,
+/// private and shared memory), and the driver's every statistic (instruction counts, scheduling estimates: whatever
+/// <c>VK_KHR_pipeline_executable_properties</c> carries) as one <c>[pipeline-statistics]</c> line on standard error.
+/// A kernel's register pressure on any driver, and on any compile of the kernel tree, reads without booting a World. A kernel that needs a capability the device lacks is skipped and named. Exit codes: 0 every selected
 /// kernel's pipeline was created; 1 one failed; 2 a usage error, an unreadable kernel tree or no device.
 /// </summary>
 public static class KernelStatisticsCommand {
@@ -24,7 +24,7 @@ public static class KernelStatisticsCommand {
         var directoryOption = new Option<string?>(name: "--directory") { Description = "The directory of compiled kernels (the sdf-*.comp.spv of a kernel tree's passes); absent reads this build's deployed kernels." };
         var kernelOption = new Option<string[]>(name: "--kernel") { AllowMultipleArgumentsPerToken = true, Description = "Only these kernels, by file stem (sdf-mesh-bake-gradient); repeat it, or name several." };
         var command = new Command(
-            description: "Creates each SDF kernel's compute pipeline on a headless Vulkan device; the driver's statistics for each (registers, spills, scratch) print on standard error. Exit 0 all created, 1 one failed, 2 an error.",
+            description: "Creates each SDF kernel's compute pipeline on a headless Vulkan device; each kernel's registers, waves, spills and private and shared memory print on standard output, and every statistic the driver reports on standard error. Exit 0 all created, 1 one failed, 2 an error.",
             name: Verb
         ) { directoryOption, kernelOption };
 
@@ -78,6 +78,7 @@ public static class KernelStatisticsCommand {
                     );
 
                     created++;
+                    Console.Out.WriteLine(value: $"  {stem}: {pipeline.Statistics?.Summary() ?? "statistics=none"}");
                 } catch (Exception exception) when (exception is GpuCreationFaultException or InvalidOperationException or ArgumentException) {
                     failed = true;
                     Console.Out.WriteLine(value: $"  {stem}: failed: {exception.Message}");

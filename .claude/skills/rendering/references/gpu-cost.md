@@ -80,11 +80,27 @@ one of these ways, as a GPU leg under `puck lease gpu`, windowed, after
 `world.wait bakes` and `[sdf.mesh-gi] done`; that leg is the lead's, so a lane
 asks for the reading as a verification request.
 
-**In process (Vulkan).** A World whose device names its objects (`--capture-tool
-renderdoc` or `--debug-layers`) creates every compute pipeline with
-`VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR` and writes the driver's
-statistics as one `[pipeline-statistics] <pipeline name> (...)` line on stderr
-(`VulkanPipelineStatistics`): `Register Count`, `Local Memory Size` (NVIDIA sets
+**Specialized programs, live.** `world.shaders.status` prints one
+`[world.shaders.kernel: ...]` line per specialized kernel of each program:
+`registers`, `waves` (RADV's own occupancy figure; NVIDIA reports none, so read
+its occupancy off `registers`), `spilled`, `private` (scratch or local bytes a
+thread), `shared` and `subgroup`, from `IGpuComputePipeline.Statistics`. Every
+Vulkan compute pipeline keeps its statistics on a device with
+`VK_KHR_pipeline_executable_properties`; Direct3D 12 prints `statistics=none`.
+A program whose kernel sits one occupancy step above its siblings reads at a
+glance, with no capture and no specialize run.
+
+**Kernel trees, headless.** `puck kernel-statistics [--directory <passes>]
+[--kernel <stem>]` prints the same figures a kernel on standard output, and the
+driver's every statistic on standard error. For one program's specialized
+kernels, `puck shaders specialize <world> --target spirv --compile --tree
+<Sdf tree> --out <dir>` then `kernel-statistics --directory <dir>/<program>`
+(`--tree` reads a source tree; without it the deployed one).
+
+**In process, every pipeline (Vulkan).** A World whose device names its objects
+(`--capture-tool renderdoc` or `--debug-layers`) writes each compute pipeline's
+driver statistics as one `[pipeline-statistics] <pipeline name> (...)` line on
+stderr (`VulkanPipelineStatistics`): `Register Count`, `Local Memory Size` (NVIDIA sets
 bit 36; the low 32 bits are the bytes) and `Shared Memory Size`, which on NVIDIA
 includes private arrays the compiler moved into shared memory (the resolve's
 25-float luma window shows as 6400 bytes a 64-thread group). Every

@@ -318,8 +318,16 @@ Each completed unit publishes independently at a frame boundary. Pending or
 failed programs keep running through the fixed interpreter. An edit retains
 every unaffected unit; a kernel reload retires units built from replaced sources.
 `world.shaders.status` distinguishes queued, compiling, specialized, failed and
-explicitly interpreted programs. Build logs separate bytecode compilation from
-reflection and driver pipeline creation.
+explicitly interpreted programs, and under each program the registers and
+occupancy the driver gave each of its specialized kernels
+([gpu-cost](gpu-cost.md#read-a-kernels-registers-and-occupancy)). Build logs
+separate bytecode compilation from reflection and driver pipeline creation.
+
+A specialized light phase recomputes, per light, every light-invariant value
+that is cheap to rebuild (constants, parameter reads, stamp inputs, ops of at
+most 8 work units past dispatch) rather than carrying it across the light walk,
+where the views kernels' registers peak; only expensive invariants are carried.
+`puck shaders specialize` prints each program's `light-carried=` count.
 
 The frame's selection is an immutable array of ready units.
 `SdfWorldTables.PublishShadeSelection` writes readiness into material row 33.z

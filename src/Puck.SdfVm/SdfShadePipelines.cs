@@ -30,6 +30,10 @@ internal sealed class SdfShadePipelines : IDisposable {
     internal void Pin() => Interlocked.Increment(location: ref m_pins);
     internal void Unpin() => Interlocked.Decrement(location: ref m_pins);
     internal IGpuComputePipeline Pipeline(SdfKernel kernel) => m_leases[kernel].Current!.Compute!;
+    // The driver's statistics for each kernel the unit holds, in SdfShadeKernels.Specialized order.
+    internal SdfShadeKernelStatistics[] Statistics() => [.. SdfShadeKernels.Specialized
+        .Where(predicate: m_leases.ContainsKey)
+        .Select(selector: kernel => new SdfShadeKernelStatistics(Kernel: SdfKernelSet.StemOf(kernel: kernel), Statistics: m_leases[kernel].Current?.Compute?.Statistics))];
 
     // Compiles, reflects and creates off the frame thread, from the sources the running kernels were compiled from. A
     // kernel that reads anything but this host's interface refuses the whole set, keeping the automatic plain fallback.

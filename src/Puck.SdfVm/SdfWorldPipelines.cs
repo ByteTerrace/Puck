@@ -486,6 +486,7 @@ public sealed partial class SdfWorldPipelines : IDisposable {
         public IReadOnlyList<nint> GroupLayoutHandles => Native.GroupLayoutHandles;
         public nint Handle => Native.Handle;
         public nint LayoutHandle => Native.LayoutHandle;
+        public GpuPipelineStatistics? Statistics => Lease.Current?.Compute?.Statistics;
         public GpuBuildLease<GpuPassPipelineKey, GpuPassPipeline> Lease => Volatile.Read(location: ref m_lease);
         public Exception? Refusal => Volatile.Read(location: ref m_refusal);
 

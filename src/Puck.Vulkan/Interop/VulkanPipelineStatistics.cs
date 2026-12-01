@@ -1,16 +1,13 @@
 using System.Globalization;
-using System.Text;
 using Puck.Vulkan.Bindings;
 
 namespace Puck.Vulkan.Interop;
 
 /// <summary>
-/// Reads a pipeline's driver executable statistics through <c>VK_KHR_pipeline_executable_properties</c> (registers per
-/// thread, local and shared memory, instruction counts, whatever the driver reports) and writes them as one
-/// <c>[pipeline-statistics]</c> line per executable on standard error, so a kernel's register or spill change reads from
-/// the log without a GPU capture. The driver keeps statistics only for a pipeline created with
-/// <see cref="CaptureStatisticsBit"/>; <see cref="VulkanGpuPipelineFactory"/> sets it while the device names its objects
-/// (debug layers or a capture tool), the one diagnostic mode in which it also reports.
+/// Reads a compute pipeline's driver statistics through <c>VK_KHR_pipeline_executable_properties</c> into a
+/// <see cref="GpuPipelineStatistics"/>: the driver's own statistics by name, and the occupancy figures under one meaning
+/// on every driver. The driver keeps statistics only for a pipeline created with <see cref="CaptureStatisticsBit"/>,
+/// which <see cref="VulkanGpuPipelineFactory"/> sets on every compute pipeline of a device that enabled the extension.
 /// </summary>
 public static unsafe class VulkanPipelineStatistics {
     /// <summary><c>VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR</c>.</summary>
@@ -19,6 +16,8 @@ public static unsafe class VulkanPipelineStatistics {
     private const uint FormatInt64 = 1;
     private const uint FormatUint64 = 2;
     private const uint FormatFloat64 = 3;
+    // NVIDIA sets bit 36 of its Local Memory Size statistic; the low 32 bits are the bytes.
+    private const ulong LocalMemoryBytesMask = 0xFFFF_FFFFUL;
     private const uint StructureTypePipelineExecutableInfo = 1000269003;
     private const uint StructureTypePipelineExecutableProperties = 1000269002;
     private const uint StructureTypePipelineExecutableStatistic = 1000269004;
@@ -31,14 +30,15 @@ public static unsafe class VulkanPipelineStatistics {
     public static bool IsAvailable(VulkanDeviceCommands device) =>
         ((device is not null) && (device.GetPipelineExecutablePropertiesKhr != null) && (device.GetPipelineExecutableStatisticsKhr != null));
 
-    /// <summary>Writes one line per executable of <paramref name="pipelineHandle"/>: its name and every statistic the
-    /// driver reports for it. Writes nothing for a device without the extension or a pipeline whose query fails.</summary>
+    /// <summary>Reads the statistics of the compute executable of <paramref name="pipelineHandle"/>.</summary>
     /// <param name="device">The command table of the logical device that created the pipeline.</param>
-    /// <param name="pipelineHandle">The native <c>VkPipeline</c> handle, created with <see cref="CaptureStatisticsBit"/>.</param>
-    /// <param name="name">The pipeline's name, as the creator named it.</param>
-    public static void Report(VulkanDeviceCommands device, nint pipelineHandle, string name) {
+    /// <param name="pipelineHandle">The native <c>VkPipeline</c> handle of a compute pipeline, created with
+    /// <see cref="CaptureStatisticsBit"/>.</param>
+    /// <returns>The statistics, or <see langword="null"/> for a device without the extension, a zero handle, or a
+    /// query the driver fails or answers with nothing.</returns>
+    public static GpuPipelineStatistics? Read(VulkanDeviceCommands device, nint pipelineHandle) {
         if (!IsAvailable(device: device) || (pipelineHandle == 0)) {
-            return;
+            return null;
         }
 
         var info = new VkPipelineInfoKhr {
@@ -48,7 +48,7 @@ public static unsafe class VulkanPipelineStatistics {
         var executableCount = 0u;
 
         if ((device.GetPipelineExecutablePropertiesKhr(device.Handle, &info, &executableCount, null) != VkResult.Success) || (executableCount == 0u)) {
-            return;
+            return null;
         }
 
         var properties = new VkPipelineExecutablePropertiesKhr[executableCount];
@@ -59,58 +59,93 @@ public static unsafe class VulkanPipelineStatistics {
 
         fixed (VkPipelineExecutablePropertiesKhr* propertiesPointer = properties) {
             if (device.GetPipelineExecutablePropertiesKhr(device.Handle, &info, &executableCount, propertiesPointer) != VkResult.Success) {
-                return;
+                return null;
             }
         }
 
-        for (var executable = 0u; (executable < executableCount); executable++) {
-            var executableInfo = new VkPipelineExecutableInfoKhr {
-                ExecutableIndex = executable,
-                Pipeline = pipelineHandle,
-                SType = StructureTypePipelineExecutableInfo,
-            };
-            var statisticCount = 0u;
+        // A compute pipeline has one executable, its compute shader.
+        var executableInfo = new VkPipelineExecutableInfoKhr {
+            ExecutableIndex = 0u,
+            Pipeline = pipelineHandle,
+            SType = StructureTypePipelineExecutableInfo,
+        };
+        var statisticCount = 0u;
 
-            if ((device.GetPipelineExecutableStatisticsKhr(device.Handle, &executableInfo, &statisticCount, null) != VkResult.Success) || (statisticCount == 0u)) {
-                continue;
-            }
-
-            var statistics = new VkPipelineExecutableStatisticKhr[statisticCount];
-
-            for (var index = 0; (index < statistics.Length); index++) {
-                statistics[index].SType = StructureTypePipelineExecutableStatistic;
-            }
-
-            var line = new StringBuilder();
-
-            fixed (VkPipelineExecutableStatisticKhr* statisticsPointer = statistics) {
-                if (device.GetPipelineExecutableStatisticsKhr(device.Handle, &executableInfo, &statisticCount, statisticsPointer) != VkResult.Success) {
-                    continue;
-                }
-
-                fixed (VkPipelineExecutablePropertiesKhr* executableProperties = &properties[executable]) {
-                    line.Append(value: "[pipeline-statistics] ")
-                        .Append(value: name)
-                        .Append(value: " (")
-                        .Append(value: Utf8(text: executableProperties->Name))
-                        .Append(value: ", subgroup ")
-                        .Append(value: executableProperties->SubgroupSize.ToString(provider: CultureInfo.InvariantCulture))
-                        .Append(value: "):");
-                }
-
-                for (var index = 0u; (index < statisticCount); index++) {
-                    var statistic = &statisticsPointer[index];
-
-                    line.Append(value: ' ')
-                        .Append(value: Utf8(text: statistic->Name))
-                        .Append(value: '=')
-                        .Append(value: ValueOf(format: statistic->Format, value: statistic->Value));
-                    line.Append(value: (index + 1u < statisticCount) ? ";" : string.Empty);
-                }
-            }
-
-            Console.Error.WriteLine(value: line.ToString());
+        if ((device.GetPipelineExecutableStatisticsKhr(device.Handle, &executableInfo, &statisticCount, null) != VkResult.Success) || (statisticCount == 0u)) {
+            return null;
         }
+
+        var statistics = new VkPipelineExecutableStatisticKhr[statisticCount];
+
+        for (var index = 0; (index < statistics.Length); index++) {
+            statistics[index].SType = StructureTypePipelineExecutableStatistic;
+        }
+
+        var all = new List<KeyValuePair<string, string>>(capacity: (int)statisticCount);
+        var subgroupSize = (int)properties[0].SubgroupSize;
+        int? registers = null;
+        int? waves = null;
+        int? spilled = null;
+        long? privateBytes = null;
+        long? sharedBytes = null;
+
+        fixed (VkPipelineExecutableStatisticKhr* statisticsPointer = statistics) {
+            if (device.GetPipelineExecutableStatisticsKhr(device.Handle, &executableInfo, &statisticCount, statisticsPointer) != VkResult.Success) {
+                return null;
+            }
+
+            for (var index = 0u; (index < statisticCount); index++) {
+                var statistic = &statisticsPointer[index];
+                var name = Utf8(text: statistic->Name);
+                var value = statistic->Value;
+
+                all.Add(item: new(key: name, value: ValueOf(format: statistic->Format, value: value)));
+
+                // Each driver's names for the figures GpuPipelineStatistics carries: RADV (VGPRs, Subgroups per SIMD,
+                // Spilled VGPRs, Scratch size per subgroup, LDS size) and NVIDIA (Register Count, Local Memory Size per
+                // thread, Shared Memory Size).
+                switch (name) {
+                    case "VGPRs" or "Register Count":
+                        registers = (int)value;
+                        break;
+                    case "Subgroups per SIMD":
+                        waves = (int)value;
+                        break;
+                    case "Spilled VGPRs":
+                        spilled = (int)value;
+                        break;
+                    case "Scratch size":
+                        privateBytes = ((subgroupSize > 0) ? ((long)value / subgroupSize) : null);
+                        break;
+                    case "Local Memory Size":
+                        privateBytes = (long)(value & LocalMemoryBytesMask);
+                        break;
+                    case "LDS size" or "Shared Memory Size":
+                        sharedBytes = (long)value;
+                        break;
+                }
+            }
+        }
+
+        return new GpuPipelineStatistics(
+            All: all,
+            PrivateBytes: privateBytes,
+            Registers: registers,
+            SharedBytes: sharedBytes,
+            SpilledRegisters: spilled,
+            SubgroupSize: subgroupSize,
+            WavesPerSimd: waves
+        );
+    }
+
+    /// <summary>Writes <paramref name="statistics"/> as one <c>[pipeline-statistics]</c> line on standard error: the
+    /// pipeline's name, its subgroup size and every statistic the driver reported.</summary>
+    /// <param name="name">The pipeline's name, as the creator named it.</param>
+    /// <param name="statistics">The statistics <see cref="Read"/> returned.</param>
+    public static void Report(string name, GpuPipelineStatistics statistics) {
+        ArgumentNullException.ThrowIfNull(statistics);
+
+        Console.Error.WriteLine(value: $"[pipeline-statistics] {name} (compute, subgroup {statistics.SubgroupSize.ToString(provider: CultureInfo.InvariantCulture)}): {string.Join(separator: "; ", values: statistics.All.Select(selector: static s => $"{s.Key}={s.Value}"))}");
     }
 
     private static string ValueOf(uint format, ulong value) => format switch {

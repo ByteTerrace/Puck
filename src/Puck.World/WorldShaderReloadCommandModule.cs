@@ -137,7 +137,7 @@ internal sealed class WorldShaderReloadCommandModule(WorldRenderProbe renderProb
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Unbindable,
             name: "world.shaders.status",
-            description: "Reports the most recent compiled SDF shader reload: request number, state (idle/pending/applied/unchanged/failed), generation, changed pipeline count, directory and failure reason. A request is complete only after pending changes to an outcome. Then one '[world.shaders.program: ...]' line for each authored program the residency shades or compiles: its identity, author name and state (specialized, compiling or interpreted, with the failure that left it interpreted), after a '[world.shaders.tier: ...]' line.",
+            description: "Reports the most recent compiled SDF shader reload: request number, state (idle/pending/applied/unchanged/failed), generation, changed pipeline count, directory and failure reason. A request is complete only after pending changes to an outcome. Then one '[world.shaders.program: ...]' line for each authored program the residency shades or compiles: its identity, author name and state (specialized, compiling or interpreted, with the failure that left it interpreted), after a '[world.shaders.tier: ...]' line. Each program line is followed by one '[world.shaders.kernel: ...]' line per specialized kernel its published unit holds, with what the driver reported about that pipeline: registers (vector registers a thread), waves (a SIMD runs at once, where the driver computes it), spilled registers, private and shared bytes and subgroup size, each where the driver reports it, or statistics=none (Direct3D 12, or a driver without VK_KHR_pipeline_executable_properties).",
             handler: (_, args) => {
                 if (args.Count != 0) {
                     return CommandResult.Error(output: "[world.shaders.status: no arguments]");
@@ -149,8 +149,9 @@ internal sealed class WorldShaderReloadCommandModule(WorldRenderProbe renderProb
                     status: node.ShaderReloadStatus,
                     verb: "world.shaders.status"
                 );
-                var lines = node.ShadeStatus.Select(selector: static p =>
-                    $"[world.shaders.program: identity={p.Identity} name={p.Name} state={p.State}{((p.Error is { } error) ? $" error={error}" : string.Empty)}]");
+                var lines = node.ShadeStatus.SelectMany(selector: static p => p.Kernels
+                    .Select(selector: k => $"[world.shaders.kernel: name={p.Name} identity={p.Identity[..12]} kernel={k.Kernel} {(k.Statistics?.Summary() ?? "statistics=none")}]")
+                    .Prepend(element: $"[world.shaders.program: identity={p.Identity} name={p.Name} state={p.State}{((p.Error is { } error) ? $" error={error}" : string.Empty)}]"));
 
                 return reload with {
                     Output = string.Join(separator: '\n', values: lines.Prepend(element: TierLine(node: node)).Prepend(element: reload.Output)),
