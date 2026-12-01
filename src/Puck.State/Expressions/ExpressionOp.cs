@@ -332,4 +332,16 @@ public enum ExpressionOp : byte {
     /// <summary>Folds a family, pushing the member whose subprogram is greatest, as <see cref="ArgMinimum"/> chooses
     /// the least.</summary>
     ArgMaximum,
+    /// <summary>Adds an element into a Schwartz–Zippel multiset fingerprint over
+    /// <see cref="Puck.Maths.MultisetFingerprint.DefaultField"/>: <c>fingerprintAdd(fp, element, seed)</c> multiplies
+    /// <c>fp</c> by <c>(r − element) mod p</c> at the seeded point <c>r</c> (Int).</summary>
+    FingerprintAdd,
+    /// <summary>Removes an element from a Schwartz–Zippel multiset fingerprint over
+    /// <see cref="Puck.Maths.MultisetFingerprint.DefaultField"/>: <c>fingerprintRemove(fp, element, seed)</c>
+    /// multiplies <c>fp</c> by <c>(r − element)⁻¹ mod p</c>; refuses when <c>element ≡ r (mod p)</c> (Int).</summary>
+    FingerprintRemove,
+    /// <summary>Combines two Schwartz–Zippel multiset fingerprints evaluated at the same seeded point over
+    /// <see cref="Puck.Maths.MultisetFingerprint.DefaultField"/>: <c>fingerprintUnion(left, right)</c> computes
+    /// <c>(left · right) mod p</c> (Int).</summary>
+    FingerprintUnion,
 }

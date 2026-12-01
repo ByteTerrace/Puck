@@ -918,6 +918,62 @@ public static partial class ExpressionArithmetic {
                         value = unchecked((long)packed);
                         return true;
                     }
+                case ExpressionOp.FingerprintAdd: {
+                        var field = MultisetFingerprint.DefaultField;
+                        var fp = arguments[0];
+
+                        if ((fp < 0L) || (((ulong)fp) >= field.Modulus)) { return false; }
+
+                        var point = MultisetFingerprint.SamplePoint(seed: unchecked((ulong)arguments[2]));
+                        var factor = field.Subtract(
+                            left: point,
+                            right: field.Reduce(value: arguments[1])
+                        );
+
+                        value = ((long)field.Multiply(
+                            left: ((ulong)fp),
+                            right: factor
+                        ));
+                        return true;
+                    }
+                case ExpressionOp.FingerprintRemove: {
+                        var field = MultisetFingerprint.DefaultField;
+                        var fp = arguments[0];
+
+                        if ((fp < 0L) || (((ulong)fp) >= field.Modulus)) { return false; }
+
+                        var point = MultisetFingerprint.SamplePoint(seed: unchecked((ulong)arguments[2]));
+                        var factor = field.Subtract(
+                            left: point,
+                            right: field.Reduce(value: arguments[1])
+                        );
+
+                        if (factor == 0UL) { return false; }
+
+                        value = ((long)field.Multiply(
+                            left: ((ulong)fp),
+                            right: field.Inverse(value: factor)
+                        ));
+                        return true;
+                    }
+                case ExpressionOp.FingerprintUnion: {
+                        var field = MultisetFingerprint.DefaultField;
+                        var left = arguments[0];
+                        var right = arguments[1];
+
+                        if (
+                            (left < 0L) ||
+                            (((ulong)left) >= field.Modulus) ||
+                            (right < 0L) ||
+                            (((ulong)right) >= field.Modulus)
+                        ) { return false; }
+
+                        value = ((long)field.Multiply(
+                            left: ((ulong)left),
+                            right: ((ulong)right)
+                        ));
+                        return true;
+                    }
                 default:
                     return false;
             }

@@ -325,6 +325,33 @@ public static partial class RuleCompiler {
                     name: name,
                     ruleName: ruleName
                 );
+            case "odds":
+                return ResolveOddsOperand(
+                    call: call,
+                    context: context,
+                    key: cell,
+                    keyFieldLabel: site.KeyFieldLabel,
+                    name: name,
+                    ruleName: ruleName
+                );
+            case "bagOdds":
+                return ResolveBagOddsOperand(
+                    call: call,
+                    context: context,
+                    key: cell,
+                    keyFieldLabel: site.KeyFieldLabel,
+                    name: name,
+                    ruleName: ruleName
+                );
+            case "fingerprint":
+                return ResolveFingerprintOperand(
+                    call: call,
+                    context: context,
+                    key: cell,
+                    keyFieldLabel: site.KeyFieldLabel,
+                    name: name,
+                    ruleName: ruleName
+                );
             case "local":
                 return ResolveLocalOperand(
                     context: context,
@@ -660,6 +687,218 @@ public static partial class RuleCompiler {
                     name: tokens[1]
                 ),
                 valueKind: row.Kind
+            )
+        );
+    }
+    private static void ParseOddsTarget(ChannelCall call, OddsQuery query, string name, string ruleName, RuleCompileContext context, out long target, out CompiledProgram? targetProgram) {
+        RuleException Invalid(string detail) => new(
+            detail: detail,
+            refusal: RuleRefusal.StateCellUnaddressable,
+            ruleName: ruleName
+        );
+
+        target = 0L;
+        targetProgram = null;
+
+        var needsTarget = OddsQueryHelper.RequiresTarget(query: query);
+
+        if (!needsTarget) {
+            if (call.Count != 3) {
+                throw Invalid(detail: $"'{name}' takes no target argument for query '{call.Text(index: 0)}'");
+            }
+
+            return;
+        }
+        if (call.Count != 4) {
+            throw Invalid(detail: $"'{name}' requires a target expression for query '{call.Text(index: 0)}'");
+        }
+
+        var tail = call.Text(index: 3);
+
+        if (long.TryParse(
+            s: tail,
+            style: NumberStyles.AllowLeadingSign,
+            provider: CultureInfo.InvariantCulture,
+            result: out target
+        )) {
+            return;
+        }
+        if (!ExpressionSpelling.TryParse(
+            error: out var error,
+            program: out var parsed,
+            text: tail
+        )) {
+            throw Invalid(detail: $"'{name}' target '{tail}' is neither an integer nor an expression: {error}");
+        }
+
+        var compiled = CompileExpression(
+            context: context,
+            expression: parsed,
+            kind: CellKind.Int,
+            ruleName: ruleName,
+            verb: $"'{name}' target"
+        );
+
+        RuleDataflow.CollectExpressionFacts(
+            into: context.Needs,
+            tokens: compiled
+        );
+        targetProgram = ((CompiledProgram)compiled);
+    }
+    private static ResolvedOperand ResolveOddsOperand(ChannelCall call, string name, StateChannelRef? key, string ruleName, string keyFieldLabel, RuleCompileContext context) {
+        RefuseKeyOnReservedChannel(
+            key: key,
+            keyFieldLabel: keyFieldLabel,
+            name: name,
+            ruleName: ruleName
+        );
+
+        RuleException Invalid(string detail) => new(
+            detail: detail,
+            refusal: RuleRefusal.StateCellUnaddressable,
+            ruleName: ruleName
+        );
+
+        if (call.Count is not (3 or 4)) {
+            throw Invalid(detail: $"'{name}' must spell '{RuleFacts.OddsPrefix}<query>:<generator>:<draws>[:<target>]'");
+        }
+        if (!OddsQueryHelper.TryParse(text: call.Text(index: 0), query: out var query)) {
+            throw Invalid(detail: $"'{name}' names unknown odds query '{call.Text(index: 0)}' (expected count, atLeast, atMost, total, prob, probAtLeast, probAtMost, expected, or expectedInt)");
+        }
+
+        var generatorName = call.Text(index: 1);
+        GeneratorRow? found = null;
+
+        if (context.Generators is { } generators) {
+            for (var i = 0; (i < generators.Count); ++i) {
+                if (string.Equals(a: generators[i].Name.Value, b: generatorName, comparisonType: StringComparison.Ordinal)) {
+                    found = generators[i];
+                    break;
+                }
+            }
+        }
+        if (found is null) {
+            throw Invalid(detail: $"'{name}' names undeclared generator '{generatorName}'");
+        }
+        if (!int.TryParse(s: call.Text(index: 2), style: NumberStyles.None, provider: CultureInfo.InvariantCulture, result: out var draws)) {
+            throw Invalid(detail: $"'{name}' draw count '{call.Text(index: 2)}' must be a non-negative integer");
+        }
+        if (!StateGeneratorDistribution.TryBuild(generator: found.Generator, drawCount: draws, distribution: out var distribution, error: out var buildError)) {
+            throw Invalid(detail: $"'{name}' cannot build generating function for '{generatorName}' ({draws} draws): {buildError}");
+        }
+
+        ParseOddsTarget(
+            call: call,
+            context: context,
+            name: name,
+            query: query,
+            ruleName: ruleName,
+            target: out var target,
+            targetProgram: out var targetProgram
+        );
+
+        return new ResolvedOperand(
+            describe: name,
+            operand: new OddsOperand(
+                distribution: distribution,
+                query: query,
+                target: target,
+                targetProgram: targetProgram
+            )
+        );
+    }
+    private static ResolvedOperand ResolveBagOddsOperand(ChannelCall call, string name, StateChannelRef? key, string ruleName, string keyFieldLabel, RuleCompileContext context) {
+        RefuseKeyOnReservedChannel(
+            key: key,
+            keyFieldLabel: keyFieldLabel,
+            name: name,
+            ruleName: ruleName
+        );
+
+        RuleException Invalid(string detail) => new(
+            detail: detail,
+            refusal: RuleRefusal.StateCellUnaddressable,
+            ruleName: ruleName
+        );
+
+        if (call.Count is not (3 or 4)) {
+            throw Invalid(detail: $"'{name}' must spell '{RuleFacts.BagOddsPrefix}<query>:<row>:<draws>[:<target>]'");
+        }
+        if (!OddsQueryHelper.TryParse(text: call.Text(index: 0), query: out var query)) {
+            throw Invalid(detail: $"'{name}' names unknown odds query '{call.Text(index: 0)}' (expected count, atLeast, atMost, total, prob, probAtLeast, probAtMost, expected, or expectedInt)");
+        }
+
+        var rowName = call.Text(index: 1);
+        var row = (context.FindRow(name: rowName) ?? throw Invalid(detail: $"'{name}' names undeclared state row '{rowName}'"));
+
+        if (row.Kind != CellKind.Int) {
+            throw Invalid(detail: $"'{name}' requires an Int state row ('{rowName}' has kind {row.Kind})");
+        }
+        if (!int.TryParse(s: call.Text(index: 2), style: NumberStyles.None, provider: CultureInfo.InvariantCulture, result: out var draws)) {
+            throw Invalid(detail: $"'{name}' draw count '{call.Text(index: 2)}' must be a non-negative integer");
+        }
+
+        ParseOddsTarget(
+            call: call,
+            context: context,
+            name: name,
+            query: query,
+            ruleName: ruleName,
+            target: out var target,
+            targetProgram: out var targetProgram
+        );
+
+        return new ResolvedOperand(
+            describe: name,
+            operand: new BagOddsOperand(
+                drawCount: draws,
+                query: query,
+                rowOrdinal: ResolveRowOrdinal(context: context, name: rowName),
+                target: target,
+                targetProgram: targetProgram
+            )
+        );
+    }
+    private static ResolvedOperand ResolveFingerprintOperand(ChannelCall call, string name, StateChannelRef? key, string ruleName, string keyFieldLabel, RuleCompileContext context) {
+        RefuseKeyOnReservedChannel(
+            key: key,
+            keyFieldLabel: keyFieldLabel,
+            name: name,
+            ruleName: ruleName
+        );
+
+        RuleException Invalid(string detail) => new(
+            detail: detail,
+            refusal: RuleRefusal.StateCellUnaddressable,
+            ruleName: ruleName
+        );
+
+        if (call.Count is not (1 or 2)) {
+            throw Invalid(detail: $"'{name}' must spell '{RuleFacts.FingerprintPrefix}<row>[:<seed>]'");
+        }
+
+        var rowName = call.Text(index: 0);
+        var row = (context.FindRow(name: rowName) ?? throw Invalid(detail: $"'{name}' names undeclared state row '{rowName}'"));
+
+        if (row.Kind != CellKind.Int) {
+            throw Invalid(detail: $"'{name}' requires an Int state row ('{rowName}' has kind {row.Kind})");
+        }
+
+        var seed = 1UL;
+
+        if (call.Count == 2) {
+            if (!long.TryParse(s: call.Text(index: 1), style: NumberStyles.AllowLeadingSign, provider: CultureInfo.InvariantCulture, result: out var parsedSeed)) {
+                throw Invalid(detail: $"'{name}' seed '{call.Text(index: 1)}' must be an integer literal");
+            }
+
+            seed = unchecked((ulong)parsedSeed);
+        }
+
+        return new ResolvedOperand(
+            describe: name,
+            operand: new FingerprintOperand(
+                rowOrdinal: ResolveRowOrdinal(context: context, name: rowName),
+                seed: seed
             )
         );
     }

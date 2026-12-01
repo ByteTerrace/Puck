@@ -1639,6 +1639,36 @@ public static class ExpressionOperators {
             signature: ExpressionSignature.Payload,
             symbol: null
         ),
+        Define(
+            arity: 3,
+            cost: 4L,
+            function: true,
+            name: "fingerprintAdd",
+            operation: ExpressionOp.FingerprintAdd,
+            payload: PayloadShape.None,
+            signature: ExpressionSignature.Int,
+            symbol: null
+        ),
+        Define(
+            arity: 3,
+            cost: 40L,
+            function: true,
+            name: "fingerprintRemove",
+            operation: ExpressionOp.FingerprintRemove,
+            payload: PayloadShape.None,
+            signature: ExpressionSignature.Int,
+            symbol: null
+        ),
+        Define(
+            arity: 2,
+            cost: 4L,
+            function: true,
+            name: "fingerprintUnion",
+            operation: ExpressionOp.FingerprintUnion,
+            payload: PayloadShape.None,
+            signature: ExpressionSignature.Int,
+            symbol: null
+        ),
     ];
     private static readonly Dictionary<string, ExpressionOperator> Symbols = Entries.Where(predicate: static entry => (entry.Symbol is not null)).ToDictionary(
         static entry => entry.Symbol!,
