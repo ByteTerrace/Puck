@@ -1,0 +1,28 @@
+[
+  {
+    "Id": "boolean-satisfiability.vs-truth-table",
+    "Tier": "Default",
+    "Members": [
+      { "Type": "Puck.Maths.BooleanSatisfiability", "Name": "AddClause" },
+      { "Type": "Puck.Maths.BooleanSatisfiability", "Name": "AddVariable" },
+      { "Type": "Puck.Maths.BooleanSatisfiability", "Name": "Conflicts" },
+      { "Type": "Puck.Maths.BooleanSatisfiability", "Name": "Solve" },
+      { "Type": "Puck.Maths.BooleanSatisfiability", "Name": "Value" },
+      { "Type": "Puck.Maths.BooleanSatisfiability", "Name": "Variables" },
+      { "Type": "Puck.Maths.SatisfiabilityResult", "Name": "Satisfiable" },
+      { "Type": "Puck.Maths.SatisfiabilityResult", "Name": "Unknown" },
+      { "Type": "Puck.Maths.SatisfiabilityResult", "Name": "Unsatisfiable" }
+    ],
+    "Legs": [
+      {
+        "Kind": "Classical",
+        "Flavor": "None",
+        "Subject": "BooleanSatisfiability.Solve over 3000 seeded CNF formulas of 1..14 variables and up to six clauses a variable, of one to four literals with repeats and complementary pairs, half of them added in two batches with a solve between: every answer, the assignment Value reads satisfying every clause, and a second solver given the same clauses finding the same assignment; 600 seeded random 3-SAT formulas of 10..16 variables at the threshold of 4.26 clauses a variable, which together must meet a floor of conflicts so search and learning decide them; the pigeonhole formulas 8-into-7 (unsatisfiable, with enough conflicts to reach the first learnt-clause reduction) and 7-into-7 (satisfiable); a conflict budget too small to settle 8-into-7 answering Unknown and setting Conflicts past it; the empty formula and the empty clause; and the refusals of literal 0, a literal past Variables, and Value outside 1..Variables.",
+        "Against": "An exhaustive truth table over all 2^n assignments evaluated directly from the clause lists (no BooleanSatisfiability member), and the pigeonhole principle for the pigeonhole formulas.",
+        "Shared": "",
+        "Citation": "Conflict-driven clause learning after Marques-Silva and Sakallah (GRASP, 1999) and Moskewicz et al. (Chaff, 2001: two watched literals, activity ordering); learnt-clause minimization and blocking literals after Sörensson and Eén (MiniSat 2); glue (literal block distance) after Audemard and Simon (Glucose, 2009); Luby et al., 'Optimal speedup of Las Vegas algorithms', 1993, for the restart sequence.",
+        "Absolute": ""
+      }
+    ]
+  }
+]
