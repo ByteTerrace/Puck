@@ -1,8 +1,9 @@
 # Puck.State
 
 Puck.State is the core of Puck's state system: the data model (rows, cells,
-records, and pools), the catalog and the columnar state arena with its journal
-scopes, compiled topologies, the expression language, and the authored rule
+records, pools, tallies, and sliding windows), the catalog and the columnar
+state arena with its journal scopes, compiled topologies, the expression
+language (including exact rational display fractions), and the authored rule
 model. An application supplies the host that runs rules and persists state.
 
 ## Documentation

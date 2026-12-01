@@ -606,3 +606,29 @@ a held midday:
 
 Places: `hero` / `odds` facing all four tables, plus `dice`, `deck`, `search`
 and `fingerprint` (`debug.go <place>`).
+
+### Chance
+
+[chance.puck](chance.puck): sliding-window aggregates (`StateDomain.Window` over
+`SlidingAggregate`), evenly spread draws (`LowDiscrepancy`, `Stratified`,
+`UniformPlane`, and spread dealer shuffles), and display fractions
+(`simplestFraction` / `simplestRatio` over `SimplestRational`) proved at three
+tables built from [chance-tables.puck](../../standard/chance-tables.puck) on a
+studio floor under a held midday:
+
+- `windows`: 12 scored rounds pushed into entry-bounded `Max`, `Sum`, and
+  `Summary` windows of capacity 5 inside an undo-enabled staged workflow
+  (`winTurn`), rewound 5 turns via `rewindGroup(winTurn)` and replayed forward
+  to confirm exact undo and replay agreement, beside a 10-tick burst window
+  (`winBurst`) that expires automatically without further pushes;
+- `spread`: 1,000 seeded 10%-rare loot draws comparing plain uniform
+  (`WithReplacement`) against `LowDiscrepancy` and `Stratified` (recording hits
+  and longest dry streak in each), 16 stratified 2D `UniformPlane` spawn points
+  covering all 16 cells of a 4x4 grid, and a 16-card 4-suit deck shuffled with
+  a `Stratified` dealer stream;
+- `fractions`: `simplestFraction` and `simplestRatio` paired with `odds(...)`
+  and `bagOdds(...)`, bound onto the `chance-display` HUD panel ("1 in 6 (5 to
+  1)", "1 in 11 (10 to 1)", "2 in 5 (3 to 2)").
+
+Places: `hero` / `chance` facing all three tables, plus `windows`, `spread` and
+`fractions` (`debug.go <place>`).
