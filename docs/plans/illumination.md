@@ -136,8 +136,10 @@ radii, `NormalBias`).
 
 **Why:** these are demonstrated defects fixed with no new machinery, and they
 come first because every later measurement reads through them. The PCSS
-contract Puck implements is the nearest in-cone blocker, a deliberate sizing
-heuristic over the textbook mean-blocker search (Myers, Fernando and Bavoil,
+contract Puck implements is the in-cone blockers' harmonic mean gap, leaning to
+the nearest blocker as contact hardening asks yet continuous as the receiver
+moves (`sdfMeshShadowSearchTap`), a sizing heuristic between the nearest blocker
+and the textbook mean-blocker search (Myers, Fernando and Bavoil,
 "Integrating Realistic Soft Shadows into Your Game Engine", NVIDIA 2008,
 <https://developer.download.nvidia.com/assets/gamedev/docs/PCSS_Integration.pdf>);
 the cascade design follows the stable-projection rules in Microsoft's

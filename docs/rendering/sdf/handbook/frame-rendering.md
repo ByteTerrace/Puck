@@ -1713,7 +1713,7 @@ distant map is one for the world. The shadow pipeline
 pull, an orthographic vertex stage along the light (`sdf-mesh-shadow.vert.hlsl`)
 and a fragment stage that writes no colour, into `D32Float` depths cleared to
 zero. The depth is reversed and linear, one at the entry's near plane and zero
-at its far plane, so the surface pass samples it (`sdfMeshShadowDepth`) and
+at its far plane, so the surface pass samples it (`sdfMeshShadowCaster`) and
 decodes the caster's light-space depth as `far - depth · (far - near)`; a texel
 nothing was drawn into reads as the far plane. K holds each role's visibility
 and its entries' coverage of the point; views takes the probes' answer where the

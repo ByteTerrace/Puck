@@ -1898,7 +1898,7 @@ laws exercise that boundary.
   (`SdfMeshRasterPass.ShadowKey`, `sdf-mesh-shadow.vert`/`.frag`) draws the
   mesh draws into each cascade's sampled `D32Float` depth from the light camera
   `SdfFrameBlock.WriteShadowCamera` writes, with the view cameras' handedness;
-  `sdfMeshShadowDepth` in `passes/sdf-surface-stage.hlsli` decodes that
+  `sdfMeshShadowCaster` in `passes/sdf-surface-stage.hlsli` decodes that
   reversed, linear depth, so the two projections are a sync pair. The shadow
   tier of an anchor's view sizes its entries (`SdfShadowResolution`, `meshShadowTexels`), and an anchor holds the
   second slot's entry only while its world holds a second stable slot (`SdfWorldShadows`).
