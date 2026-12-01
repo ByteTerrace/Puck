@@ -233,9 +233,7 @@ public sealed class ParkedGrantReleaseLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             IdentityName: null,
             Principal: seat,
-            Slot: 1,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            Slot: 1        )).Accepted);
         fixture.Server.Grant(
             actor: Principal.Console,
             grant: new WorldGrant(
@@ -485,9 +483,7 @@ public sealed class ParkedGrantReleaseLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             IdentityName: null,
             Principal: seat,
-            Slot: 1,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            Slot: 1        )).Accepted);
         fixture.Server.Grant(
             actor: Principal.Console,
             grant: new WorldGrant(
@@ -534,9 +530,7 @@ public sealed class ParkedGrantReleaseLawTests {
             condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
                 IdentityName: null,
                 Principal: seat,
-                Slot: 1,
-                WireProtocolKey: WorldProtocol.WireProtocolKey
-            )).Accepted,
+                Slot: 1            )).Accepted,
             userMessage: "the seeded Drive row is what authorizes the resuming re-join, so losing it would break resume outright"
         );
         Assert.False(condition: fixture.Server.Population.IsSeatParked(slot: 1));

@@ -20,8 +20,10 @@ internal static class WorldDocumentMembers {
 
     // Writes the canonical form of every value whose position the model types (a float's one spelling, a rotation's
     // one sign, a convex profile's one start vertex, a shape member whose zero is the member omitted), and, given
-    // diagnostics, refuses a member no document member consumes.
-    internal static void Canonicalize(JsonObject? document, SourceMap sourceMap, DiagnosticBag? diagnostics, string? basePath) {
+    // diagnostics, refuses a member no document member consumes. `programs` are the compilation's lowered shade
+    // programs (WorldShadeLowering.ProgramsOf), canonical as held and kept out of the document until here: the table
+    // takes a clone of each one the document keeps, and the walk never reads one.
+    internal static void Canonicalize(JsonObject? document, SourceMap sourceMap, DiagnosticBag? diagnostics, string? basePath, IReadOnlyDictionary<string, WorldShadeLowering.ProgramJson> programs) {
         if ((document is null) || ((document["schema"]?.ToString() is { } schema) && (schema != Puck.World.WorldDefinition.SchemaVersion))) { return; }
         // A document that names a basis or imports is a delta over documents not yet composed: a shape row of it that
         // omits a member refines the row of that name, so such a row keeps exactly what the author wrote. Only a
@@ -86,11 +88,12 @@ internal static class WorldDocumentMembers {
 
         // A program is held once, in the root's `shades` table under its identity, and every use names it by key: a whole
         // document keeps exactly the rows its uses name, and one naming a row no layer could supply is refused; a delta
-        // keeps every row, since a basis or a fragment it composes over may use them.
+        // keeps every row, since a basis or a fragment it composes over may use them. A row is a program an inline use
+        // held, then the table the document carried as written, then a program the compilation lowered.
         void Tabulate() {
             var carried = (document["shades"] as JsonObject);
 
-            if ((named.Count == 0) && ((carried is null) || whole)) {
+            if ((named.Count == 0) && (whole || ((carried is null) && (programs.Count == 0)))) {
                 _ = document.Remove(propertyName: "shades");
                 return;
             }
@@ -100,15 +103,28 @@ internal static class WorldDocumentMembers {
                 if (hoisted.TryGetValue(key: key, value: out var program) || ((carried is not null) && carried.TryGetPropertyValue(propertyName: key, jsonNode: out program) && (program is not null))) {
                     _ = carried?.Remove(propertyName: key);
                     table[key] = program;
+                } else if (programs.TryGetValue(key: key, value: out var lowered)) {
+                    table[key] = lowered.Place();
                 } else if (whole && (diagnostics is not null)) {
                     diagnostics.Report(diagnostic: sourceMap.Place(diagnostic: Diagnostic.Error(code: PuckDiagnosticCodes.SemanticValidation,
                         message: $"A shade program use names '{key}', which the document's shades table does not hold.", span: SourceSpan.None), jsonPointer: "/shades"));
                 }
             }
-            if (!whole && (carried is not null)) {
-                foreach (var (key, program) in carried.ToArray()) {
-                    _ = carried.Remove(propertyName: key);
-                    table[key] = program;
+            if (!whole) {
+                // The rows no use names, in ordinal order of their keys.
+                var rest = new SortedSet<string>(comparer: StringComparer.Ordinal);
+
+                foreach (var (key, _) in (carried ?? [])) { _ = rest.Add(item: key); }
+                foreach (var (key, _) in programs) {
+                    if (!table.ContainsKey(propertyName: key)) { _ = rest.Add(item: key); }
+                }
+                foreach (var key in rest) {
+                    if ((carried is not null) && carried.TryGetPropertyValue(propertyName: key, jsonNode: out var written)) {
+                        _ = carried.Remove(propertyName: key);
+                        table[key] = written;
+                    } else {
+                        table[key] = programs[key].Place();
+                    }
                 }
             }
             document["shades"] = table;
@@ -263,7 +279,7 @@ internal static class WorldDocumentMembers {
                         var identity = ShadeReference.KeyOf(definition: program.Definition);
 
                         if (!hoisted.ContainsKey(key: identity)) {
-                            hoisted[identity] = System.Text.Json.JsonSerializer.SerializeToNode(program.Definition, CreationJsonContext.Document.SdfShadeDefinition)!;
+                            hoisted[identity] = WorldShadeLowering.JsonOf(program: program).Place();
                         }
                         _ = named.Add(item: identity);
                         return JsonValue.Create(value: identity);
@@ -331,12 +347,24 @@ internal static class WorldDocumentMembers {
             for (var index = 0; (index < list.Count); index++) { _ = ranks.TryAdd(key: list[index].Name, value: index); }
             return ranks;
         });
-        var entries = obj.ToArray();
-        var ordered = entries.OrderBy(keySelector: entry => ((entry.Key == "$type") ? -1 : (rank.TryGetValue(key: entry.Key, value: out var at) ? at : int.MaxValue))).ToArray();
+        var previous = int.MinValue;
 
-        if (entries.Select(selector: static entry => entry.Key).SequenceEqual(second: ordered.Select(selector: static entry => entry.Key), comparer: StringComparer.Ordinal)) {
-            return;
+        // An object already in order, as most are, is left without a copy of its members: the reorder is a stable sort,
+        // so an object whose ranks never fall is exactly the order it would write.
+        for (var index = 0; (index < obj.Count); index++) {
+            var current = RankOf(key: obj.GetAt(index: index).Key, rank: rank);
+
+            if (current < previous) {
+                Reorder(obj: obj, rank: rank);
+                return;
+            }
+            previous = current;
         }
+    }
+    private static int RankOf(Dictionary<string, int> rank, string key) => ((key == "$type") ? -1 : (rank.TryGetValue(key: key, value: out var at) ? at : int.MaxValue));
+    private static void Reorder(JsonObject obj, Dictionary<string, int> rank) {
+        var ordered = obj.OrderBy(keySelector: entry => RankOf(key: entry.Key, rank: rank)).ToArray();
+
         obj.Clear();
         foreach (var (key, value) in ordered) {
             obj[key] = value;

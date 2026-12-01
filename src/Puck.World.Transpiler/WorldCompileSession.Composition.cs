@@ -40,10 +40,9 @@ public sealed partial class WorldCompileSession {
                 compiled = null;
                 if ((root.Inputs.Count == 0) || (root.Inputs[0].Kind != CompileInputKind.Content) ||
                     !Puck.Abstractions.PuckPaths.Comparer.Equals(x: m_rootPath, y: Puck.Abstractions.PuckPaths.Normalize(path: Path.GetFullPath(path: root.Inputs[0].Path))) ||
-                    root.Inputs.Any(predicate: static input => !input.StillHolds())) {
+                    !CompileInputs.Stand(inputs: root.Inputs)) {
                     return false;
                 }
-                CompileInputs.Restate(inputs: root.Inputs);
                 compiled = root;
                 return true;
             }

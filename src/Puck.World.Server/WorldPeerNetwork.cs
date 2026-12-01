@@ -80,7 +80,8 @@ public sealed class WorldPeerNetwork : IDisposable {
                     certificate: identity.CreateTransportCertificate(),
                     handshakeTimeout: handshakeTimeout
                 ),
-                timeProvider: timeProvider
+                timeProvider: timeProvider,
+                wireIdentity: WorldWire.Identity
             );
         } catch { identity.Dispose(); throw; }
     }

@@ -230,9 +230,7 @@ public sealed class WorldMediumLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: actor,
             Slot: actor.Index,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            IdentityName: null        )).Accepted);
 
         var body = fixture.Server.Body(index: actor.Index)!;
         var before = ((double)body.FixedPosition.Y);
@@ -251,9 +249,7 @@ public sealed class WorldMediumLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: actor,
             Slot: actor.Index,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            IdentityName: null        )).Accepted);
 
         var body = fixture.Server.Body(index: actor.Index)!;
         var trace = new FixedVector3[ticks];
@@ -307,15 +303,11 @@ public sealed class WorldMediumLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: wet,
             Slot: wet.Index,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            IdentityName: null        )).Accepted);
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: dry,
             Slot: dry.Index,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            IdentityName: null        )).Accepted);
 
         fixture.Step();
 
@@ -666,9 +658,7 @@ public sealed class WorldMediumLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: actor,
             Slot: actor.Index,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            IdentityName: null        )).Accepted);
 
         var body = fixture.Server.Body(index: actor.Index)!;
 

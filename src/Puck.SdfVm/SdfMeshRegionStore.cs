@@ -388,9 +388,13 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
             PrepareLimit();
             m_arena.Plan();
             Apply(planner: planner);
-            m_grant.RegionNamed(bytes: (m_arena.NamedWords * sizeof(uint)));
+            m_grant.RegionNamed(bytes: NamedBytes);
         }
     }
+    // The bytes of every mesh the draws name that the arena holds a name for: the store's one reading, which the selector
+    // budgets by (SdfResidencyGrant.RegionNamed) and the store's line prints. A residency's own share of it is the tables'
+    // (SdfWorldTables.MeshRegionNamedBytes), which `world.residency` prints as `region-named`.
+    private long NamedBytes => (m_arena.NamedWords * sizeof(uint));
     // Brings the store's own state to the arena's latest plan, clip or trim.
     private void Apply(SdfWorldTables? planner) {
         if (m_arena.Changed) { m_version++; }
@@ -802,7 +806,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
                 if (mesh.GeometrySource is not null) { variants++; variantWords += (SdfMeshRegion.WordsOf(mesh: mesh) - SdfMeshRegion.PlacedWordsOf(mesh: mesh)); }
             }
 
-            return string.Create(provider: CultureInfo.InvariantCulture, handler: $"mesh-store residencies={m_clients.Count} region-held={Bytes}B region-used={(m_arena.Words * sizeof(uint))}B meshes={m_placements.Count} named={m_uses.Count} region-named={(m_arena.NamedWords * sizeof(uint))}B shared={shared} shared-saved={(sharedWords * sizeof(uint))}B variants={variants} variants-saved={(variantWords * sizeof(uint))}B written={(m_wordsWritten * sizeof(uint))}B owed-meshes={m_owed.Count} moved={m_moved} compactions={m_arena.Compactions} compacted={m_arena.CompactionMoves}/{(m_arena.CompactionWords * sizeof(uint))}B gpu-moved={m_gpuMoves}/{(m_gpuMovedWords * sizeof(uint))}B move-sources={(m_arena.HoldsMoveSources ? "held" : "none")} move-slot-misses={m_moveSlotMisses} region-limit={(m_arena.LimitWords * sizeof(uint))}B region-held-limit={((m_arena.HeldLimitWords == long.MaxValue) ? "none" : $"{(m_arena.HeldLimitWords * sizeof(uint))}B")} arena-held={(m_arena.HeldWords * sizeof(uint))}B arena-placed={(m_arena.PlacedWords * sizeof(uint))}B shed={m_arena.Shed} staging-refused={m_region.StagingRefusals} refused={m_arena.Refused.Count} ahead={m_arena.AheadCount} ahead-refused={m_arena.AheadRefused.Count} refusals={m_refusals} forgotten={m_forgotten} {DescribeLandingJobs()} | {m_probeScenes?.Describe() ?? "probe-scenes none"}");
+            return string.Create(provider: CultureInfo.InvariantCulture, handler: $"mesh-store residencies={m_clients.Count} region-held={Bytes}B region-used={(m_arena.Words * sizeof(uint))}B meshes={m_placements.Count} named={m_uses.Count} store-named={NamedBytes}B shared={shared} shared-saved={(sharedWords * sizeof(uint))}B variants={variants} variants-saved={(variantWords * sizeof(uint))}B written={(m_wordsWritten * sizeof(uint))}B owed-meshes={m_owed.Count} moved={m_moved} compactions={m_arena.Compactions} compacted={m_arena.CompactionMoves}/{(m_arena.CompactionWords * sizeof(uint))}B gpu-moved={m_gpuMoves}/{(m_gpuMovedWords * sizeof(uint))}B move-sources={(m_arena.HoldsMoveSources ? "held" : "none")} move-slot-misses={m_moveSlotMisses} region-limit={(m_arena.LimitWords * sizeof(uint))}B region-held-limit={((m_arena.HeldLimitWords == long.MaxValue) ? "none" : $"{(m_arena.HeldLimitWords * sizeof(uint))}B")} arena-held={(m_arena.HeldWords * sizeof(uint))}B arena-placed={(m_arena.PlacedWords * sizeof(uint))}B shed={m_arena.Shed} staging-refused={m_region.StagingRefusals} refused={m_arena.Refused.Count} ahead={m_arena.AheadCount} ahead-refused={m_arena.AheadRefused.Count} refusals={m_refusals} forgotten={m_forgotten} {DescribeLandingJobs()} | {m_probeScenes?.Describe() ?? "probe-scenes none"}");
         }
     }
     /// <summary>Gets the bytes of the region's buffers, by the memory they live in.</summary>

@@ -27,9 +27,7 @@ public sealed class MappedArrivalApplicationLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: actor,
             Slot: actor.Index,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            IdentityName: null        )).Accepted);
 
         var population = fixture.Server.Population;
         var body = fixture.Server.Body(index: actor.Index)!;
@@ -123,9 +121,7 @@ public sealed class MappedArrivalApplicationLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             actor,
             actor.Index,
-            null,
-            WorldProtocol.WireProtocolKey
-        )).Accepted);
+            null        )).Accepted);
         var body = fixture.Server.Body(index: actor.Index)!;
         var channels = fixture.Server.Population.Channels;
 
@@ -214,17 +210,13 @@ public sealed class MappedArrivalApplicationLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             actor,
             actor.Index,
-            null,
-            WorldProtocol.WireProtocolKey
-        )).Accepted);
+            null        )).Accepted);
         var contactActor = Principal.Seat(slot: 1);
 
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             contactActor,
             contactActor.Index,
-            null,
-            WorldProtocol.WireProtocolKey
-        )).Accepted);
+            null        )).Accepted);
 
         var body = fixture.Server.Body(index: actor.Index)!;
         var mappedPosition = new FixedVector3(
@@ -309,9 +301,7 @@ public sealed class MappedArrivalApplicationLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             actor,
             actor.Index,
-            null,
-            WorldProtocol.WireProtocolKey
-        )).Accepted);
+            null        )).Accepted);
         var body = fixture.Server.Body(index: actor.Index)!;
         var consumedThrough = FixedTickConversion.PerRate(ratePerSecond: 60);
         var position = new FixedVector3(
@@ -384,9 +374,7 @@ public sealed class MappedArrivalApplicationLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             actor,
             actor.Index,
-            null,
-            WorldProtocol.WireProtocolKey
-        )).Accepted);
+            null        )).Accepted);
 
         var body = fixture.Server.Body(index: actor.Index)!;
         var sourceWidth = FixedTickConversion.PerRate(ratePerSecond: 60);
@@ -443,9 +431,7 @@ public sealed class MappedArrivalApplicationLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             actor,
             actor.Index,
-            null,
-            WorldProtocol.WireProtocolKey
-        )).Accepted);
+            null        )).Accepted);
         var width = FixedTickConversion.PerRate(ratePerSecond: 60);
 
         fixture.Step(stepTicks: width);

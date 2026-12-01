@@ -121,9 +121,9 @@ public sealed class CrossingReplayTravellerLawTests {
             host.Admit(row: rowA);
             host.Admit(row: rowB);
             Assert.NotNull(@object: rowAServer.Profiles.Create(colorHex: "#22aa66", name: SafeName.Parse(candidate: TravellerId), reason: out _));
-            Assert.True(condition: rowAServer.ApplySession(request: new SessionRequest.Join(IdentityName: TravellerId, Principal: Principal.Seat(slot: 0), Slot: 0, WireProtocolKey: WorldProtocol.WireProtocolKey)).Accepted);
+            Assert.True(condition: rowAServer.ApplySession(request: new SessionRequest.Join(IdentityName: TravellerId, Principal: Principal.Seat(slot: 0), Slot: 0)).Accepted);
             // A second seat keeps the source running once the traveller leaves it.
-            Assert.True(condition: rowAServer.ApplySession(request: new SessionRequest.Join(IdentityName: null, Principal: Principal.Seat(slot: 1), Slot: 1, WireProtocolKey: WorldProtocol.WireProtocolKey)).Accepted);
+            Assert.True(condition: rowAServer.ApplySession(request: new SessionRequest.Join(IdentityName: null, Principal: Principal.Seat(slot: 1), Slot: 1)).Accepted);
             // The recording starts with the rows' first tick.
             var tape = new WorldReplayTape(
                 addonHostFactory: static (_, _) => new NullAddonHost(),

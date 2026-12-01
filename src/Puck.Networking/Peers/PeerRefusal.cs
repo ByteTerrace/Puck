@@ -12,8 +12,9 @@ public enum PeerRefusal : byte {
     /// <summary>A handshake frame arrived out of order, with the wrong kind, or with a body its reader could not
     /// parse.</summary>
     HandshakeMalformed,
-    /// <summary>The offered protocol key does not match this build's <see cref="PeerWireProtocol.ProtocolKey"/>.</summary>
-    ProtocolMismatch,
+    /// <summary>The wire identity the peer offered is not the one this side offered: the two run builds made from
+    /// different wire sources, and no reconnect can change that.</summary>
+    IdentityMismatch,
     /// <summary>The identity the peer offered is not the key its transport proved possession of, so a proof over
     /// this connection could have been relayed from another one.</summary>
     ChannelUnbound,

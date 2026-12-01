@@ -287,10 +287,18 @@ link.
 
 ### The handshake
 
-Both sides write a `HelloOffer` (a fixed protocol key, this side's SPKI, and
+Both sides write a `HelloOffer` (the wire identity, this side's SPKI, and
 a fresh challenge) without waiting to read the other's—a `PeerLink` has no
-role to wait on. Each side then reads the peer's offer and **binds it to the
-channel**: the SPKI the peer offered must equal the connection's
+role to wait on. Each side then reads the peer's offer. The wire identity is
+compared first, before the rest of the offer is parsed: it is the hash the
+build derives from the token text of every wire source it carries
+(`WireIdentityGenerator`; a `Peer` offers `PeerWireProtocol.ProtocolKey`
+unless its owner names its own, and a World offers `WorldWire.Identity`), so a
+peer of another build is refused as `IdentityMismatch` with both identities
+named, on both sides, since each compares the pair itself. A dialer that meets
+it stops dialing that peer (`PeerWireProtocol.IsIdentityMismatch`; the request
+lane answers `WireRefusal.IdentityMismatch`) rather than retrying it as
+unreachable. Then each side **binds the offer to the channel**: the SPKI the peer offered must equal the connection's
 `RemoteTransportKey`, the key the peer proved possession of at TLS. A
 mismatch is refused as `ChannelUnbound` before any proof is exchanged, and so
 is a transport that proved *no* key: an empty `RemoteTransportKey` is refused
@@ -309,7 +317,7 @@ control of its own key over the challenge the *peer* just offered, addressed to
 the peer, through `IAuthenticator` (`Prove`/`TryVerify`). Verification pins a
 single `TrustList` entry built once, from the SPKI the peer offered.
 
-Every refusal decided after this side's offer is written—`ProtocolMismatch`,
+Every refusal decided after this side's offer is written—`IdentityMismatch`,
 `HandshakeMalformed`, `ChannelUnbound`, `IdentityKeyInvalid`,
 `IdentityUnproven`—is sent as a `HelloRefused` frame naming it, so the far side
 reports `RefusedByPeer` with that name rather than a bare closed connection.

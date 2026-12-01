@@ -8,8 +8,7 @@ namespace Puck.World.Server.Tests;
 
 public sealed class BodyContinuationHashLawTests {
     private static void Join(WorldServer server, string? identityName = null) => Assert.True(condition: server.ApplySession(
-        request: new SessionRequest.Join(IdentityName: identityName, Principal: Principal.Seat(slot: 0), Slot: 0,
-            WireProtocolKey: WorldProtocol.WireProtocolKey)).Accepted);
+        request: new SessionRequest.Join(IdentityName: identityName, Principal: Principal.Seat(slot: 0), Slot: 0)).Accepted);
 
     [Fact]
     public void RenderedAppearanceDoesNotEnterAuthoritativeState() {

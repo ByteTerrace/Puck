@@ -142,6 +142,40 @@ public static unsafe class DirectXDeviceMemory {
         grant?.Return();
         result.ThrowIfFailed(calls: calls, operation: operation);
     }
+    /// <summary>Creates a committed resource the ledger admitted first and counts it once it exists: the one path every
+    /// committed buffer and texture takes (<see cref="Admit"/>, <see cref="DirectXCommandCalls.CreateCommittedResource"/>,
+    /// <see cref="CountAllocated(GpuDeviceMemoryWork?, GpuMemoryGrant?, ID3D12Resource*)"/>).</summary>
+    /// <typeparam name="TCalls">The calls' answerer.</typeparam>
+    /// <param name="calls">The device's calls.</param>
+    /// <param name="device">The device that creates the resource.</param>
+    /// <param name="memory">The ledger, or <see langword="null"/> to count nothing.</param>
+    /// <param name="description">The resource's description.</param>
+    /// <param name="heapProperties">The heap it is committed in.</param>
+    /// <param name="heapFlags">The heap's flags.</param>
+    /// <param name="initialState">The state it is created in.</param>
+    /// <param name="clearValue">The optimized clear value, or <see langword="null"/>.</param>
+    /// <param name="role">What the resource is for.</param>
+    /// <param name="family">The family its memory is attributed to (<see cref="GpuObjectName.MemoryFamily"/>).</param>
+    /// <returns>The resource, owned by the caller, who reports its release (<see cref="CountReleased"/>).</returns>
+    /// <exception cref="GpuMemoryRefusedException">The account or the device refused the memory.</exception>
+    /// <exception cref="DeviceLostException">The device was removed.</exception>
+    /// <exception cref="DirectXException">The creation failed for another reason.</exception>
+    public static ID3D12Resource* CreateCommittedCounted<TCalls>(TCalls calls, ID3D12Device* device, GpuDeviceMemoryWork? memory, in D3D12_RESOURCE_DESC description, in D3D12_HEAP_PROPERTIES heapProperties, D3D12_HEAP_FLAGS heapFlags, D3D12_RESOURCE_STATES initialState, D3D12_CLEAR_VALUE? clearValue, GpuMemoryRole role, string family) where TCalls : IDirectXCommandCalls {
+        var grant = Admit(calls: calls, description: in description, device: device, family: family, heap: in heapProperties, memory: memory, role: role);
+        var resource = DirectXCommandCalls.CreateCommittedResource(
+            calls: calls,
+            clearValue: clearValue,
+            description: in description,
+            grant: grant,
+            heapFlags: heapFlags,
+            heapProperties: in heapProperties,
+            initialState: initialState
+        );
+
+        CountAllocated(grant: grant, memory: memory, resource: resource);
+
+        return resource;
+    }
     /// <summary>Counts a committed resource created under a grant (<see cref="Admit"/>).</summary>
     /// <param name="memory">The ledger, or <see langword="null"/> to count nothing.</param>
     /// <param name="grant">The grant the resource was created under, or <see langword="null"/> when nothing was asked.</param>

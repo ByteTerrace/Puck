@@ -56,7 +56,7 @@ internal sealed class WorldShadeLowering {
     // use lowers to its program's key, so a palette row a let or a template repeats (every exhibit's plinth) lowers its
     // program once, holds it once in the document's `shades` table (Programs) and costs one key a use.
     private sealed class Compilation {
-        public Dictionary<string, JsonNode> Programs { get; } = new(comparer: StringComparer.Ordinal);
+        public Dictionary<string, ProgramJson> Programs { get; } = new(comparer: StringComparer.Ordinal);
         public Dictionary<string, string> Lowered { get; } = new(comparer: StringComparer.Ordinal);
         public Dictionary<TemplateNode, int> Templates { get; } = new(comparer: ReferenceEqualityComparer.Instance);
         public Dictionary<ExpressionNode, int> Functions { get; } = new(comparer: ReferenceEqualityComparer.Instance);
@@ -67,9 +67,44 @@ internal sealed class WorldShadeLowering {
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<DocumentEvaluationBudget, Compilation> Compilations = new();
 
     /// <summary>Returns the programs a compilation's <c>shade</c> values lowered, each under its key, in the order they
-    /// were first lowered; empty when it lowered none. The nodes are the compilation's own: a caller copies them.</summary>
-    internal static IReadOnlyDictionary<string, JsonNode> ProgramsOf(DocumentEvaluationBudget budget) => (Compilations.TryGetValue(key: budget, value: out var compilation)
-        ? compilation.Programs : new Dictionary<string, JsonNode>());
+    /// were first lowered; empty when it lowered none. No document holds them: the canonical walk places a clone of each
+    /// its document keeps (<see cref="WorldDocumentMembers"/>), so none of the document's own walks reads a program.</summary>
+    internal static IReadOnlyDictionary<string, ProgramJson> ProgramsOf(DocumentEvaluationBudget budget) => (Compilations.TryGetValue(key: budget, value: out var compilation)
+        ? compilation.Programs : new Dictionary<string, ProgramJson>());
+
+    /// <summary>A program's document form: its JSON, held once for every compilation that lowers the program, and what
+    /// placing it in a compilation's output charges. The JSON is canonical as serialized: the document's canonical walks
+    /// write a serialized program exactly as they find it, so it is placed without them.</summary>
+    internal sealed class ProgramJson {
+        // Never placed or changed: every placement is a clone, which shares the node's parsed bytes until it is read.
+        private readonly JsonNode m_node;
+
+        internal ProgramJson(SdfShadeDefinition definition) {
+            Definition = definition;
+            m_node = JsonSerializer.SerializeToNode(definition, CreationJsonContext.Document.SdfShadeDefinition)!;
+            // Measured through a clone, so the held node itself is only ever cloned, never read node by node.
+            Charge = DocumentEvaluationBudget.Measure(value: m_node.DeepClone());
+        }
+
+        /// <summary>Gets the admitted program's definition, which the JSON spells.</summary>
+        public SdfShadeDefinition Definition { get; }
+        /// <summary>Gets what the program costs a compilation that places it.</summary>
+        public DocumentCharge Charge { get; }
+
+        /// <summary>Returns the program's JSON for one document to place.</summary>
+        /// <returns>A node no other document holds.</returns>
+        public JsonNode Place() => m_node.DeepClone();
+    }
+
+    // Each admitted program's JSON, derived once: SdfShadeProgram.Compile answers equal source content with one held
+    // program, whose definition is this table's key, so a reload that lowers the programs it lowered before serializes,
+    // parses and measures none of them again.
+    private static readonly Puck.Abstractions.CodeDerivedTable<SdfShadeDefinition, ProgramJson> Serialized = new();
+
+    /// <summary>Returns <paramref name="program"/>'s document form, derived the first time any compilation asks.</summary>
+    /// <param name="program">The admitted program.</param>
+    /// <returns>The held form.</returns>
+    internal static ProgramJson JsonOf(SdfShadeProgram program) => Serialized.GetValue(key: program.Definition, derive: static definition => new ProgramJson(definition: definition));
 
     public static JsonNode? Lower(ExpressionNode expression, DocumentScope scope) {
         // A use written as a key is the document's own spelling of a use: it names a row of the root `shades` table, which
@@ -97,7 +132,10 @@ internal sealed class WorldShadeLowering {
             var key = ShadeReference.KeyOf(definition: program.Definition);
 
             if (!compilation.Programs.ContainsKey(key: key)) {
-                compilation.Programs[key] = scope.Budget.Adopt(value: JsonSerializer.SerializeToNode(program.Definition, CreationJsonContext.Document.SdfShadeDefinition), span: expression.Span)!;
+                var json = JsonOf(program: program);
+
+                scope.Budget.Spend(charge: json.Charge, span: expression.Span);
+                compilation.Programs[key] = json;
             }
             if (cacheKey is not null) { compilation.Lowered[cacheKey] = key; }
             return scope.Budget.Adopt(value: JsonValue.Create(value: key), span: expression.Span);
@@ -335,7 +373,7 @@ internal sealed class WorldShadeLowering {
             // An admitted program is held by its key: a row's `shade` this compilation lowered names its program.
             case JsonValue named when named.TryGetValue<string>(value: out var key):
                 Import(definition: ((Compilations.TryGetValue(key: scope.Budget, value: out var compilation) && compilation.Programs.TryGetValue(key: key, value: out var held))
-                    ? held.Deserialize(jsonTypeInfo: CreationJsonContext.Document.SdfShadeDefinition)!
+                    ? held.Definition
                     : throw new SdfShadeException(code: "PUCK126", message: DiagnosticText.Compose(fix: "Check that the row it reads from declares a 'shade' in this compilation", problem: $"The shade value '{key}' names no program this compilation lowered"))));
                 return true;
             case null when optional:

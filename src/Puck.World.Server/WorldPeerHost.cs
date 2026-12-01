@@ -21,7 +21,9 @@ namespace Puck.World.Server;
 public readonly record struct WorldPeerConnectionInfo(int ConnectionId, int PeerIndex, int Generation, string RemoteEndpoint, string IdentityDomain, string IdentitySubject, WorldDisclosureTier Tier);
 /// <summary>
 /// The World admission and application-protocol endpoint over the networking library's authenticated QUIC peers.
-/// Per connection: the raw Hello handshake (<see cref="WorldHelloDoor"/>'s protocol-version check, then
+/// Every connection's build was checked by the peer handshake beneath it (<see cref="WorldWire.Identity"/>, refused
+/// connections narrated on <c>world.listen</c>). Per connection: the raw Hello handshake (the dialect, federation or
+/// <see cref="WorldHelloDoor"/>'s interactive one, then
 /// <see cref="WorldAdmissionDoor"/>'s challenge-response identity check) runs off the tick thread — neither touches
 /// server state beyond a read-only snapshot of the current document's admission entries — while admission
 /// (<see cref="WorldServer.TryAdmitPeerConnection"/>) and every subsequent submission run on the tick thread —
@@ -208,8 +210,28 @@ public sealed class WorldPeerHost : IDisposable {
     /// <summary>Gets the bound endpoint, or <see langword="null"/> while not listening.</summary>
     public string? ListenEndpoint { get; private set; }
 
+    // A peer of another build is refused by the peer handshake before this host ever sees a link, so the refusal is
+    // narrated here, once per connection, naming both wire identities.
+    private async Task NarrateIdentityRefusalsAsync(CancellationToken ct) {
+        var refusals = m_network.Peer.HandshakeRefusals;
+
+        try {
+            await foreach (var refused in refusals.ReadAllAsync(cancellationToken: ct).ConfigureAwait(continueOnCapturedContext: false)) {
+                if ((refused.Failure.Refusal == PeerRefusal.IdentityMismatch) && m_server.Output.HasNarrationSink) {
+                    m_server.Output.Narrate(
+                        channel: "world.listen",
+                        text: $"[world.listen: refused connection from {refused.RemoteEndpoint} — {refused.Failure}]"
+                    );
+                }
+            }
+        } catch (Exception ex) when ((ex is OperationCanceledException or ObjectDisposedException or ChannelClosedException)) {
+            // The listener is closing.
+        }
+    }
     private async Task AcceptLoopAsync(CancellationToken ct) {
         var incoming = m_network.Peer.IncomingLinks;
+
+        _ = Task.Run(function: () => NarrateIdentityRefusalsAsync(ct: ct));
 
         while (!ct.IsCancellationRequested) {
             PeerStream client;
@@ -424,8 +446,9 @@ public sealed class WorldPeerHost : IDisposable {
         var handshakeCt = handshakeDeadline.Token;
 
         try {
-            // Door 1 of 2 — protocol-version compatibility, checked first and refused with its own spelling
-            // ("version-mismatch: …"), never sharing a reason with the identity door below.
+            // Door 1 of 2 — the dialect, refused with its own spelling ("dialect-unknown: …"), never sharing a reason
+            // with the identity door below. The peer's build was already checked by the peer handshake beneath this
+            // stream (WorldWire.Identity), so both dialect keys are fixed names and a mismatch here is a wrong dialect.
             var helloBuffer = new byte[HandshakeWireFormat.HelloBytes];
 
             if (!await HandshakeWireFormat.TryReadExactAsync(
@@ -602,7 +625,7 @@ public sealed class WorldPeerHost : IDisposable {
             )) {
                 await WorldPeerWireFormat.WriteHelloRefusedAsync(
                     ct: handshakeCt,
-                    reason: $"version-mismatch: {WorldHelloDoor.Describe(refusal: helloRefusal, offeredKey: offeredKey)}",
+                    reason: $"dialect-unknown: {WorldHelloDoor.Describe(refusal: helloRefusal, offeredKey: offeredKey)}",
                     stream: stream
                 ).ConfigureAwait(continueOnCapturedContext: false);
 
@@ -611,7 +634,7 @@ public sealed class WorldPeerHost : IDisposable {
 
             // Door 2 of 2 — the identity door: challenge, read back the peer's claim (and chain, for a Vouches
             // identity), verify off the tick thread against a snapshot of the current document's admission entries.
-            // Every refusal path here is spelled "identity-refused: …", distinct from door 1's "version-mismatch: ".
+            // Every refusal path here is spelled "identity-refused: …", distinct from door 1's "dialect-unknown: ".
             // A disconnect before any length prefix declared a frame is not a refusal — the socket closes with no
             // reply; once a prefix has declared a frame, an incomplete body is a named refusal instead.
             var challenge = WorldAdmissionDoor.NewChallenge();

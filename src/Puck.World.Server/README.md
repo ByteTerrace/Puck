@@ -1883,9 +1883,11 @@ host's clock for their per-call operation timeouts.
 so a loop that steps only when a connection has work waits on it instead of polling.
 
 World admission remains an application policy, separate from proving possession
-of a peer key. After the networking handshake, two World checks run off the tick thread before any body is
+of a peer key. The networking handshake itself compares the two builds' wire identity (`WorldWire.Identity`, which
+`WorldPeerNetwork` offers): a peer of another build is refused there, naming both identities, and the listener narrates
+it on `world.listen`. After it, two World checks run off the tick thread before any body is
 admitted—neither touches server state beyond a read-only document snapshot:
-door 1 is the raw protocol-version handshake (`WorldProtocol.WireProtocolKey`
+door 1 is the raw dialect handshake (`WorldProtocol.WireProtocolKey`
 via `WorldHelloDoor.TryAccept`, `Puck.World.Protocol`); door 2, once door 1
 passes, is the IDENTITY challenge-response
 (`Puck.World.Protocol.WorldAdmissionDoor`)—the host mints a fresh
@@ -2066,7 +2068,7 @@ Public observation and prototype fetch require an explicit federated-authority
 disclosure row. A public observation stream ends when that admission policy changes.
 
 The same listener routes a second dialect off the first eight bytes:
-`WorldFederationCodec`'s generated wire key opens an authority-to-authority connection
+`WorldFederationCodec.WireKey` (`PUCKFEDN`) opens an authority-to-authority connection
 instead of a player connection. That connection is a persistent authenticated
 lane—reciprocal challenge/proof once (`Puck.Networking.IAuthenticator`), then framed requests
 in order, request-then-response, until `Observe` or `IntentStream` takes it

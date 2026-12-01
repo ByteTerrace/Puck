@@ -59,20 +59,17 @@ public static unsafe class DirectXBuffers {
             return arena.Create(clearValue: null, description: in description, family: family, heapType: heapType, initialState: initialState, role: role);
         }
 
-        var answerer = (calls ?? new DirectXDeviceCommandCalls(device: device));
-        var grant = DirectXDeviceMemory.Admit(calls: answerer, description: in description, device: device, family: family, heap: in heapProperties, memory: memory, role: role);
-        var buffer = DirectXCommandCalls.CreateCommittedResource(
-            calls: answerer,
+        return DirectXDeviceMemory.CreateCommittedCounted(
+            calls: (calls ?? new DirectXDeviceCommandCalls(device: device)),
             clearValue: null,
             description: in description,
-            grant: grant,
+            device: device,
+            family: family,
             heapFlags: D3D12_HEAP_FLAGS.D3D12_HEAP_FLAG_NONE,
             heapProperties: in heapProperties,
-            initialState: initialState
+            initialState: initialState,
+            memory: memory,
+            role: role
         );
-
-        DirectXDeviceMemory.CountAllocated(grant: grant, memory: memory, resource: buffer);
-
-        return buffer;
     }
 }

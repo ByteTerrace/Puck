@@ -42,9 +42,7 @@ public sealed class GradientUpContactLawTests {
         _ = fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: actor,
             Slot: actor.Index,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        ));
+            IdentityName: null        ));
 
         for (var tick = 0; (tick < SettleTicks); tick++) {
             fixture.Step();

@@ -391,9 +391,7 @@ public sealed class WorldRuleExtensionLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: Principal.Seat(slot: 0),
             Slot: 0,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            IdentityName: null        )).Accepted);
         var sink = new RecordingSink();
         using var delivery = fixture.Server.AttachLocalPresentation(sink);
         fixture.Step();
@@ -459,9 +457,7 @@ public sealed class WorldRuleExtensionLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: Principal.Seat(slot: 0),
             Slot: 0,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            IdentityName: null        )).Accepted);
         fixture.Step();
 
         Assert.Equal(
@@ -1044,15 +1040,11 @@ public sealed class WorldRuleExtensionLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: Principal.Seat(slot: 0),
             Slot: 0,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            IdentityName: null        )).Accepted);
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: Principal.Seat(slot: 1),
             Slot: 1,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            IdentityName: null        )).Accepted);
         fixture.Step();
 
         Assert.Equal(
@@ -1084,9 +1076,7 @@ public sealed class WorldRuleExtensionLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: Principal.Seat(slot: 0),
             Slot: 0,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            IdentityName: null        )).Accepted);
         var sink = new RecordingSink();
         using var delivery = fixture.Server.AttachLocalPresentation(sink);
         fixture.Step();
@@ -1211,15 +1201,11 @@ public sealed class WorldRuleExtensionLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: Principal.Seat(slot: 0),
             Slot: 0,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            IdentityName: null        )).Accepted);
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: Principal.Seat(slot: 1),
             Slot: 1,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            IdentityName: null        )).Accepted);
         fixture.Step();
 
         var body = Assert.IsType<WorldBody>(@object: fixture.Server.Body(index: 0));

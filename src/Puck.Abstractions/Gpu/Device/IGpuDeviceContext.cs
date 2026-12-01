@@ -60,6 +60,14 @@ public interface IGpuDeviceContext {
     /// <returns>The bytes passed to the API, after clamping, or <see langword="null"/> where there is no reservation
     /// or the API refused the call.</returns>
     ulong? ReserveMemory(ulong bytes) => null;
+    /// <summary>Tells the device's memory manager how strongly to keep an owner's objects resident when the device is
+    /// full, where the device passes a priority per allocation (<see cref="GpuBackingSupport.MemoryPriority"/>): Direct3D
+    /// 12's <c>SetResidencyPriority</c> on the heap or resource, Vulkan's <c>VK_EXT_memory_priority</c> on the allocation.
+    /// It applies to the memory the owner creates after the call, which a block holds at the priority it was made at, so an
+    /// owner marks itself before it creates its objects. A device without the capability, or not brought up, ignores it.</summary>
+    /// <param name="owner">The owner whose objects are marked (<see cref="GpuObjectName.MemoryOwner"/>).</param>
+    /// <param name="priority">The priority its objects are created at.</param>
+    void PrioritizeMemory(string owner, GpuResidencyPriority priority) { }
     /// <summary>Blocks until the device is idle — all queued work has completed. A device that was never brought up
     /// has run no work, so waiting on it returns at once and never attempts the bring-up; teardown relies on this.</summary>
     void WaitIdle();

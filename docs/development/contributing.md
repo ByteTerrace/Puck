@@ -1404,11 +1404,14 @@ and how a reading names
   layout, so a change to a format's layout raises its version (or the digit
   of its magic) in the same change, to a value it never had before; a version
   that stays put or returns while its layout moves misreads old data instead of
-  refusing it. The interactive and federation wire keys (`WorldProtocol` and
-  `WorldFederationCodec`) are the exception: `WireIdentityGenerator`
-  derives each from the token text of the source that defines the contract, so
-  nothing is bumped and a mismatched peer is refused at the Hello door with both
-  identities named.
+  refusing it. The network wire is the exception: `WireIdentityGenerator`
+  derives a build's wire identity (`WorldWire.Identity`) from the token text of
+  every project that sets `PuckWireSource` (each records its own in its
+  assembly, and every assembly above folds in what it references), so nothing
+  is bumped, a change to any serialized type moves it, and a peer of another
+  build is refused at the peer handshake, the first exchange of every
+  connection, with both identities named. A project whose types cross the wire
+  sets `PuckWireSource` in its project file.
 - A call through an unmanaged function pointer (`delegate* unmanaged`, any
   calling convention) may not use a signature that mentions a type parameter
   except behind a pointer: `Puck.Analyzers` fails the build with INTEROP001,

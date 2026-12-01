@@ -85,9 +85,7 @@ public sealed class WorldDecisionNeighborLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal.Seat(slot: index),
             index,
-            null,
-            WorldProtocol.WireProtocolKey
-        )).Accepted);
+            null        )).Accepted);
         var body = fixture.Server.Body(index: index)!;
 
         body.Pose(

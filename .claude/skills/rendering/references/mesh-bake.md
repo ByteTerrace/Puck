@@ -909,9 +909,12 @@ laws exercise that boundary.
   coarser than their demand (a group still bringing its first mesh is a hole,
   counted on the floor line, and starts its hold once it lands), `retiers`,
   the resident triangles by tier, the
-  budget's account (`region-budget`, `region-named`, `tiers-spare`,
+  budget's account (`region-budget`, `tiers-spare`,
   `tiers-held-back`, `coarsened`, `detail-bias`, `bias-raised`,
-  `bias-lowered`) and, per demand point, the groups and triangles that point
+  `bias-lowered`), the residency's share of the bytes its draws name
+  (`region-named`, printed once, on the landing line, from
+  `SdfWorldTables.MeshRegionNamedBytes`; the store's whole count is
+  `store-named`) and, per demand point, the groups and triangles that point
   sets the tier of ([the memo](../../../../docs/plans/bake-demand-tiers.md)).
   A stop that settles with `detail-bias` above zero is drawing coarser than
   half a pixel there: the demand is past the budget, which is the reading to

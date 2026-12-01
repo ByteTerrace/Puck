@@ -307,7 +307,7 @@ public sealed class CompanionCustodyRefinementLawTests(Xunit.ITestOutputHelper o
                     Trace(text: $"act {move.Name}");
                     m_model = move.Next;
                     for (var slot = 0; (slot < m_rows.B.Server.Population.LocalSeatCount); slot++) {
-                        _ = m_rows.B.Server.ApplySession(request: new SessionRequest.Join(IdentityName: null, Principal: Principal.Seat(slot: slot), Slot: slot, WireProtocolKey: WorldProtocol.WireProtocolKey));
+                        _ = m_rows.B.Server.ApplySession(request: new SessionRequest.Join(IdentityName: null, Principal: Principal.Seat(slot: slot), Slot: slot));
                     }
                     break;
                 }

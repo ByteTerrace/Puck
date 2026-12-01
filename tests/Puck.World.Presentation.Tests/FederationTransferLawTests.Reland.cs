@@ -19,7 +19,7 @@ public sealed partial class FederationTransferLawTests {
         using var fixture = Fixtures.FreshServer();
         var transport = new LoopbackTransport(server: fixture.Server);
         var tape = ArrivalTape(fixture, directory.RootPath, transport);
-        var join = new SessionRequest.Join(Principal: Principal.Seat(slot: 1), Slot: 1, IdentityName: null, WireProtocolKey: WorldProtocol.WireProtocolKey);
+        var join = new SessionRequest.Join(Principal: Principal.Seat(slot: 1), Slot: 1, IdentityName: null);
 
         Assert.True(condition: tape.TryBeginRecording(name: "arrivals", refusal: out var refusal), userMessage: refusal);
         var request = Reservation(border: "door", sourceAuthority: "source", transferId: 161);
@@ -75,7 +75,7 @@ public sealed partial class FederationTransferLawTests {
         transport.SubmitSession(
             completion: reply => joined = reply,
             request: new SessionRequest.Join(
-                Principal: Principal.Seat(slot: 1), Slot: 1, IdentityName: null, WireProtocolKey: WorldProtocol.WireProtocolKey));
+                Principal: Principal.Seat(slot: 1), Slot: 1, IdentityName: null));
         Assert.True(condition: (joined?.Accepted == true));
         var occupant = fixture.Server.Population.EntryBody(index: 1)!;
         var position = occupant.FixedPosition;

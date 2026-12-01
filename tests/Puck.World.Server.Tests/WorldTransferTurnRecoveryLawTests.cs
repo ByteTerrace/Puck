@@ -47,9 +47,7 @@ public sealed class WorldTransferTurnRecoveryLawTests {
             Assert.True(condition: rowA.Server.ApplySession(request: new SessionRequest.Join(
                 IdentityName: null,
                 Principal: Principal.Seat(slot: slot),
-                Slot: slot,
-                WireProtocolKey: WorldProtocol.WireProtocolKey
-            )).Accepted);
+                Slot: slot            )).Accepted);
         }
         var departureTurn = FixedQ4816.FromDouble(value: 2.25);
 
@@ -104,9 +102,7 @@ public sealed class WorldTransferTurnRecoveryLawTests {
                 Assert.True(condition: source.Server.ApplySession(request: new SessionRequest.Join(
                     IdentityName: null,
                     Principal: Principal.Seat(slot: 0),
-                    Slot: 0,
-                    WireProtocolKey: WorldProtocol.WireProtocolKey
-                )).Accepted);
+                    Slot: 0                )).Accepted);
                 Assert.True(condition: source.Server.Population.TryDetachSeatForTransfer(profile: out _, slot: 0));
             }
 
@@ -171,9 +167,7 @@ public sealed class WorldTransferTurnRecoveryLawTests {
         Assert.True(condition: rowA.Server.ApplySession(request: new SessionRequest.Join(
             IdentityName: null,
             Principal: Principal.Seat(slot: 0),
-            Slot: 0,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            Slot: 0        )).Accepted);
         host.StepInstances(masterDeltaTicks: Fixtures.StepTicks);
 
         // A 3 m face onto the door's 2 m.

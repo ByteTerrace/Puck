@@ -819,9 +819,7 @@ public sealed class WorldDecisionLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal.Seat(slot: 0),
             0,
-            null,
-            WorldProtocol.WireProtocolKey
-        )).Accepted);
+            null        )).Accepted);
         fixture.Step();
         var after = State(
             fixture,

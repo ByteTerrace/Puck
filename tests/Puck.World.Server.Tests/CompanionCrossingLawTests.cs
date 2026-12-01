@@ -86,9 +86,7 @@ public sealed partial class CompanionCrossingLawTests {
             Assert.True(condition: rows.B.Server.ApplySession(request: new SessionRequest.Join(
                 IdentityName: null,
                 Principal: Principal.Seat(slot: slot),
-                Slot: slot,
-                WireProtocolKey: WorldProtocol.WireProtocolKey
-            )).Accepted);
+                Slot: slot            )).Accepted);
         }
         rows.Cross(from: rows.Home, to: rows.B);
         // A full destination is retried a bounded number of drains before the attempt is abandoned on record.

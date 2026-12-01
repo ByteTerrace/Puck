@@ -55,7 +55,7 @@ public sealed class WorldRigidDynamicsLawTests {
         using var fixture = TwoJoinedSeats(definition: definition);
         var principal = Principal.Seat(slot: 2);
 
-        Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(IdentityName: null, Principal: principal, Slot: 2, WireProtocolKey: WorldProtocol.WireProtocolKey)).Accepted);
+        Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(IdentityName: null, Principal: principal, Slot: 2)).Accepted);
         var first = fixture.Server.Body(index: 0)!;
         var second = fixture.Server.Body(index: 1)!;
         var arriving = fixture.Server.Body(index: 2)!;
@@ -265,7 +265,7 @@ public sealed class WorldRigidDynamicsLawTests {
         using var fixture = Fixtures.FreshServer(definition: FallingRigidBallDocument());
         var seat = Principal.Seat(slot: 0);
 
-        Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(seat, seat.Index, null, WorldProtocol.WireProtocolKey)).Accepted);
+        Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(seat, seat.Index, null)).Accepted);
         var ball = fixture.Server.Body(index: 0)!;
 
         Assert.True(condition: ball.IsRigid);
@@ -284,7 +284,7 @@ public sealed class WorldRigidDynamicsLawTests {
         using var fixture = Fixtures.FreshServer(definition: FallingRigidBallDocument());
         var seat = Principal.Seat(slot: 0);
 
-        Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(seat, seat.Index, null, WorldProtocol.WireProtocolKey)).Accepted);
+        Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(seat, seat.Index, null)).Accepted);
         var ball = fixture.Server.Body(index: 0)!;
 
         Assert.True(condition: ball.IsRigid);
@@ -300,7 +300,7 @@ public sealed class WorldRigidDynamicsLawTests {
         using var fixture = Fixtures.FreshServer(definition: FallingRigidBallDocument());
         var seat = Principal.Seat(slot: 0);
 
-        Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(seat, seat.Index, null, WorldProtocol.WireProtocolKey)).Accepted);
+        Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(seat, seat.Index, null)).Accepted);
         var ball = fixture.Server.Body(index: 0)!;
 
         ball.Pose(pitchRadians: 0f, rollRadians: 0f, x: 0f, y: FloorTopY, yawRadians: 0f, z: 0f);
@@ -484,15 +484,11 @@ public sealed class WorldRigidDynamicsLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             left,
             left.Index,
-            null,
-            WorldProtocol.WireProtocolKey
-        )).Accepted);
+            null        )).Accepted);
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             right,
             right.Index,
-            null,
-            WorldProtocol.WireProtocolKey
-        )).Accepted);
+            null        )).Accepted);
 
         return fixture;
     }
@@ -531,9 +527,7 @@ public sealed class WorldRigidDynamicsLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             seat,
             seat.Index,
-            null,
-            WorldProtocol.WireProtocolKey
-        )).Accepted);
+            null        )).Accepted);
 
         var box = fixture.Server.Body(index: 0)!;
         var baseRestY = (FloorTopY + BoxHalfExtents.Y);
@@ -604,15 +598,11 @@ public sealed class WorldRigidDynamicsLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             left,
             left.Index,
-            null,
-            WorldProtocol.WireProtocolKey
-        )).Accepted);
+            null        )).Accepted);
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             right,
             right.Index,
-            null,
-            WorldProtocol.WireProtocolKey
-        )).Accepted);
+            null        )).Accepted);
 
         var tipped = fixture.Server.Body(index: 0)!;
         var control = fixture.Server.Body(index: 1)!;
@@ -826,9 +816,7 @@ public sealed class WorldRigidDynamicsLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             seat,
             seat.Index,
-            null,
-            WorldProtocol.WireProtocolKey
-        )).Accepted);
+            null        )).Accepted);
 
         var box = fixture.Server.Body(index: 0)!;
 
@@ -913,9 +901,7 @@ public sealed class WorldRigidDynamicsLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             left,
             left.Index,
-            null,
-            WorldProtocol.WireProtocolKey
-        )).Accepted);
+            null        )).Accepted);
 
         var ball = fixture.Server.Body(index: 0)!;
 

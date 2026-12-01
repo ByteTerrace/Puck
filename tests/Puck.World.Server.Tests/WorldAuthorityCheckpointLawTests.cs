@@ -251,9 +251,7 @@ public sealed class WorldAuthorityCheckpointLawTests {
         _ = fixture.Server.ApplySession(request: new SessionRequest.Join(
             IdentityName: null,
             Principal: Principal.Seat(slot: 0),
-            Slot: 0,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        ));
+            Slot: 0        ));
         _ = fixture.Server.Population.SetSimulatedCount(count: 3);
 
         for (var tick = 0; (tick < 625); tick++) {
@@ -343,9 +341,7 @@ public sealed class WorldAuthorityCheckpointLawTests {
         _ = fixture.Server.ApplySession(request: new SessionRequest.Join(
             IdentityName: null,
             Principal: Principal.Seat(slot: 0),
-            Slot: 0,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        ));
+            Slot: 0        ));
 
         for (var tick = 0; (tick < 12); tick++) {
             fixture.Step();

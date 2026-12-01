@@ -34,9 +34,8 @@ public sealed partial class WorldCompileSession {
             return null;
         }
     }
-    // Hash while writing the atomic file; no entry-sized staging buffer or copy is needed.
-    private void WritePersisted(string key, Action<BinaryWriter> write, string? identity = null) {
-        identity ??= CompilerIdentity;
+    // Hash while writing the atomic file; no entry-sized staging buffer or copy is needed. Only ScheduleWrite calls it.
+    private void WritePersisted(string key, Action<BinaryWriter> write, string identity) {
         if (EntryPath(identity: identity, key: key) is not { } path) { return; }
         try {
             AtomicFile.Write(path: path, write: stream => {
@@ -63,16 +62,19 @@ public sealed partial class WorldCompileSession {
         }
     }
 
-    // A deferring session's composed images (DeferCompositionWrites) are written here, off the thread that composed
-    // them, one at a time in the order they came: a reload's recomposition holds its image in memory at once
-    // (WorldDefinitionFileSource) and never waits for the disk. A read of a composition waits for the writes queued
-    // before it, and the process waits for them as it ends.
-    private static readonly TimeSpan CompositionWritesExitDrain = TimeSpan.FromSeconds(seconds: 10);
-    private static readonly BoundedWorkQueue<Action> CompositionWrites = BoundedWorkQueue<Action>.DrainedAtExit(concurrency: 1, exitDrain: CompositionWritesExitDrain, run: static write => write());
+    // A deferring session's compiles, composed images and layers (DeferWrites) are written here, off the thread that made
+    // them, one at a time in the order they came: a reload's compile and recomposition hold what they made in memory at
+    // once (Held, WorldDefinitionFileSource) and never wait for the disk. A read of a compile or a composition waits for
+    // the writes queued before it, and the process waits for them as it ends.
+    private static readonly TimeSpan WritesExitDrain = TimeSpan.FromSeconds(seconds: 10);
+    private static readonly BoundedWorkQueue<Action> Writes = BoundedWorkQueue<Action>.DrainedAtExit(concurrency: 1, exitDrain: WritesExitDrain, run: static write => write());
 
+    private static void WaitForWrites() {
+        if (Writes.Unfinished > 0) { _ = Writes.WaitIdle(timeout: WritesExitDrain); }
+    }
     /// <inheritdoc />
     public WorldComposedDocument? ReadComposition(string key) {
-        if (CompositionWrites.Unfinished > 0) { _ = CompositionWrites.WaitIdle(timeout: CompositionWritesExitDrain); }
+        WaitForWrites();
         return ReadPersisted(key: ("composition\0" + key), read: ReadImage);
     }
 
@@ -83,7 +85,7 @@ public sealed partial class WorldCompileSession {
         ReadPersisted(identity: CompositionLayerIdentity, key: key, read: read);
 
     void IWorldCompositionStore.WriteLayer(string key, Action<BinaryWriter> write) =>
-        ScheduleCompositionWrite(() => WritePersisted(identity: CompositionLayerIdentity, key: key, write: write));
+        ScheduleWrite(identity: CompositionLayerIdentity, key: key, write: write);
     private static WorldComposedDocument ReadImage(BinaryReader reader) {
         var inputs = new CompileInput[BinaryCacheEntry.ReadCount(reader: reader)];
 
@@ -105,20 +107,24 @@ public sealed partial class WorldCompileSession {
         return new WorldComposedDocument(Chain: links, ComposedJson: json, Inputs: inputs, Reach: reach).ReadLayerIndex(reader: reader);
     }
     /// <inheritdoc />
-    /// <remarks>A session that defers its composition writes (<see cref="DeferCompositionWrites"/>) queues the image and
-    /// writes it off the calling thread; <see cref="ReadComposition"/> waits for it.</remarks>
+    /// <remarks>A session that defers its writes (<see cref="DeferWrites"/>) queues the image and writes it off the
+    /// calling thread; <see cref="ReadComposition"/> waits for it.</remarks>
     public void WriteComposition(string key, WorldComposedDocument image) {
         ArgumentNullException.ThrowIfNull(argument: image);
 
         var inputs = (image.Inputs ?? throw new ArgumentException(message: "A persistent composition requires its input facts.", paramName: nameof(image)));
-        ScheduleCompositionWrite(() => WritePersisted(key: ("composition\0" + key), write: writer => WriteImage(image: image, inputs: inputs, writer: writer)));
+        ScheduleWrite(key: ("composition\0" + key), write: writer => WriteImage(image: image, inputs: inputs, writer: writer));
     }
 
-    private void ScheduleCompositionWrite(Action write) {
-        if (Volatile.Read(location: ref m_state.DeferCompositionWrites)) {
-            CompositionWrites.Enqueue(item: write);
+    // Writes an entry now, or queues the write for a deferring session. The entry is named under the identity of the
+    // code that made it, read here before queueing, so a code update applied meanwhile never files a product under the
+    // newer code.
+    private void ScheduleWrite(string key, Action<BinaryWriter> write, string? identity = null) {
+        identity ??= CompilerIdentity;
+        if (Volatile.Read(location: ref m_state.DeferWrites)) {
+            Writes.Enqueue(item: () => WritePersisted(identity: identity, key: key, write: write));
         } else {
-            write();
+            WritePersisted(identity: identity, key: key, write: write);
         }
     }
     private static void WriteImage(WorldComposedDocument image, IReadOnlyList<CompileInput> inputs, BinaryWriter writer) {

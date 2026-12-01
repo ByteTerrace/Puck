@@ -21,10 +21,7 @@ public sealed class CompileInputWatch {
     public const int PollMilliseconds = 50;
 
     private readonly DependencyWatch<CompileInput, CompileInput?> m_watch;
-    private readonly Action? m_countStamp;
-    private readonly Action? m_countContent;
-    private long m_stampReads;
-    private long m_contentReads;
+    private readonly CompileReadMeter m_reads;
 
     /// <summary>Initializes a new instance of the <see cref="CompileInputWatch"/> class.</summary>
     /// <param name="notified">Whether the watch reads its inputs when the host notifies a change in their directories, as a
@@ -34,8 +31,7 @@ public sealed class CompileInputWatch {
     /// <param name="countContent">Counts one content read or listing in the owner's ledger, or <see langword="null"/>; it
     /// runs on a pool thread.</param>
     public CompileInputWatch(bool notified, Action? countStamp = null, Action? countContent = null) {
-        m_countStamp = countStamp;
-        m_countContent = countContent;
+        m_reads = new CompileReadMeter(countContent: countContent, countStamp: countStamp);
         m_watch = new DependencyWatch<CompileInput, CompileInput?>(read: Read, comparer: Questions, directory: (notified ? DirectoryOf : null));
     }
 
@@ -45,11 +41,12 @@ public sealed class CompileInputWatch {
     /// <summary>Gets the number of finished reads in the watch's lifetime that found a watched fact moved: one per observed
     /// save, however many files it touched.</summary>
     public int ChangedReadCount => m_watch.ChangedReadCount;
-    /// <summary>Gets the number of input stamps the watch has read in its lifetime: one per watched input per read.</summary>
-    public long StampReads => Interlocked.Read(location: ref m_stampReads);
+    /// <summary>Gets the number of file and directory stamps the watch has read in its lifetime through the compile input
+    /// door: one per watched file fact per read.</summary>
+    public long StampReads => m_reads.StampReads;
     /// <summary>Gets the number of file contents hashed and directories listed in the watch's lifetime, which a read does
     /// only for an input whose stamp moved or is too recent to trust.</summary>
-    public long ContentReads => Interlocked.Read(location: ref m_contentReads);
+    public long ContentReads => m_reads.ContentReads;
 
     private sealed class QuestionComparer : IEqualityComparer<CompileInput> {
         public bool Equals(CompileInput first, CompileInput second) => ((first.Kind == second.Kind) && PuckPaths.Comparer.Equals(x: first.Path, y: second.Path));
@@ -121,21 +118,10 @@ public sealed class CompileInputWatch {
     private static CompileInput? ReadCurrent(CompileInput input) {
         try { return input.ReadCurrent(); } catch (Exception error) when ((error is IOException or UnauthorizedAccessException)) { return null; }
     }
+    // Every read the door makes for the watch counts in the watch's meter, and nothing a compile reads meanwhile does.
     private CompileInput? Read(CompileInput input) {
-        _ = Interlocked.Increment(location: ref m_stampReads);
-        m_countStamp?.Invoke();
-        try {
-            var fact = CompileInputs.Current(query: input, read: out var read);
+        using var metered = CompileInputs.Measure(meter: m_reads);
 
-            if (read) { CountContentRead(); }
-            return fact;
-        } catch (Exception error) when ((error is IOException or UnauthorizedAccessException)) {
-            CountContentRead();
-            return null;
-        }
-    }
-    private void CountContentRead() {
-        _ = Interlocked.Increment(location: ref m_contentReads);
-        m_countContent?.Invoke();
+        return ReadCurrent(input: input);
     }
 }

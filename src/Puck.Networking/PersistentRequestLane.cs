@@ -79,6 +79,9 @@ public interface ILaneProtocol<TRequestKind, TResponseKind>
 /// detail saying it may or may not have been applied, and the caller reconciles. A queued request that later
 /// succeeds clears the backoff window outright, so a lane that demonstrably recovered reports
 /// <see cref="IsAvailable"/> again at once.</para>
+/// <para>A peer that refuses this build's wire identity (<see cref="Peers.PeerRefusal.IdentityMismatch"/>) is not
+/// unreachable: the request is answered <see cref="WireRefusal.IdentityMismatch"/> naming both identities, without a
+/// retry or backoff, and every later request to that route is answered the same without dialing.</para>
 /// <para>Every attempt runs under one per-request deadline (the constructor's <c>requestTimeout</c>) that covers
 /// connecting, Hello, authentication, the request write, and the response read together. A deadline that expires
 /// before the request write began — during connect, Hello, or authentication — counts as a connect failure and takes
@@ -130,6 +133,9 @@ public sealed class PersistentRequestLane<TRequestKind, TResponseKind> : IDispos
     // The description of the route most recently sampled by the worker, kept so the worker's own last words (the
     // catch-all and the abandoned-request drain) never have to call back into the caller's route delegate.
     private string m_routeDescription = string.Empty;
+    // The route whose peer refused this build's wire identity, and the refusal it answered with. Every later request
+    // to that route answers it without dialing: no reconnect makes two builds agree. A republished route dials again.
+    private (string Route, string Detail)? m_mismatch;
 
     /// <summary>Initializes a new instance of the <see cref="PersistentRequestLane{TRequestKind,TResponseKind}"/> class
     /// and starts its background worker.</summary>
@@ -327,6 +333,10 @@ public sealed class PersistentRequestLane<TRequestKind, TResponseKind> : IDispos
             route = m_route();
             m_routeDescription = route.Description;
 
+            if ((m_mismatch is { } mismatch) && string.Equals(a: mismatch.Route, b: route.Description, comparisonType: StringComparison.Ordinal)) {
+                return Mismatched(detail: mismatch.Detail, route: route);
+            }
+
             // One deadline per attempt, over connect + Hello + authenticate + write + read together. Every decision
             // about whether the LANE is closing tests the lifetime token (ct), never this one.
             using var deadline = new OperationDeadline(
@@ -345,6 +355,12 @@ public sealed class PersistentRequestLane<TRequestKind, TResponseKind> : IDispos
 
                 if (ct.IsCancellationRequested) {
                     break;
+                }
+
+                if (Peers.PeerWireProtocol.IsIdentityMismatch(exception: exception, failure: out var refused)) {
+                    m_mismatch = (route.Description, refused.Detail);
+
+                    return Mismatched(detail: refused.Detail, route: route);
                 }
 
                 if (deadline.Token.IsCancellationRequested) {
@@ -481,6 +497,11 @@ public sealed class PersistentRequestLane<TRequestKind, TResponseKind> : IDispos
             refusal: WireRefusal.LaneUnavailable
         );
     }
+    private static LaneResponse<TResponseKind> Mismatched(string detail, LaneRoute route) =>
+        LaneResponse<TResponseKind>.Refused(
+            detail: $"'{route.Description}' runs another build and is not dialed again — {detail}",
+            refusal: WireRefusal.IdentityMismatch
+        );
     private LaneResponse<TResponseKind> TimedOut(PendingRequest request, LaneRoute route, bool written) =>
         LaneResponse<TResponseKind>.Refused(
             detail: (written

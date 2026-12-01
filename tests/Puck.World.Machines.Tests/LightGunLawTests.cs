@@ -114,9 +114,7 @@ public sealed class LightGunLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             IdentityName: null,
             Principal: seat,
-            Slot: 0,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            Slot: 0        )).Accepted);
 
         return seat;
     }

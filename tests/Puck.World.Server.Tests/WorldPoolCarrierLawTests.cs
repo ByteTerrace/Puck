@@ -15,9 +15,7 @@ public sealed class WorldPoolCarrierLawTests {
             Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
                 Principal: actor,
                 Slot: actor.Index,
-                IdentityName: null,
-                WireProtocolKey: WorldProtocol.WireProtocolKey
-            )).Accepted);
+                IdentityName: null            )).Accepted);
         }
     }
 
