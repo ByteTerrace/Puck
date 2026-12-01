@@ -683,7 +683,6 @@ and is reached through a portal on level 3 of the gallery:
   - **Shared work:** this builds on the camera-subjects lane (cameras that ride moving subjects, the in-world camera
     operator), so a filming companion is that operator, never a second one.
   - **Proof:** a running route keeps everything moving at once.
-  - Gallery integration comes in a separate pass.
 - **Dense forest lab:** the debug world's forest (`worlds/debug/forest*.puck`
   and `forest.md`, with [dense landscapes](#dense-landscapes)) as a forest
   dense enough to stress instancing, streaming, shadows, foliage and its
