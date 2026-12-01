@@ -228,6 +228,13 @@ own branch (AGENTS.md, "Partner machines are peer leads"). The owner's intent is
 the lead's lanes build, the lanes fix what the partner's readings find, and whoever needs a shared
 tool (the CLI, the `puck` MCP server, the benchmark) to work better improves it.
 
+**A partner session stays free to talk** (the owner's ruling). A partner's own session doesn't build,
+boot or test itself unless the owner gives it a direct command. It stays free to answer the lead and
+the owner, and its lanes do the work. At most one of its lanes at a time builds or runs a World; every
+other lane does work that needs no build or test (research, documentation, reading code). The lead
+briefs a fresh partner session with the current state, the channel protocol and these limits, and
+launches no partner work until the owner has agreed it.
+
 **What the lead checks, and when:**
 
 - **Review-only classes early, never gating.** A change in a class
