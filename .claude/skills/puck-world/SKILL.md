@@ -999,7 +999,8 @@ worktree boot falls back to the committed test cartridges.
   those, read what the display presented: `puck_capture_frame` with
   `mode: "presented"` and `frames: 8` (optionally a `region`), or
   `world.screenshot <path.png> presented 8`, which report each frame's changed
-  pixels and luma change against the one before
+  pixels and luma change against the one before, and the burst's per-pixel
+  luma range with a map; that range count is the flicker instrument
   ([console](references/console.md#settled-stills-and-presented-bursts)).
 - **A look judgement states its conditions** (the owner's ruling). A debug-set
   world's day runs (the gallery roots import `day-alone`), its bakes and

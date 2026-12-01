@@ -24,6 +24,9 @@ public sealed record FrameCaptureResult(string Path, Exception? Error, ulong? Ti
     /// <summary>Gets the host's settled-state stamp (<see cref="MeasurementState.Stamp"/>) read when the capture was
     /// taken, or <see langword="null"/> when none was recorded.</summary>
     public string? MeasurementStamp { get; init; }
+    /// <summary>Gets a presented burst's per-pixel luma range over its frames, or <see langword="null"/> for a capture of
+    /// fewer than two frames, a settled capture and one that failed.</summary>
+    public PresentedFrameRange? Range { get; init; }
 }
 /// <summary>One process-local capture request, forwarded unchanged through a render chain. Arming and serving
 /// happen on the render host's pump. Workers may await <see cref="Completion"/>; cancelling that wait does not
@@ -47,6 +50,8 @@ public sealed class FrameCaptureRequest {
     private int m_claimed;
     private long m_lastPresentation = -1;
     private (byte[] Rgba, int Width, int Height)? m_previous;
+    private readonly PresentedFrameRangeAccumulator m_range = new();
+    private Action<string, byte[], int, int>? m_encode;
 
     /// <summary>Creates an unserved settled request (<see cref="FrameCaptureMode.Settled"/>). The caller owns directory
     /// creation and path policy.</summary>
@@ -213,11 +218,16 @@ public sealed class FrameCaptureRequest {
 
         m_pending.Wait();
         m_previous = (rgba, width, height);
+        m_encode = encode;
         m_frames.Add(item: Task.Run(function: () => {
             try {
                 var delta = ((previous is null)
                     ? null
                     : PresentedFrameDelta.Of(current: rgba, height: height, previous: previous, region: region, width: width));
+
+                if (Frames > 1) {
+                    m_range.Add(height: height, region: region, rgba: rgba, width: width);
+                }
 
                 encode(arg1: path, arg2: rgba, arg3: width, arg4: height);
 
@@ -352,6 +362,18 @@ public sealed class FrameCaptureRequest {
             }
         }
 
+        PresentedFrameRange? range = null;
+
+        if (error is null) {
+            var extension = System.IO.Path.GetExtension(path: Path);
+
+            try {
+                range = m_range.Finish(encode: m_encode, mapPath: $"{Path[..(Path.Length - extension.Length)]}-range{extension}");
+            } catch (Exception exception) {
+                error = exception;
+            }
+        }
+
         m_completion.SetResult(result: new FrameCaptureResult(
             Error: error,
             Frame: ((frames.Count > 0) ? ((ulong)frames[0].Rendered) : null),
@@ -360,6 +382,7 @@ public sealed class FrameCaptureRequest {
         ) {
             MeasurementStamp = MeasurementStamp,
             Presented = ((error is null) ? frames : []),
+            Range = ((error is null) ? range : null),
             Region = Region,
         });
     }

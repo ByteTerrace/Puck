@@ -213,7 +213,7 @@ internal sealed class WorldUiCommandModule(IServerLink link, WorldCaptureSchedul
         _ = request.Completion.ContinueWith(
             continuationAction: static (completed, state) => Console.Error.WriteLine(value: ((completed.Result.Error is { } error)
                 ? $"[capture] refused {state}: {error.Message}"
-                : PresentedFrameReport.Format(frames: completed.Result.Presented, region: completed.Result.Region, measurementStamp: completed.Result.MeasurementStamp))),
+                : PresentedFrameReport.Format(frames: completed.Result.Presented, region: completed.Result.Region, measurementStamp: completed.Result.MeasurementStamp, range: completed.Result.Range))),
             scheduler: TaskScheduler.Default,
             state: path
         );
