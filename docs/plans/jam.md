@@ -56,15 +56,22 @@ standard module the lab, the gallery and any author compose.
    - On the Steam Machine the low-budget shadow lattice does not recover when the budget returns.
    - The gallery never settles at `gallery.time 0.6`, reading `moving-relight-behind` with the day held, on the 2060
      and the Steam Machine.
-4. **Gallery frame time.** The gallery is GPU-bound far over the bar: about 63 ms on the RTX 2060 and 51–61 ms on the
+4. **Exhibit colour and visibility.**
+   - A palette slot reached only through a jitter material variant is pruned from the creation's material table. The
+     variant's cubes then fall back to an unnamed default material, so `shape-jitter-tumble`'s blue and `shape-jitter`'s
+     colours change by display and by boot. The README hero was captured with a temporary hidden shape referencing slot
+     4; keep variant-reachable slots instead.
+   - `shape-volume-flow` (the jetpack's flow volume) shows only its base from across the nave.
+   - A red lighting smear crosses the top-floor wall between the portal frames at morning and evening sun.
+5. **Gallery frame time.** The gallery is GPU-bound far over the bar: about 63 ms on the RTX 2060 and 51–61 ms on the
    Steam Machine. Probes, glass and views lead the Steam Machine's timing. The Steam Machine also draws stair-stepped
    sun-shadow edges in the light lab at the default budget.
-5. **State exposure for the table work.** `agy-odds` builds exact outcome odds and a proven-bound multiset fingerprint
+6. **State exposure for the table work.** `agy-odds` builds exact outcome odds and a proven-bound multiset fingerprint
    in `worlds/debug/labs/odds.puck`. When it hands back, a second lane exposes windowed aggregates (`SlidingAggregate`),
    evenly spread draws (`StratifiedShuffle`, `LowDiscrepancy`, `DigitalNetSampler`) and display fractions
    (`SimplestRational`) in a companion lab. Constraint solving (`BooleanSatisfiability`) is designed with the first
    puzzle-style table; event-stream patterns and set sketches (`BottomKSketch`) wait for a consumer.
-6. **The README** is finalized with the owner; its three shots are on `lead/next`.
+7. **The README** is finalized with the owner; its three shots are on `lead/next`.
 
 ## Landed
 

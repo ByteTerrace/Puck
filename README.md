@@ -13,7 +13,7 @@ players see, cross and act between them.
 
 <p align="center">
   <img src="docs/assets/readme/gallery-jitter-tumble.jpg" width="100%"
-       alt="A low view across the gallery's ground floor: a cloud of tumbling blue and orange cubes hangs above a shape-catalogue console, with a bough of the central tree sweeping overhead, teal arcades and rainbow lattice railings behind, and the sunlit tiled floor reflecting it all.">
+       alt="A low view across the gallery's ground floor at dusk: a cloud of tumbling blue and orange cubes hangs above a shape-catalogue console, with a bough of the central tree sweeping overhead, a glowing portal arch and rainbow lattice railings behind, and the tiled floor reflecting it all.">
 </p>
 <p align="center">
   <img src="docs/assets/readme/gallery-tree-nave.jpg" width="49%"
