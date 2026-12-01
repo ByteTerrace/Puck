@@ -82,6 +82,19 @@ public sealed partial class WorldFramePresenter {
 
         return false;
     }
+    /// <summary>Gets the delivered tick of the world the first joined seat sees (<see cref="WorldContinuum.PresentedTick"/>),
+    /// or the boot client's tick when no seat is joined: the tick a frame's capture names as the one it shows.</summary>
+    public ulong PresentedTick {
+        get {
+            for (var slot = 0; (slot < PlayerRoster.MaxSlots); slot++) {
+                if (m_client.Roster.IsJoined(slot: slot)) {
+                    return m_continuum.PresentedTick(slot: slot);
+                }
+            }
+
+            return m_continuum.Tick;
+        }
+    }
     /// <summary>Sets the audiences the presentation's own world draws beside its own viewers
     /// (<see cref="WorldSceneEmitter.SetAudienceOverlays"/>). Call it on the frame thread, before the frame's capture.</summary>
     /// <param name="overlays">The overlays, each audience once.</param>

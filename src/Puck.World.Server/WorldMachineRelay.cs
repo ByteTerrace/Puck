@@ -508,10 +508,6 @@ public sealed class WorldMachineReplica : IDisposable {
     // The worker's alone.
     private IWorldMachineHost? m_host;
     private ulong m_epoch;
-    private long m_steps;
-    private long m_images;
-    private long m_digests;
-    private long m_differences;
     private string? m_fault;
     private WorldMachinePresentation? m_presentation;
     private volatile bool m_disposed;
@@ -546,11 +542,6 @@ public sealed class WorldMachineReplica : IDisposable {
     public void Deliver(WorldMachineRelayRecord record) {
         if (!m_disposed) { m_replay.Enqueue(item: record); }
     }
-    /// <summary>Describes the replica in one line: its images, replayed steps, digests compared and differences, and
-    /// the records it has still to replay.</summary>
-    /// <returns>The description.</returns>
-    public string Describe() => $"images {Interlocked.Read(location: ref m_images)} steps {Interlocked.Read(location: ref m_steps)} digests {Interlocked.Read(location: ref m_digests)} differences {Interlocked.Read(location: ref m_differences)} behind {Behind}{((Fault is { } fault) ? $" fault {fault}" : "")}";
-
     // Replays one record on the worker and publishes the presentation it leaves. The null record is Dispose's: the
     // worker retires the host it owns.
     private void Replay(WorldMachineRelayRecord? record) {
@@ -577,7 +568,6 @@ public sealed class WorldMachineReplica : IDisposable {
                     Fail(reason: $"a step record did not replay ({failure})");
                     return;
                 }
-                _ = Interlocked.Add(location1: ref m_steps, value: steps);
                 WorldProjectionWork.Count(kind: WorldProjectionWork.MachineStepsReplayed, amount: steps);
                 if (record.Digests.Count > 0) {
                     Compare(digests: record.Digests, host: host);
@@ -599,7 +589,6 @@ public sealed class WorldMachineReplica : IDisposable {
             host.AdoptReplica(image: image);
             m_host = host;
             Volatile.Write(location: ref m_fault, value: null);
-            _ = Interlocked.Increment(location: ref m_images);
             WorldProjectionWork.Count(kind: WorldProjectionWork.MachineImagesAdopted);
         } catch (Exception exception) when (exception is InvalidDataException or InvalidOperationException or ArgumentException or MachineContentException) {
             host?.Dispose();
@@ -613,10 +602,8 @@ public sealed class WorldMachineReplica : IDisposable {
         for (var index = 0; (!differs && (index < digests.Count)); index++) {
             differs = !string.Equals(a: held[index].Key, b: digests[index].Key, comparisonType: StringComparison.Ordinal) || (held[index].Value != digests[index].Value);
         }
-        _ = Interlocked.Increment(location: ref m_digests);
         if (differs) {
             // An engine defect (AGENTS.md rule 4), never smoothed over: counted, and the replica waits for a new image.
-            _ = Interlocked.Increment(location: ref m_differences);
             WorldProjectionWork.Count(kind: WorldProjectionWork.MachineDigestDifferences);
             Fail(reason: "its state differs from the authority's");
         }

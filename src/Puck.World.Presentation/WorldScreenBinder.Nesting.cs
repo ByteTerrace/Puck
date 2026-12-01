@@ -297,7 +297,9 @@ public sealed partial class WorldScreenBinder {
             if (WorldTextCatalog.Unheld(definition: definition) is { } fault) {
                 _ = builder.Append(value: $" text-fault {fault}");
             }
-            AppendMachineScreens(builder: builder, definition: definition, machines: MachinesOf(world: endpoint.Authority));
+            // The world a routed scene of this endpoint resolves its machines in (WorldRoutedScene.Authority, the
+            // endpoint's identity), so this listing reads what a windowed host's screens would sample.
+            AppendMachineScreens(builder: builder, definition: definition, machines: MachinesOf(world: endpoint.Identity));
             AppendSessionScreens(builder: builder, definition: definition, world: endpoint.Identity);
         }
     }

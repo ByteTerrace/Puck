@@ -7,9 +7,9 @@ namespace Puck.World.Client;
 
 /// <summary>
 /// A session view's <see cref="IWorldStampSource"/>: the destination's <see cref="WorldSessionMirror"/> read as the
-/// world a <see cref="WorldCreationInstances"/> roots its stamps on. A body's pose is the mirror's interpolated one, the same
-/// blend <see cref="WorldSessionSceneEmitter"/> packs its avatars at (see
-/// <see cref="WorldSessionMirror.InterpolationAlpha"/>), so a stamp riding a body stays on it.
+/// world a <see cref="WorldCreationInstances"/> roots its stamps on. A body's pose is the mirror's presented one
+/// (<see cref="WorldSessionMirror.PresentedPosition"/>), the pose a camera following the body reads too, so a stamp riding a
+/// body stays on it.
 /// </summary>
 public sealed class WorldSessionStampSource : IWorldStampSource {
     private readonly WorldSessionMirror m_mirror;
@@ -60,6 +60,9 @@ public sealed class WorldSessionStampSource : IWorldStampSource {
     private readonly GpuUploadRuns m_delivered = new(capacity: GpuRegion.MaxCopyRuns);
     private readonly List<int> m_moving = [];
     private float m_alpha = float.NaN;
+    // The bodies a seat presented at its own pose at the presented-pose revision this journal last read.
+    private readonly List<int> m_presented = [];
+    private int m_presentedRevision;
 
     /// <inheritdoc/>
     /// <remarks>A journal frame names the bodies the mirror's deliveries changed since the last frame
@@ -83,6 +86,15 @@ public sealed class WorldSessionStampSource : IWorldStampSource {
                 m_alpha = alpha;
                 m_mirror.CopyMovingBodies(bodies: m_moving);
             }
+            // A body a seat presents at its own pose moves on the seat's clock, so a set or withdrawn pose owes its row,
+            // the bodies presented before the change as well as after it.
+            if (m_mirror.PresentedPoseRevision != m_presentedRevision) {
+                m_presentedRevision = m_mirror.PresentedPoseRevision;
+                m_moving.AddRange(collection: m_presented);
+                m_presented.Clear();
+                m_mirror.CopyPresentedPoseBodies(bodies: m_presented);
+                m_moving.AddRange(collection: m_presented);
+            }
             if (whole || (m_delivered.Count > 0) || (m_moving.Count > 0)) {
                 m_bodyChanges.Begin(everything: whole, rows: EntityCapacity);
                 if (!whole) {
@@ -101,11 +113,7 @@ public sealed class WorldSessionStampSource : IWorldStampSource {
     /// <inheritdoc/>
     public WorldLook Look(int index) => m_mirror.Look(index: index);
     /// <inheritdoc/>
-    public Quaternion Orientation(int index) => WorldPoseInterpolation.Orientation(
-        alpha: m_mirror.InterpolationAlpha,
-        previous: m_mirror.PreviousOrientation(index: index),
-        current: m_mirror.CurrentOrientation(index: index)
-    );
+    public Quaternion Orientation(int index) => m_mirror.PresentedOrientation(index: index);
     /// <inheritdoc/>
     public string? PlacementId(int index) => m_mirror.PlacementId(index: index);
     /// <inheritdoc/>
@@ -115,11 +123,7 @@ public sealed class WorldSessionStampSource : IWorldStampSource {
     public WorldPoseCarries Carries => m_mirror.Carries;
 
     /// <inheritdoc/>
-    public Vector3 Position(int index) => WorldPoseInterpolation.Position(
-        alpha: m_mirror.InterpolationAlpha,
-        previous: m_mirror.PreviousPosition(index: index),
-        current: m_mirror.CurrentPosition(index: index)
-    );
+    public Vector3 Position(int index) => m_mirror.PresentedPosition(index: index);
     /// <inheritdoc/>
     public bool TryInhabitantBody(string placementId, out int index) => m_mirror.TryInhabitantBody(
         index: out index,
