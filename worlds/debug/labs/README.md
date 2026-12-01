@@ -583,3 +583,26 @@ instead of a second rule behind the same gate.
 
 `ConstraintLabTests` (`tests/Puck.World.Transpiler.Tests`) drives the same rows
 headlessly.
+
+### Odds
+
+[odds.puck](odds.puck): exact chance algebra (`GeneratingFunction` via NTT and
+`MultisetFingerprint` via Schwartz–Zippel) proved at four tables built from
+[chance-tables.puck](../../standard/chance-tables.puck) on a studio floor under
+a held midday:
+
+- `dice`: exact 3d6 counts, tail probabilities and expected value (`odds(...)`)
+  beside 2,400 seeded 3d6 trials drawn from the same `d6` generator;
+- `deck`: exact 52-card 2-card hand odds without replacement (`odds(...)` over
+  `valueDeck`), live 6-card bag odds (`bagOdds(...)` over `deckLiveBag`), and
+  150 seeded without-replacement hands;
+- `search`: an `ArenaSearch` job (`wagerExpectation`) with `chance { row:
+  wagerRoll, atDepth: 1, draws: 4 }` collapsing 4d6 (1,296 tuples -> 21 sums)
+  and folding its affine expectation in closed form to choose the roll (14) over
+  a guaranteed 13;
+- `fingerprint`: Schwartz–Zippel multiset fingerprints (`fingerprint(...)`,
+  `fingerprintAdd`, `fingerprintRemove`, `fingerprintUnion`) agreeing across
+  forward order, reverse order, disjoint-half union, and add/remove round-trip.
+
+Places: `hero` / `odds` facing all four tables, plus `dice`, `deck`, `search`
+and `fingerprint` (`debug.go <place>`).
