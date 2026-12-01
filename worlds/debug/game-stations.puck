@@ -15,9 +15,9 @@
 // stands its stations by
 //
 //   - expanding the world's part over its list of stations, `gameStationSet(stations: …)` at its top level where its
-//     body order wants the cards; a world with other than `gameStationSeats` local seats passes its count as
-//     `seats: <n>`, which the chairs read, and a world whose stations play chess against themselves passes each station's
-//     `autoplay` (chess-station.puck's `chessStationState`);
+//     body order wants the cards, and a world whose stations play chess against themselves passes each station's
+//     `autoplay` (chess-station.puck's `chessStationState`); a chair plays for whoever holds it, a local seat or a seat
+//     playing from another machine;
 //   - declaring the chess game's three vocabularies (`PieceKind`, `MoveKind`, `TurnColor`, chess.puck's header) in its
 //     own `state` block, since a template cannot carry them;
 //   - and sizing its population for every body its stations may stand at once: `gameStationBodies` a station.
@@ -60,7 +60,7 @@ let rootStation = { id: "station", at [0, -0.5, 0] }
 // settled pieces, the doors and the play write the cells, and the holodeck stands the bodies where the cells say), then
 // patience's chair and status line. The world still declares the chess vocabularies itself (this file's header) and sizes
 // its population for `gameStationBodies` a station.
-template gameStationSet(stations, holodeck = true, autoplay = null, seats = gameStationSeats) {
+template gameStationSet(stations, holodeck = true, autoplay = null) {
   commands: gameStationSetCommands(stations)
 
   patienceDeck()
@@ -106,7 +106,7 @@ template gameStationSet(stations, holodeck = true, autoplay = null, seats = game
   solitaireGame()
   patienceSetRules(holodeck: holodeck)
 
-  gameStationRules(catalog: gameStationCatalog, seats: seats)
+  gameStationRules(catalog: gameStationCatalog)
 
   chessJudge(settleTicks: chessGameSettleTicks)
   chessComputer(settleTicks: chessGameSettleTicks)
@@ -184,7 +184,7 @@ template gameStationRoom(stations, seats = gameStationSeats, extraBodies = 0, au
     }
   }
 
-  gameStationSet(stations: stations, autoplay: autoplay, seats: seats)
+  gameStationSet(stations: stations, autoplay: autoplay)
 }
 
 // The console's commands over every station: `station.game`, a chess move, and the patience games' deals and moves.

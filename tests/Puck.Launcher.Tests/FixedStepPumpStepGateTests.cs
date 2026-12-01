@@ -565,12 +565,13 @@ public sealed class FixedStepPumpStepGateTests {
     [InlineData(3UL, 2)]
     [InlineData(8UL, 1)]
     [Theory]
-    public void ABurstStopsOnceItHasSpentOneStepsPeriodOfWallTimeAndShedsTheRest(ulong costQuarters, int expectedSteps) {
+    public void ABurstStopsOnceItHasSpentOneStepsPeriodOfWallTimeAndOwesTheRestUpToItsBound(ulong costQuarters, int expectedSteps) {
         var (pump, simulation, router) = NewPump(
             beforeStep: null,
             mayStep: null,
             stepCostTicks: ((costQuarters * StepTicks) / 4UL)
         );
+        var owedPerFrame = (((8UL - ((ulong)expectedSteps)) * StepTicks) + 7UL);
 
         using (router) {
             for (var frame = 1; (frame <= 3); frame++) {
@@ -582,20 +583,31 @@ public sealed class FixedStepPumpStepGateTests {
                         stepTicks: StepTicks
                     )
                 );
-                // Nothing shed is owed: the next call steps only what its own interval brings, and the capture pin
-                // moved by every shed step, so input stays due now.
+                // What the call did not take stays owed for the calls after it, and nothing is shed under an
+                // unbounded pump, so the capture pin stays where it was.
                 Assert.Equal(
-                    expected: (((ulong)frame) * 7UL),
+                    expected: (((ulong)frame) * owedPerFrame),
                     actual: pump.AccumulatorTicks
                 );
                 Assert.Equal(
-                    expected: ((((ulong)frame) * (8UL - ((ulong)expectedSteps))) * StepTicks),
+                    expected: 0UL,
                     actual: pump.CaptureOriginTicks
                 );
             }
             Assert.Equal(
                 expected: (3UL * ((ulong)expectedSteps) * StepTicks),
                 actual: pump.ElapsedTicks
+            );
+
+            // A bound sheds the whole steps owed past it, keeping the phase within a step, and rebases the pin by them.
+            var owed = (3UL * owedPerFrame);
+            var bound = (2UL * StepTicks);
+            var shed = ((owed > bound) ? Math.Min(val1: (((owed - bound) + (StepTicks - 1UL)) / StepTicks), val2: (owed / StepTicks)) : 0UL);
+
+            _ = pump.Advance(deltaTicks: 0UL, maxFrameTicks: bound, stepTicks: StepTicks);
+            Assert.Equal(
+                expected: (shed * StepTicks),
+                actual: pump.CaptureOriginTicks
             );
         }
     }

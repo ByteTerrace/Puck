@@ -963,6 +963,80 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldInh
     /// <summary>The entity's latest-tick render position (the other interpolation endpoint).</summary>
     /// <param name="index">The 0-based entity index.</param>
     public Vector3 CurrentPosition(int index) => m_poses.CurrentPosition(index: index);
+    /// <summary>Returns the position a presentation draws an entity at this frame: the pose its seat presents it at
+    /// (<see cref="PresentPose"/>) when one does, else its previous and current delivered positions blended by
+    /// <see cref="InterpolationAlpha"/>. Every reader of the world's presented bodies (its scene's stamps, a camera
+    /// following a body) reads this one pose.</summary>
+    /// <param name="index">The 0-based entity index.</param>
+    /// <returns>The presented position.</returns>
+    public Vector3 PresentedPosition(int index) => (TryPresentedPose(index: index, pose: out var shown)
+        ? shown.Position
+        : WorldPoseInterpolation.Position(alpha: InterpolationAlpha, current: CurrentPosition(index: index), previous: PreviousPosition(index: index)));
+    /// <summary>Returns the orientation a presentation draws an entity at this frame, as <see cref="PresentedPosition"/>
+    /// reads its position.</summary>
+    /// <param name="index">The 0-based entity index.</param>
+    /// <returns>The presented orientation, normalized.</returns>
+    public Quaternion PresentedOrientation(int index) => (TryPresentedPose(index: index, pose: out var shown)
+        ? shown.Orientation
+        : WorldPoseInterpolation.Orientation(alpha: InterpolationAlpha, current: CurrentOrientation(index: index), previous: PreviousOrientation(index: index)));
+    /// <summary>Sets the pose a seat presents one of this world's bodies at this frame (its prediction, eased), which
+    /// <see cref="PresentedPosition"/> and <see cref="PresentedOrientation"/> read in place of the delivered blend until
+    /// <see cref="WithdrawPresentedPose"/>. Presentation only, never simulation state. Safe from any thread.</summary>
+    /// <param name="index">The 0-based entity index.</param>
+    /// <param name="position">The presented position.</param>
+    /// <param name="orientation">The presented orientation, normalized.</param>
+    public void PresentPose(int index, Vector3 position, Quaternion orientation) {
+        lock (m_presentedGate) {
+            if (!m_presentedPoses.TryGetValue(key: index, value: out var shown) || (shown.Position != position) || (shown.Orientation != orientation)) {
+                m_presentedPoses[index] = (position, orientation);
+                Volatile.Write(location: ref m_presentedCount, value: m_presentedPoses.Count);
+                _ = Interlocked.Increment(location: ref m_presentedPoseRevision);
+            }
+        }
+    }
+    /// <summary>Withdraws the pose a seat presented a body at (<see cref="PresentPose"/>), so the body is drawn at its
+    /// delivered blend again. Safe from any thread.</summary>
+    /// <param name="index">The 0-based entity index.</param>
+    public void WithdrawPresentedPose(int index) {
+        lock (m_presentedGate) {
+            if (m_presentedPoses.Remove(key: index)) {
+                Volatile.Write(location: ref m_presentedCount, value: m_presentedPoses.Count);
+                _ = Interlocked.Increment(location: ref m_presentedPoseRevision);
+            }
+        }
+    }
+    /// <summary>Gets the revision of the presented poses (<see cref="PresentPose"/>), which moves whenever one is set to a
+    /// new pose or withdrawn.</summary>
+    public int PresentedPoseRevision => Volatile.Read(location: ref m_presentedPoseRevision);
+    /// <summary>Adds every body a seat presents at its own pose (<see cref="PresentPose"/>) to a list.</summary>
+    /// <param name="bodies">The list the bodies' indices are added to.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="bodies"/> is <see langword="null"/>.</exception>
+    public void CopyPresentedPoseBodies(List<int> bodies) {
+        ArgumentNullException.ThrowIfNull(argument: bodies);
+        lock (m_presentedGate) {
+            foreach (var index in m_presentedPoses.Keys) {
+                bodies.Add(item: index);
+            }
+        }
+    }
+    // A body's presented pose, read without the gate while no seat presents one, which is every world but the one a
+    // remote seat is presented in.
+    private bool TryPresentedPose(int index, out (Vector3 Position, Quaternion Orientation) pose) {
+        if (Volatile.Read(location: ref m_presentedCount) == 0) {
+            pose = default;
+
+            return false;
+        }
+        lock (m_presentedGate) {
+            return m_presentedPoses.TryGetValue(key: index, value: out pose);
+        }
+    }
+    // The bodies a seat presents at its own pose, their count read without the gate, and the revision that names a change
+    // to them.
+    private readonly Lock m_presentedGate = new();
+    private readonly Dictionary<int, (Vector3 Position, Quaternion Orientation)> m_presentedPoses = [];
+    private int m_presentedCount;
+    private int m_presentedPoseRevision;
 
     // Adopts a delivered definition through the state view, the mirror's one door for documents, and publishes it with
     // its version as one pair; the same pair delivered again is kept, so a repeated delivery allocates nothing. Returns

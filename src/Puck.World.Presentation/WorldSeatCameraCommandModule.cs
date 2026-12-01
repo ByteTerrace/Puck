@@ -117,7 +117,7 @@ public sealed class WorldSeatCameraCommandModule(WorldClient client, PlayerRoste
         void Add(string key, FormattableString value) => fields.Add(item: new(key: key, value: value.ToString(formatProvider: invariant)));
         static string Flag(bool value) => (value ? "true" : "false");
 
-        Add(key: "tick", value: $"{continuum.Tick}");
+        Add(key: "tick", value: $"{continuum.PresentedTick(slot: slot)}");
         Add(key: "source", value: $"{(presented.Present ? presented.Source : "seat")}");
         if (presented.CameraName is { } name) {
             Add(key: "camera", value: $"{name}");
@@ -316,7 +316,7 @@ public sealed class WorldSeatCameraCommandModule(WorldClient client, PlayerRoste
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Unbindable,
             name: "world.view.camera",
-            description: $"Echoes the camera of the last composed view and the seat's controls. {WorldViewCameraForms.Spelling}, player 1..{PlayerRoster.MaxSlots}. source=seat, framing or override. camera= names a named camera or $operator. eye= and target= are in world metres, forward= is the rendered direction, and fov= is the vertical field of view in degrees. Until a view is composed, including headless, the readout uses seat state. tick= is the latest simulation tick received, view= is the seat's first- or third-person mode, and yaw= and pitch= are its control angles in degrees. The compact view includes framing, fade, clearance, cutaway, cut and cutNear when available. Use `full` for every field including seat look policy, input, clearance and cut details, or pass a comma-separated list of keys in reading order. A value holding a space is quoted.",
+            description: $"Echoes the camera of the last composed view and the seat's controls. {WorldViewCameraForms.Spelling}, player 1..{PlayerRoster.MaxSlots}. source=seat, framing or override. camera= names a named camera or $operator. eye= and target= are in world metres, forward= is the rendered direction, and fov= is the vertical field of view in degrees. Until a view is composed, including headless, the readout uses seat state. tick= is the latest simulation tick received of the world the seat is presented in, view= is the seat's first- or third-person mode, and yaw= and pitch= are its control angles in degrees. The compact view includes framing, fade, clearance, cutaway, cut and cutNear when available. Use `full` for every field including seat look policy, input, clearance and cut details, or pass a comma-separated list of keys in reading order. A value holding a space is quoted.",
             forms: WorldViewCameraForms,
             handler: Read,
             routing: CommandRouting.Immediate

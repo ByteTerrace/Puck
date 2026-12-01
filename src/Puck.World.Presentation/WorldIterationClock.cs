@@ -37,12 +37,12 @@ namespace Puck.World;
 /// than starting another loop, so a script's <c>begin</c> line names the reload or kernel reload that follows it. Any
 /// other new loop supersedes the latest one, whose stages stop there once the new loop's edit installs, since the next
 /// edit's frames can no longer tell the two apart. A new loop that ends with no edit (its reload refused, or its source
-/// unchanged) is withdrawn and the loop it superseded resumes (<see cref="End"/>). The boot loop runs beside them.</remarks>
+/// unchanged) is withdrawn and the loop it superseded resumes (<see cref="End"/>), even when a frame of the edit still in
+/// flight reached it first: that frame showed the superseded loop's edit, so the stages go to that loop
+/// (<see cref="WorldIterationLoops"/> holds the rule). The boot loop runs beside them.</remarks>
 /// <param name="feed">The published values whose document version, the one the boot authority installed at the last
 /// collect, a loop's edit must move past.</param>
 public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIterationReadiness {
-    // The loops kept for world.iteration besides the boot's.
-    private const int Kept = 16;
     // The source work a loop's line counts, as the world.boot ledger counts it: sources compiled, compositions merged
     // and the root members they merged, keyed rows considered on reload, documents read, and validations.
     private static readonly Puck.Abstractions.Counting.WorkKind[] Work = [
@@ -59,10 +59,8 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
     private static readonly SdfMeshSettling[] Settlings = [.. Enum.GetValues<SdfMeshSettling>().Where(predicate: static term => (term != SdfMeshSettling.None))];
     private static readonly int SettlingTerms = (System.Numerics.BitOperations.Log2(value: (uint)Settlings.Max()) + 1);
 
-    private readonly List<Loop> m_loops = [];
-
-    private Loop? m_boot;
-    private long m_count;
+    private Action<WorldIterationLoop, bool>? m_follow;
+    private WorldIterationLoop? m_boot;
     private WorldRenderProbe? m_probe;
     private IWorldBakeReadiness? m_bakes;
     private Func<SdfWorldResidency?>? m_presented;
@@ -75,59 +73,10 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
     public Task FirstFrame => m_firstFrame.Task;
 
     /// <inheritdoc/>
-    public long Loops =>((Latest ?? m_boot)?.Number ?? m_count);
+    public long Loops =>((Chain.Latest ?? m_boot)?.Number ?? Chain.Count);
 
-    // One loop: when it began, what its edit must move past, and the timestamp each stage first held.
-    private sealed class Loop(long number, string name, long started, WorldDocumentVersion after, long shaderInstalls, bool named) {
-        public long Number { get; } = number;
-        public string Name { get; } = name;
-        public long Started { get; } = started;
-        public WorldDocumentVersion After { get; } = after;
-        public long ShaderInstalls { get; } = shaderInstalls;
-        public bool Named { get; } = named;
-        // For a live state edit, the simulation tick the loop began at: a frame carries the edit once the feed has
-        // collected a tick after it. Null for a document or kernel edit.
-        public ulong? LiveTick { get; init; }
-        // For a hot-reload edit, the code revision it applied: a frame carries the edit once the composition emitted under
-        // it. Null for any other edit.
-        public int? Code { get; init; }
-        public long ShaderRequest { get; set; }
-        // The first produced frame observed since the loop began.
-        public long? First { get; set; }
-        public long? Frame { get; set; }
-        public long? Shaded { get; set; }
-        // The longest wait between two produced frames, or from the edit to the first frame after it, until the shaded
-        // stage held, in stopwatch ticks. The wait before the first frame the host ever produced is never a sample.
-        public long WorstFrame { get; set; }
-        public long? Shown { get; set; }
-        public long? Meshes { get; set; }
-        public long? Lit { get; set; }
-        // The bake readiness's frame count when the frame stage held: the mark the meshes stage measures from.
-        public long ContentMark { get; set; }
-        // The irradiance volume's lighting matches when the frame stage held: the mark the lit stage measures from.
-        public long LightingMark { get; set; }
-        // The stopwatch ticks the lit stage waited on each irradiance settling term (SdfMeshSettling's bits, lowest first)
-        // from the frame stage until the lit stage held; null before the frame stage. Frames on which several terms held
-        // count toward each.
-        public long[]? LitWaits { get; set; }
-        public long PresentedAtStart { get; set; } = -1;
-        public long Presented { get; set; }
-        public long BuildsAtStart { get; set; } = -1;
-        public long Builds { get; set; }
-        public long AppearancesAtStart { get; set; } = -1;
-        public long Appearances { get; set; }
-        // The ledger's Work counts when the loop began (zero for the boot), and when it settled.
-        public long[] WorkAtStart { get; init; } = new long[Work.Length];
-        public long[]? WorkAtLit { get; set; }
-        // Why the loop stopped before it settled, or null while it runs or once it settled.
-        public string? Ended { get; set; }
-        public bool Open => ((Lit is null) && (Ended is null));
-        // The loop this one superseded when it began, which resumes if this one ends with no edit.
-        public Loop? Supersedes { get; set; }
-        // Whether this loop ended with no edit (refused, or its source unchanged) and gave the latest back to the loop it
-        // superseded: it stays in the report but is never the latest.
-        public bool Withdrawn { get; set; }
-    }
+    /// <summary>Gets the loops begun besides the boot's, and the rule that decides which of them follow the frames.</summary>
+    public WorldIterationLoops Chain { get; } = new();
 
     /// <summary>Attaches the renderer whose frames the loops are timed against, and begins the boot loop from the
     /// process's start if it has not begun. Call on the host pump when the render root is composed.</summary>
@@ -145,7 +94,7 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
         m_probe = probe;
         m_bakes = bakes;
         m_presented = presented;
-        m_boot ??= new Loop(after: default, name: "boot", named: false, number: ++m_count, shaderInstalls: 0L, started: Puck.Abstractions.ProcessClock.StartTimestamp);
+        m_boot ??= new WorldIterationLoop(after: default, name: "boot", named: false, number: Chain.NextNumber(), shaderInstalls: 0L, started: Puck.Abstractions.ProcessClock.StartTimestamp) { WorkAtStart = new long[Work.Length] };
     }
 
     /// <summary>Begins a loop for an edit about to be made, timed from now. Call on the host pump before the edit is
@@ -164,37 +113,26 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
     // its revision.
     private long BeginAt(string name, bool named, long shaderRequest, bool live, long started, int? code) {
         ArgumentException.ThrowIfNullOrWhiteSpace(argument: name);
-        if (!named && (Latest is { Named: true, Frame: null, Ended: null } joined)) {
+        if (!named && (Chain.Latest is { Named: true, Frame: null, Ended: null } joined)) {
             if (shaderRequest > 0L) { joined.ShaderRequest = shaderRequest; }
             return joined.Number;
         }
-        var superseded = (Latest is { Open: true } open) ? open : null;
 
-        if (superseded is not null) { superseded.Ended = $"superseded by #{m_count + 1} {name}"; }
-        // With no renderer no loop reaches a frame, so none could resume with stages to report.
-        if (m_probe is null) { superseded = null; }
-
+        var number = Chain.NextNumber();
+        var superseded = Chain.Supersede(name: name, number: number);
         var presented = Presented();
-        var loop = new Loop(
+        var loop = new WorldIterationLoop(
             // The document the presented frame carries: a seat standing in another world shows that world's authority's
             // documents, whose versions the boot authority's never cover.
             after: ((presented?.Frame?.DiagnosticSource is WorldDocumentVersion shown) ? shown : feed.Tick.DocumentVersion),
             name: name,
             named: named,
-            number: ++m_count,
+            number: number,
             shaderInstalls: (presented?.ShaderBatchesInstalled ?? 0L),
             started: started
         ) { Supersedes = superseded, Code = code, LiveTick = (live ? feed.CompletedTick : null), ShaderRequest = shaderRequest, PresentedAtStart = (m_probe?.Root?.FramesProduced ?? -1L), BuildsAtStart = (m_probe?.Composition?.ProgramBuilds ?? -1L), AppearancesAtStart = (m_probe?.Composition?.AppearanceBuilds ?? -1L), WorkAtStart = ReadWork() };
 
-        m_loops.Add(item: loop);
-        if (m_loops.Count > Kept) {
-            var dropped = m_loops[0];
-
-            m_loops.RemoveAt(index: 0);
-            foreach (var kept in m_loops) {
-                if (ReferenceEquals(objA: kept.Supersedes, objB: dropped)) { kept.Supersedes = null; }
-            }
-        }
+        Chain.Add(loop: loop);
         return loop.Number;
     }
 
@@ -202,57 +140,22 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
     /// already reached its frame or stopped is left as it stands. Call on the host pump.</summary>
     /// <param name="number">The loop's number, as <see cref="Begin"/> returned it.</param>
     /// <param name="refusal">The refusal's text.</param>
-    public void Refuse(long number, string refusal) => End(number: number, reason: $"refused: {refusal}");
-    /// <summary>Ends a loop whose edit will never reach a frame (a refusal, a source unchanged since the revision the
-    /// authority holds), naming why. A loop that has already reached its frame or stopped is left as it stands. Call on
-    /// the host pump.</summary>
+    public void Refuse(long number, string refusal) => Report(resumed: Chain.End(number: number, reason: $"refused: {refusal}", afterFrame: false));
+    /// <summary>Ends a loop whose edit will never reach a frame (a source unchanged since the revision the authority holds),
+    /// naming why. Call on the host pump.</summary>
     /// <param name="number">The loop's number, as <see cref="Begin"/> returned it.</param>
     /// <param name="reason">Why the loop ended.</param>
     /// <remarks>A loop that ends this way made no edit, so it supersedes nothing. It stays in the report as withdrawn,
-    /// and the loop it superseded when it began takes its place: as the latest, resuming with the stages it reached
-    /// meanwhile (its frames were followed while this loop could still be withdrawn), or, when a later loop had already
-    /// superseded this one, as the loop that later one would resume.</remarks>
-    public void End(long number, string reason) {
-        var index = m_loops.FindIndex(match: loop => (loop.Number == number));
+    /// and the loop it superseded when it began takes its place (<see cref="WorldIterationLoops.End"/>). A loop that
+    /// has already settled or stopped is left as it stands; one that reached a frame meanwhile hands the frames it
+    /// recorded to the loop it superseded, since they showed that loop's edit.</remarks>
+    public void End(long number, string reason) => Report(resumed: Chain.End(number: number, reason: reason, afterFrame: true));
 
-        if ((index < 0) || (m_loops[index] is not { Frame: null, Withdrawn: false } ended)) { return; }
-
-        var later = Successor(index: index);
-        var resumed = ended.Supersedes;
-
-        // The latest ends only while it runs; a superseded loop only while the loop after it may still resume it.
-        if ((later is null) ? (ended.Ended is not null) : !ReferenceEquals(objA: later.Supersedes, objB: ended)) { return; }
-        ended.Ended = reason;
-        if (later is not null) {
-            ended.Withdrawn = true;
-            ended.Supersedes = null;
-            later.Supersedes = resumed;
-            return;
-        }
-        if (resumed is null) { return; }
-        ended.Withdrawn = true;
-        ended.Supersedes = null;
-        resumed.Ended = null;
-        if ((resumed.Lit is not null) && (m_probe is { } probe)) { Console.Error.WriteLine(value: $"[world.iteration] {Line(loop: resumed, probe: probe)}"); }
+    // Prints the line of a loop that settled while another held the latest and became the latest again.
+    private void Report(WorldIterationLoop? resumed) {
+        if ((resumed is not null) && (m_probe is { } probe)) { Console.Error.WriteLine(value: $"[world.iteration] {Line(loop: resumed, probe: probe)}"); }
     }
 
-    // The loop after the one at an index that is not withdrawn, or null when it is the latest.
-    private Loop? Successor(int index) {
-        for (var next = (index + 1); (next < m_loops.Count); next++) {
-            if (!m_loops[next].Withdrawn) { return m_loops[next]; }
-        }
-        return null;
-    }
-
-    // The latest loop that made an edit or may yet: the last begun, past any withdrawn after it.
-    private Loop? Latest {
-        get {
-            for (var index = (m_loops.Count - 1); (index >= 0); index--) {
-                if (!m_loops[index].Withdrawn) { return m_loops[index]; }
-            }
-            return null;
-        }
-    }
     // The residency the first seat's view renders through, the world's own when no other answers.
     private SdfWorldResidency? Presented() => (m_presented?.Invoke() ?? m_probe?.Residency);
     // The composition a residency films: a routed scene's own, or the world's for the world's residency.
@@ -276,29 +179,22 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
             Advance(bakes: bakes, loop: boot, now: now, previous: previous, probe: probe);
             if (previous == 0L) { _ = m_firstFrame.TrySetResult(); }
         }
-        if (Latest is { Open: true } latest) {
-            Advance(bakes: bakes, loop: latest, now: now, previous: previous, probe: probe);
-            // Until the latest reaches its frame it may still end with no edit and give the latest back, so each loop it
-            // would resume keeps following frames. A loop is withdrawn only when its edit never installed, so whatever a
-            // resumed loop recorded meanwhile came from its own edit; a latest whose edit installed is never withdrawn,
-            // and what the loops behind it recorded is dropped with them.
-            if (latest.Frame is not null) {
-                latest.Supersedes = null;
-            } else {
-                for (var behind = latest.Supersedes; (behind is not null); behind = behind.Supersedes) {
-                    if (behind.Lit is null) { Advance(bakes: bakes, loop: behind, now: now, previous: previous, probe: probe, report: false); }
-                }
-            }
-        }
+        m_followed = (now, previous);
+        Chain.Follow(advance: (m_follow ??= Followed));
     }
 
+    // Advances a loop over the frame ObserveFrame is following.
+    private void Followed(WorldIterationLoop loop, bool report) => Advance(bakes: m_bakes!, loop: loop, now: m_followed.Now, previous: m_followed.Previous, probe: m_probe!, report: report);
+
+    // The frame ObserveFrame is advancing the chain over.
+    private (long Now, long Previous) m_followed;
     // When the latest produced frame was observed, zero before the first.
     private long m_lastFrame;
     // The code revision the latest hot-reload loop began at, or the process's own before any.
     private int m_code = Puck.Abstractions.CodeRevision.Current;
 
     // Advances one loop's stages over the frame just produced; report prints its line once it settles.
-    private void Advance(Loop loop, long now, long previous, WorldRenderProbe probe, IWorldBakeReadiness bakes, bool report = true) {
+    private void Advance(WorldIterationLoop loop, long now, long previous, WorldRenderProbe probe, IWorldBakeReadiness bakes, bool report = true) {
         loop.First ??= now;
         // With no frame before this one, the wait is the first stage's (the boot's, from process start), never a held
         // frame.
@@ -312,7 +208,10 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
         loop.Appearances = (composition.AppearanceBuilds - loop.AppearancesAtStart);
 
         if (loop.Frame is null) {
-            if (EndedUnchanged(loop: loop, residency: residency)) { return; }
+            if (UnchangedReason(loop: loop, residency: residency) is { } unchanged) {
+                Report(resumed: Chain.End(number: loop.Number, reason: unchanged, afterFrame: false));
+                return;
+            }
             if (!probe.IsReady || (residency.Frame is not { } frame) || !Reaches(composition: composition, frame: frame, loop: loop, residency: residency)) { return; }
             if (composition.Building || !ReferenceEquals(objA: frame.Program, objB: composition.Program)) { return; }
             loop.Frame = now;
@@ -348,37 +247,36 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
     // Whether the volume shows the loop's light: it answered a frame after the one that carried the edit, so it captured
     // the edit's lighting, and it converged (SdfMeshIrradiance.Converged: settled, or under a moving lighting, its relight
     // keeps within its age bound), the same answer the settled stamp reads (MeasurementPending).
-    private static bool Lit(Loop loop, SdfMeshIrradiance volume) =>
+    private static bool Lit(WorldIterationLoop loop, SdfMeshIrradiance volume) =>
         (volume.LightingMatches > loop.LightingMark) && volume.Converged;
 
     // Whether the frame carries the loop's edit: a document past the one installed when it began (any delivered document
     // for the boot), a kernel batch installed since, for a live state edit a tick collected after the one it began at, or for
     // a hot-reload edit a program every emitter emitted under its code revision.
-    private bool Reaches(SdfFrame frame, Loop loop, SdfWorldResidency residency, SdfCompositionFrameSource composition) =>
+    private bool Reaches(SdfFrame frame, WorldIterationLoop loop, SdfWorldResidency residency, SdfCompositionFrameSource composition) =>
         ((frame.DiagnosticSource is WorldDocumentVersion version) && version.IsDelivered && !loop.After.Covers(other: version)) ||
         (residency.ShaderBatchesInstalled > loop.ShaderInstalls) || ((loop.LiveTick is { } live) && (feed.CompletedTick > (live + 1UL))) ||
         ((loop.Code is { } code) && (composition.BuiltCodeRevision >= code));
 
-    // Ends a loop whose only edit is a kernel reload that changed no pipeline or failed: no frame will ever show it.
-    private static bool EndedUnchanged(Loop loop, SdfWorldResidency residency) {
-        if ((loop.ShaderRequest <= 0L) || (residency.ShaderBatchesInstalled > loop.ShaderInstalls)) { return false; }
+    // Why a loop whose only edit is a kernel reload will never reach a frame (it changed no pipeline or failed), or null.
+    private static string? UnchangedReason(WorldIterationLoop loop, SdfWorldResidency residency) {
+        if ((loop.ShaderRequest <= 0L) || (residency.ShaderBatchesInstalled > loop.ShaderInstalls)) { return null; }
         var status = residency.ShaderReloadStatus;
 
-        if ((status.RequestId != loop.ShaderRequest) || (status.State == "pending")) { return false; }
-        loop.Ended = $"the kernel reload was {status.State}{((status.Error is { } error) ? $": {error}" : string.Empty)}";
-        return true;
+        if ((status.RequestId != loop.ShaderRequest) || (status.State == "pending")) { return null; }
+        return $"the kernel reload was {status.State}{((status.Error is { } error) ? $": {error}" : string.Empty)}";
     }
 
     private static long[] ReadWork() => [.. Work.Select(selector: static kind => WorldBootWork.Process.Read(kind: kind))];
 
-    private static bool ShaderPending(Loop loop, SdfWorldResidency residency) =>
+    private static bool ShaderPending(WorldIterationLoop loop, SdfWorldResidency residency) =>
         ((loop.ShaderRequest > 0L) && (residency.ShaderReloadStatus is { State: "pending" } status) && (status.RequestId == loop.ShaderRequest));
 
     /// <inheritdoc/>
-    public bool IsSettledSince(long mark) => ((Latest ?? m_boot) is { } latest) && (latest.Number >= mark) && (latest.Lit is not null);
+    public bool IsSettledSince(long mark) => ((Chain.Latest ?? m_boot) is { } latest) && (latest.Number >= mark) && (latest.Lit is not null);
 
     /// <inheritdoc/>
-    public string? Describe() => (((Latest ?? m_boot) is { } latest) && (m_probe is { } probe)) ? Line(loop: latest, probe: probe) : null;
+    public string? Describe() => (((Chain.Latest ?? m_boot) is { } latest) && (m_probe is { } probe)) ? Line(loop: latest, probe: probe) : null;
 
     /// <summary>Returns the report <c>world.iteration</c> answers: one line for the boot loop and one for each kept loop,
     /// oldest first.</summary>
@@ -390,7 +288,7 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
 
         var text = new StringBuilder();
 
-        foreach (var loop in ((m_boot is { } boot) ? m_loops.Prepend(element: boot) : m_loops)) {
+        foreach (var loop in ((m_boot is { } boot) ? Chain.All.Prepend(element: boot) : Chain.All)) {
             _ = text.Append(value: (text.Length == 0) ? string.Empty : "\n").Append(value: "[world.iteration: ").Append(value: Line(loop: loop, probe: probe)).Append(value: ']');
         }
         return ((text.Length == 0) ? "[world.iteration: no loop has begun]" : text.ToString());
@@ -399,7 +297,7 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
     // A loop's line: its number and name, then each stage's seconds from the edit, the first stage still open naming
     // what it waits on, then the frames presented and programs built since the edit, and the source work counted from
     // the edit to the settled frame (to now, while the loop is open), which a loop running beside it also counts.
-    private string Line(Loop loop, WorldRenderProbe probe) {
+    private string Line(WorldIterationLoop loop, WorldRenderProbe probe) {
         var culture = CultureInfo.InvariantCulture;
         var text = new StringBuilder();
         var waiting = false;
@@ -452,7 +350,7 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
     }
 
     // What the frame stage waits on.
-    private static string FrameWaits(Loop loop, WorldRenderProbe probe) =>
+    private static string FrameWaits(WorldIterationLoop loop, WorldRenderProbe probe) =>
         (!probe.IsReady ? (probe.NotReadyReason ?? "the engine is not ready")
         : (probe.Composition is { Building: true }) ? "the edited content's program is building"
         : (loop.ShaderRequest > 0L) ? "no reloaded kernel has installed"

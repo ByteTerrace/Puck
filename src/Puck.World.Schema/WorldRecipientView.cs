@@ -18,6 +18,7 @@ public sealed partial class WorldRecipientView(Func<WorldDefinition> definition,
     internal bool ReadsDocument => readsDocument?.Invoke() != false;
     internal StateArena Arena => arena();
     internal Principal? Recipient => recipient;
+    internal string Authority => authority;
     internal WorldDisclosureImages Images => images;
     internal ArenaTime Time => time();
     internal bool Unrestricted => (m_holds > 0) ? m_heldUnrestricted : (operates?.Invoke() == true);
@@ -164,10 +165,7 @@ public sealed partial class WorldRecipientView(Func<WorldDefinition> definition,
         if (Unrestricted) { return true; }
         if (ceiling != WorldDisclosureTier.Replica) { return false; }
         var source = Source;
-        WorldScreen? row = null;
-        foreach (var candidate in source.Screens) {
-            if (candidate.Index == screen) { row = candidate; break; }
-        }
+        var row = WorldScreen.Find(index: screen, screens: source.Screens);
         if ((row?.Source is not WorldScreenSource.Machine machineSource) ||
             (WorldDefinitionRows.FindMachine(source.Machines, machineSource.Instance) is not { } machine)) { return false; }
         foreach (var binding in machine.Memory ?? []) {

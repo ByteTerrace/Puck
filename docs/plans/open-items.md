@@ -293,6 +293,11 @@ serves instead. A deploy recovers from whatever its predecessor left
 
 ### Failing tests to route
 
+- **Quarantine breach.** `ProjectionLawTests`, `PrinterTriviaTests` and `SyntaxRewriterLawTests` iterate
+  `ShippedWorlds.Sources()`, which includes `worlds/debug/debug.puck`, so running the whole
+  `Puck.World.Transpiler.Tests` assembly compiles the debug world. `ShippedWorlds` must leave out the debug world and
+  every world based on it. Until it does, run that assembly only with a `--filter`.
+
 - `tests/Puck.World.Transpiler.Tests`: about 150 tests fail, among them the construct-table, generated-name,
   clock-spelling, LSP basis, constant-fold and projection laws.
 
@@ -6350,9 +6355,13 @@ the model.
   `inputChannel(owner, each)` read. Count the idle cost first.
 - [medium] Authored seat-mode possession applies only to local seats.
   `WorldInputRuntime.TrySetPossession` checks the local seat identity before
-  resolving its assigned placement. Federated peer and session input owners
-  need assignments resolved through their admitted identity and route, with
-  the same authority checks.
+  resolving its assigned placement (`PlacementFor(principal.Index)`, a local
+  seat's number). Federated peer and session input owners need assignments
+  resolved through their admitted identity and route, with the same authority
+  checks. The rest of a remote seat's play at a tabletop already matches a
+  local seat's: the context button's probe, the chair reads (`chair:` body
+  references) and the engagement context its client binds in
+  (`WorldInputPublication.Engagement`).
 
 
 - [medium] A seat's intent depends on presentation frames when its view is
@@ -6719,12 +6728,11 @@ content on the owner's call.
   world-to-machine channel (the emulated link port is a candidate); its ride
   as an authored motion profile with easing and a settle. Today the panels
   are baked SDF variants swapping material slots.
-- Tabletop chairs (`engage.seats`, `WorldTabletopFrame.SeatSide`) leave the
-  avatar where it stood: sitting should pose the body at its chair, and a
-  chair needs an occupant, which local and remote play at one table, and
-  addon seats at the tables, want. The
-  granary board deals its pieces in cell order, right to left from its -Z
-  chair.
+- The granary board deals its pieces in cell order, right to left from its -Z
+  chair. Tabletop chairs beyond the game station's (the granaries, alchemy,
+  go and reversi tables author none yet) take a `setback` when their boards
+  are next touched, and an addon's seat at a table is checked against a
+  chair's occupant (`world.tabletop`).
 - The faerie: small, abstract and original beside the Moth, its animation
   rich and reactive, dodging a swat through one generic threat input
   (`companion.threat`) a body or the seat's pointer drives today and a

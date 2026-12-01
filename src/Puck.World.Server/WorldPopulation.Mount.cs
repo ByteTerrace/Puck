@@ -17,6 +17,10 @@ public sealed partial class WorldPopulation {
     /// <param name="rider">The riding body's 0-based index.</param>
     /// <param name="mount">The ridden body's 0-based index, or -1 for none.</param>
     public void SetMount(int rider, int mount) => m_entries[rider].Body?.SetMount(index: mount);
+    /// <summary>Sets the chair an active body sits in this tick, or none.</summary>
+    /// <param name="body">The seated body's 0-based index.</param>
+    /// <param name="chair">The chair's pose, or <see langword="null"/> for none.</param>
+    public void SetChair(int body, WorldTabletopFrame.Chair? chair) => m_entries[body].Body?.SetChair(chair: chair);
     /// <summary>Seats a body on the body it rides at once: it rides <paramref name="mount"/> from now, at the seat of
     /// that body's kit. A mount whose kit carries no rider leaves the body where it is, riding nothing.</summary>
     /// <param name="rider">The riding body's 0-based index.</param>
@@ -62,6 +66,11 @@ public sealed partial class WorldPopulation {
     /// and moves on its own from the next tick.</summary>
     public void FollowMounts() {
         for (var index = 0; (index < Capacity); index++) {
+            if ((m_entries[index] is { Active: true, Body: { SeatedIn: { } chair } seated })) {
+                seated.FollowChair(chair: in chair);
+
+                continue;
+            }
             if (
                 (m_entries[index] is not { Active: true, Body: { MountedOn: { } ridden } rider }) ||
                 (MountFacet(index: ridden) is not { } facet)

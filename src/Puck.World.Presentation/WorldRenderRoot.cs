@@ -403,13 +403,14 @@ public static class WorldRenderRoot {
         );
 
         ProcessClock.Mark(name: "root");
-        return new WorldPresentationRoot(root, client, () => frameSource.PinsPresentation, iterations, device, pipelines.RetiredBuilds, allowance);
+        return new WorldPresentationRoot(root, client, frameSource, iterations, device, pipelines.RetiredBuilds, allowance);
     }
 
     // All graph consumers see the clock of the snapshot the client actually received, including after replay
-    // restoration or a paused boot. Host pump elapsed time is only a scheduling coordinate. Each produced frame advances
-    // the edit loops the World times, just before the host presents it.
-    private sealed class WorldPresentationRoot(RenderGraphRuntimeNode root, WorldClient client, Func<bool> pinned, WorldIterationClock iterations, IGpuDeviceContext device, RetiredBuilds retired, WorldBackgroundAllowance allowance) : IRenderRoot, ICaptureRequestTarget {
+    // restoration or a paused boot. Host pump elapsed time is only a scheduling coordinate. The tick a capture names is
+    // the one the frame shows: a seat presented in another world shows that world's delivered tick, not the boot
+    // world's. Each produced frame advances the edit loops the World times, just before the host presents it.
+    private sealed class WorldPresentationRoot(RenderGraphRuntimeNode root, WorldClient client, WorldFramePresenter presenter, WorldIterationClock iterations, IGpuDeviceContext device, RetiredBuilds retired, WorldBackgroundAllowance allowance) : IRenderRoot, ICaptureRequestTarget {
         public string? PendingCapturePath => root.PendingCapturePath;
 
         public void RequestCapture(FrameCaptureRequest request) => root.RequestCapture(request: request);
@@ -424,11 +425,11 @@ public static class WorldRenderRoot {
         }
         public RootFrame ProduceFrame(in FrameContext context) {
             var stepTicks = client.StepTicks;
-            var fraction = (pinned() ? 1f : client.InterpolationAlpha);
+            var fraction = (presenter.PinsPresentation ? 1f : client.InterpolationAlpha);
             var delivered = context with {
                 ElapsedTicks = client.EngineTick,
                 StepTicks = stepTicks,
-                Tick = ((long)client.Tick),
+                Tick = ((long)presenter.PresentedTick),
                 AccumulatorTicks = ((ulong)(fraction * stepTicks)),
             };
 

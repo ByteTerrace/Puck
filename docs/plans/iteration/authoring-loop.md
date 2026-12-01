@@ -541,7 +541,8 @@ measured before the next is built.
    `let` by the digest of its declaration, its evaluated arguments and the
    names it read, so only the calls that read the changed declaration expand
    again. `WorldShadeLowering` already keeps shading programs this way within
-   one compile.
+   one compile. Function calls and `let` values are kept across compiles
+   (step 10); a template's statements are not yet.
 
 **Why not a rewrite as a query-based compiler.** The established design for
 an incremental compiler is per-declaration units with recorded dependencies
@@ -783,6 +784,7 @@ a session with edits does not replay (replay), a spelling costs more to tune
 | Every read a product depends on is in its key | The stages receive files, parses and declarations only from the session's reader, which records the read. The stage assemblies have no other route to the file system: the direct reads that remain today (`WorldSourceSave`) move behind the reader, and a banned-call check on the transpiler projects holds it | A dependency that is not a read: evaluation order, a process-wide table. `puck compile --tree --check` and the law below see those |
 | A delta merged over its base reproduces its target | The session proves each delta by merging it, as `WorldReloadDelta.Between` does member by member, comparing row digests | Nothing: a delta that fails the proof is not sent |
 | Incremental equals clean over real edits | A law that replays a recorded sequence of source edits through one session and compares each revision's row digests with a fresh session's. It is an invariant test running cannot show, and it claims equality because incremental work claims to change nothing | Edit shapes the corpus lacks. The corpus grows with each defect |
+| A kept evaluation is served only when nothing it read changed | `DocumentKeptEvaluations`, the one door a function call or `let` value is served through: every name lookup reports to it from `DocumentBindings`, every binding value from `DocumentScope`, and anything else a lowering reads (a vocabulary's own lowering, a position it does not keep, the source map, a module instance) makes the record unkeepable | A vocabulary whose `TryLowerValue` reads compile state and answers that it lowered nothing; the place a work-budget exhaustion is reported |
 | An authority never trusts a sender's validation | The authority validates what the delta reaches itself. Narrowed validators take a view that holds only the sections they declared, so a validator cannot read a section it did not name | A cross-row rule whose reach is declared too small. This is a trust boundary and takes an adversarial review until a check covers it |
 | A save writes only what its author asked for | The save applies its source edit in the session and compares the resulting delta with the one it was asked to save, before writing | Nothing: an edit that reaches further is named, not written |
 | A save never overwrites a change it did not read | Each file is written only against the digest its spans were computed from | Two saves racing inside one file system write, which `AtomicFile` already orders |
@@ -902,8 +904,23 @@ stage order is in [the duplicates](#duplicates-to-remove).
    reinstall and lane-copy procedures deleted from the skills. *Check:* in a
    fresh worktree `puck --version` names that worktree's sources with no
    manual step, and a rebuild while the language server runs succeeds.
-10. **Keep template expansions.** *Check:* a value tuned through a shared
-    `let` and the same value as a literal reach the frame with the same
+10. **Keep template expansions.** Built for values: the compile session keeps
+    every call of a document-level `function` with value arguments and every
+    document-level `let`'s value, each with a record of what it read, and a
+    later compile is served each one whose reads still stand
+    (`DocumentKeptEvaluations`, which the class's summary states the invariant
+    of; `IncrementalCompositionLawTests` proves a served compile of the tree
+    lab is the clean one, byte for byte and work unit for work unit, over a
+    library number, a library function's body and a function that hides a
+    builtin). `world.boot.kept-served` and `world.boot.kept-work` count what was
+    served. Left: a template's statements. A template body writes into the
+    object it expands in and into compile-wide state (state families and types
+    it indexes, generated names, the shades table, module aliases, and source
+    map entries spanning its own text), each through its own sink, so keeping
+    an expansion needs one door those writes pass, which the emitter does not
+    have yet; until then a template expands again and every value it computes
+    through a function or a `let` is served. *Check:* a value tuned through a
+    shared `let` and the same value as a literal reach the frame with the same
     counted lowering work.
 11. **The editor on the World's session.** The language server over an
     attachment, fragments diagnosed in their world, the grammar generated.

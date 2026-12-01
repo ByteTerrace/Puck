@@ -20,7 +20,7 @@ public sealed class WorldFactsCompileContext : RuleCompileContext {
 
     /// <summary>The spelling a refusal quotes for one body reference.</summary>
     public static readonly string BodyRefVocabulary =
-        (("a 'body:<n>', 'argmax:<row>'/'argmin:<row>', 'cell:<row>:<key>', 'placement:<id>'/'placement:$each', or a bound " +
+        (("a 'body:<n>', 'argmax:<row>'/'argmin:<row>', 'cell:<row>:<key>', 'chair:<boardRow>:<side>', 'placement:<id>'/'placement:$each', or a bound " +
         string.Join(
         separator: '/',
         values: RuleBindingTokens.Bindings.Select(selector: static entry => $"'{RuleBindingTokens.ReferenceTokenOf(keyToken: entry.KeyToken)}'")
@@ -181,9 +181,9 @@ public sealed class WorldFactsCompileContext : RuleCompileContext {
             case WorldBodyFactOperand { Payload: BodyIndexOperand index }:
                 return BodyRests(body: index.Body, each: out each);
             // A channel moves only when its player's input does: the host versions a literal seat's channel by its
-            // value and the channels of the body bound to $each by that body.
+            // value, a chair's holder's by its value too, and the channels of the body bound to $each by that body.
             case WorldBodyFactOperand { Payload: ChannelOperand channel }:
-                return BodyRests(body: channel.Body, each: out each);
+                return (BodyRests(body: channel.Body, each: out each) || (channel.Body.Kind == CompiledBodyRefKind.Chair));
             case WorldBodyFactOperand { Payload: WorldInputOperand input }:
                 return InputRests(input: input);
             case WorldBodyFactOperand { Payload: ClockOperand { Input: { } input } }:
@@ -250,11 +250,7 @@ public sealed class WorldFactsCompileContext : RuleCompileContext {
         if (start >= tokens.Length) {
             return 2;
         }
-        if (string.Equals(
-            a: tokens[start],
-            b: "cell",
-            comparisonType: StringComparison.Ordinal
-        )) {
+        if (tokens[start] is "cell" or "chair") {
             return 3;
         }
 
@@ -262,6 +258,50 @@ public sealed class WorldFactsCompileContext : RuleCompileContext {
             ? 1
             : 2
         );
+    }
+    /// <summary>Compiles the body a seat read names at a token index: a 1-based local seat number, which names that
+    /// seat's body, or a body reference (<see cref="BodyRefVocabulary"/>). Every read of a seat's channels, pointer or
+    /// place at a board names its body this one way, so a chair's holder (<see cref="CompiledBodyRefKind.Chair"/>) is
+    /// read exactly as a numbered seat is.</summary>
+    /// <param name="tokens">The operand's tokens.</param>
+    /// <param name="start">Where the seat or reference starts.</param>
+    /// <param name="ruleName">The rule being compiled.</param>
+    /// <param name="channel">The authored channel, for refusal text.</param>
+    /// <param name="body">The compiled reference, when the tokens spell one.</param>
+    /// <param name="width">The tokens the seat or reference spans.</param>
+    /// <returns><see langword="false"/> when the tokens at <paramref name="start"/> spell neither a seat in range nor a
+    /// body reference that fits in <paramref name="tokens"/>; a reference that fits but does not resolve throws.</returns>
+    /// <exception cref="RuleException">A body reference fits but names nothing the document declares.</exception>
+    public bool TryResolveSeatOrBody(string[] tokens, int start, string ruleName, string channel, out CompiledBodyRef body, out int width) {
+        ArgumentNullException.ThrowIfNull(argument: tokens);
+
+        body = default;
+        width = 0;
+        if (start >= tokens.Length) {
+            return false;
+        }
+        if (int.TryParse(s: tokens[start], style: NumberStyles.Integer, provider: CultureInfo.InvariantCulture, result: out var seat)) {
+            if ((seat < 1) || (seat > Definition.Population.LocalSeats)) {
+                return false;
+            }
+
+            body = new CompiledBodyRef(Index: (seat - 1), Kind: CompiledBodyRefKind.Literal, Row: null);
+            width = 1;
+
+            return true;
+        }
+        if ((RuleBindingTokens.OfReferenceToken(token: tokens[start]) == BoundKey.None) && (tokens[start] is not ("body" or "argmax" or "argmin" or "cell" or "chair" or "placement"))) {
+            return false;
+        }
+
+        width = BodyRefTokenWidth(start: start, tokens: tokens);
+        if ((start + width) > tokens.Length) {
+            return false;
+        }
+
+        body = ResolveBodyRef(channel: channel, ruleName: ruleName, start: start, tokens: tokens);
+
+        return true;
     }
     /// <summary>Returns a declared channel's ordinal, or <c>-1</c>.</summary>
     /// <param name="name">The channel name.</param>
@@ -421,6 +461,37 @@ public sealed class WorldFactsCompileContext : RuleCompileContext {
             ruleName: ruleName
         );
     }
+    /// <summary>Returns the ordinal of the tabletop a board row plays on: the first placement whose board facet anchors
+    /// the row's topology with an engagement.</summary>
+    /// <param name="channel">The authored channel, for refusal text.</param>
+    /// <param name="rowName">The board row's name.</param>
+    /// <param name="ruleName">The rule being compiled.</param>
+    /// <returns>The placement ordinal.</returns>
+    /// <exception cref="RuleException">The row is not a discrete board row over a compiled topology, or no placement's
+    /// board facet anchors its topology with an engagement.</exception>
+    public int TabletopOrdinal(string channel, string rowName, string ruleName) {
+        if ((FindRow(name: rowName)?.EffectiveDomain is not StateDomain.CellsOf board) || (FindTopology(name: board.Topology) is null)) {
+            throw new RuleException(
+                detail: $"'{channel}' names '{rowName}', which is not a discrete board row",
+                refusal: RuleRefusal.StateCellUnaddressable,
+                ruleName: ruleName
+            );
+        }
+
+        var placements = Definition.Placements;
+
+        for (var ordinal = 0; (ordinal < placements.Count); ordinal++) {
+            if ((placements[ordinal].Board is { Engage: not null } facet) && string.Equals(a: facet.Topology, b: board.Topology, comparisonType: StringComparison.Ordinal)) {
+                return ordinal;
+            }
+        }
+
+        throw new RuleException(
+            detail: $"'{channel}' names board row '{rowName}', whose topology '{board.Topology}' no placement's board facet anchors with an engage block",
+            refusal: RuleRefusal.StateCellUnaddressable,
+            ruleName: ruleName
+        );
+    }
     /// <summary>Resolves an effect's body key: a dynamic key indirection, or a literal index inside capacity.</summary>
     /// <param name="reference">The authored key: a body index, or a reserved channel as a call.</param>
     /// <param name="verb">The authored verb, for refusal text.</param>
@@ -537,6 +608,23 @@ public sealed class WorldFactsCompileContext : RuleCompileContext {
                         Row: Catalog.Descriptors[cell.RowOrdinal].Name
                     );
                 }
+            case "chair": {
+                    if (((start + 2) >= tokens.Length) ||
+                        !int.TryParse(s: tokens[(start + 2)], style: NumberStyles.None, provider: CultureInfo.InvariantCulture, result: out var side) ||
+                        (side > WorldTabletopFrame.SideNegativeX)) {
+                        throw new RuleException(
+                            detail: $"'{channel}' names 'chair:{value}' with no side 0 through 3 — spell 'chair:<boardRow>:<side>'",
+                            refusal: WorldRuleRefusal.SpatialChannelMalformed,
+                            ruleName: ruleName
+                        );
+                    }
+
+                    return new CompiledBodyRef(
+                        Index: WorldTabletopFrame.ChairOrdinal(placementOrdinal: TabletopOrdinal(channel: channel, rowName: value, ruleName: ruleName), side: side),
+                        Kind: CompiledBodyRefKind.Chair,
+                        Row: null
+                    );
+                }
             case "body": {
                     if (
                         !int.TryParse(
@@ -626,7 +714,7 @@ public sealed class WorldFactsCompileContext : RuleCompileContext {
                 );
             default:
                 throw new RuleException(
-                    detail: $"'{channel}' names body-reference token '{kind}:{value}' — expected 'body:<n>', 'argmax:<row>'/'argmin:<row>', or 'placement:<id>'/'placement:$each'",
+                    detail: $"'{channel}' names body-reference token '{kind}:{value}' — expected {BodyRefVocabulary}",
                     refusal: WorldRuleRefusal.SpatialChannelMalformed,
                     ruleName: ruleName
                 );

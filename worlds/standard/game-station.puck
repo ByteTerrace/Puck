@@ -42,10 +42,10 @@
 //
 // Each chair's, a member a station keyed `near` and `far`:
 //
-//   gameStationChairOf    the seat (1 to 4) sitting in the chair, 0 while it stands empty
+//   gameStationChairOf    1 while a player holds the chair, 0 while it stands empty
 //   gameStationDownOf     the chair's buttons held this tick, one bit each (gameStationBits)
 //   gameStationEdgesOf    the buttons pressed this tick, one bit each, with the menu's taps apart from the board's
-//   gameStationPointerOf  the pick cell the chair's seat points at, -1 off the glass
+//   gameStationPointerOf  the pick cell the chair's player points at, -1 off the glass
 //
 // A game's rules read a chair's presses as `(gameStationEdgesOf[$member].near & gameStationBits.pick) != 0` and so on,
 // and its pointer as `gameStationPointerOf[$member].near`, a cell of the station's pick grid (`gameStationCellX`,
@@ -109,9 +109,9 @@ function gameStationButtonRect(button, count) = {
 // answers by starting afresh.
 let gameStationBits = { pick: 1, cancel: 2, ahead: 4, behind: 8, right: 16, left: 32, list: 64, action: 128 }
 
-// The chairs: the near one at the -Z edge (board side 0) and the far one at +Z (side 2). The local seats a chair may
-// hold are 1 to the world's local seat count (its `bodies.localSeats`), which a world passes as
-// `gameStationRules(seats: …)`; `gameStationSeats` is the count when it passes none.
+// The chairs: the near one at the -Z edge (board side 0) and the far one at +Z (side 2). Whoever holds a chair plays
+// from it, a local seat or a seat playing from another machine alike (`chairPast`, contexts/tabletop.puck).
+// `gameStationSeats` is the local seat count a room of stations stands when its world passes none.
 let gameStationChairs = [{ name: "near", side: 0 }, { name: "far", side: 2 }]
 let gameStationSeats = 4
 
@@ -147,13 +147,18 @@ function gameStationWorld(station, x, z) = gameStationPoint(station, [x, gameSta
 function gameStationMid(rect) = [((rect.x0 + rect.x1) / 2), ((rect.z0 + rect.z1) / 2)]
 function gameStationHalfOf(rect) = [((rect.x1 - rect.x0) / 2), ((rect.z1 - rect.z0) / 2)]
 
-// A chair's place on the floor, in the world: 1.5 m out from the station's centre at its edge, inside the engage radius;
-// and the yaw a body sitting in it faces, across the glass.
+// A chair's place on the floor, in the world: `gameStationChairOut` m out from the station's centre at its edge, inside the
+// engage radius; and the yaw a body sitting in it faces, across the glass. The table's own chairs (`gameStationPlacement`)
+// hold the sitting body at the same place, `gameStationChairSetback` beyond the glass's edge.
+let gameStationChairOut = 1.5
+let gameStationChairSetback = (gameStationChairOut - gameStationGlass.z1)
 function gameStationChairAt(station, chair) = gameStationPoint(
   station,
-  [0, gameStationFloor, ((chair == "far") ? 1.5 : -1.5)]
+  [0, gameStationFloor, ((chair == "far") ? gameStationChairOut : -gameStationChairOut)]
 )
 function gameStationChairYaw(station, chair) = (gameStationYaw(station) + ((chair == "far") ? 0 : 180))
+// The subjects a world's visitors need Control over to sit at `stations` (`visitorAdmissionRow`'s `controls`).
+function gameStationControls(stations) = map(stations, station => $"placement:{station.id}-table")
 
 // The rotation that lays a paint flat on a level glass, read from its -Z edge: the paint's +X runs to that reader's right
 // (the glass's -X), its +Y away from the reader (the glass's +Z) and its +Z up through the glass. `displayReadingFar`
@@ -422,7 +427,10 @@ template gameStationPlacement(station, index) {
     board {
       occupancy: $"gameStationCells{index}"
       topology: $"gameStationCells{index}"
-      engage: tabletopEngagement(pitch: 62, margin: 0.12, surface: 0.02, seats: [{ yawDegrees: 180 }, { yawDegrees: 0 }])
+      engage: tabletopEngagement(pitch: 62, margin: 0.12, surface: 0.02, seats: [
+        { yawDegrees: 180, setback: gameStationChairSetback }
+        { yawDegrees: 0, setback: gameStationChairSetback }
+      ])
     }
     if station.parent != null {
       parent: station.parent
@@ -485,37 +493,27 @@ template gameStationState(stations, catalog, look = gameStationLook) {
   slot gameStationShown[count] = -1
 }
 
-// The buttons seat `seat` holds past half way this tick, one bit each.
-function gameStationWord(seat) = (gameStationBits.pick * seatPastOf(seat, "confirm", 1) +
-  gameStationBits.cancel * seatPastOf(seat, "cancel", 1) +
-  gameStationBits.ahead * seatPastOf(seat, "forward", 1) +
-  gameStationBits.behind * seatPastOf(seat, "forward", -1) +
-  gameStationBits.right * seatPastOf(seat, "strafe", 1) +
-  gameStationBits.left * seatPastOf(seat, "strafe", -1))
-// The seat of the world's first `seats` sitting in the chair on side `side` of the board `cells`, the lowest-numbered
-// if several do, or 0.
-function gameStationSeatIn(cells, side, seats) = first(range(1, seats + 1), s => seatAtSide(cells, s, side), 0)
-// The buttons and the pick cell of seat `seat` (1 to `seats`; 0 holds none and points nowhere).
-function gameStationButtonsOf(seat, seats) = first(range(1, seats + 1), s => seat == s, s => gameStationWord(s), 0)
-function gameStationPointedBy(cells, seat, seats) = first(
-  range(1, seats + 1),
-  s => seat == s,
-  s => board(pointer, cells, s),
-  -1
-)
+// The buttons the holder of the chair on side `side` of the board `cells` holds past half way this tick, one bit each;
+// none while the chair stands empty.
+function gameStationWord(cells, side) = (gameStationBits.pick * chairPast(cells, side, "confirm", 1) +
+  gameStationBits.cancel * chairPast(cells, side, "cancel", 1) +
+  gameStationBits.ahead * chairPast(cells, side, "forward", 1) +
+  gameStationBits.behind * chairPast(cells, side, "forward", -1) +
+  gameStationBits.right * chairPast(cells, side, "strafe", 1) +
+  gameStationBits.left * chairPast(cells, side, "strafe", -1))
 
 // The stations' rules, one set for every station at the world's top level: each sweeps the stations
-// (`forEach: gameStationOf`), `$member` a station's place. The chairs rule reads who sits where; it reads only whether a
-// seat is at the board and where, so it runs when one sits down or stands up. A chair's presses rule reads its seat's
-// buttons and pointer and is idle while its chair stands empty; the near chair's pick on the menu turns into the menu's
-// tap.
-template gameStationRules(catalog, seats = gameStationSeats) {
+// (`forEach: gameStationOf`), `$member` a station's place. Each chair is read through whoever holds it, a local seat or
+// a seat playing from another machine alike. The chairs rule reads only whether each chair is held, so it runs when one
+// sits down or stands up. A chair's presses rule reads its holder's buttons and pointer and is idle while its chair
+// stands empty; the near chair's pick on the menu turns into the menu's tap.
+template gameStationRules(catalog) {
   let games = length(catalog)
   let pitch = gameStationButtonPitch((games + 1))
 
   rule "game-station-chairs" {
-    local near = gameStationSeatIn(gameStationCells[$member], 0, seats)
-    local far = gameStationSeatIn(gameStationCells[$member], 2, seats)
+    local near = chairHeld(gameStationCells[$member], 0)
+    local far = chairHeld(gameStationCells[$member], 2)
     when gameStationChairOf[$member].near != near or gameStationChairOf[$member].far != far
     mode: Level
     forEach: gameStationOf
@@ -525,8 +523,8 @@ template gameStationRules(catalog, seats = gameStationSeats) {
 
   rule "game-station-near" {
     local seat = gameStationChairOf[$member].near
-    local pointed = gameStationPointedBy(gameStationCells[$member], seat, seats)
-    local now = gameStationButtonsOf(seat, seats)
+    local pointed = chairPointer(gameStationCells[$member], 0)
+    local now = gameStationWord(gameStationCells[$member], 0)
     local rose = now & ~(gameStationDownOf[$member].near)
     local x = gameStationCellX(pointed)
     local z = gameStationCellZ(pointed)
@@ -552,8 +550,8 @@ template gameStationRules(catalog, seats = gameStationSeats) {
 
   rule "game-station-far" {
     local seat = gameStationChairOf[$member].far
-    local pointed = gameStationPointedBy(gameStationCells[$member], seat, seats)
-    local now = gameStationButtonsOf(seat, seats)
+    local pointed = chairPointer(gameStationCells[$member], 2)
+    local now = gameStationWord(gameStationCells[$member], 2)
     local edges = now & ~(gameStationDownOf[$member].far)
     when (seat or gameStationDownOf[$member].far or gameStationPointerOf[$member].far != -1) and (gameStationDownOf[$member].far != now or
         gameStationEdgesOf[$member].far != edges or

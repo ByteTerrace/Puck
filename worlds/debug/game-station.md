@@ -154,7 +154,10 @@ paints; each line of capitals is centred on its box by the text's `anchor`
 Walk up to a station and press the context button (E, or the pad's RB) within
 2.5 m of its centre: the seat sits down in the chair at the edge it faces most
 squarely and the camera eases to the glass from there. The same button stands
-it up.
+it up. A player joined to the station's world from another machine sits and
+plays the same way: the station reads each chair through whoever holds it
+(`chairPast`, `chairHeld` and `chairPointer` in
+[contexts/tabletop.puck](../standard/contexts/tabletop.puck)).
 
 | Device | Move the cursor | Lift, play or tap | Put back | Stand up |
 |---|---|---|---|---|

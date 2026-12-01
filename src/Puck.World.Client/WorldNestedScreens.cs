@@ -222,15 +222,7 @@ public sealed class WorldNestedScreens<TChild> where TChild : class {
     /// <summary>Finds the row of a screen.</summary>
     /// <param name="screen">The screen's index.</param>
     /// <returns>The row, or <see langword="null"/> when no reconciled row has that index.</returns>
-    public WorldScreen? RowOf(int screen) {
-        for (var index = 0; (index < m_rows.Count); index++) {
-            if (m_rows[index].Index == screen) {
-                return m_rows[index];
-            }
-        }
-
-        return null;
-    }
+    public WorldScreen? RowOf(int screen) => WorldScreen.Find(index: screen, screens: m_rows);
     /// <summary>Finds a camera view of this level by its view name.</summary>
     /// <param name="name">The view name (<see cref="WorldViewNames.NestedCamera"/>).</param>
     /// <param name="camera">The camera view when this returns <see langword="true"/>.</param>

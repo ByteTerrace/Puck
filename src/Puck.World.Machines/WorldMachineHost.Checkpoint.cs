@@ -4,9 +4,13 @@ namespace Puck.World.Server;
 
 public sealed partial class WorldMachineHost : IWorldMachineCheckpointHost {
     /// <inheritdoc/>
-    public WorldMachineHostCheckpoint CaptureCheckpoint() {
+    public WorldMachineHostCheckpoint CaptureCheckpoint() => BeginCaptureCheckpoint()();
+    // Captures everything the host holds itself now and orders each runtime's capture behind the work it has accepted,
+    // answering the completion that waits for those captures and assembles the checkpoint, on any thread, once. The
+    // checkpoint is the one CaptureCheckpoint would take at this call, however far the machines step meanwhile.
+    private Func<WorldMachineHostCheckpoint> BeginCaptureCheckpoint() {
         RequireCheckpointInventory();
-        var instances = new List<WorldMachineCheckpoint>(capacity: m_instances.Count);
+        var rows = new List<(WorldMachineCheckpoint Row, Func<byte[]>? Capture)>(capacity: m_instances.Count);
 
         foreach (var pair in m_instances.OrderBy(
             pair => pair.Key,
@@ -14,25 +18,25 @@ public sealed partial class WorldMachineHost : IWorldMachineCheckpointHost {
         )) {
             var instance = pair.Value;
 
-            instances.Add(item: instance.Lease switch {
-                MachineLease.Running { Runtime: IMachineCheckpointRuntime runtime } running => new(
+            rows.Add(item: instance.Lease switch {
+                MachineLease.Running { Runtime: IMachineCheckpointRuntime runtime } running => (new(
                     pair.Key,
                     instance.Declaration.Engine,
                     WorldMachineCheckpointKind.Running,
                     running.Generation,
                     running.CompletedSteps,
-                    runtime.CaptureCheckpoint(),
+                    [],
                     instance.ContentSelection
-                ),
+                ), runtime.BeginCaptureCheckpoint()),
                 MachineLease.Running => throw new InvalidOperationException(message: $"machine '{pair.Key}' ({instance.Declaration.Engine}) has no durable checkpoint capability"),
-                MachineLease.Refused refused => new(
+                MachineLease.Refused refused => (new(
                     pair.Key,
                     instance.Declaration.Engine,
                     WorldMachineCheckpointKind.Refused,
                     refused.Generation,
                     0L,
                     []
-                ),
+                ), null),
                 _ => throw new InvalidOperationException(message: $"machine '{pair.Key}' holds an unknown lease"),
             });
         }
@@ -58,12 +62,16 @@ public sealed partial class WorldMachineHost : IWorldMachineCheckpointHost {
             ));
         }
 
-        return new(
-            AnyEverPumped: AnyEverPumped,
-            Instances: instances,
+        var anyEverPumped = AnyEverPumped;
+        var nextGeneration = m_nextInstanceGeneration;
+        var revision = m_instanceRevision;
+
+        return () => new(
+            AnyEverPumped: anyEverPumped,
+            Instances: [.. rows.Select(selector: static row => ((row.Capture is { } capture) ? (row.Row with { RuntimeState = capture() }) : row.Row))],
             Links: links,
-            NextGeneration: m_nextInstanceGeneration,
-            Revision: m_instanceRevision,
+            NextGeneration: nextGeneration,
+            Revision: revision,
             Slots: slots
         );
     }

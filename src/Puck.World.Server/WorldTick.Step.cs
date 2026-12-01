@@ -343,33 +343,10 @@ public sealed partial class WorldTick {
             m_contended[m_tickWrittenEntity[index]] = m_tickCollided[index];
         }
 
-        // Route input is resolved against the pre-move pose and consumed by the body step.
-        Span<int> engageProbeOrdinals = stackalloc int[Host.Population.LocalSeatCount];
-        var engageProbeTargets = m_engageProbeTargets.AsSpan(
-            length: Host.Population.LocalSeatCount,
-            start: 0
-        );
-        Span<bool> engageEdges = stackalloc bool[Host.Population.LocalSeatCount];
-        Span<bool> engageProbeLeaving = stackalloc bool[Host.Population.LocalSeatCount];
-        Span<bool> engageProbeExclusive = stackalloc bool[Host.Population.LocalSeatCount];
-
-        ResolveEngageProbes(
-            exclusive: engageProbeExclusive,
-            leaving: engageProbeLeaving,
-            ordinals: engageProbeOrdinals,
-            targets: engageProbeTargets
-        );
-        Span<ulong> engageEpochs = stackalloc ulong[Host.Population.LocalSeatCount];
-        Span<int> engageChannels = stackalloc int[Host.Population.LocalSeatCount];
-
-        for (var slot = 0; (slot < engageEpochs.Length); slot++) {
-            engageEpochs[slot] = (Host.Input.TryGet(Principal.Seat(slot: slot), out var owner) ? owner!.Epoch : 0);
-            engageChannels[slot] = -1;
-            if ((engageProbeOrdinals[slot] >= 0) && (Host.Body(index: slot)?.Channels.Name(ordinal: engageProbeOrdinals[slot]) is { } name) &&
-                Host.Population.InputCatalog.TryGetLogicalId(id: out var logical, name: name)) { engageChannels[slot] = logical; }
-        }
-
         var tick = (context.Tick + 1UL);
+
+        // Route input is resolved against the pre-move pose and consumed by the body step.
+        ResolveEngageProbes(tick: tick);
 
         var stepStartEngineTick = (context.ElapsedTicks - context.StepTicks);
         work.Next(HostFrameWorkPart.TickMotion);
@@ -386,8 +363,6 @@ public sealed partial class WorldTick {
             stepTicks: context.StepTicks,
             stepStartEngineTick: stepStartEngineTick,
             regionResistance: RegionResistance(tick: tick),
-            engageProbeOrdinals: engageProbeOrdinals,
-            engageEdges: engageEdges,
             jobs: Host.Jobs
         );
         // The nets step on the authority alone, after the bodies that hold and lean on them have moved, so the next tick's
@@ -452,24 +427,24 @@ public sealed partial class WorldTick {
         }
 
         // Route edges use the same composition and release operations as explicit commands.
-        for (var slot = 0; (slot < Host.Population.LocalSeatCount); slot++) {
-            if (!engageEdges[slot]) {
+        foreach (var probe in m_engageProbes) {
+            if (Host.Body(index: probe.Body) is not { } prober || !prober.EngagedOn(tick: tick)) {
                 continue;
             }
 
-            var principal = Principal.Seat(slot: slot);
+            var principal = probe.Principal;
 
-            if (Host.Input.TryGet(input: out var probeOwner, principal: principal) && (probeOwner!.Epoch != engageEpochs[slot])) { continue; }
-            var target = engageProbeTargets[slot];
+            if (Host.Input.TryGet(input: out var probeOwner, principal: principal) && (probeOwner!.Epoch != probe.Epoch)) { continue; }
+            var target = probe.Target;
 
             Host.Input.BeginActivationScope();
             try {
-                if (engageChannels[slot] >= 0) { Host.Input.ObserveHeld(principal, ((ushort)engageChannels[slot])); }
-                if (engageProbeLeaving[slot]) {
+                if (probe.Channel >= 0) { Host.Input.ObserveHeld(principal, ((ushort)probe.Channel)); }
+                if (probe.Leaving) {
                     if (
                         (Host.Engagement.ReleaseTarget(
                             actor: principal,
-                            entityIndex: slot,
+                            entityIndex: probe.Body,
                             principal: principal,
                             target: target
                         ) == ControlOutcome.Dissolved) &&
@@ -488,8 +463,8 @@ public sealed partial class WorldTick {
                 if (target.Kind == GrantSubjectKind.Body && Host.Engagement.HasMountDriver(target)) { continue; }
                 if (Host.Engagement.Compose(
                     actingPrincipal: principal,
-                    entityIndex: slot,
-                    exclusive: engageProbeExclusive[slot],
+                    entityIndex: probe.Body,
+                    exclusive: probe.Exclusive,
                     target: target,
                     targetPrincipal: principal
                 )) {

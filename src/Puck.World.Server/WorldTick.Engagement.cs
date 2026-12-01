@@ -123,6 +123,12 @@ public sealed partial class WorldTick {
             return false;
         }
 
+        if (!Host.Engagement.TryFreeChair(bodyIndex: entityIndex, placementId: placementId, side: out _)) {
+            reason = (describe ? $"tabletop '{placementId}' has no free chair" : string.Empty);
+
+            return false;
+        }
+
         reason = string.Empty;
 
         return true;
@@ -316,29 +322,33 @@ public sealed partial class WorldTick {
             m_tickWrittenCount++;
         }
     }
-    // Probes the authored route edges before motion, so the selected edge can be consumed in the body step.
-    private void ResolveEngageProbes(Span<int> ordinals, Span<GrantSubject> targets, Span<bool> leaving, Span<bool> exclusive) {
-        ordinals.Fill(-1);
-        leaving.Clear();
-        exclusive.Clear();
+    // One body's context-button probe this tick: the body and the identity occupying it (a local seat or a remote peer),
+    // the target its edge composes or leaves, whether the composition is exclusive, the occupant's input epoch when the
+    // probe was armed, and the logical channel the press is observed on (-1 for none).
+    private readonly record struct EngageProbe(int Body, Principal Principal, GrantSubject Target, bool Leaving, bool Exclusive, ulong Epoch, int Channel);
+
+    // Probes the authored route edges before motion for every human-occupied body, a local seat's or a remote peer's
+    // alike, and arms each chosen channel on its body (WorldBody.ArmEngageProbe), so the edge is consumed in the body
+    // step whichever pass steps it. A remote seat's press reaches its body here through its peer's intents, so the
+    // context button engages it through this same probe.
+    private void ResolveEngageProbes(ulong tick) {
+        m_engageProbes.Clear();
 
         var definition = Host.Document.Definition;
         var tabletops = WorldPlacementIndex.Of(placements: definition.Placements).Tabletops;
 
-        for (var slot = 0; slot < Host.Population.LocalSeatCount; slot++) {
+        for (var slot = Host.Population.NextHumanOccupied(from: 0); (slot >= 0); slot = Host.Population.NextHumanOccupied(from: (slot + 1))) {
             if (Host.Body(index: slot) is not { } body) {
                 continue;
             }
 
-            var principal = Principal.Seat(slot: slot);
+            var principal = Host.Population.OccupantPrincipal(index: slot);
             if (HasComposedApplication(principal)) {
                 foreach (var application in Host.GrantTable.Applications(principal)) {
                     if (application.Target == GrantSubject.Body(slot)) { continue; }
                     if (InteractionFor(application.Target, definition)?.Leave is { } channel &&
                         body.Channels.TryGetOrdinal(name: channel, ordinal: out var leave)) {
-                        ordinals[slot] = leave;
-                        targets[slot] = application.Target;
-                        leaving[slot] = true;
+                        ArmEngageProbe(body: body, bodyIndex: slot, exclusive: false, leaving: true, ordinal: leave, principal: principal, target: application.Target, tick: tick);
                         break;
                     }
                 }
@@ -382,9 +392,9 @@ public sealed partial class WorldTick {
                 }
             }
 
-            ordinals[slot] = best.Ordinal;
-            targets[slot] = best.Target;
-            exclusive[slot] = best.Exclusive;
+            if (best.Ordinal >= 0) {
+                ArmEngageProbe(body: body, bodyIndex: slot, exclusive: best.Exclusive, leaving: false, ordinal: best.Ordinal, principal: principal, target: best.Target, tick: tick);
+            }
 
             void Consider(WorldRouteInteraction policy, GrantSubject target, FixedQ4816 distance) {
                 if (best.Ordinal >= 0 &&
@@ -398,6 +408,20 @@ public sealed partial class WorldTick {
                 }
             }
         }
+    }
+    // Arms one body's chosen channel for this tick's step and records what its edge does, with the occupant's input
+    // epoch now, so an edge whose owner was replaced during the step is dropped.
+    private void ArmEngageProbe(WorldBody body, int bodyIndex, Principal principal, int ordinal, GrantSubject target, bool leaving, bool exclusive, ulong tick) {
+        body.ArmEngageProbe(ordinal: ordinal, tick: tick);
+        m_engageProbes.Add(item: new EngageProbe(
+            Body: bodyIndex,
+            Channel: (((body.Channels.Name(ordinal: ordinal) is { } name) && Host.Population.InputCatalog.TryGetLogicalId(id: out var logical, name: name)) ? logical : -1),
+            Epoch: (Host.Input.TryGet(principal, out var owner) ? owner!.Epoch : 0UL),
+            Exclusive: exclusive,
+            Leaving: leaving,
+            Principal: principal,
+            Target: target
+        ));
     }
 
     private WorldRouteInteraction? InteractionFor(GrantSubject target, WorldDefinition definition) {

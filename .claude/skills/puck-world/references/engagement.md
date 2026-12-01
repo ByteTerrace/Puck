@@ -228,14 +228,61 @@ document, the grant table, the pre-move pose and recorded inputs.
 
 A placement's board facet may carry an `engage` block. Its interaction
 controls composition and release through the same route probe as screens and
-mounts. Several seats can engage one table. `body.engage placement:<id>` uses
-the same reach check.
+mounts. `body.engage placement:<id>` uses the same reach check.
+
+**A chair holds one occupant, and a chair with a `setback` poses it.** A board
+that authors `seats` seats at most one body per chair. The chair is the
+application's port (`ControlApplication.Port`, the side's number through
+`WorldTabletopFrame.PortOf`), the same slot a screen's machine port is, so the
+grant table is the occupancy: a checkpoint carries it and an authority restored
+mid-game reads it again. `WorldEngagement.Compose` gives the application the free
+chair the body stands nearest (`TryFreeChair`, over `WorldTabletopFrame.SeatSide`
+with the held sides masked out), and the engage policy
+(`WorldTick.CheckTabletopEngagePolicy`, which the context button, `body.engage`
+and an addon's engage all pass) refuses a table whose chairs are all held, so
+neither a local seat nor a remote one takes a held chair. A board with no `seats`
+seats any number of bodies. A rule names a chair's player by the body reference
+`chair:<row>:<side>` (`CompiledBodyRefKind.Chair`, resolved by
+`WorldEngagement.ChairHolder` over the same `Occupants` walk), a local seat or a
+remote peer alike, or nobody while the chair stands empty; `world.tabletop`
+lists each chair's occupant (`chairs={0:body0,2:free}`).
+
+A chair with a `setback` also holds the body's pose: while the body's set names
+the tabletop and omits its own body, `WorldEngagement.ResolveMounts` derives the
+chair's pose (`WorldTabletopFrame.TryChair`: `setback` beyond the footprint's
+edge, facing across the board, at `height` above the topology origin when
+authored) and `WorldPopulation.FollowMounts` sets the body there after every
+body has moved, the way a rider follows its mount. Nothing is stored beside
+the grant table. Releasing the application stops the hold and the body moves on
+by its own step from the chair. A remote seat's pose is the authority's, and the
+seat's own-body prediction (`WorldSeatPrediction`) restores the delivered
+continuation, so the move arrives as a correction the client eases.
+
+A seat on another authority sits through the same verbs: `body.engage` routes a
+placement target to the authority that holds the seat's body
+(`PlayerCommandModule.RouteControl`), and that authority keeps the set under
+the body's own identity (`WorldEngagement.OwnerOf`, which adds the generation a
+peer's identity carries), so `FoldTick`, `ResolveMounts` and the chair reads
+find it. The authority's admission must grant visitors Control over the
+tabletop (`visitorAdmissionRow(controls: …)`, the station's
+`gameStationControls`). The context button sits a remote seat the same way:
+`WorldTick.ResolveEngageProbes` probes every human-occupied body
+(`NextHumanOccupied`, under `OccupantPrincipal`) and arms the chosen channel on
+the body (`WorldBody.ArmEngageProbe`), so the edge is consumed in whichever pass
+steps it, a peer's kit partition included. The authority publishes what the
+owner's applications engage with its input (`WorldInputPublication.Engagement`
+and `DrivesDevice`, derived by `WorldEngagementContext.Of`, the derivation a
+local seat's `WorldSeatContextSync` reads its own grant table through), so a
+remote seat's client binds in the tabletop group and submits the table's
+presses unrotated, exactly as a local seat does.
 
 
 `FoldTick` routes a placement member nowhere: the game is the world's rules,
-which read the seat's channels (`channel(<seat>, <name>)`) and three fixed-point
-seat operands — `board(engaged, <row>, <seat>)` (the set names the placement),
-`board(pointer, <row>, <seat>)` (the cell `PlayerIntent.SourceRay` meets on the
+which read the player's channels (`channel(<player>, <name>)`) and three
+fixed-point player operands, where `<player>` is a 1-based local seat or any
+body reference (`chair, <row>, <side>` for whoever holds a chair) —
+`board(engaged, <row>, <player>)` (the set names the placement),
+`board(pointer, <row>, <player>)` (the cell `PlayerIntent.SourceRay` meets on the
 plane `surface` above the topology origin, `WorldTabletopFrame.TryPointerCell`)
 and `board(side, <row>, <seat>)` (the edge of the authored chair, `seats`, that
 faces the body most squarely, or -1 without chairs,

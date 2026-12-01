@@ -883,7 +883,7 @@ public static class WorldProjection {
         }
         WorldStateDisclosure.ValidateBindings(arena: arena, definition: definition, graph: prototype,
             recipient: recipient, unrestricted: unrestricted);
-        return Flatten(prototype, definition);
+        return Flatten(prototype, definition, arena);
     }
 
     internal static bool TryPrototypeContent(WorldDefinition definition, StateArena arena, Principal? recipient, bool unrestricted, ContentPin pin, ContentAddressedStore store, out byte[]? bytes) {

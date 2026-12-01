@@ -637,6 +637,17 @@ public sealed record WorldScreen(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Parent = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Adaptation = null
 ) {
+    /// <summary>Returns the screen a list declares at an index.</summary>
+    /// <param name="screens">The declared screens.</param>
+    /// <param name="index">The screen's index; a negative index names none.</param>
+    /// <returns>The screen, or <see langword="null"/> when the list declares none at that index.</returns>
+    public static WorldScreen? Find(IReadOnlyList<WorldScreen> screens, int index) {
+        if (index < 0) { return null; }
+        for (var position = 0; (position < screens.Count); position++) {
+            if (screens[position].Index == index) { return screens[position]; }
+        }
+        return null;
+    }
     /// <summary>Gets the authored slab from a resolved screen in a placement frame.</summary>
     [JsonIgnore] public WorldScreen? Local { get; private init; }
 

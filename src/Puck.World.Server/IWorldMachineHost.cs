@@ -252,22 +252,32 @@ public interface IWorldMachineHost : IWorldExtensionRuntime, IWorldMachineMemory
     (bool Ok, string Message) TryUnlink(string name);
     /// <summary>Captures the image a client starts its copy of this host's machines from: every machine not in
     /// <paramref name="withheld"/> as it runs (its content, prepared assets and the tick's verdicts) and the host
-    /// checkpoint of their runtimes, slots and links. Call at a tick boundary.</summary>
+    /// checkpoint of their runtimes, slots and links. Call at a tick boundary: the call takes what the host holds and
+    /// orders each runtime's capture behind the work it has accepted, and the completion it returns waits for those
+    /// captures and assembles the image, so the image is the tick's however far the machines step before it is asked
+    /// for, and the waiting and copying run on whichever thread asks.</summary>
     /// <param name="withheld">The machines a client is not run, which the image leaves out.</param>
-    /// <returns>The image.</returns>
+    /// <returns>The completion that answers the image; called once, on any thread. It throws
+    /// <see cref="InvalidOperationException"/> when a runtime's capture fails.</returns>
     /// <exception cref="InvalidOperationException">A relayed machine cannot save its state, or a cable couples machines
     /// live; the message names which.</exception>
-    WorldMachineReplicaImage CaptureReplica(IReadOnlySet<string> withheld) => throw new InvalidOperationException(message: "this machine host cannot be run on a client");
+    Func<WorldMachineReplicaImage> BeginCaptureReplica(IReadOnlySet<string> withheld) => throw new InvalidOperationException(message: "this machine host cannot be run on a client");
     /// <summary>Makes this empty host a copy of another host's machines: creates each machine of
     /// <paramref name="image"/> from the assets it carries, opening no path, and restores the image's runtimes, slots,
     /// links and verdicts.</summary>
-    /// <param name="image">The image the authority captured (<see cref="CaptureReplica"/>).</param>
+    /// <param name="image">The image the authority captured (<see cref="BeginCaptureReplica"/>).</param>
     /// <exception cref="InvalidDataException">The image does not fit this host's screens, or a machine refuses its
     /// runtime image.</exception>
     /// <exception cref="InvalidOperationException">This host already holds machines.</exception>
     void AdoptReplica(WorldMachineReplicaImage image) => throw new InvalidOperationException(message: "this machine host cannot copy another's machines");
-    /// <summary>Digests each running machine's state, in instance-name order, after every accepted step completed.</summary>
+    /// <summary>Begins digesting each running machine's state, in instance-name order, as the work accepted before this
+    /// call leaves it: the call orders each runtime's capture behind that work
+    /// (<see cref="Puck.Abstractions.Machines.IMachineCheckpointRuntime.BeginCaptureCheckpoint"/>) and returns, and the
+    /// completion waits for the captures and hashes them on whichever thread asks, however far the machines step
+    /// meanwhile.</summary>
     /// <param name="withheld">The machines to leave out, or <see langword="null"/> for none.</param>
-    /// <returns>Each machine's name and the digest of its runtime image (<see cref="WorldMachineRelay.Digest"/>).</returns>
-    IReadOnlyList<KeyValuePair<string, ulong>> CaptureDigests(IReadOnlySet<string>? withheld) => [];
+    /// <returns>The completion that answers each machine's name and the digest of its runtime image
+    /// (<see cref="WorldMachineRelay.Digest"/>); called once, on any thread. It throws
+    /// <see cref="InvalidOperationException"/> when a runtime's capture fails.</returns>
+    Func<IReadOnlyList<KeyValuePair<string, ulong>>> BeginCaptureDigests(IReadOnlySet<string>? withheld) => static () => [];
 }

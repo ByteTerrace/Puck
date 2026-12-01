@@ -19,6 +19,10 @@ public static class WorldIdentityProjectionWire {
     private static readonly Puck.Abstractions.CodeDerivedTable<WorldStateSection, byte[]> RecordBytes = new();
     private static readonly Puck.Abstractions.CodeDerivedTable<WorldStateRow, object> ValidatedFacts = new();
     private static readonly object Validated = new();
+    // A continuation carries its body's projection on every tick, the same records each time: a read of bytes already
+    // read and validated takes the instance that read made, so the validation (a state arena built over the records)
+    // runs once per distinct records, and a later write of that instance hits RecordBytes.
+    private static readonly Puck.Abstractions.ContentDerivedTable<WorldStateSection> ReadRecordsByContent = new(capacity: 64);
 
     /// <summary>Writes a projection.</summary>
     /// <param name="writer">The writer.</param>
@@ -133,6 +137,9 @@ public static class WorldIdentityProjectionWire {
         ) {
             return null;
         }
+        if (ReadRecordsByContent.Find(content: bytes) is { } held) {
+            return held;
+        }
 
         try {
             var records = (JsonSerializer.Deserialize(
@@ -142,7 +149,7 @@ public static class WorldIdentityProjectionWire {
 
             WorldIdentityRecords.Validate(section: records);
 
-            return records;
+            return ReadRecordsByContent.Hold(content: bytes, value: records);
         } catch (Exception exception) when ((exception is JsonException or InvalidOperationException or ArgumentException or FormatException or NotSupportedException)) {
             reader.Fail(
                 detail: $"identity records refuse: {exception.Message}",

@@ -775,6 +775,7 @@ public sealed partial class WorldRuleHost : IStateReader, IEffectHost, IArenaTra
             ? placementName.Value
             : string.Empty)))
         : Host.Population.BodyForPlacementOrdinal(ordinal: index)),
+        CompiledBodyRefKind.Chair => Host.Engagement.ChairHolder(chair: index),
         _ => Host.ResolveArgBodyOrdinal(
         filterRowOrdinal: -1,
         op: ((kind == CompiledBodyRefKind.ArgMax)

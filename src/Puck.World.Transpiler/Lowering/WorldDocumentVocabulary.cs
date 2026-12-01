@@ -154,7 +154,10 @@ public sealed class WorldDocumentVocabulary(WorldConstructTable? constructs = nu
             value = WorldDocumentEmitter.LowerOperandArgument(operand: operand, scope: scope);
             return true;
         }
+        // A family's member read by index (`turn[seat]`); a name a local or constant binds is that binding, never a family
+        // of the same name, so a value indexing a binding rests on the binding alone.
         if ((expression is IndexExpressionNode { Target: IdentifierExpressionNode { Name: var familyName } }) &&
+            !scope.Locals.ContainsKey(key: familyName) && !scope.Constants.ContainsKey(key: familyName) &&
             WorldDocumentEmitter.GetOrCreateStateFamilies(scope: scope).ContainsKey(key: familyName)) {
             value = WorldDocumentEmitter.LowerOperandArgument(
                 operand: Puck.Transpiler.Parsing.PuckParser.CreateOperand(expression: expression, form: DocumentValueForm.Name),
@@ -165,6 +168,11 @@ public sealed class WorldDocumentVocabulary(WorldConstructTable? constructs = nu
         value = null;
         return false;
     }
+    /// <inheritdoc />
+    /// <remarks>A file path is re-expressed for the document's directory, and an interaction's values read the pool
+    /// bindings of the rule they stand in, so neither position is kept.</remarks>
+    public bool KeepsAt(object? context) => !(ReferenceEquals(objA: context, objB: FileReferencePosition) ||
+        ((context is Type model) && ((model == typeof(WorldInteractionsSection)) || (model == typeof(WorldInteraction)))));
     /// <inheritdoc />
     /// <remarks>A position is the model type a value fills. A call names an arm of the polymorphic type at its
     /// position, or the first arm any type declares under that name when the position is unknown, so a call the

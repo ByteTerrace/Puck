@@ -136,23 +136,121 @@ public static class WorldTabletopFrame {
     public static FixedVector3 Outward(CompiledTopology topology, int side) {
         ArgumentNullException.ThrowIfNull(argument: topology);
 
-        return topology.Turn(offset: side switch {
-            SidePositiveX => FixedVector3.UnitX,
-            SidePositiveZ => FixedVector3.UnitZ,
-            SideNegativeX => -FixedVector3.UnitX,
-            _ => -FixedVector3.UnitZ,
-        });
+        return topology.Turn(offset: LocalOutward(side: side));
     }
-    /// <summary>Finds the authored chair whose outward edge most directly faces the seat's position. The first
-    /// authored chair wins a tie.</summary>
+    // The side's outward edge normal in the board's own axes.
+    private static FixedVector3 LocalOutward(int side) => side switch {
+        SidePositiveX => FixedVector3.UnitX,
+        SidePositiveZ => FixedVector3.UnitZ,
+        SideNegativeX => -FixedVector3.UnitX,
+        _ => -FixedVector3.UnitZ,
+    };
+    /// <summary>The text a chair's side is held under as a control application's port (<c>ControlApplication.Port</c>),
+    /// so a chair is one seat of the tabletop as a machine port is of a screen.</summary>
+    /// <param name="side">The side, 0 through 3.</param>
+    /// <returns>The port text.</returns>
+    public static string PortOf(int side) => side switch {
+        SidePositiveX => "1",
+        SidePositiveZ => "2",
+        SideNegativeX => "3",
+        _ => "0",
+    };
+    /// <summary>Reads the side a port text names.</summary>
+    /// <param name="port">The port text, or <see langword="null"/>.</param>
+    /// <returns>The side, 0 through 3, or -1 for no chair.</returns>
+    public static int SideOfPort(string? port) => port switch {
+        "0" => SideNegativeZ,
+        "1" => SidePositiveX,
+        "2" => SidePositiveZ,
+        "3" => SideNegativeX,
+        _ => -1,
+    };
+    /// <summary>Returns the ordinal a chair body reference (<see cref="CompiledBodyRefKind.Chair"/>) carries: the
+    /// tabletop placement's ordinal in the document's placements and the chair's side, in one integer.</summary>
+    /// <param name="placementOrdinal">The non-negative ordinal of the tabletop's placement.</param>
+    /// <param name="side">The chair's side, 0 through 3.</param>
+    /// <returns>The chair's ordinal, <c>placementOrdinal × 4 + side</c>.</returns>
+    public static int ChairOrdinal(int placementOrdinal, int side) => ((placementOrdinal << 2) | (side & 3));
+    /// <summary>Reads the placement ordinal and side a chair's ordinal (<see cref="ChairOrdinal"/>) carries.</summary>
+    /// <param name="chair">The chair's ordinal.</param>
+    /// <returns>The tabletop placement's ordinal and the chair's side, 0 through 3.</returns>
+    public static (int PlacementOrdinal, int Side) OfChairOrdinal(int chair) => ((chair >> 2), (chair & 3));
+    /// <summary>A chair's pose: where the authority holds the body that sits in it, and which way it faces.</summary>
+    /// <param name="Side">The chair's side, 0 through 3.</param>
+    /// <param name="Position">The seated body's origin, in world units; its height is meaningful only when
+    /// <paramref name="HoldsHeight"/>.</param>
+    /// <param name="HoldsHeight">Whether the chair sets the body's height (<see cref="WorldTabletopSeat.Height"/>).</param>
+    /// <param name="YawRadians">The body's facing across the board, in the yaw convention of a body.</param>
+    public readonly record struct Chair(int Side, FixedVector3 Position, bool HoldsHeight, FixedQ4816 YawRadians);
+    /// <summary>Finds the pose of the chair at a side: beyond the footprint's edge by its setback, facing across the
+    /// board.</summary>
+    /// <param name="engage">The board's engagement.</param>
+    /// <param name="topology">The anchored topology.</param>
+    /// <param name="side">The side, 0 through 3.</param>
+    /// <param name="chair">The chair's pose, when found.</param>
+    /// <returns><see langword="true"/> when a chair at the side is authored with a setback; a chair with none seats
+    /// its occupant without posing it.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="engage"/> or <paramref name="topology"/> is
+    /// <see langword="null"/>.</exception>
+    public static bool TryChair(WorldTabletopEngage engage, CompiledTopology topology, int side, out Chair chair) {
+        ArgumentNullException.ThrowIfNull(argument: engage);
+        ArgumentNullException.ThrowIfNull(argument: topology);
+
+        chair = default;
+
+        if (engage.Seats is not { } seats) {
+            return false;
+        }
+
+        for (var index = 0; (index < seats.Count); index++) {
+            if (!TrySideOfYaw(side: out var found, yawDegrees: seats[index].YawDegrees) || (found != side) || (seats[index].Setback is not { } setback)) {
+                continue;
+            }
+
+            var box = Bounds(topology: topology);
+            var normal = LocalOutward(side: side);
+            var alongX = (side is SidePositiveX or SideNegativeX);
+            var reach = ((alongX ? box.Extent.X : box.Extent.Z) + FixedQ4816.FromDouble(value: setback));
+            var local = new FixedVector3(
+                X: (box.Center.X + (normal.X * reach)),
+                Y: FixedQ4816.Zero,
+                Z: (box.Center.Z + (normal.Z * reach))
+            );
+            var position = (topology.Origin + topology.Turn(offset: local));
+            var holdsHeight = (seats[index].Height is not null);
+
+            if (seats[index].Height is { } height) {
+                position = position with { Y = (topology.Origin.Y + FixedQ4816.FromDouble(value: height)) };
+            }
+
+            // The occupant faces back across the board; a body's yaw 0 faces -Z and a quarter turn faces -X.
+            var facing = topology.Turn(offset: -normal);
+
+            chair = new Chair(
+                HoldsHeight: holdsHeight,
+                Position: position,
+                Side: side,
+                YawRadians: FixedQ4816.Atan2(y: -facing.X, x: -facing.Z)
+            );
+
+            return true;
+        }
+
+        return false;
+    }
+    /// <summary>Finds the authored chair whose outward edge most directly faces the seat's position, among the chairs
+    /// no one holds. The first authored chair wins a tie.</summary>
     /// <param name="engage">The board's engagement, whose chairs the seat chooses among.</param>
     /// <param name="topology">The anchored topology.</param>
     /// <param name="position">The seat's body position, in world units.</param>
+    /// <param name="held">The sides other occupants hold, one bit per side by its number; those chairs are passed
+    /// over.</param>
     /// <returns>The side, 0 through 3 (<see cref="SideNegativeZ"/>, <see cref="SidePositiveX"/>,
-    /// <see cref="SidePositiveZ"/>, <see cref="SideNegativeX"/>), or -1 when no chair is authored.</returns>
+    /// <see cref="SidePositiveZ"/>, <see cref="SideNegativeX"/>), or -1 when no chair is authored or every one is
+    /// held.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="engage"/> or <paramref name="topology"/> is
     /// <see langword="null"/>.</exception>
-    public static int SeatSide(WorldTabletopEngage engage, CompiledTopology topology, in FixedVector3 position) {
+    public static int SeatSide(WorldTabletopEngage engage, CompiledTopology topology, in FixedVector3 position, int held = 0) {
         ArgumentNullException.ThrowIfNull(argument: engage);
 
         // The position's offset from the footprint's centre, along the board's own axes.
@@ -168,6 +266,9 @@ public static class WorldTabletopFrame {
                     side: out var side,
                     yawDegrees: seats[index].YawDegrees
                 )) {
+                    continue;
+                }
+                if (((held >> side) & 1) != 0) {
                     continue;
                 }
 
