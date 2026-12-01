@@ -142,6 +142,8 @@ public readonly record struct EntitySnapshot(
 /// <param name="Nets">The authority nets' nodes that moved this tick, or every node of every net when the snapshot primes
 /// a reader (<see cref="WorldNetNode"/>). The memory is borrowed scratch the next snapshot overwrites: a consumer copies
 /// what it keeps.</param>
+/// <param name="Check">The digest the authority sealed this snapshot's whole tick image with, or zero for a snapshot it did
+/// not seal: a reader that reconstructed the image from changes digests what it holds the same way and compares.</param>
 /// <remarks>Machine engagement pads do not ride this snapshot: <c>Server.WorldEngagement.FoldTick</c>'s per-screen
 /// pad fold is read directly by <c>Server.WorldMachineHost.Advance</c> (in <c>Puck.World.Machines</c>) inside <c>WorldServer.Step</c>, in-process,
 /// since machine stepping runs server-side and needs no wire lane to a presentation-side consumer.</remarks>
@@ -161,7 +163,8 @@ public readonly record struct WorldSnapshot(
     byte MusicSenses = 0,
     ReadOnlyMemory<WorldInputAnswer> InputAnswers = default,
     ReadOnlyMemory<WorldOwnBody> OwnBodies = default,
-    ReadOnlyMemory<WorldNetNode> Nets = default
+    ReadOnlyMemory<WorldNetNode> Nets = default,
+    ulong Check = 0UL
 ) {
     /// <summary>Finds an entity incarnation in this snapshot's own delivered body table.</summary>
     public bool TryFindEntity(int body, int generation, out EntitySnapshot entity) {

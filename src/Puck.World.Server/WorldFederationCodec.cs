@@ -986,14 +986,28 @@ public static partial class WorldFederationCodec {
     /// <param name="snapshot">The snapshot.</param>
     /// <returns>The encoded leaf.</returns>
     public static byte[] EncodeSnapshot(in WorldSnapshot snapshot) {
+        var writer = WriteWholeSnapshot(snapshot: in snapshot);
+
+        ThrowIfOverCap(kind: WorldFederationResponse.Snapshot, length: (StreamStampBytes + writer.WrittenMemory.Length));
+        return writer.ToArray();
+    }
+    private static WireWriter WriteWholeSnapshot(in WorldSnapshot snapshot) {
         var writer = new WireWriter(capacity: (256 + (snapshot.Entries.Length * 64)));
 
         WriteSnapshotHeader(writer, snapshot, snapshot.Entries.Length);
         foreach (ref readonly var entry in snapshot.Entries.Span) { WriteEntity(writer, entry); }
         WriteSnapshotTail(writer, snapshot);
-        ThrowIfOverCap(kind: WorldFederationResponse.Snapshot, length: (StreamStampBytes + writer.WrittenMemory.Length));
-        return writer.ToArray();
+
+        return writer;
     }
+    /// <summary>Digests one tick's whole image as the wire writes it: the authority seals a snapshot it sends with the
+    /// digest of the image it composed (<see cref="WorldSnapshot.Check"/>), and the receiver, once it has rebuilt the whole
+    /// image from the changes the record carried, digests what it holds and compares. The same writer encodes both
+    /// images, so a member the wire does not carry is absent from both.</summary>
+    /// <param name="snapshot">The whole tick image.</param>
+    /// <returns>A non-zero digest of the image, which does not depend on <see cref="WorldSnapshot.Check"/>.</returns>
+    public static ulong SnapshotDigest(in WorldSnapshot snapshot) =>
+        (Puck.Maths.Fnv1aHash.Compute(values: WriteWholeSnapshot(snapshot: (snapshot with { Check = 0UL })).WrittenMemory.Span) | 1UL);
     /// <summary>Reports whether a response record of <paramref name="length"/> bytes is within the cap its receiver
     /// holds it to (<see cref="MaxResponseBytes"/>), so an encoder refuses what a decoder would.</summary>
     /// <param name="kind">The response kind.</param>
@@ -1096,7 +1110,7 @@ public static partial class WorldFederationCodec {
             writer.WriteInt32(cue.Body ?? -1);
             writer.WriteInt32(cue.Generation);
         }
-
+        writer.WriteUInt64(value: snapshot.Check);
     }
     /// <summary>Encodes one forwarded submission frame behind its traveler credential.</summary>
     /// <param name="sourceAuthority">The authenticated source namespace.</param>
@@ -1919,9 +1933,11 @@ public static partial class WorldFederationCodec {
             }
             cues[index] = new(name, payload, target < 0 ? null : target, tick, argument, generation);
         }
+        var check = reader.ReadUInt64();
 
         snapshot = new WorldSnapshot(
             Authority: authority,
+            Check: check,
             Cues: cues,
             EngineTick: engineTick,
             Entries: entries,

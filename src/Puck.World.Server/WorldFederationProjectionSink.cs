@@ -46,6 +46,10 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
     /// <summary>The deliveries a subscriber may miss while its wire consumer drains a full queue. One whose consumer
     /// has not drained to <see cref="ResumeDeliveryLimit"/> by then is not slow but stalled, and is detached.</summary>
     public const int StalledDeliveryLimit = (4 * PendingDeliveryLimit);
+    /// <summary>How often a stream's snapshot is sealed with the digest of its whole image: the digest encodes the whole
+    /// tick image once on each end, so it is taken on a record in this many, which still checks every body's rebuilt state
+    /// a few times a second.</summary>
+    public const long SnapshotCheckEvery = 8L;
     /// <summary>The named reason for detaching an observer whose wire queue filled and whose consumer then stalled.</summary>
     public const string BackpressureDetachReason = "world.observation.backpressure";
     /// <summary>The named reason for detaching a projection whose authority route is no longer current.</summary>
@@ -500,6 +504,9 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
         }
         projected = projected with { Revision = checked((int)m_cursor.Sequence) };
         var stamp = StampRecord(kind: WorldFederationResponse.Snapshot);
+        // One snapshot in SnapshotCheckEvery is sealed with the digest of its whole image, which the receiver compares
+        // with the image it rebuilt from the changes; the others carry no digest.
+        if ((stamp.Ordinal % SnapshotCheckEvery) == 0L) { projected = projected with { Check = WorldFederationCodec.SnapshotDigest(snapshot: in projected) }; }
         var (ordinal, baseline) = m_history.Baseline(stamp);
         var image = frame.Capture(projected.Entries);
         var changes = frame.Changes(image, baseline);

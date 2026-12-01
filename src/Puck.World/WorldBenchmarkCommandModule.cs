@@ -142,6 +142,7 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
         public Puck.World.Client.WorldAuthorityEndpoint? Endpoint { get; set; }
         public Puck.World.Client.WorldDeliveryWork DeliveryAtBegin { get; set; }
         public JsonObject? Delivery { get; set; }
+        public JsonObject? StateCheck { get; set; }
         public List<WorldTickScript.Line> OpenReads { get; } = [];
         public List<WorldTickScript.Line> CloseReads { get; } = [];
         public Dictionary<string, (double Sum, double Max, int Count)> Gpu { get; } = new(comparer: StringComparer.Ordinal);
@@ -650,8 +651,10 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
             chapter.EndRead = (read ?? chapter.Samples.LastOrDefault());
             chapter.Delivery = DescribeDelivery(begin: chapter.Endpoint, end: endpoint, workAtBegin: chapter.DeliveryAtBegin);
             // The state a client can hash is its own process's. A seat whose authority is another process has none to
-            // read here, and the boot world's hash would describe a world the seat is not in.
+            // read here, and the boot world's hash would describe a world the seat is not in: its state is checked
+            // against the authority's instead, over what its disclosure tier delivers.
             chapter.Hash = ((endpoint is { ClockOwnedHere: true }) ? Pin(tick: next, line: "world.state.hash") : null);
+            chapter.StateCheck = ((endpoint is { ClockOwnedHere: false }) ? DescribeStateCheck(begin: chapter.Endpoint, end: endpoint, workAtBegin: chapter.DeliveryAtBegin) : null);
             foreach (var reading in ChapterReads) {
                 chapter.CloseReads.Add(item: Pin(tick: next, line: reading, raw: true));
             }
@@ -720,6 +723,30 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
         }
 
         return node;
+    }
+
+    // What the seat's mirror held of its authority's projection against what the authority sealed each delivery with,
+    // over the chapter: `audited` projection deliveries compared, `diverged` of them in at least one named part. A
+    // seat that changed authority inside the chapter has no one mirror to difference.
+    private static JsonObject? DescribeStateCheck(Puck.World.Client.WorldAuthorityEndpoint? begin, Puck.World.Client.WorldAuthorityEndpoint end, Puck.World.Client.WorldDeliveryWork workAtBegin) {
+        if (!ReferenceEquals(objA: begin, objB: end)) {
+            return null;
+        }
+
+        var work = (end.Mirror.DeliveryWork - workAtBegin);
+
+        return new JsonObject {
+            ["audited"] = new JsonObject { ["projections"] = work.Audits, ["images"] = work.ImageAudits },
+            ["diverged"] = work.Diverged,
+            ["parts"] = new JsonObject {
+                ["document"] = work.Document,
+                ["observations"] = work.Observations,
+                ["spaces"] = work.Spaces,
+                ["timeline"] = work.Timeline,
+                ["images"] = work.Images,
+            },
+            ["firstDivergence"] = end.Mirror.FirstDivergence,
+        };
     }
 
     // A route chapter's identity: the hash of its canonical steps, its time limit and the seat program that plays it, so
