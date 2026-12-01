@@ -13,7 +13,8 @@
 //             poses its grants name, so the same driver serves every world and every owner.
 //
 // The guide is the companion's priority input: a point, a body or a place (a place is its point), with a mode.
-// Quests, lock-on and a player's marks write it, and it outranks curiosity:
+// Quests, lock-on and a player's marks write it (quests.puck's `companionQuest`, lockon.puck's `companionLock`, marks.puck's
+// `companionMarks`), and it outranks curiosity:
 //
 //   companionGuide<owner>     Fixed: x, y, z, the point guided to when no body is.
 //   companionGuiding<owner>   Int: mode (0 none, 1 hover over it, 2 hover and pulse, 3 lead the owner toward it), body
@@ -32,6 +33,7 @@
 
 import "kits"
 import "rig"
+import "camera"
 
 // The sense row's cells, in the order the driver reads them (addons/companion.wat's key table).
 let companionSenseKeys = [
@@ -506,4 +508,124 @@ template companionSight(owner, attention = 4, reach = 8, fact = "companionSight"
     mode: Level
     $"companionReach{owner}" = seen
   }
+}
+
+// Gadgets a companion carries: a torch that lights its owner's way (`companionTorch`) and a camera that films its owner
+// (`companionCamera`). Each is an ordinary placement attached to the companion's own placement, so it rides the body
+// wherever its driver flies it, and nothing keeps it in step by hand. A world expands `companionGadgets` once, beside
+// `companionDesign`, before any gadget: it holds what every gadget shares, the camera pod's creation and the console's
+// `companion.torch`.
+template companionGadgets() {
+  prototypes {
+    // A thumb-sized camera pod: a dark body with its lens on its forward (-Z) face.
+    prototype "companion-camera-pod" {
+      document {
+        name: "companion-camera-pod"
+        schema: "puck.creation.v2"
+        palette [
+          { color: "#2B2D31", roughness: 0.45, specular: 0.2, metal: 0.6 }
+          { color: "#1A3A5C", roughness: 0.1, specular: 0.6 }
+        ]
+        shape Box "body" {
+          material: 0
+          position [0, 0, 0]
+          scale [0.022, 0.018, 0.03]
+          rounding: 0.006
+        }
+        shape Cylinder "lens" {
+          material: 1
+          position [0, 0, -0.033]
+          rotation [-0.7071068, 0, 0, 0.7071068]
+          scale [0.011, 0.004, 0.011]
+        }
+      }
+    }
+  }
+
+  commands [
+    {
+      name: "companion.torch"
+      help: "Switches an owner's companion's torch on (1) or off (0); while it is on the companion faces ahead of its owner and lights the way."
+      parameters [{ name: "owner", kind: Number }, { name: "on", kind: Number }]
+      lines ["world.state.cell.set companionTorch{owner} $value {on}"]
+    }
+  ]
+}
+
+// The torch: while `companionTorch<owner>` reads 1 the companion carries the standard hand torch (flashlight.puck's
+// `flashlight-lit`, so a world importing this imports flashlight.puck) under its body at `carry`, in its own frame, and
+// faces the point `ahead` metres before its owner, so the beam falls on the ground its owner is about to cross. Facing
+// is the walk program's (motion.puck's `faceAt`): its flight goes on in world axes wherever it faces, and its driver
+// never learns of the torch. `slot` is the companion's population slot, as `companion` names it.
+template companionTorch(owner, slot, carry = [0, -0.05, -0.1], ahead = 4) {
+  state {
+    world [
+      { name: $"companionTorch{owner}", kind: "Int", value: 0, min: 0, max: 1 }
+    ]
+  }
+
+  placements {
+    placement $"companion{owner}-torch" {
+      prototype: "flashlight-none"
+      position [0, 0, 0]
+      attach {
+        placement: $"companion{owner}"
+        localOffset: carry
+        localYawDegrees: 0
+      }
+      respond [
+        { when: state(state: $"companionTorch{owner}", comparison: Equal, value: 1), prototypeId: "flashlight-lit" }
+      ]
+    }
+  }
+
+  // The facing point moves with its owner; it is written again only once it has moved a quarter metre, so a still owner
+  // costs no write a tick.
+  rule $"companion{owner}-torch-aim" {
+    local fx = bodyPosition(body, owner, x) + bodyForward(body, owner, x) * ahead
+    local fz = bodyPosition(body, owner, z) + bodyForward(body, owner, z) * ahead
+    local moved = absolute(bodyState(body, slot, faceAtX) - fx) + absolute(bodyState(body, slot, faceAtZ) - fz)
+    when $"companionTorch{owner}" == 1 and (bodyState(body, slot, faceAt) == 0 or moved > 0.25)
+    mode: Level
+    setBodyState(key: slot, state: "faceAt", expression: 1)
+    setBodyState(key: slot, state: "faceAtX", expression: fx)
+    setBodyState(key: slot, state: "faceAtZ", expression: fz)
+  }
+  rule $"companion{owner}-torch-rest" {
+    when $"companionTorch{owner}" == 0 and bodyState(body, slot, faceAt) == 1
+    mode: Level
+    setBodyState(key: slot, state: "faceAt", expression: 0)
+  }
+}
+
+// The camera: a pod on the companion's crown at `carry` and a camera that rides the companion and films its owner
+// (camera.puck's `ridingCamera`, the in-world camera operator), so a screen or a HUD frame that names the camera shows
+// its owner from wherever the companion flies. The camera is `companion<owner>-camera` unless `name` names another;
+// `eyeOffset` is its eye in the companion's frame, `aim` the offset from its owner's root it aims at, `fov` its vertical
+// field of view in radians, and `response` the `dynamics` row its boom eases on (camera.puck's `cameraOperatorResponse`
+// authors `camera-operator`; null holds it rigid). `slot` is the companion's population slot, as `companion` names it.
+template companionCamera(owner, slot, name = null, carry = [0, 0.27, 0], eyeOffset = [0, 0.27, -0.04], aim = [0, 1.2, 0], fov = 1.0, response = "camera-operator") {
+  placements {
+    placement $"companion{owner}-camera" {
+      prototype: "companion-camera-pod"
+      position [0, 0, 0]
+      attach {
+        placement: $"companion{owner}"
+        localOffset: carry
+        localYawDegrees: 0
+      }
+    }
+  }
+
+  cameras [
+    ridingCamera(
+      name: ((name == null) ? $"companion{owner}-camera" : name),
+      rides: entity(index: slot),
+      eyeOffset: eyeOffset,
+      frames: entity(index: owner),
+      aim: aim,
+      fov: fov,
+      response: response
+    )
+  ]
 }

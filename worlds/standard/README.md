@@ -61,7 +61,12 @@ then `companion(owner, slot, position)` for each owner's seat. Its rules project
 what it senses and where a guide sends it into the owner's sense row, and its
 pinned driver ([addons/companion.wat](addons/companion.wat)) flies the body.
 `companionUnlock` and `companionSight` keep what it learns on its owner's
-identity. The debug world's faerie is one (`../debug/companion.puck`).
+identity. It carries gadgets as placements attached to its own:
+`companionGadgets` once, then `companionTorch(owner, slot)` (the hand torch of
+[flashlight.puck](flashlight.puck), faced ahead of its owner while lit) and
+`companionCamera(owner, slot)` (a camera that rides it and films its owner, for a
+screen or a HUD frame). The debug world's faerie is one
+(`../debug/companion.puck`), and its lab is `../debug/labs/companion.puck`.
 
 [menu.puck](menu.puck) is the player's menu, made of pages: `menuPlay(kinds)` opens it on the menu key (I, Escape or the
 pad's Menu button), chooses a focused or a glance read each tick, turns its pages (companions, quests, marks, notes) and
@@ -246,7 +251,10 @@ record pools hold what a character keeps: the menu's notes, tags and links, its 
 into a rule over the players, and `questChain` declares a chain of parts, each open to a character who finished the one
 before it, and the share that offers the chain to a group's members, each joining at the farthest part it qualifies
 for, with the sharer's `questShares` recording who accepted, completed or did not qualify. The debug world's lantern trail is
-the worked chain ([`../debug/lantern-trail.puck`](../debug/lantern-trail.puck)).
+the worked chain ([`../debug/lantern-trail.puck`](../debug/lantern-trail.puck)). `questWaypoints` makes a quest whose
+steps are places, each reached by coming near it, and `companionQuest(owner, questId)` has that owner's companion guide
+its owner toward the step it has reached, below a lock, a ping or a hand-written guide; the companion lab's flight is one
+([`../debug/labs/companion-guides.puck`](../debug/labs/companion-guides.puck)).
 
 `motion.puck` authors the standard's body motion programs: `walk`, which every avatar that walks imports, so a
 correction to it reaches them all. An avatar's speeds, holds, turn and actions stay in its own kit; a

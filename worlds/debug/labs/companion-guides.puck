@@ -1,0 +1,55 @@
+// What writes the companion lab's guides (companion.puck): the standard's lock-on (../../standard/lockon.puck) over the
+// two seats, its marks (../../standard/marks.puck) shared by both, and the `labFlight` quest, a lap of the lab in the air
+// whose steps are places (../../standard/quests.puck's `questWaypoints`). The lab expands each companion's side beside
+// the companion (`companionLock`, `companionMarks`, `companionQuest`); this fragment holds the rows those read, written as
+// declarations, apart from the companion's own array-form rows.
+//
+// `lab.flight` starts the flight on every seat playing a character, from its first step, whether or not the seat flew
+// it before.
+import "../../standard/lockon"
+import "../../standard/marks"
+import "../../standard/quests"
+import "companion-plan"
+
+lockOn(targets: [0, 1], seats: 2, capacity: companionLabCapacity)
+playerMarks(place: "companion-lab", seats: 2, capacity: companionLabCapacity, slots: 4)
+questWaypoints(questId: "labFlight", points: companionLabFlight, arrive: companionLabArrive)
+
+state {
+  world {
+    // The flight's start, an edge: `lab.flight` writes it 0, then 1.
+    slot labFlightStart = 0 bounds(0..1)
+  }
+}
+
+rule "lab-flight-start" {
+  forEach: $players
+  local held = recordFind(each, quests, quest, labFlight)
+  // A seat playing under no character has no quests pool to keep the flight in.
+  when labFlightStart == 1 and recordFree(each, quests) >= 0
+  mode: Edge
+  if held >= 0 {
+    setIdentityRecord(key: $each, pool: "quests", slot: held, fields: [
+      { field: "step", value: 0 }
+      { field: "status", value: questActive }
+    ])
+  } else {
+    questStart(questId: "labFlight", chain: "labFlight")
+  }
+}
+
+commands [
+  {
+    name: "lab.flight"
+    help: "Starts the guided flight (the labFlight quest) on every seat from its first step: each seat's companion leads it toward the next point of the lap."
+    lines [
+      "world.state.cell.set labFlightStart $value 0"
+      "world.state.cell.set labFlightStart $value 1"
+    ]
+  }
+]
+
+// The rows the companions' guides read (companion.puck's `companionLock`, `companionMarks` and `companionQuest`).
+exports {
+  reads [lockTarget, pingOn, pingGroup, pingUntil, pingX, pingY, pingZ, labFlightWays, labFlightWayX, labFlightWayY, labFlightWayZ]
+}

@@ -1,0 +1,679 @@
+// The companion lab (README.md): the standard companion (../../standard/companion.puck) as its subject, one for each of
+// two seats, on a studio floor under a held midday. Boot it with `--world worlds/debug/labs/companion.puck`; seat 1 starts
+// at the course's south end facing north along it, seat 2 east of it. companion-plan.puck holds where everything stands.
+//
+//   movement  north along the course: a slalom of four posts, a stair onto a deck 2 m up and off its far edge, a spot to
+//             hop on, a 0.9 m ledge the run mantles, and a tower whose deck stands 12 m up for a jetpack climb. West of
+//             the start, a spot to stand idle by the bell. `lab.swing` swings at seat 1's companion.
+//   senses    west of the course, a lantern, a lit sign and an exhibit, the interests it notices within its reach; the
+//             bell, which rings every eight seconds, a sound it turns toward.
+//   guiding   east of the course, a plinth to hover over and one to pulse over, and a far post to lead toward
+//             (`companion.guide`); seat 2, which seat 1 locks onto (`body.press lock`); pings (`body.press ping`); and the
+//             `labFlight` quest, a lap of the lab in the air whose steps each companion leads its owner toward
+//             (`lab.flight`, companion-guides.puck).
+//   gadgets   each companion carries the standard hand torch (`companion.torch <owner> 1`, best seen with the sky held at
+//             night, `lab.sky.night`), and
+//             seat 1's carries a camera (`companion0-camera`) that films her: a HUD frame in the window's corner shows it,
+//             and so does the left wrist glass of her worn screen while her menu is open.
+//   players   each seat's companion follows its own owner and wears that owner's active roster kind; the menu's
+//             companions page swaps it.
+//
+// The route `companion-run` (`world.benchmark run companion-run`) plays all of it in one go, everything moving at once,
+// and ends in the guided flight: two laps of the lab in the air, seat 1's companion leading her and the window showing
+// `companion-chase`, a camera over her shoulder that chases the companion. The README's companion entry holds the
+// readings that judge each part.
+
+schema: "puck.world.definition.v1"
+basis: "../stage"
+documentId: "companion-lab"
+
+import "lab-standard"
+import "../still-noon"
+import "../../standard/skies"
+import "../../standard/benchmark"
+import "../../standard/camera"
+import "../../standard/companion"
+import "../../standard/flashlight"
+import "../../standard/lockon"
+import "../../standard/marks"
+import "../../standard/quests"
+import "../../standard/ship"
+import "lab-kit"
+import "companion-plan"
+import "companion-guides"
+
+metadata {
+  title: "Companion lab"
+  description: "Two seats' companions following through turns, stairs, jumps and a jetpack climb, sensing, guided by hand, lock-on, pings and a quest, carrying a torch and a camera, and a guided flight with a camera chasing the companion."
+}
+
+bodies {
+  capacity: companionLabCapacity
+  localSeats: 2
+  networkPlayers: 0
+  seatActivation [Eager, Eager]
+  seatSpawns [hero, second]
+}
+
+// The flight reaches past the basis's 80 m draw distance, through the clear day's air.
+render {
+  farDistance: 160
+  atmosphere {
+    clearDayAir()
+  }
+}
+
+spawnPoints [
+  { id: "hero", position: companionLabHero, yawDegrees: 0 }
+  { id: "second", position: companionLabSecond, yawDegrees: 180 }
+  { id: "course", position [0, 0, -13], yawDegrees: 0 }
+  { id: "tower", position [0, 0, -34.5], yawDegrees: 0 }
+  { id: "bell", position: companionLabIdle, yawDegrees: 90 }
+  { id: "guides", position [8, 0, 2], yawDegrees: 270 }
+]
+
+labText()
+labFloor(halfX: 40, halfZ: 56)
+
+// The basis's own floor is dropped for the lab's larger one.
+placements {
+  placement "floor" {
+    $drop: true
+  }
+}
+
+// ---- The companions ----
+
+companionDesign(population: companionLabCapacity, interests: companionLabInterests)
+companionGadgets()
+cameraOperatorResponse()
+
+// Seat 1's companion leads 5 m ahead of her, so the flight's chase camera over her shoulder keeps it in the frame.
+companion(owner: 0, slot: companionLabBodies[0], position: [-1.2, 1.52, 11], lead: 5, roster: true)
+companion(owner: 1, slot: companionLabBodies[1], position: [9.2, 1.52, 3], roster: true)
+
+for (slot, owner) in companionLabBodies {
+  companionTorch(owner: owner, slot: slot)
+  companionLock(owner: owner)
+  companionMarks(owner: owner, capacity: companionLabCapacity)
+  companionQuest(owner: owner, questId: "labFlight")
+}
+companionCamera(owner: 0, slot: companionLabBodies[0])
+
+cameras [
+  // Over seat 1's right shoulder and behind her, framing her companion ahead: the flight's chase.
+  ridingCamera(
+    name: "companion-chase",
+    rides: entity(index: 0),
+    eyeOffset: [0.7, 2.3, 4.2],
+    frames: entity(index: companionLabBodies[0]),
+    aim: [0, 0.1, 0],
+    fov: 1.05,
+    response: "camera-operator"
+  )
+]
+
+// The route's seat program: the standard pilot's hands (../../standard/ship.puck), which walk on foot and fly a jetpack
+// through its rise controls, the boost pace held on Left Shift.
+shipPilot(band: 1.5)
+
+state {
+  world [
+    // A swing at seat 1's companion, an edge: `lab.swing` writes it 0, then 1.
+    { name: "labSwing", kind: "Int", value: 0, min: 0, max: 1 }
+    // The tick the bell next rings at.
+    { name: "labBellAt", kind: "Int", value: 0 }
+  ]
+}
+
+// A hand swung at seat 1's companion: from 0.8 m to its west, a hand's breadth over its root, at 4 m/s straight at it, the
+// world point and velocity every threat carries (companion.puck's `companionThreat`).
+rule "lab-swing" {
+  local cx = bodyPosition(placement, companion0, x)
+  local cy = bodyPosition(placement, companion0, y)
+  local cz = bodyPosition(placement, companion0, z)
+  when labSwing == 1
+  mode: Edge
+  companionThreat.x = cx - 0.8
+  companionThreat.y = cy + 0.1
+  companionThreat.z = cz
+  companionThreat.vx = 4
+  companionThreat.vy = 0
+  companionThreat.vz = 0
+  companionThreat.active = 1
+}
+
+// The bell rings every eight seconds, a sound at its mouth for 0.4 s (companion.puck's `companionSound`).
+rule "lab-bell" {
+  when $tick >= labBellAt
+  mode: Level
+  companionSound.x = companionLabBell[0]
+  companionSound.y = 2.1
+  companionSound.z = companionLabBell[2]
+  companionSound.level = 1
+  schedule companionSoundUntil in 0.4s
+  schedule labBellAt in 8s
+}
+
+commands [
+  goCommand(
+    help: "Poses a body at one of the companion lab's places (hero, second, course, tower, bell, guides) and returns the view to the play layout's chase camera."
+  )
+  {
+    name: "lab.swing"
+    help: "Swings a hand at seat 1's companion from its west at 4 m/s; it evades."
+    lines [
+      "world.state.cell.set labSwing $value 0"
+      "world.state.cell.set labSwing $value 1"
+    ]
+  }
+]
+
+// What the route's console lines write as seat 1.
+grants: map(
+  ["labSwing", "labFlightStart", "labTime", "companionGuide0", "companionGuiding0", "companionTorch0", "companionTorch1"],
+  row => { capability: Edit, grantee: "seat1", subject: $"state:{row}" }
+)
+
+// ---- The camera's feeds ----
+
+// Seat 1's worn screen's left glass (../../standard/worn-screen.puck, on her mech suit's forearm) shows her companion's
+// camera while her menu raises the arm and opens its cover.
+screens [
+  {
+    index: 0
+    origin [0, 1, 0]
+    right [1, 0, 0]
+    up [0, 1, 0]
+    halfWidth: 0.07
+    halfHeight: 0.055
+    halfDepth: 0.0045
+    round: 0
+    source: view(cameraName: `companion0-camera`)
+    route { engageable: false, engageRadius: 0 }
+    carry {
+      look: "moth"
+      shape: "wornScreenGlass-left"
+      face: Back
+    }
+  }
+]
+
+// The companion's camera in the window's top-right corner.
+hud {
+  panels [
+    {
+      id: "companion-feed"
+      rect { x: 0.74, y: 0.04, width: 0.24, height: 0.24 }
+      layer: Over
+      style: Panel
+      elements [
+        {
+          id: "feed"
+          kind: Frame
+          rect { x: 0, y: 0, width: 1, height: 1 }
+          style: Primary
+          source: view(cameraName: `companion0-camera`)
+          radius: 6
+        }
+      ]
+    }
+  ]
+}
+
+// ---- The course and the stations ----
+
+let companionLabPalette = [
+  { color: "#B3A593", roughness: 0.8, specular: 0.04 }
+  { color: "#2F8F8A", roughness: 0.7, specular: 0.04 }
+  { color: "#D9822B", roughness: 0.7, specular: 0.04 }
+  { color: "#3B4048", roughness: 0.6, specular: 0.04 }
+  { color: "#EFE9DC", roughness: 0.8, specular: 0.02 }
+]
+let labStone = 0
+let labTeal = 1
+let labOrange = 2
+let labDark = 3
+let labIvory = 4
+
+prototypes {
+  prototype "companion-lab-post" {
+    document {
+      name: "companion-lab-post"
+      schema: "puck.creation.v2"
+      palette: companionLabPalette
+      shape Cylinder "post" {
+        material: labTeal
+        position [0, 1.2, 0]
+        scale [0.15, 1.2, 0.15]
+      }
+    }
+  }
+  // The stair, the deck and the ledge, drawn where they stand on the floor.
+  prototype "companion-lab-course" {
+    document {
+      name: "companion-lab-course"
+      schema: "puck.creation.v2"
+      palette: companionLabPalette
+      for n in range(1, (companionLabTreads + 1)) {
+        shape Box $"tread-{n}" {
+          material: labStone
+          position [0, ((companionLabRiser * n) / 2), (companionLabStairFoot - ((companionLabTread * (n - 1)) + (companionLabTread / 2)))]
+          scale [2, ((companionLabRiser * n) / 2), (companionLabTread / 2)]
+        }
+      }
+      shape Box "deck" {
+        material: labOrange
+        position [0, (companionLabDeckHeight / 2), (companionLabDeckFrom - (companionLabDeckDepth / 2))]
+        scale [2, (companionLabDeckHeight / 2), (companionLabDeckDepth / 2)]
+      }
+      shape Box "hop" {
+        material: labIvory
+        position [companionLabHop[0], 0.005, companionLabHop[2]]
+        scale [0.6, 0.005, 0.6]
+      }
+      shape Box "ledge" {
+        material: labStone
+        position [0, (companionLabLedge.height / 2), (companionLabLedge.z - (companionLabLedge.depth / 2))]
+        scale [2, (companionLabLedge.height / 2), (companionLabLedge.depth / 2)]
+      }
+    }
+  }
+  // Four pylons and the deck between them, about the tower's middle.
+  prototype "companion-lab-tower" {
+    document {
+      name: "companion-lab-tower"
+      schema: "puck.creation.v2"
+      palette: companionLabPalette
+      for (sx, i) in [-1, 1] {
+        for (sz, j) in [-1, 1] {
+          shape Cylinder $"pylon-{i}-{j}" {
+            material: labDark
+            position [(sx * companionLabTower.pylonX), (companionLabTower.height / 2), (sz * companionLabTower.pylonZ)]
+            scale [0.5, (companionLabTower.height / 2), 0.5]
+          }
+        }
+      }
+      shape Box "deck" {
+        material: labOrange
+        position [0, (companionLabTower.deck - 0.2), 0]
+        scale [companionLabTower.deckHalf[0], 0.2, companionLabTower.deckHalf[1]]
+      }
+    }
+  }
+  prototype "companion-lab-bell" {
+    document {
+      name: "companion-lab-bell"
+      schema: "puck.creation.v2"
+      palette [
+        { color: "#3B4048", roughness: 0.6, specular: 0.04 }
+        { color: "#B8862E", roughness: 0.35, specular: 0.5, metal: 0.8 }
+      ]
+      shape Cylinder "post" {
+        material: 0
+        position [0, 1.3, 0]
+        scale [0.06, 1.3, 0.06]
+      }
+      shape Box "arm" {
+        material: 0
+        position [0.25, 2.55, 0]
+        scale [0.3, 0.04, 0.04]
+      }
+      shape Ellipsoid "bell" {
+        material: 1
+        position [0.45, 2.3, 0]
+        scale [0.16, 0.2, 0.16]
+      }
+    }
+  }
+  // The bell while it rings: its body glows warm.
+  prototype "companion-lab-bell-ringing" {
+    document {
+      name: "companion-lab-bell-ringing"
+      schema: "puck.creation.v2"
+      palette [
+        { color: "#3B4048", roughness: 0.6, specular: 0.04 }
+        { color: "#F2C14E", roughness: 0.35, specular: 0.5, emissive: 600 }
+      ]
+      shape Cylinder "post" {
+        material: 0
+        position [0, 1.3, 0]
+        scale [0.06, 1.3, 0.06]
+      }
+      shape Box "arm" {
+        material: 0
+        position [0.25, 2.55, 0]
+        scale [0.3, 0.04, 0.04]
+      }
+      shape Ellipsoid "bell" {
+        material: 1
+        position [0.45, 2.3, 0]
+        scale [0.16, 0.2, 0.16]
+      }
+    }
+  }
+  prototype "companion-lab-lantern" {
+    document {
+      name: "companion-lab-lantern"
+      schema: "puck.creation.v2"
+      palette [
+        { color: "#3B4048", roughness: 0.6, specular: 0.04 }
+        { color: "#FFE2B0", roughness: 0.2, emissive: 2500 }
+      ]
+      shape Cylinder "post" {
+        material: 0
+        position [0, 1.05, 0]
+        scale [0.06, 1.05, 0.06]
+      }
+      shape Sphere "globe" {
+        material: 1
+        position [0, 2.3, 0]
+        scale [0.16, 0.16, 0.16]
+        detail: true
+      }
+    }
+    lights [
+      point(name: "lamp", position: [0, 2.3, 0], temperature: 2700K, power: 300)
+    ]
+  }
+  prototype "companion-lab-sign" {
+    document {
+      name: "companion-lab-sign"
+      schema: "puck.creation.v2"
+      palette [
+        { color: "#3B4048", roughness: 0.6, specular: 0.04 }
+        { color: "#7FD6E8", roughness: 0.3, emissive: 800 }
+      ]
+      for side in [-1, 1] {
+        shape Cylinder $"post{(side < 0) ? "Left" : "Right"}" {
+          material: 0
+          position [0, 0.6, (side * 0.55)]
+          scale [0.04, 0.6, 0.04]
+        }
+      }
+      shape Box "panel" {
+        material: 1
+        position [0, 1.5, 0]
+        scale [0.03, 0.35, 0.65]
+      }
+    }
+  }
+  prototype "companion-lab-exhibit" {
+    document {
+      name: "companion-lab-exhibit"
+      schema: "puck.creation.v2"
+      palette: companionLabPalette
+      shape Box "plinth" {
+        material: labIvory
+        position [0, 0.5, 0]
+        scale [0.4, 0.5, 0.4]
+      }
+      shape Sphere "piece" {
+        material: labTeal
+        position [0, 1.3, 0]
+        scale [0.25, 0.25, 0.25]
+        detail: true
+      }
+    }
+  }
+  prototype "companion-lab-plinth" {
+    document {
+      name: "companion-lab-plinth"
+      schema: "puck.creation.v2"
+      palette: companionLabPalette
+      shape Box "plinth" {
+        material: labOrange
+        position [0, 0.45, 0]
+        scale [0.35, 0.45, 0.35]
+      }
+    }
+  }
+  prototype "companion-lab-beacon" {
+    document {
+      name: "companion-lab-beacon"
+      schema: "puck.creation.v2"
+      palette: companionLabPalette
+      shape Cylinder "post" {
+        material: labOrange
+        position [0, 1.5, 0]
+        scale [0.2, 1.5, 0.2]
+      }
+      shape Cylinder "band" {
+        material: labIvory
+        position [0, 2.6, 0]
+        scale [0.22, 0.12, 0.22]
+      }
+    }
+  }
+}
+
+placements {
+  for (post, k) in companionLabPosts {
+    placement $"companion-lab-post-{k}" {
+      prototype: "companion-lab-post"
+      position [post[0], 0, post[1]]
+      solid
+    }
+  }
+  placement "companion-lab-course" {
+    prototype: "companion-lab-course"
+    position [0, 0, 0]
+    solid
+  }
+  placement "companion-lab-tower" {
+    prototype: "companion-lab-tower"
+    position [0, 0, companionLabTower.z]
+    solid
+  }
+  placement "companion-lab-bell" {
+    prototype: "companion-lab-bell"
+    position: companionLabBell
+    solid
+    respond [
+      { when: state(state: companionSound, key: level, comparison: Greater, value: 0), prototypeId: "companion-lab-bell-ringing" }
+    ]
+  }
+  placement "companion-lab-lantern" {
+    prototype: "companion-lab-lantern"
+    position: companionLabLantern
+    solid
+  }
+  placement "companion-lab-sign" {
+    prototype: "companion-lab-sign"
+    position: companionLabSign
+    solid
+  }
+  placement "companion-lab-exhibit" {
+    prototype: "companion-lab-exhibit"
+    position: companionLabExhibit
+    solid
+  }
+  placement "companion-lab-hover" {
+    prototype: "companion-lab-plinth"
+    position: companionLabHover
+    solid
+  }
+  placement "companion-lab-pulse" {
+    prototype: "companion-lab-plinth"
+    position: companionLabPulse
+    solid
+  }
+  placement "companion-lab-lead" {
+    prototype: "companion-lab-beacon"
+    position: companionLabLead
+    solid
+  }
+}
+
+// ---- The route ----
+
+function weave(pace) = map(companionLabWeave, point => { $type: "go", point: point, pace: pace, direct: true, within: 0.4 })
+
+routes [
+  {
+    name: "companion-run"
+    program: "pilot"
+    chapters [
+      {
+        name: "it follows through the turns"
+        steps: concat(
+          [{ $type: "pose", spawn: hero }, { $type: "rest", seconds: 2 }],
+          weave(""),
+          // Back down the middle, clear of the posts, to run the weave again.
+          [{ $type: "go", point: companionLabHero, pace: "boost", direct: true, within: 0.4 }],
+          weave("boost")
+        )
+      }
+      {
+        name: "it follows up the stair, across the deck and off its edge"
+        steps [
+          { $type: "go", point [0, 0, (companionLabStairFoot + 0.5)], pace: "", direct: true, within: 0.4 }
+          { $type: "go", point [0, companionLabDeckHeight, (companionLabDeckFrom - 1)], pace: "", direct: true, within: 0.4 }
+          { $type: "go", point [0, companionLabDeckHeight, (companionLabDeckTo + 0.6)], pace: "boost", direct: true, within: 0.4 }
+          { $type: "go", point [0, 0, (companionLabDeckTo - 2)], pace: "", direct: true, within: 0.4 }
+        ]
+      }
+      {
+        name: "it follows two hops and a run up onto the ledge"
+        steps [
+          { $type: "go", point: companionLabHop, pace: "", direct: true, within: 0.3 }
+          { $type: "rest", seconds: 1 }
+          { $type: "line", text: "body.press jump 1 0.25" }
+          { $type: "rest", seconds: 1.5 }
+          { $type: "line", text: "body.press jump 1 0.25" }
+          { $type: "rest", seconds: 1.5 }
+          { $type: "go", point [0, companionLabLedge.height, (companionLabLedge.z - 1)], pace: "boost", direct: true, within: 0.4 }
+          { $type: "go", point [0, 0, (companionLabTower.z + 6.5)], pace: "", direct: true, within: 0.4 }
+        ]
+      }
+      {
+        name: "it follows a jetpack climb onto the tower and back down"
+        steps [
+          { $type: "line", text: "body.press flight" }
+          { $type: "rest", seconds: 1 }
+          { $type: "fly", point [0, (companionLabTower.deck + 3), (companionLabTower.z + 6.5)], pace: "", within: 1.5 }
+          { $type: "fly", point [0, companionLabTower.deck, companionLabTower.z], pace: "", lands: true }
+          { $type: "line", text: "body.press flight" }
+          { $type: "rest", seconds: 3 }
+          { $type: "line", text: "body.press flight" }
+          { $type: "rest", seconds: 1 }
+          { $type: "fly", point [0, (companionLabTower.deck + 3), (companionLabTower.z + 7)], pace: "", within: 1.5 }
+          { $type: "fly", point [0, 0, (companionLabTower.z + 7)], pace: "", lands: true }
+          { $type: "line", text: "body.press flight" }
+          { $type: "rest", seconds: 1 }
+        ]
+      }
+      {
+        name: "it idles by her while she stands at the bell"
+        steps [
+          { $type: "pose", spawn: bell }
+          { $type: "rest", seconds: 10, lookAt [companionLabBell[0], 1.6, companionLabBell[2]] }
+        ]
+      }
+      {
+        name: "it notices the lantern, the sign and the exhibit"
+        steps [
+          { $type: "go", point [-5, 0, (companionLabLantern[2] + 0.5)], pace: "", direct: true, within: 0.4 }
+          { $type: "rest", seconds: 4 }
+          { $type: "go", point [-5, 0, companionLabSign[2]], pace: "", direct: true, within: 0.4 }
+          { $type: "rest", seconds: 4 }
+          { $type: "go", point [-5, 0, companionLabExhibit[2]], pace: "", direct: true, within: 0.4 }
+          { $type: "rest", seconds: 4 }
+        ]
+      }
+      {
+        name: "it evades two swings"
+        steps [
+          { $type: "line", text: "lab.swing" }
+          { $type: "rest", seconds: 2.5 }
+          { $type: "line", text: "lab.swing" }
+          { $type: "rest", seconds: 2.5 }
+        ]
+      }
+      {
+        name: "it hovers, pulses and leads where it is guided"
+        steps [
+          { $type: "pose", spawn: guides }
+          { $type: "line", text: $"companion.guide 0 {companionLabHover[0]} 0.9 {companionLabHover[2]} 1" }
+          { $type: "rest", seconds: 4 }
+          { $type: "line", text: $"companion.guide 0 {companionLabPulse[0]} 0.9 {companionLabPulse[2]} 2" }
+          { $type: "rest", seconds: 4 }
+          { $type: "line", text: $"companion.guide 0 {companionLabLead[0]} 2 {companionLabLead[2]} 3" }
+          { $type: "rest", seconds: 1 }
+          { $type: "go", point [(companionLabLead[0] - 2), 0, (companionLabLead[2] + 3)], pace: "", direct: true, within: 0.5 }
+          { $type: "line", text: "companion.guide.clear 0" }
+          { $type: "rest", seconds: 2 }
+        ]
+      }
+      {
+        name: "it flies to the seat she locks onto, then to her ping"
+        steps [
+          { $type: "pose", point: companionLabLockMark, yawDegrees: 0 }
+          { $type: "rest", seconds: 1 }
+          { $type: "line", text: "body.press lock" }
+          { $type: "rest", seconds: 4 }
+          { $type: "line", text: "body.press lock" }
+          { $type: "rest", seconds: 2 }
+          { $type: "line", text: "body.press ping" }
+          { $type: "rest", seconds: 4 }
+        ]
+      }
+      {
+        name: "her menu swaps her companion to Tangerine and back"
+        steps [
+          { $type: "line", text: "body.press menu" }
+          { $type: "rest", seconds: 2 }
+          { $type: "line", text: "body.press menuStep -1 0.2" }
+          { $type: "rest", seconds: 0.5 }
+          { $type: "line", text: "body.press confirm" }
+          { $type: "rest", seconds: 2 }
+          { $type: "line", text: "body.press menuStep 1 0.2" }
+          { $type: "rest", seconds: 0.5 }
+          { $type: "line", text: "body.press confirm" }
+          { $type: "rest", seconds: 2 }
+          { $type: "line", text: "body.press menu" }
+          { $type: "rest", seconds: 1 }
+        ]
+      }
+      {
+        name: "at night its torch lights her way through the turns"
+        steps: concat(
+          [
+            { $type: "pose", spawn: hero }
+            { $type: "line", text: "lab.sky.night" }
+            { $type: "line", text: "companion.torch 0 1" }
+            { $type: "line", text: "companion.torch 1 1" }
+            { $type: "rest", seconds: 2 }
+          ],
+          weave(""),
+          [
+            { $type: "rest", seconds: 2 }
+            { $type: "line", text: "companion.torch 0 0" }
+            { $type: "line", text: "companion.torch 1 0" }
+            { $type: "line", text: "lab.sky.day" }
+          ]
+        )
+      }
+      {
+        name: "it leads her through two laps of the lab in the air, the camera chasing it"
+        timeoutSeconds: 240
+        steps: concat(
+          [
+            { $type: "pose", spawn: hero }
+            { $type: "line", text: "view.override camera companion-chase" }
+            { $type: "line", text: "lab.flight" }
+            { $type: "line", text: "body.press flight" }
+            { $type: "rest", seconds: 1 }
+          ],
+          map(companionLabFlight, point => { $type: "fly", point: point, pace: "", within: 3 }),
+          [
+            { $type: "fly", point: companionLabHero, pace: "", lands: true }
+            { $type: "line", text: "body.press flight" }
+            { $type: "line", text: "view.override camera auto" }
+            { $type: "rest", seconds: 2 }
+          ]
+        )
+      }
+    ]
+  }
+]
