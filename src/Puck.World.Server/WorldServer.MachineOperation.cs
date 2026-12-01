@@ -131,6 +131,8 @@ public sealed partial class WorldServer {
             // barrier, failed applications included.
             AnyScreenOpEverApplied = true;
             var result = m_machines.TryCommitOperation(plan: plan);
+            // An operation changes a machine's hardware or content outside a step, so a client's copy starts again.
+            MachineTape.EndEpoch();
 
             if (result.Status != MachineOperationStatus.Applied) {
                 return result;

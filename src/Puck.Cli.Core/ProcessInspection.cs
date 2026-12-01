@@ -74,19 +74,50 @@ public static partial class ProcessInspection {
 
         try {
             while (visited.Add(item: child)) {
-                using var childProcess = System.Diagnostics.Process.GetProcessById(processId: child);
                 var parent = ParentId(processId: child);
 
                 if (parent <= 0) { return false; }
-                using var parentProcess = System.Diagnostics.Process.GetProcessById(processId: parent);
-                var started = parentProcess.StartTime.ToUniversalTime();
+                var started = StartTicks(processId: parent);
 
-                if (started > childProcess.StartTime.ToUniversalTime()) { return false; }
-                if (parent == pid) { return (started.Ticks == ticks); }
+                if (started > StartTicks(processId: child)) { return false; }
+                if (parent == pid) { return (started == ticks); }
                 child = parent;
             }
         } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)) { }
         return false;
+    }
+    /// <summary>Reads the identity a process keeps for its whole life: with its id it names the process, and a recycled id never
+    /// repeats it. Every holder file, mark and ancestry check compares this one reading across processes, so none may read
+    /// the start time another way: on Linux <see cref="System.Diagnostics.Process.StartTime"/> is the wall clock less the
+    /// uptime, which differs by fractions of a millisecond between two processes reading the same start.</summary>
+    /// <param name="processId">The process to read.</param>
+    /// <returns>On Linux, the process's start in clock ticks since boot (<c>/proc/&lt;pid&gt;/stat</c> field 22) scaled to
+    /// 100 ns units; elsewhere its UTC start ticks. Values compare for equality and order only within one boot.</returns>
+    /// <exception cref="ArgumentException">No process has the id.</exception>
+    /// <exception cref="InvalidOperationException">The platform cannot read the process's start.</exception>
+    public static long StartTicks(int processId) {
+        if (OperatingSystem.IsLinux()) {
+            // The kernel reports /proc start times in USER_HZ ticks, fixed at 100 a second.
+            const long TicksPerClockTick = (TimeSpan.TicksPerSecond / 100L);
+
+            try {
+                return (long.Parse(provider: CultureInfo.InvariantCulture, s: StatFields(processId: processId)[19]) * TicksPerClockTick);
+            } catch (Exception exception) when ((exception is FileNotFoundException or DirectoryNotFoundException)) {
+                throw new ArgumentException(message: $"Process {processId.ToString(provider: CultureInfo.InvariantCulture)} is not running.", paramName: nameof(processId), innerException: exception);
+            } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or FormatException or IndexOutOfRangeException)) {
+                throw new InvalidOperationException(message: $"The start of process {processId.ToString(provider: CultureInfo.InvariantCulture)} cannot be read.", innerException: exception);
+            }
+        }
+        using var process = System.Diagnostics.Process.GetProcessById(processId: processId);
+
+        return process.StartTime.ToUniversalTime().Ticks;
+    }
+    // The fields of /proc/<pid>/stat after the command name, which may hold spaces and parentheses, so they are read after its
+    // last ')': index 0 is the state (field 3), 1 the parent id (field 4), 19 the start (field 22).
+    private static string[] StatFields(int processId) {
+        var stat = File.ReadAllText(path: $"/proc/{processId.ToString(provider: CultureInfo.InvariantCulture)}/stat");
+
+        return stat[(stat.LastIndexOf(value: ')') + 2)..].Split(separator: ' ');
     }
     /// <summary>Reads a process's parent id, or -1 when it cannot be read.</summary>
     /// <param name="processId">The process to inspect.</param>
@@ -94,11 +125,7 @@ public static partial class ProcessInspection {
     public static unsafe int ParentId(int processId) {
         if (OperatingSystem.IsLinux()) {
             try {
-                // pid (comm) state ppid …: the name may hold spaces and parentheses, so read after its last ')'.
-                var stat = File.ReadAllText(path: $"/proc/{processId.ToString(provider: CultureInfo.InvariantCulture)}/stat");
-                var fields = stat[(stat.LastIndexOf(value: ')') + 2)..].Split(separator: ' ');
-
-                return int.Parse(provider: CultureInfo.InvariantCulture, s: fields[1]);
+                return int.Parse(provider: CultureInfo.InvariantCulture, s: StatFields(processId: processId)[1]);
             } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or FormatException or IndexOutOfRangeException)) {
                 return -1;
             }

@@ -291,6 +291,21 @@ serves instead. A deploy recovers from whatever its predecessor left
 5. [Delivery](#delivery-launcher-and-ci) holds what to check on the deployed
    worker afterwards.
 
+### Failing tests to route
+
+- `climbing-wall-tests.puck`: `climbTopped`, `climbLanded` and `climbFell` fail, so the climber falls instead of
+  topping the wall.
+- `time-field-tests.puck`: `timeProbe.tilesUnlocked`, `tilesTitle` and `fieldedAtTease` fail.
+- `tests/Puck.World.Transpiler.Tests`: about 150 tests fail, among them the construct-table, generated-name,
+  clock-spelling, LSP basis, constant-fold and projection laws.
+
+- The `gallery` benchmark route on `gallery-root.puck`: its board-game and painting chapters stop at a wall right after
+  the lift, at `rental-reach-1` (71.40, 4.57, 18.50) heading for (78.15, 4.55, 18.5), and at `rental-return-se`
+  (71.42, 4.57, 19.06). This happens in process and against a remote authority alike.
+
+All four already fail at the head before the foundation jam's merges. Each needs its cause found; delete a test only
+when the behaviour it pins is gone.
+
 ### Verification debts
 
 Windowed checks lanes asked for and nobody has run. Run them in one bulk
@@ -3545,18 +3560,17 @@ left worse, then the valley sectors' buried colliders.
 
 ### Rigid bodies and physics
 
-Owner: physics lane · ordinary · Next: per-surface contacts over a field
-collider, then the lifecycle lows as one pass.
+Owner: physics lane · ordinary · Next: the joint constraint, then the
+lifecycle lows as one pass.
 
 - [low · unconfirmed] A field lattice's travel resistance may stand stale
   when lattices reinstall without the population rebuilding. Reinstall a lattice under a
   walking body and read its path.
-- [medium] A rigid body near a field collider generates its contacts by sweep:
-  `FixedStaticContactSolver.CollectContacts` declines when a field collider
-  lies within the step's reach, and `WorldBody.ProbeRigidSurface` sweeps the
-  predicted motion. The game tables carry relief, so a knocked Go stone costs
-  dozens of queries a tick. Answer per surface over a field collider; done
-  when the Go knock scene counts about one exact query per candidate pair.
+- [low] A rigid piece thinner than two contact skins (a Go stone under the
+  standard's 2 cm skin) still stands part of the skin off a static surface:
+  `FixedBodyColliderVolume.Inset` gives up at most half of each length.
+  Answer it where the skin is chosen (a skin per body family, or one sized to
+  the smallest piece a world places), not by insetting further.
 - [medium] The SDF field counters still count through the shared atomic
   `WorkCounterSet` on per-query paths: `SdfFieldEvaluator.PointWork`
   (`PointEvaluations` and `PointInstructions` per point walk,
@@ -3579,9 +3593,6 @@ collider, then the lifecycle lows as one pass.
   and never becomes a second solver. Check: a two-body hinge and a chain of
   eight hold their anchor error under a bound across ticks, the replay hash
   holds across two runs, and a chain at rest parks as one island.
-- [low] A stack's base under more than about two bodies' load can settle below
-  the rest band. Build three-high and four-high stack scenes, read the base's
-  penetration and fix the solver's load sharing.
 - [low] A non-rigid sleeper still wakes on every `ContactFieldVersion` move
   (`WorldBody.TryDeferSleepingAdvance`); only parked rigid islands take the
   local wake. No live world enables non-rigid sleep yet.
@@ -3979,9 +3990,6 @@ Federation and transfers:
   ([MMO scale](#the-debug-world-at-mmo-scale)). The snapshot cap is the frame
   budget, so a validator should refuse at author time a population whose
   bodies times register slots cannot fit one frame.
-- [low] A peer's mirror is never checked equal to the authority's after a
-  frame move completes it from headers alone; add that check through
-  `WorldRemoteAuthority`, beside the session's.
 
 - [high, before any remote table check] A network peer cannot enter a spawned
   place. A live socket connection addresses only the boot instance
@@ -4060,23 +4068,21 @@ Federation and transfers:
   re-enters an emitter from silence when its identity changes, and no plan
   owns continuity; the [audio reference](../reference/audio.md) is the
   mixer's contract.
-- [medium] A remote seat's own-body prediction steers its route driver only.
-  [The multi-seat memo's decision 9](multi-seat-client.md#decision-9-a-remote-seat-predicts-its-own-body)
-  built the exact continuation (`WorldOwnBody`) and the predictor
-  (`WorldSeatPrediction`). Open: the predictor builds from the client's own
+- [medium] A remote seat's own-body prediction is presented
+  ([remote content](remote-content.md#a-remote-seat-presents-its-own-prediction)).
+  Open: the predictor builds from the client's own
   copy of a document (`WorldPackageDocuments`: the boot document and those its
   references rows name, by document id), since a presentation-tier document
   withholds the step's code; a world the boot document does not reference, or
   a copy that differs from what the authority runs, needs the document resolved
-  from the client's package by pin, as creations are (`WorldProjectionContent`). The
-  presented body and the seat camera still
-  draw the delivered pose, so a player's own body does not yet move at once;
-  presenting the prediction, with a correction eased by the client's existing
-  render-error easer, is the next step. The continuation is sent whole every
+  from the client's package by pin, as creations are (`WorldProjectionContent`).
+  The continuation is sent whole every
   delivery; the digest-first form of
   [replication's decision 7](replication.md#decision-7-the-seats-own-body)
   cuts it to eight bytes while the client's digest matches. Other bodies and a
-  moving solid's motion after the continuation's tick are not predicted.
+  moving solid's motion after the continuation's tick (a lift's car, moved by
+  a rule) are not predicted, so a seat on a moving car is corrected by the
+  car's travel over the lead.
   [Readable interaction](readable-interaction.md)'s step 5 builds on it.
 - [medium] A route's party is decided and not built
   ([decision 10](multi-seat-client.md#decision-10-a-route-authors-its-party)):

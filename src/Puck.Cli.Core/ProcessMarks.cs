@@ -1,5 +1,4 @@
 using Puck.Confinement;
-using System.Diagnostics;
 using System.Globalization;
 
 namespace Puck.Cli;
@@ -74,9 +73,7 @@ internal static class ProcessMarks {
     }
     private static bool Running(int processId, long startTicks) {
         try {
-            using var process = Process.GetProcessById(processId: processId);
-
-            return (!process.HasExited && (process.StartTime.ToUniversalTime().Ticks == startTicks));
+            return (ProcessInspection.StartTicks(processId: processId) == startTicks);
         } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)) {
             return false;
         }

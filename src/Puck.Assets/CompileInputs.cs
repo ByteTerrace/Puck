@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text;
+using Puck.Abstractions;
 
 namespace Puck.Assets;
 
@@ -54,16 +55,31 @@ public readonly record struct CompileInput(string Path, CompileInputKind Kind, s
     /// <exception cref="IOException">The file or directory cannot be read.</exception>
     /// <exception cref="UnauthorizedAccessException">Access to the file or directory is refused.</exception>
     public CompileInput ReadCurrent() => CompileInputs.Current(query: this, read: out _);
-    /// <summary>Returns whether the file system still answers this fact the way it answered the compile: the file is
-    /// still absent, still present, or still holds the same bytes, or the directory still lists the same files.</summary>
-    /// <returns><see langword="true"/> when the fact still holds; <see langword="false"/> when it moved or the file
-    /// can no longer be read.</returns>
-    public bool StillHolds() {
-        try {
-            return (this == ReadCurrent());
-        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
-            return false;
-        }
+}
+/// <summary>Counts what reads through <see cref="CompileInputs"/> cost: the stamps it read and the contents it read or
+/// directories it listed. A meter counts the reads of the flows measured into it (<see cref="CompileInputs.Measure"/>),
+/// whatever thread they run on, and nothing another flow reads meanwhile.</summary>
+/// <param name="countStamp">Counts one stamp read in the owner's ledger as the meter counts it, or
+/// <see langword="null"/>; it runs on the reading thread.</param>
+/// <param name="countContent">Counts one content read or listing in the owner's ledger as the meter counts it, or
+/// <see langword="null"/>; it runs on the reading thread.</param>
+public sealed class CompileReadMeter(Action? countStamp = null, Action? countContent = null) {
+    private long m_stampReads;
+    private long m_contentReads;
+
+    /// <summary>Gets the number of file and directory stamps read: one per question answered from the file system.</summary>
+    public long StampReads => Interlocked.Read(location: ref m_stampReads);
+    /// <summary>Gets the number of file contents read and directories listed, which the door does only for a path whose
+    /// stamp does not vouch for the answer it last read.</summary>
+    public long ContentReads => Interlocked.Read(location: ref m_contentReads);
+
+    internal void CountStamp() {
+        _ = Interlocked.Increment(location: ref m_stampReads);
+        countStamp?.Invoke();
+    }
+    internal void CountContent() {
+        _ = Interlocked.Increment(location: ref m_contentReads);
+        countContent?.Invoke();
     }
 }
 /// <summary>The facts one compile read, in first-read order, each recorded once.</summary>
@@ -123,7 +139,8 @@ public static class CompileInputs {
     public const int MaxRememberedPaths = 65536;
 
     internal static readonly FileSystemAssetSource Assets = new();
-    private static readonly AsyncLocal<Frame?> Recording = new();
+    // The logs the calling flow records into, innermost first (Record).
+    private static readonly AmbientStack<CompileInputLog> Recording = new();
     // The last answer read for each file ("F" + full path) or directory listing ("D" + full path), under the stamp the
     // path had when it was read.
     private static readonly ConcurrentDictionary<string, Known> Remembered = new(comparer: Puck.Abstractions.PuckPaths.Comparer);
@@ -137,21 +154,26 @@ public static class CompileInputs {
     private static readonly CodeDerivedCache<(string Declarer, string Digest), string> DeclaredHashes = new(capacity: MaxRememberedPaths);
     // The pass the calling flow runs in, when one is open (Pass).
     private static readonly AsyncLocal<PassMemo?> Passing = new();
-    private static long StampReadCount;
-    private static long ContentReadCount;
+    // The meters the calling flow is measured into, innermost first (Measure).
+    private static readonly AmbientStack<CompileReadMeter> Metered = new();
     private static long RecordedCount;
 
-    /// <summary>Gets the number of file and directory stamps the door has read in this process: one per question it
-    /// answered from the file system.</summary>
-    public static long StampReads => Interlocked.Read(location: ref StampReadCount);
+    /// <summary>Gets the meter of every read the door has made in this process, on any flow.</summary>
+    public static CompileReadMeter Process { get; } = new();
     /// <summary>Gets the number of facts recorded into logs in this process, each counted once per log that holds it:
     /// what held compiles carry and what proving them again reads.</summary>
     public static long RecordedFacts => Interlocked.Read(location: ref RecordedCount);
 
     internal static void CountRecorded() => Interlocked.Increment(location: ref RecordedCount);
-    /// <summary>Gets the number of file contents the door has read and directories it has listed in this process,
-    /// which it does only for a path whose stamp does not vouch for the answer it last read.</summary>
-    public static long ContentReads => Interlocked.Read(location: ref ContentReadCount);
+    // Every read is counted here, once: in the process's meter and in each meter the reading flow is measured into.
+    private static void CountStamp() {
+        Process.CountStamp();
+        for (var metering = Metered.Top; (metering is not null); metering = metering.Parent) { metering.Value.CountStamp(); }
+    }
+    private static void CountContent() {
+        Process.CountContent();
+        for (var metering = Metered.Top; (metering is not null); metering = metering.Parent) { metering.Value.CountContent(); }
+    }
     /// <summary>Gets the number of distinct files and directories whose last answer the door remembers: about the
     /// number of files and directories the process has read, up to <see cref="MaxRememberedPaths"/>.</summary>
     public static int RememberedPaths => Remembered.Count;
@@ -173,13 +195,13 @@ public static class CompileInputs {
     }
 
     private static void Add(CompileInput input) {
-        for (var frame = Recording.Value; (frame is not null); frame = frame.Parent) {
-            frame.Log.Add(input: input);
+        for (var frame = Recording.Top; (frame is not null); frame = frame.Parent) {
+            frame.Value.Add(input: input);
         }
     }
     // One stat: a file's length, or zero for a directory, and the entry's last write and creation.
     private static Stamp StampOf(FileSystemInfo entry) {
-        Interlocked.Increment(location: ref StampReadCount);
+        CountStamp();
 
         return (entry.Exists ? new Stamp(Created: entry.CreationTimeUtc, Exists: true, Length: ((entry is FileInfo file) ? file.Length : 0L), Written: entry.LastWriteTimeUtc) : default);
     }
@@ -241,7 +263,7 @@ public static class CompileInputs {
         var trusted = !WasmGuestBuild.MayName(path: fullPath);
         var stamp = (trusted ? entry.FileStamp() : default);
 
-        Interlocked.Increment(location: ref ContentReadCount);
+        CountContent();
 
         var content = Assets.ReadBytes(path: path);
 
@@ -277,7 +299,7 @@ public static class CompileInputs {
             return held;
         }
 
-        Interlocked.Increment(location: ref ContentReadCount);
+        CountContent();
 
         var names = (stamp.Exists
             ? Directory.EnumerateFiles(
@@ -328,10 +350,13 @@ public static class CompileInputs {
                 return Answered(query: query, kind: query.Kind, hash: string.Empty);
             }
             if (query.Kind == CompileInputKind.Claims) {
-                var contentReads = ContentReads;
-                var claimed = ClaimsHash(canonical: Unrecorded(read: static state => state.Declarer.Claim(arg: state.Path), state: (Declarer: declarer, query.Path)), declarer: declarer.Name);
+                var claims = new CompileReadMeter();
+                string claimed;
 
-                read = (ContentReads != contentReads);
+                using (Measure(meter: claims)) {
+                    claimed = ClaimsHash(canonical: Unrecorded(read: static state => state.Declarer.Claim(arg: state.Path), state: (Declarer: declarer, query.Path)), declarer: declarer.Name);
+                }
+                read = (claims.ContentReads > 0);
 
                 return Answered(query: query, kind: CompileInputKind.Claims, hash: claimed);
             }
@@ -426,7 +451,7 @@ public static class CompileInputs {
                 return string.Empty;
             }
             read = true;
-            Interlocked.Increment(location: ref ContentReadCount);
+            CountContent();
             content = Assets.ReadBytes(path: path);
 
             return ContentPin.Compute(content: content).Hex;
@@ -571,14 +596,9 @@ public static class CompileInputs {
     // Runs a read on the calling flow with no recording, so the facts it reads are not facts of the compile.
     private static T Unrecorded<T>(Func<T> read) => Unrecorded(read: static read => read(), state: read);
     private static T Unrecorded<TState, T>(TState state, Func<TState, T> read) {
-        var recording = Recording.Value;
+        using var unrecorded = Recording.Clear();
 
-        Recording.Value = null;
-        try {
-            return read(arg: state);
-        } finally {
-            Recording.Value = recording;
-        }
+        return read(arg: state);
     }
     /// <summary>Reads what the file at <paramref name="path"/> declares through <paramref name="learn"/>, recording
     /// the declaration (<see cref="CompileInputKind.Declaration"/>) under the registered declarer named
@@ -618,7 +638,7 @@ public static class CompileInputs {
             var value = learn(arg1: digest, arg2: reader.Read);
 
             // Only a recording keeps the fact: a source-watch poll proves the declaration again with nothing to record.
-            if (Recording.Value is not null) {
+            if (Recording.Top is not null) {
                 Add(input: new CompileInput(ContentHash: DeclaredHash(declare: declare.Declare, declarer: declarer, digest: digest, read: reader.Read), Kind: CompileInputKind.Declaration, Path: path));
             }
 
@@ -700,7 +720,7 @@ public static class CompileInputs {
     /// <param name="path">The path the bytes came from.</param>
     /// <param name="content">The bytes read, whole.</param>
     public static void Note(string path, ReadOnlySpan<byte> content) {
-        if (Recording.Value is null) {
+        if (Recording.Top is null) {
             return;
         }
 
@@ -710,21 +730,51 @@ public static class CompileInputs {
             Path: path
         ));
     }
-    /// <summary>Records facts another compile read, for a compile that uses that compile's output without running it
-    /// again: a compile served from a cache rests on every fact the held compile rests on.</summary>
-    /// <param name="inputs">The facts the held compile read.</param>
+    /// <summary>Returns whether a held product still stands: whether the file system still answers every fact its compile
+    /// read, from <paramref name="provenFrom"/> on, the way it answered that compile (the file still absent, still
+    /// present or still holding the same bytes, the directory still listing the same files, the file or directory still
+    /// declaring or claiming the same). A product that stands is served in place of compiling again, so the facts are
+    /// then recorded in every enclosing <see cref="Record"/> scope, as the compile that read them recorded them: a
+    /// compile served a held product rests on everything the held compile rests on. This is the one door a held
+    /// product is proved through.</summary>
+    /// <param name="inputs">The facts the held product's compile read (<see cref="CompileInputLog.Inputs"/>).</param>
+    /// <param name="provenFrom">The first fact asked of the file system; the caller has proved those before it (an
+    /// editor buffer's own text, compared whole).</param>
+    /// <returns><see langword="true"/> when every fact asked still holds; <see langword="false"/> when one moved or can
+    /// no longer be read, and then nothing is recorded.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="inputs"/> is <see langword="null"/>.</exception>
-    public static void Restate(IReadOnlyList<CompileInput> inputs) {
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="provenFrom"/> is negative.</exception>
+    public static bool Stand(IReadOnlyList<CompileInput> inputs, int provenFrom = 0) {
         ArgumentNullException.ThrowIfNull(argument: inputs);
+        ArgumentOutOfRangeException.ThrowIfNegative(value: provenFrom);
 
-        if (Recording.Value is null) {
-            return;
+        for (var index = provenFrom; (index < inputs.Count); index++) {
+            if (!Holds(input: inputs[index])) {
+                return false;
+            }
         }
-
-        foreach (var input in inputs) {
-            Add(input: input);
+        if (Recording.Top is not null) {
+            foreach (var input in inputs) {
+                Add(input: input);
+            }
+        }
+        return true;
+    }
+    // Whether the file system answers a fact now as it answered the compile; a fact that can no longer be read does not.
+    private static bool Holds(CompileInput input) {
+        try {
+            return (input == Current(query: input, read: out _));
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
+            return false;
         }
     }
+    /// <summary>Counts every read the calling flow, and every flow it starts, makes through the door into
+    /// <paramref name="meter"/> until the returned scope is disposed, as well as into every meter an enclosing scope
+    /// names.</summary>
+    /// <param name="meter">The meter to count into.</param>
+    /// <returns>The scope that ends the measurement.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="meter"/> is <see langword="null"/>.</exception>
+    public static AmbientScope<AmbientStack<CompileReadMeter>.Frame?> Measure(CompileReadMeter meter) => Metered.Push(value: meter);
     /// <summary>Reads the whole file at <paramref name="path"/>, recording its bytes, or its absence when there is
     /// no file to read.</summary>
     /// <param name="path">The file to read.</param>
@@ -786,18 +836,7 @@ public static class CompileInputs {
     /// <param name="log">The log to record into.</param>
     /// <returns>The scope that ends the recording.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="log"/> is <see langword="null"/>.</exception>
-    public static Scope Record(CompileInputLog log) {
-        ArgumentNullException.ThrowIfNull(argument: log);
-
-        var previous = Recording.Value;
-
-        Recording.Value = new Frame(
-            Log: log,
-            Parent: previous
-        );
-
-        return new Scope(previous: previous);
-    }
+    public static AmbientScope<AmbientStack<CompileInputLog>.Frame?> Record(CompileInputLog log) => Recording.Push(value: log);
 
     /// <summary>Opens a pass on the calling flow, and every flow it starts, until the returned scope is disposed: within
     /// it each file's existence and digest and each directory's listing is read from the file system at most once, the
@@ -831,20 +870,5 @@ public static class CompileInputs {
                 Passing.Value = null;
             }
         }
-    }
-
-    internal sealed record Frame(CompileInputLog Log, Frame? Parent);
-
-    /// <summary>Ends a <see cref="Record"/> scope when disposed.</summary>
-    public readonly struct Scope : IDisposable {
-        private readonly Frame? m_previous;
-
-        internal Scope(Frame? previous) {
-            m_previous = previous;
-        }
-
-        /// <summary>Restores the recording that was active before the scope began.</summary>
-        public void Dispose() =>
-            Recording.Value = m_previous;
     }
 }

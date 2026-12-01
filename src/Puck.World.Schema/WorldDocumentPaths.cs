@@ -153,8 +153,20 @@ public static class WorldDocumentPaths {
     public static string FullDirectory(string directory) {
         ArgumentNullException.ThrowIfNull(argument: directory);
 
-        return Path.GetFullPath(path: ((directory.Length == 0) ? "." : directory));
+        if ((LastFull is { } last) && string.Equals(a: last.Directory, b: directory, comparisonType: StringComparison.Ordinal)) {
+            return last.Full;
+        }
+        var full = Path.GetFullPath(path: ((directory.Length == 0) ? "." : directory));
+
+        // A relative directory resolves against the current directory, which can move, so only a qualified one is held.
+        if (Path.IsPathFullyQualified(path: directory)) {
+            LastFull = (directory, full);
+        }
+        return full;
     }
+    // The last qualified directory this thread spelled full: a compile asks about the directory its strings were written
+    // in once a string, and consecutive strings are nearly always written in the same one.
+    [ThreadStatic] private static (string Directory, string Full)? LastFull;
     /// <summary>Re-expresses a path written beside one directory as the same file named from another. A rooted path
     /// passes through unchanged; a relative one resolves against <paramref name="sourceDirectory"/> and is spelled
     /// relative to <paramref name="targetDirectory"/>.</summary>

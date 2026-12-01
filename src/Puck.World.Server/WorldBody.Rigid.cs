@@ -68,6 +68,10 @@ public sealed partial class WorldBody {
     // The persistent solver view TwoBodyHandle() maintains — allocated once, mutated in place every call, so steady-state
     // rigid contact allocates nothing.
     private FixedRigidBody? m_rigidHandle;
+    // The world's contact skin (SetContactConfiguration) and the one inset volume StaticContactVolumes rewrites and hands
+    // out, owned by this body so a partition's steps never share it.
+    private FixedQ4816 m_contactSkin;
+    private readonly FixedBodyColliderVolume[] m_staticContactVolume = new FixedBodyColliderVolume[1];
     // The step the rigid solve is preparing: its engine ticks (zero when no step is prepared) and the body's state at its
     // start, which a refused sweep restores.
     private ulong m_rigidStepTicks;
@@ -482,6 +486,23 @@ public sealed partial class WorldBody {
 
         return ScaledColliderVolumes()[0];
     }
+    /// <summary>Gets the volumes this body meets static surfaces with. A rigid body's is its own volume inset by the
+    /// world's contact skin (<see cref="FixedBodyColliderVolume.Inset"/>): every static query keeps the skin between a
+    /// volume and a surface, so the inset volume rests the body's drawn surface on the floor where its full volume would
+    /// hover a skin above it. Any other body meets them with <see cref="ScaledColliderVolumes"/>, its collider authored
+    /// with the skin in mind. Body pairs keep no skin and always meet the full volumes. Every static query a rigid body
+    /// makes (its probe, its guard sweep, a carried follow, the penetration check a release asks) asks with these, so all
+    /// of them agree on where its surface lies.</summary>
+    /// <returns>The volumes, valid until the next call on this body.</returns>
+    internal ReadOnlySpan<FixedBodyColliderVolume> StaticContactVolumes() {
+        if (!IsRigid || (m_collider is not { Volumes.Length: > 0 })) {
+            return ScaledColliderVolumes();
+        }
+
+        m_staticContactVolume[0] = RigidWitnessVolume().Inset(depth: m_contactSkin);
+
+        return m_staticContactVolume;
+    }
     /// <summary>Gets this rigid body's pose and collider as the rigid contact generators read them.</summary>
     /// <param name="id">The id the candidates name the body by: its population index.</param>
     /// <returns>The contact shape.</returns>
@@ -647,7 +668,8 @@ public sealed partial class WorldBody {
         }
 
         Span<FixedSurfaceContact> found = stackalloc FixedSurfaceContact[16];
-        var volume = RigidWitnessVolume();
+        // The probe asks with the volume the body meets static surfaces with, as the guard sweep does.
+        var volume = StaticContactVolumes()[0];
         var travel = ContactTravel(stepTicks: m_rigidStepTicks);
         // The per-surface query states each surface as a plane through its nearest feature at the start pose. Over a
         // move longer than the reach that plane parts from the real surface: a body falling past a table's edge meets
@@ -719,7 +741,7 @@ public sealed partial class WorldBody {
             previousPosition: in root,
             up: FixedVector3.UnitY,
             velocity: ref velocity,
-            volumes: ScaledColliderVolumes()
+            volumes: StaticContactVolumes()
         );
 
         if (resolution.Refusal != ContactRefusal.None) {
@@ -807,7 +829,7 @@ public sealed partial class WorldBody {
                 previousPosition: in start,
                 up: FixedVector3.UnitY,
                 velocity: ref velocity,
-                volumes: ScaledColliderVolumes()
+                volumes: StaticContactVolumes()
             );
 
             if (resolution.Refusal != ContactRefusal.None) {

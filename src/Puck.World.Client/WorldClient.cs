@@ -1918,6 +1918,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
             foreach (var index in m_moving.AsSpan(start: 0, length: m_movingCount)) {
                 _ = ResolveRenderPose(index: index, alpha: alpha, changed: ref changed);
             }
+            PresentPredictedSeats(alpha: alpha, changed: ref changed);
             if (changed) {
                 m_renderPoseRevision++;
             }
@@ -1945,6 +1946,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
                 m_moving[moving++] = index;
             }
         }
+        PresentPredictedSeats(alpha: alpha, changed: ref changed);
         if (changed) {
             m_renderPoseRevision++;
         }
@@ -2060,6 +2062,104 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
 
         return ((previousPosition != currentPosition) || (previousOrientation != currentOrientation));
     }
+    /// <summary>Hands this client the prediction of its remote seats' own bodies, which every frame then presents in
+    /// place of the delivered pose (<see cref="UpdateRenderPoses"/>), so the body and the seat camera that follows it
+    /// move with the seat's own input at once.</summary>
+    /// <param name="prediction">The prediction, built where the authority's body step is reachable.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="prediction"/> is <see langword="null"/>.</exception>
+    public void PresentPrediction(IWorldSeatPrediction prediction) => m_seatPrediction = (prediction ?? throw new ArgumentNullException(paramName: nameof(prediction)));
+
+    private IWorldSeatPrediction? m_seatPrediction;
+    private readonly PresentedSeat[] m_presentedSeats = [.. Enumerable.Range(start: 0, count: PlayerRoster.MaxSlots).Select(selector: static _ => new PresentedSeat())];
+
+    // What one seat's own body last presented: the body, whether from its prediction, the prediction's correction it
+    // last eased, the easer that carries a correction or a switch between the predicted and the delivered pose, and the
+    // pose shown.
+    private sealed class PresentedSeat {
+        public int Body = -1;
+        public bool Predicted;
+        public long Correction;
+        public RenderErrorEaser Easer;
+        public double EasedAt = double.NaN;
+        public Vector3 Position;
+        public Quaternion Orientation = Quaternion.Identity;
+    }
+
+    // Presents each joined seat routed to an authority in another process at its prediction, interpolated between the
+    // prediction's last two ticks as a delivered body is between its two poses. A correction of the prediction, and a
+    // switch between the predicted and the delivered pose, eases out with the render-error easer, or snaps past the
+    // world's smoothing bound. The authority's own correction easer still carries the delivered pose a seat falls back to.
+    private void PresentPredictedSeats(float alpha, ref bool changed) {
+        if (m_seatPrediction is not { } prediction) {
+            return;
+        }
+
+        for (var slot = 0; (slot < PlayerRoster.MaxSlots); slot++) {
+            var shown = m_presentedSeats[slot];
+
+            if (m_roster.IsPending(slot: slot) || (m_roster.Seat(slot: slot) is null) ||
+                (m_seatRouter.TryRoute(slot: slot) is not { } route) || route.Endpoint.ClockOwnedHere || (route.EntityIndex < 0) ||
+                !string.Equals(a: route.Endpoint.Authority, b: m_authority, comparisonType: StringComparison.Ordinal) ||
+                !m_poses.IsActive(index: route.EntityIndex)) {
+                shown.Body = -1;
+                continue;
+            }
+
+            var index = route.EntityIndex;
+            var rate = Math.Max(val1: 1, val2: route.Endpoint.Definition.SimulationRateHz);
+            var now = (SeatClockSeconds + ((double)alpha / rate));
+
+            if (shown.Body != index) {
+                shown.Body = index;
+                shown.Predicted = false;
+                shown.Easer.Reset();
+                shown.EasedAt = now;
+                shown.Position = m_renderPosition[index];
+                shown.Orientation = m_renderOrientation[index];
+            }
+            if (now > shown.EasedAt) {
+                shown.Easer.Decay(deltaSeconds: (float)(now - shown.EasedAt));
+            }
+            shown.EasedAt = now;
+
+            Vector3 position;
+            Quaternion orientation;
+            var predicted = (prediction.TryPredict(body: out var body, slot: slot) && ReferenceEquals(objA: body.Endpoint, objB: route.Endpoint) && (body.Index == index));
+            var bound = Definition.Motion.MaxSmoothError;
+
+            if (predicted) {
+                position = WorldPoseInterpolation.Position(alpha: alpha, current: body.Position.ToVector3(), previous: body.PreviousPosition.ToVector3());
+                orientation = WorldPoseInterpolation.Orientation(alpha: alpha, current: body.Orientation.ToQuaternion(), previous: body.PreviousOrientation.ToQuaternion());
+                if (!shown.Predicted) {
+                    shown.Easer.EaseFrom(bound: bound, orientation: orientation, position: position, seconds: ((float)Math.Max(val1: body.Steps, val2: 1UL) / rate), shownOrientation: shown.Orientation, shownPosition: shown.Position);
+                } else if (body.Correction.Serial != shown.Correction) {
+                    if (body.Correction.Snaps) {
+                        shown.Easer.Reset();
+                    } else {
+                        shown.Easer.Add(orientationError: body.Correction.Orientation.ToQuaternion(), positionError: body.Correction.Position.ToVector3(), seconds: body.Correction.Seconds);
+                    }
+                }
+                shown.Correction = body.Correction.Serial;
+            } else {
+                position = WorldPoseInterpolation.Position(alpha: alpha, current: m_poses.CurrentPosition(index: index), previous: m_poses.PreviousPosition(index: index));
+                orientation = WorldPoseInterpolation.Orientation(alpha: alpha, current: m_poses.CurrentOrientation(index: index), previous: m_poses.PreviousOrientation(index: index));
+                m_easers[index].Apply(orientation: ref orientation, position: ref position);
+                if (shown.Predicted) {
+                    shown.Easer.EaseFrom(bound: bound, orientation: orientation, position: position, seconds: (1f / rate), shownOrientation: shown.Orientation, shownPosition: shown.Position);
+                }
+            }
+            shown.Predicted = predicted;
+            shown.Easer.Apply(orientation: ref orientation, position: ref position);
+            shown.Position = position;
+            shown.Orientation = orientation;
+            if ((m_renderPosition[index] != position) || (m_renderOrientation[index] != orientation)) {
+                m_renderPosition[index] = position;
+                m_renderOrientation[index] = orientation;
+                changed = true;
+                _ = m_changedBodies.Add(index: index);
+            }
+        }
+    }
     /// <summary>Writes this client's program-rebuild watch counters side by side, never added together: the seat-metadata
     /// revision (colors, pending state), the server's declared-set revision from the latest snapshot, the
     /// definition-delivery revision and the response revision.
@@ -2111,6 +2211,26 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
                     turn: m_orientation
                 ) * orientation);
             }
+        }
+        // Arm the easer with a further correction error, on top of the offset still being eased out, over a fresh window:
+        // the pose shown moves by neither.
+        public void Add(Vector3 positionError, Quaternion orientationError, float seconds) {
+            var position = Vector3.Zero;
+            var orientation = Quaternion.Identity;
+
+            Apply(orientation: ref orientation, position: ref position);
+            Begin(orientationError: Quaternion.Normalize(value: (orientationError * orientation)), positionError: (positionError + position), seconds: seconds);
+        }
+        // Arm the easer to carry the pose shown last frame onto a pose from another source over a window, or drop any
+        // offset where the two lie further apart than the smoothing bound, so a jump that large shows at once.
+        public void EaseFrom(Vector3 shownPosition, Quaternion shownOrientation, Vector3 position, Quaternion orientation, float bound, float seconds) {
+            var error = (shownPosition - position);
+
+            if (error.Length() > bound) {
+                Reset();
+                return;
+            }
+            Begin(orientationError: Quaternion.Normalize(value: (shownOrientation * Quaternion.Conjugate(value: orientation))), positionError: error, seconds: seconds);
         }
         // Arm the easer with a fresh correction error over a smoothing window — the Correction continuity path.
         public void Begin(Vector3 positionError, Quaternion orientationError, float seconds) {

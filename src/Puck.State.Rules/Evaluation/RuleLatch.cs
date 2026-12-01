@@ -141,6 +141,9 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant {
         public ulong[] Versions = [];
         // The first tick the captured verdict no longer holds by itself: its schedule's deadline, or never.
         public ulong WakeTick = ulong.MaxValue;
+        // The first engine tick a row the verdict reads moves by itself (RuleSchedule.ClockRows), which a stand checks
+        // exactly; WakeTick holds it converted to a simulation tick, no later than it, for the due list's wake.
+        public ulong EngineWake = ulong.MaxValue;
         // The engine ticks the step spanned when a Level firing's verdict was captured, which a firing may read.
         public ulong StepTicks;
 

@@ -69,6 +69,34 @@ public sealed class WorldProjectionWork : WorkLedger<WorkCounterSet> {
     public static WorkKind PrototypeFetches { get; } = Registry.Declare(name: "world.projection.prototype-fetches", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Gets the canonical prototype body bytes delivered by fetches.</summary>
     public static WorkKind PrototypeBytes { get; } = Registry.Declare(name: "world.projection.prototype-bytes", unit: "bytes", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting the ticks an authority sealed its machine calls for a stream relaying its
+    /// machines (<c>Server.WorldMachineTape</c>): one per authoritative tick, however many streams read it.</summary>
+    public static WorkKind MachineSteps { get; } = Registry.Declare(name: "world.projection.machine-steps", unit: "count", workClass: WorkClass.Deterministic);
+    /// <summary>Gets the kind counting machine images sent to a stream: one each time a recipient starts running the
+    /// world's machines, or starts again after the machines were replaced.</summary>
+    public static WorkKind MachineImages { get; } = Registry.Declare(name: "world.projection.machine-images", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting the bytes of the machine images an authority captured, each counted once
+    /// however many recipients share it.</summary>
+    public static WorkKind MachineImageBytes { get; } = Registry.Declare(name: "world.projection.machine-image-bytes", unit: "bytes", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting the machine images a client started a copy of another authority's machines
+    /// from.</summary>
+    public static WorkKind MachineImagesAdopted { get; } = Registry.Declare(name: "world.projection.machine-images-adopted", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting the machine steps a client replayed from another authority's records.</summary>
+    public static WorkKind MachineStepsReplayed { get; } = Registry.Declare(name: "world.projection.machine-steps-replayed", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting the digests on which a client's machines differed from the authority's: an engine
+    /// defect, never expected.</summary>
+    public static WorkKind MachineDigestDifferences { get; } = Registry.Declare(name: "world.projection.machine-digest-differences", unit: "count", workClass: WorkClass.Deterministic);
+    /// <summary>Gets the kind counting the session tables an authority relayed on a stream (<c>Server.WorldSessionRelay</c>):
+    /// one each time what the world's screens observe, or which of them the stream's own picture shows, moved.</summary>
+    public static WorkKind SessionTables { get; } = Registry.Declare(name: "world.projection.session-tables", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting, in each session table relayed, the sessions whose picture is the stream's own: the
+    /// session is disclosed what the stream is, so its window draws from the scene the recipient already presents.</summary>
+    public static WorkKind SessionsShared { get; } = Registry.Declare(name: "world.projection.sessions-shared", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting, in each session table relayed, the sessions withheld from the recipient's
+    /// picture: disclosed otherwise than the stream, or observing another world, whose relay is not built.</summary>
+    public static WorkKind SessionsWithheld { get; } = Registry.Declare(name: "world.projection.sessions-withheld", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting the session tables a client adopted from another authority's stream.</summary>
+    public static WorkKind SessionTablesAdopted { get; } = Registry.Declare(name: "world.projection.session-tables-adopted", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Gets the kind counting replica documents sent as manifests (<see cref="WorldDocumentManifest"/>).</summary>
     public static WorkKind Manifests { get; } = Registry.Declare(name: "world.projection.manifests", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Gets the kind counting the bytes of every manifest sent, the members it carries inline included.</summary>
@@ -115,14 +143,10 @@ public sealed class WorldProjectionWork : WorkLedger<WorkCounterSet> {
     /// <param name="work">The ledger to count into.</param>
     /// <returns>The scope that ends the attribution.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="work"/> is <see langword="null"/>.</exception>
-    public static Scope Attribute(WorldProjectionWork work) {
+    public static Puck.Abstractions.AmbientScope<WorldProjectionWork?> Attribute(WorldProjectionWork work) {
         ArgumentNullException.ThrowIfNull(argument: work);
 
-        var previous = Attributed.Value;
-
-        Attributed.Value = work;
-
-        return new Scope(previous: previous);
+        return Puck.Abstractions.AmbientScope<WorldProjectionWork?>.Enter(slot: Attributed, value: work);
     }
     /// <summary>Adds <paramref name="amount"/> units of <paramref name="kind"/> into <see cref="Current"/>.</summary>
     /// <param name="kind">One of this ledger's kinds.</param>
@@ -134,19 +158,6 @@ public sealed class WorldProjectionWork : WorkLedger<WorkCounterSet> {
             amount: amount,
             kind: kind
         );
-
-    /// <summary>Ends an <see cref="Attribute"/> when disposed.</summary>
-    public readonly struct Scope : IDisposable {
-        private readonly WorldProjectionWork? m_previous;
-
-        internal Scope(WorldProjectionWork? previous) {
-            m_previous = previous;
-        }
-
-        /// <summary>Restores the ledger the flow counted into before the attribution.</summary>
-        public void Dispose() =>
-            Attributed.Value = m_previous;
-    }
 
     // The process ledger sizes itself from Kinds, so it is built only once every kind exists.
     private static class Shared {

@@ -121,7 +121,9 @@ public sealed class TwoBodyKernelLawTests {
             ),
             Separation: FixedQ4816.Zero,
             SourceId: 1,
-            FeatureId: 0
+            FeatureId: 0,
+            RadiusA: FixedQ4816.Zero,
+            RadiusB: FixedQ4816.Zero
         );
 
         StepPair(bodyA: bodyA, bodyB: bodyB, candidate: candidate, manifold: new FixedRigidManifold(), world: world);
@@ -288,7 +290,9 @@ public sealed class TwoBodyKernelLawTests {
             ),
             Separation: FixedQ4816.Zero,
             SourceId: 1,
-            FeatureId: 0
+            FeatureId: 0,
+            RadiusA: FixedQ4816.Zero,
+            RadiusB: FixedQ4816.Zero
         ),
         };
 
@@ -341,7 +345,9 @@ public sealed class TwoBodyKernelLawTests {
             Normal: normal,
             Separation: FixedQ4816.Zero,
             SourceId: 1,
-            FeatureId: 0
+            FeatureId: 0,
+            RadiusA: FixedQ4816.Zero,
+            RadiusB: FixedQ4816.Zero
         );
         var second = first with {
             AnchorB = new(

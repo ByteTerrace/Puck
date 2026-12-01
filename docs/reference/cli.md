@@ -5523,7 +5523,10 @@ thirty seconds for another waiter's pass, so even `--wait 0` is decided on the
 lease itself). On every pass it decides the acquisition's route afresh:
 **nested** when the lease's guard is held now and its holder's process ID and
 start ticks name an ancestor of the waiter (holder metadata without its guard
-proves nothing), **quiet** for a measurement reservation and the resources it
+proves nothing; the start ticks are `ProcessInspection.StartTicks`, read from
+`/proc/<pid>/stat` on Linux, because `Process.StartTime` there is the wall clock
+less the uptime and differs between two processes reading the same start, so a
+child never matched its parent's holder file), **quiet** for a measurement reservation and the resources it
 drains, and **root** otherwise. It moves the waiter's ticket into that route's
 queue, then grants: a root acquisition never while a quiet reservation is
 queued or held, a nested or quiet one whatever quiet holds, because a current

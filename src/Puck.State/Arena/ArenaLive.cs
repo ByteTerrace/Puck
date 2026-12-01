@@ -413,6 +413,47 @@ public sealed partial class StateArena {
 
         return true;
     }
+    /// <summary>Returns the first engine tick after <paramref name="time"/>'s at which a live read of any cell of a row
+    /// can answer differently with nothing written: each advancing cell's next change (<see cref="StateAdvance.TryNextChange"/>),
+    /// the least of them. A write moves the row's version, so a reader that captured the version and this tick may
+    /// stand until whichever comes first.</summary>
+    /// <param name="rowOrdinal">The row's catalog ordinal.</param>
+    /// <param name="time">The clocks the row was read at.</param>
+    /// <returns>The engine tick; <see cref="ulong.MaxValue"/> for a row whose live read never moves by itself; the next
+    /// engine tick for a cycling cell or an advance whose change cannot be bounded.</returns>
+    public ulong NextLiveChange(int rowOrdinal, in ArenaTime time) {
+        if (!TryRowLayout(layout: out var layout, rowOrdinal: rowOrdinal) || !layout.VariesWithTime || (layout.Kind is CellKind.Text or CellKind.Vector)) {
+            return ulong.MaxValue;
+        }
+
+        var row = DocumentRow(rowOrdinal: rowOrdinal);
+        var earliest = ulong.MaxValue;
+        var cursor = 0;
+
+        while (TryNextCellSlot(cursor: ref cursor, key: out var key, rowOrdinal: rowOrdinal, slot: out var slot)) {
+            if (!m_keys.TryGetName(key: key, name: out var name)) {
+                continue;
+            }
+
+            var behavior = BehaviorAt(name: name, rowOrdinal: rowOrdinal, slot: slot);
+
+            if (behavior.Cycle is not null) {
+                return (time.EngineTick + 1UL);
+            }
+            if (behavior.Advance is { } advance) {
+                _ = advance.TryNextChange(
+                    baseValue: m_numbers[slot],
+                    currentEngineTick: time.EngineTick,
+                    engineTick: out var next,
+                    epochEngineTick: ReadNumberRaw(column: ArenaColumn.ClockEpochEngineTick, index: slot),
+                    row: row
+                );
+                earliest = Math.Min(val1: earliest, val2: next);
+            }
+        }
+
+        return earliest;
+    }
     private long LiveNumber(StateRow row, in EffectiveBehavior behavior, long baseValue, int slot, in ArenaTime time) {
         if (behavior.Advance is { } advance) {
             return advance.ComputeCurrentValue(

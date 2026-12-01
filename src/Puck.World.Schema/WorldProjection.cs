@@ -198,7 +198,11 @@ public sealed record WorldProjectedBodyRegister(string Name, Puck.Physics.Motion
 /// <param name="Tier">The tier this projection was composed at — always
 /// <see cref="WorldDisclosureTier.Presentation"/> today, since <see cref="WorldDisclosureTier.Replica"/> sends the
 /// definition verbatim and <see cref="WorldDisclosureTier.Frames"/> sends no document at all.</param>
-public sealed record WorldProjectionProvenance(string Authority, string? DocumentId, int Revision, WorldDisclosureTier Tier);
+/// <param name="Check">What the recipient must hold once it applies the delivery that carries this
+/// (<see cref="WorldProjectionDigest"/>), or <see langword="null"/> for a projection no feed sealed; the recipient's hold
+/// compares it with what it holds (<see cref="WorldProjectionHold.Audit"/>).</param>
+public sealed record WorldProjectionProvenance(string Authority, string? DocumentId, int Revision, WorldDisclosureTier Tier,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldProjectionCheck? Check = null);
 /// <summary>
 /// <c>puck.world.projection.v1</c> — what an authority hands a peer holding the
 /// <see cref="WorldDisclosureTier.Presentation"/> tier. A separate versioned document rather than a

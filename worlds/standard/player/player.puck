@@ -123,7 +123,9 @@ template player(avatar, rig = "player-camera", wall = wallFraming(), focus = nul
   let unworn = filter(avatar.forms, f => (f.value != avatar.worn))
   let last = maximum(map(avatar.forms, f => f.value))
 
-  motion { moveSpeed: 0.01, turnSpeed: 0.01, maxSmoothError: 0.01 }
+  // A correction of a player's body under a metre (the authority's, or a remote seat's own prediction) eases out;
+  // a wider one is a jump and shows at once.
+  motion { moveSpeed: 0.01, turnSpeed: 0.01, maxSmoothError: 1 }
 
   defaultSeatKit: $"{worn.kit}"
 

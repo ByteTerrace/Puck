@@ -630,9 +630,9 @@ public static partial class DocumentBuiltins {
             );
         }
 
-        var arr = new JsonArray();
+        var items = new JsonNode?[source!.Count];
 
-        for (var index = 0; (index < source!.Count); ++index) {
+        for (var index = 0; (index < items.Length); ++index) {
             var mapped = ApplyOwned(
                 lambda: lambda,
                 scope: scope,
@@ -642,10 +642,10 @@ public static partial class DocumentBuiltins {
                 owned: out var owned
             );
 
-            arr.AppendNode(item: scope.Budget.Take(owned: owned, span: call.Span, value: mapped));
+            items[index] = scope.Budget.Take(owned: owned, span: call.Span, value: mapped);
         }
 
-        return arr;
+        return new JsonArray(items: items);
     }
     private static JsonNode? Range(CallExpressionNode call, IReadOnlyList<ArgumentNode> args, DocumentScope scope) {
         if (args.Count != 2) {
@@ -705,13 +705,14 @@ public static partial class DocumentBuiltins {
             span: call.Span
         );
 
-        var arr = new JsonArray();
+        // Collection holds the count to CollectionLimit, so it is an array's length.
+        var items = new JsonNode?[count];
 
-        for (var index = 0L; (index < count); ++index) {
-            arr.AppendNode(item: JsonValue.Create(value: (start + index)));
+        for (var index = 0; (index < items.Length); ++index) {
+            items[index] = JsonValue.Create(value: (start + index));
         }
 
-        return arr;
+        return new JsonArray(items: items);
     }
     private static JsonNode? Reduce(CallExpressionNode call, IReadOnlyList<ArgumentNode> args, DocumentScope scope, string? fieldKey) {
         if (args.Count != 3) {

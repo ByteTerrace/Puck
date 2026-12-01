@@ -292,6 +292,23 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
     /// was attached — the seam its own <see cref="WorldFederatedServerLink"/> narrates a held credential through
     /// too, rather than carrying a second hub reference.</summary>
     public WorldOutputHub? NarrationHub => m_narrationHub;
+
+    private WorldMachineReplica? m_machines;
+
+    /// <summary>Gets or sets the copy of this authority's machines its observation stream feeds, or
+    /// <see langword="null"/> for a route whose machines this process does not run. Set before the observation starts;
+    /// the authority's records reach nothing while it is unset.</summary>
+    public WorldMachineReplica? Machines {
+        get => Volatile.Read(location: ref m_machines);
+        set => Volatile.Write(location: ref m_machines, value: value);
+    }
+
+    private WorldRelayedSession[]? m_sessions;
+
+    /// <summary>Gets what each screen of this authority's world observes, as its observation stream last relayed it
+    /// (<see cref="WorldSessionRelay"/>), or <see langword="null"/> before the stream relayed any. Each table replaces the
+    /// last whole. Safe from any thread.</summary>
+    public IReadOnlyList<WorldRelayedSession>? Sessions => Volatile.Read(location: ref m_sessions);
     /// <summary>Gets the number of deliveries recorded while the host's boundary window was closed and not yet replayed.</summary>
     public int PendingDeliveries => m_outbox.PendingRecords;
 
@@ -961,6 +978,9 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
                             stream: definitionStream,
                             version: definitionVersion
                         );
+                        if ((definitionTier == WorldDisclosureTier.Presentation) && hold.Audit() is { } wholeVerdict) {
+                            sink.DeliverAudit(compared: WorldProjectionHold.Compared, diverged: wholeVerdict, stream: in definitionStream, tick: 0UL);
+                        }
                         break;
                     }
                 case WorldFederationResponse.PresentationRows: {
@@ -1013,6 +1033,9 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
                                 version: deltaVersion
                             );
                         }
+                        if (hold.Audit() is { } deltaVerdict) {
+                            sink.DeliverAudit(compared: WorldProjectionHold.Compared, diverged: deltaVerdict, stream: in deltaStream, tick: deltaStamp.Tick);
+                        }
 
                         break;
                     }
@@ -1038,11 +1061,52 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
                             value: snapshot.Authority
                         );
                         sink.DeliverSnapshot(snapshot: in snapshot, stream: snapshotStream);
+                        if (snapshot.Check != 0UL) {
+                            sink.DeliverAudit(
+                                compared: WorldProjectionParts.Snapshot,
+                                diverged: ((WorldFederationCodec.SnapshotDigest(snapshot: in snapshot) == snapshot.Check) ? WorldProjectionParts.None : WorldProjectionParts.Snapshot),
+                                stream: in snapshotStream,
+                                tick: snapshot.Tick
+                            );
+                        }
                         _ = Interlocked.Exchange(
                             location1: ref latestAck,
                             value: frame.Body[..WorldFederationCodec.StreamStampBytes].ToArray()
                         );
                         try { _ = ackSignal.Release(); } catch (SemaphoreFullException) { }
+                        break;
+                    }
+                case WorldFederationResponse.Machines: {
+                        if (!Admits(opens: false, record: frame.Body.Span, stamp: out _, body: out var machineBody, failure: out var machineFailure)) {
+                            if (m_narrationHub is { HasNarrationSink: true }) {
+                                m_narrationHub.Narrate(channel: "world.projection", text: $"[world.projection: remote observer '{Endpoint}' refused a machine record ({machineFailure})]");
+                            }
+
+                            return false;
+                        }
+                        if (Volatile.Read(location: ref m_machines) is { } machines) {
+                            if (WorldMachineRelay.TryDecode(body: machineBody, failure: out var undecoded, record: out var machineRecord)) {
+                                machines.Deliver(record: machineRecord!);
+                            } else if (m_narrationHub is { HasNarrationSink: true }) {
+                                m_narrationHub.Narrate(channel: "world.projection", text: $"[world.projection: remote observer '{Endpoint}' could not read a machine record ({undecoded})]");
+                            }
+                        }
+                        break;
+                    }
+                case WorldFederationResponse.Sessions: {
+                        if (!Admits(opens: false, record: frame.Body.Span, stamp: out _, body: out var sessionBody, failure: out var sessionFailure)) {
+                            if (m_narrationHub is { HasNarrationSink: true }) {
+                                m_narrationHub.Narrate(channel: "world.projection", text: $"[world.projection: remote observer '{Endpoint}' refused a session table ({sessionFailure})]");
+                            }
+
+                            return false;
+                        }
+                        if (WorldSessionRelay.TryDecode(body: sessionBody, failure: out var unread, sessions: out var sessions)) {
+                            Volatile.Write(location: ref m_sessions, value: sessions);
+                            WorldProjectionWork.Count(kind: WorldProjectionWork.SessionTablesAdopted);
+                        } else if (m_narrationHub is { HasNarrationSink: true }) {
+                            m_narrationHub.Narrate(channel: "world.projection", text: $"[world.projection: remote observer '{Endpoint}' could not read a session table ({unread})]");
+                        }
                         break;
                     }
             }

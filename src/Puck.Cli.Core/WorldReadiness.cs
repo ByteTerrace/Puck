@@ -58,12 +58,12 @@ public sealed class WorldReadiness {
 
         try {
             var root = CliLease.RootAsync(checkout: checkout).GetAwaiter().GetResult();
-            var ticks = process.StartTime.ToUniversalTime().Ticks;
+            var ticks = ProcessInspection.StartTicks(processId: process.Id);
 
             mark = Path.Combine(path1: Directory(root: root), path2: ProcessMarks.Name(processId: process.Id, startTicks: ticks));
             identity = (root, process.Id, ticks);
             if (profile is { } expected) { StartProfiles.Mark(root: root, processId: process.Id, startTicks: ticks, profile: expected); }
-        } catch (Exception exception) when ((exception is InvalidOperationException or System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException)) { }
+        } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException)) { }
 
         return new WorldReadiness(device: opensDevice, mark: mark, process: identity, profile: profile);
     }

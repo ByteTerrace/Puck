@@ -91,6 +91,13 @@ public static class FixedRigidWitness {
                 return volume.Center;
         }
     }
+    /// <summary>Returns the radius every support point of <paramref name="volume"/> stands out from its core by: a
+    /// sphere's or a capsule's radius, whose support point lies that far from a core point along the contact normal, and
+    /// zero for a box, whose support points are its corners, and an ellipsoid, whose curvature differs by direction.</summary>
+    /// <param name="volume">The collider volume.</param>
+    /// <returns>The core radius, in the volume's units, non-negative.</returns>
+    public static FixedQ4816 CoreRadius(FixedBodyColliderVolume volume) =>
+        ((volume.Kind is FixedBodyColliderKind.Sphere or FixedBodyColliderKind.Capsule) ? volume.Radius : FixedQ4816.Zero);
     /// <summary>The largest number of points <see cref="SupportManifold"/> writes.</summary>
     public const int MaximumSupportPoints = 5;
     // The tilt of an ellipsoid's ring points from straight into the contact: cos and sin of 20 degrees.

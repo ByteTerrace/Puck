@@ -332,8 +332,8 @@ public sealed class HostStartTracker {
             process.Refresh();
             if (process.HasExited) { return; }
 
-            Finish(profile: profile, process: (process.Id, process.StartTime.ToUniversalTime().Ticks), peaks: HostProbe.PeaksOf(process: process));
-        } catch (Exception exception) when ((exception is InvalidOperationException or NotSupportedException or Win32Exception or IOException or UnauthorizedAccessException)) { }
+            Finish(profile: profile, process: (process.Id, ProcessInspection.StartTicks(processId: process.Id)), peaks: HostProbe.PeaksOf(process: process));
+        } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException or NotSupportedException or Win32Exception or IOException or UnauthorizedAccessException)) { }
     }
     // Ends an owned reservation; a reservation already gone is no error.
     private void Release(Reservation reservation) {

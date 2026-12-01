@@ -160,8 +160,10 @@ code now works this way:
 - **Proving a cached product still stands costs at most a stat per input per
   pass.** `CompileInputs` remembers each file's digest and each directory's
   listing under the stamp (existence, length, last write, creation) the path
-  had when it was read, and answers `CompileInput.StillHolds`,
-  `CompileInputs.Digest` and `CompileInputs.List` from that memory while the
+  had when it was read, and answers `CompileInputs.Stand` (the one door every
+  held compile, buffer and composed image is proved through, which records its
+  facts into the compile it serves), `CompileInputs.Digest` and
+  `CompileInputs.List` from that memory while the
   stamp holds. A stamp too recent to vouch for a same-tick write
   (`CompileInputs.RacyStampWindow`) is never trusted. Within one pass
   (`CompileInputs.Pass`: a reload's preparation, a session compile, a

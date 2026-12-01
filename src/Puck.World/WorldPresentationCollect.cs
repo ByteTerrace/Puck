@@ -23,7 +23,9 @@ namespace Puck.World;
 /// <param name="routes">The local seats' authority routes.</param>
 internal sealed class WorldPresentationCollect(WorldServer server, WorldInstanceHost instances, WorldHistory history, WorldDiagnostics diagnostics, WorldPresentationFeed feed, Func<WorldDiagnosticReport?> drawnReport, PlayerRoster? roster = null, WorldSeatAuthorityRouter? routes = null) {
     private WorldMachineTable m_machines = WorldMachineTable.Empty;
+    private readonly List<KeyValuePair<string, WorldMachinePresentation>> m_machineScratch = [];
     private WorldObservationTable m_observations = WorldObservationTable.Empty;
+    private readonly WorldPresentationCopy.ObservationScratch m_observationScratch = new();
     private WorldTickRecord m_tick = WorldTickRecord.Empty;
 
     /// <summary>Copies and publishes one collect's values. Call on the pump inside the boundary window: after a host
@@ -31,8 +33,8 @@ internal sealed class WorldPresentationCollect(WorldServer server, WorldInstance
     public void Collect() => feed.Publish(
         completedTick: (server.NextInputTick - 1UL),
         diagnostics: diagnostics.Collect(drawn: drawnReport),
-        machines: (m_machines = WorldPresentationCopy.Machines(held: m_machines, instances: instances)),
-        observations: (m_observations = WorldPresentationCopy.Observations(held: m_observations, instances: instances)),
+        machines: (m_machines = WorldPresentationCopy.Machines(held: m_machines, instances: instances, scratch: m_machineScratch)),
+        observations: (m_observations = WorldPresentationCopy.Observations(held: m_observations, instances: instances, scratch: m_observationScratch)),
         tick: CopyTick()
     );
 

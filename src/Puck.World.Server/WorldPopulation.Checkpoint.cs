@@ -566,7 +566,7 @@ public sealed partial class WorldPopulation {
         body.SetContactConfiguration(
             field: m_contactField,
             upPolicy: m_bodyUpPolicy,
-            walkableThreshold: m_walkableThreshold
+            walkableThreshold: m_walkableThreshold, contactSkin: m_contactSkin
         );
         body.SetGravityField(field: m_gravityField);
         // Reconstruct live geometry before restoring latches. The next register catch-up must be a no-op
@@ -701,6 +701,40 @@ public sealed partial class WorldPopulation {
             parts: parts,
             writer: writer
         );
+    }
+    /// <summary>Gets the parts of one entry a carrier's digest folds (<see cref="PredictedEntryParts(int, Span{ulong})"/>):
+    /// the first parts of <see cref="PredictedBodyPartCount"/>, without the attached rows and the carriers, named alike.</summary>
+    public static int PredictedEntryPartCount => WorldAuthorityCheckpointCodec.PredictedEntryPartCount;
+
+    /// <summary>Digests the entry one slot holds part by part (<see cref="PredictedEntryPartCount"/>), as a carrier's
+    /// part of a prediction's comparison folds it: what names the part of a carrying body that differed.</summary>
+    /// <param name="index">The slot's 0-based population index.</param>
+    /// <param name="parts">The destination, one digest per part.</param>
+    /// <returns><see langword="false"/>, writing nothing, when the slot holds no active body.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="parts"/> holds other than
+    /// <see cref="PredictedEntryPartCount"/> values.</exception>
+    public bool PredictedEntryParts(int index, Span<ulong> parts) {
+        ArgumentOutOfRangeException.ThrowIfNotEqual(value: parts.Length, other: PredictedEntryPartCount);
+        if (((uint)index >= (uint)Capacity) || (m_entries[index] is not { Active: true, Body: { } body } entry)) {
+            return false;
+        }
+
+        EntryCheckpoint(alias: true, body: body, entry: entry, held: false, image: out var image, index: index);
+        WorldAuthorityCheckpointCodec.EntryParts(entry: ref image, parts: parts, writer: (m_continuationWriter ??= new WireWriter()));
+        return true;
+    }
+    /// <summary>Digests a captured entry part by part (<see cref="PredictedEntryPartCount"/>), as
+    /// <see cref="PredictedEntryParts(int, Span{ulong})"/> digests a slot.</summary>
+    /// <param name="captured">The captured entry.</param>
+    /// <param name="parts">The destination, one digest per part.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="parts"/> holds other than
+    /// <see cref="PredictedEntryPartCount"/> values.</exception>
+    public void PredictedEntryParts(in WorldPopulationEntryCheckpoint captured, Span<ulong> parts) {
+        ArgumentOutOfRangeException.ThrowIfNotEqual(value: parts.Length, other: PredictedEntryPartCount);
+
+        var image = captured;
+
+        WorldAuthorityCheckpointCodec.EntryParts(entry: ref image, parts: parts, writer: (m_continuationWriter ??= new WireWriter()));
     }
     /// <summary>Digests a captured continuation part by part (<see cref="PredictedBodyPartCount"/>), as
     /// <see cref="PredictedBodyParts(int, ReadOnlySpan{int}, Span{ulong})"/> digests the slots

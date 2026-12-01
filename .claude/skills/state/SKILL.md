@@ -287,8 +287,13 @@ its scope validation is in `WorldDefinitionValidator.BodyGates.cs`. No body gate
   holds there) is charged its checks and no firing; the search judge prices those firings (`WorldSearchCompilation.JudgeCost`).
   A deadline a keyed sweep reads under its own key (`$tick >= due[$each]`) wakes only the bindings it is due for:
   `RuleEvaluator.SweepBinding` records each binding's wake (`RuleDueList.RecordBindingWake`), a full visit starts
-  the table afresh, and a wake whose positions no longer stand wakes the sweep whole. What rests is one answer: a row by its declarations
-  (`RuleCompileContext.RowRests`, the trait and host-owned test
+  the table afresh, and a wake whose positions no longer stand wakes the sweep whole. A row that advances or cycles
+  (`ArenaLayout.VariesWithTime`; a dynamics trait alone does not, since a rule reads a dynamics cell's stored target)
+  is a clock row (`RuleSchedule.ClockRows`), not volatility: a verdict over it stands until the engine tick the row
+  next moves at (`StateArena.NextLiveChange`), kept as `BindingSchedule.EngineWake` and checked exactly at the stand,
+  with the due list woken at a simulation tick no later. Any "does this read move by itself" question asks
+  `VariesWithTime`, never `HasTraits`, which is about clock storage. What rests is one answer: a row by its declarations
+  (`RuleCompileContext.RowRests`, the advance-or-cycle and host-owned test
   `RuleSchedule.Build` applies), a host fact by `RuleCompileContext.FactRests`,
   and the world host refuses to leave unversioned a fact
   `WorldFactsCompileContext.Rests` answers for, so the sheet never prices by

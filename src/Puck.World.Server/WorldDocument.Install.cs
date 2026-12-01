@@ -82,6 +82,7 @@ public sealed partial class WorldDocument {
             }
             if (MachinePlan is { } machines) {
                 host.Machines.Commit(plan: machines);
+                host.MachineTape.EndEpoch();
                 m_machineCommitted = true;
             }
         }

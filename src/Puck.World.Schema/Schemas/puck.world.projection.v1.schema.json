@@ -40,6 +40,40 @@
             "Presentation": "A puck.world.projection.v1 document \u2014 what a visitor\u0027s client needs to render and be embodied. The wire default: a peer whose admission entry authors no tier receives this.",
             "Replica": "The whole puck.world.definition.v1 document, verbatim \u2014 the sanctioned download. Authored explicitly, never defaulted into."
           }
+        },
+        "check": {
+          "description": "What the recipient must hold once it applies the delivery that carries this (WorldProjectionDigest), or null for a projection no feed sealed; the recipient\u0027s hold compares it with what it holds (Audit).",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "document": {
+              "description": "The digest of Document.",
+              "type": "string"
+            },
+            "observations": {
+              "description": "The digest of Observations.",
+              "type": "string"
+            },
+            "spaces": {
+              "description": "The digest of Spaces.",
+              "type": "string"
+            },
+            "timeline": {
+              "description": "The digest of Timeline.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "document",
+            "observations",
+            "spaces",
+            "timeline"
+          ],
+          "additionalProperties": false,
+          "default": null,
+          "title": "WorldProjectionCheck"
         }
       },
       "required": [

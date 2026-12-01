@@ -1159,6 +1159,7 @@ public sealed partial class WorldDocument {
         // point, so a live UpsertScreen carrying a cable port AND a whole-document rebuild (world.reset/.load/
         // .reload) both establish/tear down live links, not merely the boot constructor.
         Host.Machines.ReconcileLinks(links: definition.MachineCableGroups());
+        Host.MachineTape.EndEpoch();
 
         if (rebuildPopulation) {
             RebuildPopulation(definition: definition);
@@ -1555,6 +1556,8 @@ public sealed partial class WorldDocument {
             message: $"no {nameof(TryApplyScreenOp)} apply arm for screen op kind '{op.GetType().Name}'."
         ),
         };
+        // A cable or a magazine selection changes what the machines are, not a step of them.
+        Host.MachineTape.EndEpoch();
 
         if (Host.Output.HasNarrationSink) {
             Host.Output.Narrate(channel: "{verb}", text: $"[{verb}: {message}]");
