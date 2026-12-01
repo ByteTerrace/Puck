@@ -67,15 +67,18 @@ public sealed partial class WorldScreenBinder : IWorldViewScenes {
             ));
         CompileCameraRig(
             camera: camera,
-            registration: registration
+            registration: registration,
+            slot: PlayerRoster.SlotFromDisplay(number: seat)
         );
     }
-    // A camera program's state bindings, placement subjects, and blend names all resolve against the live document,
-    // which only the client anchor source carries. Without one there is no document to compile against and the view
-    // frames the world origin.
-    private void CompileCameraRig(CameraRegistration registration, WorldCamera camera) {
+    // A camera program's state bindings and blend names resolve against the live document, which only the client anchor
+    // source carries, and its subjects through the same anchor resolve the camera's own anchor takes, for the
+    // registration's seat. Without a client there is no document to compile against and the view frames the world
+    // origin.
+    private void CompileCameraRig(CameraRegistration registration, WorldCamera camera, int slot) {
         if (m_anchors is WorldClient client) {
             registration.Rig = WorldCameraRigCompiler.Compile(
+                anchors: (WorldAnchor anchor, out SdfAnchor pose) => TryResolveAnchor(anchor: out pose, selected: anchor, slot: slot),
                 definition: client.Definition,
                 domains: m_domains,
                 mirror: client.StateMirror,

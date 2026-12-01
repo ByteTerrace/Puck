@@ -30,17 +30,16 @@ public interface IWorldCameraProgramRig : ISdfCameraRig {
     /// <see langword="null"/> when it authors none.</summary>
     SdfCameraCut? Cut { get; }
 
-    /// <summary>Repoints this rig's document reads at the current live document.</summary>
-    /// <param name="definition">The current document.</param>
-    /// <remarks>A cached rig must be retargeted whenever a delivery replaces the document: a placement subject reads
-    /// the live document, never the one this rig compiled against. A bound operand reads the state mirror, which
-    /// follows deliveries itself.</remarks>
-    void Retarget(WorldDefinition definition);
+    /// <summary>Gets or sets the resolver a subject naming a drawn thing (a placement, a body, a seat's body) is read
+    /// through every frame: the caller's own scope over the one anchor resolver, so the program frames the thing where
+    /// the caller's frame draws it. A subject it resolves nothing for this frame holds the pose it last resolved, and
+    /// the program's reference before it has resolved one.</summary>
+    WorldAnchorResolver Anchors { get; set; }
 }
 /// <summary>Compiles an authored camera program into one presentation rig: authored ops become
 /// <see cref="SdfCameraOp"/>s, authored subjects and state bindings become per-frame slots this rig refills — a
 /// bound operand from its <see cref="WorldStateMirror"/> slot, eased by default and stored truth with
-/// <c>.$target</c>, a subject from the live document — and the walk itself belongs to
+/// <c>.$target</c>, a subject naming a drawn thing through the caller's <see cref="WorldAnchorResolver"/> — and the walk itself belongs to
 /// <see cref="SdfCameraProgramEvaluator"/>, which parses no document.</summary>
 public static class WorldCameraRigCompiler {
     /// <summary>Returns the program's authored eye or pivot position, for a caller that narrates or places a camera
@@ -65,16 +64,19 @@ public static class WorldCameraRigCompiler {
     }
     /// <summary>Compiles an authored camera program.</summary>
     /// <param name="program">The authored op list.</param>
-    /// <param name="definition">The document this program's state bindings, placement subjects, and blend names
+    /// <param name="definition">The document this program's state bindings, curves, dynamics rows, and blend names
     /// resolve against.</param>
     /// <param name="interactive">Whether the program's orbit op and facing look-at fold in <see cref="IWorldCameraProgramRig.Look"/> —
     /// true for the seat rig a joined seat steers, false for an authored camera that renders its own angles.</param>
     /// <param name="mirror">The state mirror whose registered slots the program's bound operands read each
     /// frame.</param>
     /// <param name="domains">The guard that holds the last valid value of a bound operand and reports its transitions.</param>
+    /// <param name="anchors">The resolver the program's subjects that name a drawn thing are read through every frame
+    /// (<see cref="IWorldCameraProgramRig.Anchors"/>): the caller's scope over <see cref="WorldAnchorPoses"/>.</param>
     /// <returns>A fresh presentation rig.</returns>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
-    public static IWorldCameraProgramRig Compile(WorldCameraProgram program, WorldDefinition definition, WorldStateMirror mirror, WorldValueDomainGuard domains, bool interactive = false) {
+    public static IWorldCameraProgramRig Compile(WorldCameraProgram program, WorldDefinition definition, WorldStateMirror mirror, WorldValueDomainGuard domains, WorldAnchorResolver anchors, bool interactive = false) {
+        ArgumentNullException.ThrowIfNull(argument: anchors);
         ArgumentNullException.ThrowIfNull(argument: definition);
         ArgumentNullException.ThrowIfNull(argument: domains);
         ArgumentNullException.ThrowIfNull(argument: program);
@@ -88,7 +90,7 @@ public static class WorldCameraRigCompiler {
         _ = translation.Translate(program: program);
 
         return new CompiledRig(
-            definition: definition,
+            anchors: anchors,
             domains: domains,
             mirror: mirror,
             scalarSources: translation.ScalarSources,
@@ -98,12 +100,11 @@ public static class WorldCameraRigCompiler {
     }
 
     /// <summary>One compiled-rig cache slot: <see cref="Resolve"/> recompiles only when the authored program
-    /// instance or a definition collection <see cref="Compile"/> reads has been replaced, otherwise the far cheaper
-    /// <see cref="IWorldCameraProgramRig.Retarget"/>. Dynamics coefficients, a Path op's compiled curve, and
-    /// Blend/Select program references are baked in at translate time — never re-read on retarget — so every
-    /// collection they resolve against (<c>cameras</c>, <c>curves</c>, <c>dynamics</c>, and <c>views</c> for the
-    /// seat/camera rig names) is part of the key. KEEP IN SYNC: only each section's own compose path may reuse its
-    /// list's reference across deliveries; anything that clones one unconditionally defeats this check.</summary>
+    /// instance or a definition collection <see cref="Compile"/> reads has been replaced. Dynamics coefficients, a Path
+    /// op's compiled curve, and Blend/Select program references are baked in at translate time, so every collection
+    /// they resolve against (<c>cameras</c>, <c>curves</c>, <c>dynamics</c>, and <c>views</c> for the seat/camera rig
+    /// names) is part of the key. KEEP IN SYNC: only each section's own compose path may reuse its list's reference
+    /// across deliveries; anything that clones one unconditionally defeats this check.</summary>
     public sealed class Cache {
         private IReadOnlyList<WorldCamera>? m_cameras;
         // The code the rig compiled under: a hot-reload edit to the compiler recompiles every rig on its next resolve.
@@ -130,9 +131,12 @@ public static class WorldCameraRigCompiler {
         /// <see cref="Compile"/>).</param>
         /// <param name="domains">The guard that holds the last valid value of a bound operand and reports its transitions;
         /// a different guard compiles the rig again, since the rig keeps the one it compiled with.</param>
+        /// <param name="anchors">The resolver the program's subjects are read through (see <see cref="Compile"/>), set on
+        /// the rig every resolve.</param>
         /// <returns>The rig.</returns>
         /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
-        public IWorldCameraProgramRig Resolve(WorldCameraProgram program, WorldDefinition definition, WorldStateMirror mirror, WorldValueDomainGuard domains, bool interactive = false) {
+        public IWorldCameraProgramRig Resolve(WorldCameraProgram program, WorldDefinition definition, WorldStateMirror mirror, WorldValueDomainGuard domains, WorldAnchorResolver anchors, bool interactive = false) {
+            ArgumentNullException.ThrowIfNull(argument: anchors);
             ArgumentNullException.ThrowIfNull(argument: definition);
             ArgumentNullException.ThrowIfNull(argument: domains);
             ArgumentNullException.ThrowIfNull(argument: program);
@@ -171,7 +175,7 @@ public static class WorldCameraRigCompiler {
                 objB: definition.ViewsRaw
             )
             ) {
-                rig.Retarget(definition: definition);
+                rig.Anchors = anchors;
 
                 return rig;
             }
@@ -189,6 +193,7 @@ public static class WorldCameraRigCompiler {
             // A compile that throws leaves no rig, so the next resolve compiles again rather than returning the old one.
             m_rig = null;
             m_rig = Compile(
+                anchors: anchors,
                 definition: definition,
                 domains: domains,
                 interactive: interactive,
@@ -206,9 +211,10 @@ public static class WorldCameraRigCompiler {
     // operand the document binds or keys names its field (WorldValueFields) and site, and is mapped into the field's
     // domain as it is read, so no value a row strays to or a key blends to reaches the evaluator outside it.
     private readonly record struct ScalarSource(BindableScalar? Value, float Fallback, float SpreadPullback, bool IsAngle = false, WorldValueField? Field = null, WorldValueSite Site = default);
-    // One per-frame subject slot's source — an authored subject other than the program's own reference pose. A bound
-    // point names the scalar slots its three axes read, which Refresh fills before it places the subject.
-    private readonly record struct SubjectSource(WorldCameraSubject Subject, int X = -1, int Y = -1, int Z = -1);
+    // One per-frame subject slot's source — an authored subject other than the program's own reference pose. A subject
+    // naming a drawn thing carries the anchor it resolves through; a bound point names the scalar slots its three axes
+    // read, which Refresh fills before it places the subject.
+    private readonly record struct SubjectSource(WorldCameraSubject Subject, WorldAnchor? Anchor = null, int X = -1, int Y = -1, int Z = -1);
     // The authored-to-IR walk. Programs are keyed by authored name so a blend that reaches the same program twice
     // (and a cycle the validator would have refused) compiles to one entry rather than recursing forever.
     private sealed class Translation(WorldDefinition definition, bool interactive) {
@@ -307,7 +313,7 @@ public static class WorldCameraRigCompiler {
                 return slot;
             }
 
-            SubjectSources.Add(item: new SubjectSource(Subject: subject));
+            SubjectSources.Add(item: new SubjectSource(Anchor: subject.AsAnchor(), Subject: subject));
 
             return slot;
         }
@@ -603,11 +609,13 @@ public static class WorldCameraRigCompiler {
         private readonly SdfCameraProgramRig m_rig;
         private readonly IReadOnlyList<ScalarSource> m_scalarSources;
         private readonly IReadOnlyList<SubjectSource> m_subjectSources;
+        // Whether each anchored subject slot has resolved a pose yet: until it has, an unresolved frame stands it at the
+        // program's reference, and after, at the pose it last resolved.
+        private readonly bool[] m_subjectHeld;
 
-        private WorldDefinition m_definition;
-
-        public CompiledRig(SdfCameraProgramSet set, WorldDefinition definition, WorldStateMirror mirror, IReadOnlyList<ScalarSource> scalarSources, IReadOnlyList<SubjectSource> subjectSources, WorldValueDomainGuard domains) {
-            m_definition = definition;
+        public CompiledRig(SdfCameraProgramSet set, WorldStateMirror mirror, IReadOnlyList<ScalarSource> scalarSources, IReadOnlyList<SubjectSource> subjectSources, WorldValueDomainGuard domains, WorldAnchorResolver anchors) {
+            Anchors = anchors;
+            m_subjectHeld = new bool[subjectSources.Count];
             m_domains = domains;
             m_mirror = mirror;
             m_rig = new SdfCameraProgramRig(
@@ -626,6 +634,7 @@ public static class WorldCameraRigCompiler {
         }
         public float Spread { get; set; }
         public WorldStateLease? Reads { get; set; }
+        public WorldAnchorResolver Anchors { get; set; }
         public SdfCameraClearance? Clearance => m_rig.Clearance;
         public SdfCameraFirstPerson? FirstPerson => m_rig.FirstPerson;
         public SdfCameraCut? Cut => m_rig.Cut;
@@ -643,10 +652,9 @@ public static class WorldCameraRigCompiler {
         }
         // Refills the evaluator's per-frame slots: a bound operand presents its state mirror slot, which the mirror
         // read at the delivered tick and engine tick and the frame interpolated, and a keyed one its keys at their
-        // clock's presented phase; a placement subject reads the live
-        // document. Runs inside Resolve so no caller can evaluate against a stale binding by forgetting an ordering
-        // step.
-        private void Refresh() {
+        // clock's presented phase; a subject naming a drawn thing resolves through Anchors where the caller's frame draws
+        // it. Runs inside Resolve so no caller can evaluate against a stale binding by forgetting an ordering step.
+        private void Refresh(in SdfAnchor reference) {
             var scalars = m_rig.Scalars;
 
             for (var index = 0; (index < m_scalarSources.Count); index++) {
@@ -673,15 +681,19 @@ public static class WorldCameraRigCompiler {
             var subjects = m_rig.Subjects;
 
             for (var index = 0; (index < m_subjectSources.Count); index++) {
+                // A thing not drawn this frame (a carrier gone, a stamp not yet packed) holds where it was last framed.
+                if (m_subjectSources[index].Anchor is { } anchored) {
+                    if (Anchors(anchor: anchored, pose: out var drawn)) {
+                        subjects[index] = drawn;
+                        m_subjectHeld[index] = true;
+                    } else if (!m_subjectHeld[index]) {
+                        subjects[index] = reference;
+                    }
+
+                    continue;
+                }
+
                 subjects[index] = (m_subjectSources[index].Subject switch {
-                    WorldCameraSubject.Placement placement => (WorldAnchorPoses.TryRestPlacement(
-                    definition: m_definition,
-                    placementId: placement.PlacementId,
-                    pose: out var rest,
-                    shapeId: placement.ShapeId
-                )
-                    ? rest
-                    : new SdfAnchor(Orientation: Quaternion.Identity, Position: Vector3.Zero)),
                     WorldCameraSubject.WorldPoint worldPoint => new SdfAnchor(
                     Orientation: Quaternion.Identity,
                     Position: worldPoint.Point.Value
@@ -700,17 +712,12 @@ public static class WorldCameraRigCompiler {
         }
 
         public (Vector3 Eye, Vector3 Target, float FovRadians) Resolve(in SdfAnchor anchor, in SdfCameraClock clock) {
-            Refresh();
+            Refresh(reference: in anchor);
 
             return m_rig.Resolve(
                 anchor: in anchor,
                 clock: in clock
             );
-        }
-        public void Retarget(WorldDefinition definition) {
-            ArgumentNullException.ThrowIfNull(argument: definition);
-
-            m_definition = definition;
         }
     }
 }

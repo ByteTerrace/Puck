@@ -18,9 +18,10 @@ public sealed partial class WorldCreationInstances {
 
         return ((screen.Carry is { } carry) && TryFindCarrier(carry: carry, client: client, live: out _, shapeSlot: out _));
     }
-    /// <summary>Resolves where a carried screen's picture is this frame (<see cref="WorldScreen.Carry"/>): on the front
-    /// face of its anchor's box (the first live body wearing the carry's look whose pose frame holding now is the carry's
-    /// pose, or the first listed attached row riding a live body whose shown creation has the box), read off the latch
+    /// <summary>Resolves where a carried screen's picture is this frame (<see cref="WorldScreen.Carry"/>): on the face
+    /// <see cref="WorldScreenCarry.Face"/> names of its anchor's box (the first live body wearing the carry's look whose
+    /// pose frame holding now is the carry's pose, if it names one, or the first listed attached row riding a live body
+    /// whose shown creation has the box), read off the latch
     /// the last <see cref="PackTransforms"/> left, so the picture rides the box the frame draws.</summary>
     /// <param name="screen">The screen row.</param>
     /// <param name="client">The client whose interpolated body poses root the body-rooted stamps.</param>
@@ -51,15 +52,17 @@ public sealed partial class WorldCreationInstances {
             live: live
         ).Scale;
         // The box's own axes, which the creation frame's half turn about up leaves as authored: its front face (the
-        // side a body holding it looks at) is -Z, so the picture's right as that body looks is -X and its up +Y.
+        // side a body holding it looks at) is -Z, so the picture's right as that body looks is -X and its up +Y; its back
+        // face (a worn device's glass, facing out) is +Z, read with +X to its right.
         var half = (((Vector3)shapes[slot].Scale) * scale);
-        var normal = Vector3.Transform(value: -Vector3.UnitZ, rotation: pose.Orientation);
+        var outward = ((carry.Face == WorldScreenCarryFace.Back) ? 1f : -1f);
+        var normal = Vector3.Transform(value: (Vector3.UnitZ * outward), rotation: pose.Orientation);
 
         carried = CarriedFrame(
             half: half,
             live: live,
             origin: (pose.Position + (normal * half.Z)),
-            right: Vector3.Transform(value: -Vector3.UnitX, rotation: pose.Orientation),
+            right: Vector3.Transform(value: (Vector3.UnitX * outward), rotation: pose.Orientation),
             screen: screen,
             up: Vector3.Transform(value: Vector3.UnitY, rotation: pose.Orientation)
         );
@@ -67,7 +70,8 @@ public sealed partial class WorldCreationInstances {
         return true;
     }
     // The registration whose box shows a carried screen's picture this frame, and the box's shape slot: for a look carry,
-    // the first live body wearing the look whose latched pose frame is the carry's; for a placement carry, the first
+    // the first live body wearing the look whose latched pose frame is the carry's (any frame, for a carry that names
+    // none); for a placement carry, the first
     // listed attached row whose carrier is live and whose shown creation has the box.
     private bool TryFindCarrier(WorldScreenCarry carry, IWorldStampSource client, out Registration live, out int shapeSlot) {
         if (carry.Placements is { Count: > 0 } placements) {
@@ -91,8 +95,7 @@ public sealed partial class WorldCreationInstances {
                     !Shows(live: candidate) ||
                     !client.IsActive(index: body) ||
                     !string.Equals(a: candidate.Look?.Name.Value, b: carry.Look, comparisonType: StringComparison.Ordinal) ||
-                    (candidate.PoseFrame == 0) ||
-                    (candidate.PoseFrame != FrameNumber(document: candidate.Creation.Document, name: carry.Pose)) ||
+                    ((carry.Pose is { } pose) && ((candidate.PoseFrame == 0) || (candidate.PoseFrame != FrameNumber(document: candidate.Creation.Document, name: pose)))) ||
                     (carry.ShapeSlotIn(shapes: candidate.Creation.EngineDocument.Shapes) is not { } slot)
                 ) {
                     continue;

@@ -464,13 +464,14 @@ public sealed record WorldScreenDisplay(
 /// its deflection raised to <paramref name="Curve"/> too. Non-negative; 0 scrolls nothing.</param>
 public sealed record WorldScreenPadPointer(float Speed, float Curve = 1f, float Boost = 1f, float RampSeconds = 0f, float ScrollSpeed = 0f);
 /// <summary>A screen whose picture rides a creation's box wherever that creation is drawn: the screen's source shows on
-/// the front face of the box <see cref="Shape"/> (author <c>-Z</c>, the side a body holding it looks at), whose
-/// half-extents are the picture's, every frame, and a seat engaged on the screen frames the picture there. The box rides
-/// one of two anchors, and the author names exactly one:
+/// the face of the box <see cref="Shape"/> its <see cref="Face"/> names (the front, author <c>-Z</c>, the side a body
+/// holding it looks at, by default), whose half-extents are the picture's, every frame, and a seat engaged on the screen
+/// frames the picture there. The box rides one of two anchors, and the author names exactly one:
 /// <list type="bullet">
-/// <item><description>a body's look (<see cref="Look"/> and <see cref="Pose"/>): while a body wearing that creation look
-/// holds the look's pose frame, the look's box shows the picture, so a rig's hold pose puts the device in the body's
-/// hands;</description></item>
+/// <item><description>a body's look (<see cref="Look"/>, and <see cref="Pose"/> or none): while a body wearing that
+/// creation look holds the look's pose frame, the look's box shows the picture, so a rig's hold pose puts the device in
+/// the body's hands; with no pose, the box shows it whenever the look is worn, as a device worn on the body
+/// does;</description></item>
 /// <item><description>a placement that rides a body (<see cref="Placements"/>, each an attached placement row): the first
 /// listed row whose carrier is live and whose shown creation has the box shows the picture, so a device rides its
 /// holder's hip in one row and their hands in another, a response choosing which shows it.</description></item>
@@ -485,8 +486,9 @@ public sealed record WorldScreenPadPointer(float Speed, float Curve = 1f, float 
 /// <param name="Shape">The name of the ungrouped box in the anchor's creation that shows the picture.</param>
 /// <param name="Look">The look row whose wearer carries the picture; a creation look. <see langword="null"/> for a
 /// placement-carried screen. Omitted from the wire when null.</param>
-/// <param name="Pose">The look's <see cref="WorldLookMotion.Poses"/> frame that holds while the body carries it; authored
-/// with <see cref="Look"/> and only then. Omitted from the wire when null.</param>
+/// <param name="Pose">The look's <see cref="WorldLookMotion.Poses"/> frame that holds while the body carries it, or
+/// <see langword="null"/> for a box the look always carries; authored only with <see cref="Look"/>. Omitted from the
+/// wire when null.</param>
 /// <param name="Placements">The attached placement rows that carry the picture, in order of precedence, or
 /// <see langword="null"/> for a look-carried screen. Omitted from the wire when null.</param>
 /// <param name="Camera">The name of a <see cref="WorldDefinition.Cameras"/> row whose rig frames the body holding the
@@ -494,6 +496,9 @@ public sealed record WorldScreenPadPointer(float Speed, float Curve = 1f, float 
 /// at any device). The rig runs against an anchor at the picture's front face whose axes are the picture's: +X its
 /// right, +Y its up and +Z its normal, toward the body looking at it (<c>offset</c> and <c>lookAt</c> without
 /// <c>worldAxes</c> read in those axes).</param>
+/// <param name="Face">Which of the box's faces shows the picture: its front (<c>-Z</c>, a held device's glass, which the
+/// body holding it looks at) or its back (<c>+Z</c>, a worn device's glass, which faces out of the body that wears
+/// it). Omitted from the wire at its default, <see cref="WorldScreenCarryFace.Front"/>.</param>
 public sealed record WorldScreenCarry(
     [property: DocumentText("a creation shape")] string Shape,
     [property: DocumentText("a look in the composed world")]
@@ -503,7 +508,8 @@ public sealed record WorldScreenCarry(
     [property: DocumentName(WorldNameKind.Placement, WorldNameRole.Names)]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Placements = null,
     [property: DocumentName(WorldNameKind.Camera, WorldNameRole.Names)]
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Camera = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Camera = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] WorldScreenCarryFace Face = WorldScreenCarryFace.Front
 ) {
     /// <summary>Gets whether attached placements carry the picture rather than a body's look.</summary>
     [JsonIgnore]
@@ -546,6 +552,14 @@ public sealed record WorldScreenCarry(
 
         return null;
     }
+}
+/// <summary>Which face of a carried screen's box shows its picture (<see cref="WorldScreenCarry.Face"/>).</summary>
+[JsonConverter(typeof(StrictEnumConverter<WorldScreenCarryFace>))]
+public enum WorldScreenCarryFace : byte {
+    /// <summary>The box's <c>-Z</c> face, which a body holding the device looks at.</summary>
+    Front,
+    /// <summary>The box's <c>+Z</c> face, which faces out of a body wearing the device.</summary>
+    Back,
 }
 /// <summary>One diegetic screen in the world — a screen slab emitted by
 /// <see cref="Puck.SignedDistance.SdfProgramBuilder"/> whose lit face

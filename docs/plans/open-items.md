@@ -6215,13 +6215,6 @@ reversal brake, then a sitting.
   reading (the press drawn early in the guessing seat's own view and in no
   other view, camera screen or session window) waits on the lead's batch.
 
-- [medium] A camera program whose subject is a placement frames that
-  placement where it rests: the rig compiler resolves it through the
-  document-only branch of the anchor resolver (`WorldCameraRigCompiler`,
-  `WorldAnchorPoses.TryRestPlacement`), where a light or a speaker on the same
-  placement reads the drawn pose (`WorldAnchorPoses.TryResolve`). An animated
-  or inhabited subject is framed off its mark. Resolve the subject each frame
-  through the same call.
 - [medium] `WorldBody.RideAttachedSupport`
   (`src/Puck.World.Server/WorldBody.Contacts.cs`) only applies linear
   translation from `WorldColliderSet.TryRideDisplacement` onto grounded riders
