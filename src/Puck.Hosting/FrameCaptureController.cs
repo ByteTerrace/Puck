@@ -190,7 +190,7 @@ public sealed class FrameCaptureController : IDisposable {
     public void Capture(Surface surface, in FrameContext context, IPresentSurfaceReadback? readback) {
         if (!surface.IsEmpty) {
             _ = Interlocked.Exchange(
-                location: ref m_lastExtent,
+                location1: ref m_lastExtent,
                 value: PackedIntPair.Pack(
                     high: ((int)surface.Width),
                     low: ((int)surface.Height)
