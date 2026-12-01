@@ -502,6 +502,17 @@ portal's glass; `debug.go <place>` poses a body there. `world.portals` names the
 door's route (`route=<n>/1`; 1 is the mirror), and `world.state.cell.set
 panelChoice portal <n>` points it from the console as a tap does.
 
+### Custody
+
+[custody.puck](custody.puck): a bare floor whose document declares its own
+`host.authorityNamespace`, for opening a second instance of the same world, as a
+portal back into one's own world does. After boot, `world.instance.start again
+worlds/debug/labs/custody.puck` starts it; `world.instance.status boot` and
+`world.instance.status again` each name an `authority` identity, the namespace
+for the first and the namespace joined to its lifetime for the second. The host
+admits every custody peer through one door that refuses, by name, an identity
+another live instance answers to. Place: `hero`.
+
 ### Tunnel
 
 [tunnel.puck](tunnel.puck): the gallery's escape tunnel ([gallery/tunnel.puck](../gallery/tunnel.puck),

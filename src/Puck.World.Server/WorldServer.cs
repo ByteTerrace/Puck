@@ -796,9 +796,9 @@ public sealed partial class WorldServer : IWorldServerHost {
     /// <exception cref="ArgumentException"><paramref name="instanceIdentity"/> is empty, admission or machine
     /// preparation refuses, or the supplied admission names a different definition or machine catalog.</exception>
     /// <param name="landingRefusal">Optional transfer admission policy fixed at composition; null admits each reserved member.</param>
-    /// <param name="authorityIdentity">The namespace this authority's entity addresses are minted under when the
-    /// document names no <c>host.authorityNamespace</c>, or <see langword="null"/> for <paramref name="instanceIdentity"/>. A
-    /// host starting a name again passes a fresh one, so the incarnations of the bodies the new lifetime seats never
+    /// <param name="authorityIdentity">The namespace this authority's entity addresses are minted under, or
+    /// <see langword="null"/> for the document's <c>host.authorityNamespace</c>, else <paramref name="instanceIdentity"/>. A
+    /// host starting a name again, or a second instance of a document that declares a namespace, passes a fresh one, so the incarnations of the bodies the new lifetime seats never
     /// equal an incarnation the earlier lifetime minted; a replay or history shadow passes the live authority's.</param>
     /// <param name="drawKeys">The installed authority sampler. Omission refuses private draws by name.</param>
     /// <param name="scenario">Whether this server runs in an isolated, deterministic scenario.</param>
@@ -851,10 +851,10 @@ public sealed partial class WorldServer : IWorldServerHost {
         Jobs = jobs;
         PreparesRebuildsOffTick = jobs is { Serial: false };
         InstanceIdentity = instanceIdentity;
-        AuthorityIdentity = ((definition.Host.AuthorityNamespace is { Length: > 0 } authority)
-            ? authority
-            : ((authorityIdentity is { Length: > 0 } lifetime)
-                ? lifetime
+        AuthorityIdentity = ((authorityIdentity is { Length: > 0 } lifetime)
+            ? lifetime
+            : ((definition.Host.AuthorityNamespace is { Length: > 0 } authority)
+                ? authority
                 : instanceIdentity)
         );
         BootDerivedFaceScreens = definition.DerivedFaceScreens;
