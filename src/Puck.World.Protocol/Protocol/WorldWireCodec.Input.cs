@@ -39,6 +39,8 @@ public static partial class WorldWireCodec {
             WriteInputSwitch(writer, publication.Boundary);
             writer.WriteInt32(value: publication.SeatStates.Length);
             foreach (var cell in publication.SeatStates.Span) { writer.WriteString(value: cell.Family); writer.WriteString(value: cell.State); }
+            writer.WriteString(value: publication.Engagement);
+            writer.WriteBoolean(value: publication.DrivesDevice);
         }
         return true;
     }
@@ -68,7 +70,10 @@ public static partial class WorldWireCodec {
             var states = reader.ReadArray("input seat states", static (ref WireReader r) =>
                 new WorldInputSeatState(Family: r.ReadRequiredString("input seat family"), State: r.ReadRequiredString("input seat state")), WorldInputCatalog.MaximumLogicalChannels);
 
-            publications[index] = new(Baseline: baseline, Body: body, Boundary: boundary, Epoch: epoch, Generation: generation, Mapping: mapping, Owner: owner, Revision: revision, SeatStates: states, Sources: sources);
+            var engagement = reader.ReadRequiredString("input engagement");
+            var drivesDevice = reader.ReadBoolean();
+
+            publications[index] = new(Baseline: baseline, Body: body, Boundary: boundary, DrivesDevice: drivesDevice, Engagement: engagement, Epoch: epoch, Generation: generation, Mapping: mapping, Owner: owner, Revision: revision, SeatStates: states, Sources: sources);
         }
         return publications;
     }

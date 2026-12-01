@@ -1,5 +1,4 @@
 using Puck.World.Client;
-using Puck.World.Protocol;
 using Puck.World.Server;
 
 namespace Puck.World;
@@ -34,16 +33,6 @@ public static class WorldSeatContextSync {
         );
     }
 
-    private static WorldScreen? FindScreen(int screen, IReadOnlyList<WorldScreen> screens) {
-        if (screen < 0) { return null; }
-        for (var index = 0; (index < screens.Count); index++) {
-            var row = screens[index];
-
-            if (row.Index == screen) { return row; }
-        }
-        return null;
-    }
-
     /// <summary>Publishes roster, engagement, and layout state, and the resolved perception anchor, for every
     /// local seat.</summary>
     /// <param name="seatBindings">The per-seat binding resolver the states publish into.</param>
@@ -54,56 +43,17 @@ public static class WorldSeatContextSync {
     /// publishes the same value) — an authored layout name, or <see cref="WorldViewComposer"/>'s <c>builtin</c>.</param>
     /// <param name="screens">The screens the delivered document declares, which say whether a captured screen shows a
     /// window or monitor capture (the engagement family's <c>passthrough</c> state).</param>
-    public static void Publish(WorldSeatBindings seatBindings, PlayerRoster roster, IWorldGrantsView grants, WorldPerceptionAnchor anchor, string activeLayout, IReadOnlyList<WorldScreen> screens) {
+    /// <param name="client">The client whose routes say which seats play against another machine's authority, whose
+    /// published engagement state those seats bind in; <see langword="null"/> before any seat is routed.</param>
+    public static void Publish(WorldSeatBindings seatBindings, PlayerRoster roster, IWorldGrantsView grants, WorldPerceptionAnchor anchor, string activeLayout, IReadOnlyList<WorldScreen> screens, WorldClient? client = null) {
         for (var slot = 0; (slot < WorldSeatBindings.SeatCount); slot++) {
             var principal = roster.PrincipalOf(slot: slot);
-            var applications = grants.Applications(principal: principal);
-            var own = GrantSubject.Body(index: principal.Index);
-            var holdsOwn = false;
-            var possessed = -1;
-            var screen = -1;
-            string? tabletop = null;
-            var composed = false;
-
-            for (var appIndex = 0; (appIndex < applications.Count); appIndex++) {
-                var application = applications[appIndex];
-                if (application.Target == own) {
-                    holdsOwn = true;
-
-                    continue;
-                }
-
-                composed = true;
-
-                if (
-                    (application.Target.Kind == GrantSubjectKind.Body) &&
-                    (possessed < 0)
-                ) {
-                    possessed = application.Target.Value;
-                } else if (
-                    (application.Target.Kind == GrantSubjectKind.Screen) &&
-                    (screen < 0)
-                ) {
-                    screen = application.Target.Value;
-                } else if (
-                    (application.Target.Kind == GrantSubjectKind.Placement) &&
-                    (tabletop is null)
-                ) {
-                    tabletop = application.Target.Id;
-                }
-            }
-
-            // A seat sits at a tabletop only while captured there; a mirrored set still walks its avatar.
-            var seated = (holdsOwn
-                ? null
-                : tabletop);
-            // A seat captured on a capture's screen is at the window or desktop the local user may open.
-            var framed = (holdsOwn
-                ? -1
-                : screen);
-            var screenRow = FindScreen(framed, screens);
-            // Possession: the set names another body and omits the seat's own, so the seat drives and perceives from it.
-            var driven = (!holdsOwn && (possessed >= 0));
+            var context = WorldEngagementContext.Of(
+                applications: grants.Applications(principal: principal),
+                ownBody: principal.Index,
+                screens: screens
+            );
+            var screenRow = WorldEngagementContext.FindScreen(screen: context.Screen, screens: screens);
 
             seatBindings.SetContextState(
                 slot: slot,
@@ -116,15 +66,9 @@ public static class WorldSeatContextSync {
             seatBindings.SetContextState(
                 family: WorldContextFamilies.Engagement,
                 slot: slot,
-                state: ((seated is not null)
-                ? WorldContextFamilies.EngagementTabletop
-                : (WorldImageProducerSettings.IsPassthroughCapture(source: screenRow?.Source)
-                ? WorldContextFamilies.EngagementPassthrough
-                : (driven
-                ? WorldContextFamilies.EngagementBody
-                : (composed
-                ? WorldContextFamilies.EngagementEngaged
-                : WorldContextFamilies.EngagementNone))))
+                // A seat playing from another machine binds in the context its authority published, since this
+                // process holds none of its applications.
+                state: (((client is not null) && client.TryRoutedEngagement(slot: slot, state: out var routed)) ? routed! : context.State)
             );
             seatBindings.SetContextState(
                 family: WorldContextFamilies.Layout,
@@ -137,20 +81,20 @@ public static class WorldSeatContextSync {
             // application keeps walking the seat's avatar, so it stays perceiving from that avatar; a screen
             // application never swaps either.
             anchor.Publish(
-                bodyIndex: (driven
-                ? possessed
+                bodyIndex: ((context.Possessed >= 0)
+                ? context.Possessed
                 : slot),
                 slot: slot
             );
             // A seat captured on a screen (no own-body application beside it) engages that screen; a mirrored one
             // still walks its avatar and engages nothing the camera or overlay would frame.
             anchor.PublishEngagedScreen(
-                screenIndex: framed,
+                screenIndex: context.Screen,
                 frames: screenRow?.Route.Frames,
                 slot: slot
             );
             anchor.PublishEngagedTabletop(
-                placementId: seated,
+                placementId: context.Tabletop,
                 slot: slot
             );
         }

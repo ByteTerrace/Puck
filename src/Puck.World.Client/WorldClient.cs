@@ -76,6 +76,24 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     private static bool TryRouteInput(WorldAuthorityRoute route, Principal principal, out WorldInputPublication publication) =>
         (route.Endpoint.Mirror.TryInput(owner: principal, publication: out publication) || route.Endpoint.Mirror.TryInputOf(entity: route.Entity, publication: out publication));
 
+    /// <summary>Reads the engagement context state the seat's routed authority published with the seat's input: the
+    /// context a seat playing from another machine binds in, which no grant table in this process holds. A seat whose
+    /// authority's clock runs in this process reads that authority's grant table directly instead.</summary>
+    /// <param name="slot">The 0-based seat slot.</param>
+    /// <param name="state">The published engagement state, one of <see cref="WorldContextFamilies"/>' engagement states,
+    /// or <see langword="null"/> when this returns <see langword="false"/>.</param>
+    /// <returns>Whether the seat's routed authority published an engagement state for it.</returns>
+    public bool TryRoutedEngagement(int slot, out string? state) {
+        state = (TryRemotePublication(slot: slot, publication: out var publication) ? publication.Engagement : null);
+        return (state is not null);
+    }
+    // The input publication of a seat whose authority's clock runs on another machine, the one record that carries
+    // what the seat's applications engage there; a seat whose authority runs here reads that authority directly.
+    private bool TryRemotePublication(int slot, out WorldInputPublication publication) {
+        publication = default;
+        return (!m_roster.IsPending(slot: slot) && (m_seatRouter.TryRoute(slot: slot) is { Endpoint.ClockOwnedHere: false } route) &&
+            TryRouteInput(principal: m_roster.PrincipalOf(slot: slot), publication: out publication, route: route));
+    }
     /// <summary>Reports whether the seat's input source registry is currently admitted by its routed authority.</summary>
     public bool IsSeatInputAdmitted(int slot) => (!m_roster.IsPending(slot: slot) && (m_roster.Seat(slot: slot)?.Input is { Admitted: true }));
     /// <summary>Reports whether the seat's current continuous move push has been answered by its routed authority at or
@@ -610,7 +628,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
 
             return intent;
         }
-        if (endpoint.DrivesDevice(index: bodyIndex)) {
+        if (endpoint.DrivesDevice(index: bodyIndex) || (TryRemotePublication(slot: slot, publication: out var remote) && remote.DrivesDevice)) {
             // A device's controls are the seat's own: the pair reaches the screen's pad or the board's rules as
             // pressed, never rotated into the world, and no facing is written for the idle avatar.
             seat.CameraFrameYaw = null;

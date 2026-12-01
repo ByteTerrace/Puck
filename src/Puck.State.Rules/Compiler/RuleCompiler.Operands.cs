@@ -74,8 +74,15 @@ public static partial class RuleCompiler {
             }
 
             var arguments = call.Arguments.ToArray();
+            var selection = call.Text(index: position);
 
-            arguments[position] = new ChannelArgument.Word(Text: context.Catalog.Descriptors[ordinal].Name);
+            // Every argument spelling the same selection names the same member (a board row and the chair a body
+            // reference names on it, `board(pointer, cells[$member], chair, cells[$member], 0)`).
+            for (var at = position; (at < arguments.Length); at++) {
+                if (string.Equals(a: call.Text(index: at), b: selection, comparisonType: StringComparison.Ordinal)) {
+                    arguments[at] = new ChannelArgument.Word(Text: context.Catalog.Descriptors[ordinal].Name);
+                }
+            }
 
             var compiled = ResolveOperand(cell: cell, context: context, operand: StateChannelRef.OfCall(call: call with { Arguments = arguments }), site: in site);
 

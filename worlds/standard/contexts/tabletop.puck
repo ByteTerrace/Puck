@@ -95,15 +95,21 @@ let seatButtons = concat(
   seatSteps
 )
 
-// Seat `seat` holds `channelName` past half way in the direction `sign` names. The test of `sign` short-circuits, so a
-// constant sign leaves only its own comparison in the gate, where a choice (`?:`) would read both.
-function seatPastOf(seat, channelName, sign) = (sign > 0 and channel(seat, channelName) >= 0.5) or
-  (sign <= 0 and channel(seat, channelName) <= -0.5)
+// A channel's `value` is past half way in the direction `sign` names. The test of `sign` short-circuits, so a constant
+// sign leaves only its own comparison in the gate, where a choice (`?:`) would read both.
+function pastHalf(value, sign) = (sign > 0 and value >= 0.5) or (sign <= 0 and value <= -0.5)
+// Seat `seat` holds `channelName` past half way in the direction `sign` names.
+function seatPastOf(seat, channelName, sign) = pastHalf(channel(seat, channelName), sign)
 function seatPast(channelName, sign) = seatPastOf(1, channelName, sign)
 
-// Whether seat `seat` sits at `boardName` in the chair on side `chairSide` (0 -Z, 1 +X, 2 +Z, 3 -X).
-function seatAtSide(boardName, seat, chairSide) = (board(engaged, boardName, seat) == 1) and
-  (board(side, boardName, seat) == chairSide)
+// Whoever holds the chair on side `chairSide` of `boardName` (0 -Z, 1 +X, 2 +Z, 3 -X), a local seat or a seat playing
+// from another machine alike, holds `channelName` past half way in the direction `sign` names. A chair standing empty
+// holds nothing.
+function chairPast(boardName, chairSide, channelName, sign) = pastHalf(channel(chair, boardName, chairSide, channelName), sign)
+// Whether anyone holds the chair on side `chairSide` of `boardName`, 1 or 0.
+function chairHeld(boardName, chairSide) = board(engaged, boardName, chair, boardName, chairSide)
+// The cell of `boardName` the holder of its chair on side `chairSide` points at, or -1.
+function chairPointer(boardName, chairSide) = board(pointer, boardName, chair, boardName, chairSide)
 
 // Seat 1 is at `boardName` and holds `channelName` past half way in the direction `sign` names.
 function seatHeld(boardName, channelName, sign = 1) = board(engaged, boardName, 1) == 1 and seatPast(channelName, sign)

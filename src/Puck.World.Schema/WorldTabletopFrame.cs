@@ -165,6 +165,16 @@ public static class WorldTabletopFrame {
         "3" => SideNegativeX,
         _ => -1,
     };
+    /// <summary>Returns the ordinal a chair body reference (<see cref="CompiledBodyRefKind.Chair"/>) carries: the
+    /// tabletop placement's ordinal in the document's placements and the chair's side, in one integer.</summary>
+    /// <param name="placementOrdinal">The non-negative ordinal of the tabletop's placement.</param>
+    /// <param name="side">The chair's side, 0 through 3.</param>
+    /// <returns>The chair's ordinal, <c>placementOrdinal × 4 + side</c>.</returns>
+    public static int ChairOrdinal(int placementOrdinal, int side) => ((placementOrdinal << 2) | (side & 3));
+    /// <summary>Reads the placement ordinal and side a chair's ordinal (<see cref="ChairOrdinal"/>) carries.</summary>
+    /// <param name="chair">The chair's ordinal.</param>
+    /// <returns>The tabletop placement's ordinal and the chair's side, 0 through 3.</returns>
+    public static (int PlacementOrdinal, int Side) OfChairOrdinal(int chair) => ((chair >> 2), (chair & 3));
     /// <summary>A chair's pose: where the authority holds the body that sits in it, and which way it faces.</summary>
     /// <param name="Side">The chair's side, 0 through 3.</param>
     /// <param name="Position">The seated body's origin, in world units; its height is meaningful only when

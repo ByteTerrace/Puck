@@ -551,9 +551,7 @@ public static partial class WorldFactsVocabulary {
                 int.TryParse(identity[2], NumberStyles.None, CultureInfo.InvariantCulture, out var epoch) && (ordinal >= 0) && (epoch > 0)) {
                 return new(Principal.Session(epoch: epoch, ordinal: ordinal));
             }
-            var count = identity[0] switch { "cell" => 3, "body" or "argmax" or "argmin" or "placement" => 2, _ => 1 };
-
-            if (identity.Length != count) { throw new RuleException(WorldRuleRefusal.ChannelMalformed, ruleName, "input owner has an invalid typed reference"); }
+            if (identity.Length != WorldFactsCompileContext.BodyRefTokenWidth(start: 0, tokens: identity)) { throw new RuleException(WorldRuleRefusal.ChannelMalformed, ruleName, "input owner has an invalid typed reference"); }
             return new(default, world.ResolveBodyRef(channel: "input owner", ruleName: ruleName, start: 0, tokens: identity));
         }
         public static int CompileInputPattern(string name, WorldFactsCompileContext world, string ruleName) {
@@ -1464,43 +1462,16 @@ public static partial class WorldFactsVocabulary {
                 var tokens = ((call is not null)
                     ? call.Texts()
                     : name[WorldRuleFacts.ChannelPrefix.Length..].Split(separator: ':'));
-                CompiledBodyRef body;
-                string channelName;
-
-                if (
-                    (tokens.Length == 2) &&
-                    int.TryParse(
-                        s: tokens[0],
-                        style: NumberStyles.Integer,
-                        provider: CultureInfo.InvariantCulture,
-                        result: out var seat
-                    )
-                ) {
-                    if ((seat < 1) || (seat > seats) || string.IsNullOrEmpty(value: tokens[1])) {
-                        throw new RuleException(
-                            detail: $"'{name}' does not spell '{WorldRuleFacts.ChannelPrefix}<seat>|<bodyRef>:<channelName>' with seat in 1..{seats}",
-                            refusal: WorldRuleRefusal.ChannelMalformed,
-                            ruleName: ruleName
-                        );
-                    }
-                    body = new CompiledBodyRef(Index: (seat - 1), Kind: CompiledBodyRefKind.Literal, Row: null);
-                    channelName = tokens[1];
-                } else {
-                    var width = WorldFactsCompileContext.BodyRefTokenWidth(start: 0, tokens: tokens);
-                    var validBodyStart = ((tokens.Length > 0) &&
-                        ((RuleBindingTokens.OfReferenceToken(token: tokens[0]) != BoundKey.None) ||
-                        (tokens[0] is "body" or "argmax" or "argmin" or "cell" or "placement")));
-
-                    if (!validBodyStart || (tokens.Length != (width + 1)) || string.IsNullOrEmpty(value: tokens[width])) {
-                        throw new RuleException(
-                            detail: $"'{name}' does not spell '{WorldRuleFacts.ChannelPrefix}<seat>|<bodyRef>:<channelName>' with seat in 1..{seats} or {WorldFactsCompileContext.BodyRefVocabulary}",
-                            refusal: WorldRuleRefusal.ChannelMalformed,
-                            ruleName: ruleName
-                        );
-                    }
-                    body = world.ResolveBodyRef(channel: name, ruleName: ruleName, start: 0, tokens: tokens);
-                    channelName = tokens[width];
+                if (!world.TryResolveSeatOrBody(body: out var body, channel: name, ruleName: ruleName, start: 0, tokens: tokens, width: out var width) ||
+                    (tokens.Length != (width + 1)) || string.IsNullOrEmpty(value: tokens[width])) {
+                    throw new RuleException(
+                        detail: $"'{name}' does not spell '{WorldRuleFacts.ChannelPrefix}<seat>|<bodyRef>:<channelName>' with seat in 1..{seats} or {WorldFactsCompileContext.BodyRefVocabulary}",
+                        refusal: WorldRuleRefusal.ChannelMalformed,
+                        ruleName: ruleName
+                    );
                 }
+
+                var channelName = tokens[width];
 
                 var channelOrdinal = world.ChannelOrdinal(name: channelName);
 
@@ -1968,67 +1939,31 @@ public static partial class WorldFactsVocabulary {
                 ? BoardSeatFacet.Side
                 : null);
         }
-        // $board:engaged|pointer|side:<row>:<seat> — the row a board row whose topology a placement's board facet
-        // anchors with an engagement, the seat 1-based within the document's local seats.
+        // $board:engaged|pointer|side:<row>:<seat>|<bodyRef> — a board row whose topology a placement's board facet
+        // anchors with an engagement, and the body that plays: a 1-based local seat or any body reference, a chair's
+        // holder ('chair:<row>:<side>') among them.
         private static WorldBodyFactOperand BoardSeat(BoardSeatFacet facet, string name, string ruleName, string[] tokens, WorldFactsCompileContext world) {
             var seats = world.Definition.Population.LocalSeats;
-            var row = ((tokens.Length == 2)
-                ? world.FindRow(name: tokens[0])
-                : null);
 
-            if (
-                (row?.EffectiveDomain is not StateDomain.CellsOf board) ||
-                (world.FindTopology(name: board.Topology) is null) ||
-                !int.TryParse(
-                s: tokens[1],
-                style: NumberStyles.None,
-                provider: CultureInfo.InvariantCulture,
-                result: out var seat
-            ) ||
-                (seat < 1) ||
-                (seat > seats)
-            ) {
+            if ((tokens.Length < 2) ||
+                !world.TryResolveSeatOrBody(body: out var body, channel: name, ruleName: ruleName, start: 1, tokens: tokens, width: out var width) ||
+                (tokens.Length != (width + 1))) {
                 throw new RuleException(
-                    detail: $"'{name}' does not spell '$board:engaged|pointer|side:<row>:<seat>' over a discrete board row with seat in 1..{seats}",
-                    refusal: RuleRefusal.StateCellUnaddressable,
-                    ruleName: ruleName
-                );
-            }
-
-            WorldPlacement? anchor = null;
-
-            foreach (var placement in world.Definition.Placements) {
-                if (
-                    (placement.Board is { Engage: not null } facetBoard) &&
-                    string.Equals(
-                    a: facetBoard.Topology,
-                    b: board.Topology,
-                    comparisonType: StringComparison.Ordinal
-                )
-                ) {
-                    anchor = placement;
-
-                    break;
-                }
-            }
-
-            if (anchor is null) {
-                throw new RuleException(
-                    detail: $"'{name}' names board row '{tokens[0]}', whose topology '{board.Topology}' no placement's board facet anchors with an engage block",
+                    detail: $"'{name}' does not spell '$board:engaged|pointer|side:<row>:<seat>|<bodyRef>' with seat in 1..{seats} or {WorldFactsCompileContext.BodyRefVocabulary}",
                     refusal: RuleRefusal.StateCellUnaddressable,
                     ruleName: ruleName
                 );
             }
 
             var operand = new BoardSeatOperand(
+                body: body,
                 facet: facet,
-                placementId: anchor.Id,
-                row: row.Name.Value,
-                seat: (seat - 1)
+                placementId: world.Definition.Placements[world.TabletopOrdinal(channel: name, rowName: tokens[0], ruleName: ruleName)].Id,
+                row: tokens[0]
             );
 
             return BodyFact(
-                bodyA: default,
+                bodyA: body,
                 bodyB: default,
                 cost: 1L,
                 describe: name,

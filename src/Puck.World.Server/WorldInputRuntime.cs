@@ -95,11 +95,22 @@ public sealed partial class WorldInputRuntime {
             if (owner.Controller is not null) { continue; }
             var input = owner.Input;
 
-            if ((owner.Publication.Revision != input.Revision) || (owner.Publication.Epoch != input.Epoch)) {
+            // What the owner's applications engage, so a client binds a remote seat's input in the context group and
+            // the frame a local seat's own grant table selects (WorldSeatContextSync, WorldClient's move frame).
+            var engagement = WorldEngagementContext.Of(
+                applications: m_host.GrantTable.Applications(principal: owner.Principal),
+                ownBody: owner.Principal.Index,
+                screens: m_host.Document.Definition.Screens
+            ).State;
+            var drivesDevice = ((owner.Body >= 0) && m_host.Engagement.DrivesDevice(bodyIndex: owner.Body));
+
+            if ((owner.Publication.Revision != input.Revision) || (owner.Publication.Epoch != input.Epoch) ||
+                !ReferenceEquals(objA: owner.Publication.Engagement, objB: engagement) || (owner.Publication.DrivesDevice != drivesDevice)) {
                 owner.Publication = new(owner.Principal, owner.Body, owner.Generation, input.Revision, input.Epoch,
                     input.Mapping.Id, input.Image, input.Sources.ToArray(), input.LastSwitch,
                     owner.SeatStates.OrderBy(static cell => cell.Key, StringComparer.Ordinal)
-                        .Select(selector: static cell => new WorldInputSeatState(Family: cell.Key, State: cell.Value)).ToArray());
+                        .Select(selector: static cell => new WorldInputSeatState(Family: cell.Key, State: cell.Value)).ToArray(),
+                    engagement, drivesDevice);
             }
             m_publications[count++] = owner.Publication;
         }
