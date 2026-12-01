@@ -9,10 +9,11 @@ namespace Puck.World.Server;
 // content provider, and the image's runtimes are restored through the one restore every checkpoint takes.
 public sealed partial class WorldMachineHost {
     /// <inheritdoc/>
-    public WorldMachineReplicaImage CaptureReplica(IReadOnlySet<string> withheld) {
+    public Func<WorldMachineReplicaImage> BeginCaptureReplica(IReadOnlySet<string> withheld) {
         ArgumentNullException.ThrowIfNull(argument: withheld);
-        var checkpoint = CaptureCheckpoint();
-        var instances = new List<WorldMachineReplicaInstance>(capacity: m_instances.Count);
+        var checkpoint = BeginCaptureCheckpoint();
+        var kept = new HashSet<string>(comparer: StringComparer.Ordinal);
+        var instances = new List<(WorldMachineReplicaInstance Instance, IReadOnlyDictionary<string, PreparedMachineAsset> Assets)>(capacity: m_instances.Count);
 
         foreach (var (name, instance) in m_instances.OrderBy(keySelector: static pair => pair.Key, comparer: StringComparer.Ordinal)) {
             if (withheld.Contains(item: name)) {
@@ -20,15 +21,10 @@ public sealed partial class WorldMachineHost {
             }
             var absent = ((instance.Lease as MachineLease.Running)?.AbsentContent ?? []);
 
-            instances.Add(item: new WorldMachineReplicaInstance(
-                Assets: [.. instance.Lease.Assets.OrderBy(keySelector: static pair => pair.Key, comparer: StringComparer.Ordinal).Select(selector: static pair => new WorldMachineReplicaAsset(
-                    ContentHash: pair.Value.ContentHash,
-                    FieldPath: pair.Key,
-                    Image: pair.Value.Image.ToArray(),
-                    ImageHash: pair.Value.ImageHash,
-                    Path: pair.Value.Path,
-                    Role: pair.Value.Role
-                ))],
+            _ = kept.Add(item: name);
+            // A lease's prepared assets are immutable, so the completion copies their bytes off the tick.
+            instances.Add(item: (new WorldMachineReplicaInstance(
+                Assets: [],
                 Configuration: WithoutFields(configuration: instance.Declaration.Configuration, fieldPaths: absent).GetRawText(),
                 ContentSelection: instance.ContentSelection,
                 Engine: instance.Declaration.Engine,
@@ -36,13 +32,26 @@ public sealed partial class WorldMachineHost {
                 Name: name,
                 Running: instance.Declaration.Running,
                 Unattended: m_unattended.Contains(item: name)
-            ));
+            ), instance.Lease.Assets));
         }
 
-        return new WorldMachineReplicaImage(
-            Host: (checkpoint with { Instances = [.. checkpoint.Instances.Where(predicate: row => !withheld.Contains(item: row.Name))] }),
-            Instances: instances
-        );
+        return () => {
+            var host = checkpoint();
+
+            return new WorldMachineReplicaImage(
+                Host: (host with { Instances = [.. host.Instances.Where(predicate: row => kept.Contains(item: row.Name))] }),
+                Instances: [.. instances.Select(selector: static row => row.Instance with {
+                    Assets = [.. row.Assets.OrderBy(keySelector: static pair => pair.Key, comparer: StringComparer.Ordinal).Select(selector: static pair => new WorldMachineReplicaAsset(
+                        ContentHash: pair.Value.ContentHash,
+                        FieldPath: pair.Key,
+                        Image: pair.Value.Image.ToArray(),
+                        ImageHash: pair.Value.ImageHash,
+                        Path: pair.Value.Path,
+                        Role: pair.Value.Role
+                    ))],
+                })]
+            );
+        };
     }
     /// <inheritdoc/>
     public void AdoptReplica(WorldMachineReplicaImage image) {
