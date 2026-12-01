@@ -230,7 +230,6 @@ public sealed partial class WorldPopulation {
 
             return (slot >= 0);
         }
-        public bool Claims(string avatar) => string.Equals(a: Claim, b: avatar, comparisonType: StringComparison.Ordinal);
     }
     // A replacement document's selector registers, read from the values a preview stages by name.
     private readonly record struct StagedRegisters(Func<string, FixedQ4816?> Counter, IReadOnlyList<WorldRowSelector> Selectors, string? Claim) : WorldRowSelector.IRegisters {
@@ -241,7 +240,6 @@ public sealed partial class WorldPopulation {
 
             return value.HasValue;
         }
-        public bool Claims(string avatar) => string.Equals(a: Claim, b: avatar, comparisonType: StringComparison.Ordinal);
     }
     // The avatar a body's seated identity claims, which an avatar-guarded selector reads (WorldAvatarInstall).
     private string? ClaimOf(int bodyIndex) => ((((uint)bodyIndex) < ((uint)m_entries.Length)) ? m_entries[bodyIndex].Body?.Profile?.Avatar : null);

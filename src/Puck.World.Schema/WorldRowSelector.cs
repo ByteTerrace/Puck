@@ -52,7 +52,7 @@ public sealed record WorldRowSelector(
         for (var index = 0; (index < selectors.Count); index++) {
             var selector = selectors[index];
 
-            if ((selector.Avatar is { } avatar) && !registers.Claims(avatar: avatar)) {
+            if ((selector.Avatar is { } avatar) && !string.Equals(a: registers.Claim, b: avatar, comparisonType: StringComparison.Ordinal)) {
                 continue;
             }
             if (registers.TryRead(selector: index, raw: out var raw) && ((raw & Fraction) == 0L)) {
@@ -81,10 +81,9 @@ public sealed record WorldRowSelector(
         /// <returns><see langword="false"/> when the register cannot be read (undeclared, or not a counter), which
         /// passes the selector's cases over.</returns>
         bool TryRead(int selector, out long raw);
-        /// <summary>Returns whether the body's seated identity claims an avatar.</summary>
-        /// <param name="avatar">The avatar module's content key.</param>
-        /// <returns><see langword="true"/> when the body's identity claims exactly that module.</returns>
-        bool Claims(string avatar);
+        /// <summary>Gets the content key of the avatar module the body's seated identity claims, or
+        /// <see langword="null"/> when it claims none.</summary>
+        string? Claim { get; }
     }
 }
 /// <summary>One case of a <see cref="WorldRowSelector"/>: the row a body's register value selects.</summary>

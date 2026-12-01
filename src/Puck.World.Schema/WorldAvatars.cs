@@ -1,4 +1,3 @@
-using System.Text.Json;
 using System.Text.Json.Serialization;
 using Puck.Abstractions.Documents;
 using Puck.Assets;
@@ -423,7 +422,7 @@ public static class WorldAvatarInstall {
 
         foreach (var register in module.BodyState) {
             if (merged.FirstOrDefault(predicate: slot => string.Equals(a: slot.Name, b: register.Name, comparisonType: StringComparison.Ordinal)) is { } declared) {
-                if (!SameContent(left: declared, right: register)) {
+                if (!WorldJsonContext.Default.SameForm(left: declared, right: register)) {
                     registers = [];
                     reason = $"register '{register.Name}' is declared otherwise here";
 
@@ -458,7 +457,7 @@ public static class WorldAvatarInstall {
 
             return name;
         }
-        if (SameContent(left: held, right: carried)) {
+        if (WorldJsonContext.Default.SameForm(left: held, right: carried)) {
             return name;
         }
 
@@ -521,7 +520,4 @@ public static class WorldAvatarInstall {
             Value = Math.Clamp(value: speed.Value, min: envelope.Min, max: envelope.Max),
         });
     }
-    private static bool SameContent<T>(T left, T right) => JsonSerializer.SerializeToUtf8Bytes(value: left, inputType: typeof(T), options: WorldJsonContext.Default.Options)
-        .AsSpan()
-        .SequenceEqual(other: JsonSerializer.SerializeToUtf8Bytes(value: right, inputType: typeof(T), options: WorldJsonContext.Default.Options));
 }

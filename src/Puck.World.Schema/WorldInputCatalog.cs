@@ -125,13 +125,7 @@ public sealed class WorldInputCatalog {
         return TryGetMapping(mapping: out result, states: states);
     }
 
-    private static bool Same<T>(T left, T right) {
-        if (ReferenceEquals(objA: left, objB: right)) { return true; }
-        var info = WorldJsonContext.Default.For<T>();
-
-        return System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(jsonTypeInfo: info, value: left).AsSpan().SequenceEqual(
-            other: System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(jsonTypeInfo: info, value: right));
-    }
+    private static bool Same<T>(T left, T right) => WorldJsonContext.Default.SameForm(left: left, right: right);
 
     private static readonly WorldDocumentDerivedTable<WorldInputCatalog> Catalogs = new();
 

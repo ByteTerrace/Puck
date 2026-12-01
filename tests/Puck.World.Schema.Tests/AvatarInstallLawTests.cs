@@ -110,18 +110,17 @@ public sealed class AvatarInstallLawTests {
         var installed = WorldAvatarInstall.Install(current: Admitting(world: minimal, admission: new WorldAvatarAdmission(Policies: [WorldAvatarPolicy.Accept])), module: walker);
         var selectors = installed.Definition.Assignment.Selectors;
 
-        Assert.Equal(expected: WorldAvatarInstall.Name(key: installed.Key, row: "walker"), actual: WorldRowSelector.Match(registers: new Claim(Avatar: installed.Key), selectors: selectors));
-        Assert.Null(WorldRowSelector.Match(registers: new Claim(Avatar: null), selectors: selectors));
-        Assert.Null(WorldRowSelector.Match(registers: new Claim(Avatar: "sha256-64/0000000000000000"), selectors: selectors));
+        Assert.Equal(expected: WorldAvatarInstall.Name(key: installed.Key, row: "walker"), actual: WorldRowSelector.Match(registers: new Claimant(Claim: installed.Key), selectors: selectors));
+        Assert.Null(WorldRowSelector.Match(registers: new Claimant(Claim: null), selectors: selectors));
+        Assert.Null(WorldRowSelector.Match(registers: new Claimant(Claim: "sha256-64/0000000000000000"), selectors: selectors));
     }
 
     // A body reading no register, claiming one avatar or none.
-    private readonly record struct Claim(string? Avatar) : WorldRowSelector.IRegisters {
+    private readonly record struct Claimant(string? Claim) : WorldRowSelector.IRegisters {
         public bool TryRead(int selector, out long raw) {
             raw = 0L;
 
             return false;
         }
-        public bool Claims(string avatar) => string.Equals(a: Avatar, b: avatar, comparisonType: StringComparison.Ordinal);
     }
 }
