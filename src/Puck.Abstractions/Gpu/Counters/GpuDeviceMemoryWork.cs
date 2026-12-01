@@ -252,20 +252,26 @@ public sealed class GpuDeviceMemoryWork : IWorkCounterSource {
     /// once, and the bytes they were allocated and released, under the ledger's lock.</summary>
     /// <returns>The rows, by family then segment index and pool.</returns>
     public IReadOnlyList<GpuFamilyLedger> ReadFamilies() {
+        GpuFamilyLedger[] rows;
+
+        // Only the copy holds the lock every allocation takes; the rows are ordered after it is released.
         lock (m_gate) {
-            return [.. m_families.Values
-                .OrderBy(keySelector: static row => row.Family, comparer: StringComparer.Ordinal)
-                .ThenBy(keySelector: static row => row.Segment.Index)
-                .ThenBy(keySelector: static row => row.Segment.Pool)
-                .Select(selector: static row => new GpuFamilyLedger(
-                    Allocated: row.Allocated,
-                    Family: row.Family,
-                    Held: row.Held,
-                    Peak: row.Peak,
-                    Released: row.Released,
-                    Segment: row.Segment
-                ) { AtSegmentPeak = row.AtPeak })];
+            rows = [.. m_families.Values.Select(selector: static row => new GpuFamilyLedger(
+                Allocated: row.Allocated,
+                Family: row.Family,
+                Held: row.Held,
+                Peak: row.Peak,
+                Released: row.Released,
+                Segment: row.Segment
+            ) { AtSegmentPeak = row.AtPeak })];
         }
+        Array.Sort(array: rows, comparison: static (left, right) => {
+            var order = string.CompareOrdinal(strA: left.Family, strB: right.Family);
+
+            if (order == 0) { order = left.Segment.Index.CompareTo(right.Segment.Index); }
+            return ((order != 0) ? order : Comparer<PhysicalMemory>.Default.Compare(x: left.Segment.Pool, y: right.Segment.Pool));
+        });
+        return rows;
     }
 
     /// <summary>Gets how many admitted allocations the device refused over the process's life. A backend reads it when it

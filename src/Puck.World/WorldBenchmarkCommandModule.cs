@@ -956,7 +956,10 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
                 m_bootDropped = timeline.Boot.Dropped;
             }
 
-            chapter.BeginIndex = (m_recording?.Count ?? 0);
+            // The iteration this line runs in also runs the chapter's opening reads, pinned behind it on the same tick,
+            // and is recorded once the next begins: the chapter's frames start with that next iteration, so the
+            // instrument's own reads stand in no chapter, as its closing reads, run before the end mark, stand after it.
+            chapter.BeginIndex = ((m_recording?.Count ?? 0) + 1);
             chapter.BeginStamp = Stopwatch.GetTimestamp();
             chapter.SettledAtBegin = Puck.Abstractions.Counting.MeasurementState.Stamp(state: measurement);
             chapter.ShedAtBegin = (timeline?.ShedSteps ?? 0L);

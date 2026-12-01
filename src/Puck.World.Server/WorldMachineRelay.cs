@@ -321,6 +321,12 @@ public static class WorldMachineRelay {
 /// mutating call; a call added elsewhere is caught by the digest (<see cref="WorldMachineRelay.DigestInterval"/>), which
 /// the replica counts and answers with a new image. Every member runs on the authority's tick thread.
 /// </para>
+/// <para>
+/// An image is taken in two halves: the tick it is asked for orders its capture behind the machines' accepted work
+/// (<see cref="IWorldMachineHost.BeginCaptureReplica"/>), and a pool thread waits for the capture and encodes it, while
+/// the tick goes on and the tape keeps the step records after the image's tick. A stream that asked is sent the image and
+/// those records on the first tick after it is ready, so the image costs the tick only what the host holds itself.
+/// </para>
 /// </summary>
 public sealed class WorldMachineTape {
     // The ticks of records a held image may be followed by before a new recipient is sent a fresh image instead.
@@ -332,6 +338,8 @@ public sealed class WorldMachineTape {
     private ulong m_revision = ulong.MaxValue;
     private int m_watchers;
     private byte[]? m_image;
+    // The image of m_imageTick while a pool thread still captures and encodes it.
+    private Task<byte[]>? m_pending;
     private string? m_unavailable;
     private ulong m_imageTick;
     private (ulong Tick, byte[] Record)? m_sealed;
@@ -363,6 +371,7 @@ public sealed class WorldMachineTape {
         m_calls.Reset();
         m_since.Clear();
         m_image = null;
+        m_pending = null;
         m_unavailable = null;
         m_sealed = null;
     }
@@ -396,10 +405,10 @@ public sealed class WorldMachineTape {
 
         m_calls.Reset();
         m_sealed = (tick, record);
-        if (m_image is not null) {
+        if ((m_image is not null) || (m_pending is not null)) {
             m_since.Add(item: (tick, record));
             // A held image is shared only while its steps are few: past that the next stream to start is sent a fresh one.
-            if (m_since.Count > ShareTicks) {
+            if ((m_image is not null) && (m_since.Count > ShareTicks)) {
                 m_image = null;
                 m_since.Clear();
             }
@@ -429,33 +438,48 @@ public sealed class WorldMachineTape {
     }
     /// <summary>Gets the records a stream that starts at <paramref name="tick"/> is sent: an image of the machines and
     /// the step records since it, sharing a recent image with every stream that started since; or the record that says
-    /// why none can be taken. Call after <see cref="Seal"/> for the same tick.</summary>
+    /// why none can be taken; or nothing while that image is still being taken, for the stream to ask again on a later
+    /// tick. Call after <see cref="Seal"/> for the same tick.</summary>
     /// <param name="tick">The authoritative tick just completed.</param>
     /// <param name="machines">The authority's machine host.</param>
     /// <param name="records">Adds the records in order.</param>
-    public void Start(ulong tick, IWorldMachineHost machines, List<byte[]> records) {
-        if ((m_image is null) && (m_unavailable is null)) {
-            try {
-                var image = machines.CaptureReplica(withheld: m_withheld);
-                m_image = WorldMachineRelay.EncodeImage(epoch: m_epoch, image: image, tick: tick);
-                m_unavailable = null;
-                WorldProjectionWork.Count(kind: WorldProjectionWork.MachineImageBytes, amount: m_image.Length);
-            } catch (InvalidOperationException exception) {
-                m_image = null;
-                m_unavailable = exception.Message;
-            }
+    /// <returns><see langword="true"/> when the records were added; <see langword="false"/> while the image is taken.</returns>
+    public bool Start(ulong tick, IWorldMachineHost machines, List<byte[]> records) {
+        if ((m_image is null) && (m_unavailable is null) && (m_pending is null)) {
             m_imageTick = tick;
             m_since.Clear();
+            try {
+                var capture = machines.BeginCaptureReplica(withheld: m_withheld);
+                var epoch = m_epoch;
+
+                m_pending = Task.Run(function: () => WorldMachineRelay.EncodeImage(epoch: epoch, image: capture(), tick: tick));
+            } catch (InvalidOperationException exception) {
+                m_unavailable = exception.Message;
+            }
+        }
+        if (m_pending is { } pending) {
+            if (!pending.IsCompleted) {
+                return false;
+            }
+            m_pending = null;
+            try {
+                m_image = pending.GetAwaiter().GetResult();
+                WorldProjectionWork.Count(kind: WorldProjectionWork.MachineImageBytes, amount: m_image.Length);
+            } catch (InvalidOperationException exception) {
+                m_unavailable = exception.Message;
+                m_since.Clear();
+            }
         }
         if (m_image is null) {
             records.Add(item: WorldMachineRelay.EncodeUnavailable(epoch: m_epoch, reason: m_unavailable!, tick: tick));
-            return;
+            return true;
         }
         WorldProjectionWork.Count(kind: WorldProjectionWork.MachineImages);
         records.Add(item: m_image);
         foreach (var (since, record) in m_since) {
             if (since > m_imageTick) { records.Add(item: record); }
         }
+        return true;
     }
 }
 

@@ -259,7 +259,6 @@ public sealed class QueuedMachineWorker : IDisposable {
     // Turns a submission whose synchronous wait ran out into its timeout, as the worker's own Step and Submit do.
     internal static QueuedMachineSubmission RequireSettled(QueuedMachineSubmission outcome) =>
         QueuedWorkerLifecycle<WorkItem>.RequireSettled(outcome: outcome);
-    internal QueuedMachineCheckpoint CaptureCheckpoint() => RunCheckpoint(restore: null, validateOnly: false);
     internal void RestoreCheckpoint(QueuedMachineCheckpoint checkpoint) => _ = RunCheckpoint(restore: checkpoint, validateOnly: false);
     // Makes every check a restore of the checkpoint makes, behind the same accepted steps, and applies nothing.
     internal void ValidateCheckpoint(QueuedMachineCheckpoint checkpoint) => _ = RunCheckpoint(restore: checkpoint, validateOnly: true);
@@ -631,7 +630,22 @@ public sealed class QueuedMachineWorker : IDisposable {
             m_audioRing.Clear();
         }
     }
+    /// <summary>Orders a checkpoint capture behind every work item accepted so far and returns without waiting for it:
+    /// the answer waits for the worker to run it, on whatever thread calls it, once. The state it captures is the one
+    /// the work accepted before this call leaves, whatever is accepted after it, so a caller that keeps stepping the
+    /// machine still reads the checkpoint of the moment it asked.</summary>
+    /// <returns>The completion that waits for the capture and answers it, or throws as a capture would.</returns>
+    internal Func<QueuedMachineCheckpoint> BeginCaptureCheckpoint() => BeginCheckpoint(restore: null, validateOnly: false);
     private QueuedMachineCheckpoint RunCheckpoint(QueuedMachineCheckpoint? restore, bool validateOnly) {
+        lock (m_lifecycleLock) {
+            // A restore holds the lifecycle lock until it has run, so no load or eject comes between.
+            return BeginCheckpoint(restore: restore, validateOnly: validateOnly)();
+        }
+    }
+    // Orders the checkpoint request behind every work item accepted so far and answers the completion that waits for the
+    // worker to run it and disposes its handle. A queue that closes or faults after accepting the request sets the
+    // handle all the same (QueuedWorkerLifecycle.FaultWith, Stop), so the wait always ends.
+    private Func<QueuedMachineCheckpoint> BeginCheckpoint(QueuedMachineCheckpoint? restore, bool validateOnly) {
         lock (m_lifecycleLock) {
             ObjectDisposedException.ThrowIf(
                 condition: (m_disposed != 0),
@@ -640,9 +654,9 @@ public sealed class QueuedMachineWorker : IDisposable {
             ThrowIfLent(operation: "checkpoint");
             if (m_core is null) { throw new InvalidOperationException(message: "cannot checkpoint an empty machine"); }
             var request = new CheckpointRequest { Restore = restore, ValidateOnly = validateOnly };
-            using var completion = new ManualResetEventSlim(initialState: false);
+            var completion = new ManualResetEventSlim(initialState: false);
 
-            if (!m_lifecycle.EnqueueAndWait(item: new WorkItem(
+            if (!m_lifecycle.Enqueue(item: new WorkItem(
                 Checkpoint: request,
                 Completion: completion,
                 DeltaTicks: 0,
@@ -654,12 +668,17 @@ public sealed class QueuedMachineWorker : IDisposable {
                 Reconfigure: null,
                 TimeTravel: null
             ))) {
+                completion.Dispose();
                 m_lifecycle.ThrowIfFaulted();
                 throw new InvalidOperationException(message: "machine checkpoint barrier is closed");
             }
-            m_lifecycle.ThrowIfFaulted();
-            if (request.Error is { } error) { throw new InvalidOperationException(message: error); }
-            return (request.Result ?? throw new InvalidOperationException(message: "machine checkpoint barrier did not complete"));
+
+            return () => {
+                using (completion) { completion.Wait(); }
+                m_lifecycle.ThrowIfFaulted();
+                if (request.Error is { } error) { throw new InvalidOperationException(message: error); }
+                return (request.Result ?? throw new InvalidOperationException(message: "machine checkpoint barrier did not complete"));
+            };
         }
     }
     // Marshals one debug memory access onto the worker thread (the single-producer discipline: peek/poke touch the same

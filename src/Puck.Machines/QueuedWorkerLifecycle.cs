@@ -246,24 +246,33 @@ public sealed class QueuedWorkerLifecycle<TWorkItem> where TWorkItem : IQueuedWo
     /// <param name="item">The item to run on the worker thread.</param>
     /// <returns><see langword="true"/> when the item was accepted and has now run.</returns>
     public bool EnqueueAndWait(in TWorkItem item) {
-        var queued = false;
-
-        lock (m_workLock) {
-            if (
-                m_acceptingWork &&
-                (m_workerFault is null)
-            ) {
-                m_work.Enqueue(item: item);
-                Monitor.PulseAll(obj: m_workLock);
-                queued = true;
-            }
-        }
+        var queued = Enqueue(item: in item);
 
         if (queued) {
             item.Completion?.Wait();
         }
 
         return queued;
+    }
+    /// <summary>Submits one completion-bearing item behind every item accepted before it and returns without waiting:
+    /// the worker runs it in that order and sets its completion, which the item's owner waits on when it needs the
+    /// result. A refused item (the queue is closed, or the worker already faulted) never runs; a queue that closes or
+    /// faults after accepting it sets its completion all the same.</summary>
+    /// <param name="item">The item to run on the worker thread.</param>
+    /// <returns><see langword="true"/> when the item was accepted.</returns>
+    public bool Enqueue(in TWorkItem item) {
+        lock (m_workLock) {
+            if (
+                !m_acceptingWork ||
+                (m_workerFault is not null)
+            ) {
+                return false;
+            }
+            m_work.Enqueue(item: item);
+            Monitor.PulseAll(obj: m_workLock);
+        }
+
+        return true;
     }
     /// <summary>Records the exception that ended the worker loop: releases the item it died on, closes the queue,
     /// releases every abandoned item's waiter, and wakes every backpressured producer. Call from the worker thread's
