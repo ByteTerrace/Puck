@@ -783,13 +783,10 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
         // A shift is read through the registration's own lease, so the pool's state watch wakes the row when a cell it
         // reads moves (WorldCreationInstances.Awake); a turn moves with the presented clock, so its row is visited every pack.
         if (row.Shift is not null) { live.Reads.Bind(bodyIndex: -1, mirror: client.StateMirror); }
-        if (row.Attach is { } attach) {
-            var (position, orientation) = WorldAttachedPose.Root(attach: attach, source: client);
 
-            return (WorldTurnedPose.Shifted(reads: live.Reads, position: position, shift: row.Shift), WorldTurnedPose.Turned(mirror: client.StateMirror, orientation: orientation, turn: row.Turn), row.Scale);
-        }
+        var (position, orientation) = WorldTurnedPose.Root(orientation: live.StaticFrame.Rotation, position: live.StaticFrame.Position, reads: live.Reads, row: row, source: client);
 
-        return (WorldTurnedPose.Shifted(reads: live.Reads, position: live.StaticFrame.Position, shift: row.Shift), WorldTurnedPose.Turned(mirror: client.StateMirror, orientation: live.StaticFrame.Rotation, turn: row.Turn), live.StaticFrame.Scale);
+        return (position, orientation, ((row.Attach is null) ? live.StaticFrame.Scale : row.Scale));
     }
     private bool TryFindBody(int bodyIndex, out int poolIndex, out Registration live) {
         if ((uint)bodyIndex < (uint)m_bodySlots.Length && m_bodySlots[bodyIndex] is var entry and > 0) {

@@ -11,11 +11,11 @@ namespace Puck.World;
 /// never keys, so the authority reads the offset exactly from the arena at a tick and a presentation reads the cells its
 /// mirror presents, interpolated between ticks. Absent (null) members are zero.
 /// </summary>
-/// <remarks>Whatever reads a row's transform reads it with the shift: its drawn copy every frame
-/// (<c>Client.WorldTurnedPose.Shifted</c>) and, for a solid row under the analytic contact provider, its colliders every tick
-/// (<c>Server.WorldColliderSet.RefreshAttached</c>). Parent frames, pointer surfaces, spatial volumes, boards and surface
-/// projections read the row's static frame, so a shifting row carries none of them and parents no row
-/// (<see cref="WorldDefinitionValidator"/>).</remarks>
+/// <remarks>Whatever reads a row's transform reads it with the shift: its drawn copy and every anchor on it (a camera,
+/// a camera program's subject, a light, a speaker) every frame (<c>Client.WorldTurnedPose.Root</c>) and, for a solid row
+/// under the analytic contact provider, its colliders every tick (<c>Server.WorldColliderSet.RefreshAttached</c>). Parent
+/// frames, pointer surfaces, spatial volumes, boards and surface projections read the row's static frame, so a shifting
+/// row carries none of them and parents no row (<see cref="WorldDefinitionValidator"/>).</remarks>
 /// <param name="X">The offset along world X, in metres.</param>
 /// <param name="Y">The offset along world Y, in metres.</param>
 /// <param name="Z">The offset along world Z, in metres.</param>

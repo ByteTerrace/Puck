@@ -190,6 +190,37 @@ temporal history and trailing what its cut uncovers (`history: Trail`): a
 zoom step dissolves the wall it cuts through, halving its share every 0.15 s,
 instead of removing it at once.
 
+### Cinematic
+
+[cinematic.puck](cinematic.puck): the standard's cinematic shot
+([cinematic.puck](../../standard/cinematic.puck)) on the stage, with a gold mark
+at its middle and three posts to the north. The shot `labDolly` starts at the
+seat's own first-person view, holds a second, dollies 2.8 m east along a curve
+fitted to four noisy middle keys while the look pans north over two seconds,
+and holds its last key. `route.play dolly quiet` poses the body, shows the shot,
+walks the body onto the mark while the eye moves and hands the view back, with
+no benchmark panel; `lab.dolly` and `lab.dolly.stop` play and end the shot
+alone. `world.view.camera` names the held framing (`labDolly`). The shot is
+judged in motion, on a presented burst: no step in the dolly or the pan, a
+start and stop from rest, and no glimpse of the body. Places: `cinematic`.
+
+### Camera operator
+
+[camera-operator.puck](camera-operator.puck): cameras that ride moving things and
+frame others, each the standard's `ridingCamera`
+([camera.puck](../../standard/camera.puck)), on the stage. `rear-view` rides a
+camera pod the Moth carries over her shoulder (an attached placement) and looks
+back; `operator` rides her companion, a body flying under its own program, and
+frames her on the `camera-operator` lag; `lift-camera` rides a platform that
+shifts up and down by `labLiftY`; `crane-camera` rides the tip of an arm that
+turns on its clock. `view.override camera <name>` shows each in the window and
+`view.override camera auto` returns. The left wrist glass of her worn screen
+shows `rear-view` while her menu is open, and a HUD frame in the window's corner
+shows `operator`. `route.play operator-run` walks her past each and opens the
+menu. Each subject is judged by `world.view.camera` while it moves: the eye moves
+with what it rides, never standing at the world origin or the thing's resting
+place. Places: `camera-operator`.
+
 ### Surface
 
 [surface.puck](surface.puck): the standard's patterns (fractal noise, ridged

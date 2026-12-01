@@ -48,8 +48,8 @@ six stages true:
   (`SdfMeshIrradiance.Converged`): nothing is left to trace or relight, or,
   under a lighting that changes every frame such as a day clock (a run of
   lighting captures with no frame finding the lighting unchanged), its
-  geometry is settled and its relight keeps every probe within its age bound.
-  This is the settled frame, and the settled stamp reads the same answer
+  geometry is settled and its relight keeps every probe a view or bounce can
+  read within its age bound. This is the settled frame, and the settled stamp reads the same answer
   (`SdfMeshIrradiance.MeasurementPending`).
 
 The boot is a loop timed from process start; `world.reload` (by hand or from

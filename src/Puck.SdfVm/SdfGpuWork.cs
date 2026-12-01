@@ -333,6 +333,11 @@ public sealed class SdfGpuWorkDeferredException : Exception {
 /// outside the credit; it enters the same queue, so the ordinary jobs behind it still fit the frame allowance less
 /// everything queued. Only the client's owed take hands such a job over, and the service charges it owed
 /// (<see cref="SdfGpuWorkBudget.ChargeGpu"/>) at the one submit door.</para>
+/// <para>Invariant: owed work progresses as budgeted work does. An owed job priced past what is left while work is queued
+/// holds the presentation's budget (<see cref="SdfGpuWorkBudget.Hold"/>), so no other service queues owed or budgeted
+/// work ahead of it, and its client keeps the first offer of the service's owed takes (m_owedFirst) until it takes it,
+/// so no client ahead of it in the service's order refills the queue it waits to drain. Refill is the one place an owed
+/// take is made, and the hold is taken there.</para>
 /// </summary>
 public sealed class SdfGpuWork : IDisposable {
     internal IGpuQueueSubmitter Queue => m_gpu.QueueSubmitter;
@@ -421,6 +426,8 @@ public sealed class SdfGpuWork : IDisposable {
     private ExceptionDispatchInfo? m_failure;
 
     private int m_nextClient;
+    // The client an owed take offers first: the one whose owed job waits for room, else the first in the service's order.
+    private int m_owedFirst;
     // The client whose job is being recorded, for which the slot door reserves what it creates.
     private ISdfGpuWorkClient? m_recording;
     private bool m_disposed;
@@ -1105,7 +1112,7 @@ public sealed class SdfGpuWork : IDisposable {
                     return Stop.Turn;
                 }
 
-                var owed = m_budget.OwedAllowance;
+                var owed = m_budget.OwedAllowance(turn: m_turn);
 
                 if (!(owed.Queued && !(owed.Seconds > 0.0))) {
                     if (TryTake(allowance: owed, client: out var owedClient, estimate: out var owedEstimate, held: out var owedHeld, job: out var owedJob, owed: true, tables: tables, uploadBytes: m_budget.UploadAllowance)) {
@@ -1127,6 +1134,8 @@ public sealed class SdfGpuWork : IDisposable {
                         continue;
                     }
                     if (owedHeld) {
+                        // The queue drains for the held owed job: it is admitted whatever its price once nothing is queued.
+                        m_budget.Hold(seconds: owedEstimate, turn: m_turn);
                         m_deadlineHolds++;
                         return Stop.Deadline;
                     }
@@ -1195,9 +1204,10 @@ public sealed class SdfGpuWork : IDisposable {
     // Offers the clients a take in turn from the one after the last that took. False with held when a client's next job
     // waits for room while work is queued: that client keeps the turn, and the estimate is that job's price, which a hold
     // banks (SdfGpuWorkBudget.Hold). An owed take (ISdfGpuWorkClient.TryTakeOwed)
-    // offers the clients in the service's order and moves no turn, since it comes before every ordinary one.
+    // offers the clients in the service's order and moves no ordinary turn, since it comes before every ordinary one,
+    // except that a client whose owed job waits for room is offered first until it takes it or has none (m_owedFirst).
     private bool TryTake(SdfWorldTables tables, int uploadBytes, SdfGpuWorkAllowance allowance, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out ISdfGpuWorkClient? client, out double estimate, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out object? job, out bool held, bool owed = false) {
-        var first = (owed ? 0 : m_nextClient);
+        var first = (owed ? (m_owedFirst % Math.Max(val1: 1, val2: m_clients.Count)) : m_nextClient);
 
         estimate = 0.0;
         for (var turn = 0; (turn < m_clients.Count); turn++) {
@@ -1222,20 +1232,21 @@ public sealed class SdfGpuWork : IDisposable {
             if (owed
                 ? candidate.TryTakeOwed(allowance: allowance, estimatedSeconds: out estimate, job: out job, tables: tables, uploadBytes: uploadBytes)
                 : candidate.TryTake(allowance: allowance, estimatedSeconds: out estimate, job: out job, tables: tables, uploadBytes: uploadBytes)) {
-                if (!owed) { m_nextClient = (((first + turn) + 1) % m_clients.Count); }
+                if (owed) { m_owedFirst = 0; } else { m_nextClient = (((first + turn) + 1) % m_clients.Count); }
                 client = candidate;
                 held = false;
                 return true;
             }
             if (allowance.Queued && (estimate > 0.0)) {
-                // A job that waits for room keeps its turn, and no client behind it takes the room it waits for, so a
+                // A job that waits for room keeps its turn, and no client before it takes the room it waits for, so a
                 // client of whole-allowance jobs is not starved by another's jobs cut to what is left.
-                if (!owed) { m_nextClient = ((first + turn) % m_clients.Count); }
+                if (owed) { m_owedFirst = ((first + turn) % m_clients.Count); } else { m_nextClient = ((first + turn) % m_clients.Count); }
                 break;
             }
             if (!owed && (waiting is not null)) { _ = m_waiting.Remove(waiting); }
         }
         held = (allowance.Queued && (estimate > 0.0));
+        if (owed && !held) { m_owedFirst = 0; }
         client = null;
         if (!held) { estimate = 0.0; }
         job = null;

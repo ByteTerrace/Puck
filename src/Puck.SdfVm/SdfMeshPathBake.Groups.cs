@@ -127,9 +127,11 @@ public sealed partial class SdfMeshPathBake {
 
         public Group this[int index] => m_items[index];
 
+        // Whether the list holds a group.
+        public bool Holds(Group group) => ((MarksOf(group: group) & mark) != 0);
         // Adds a group the list does not hold; false for one it does.
         public bool Add(Group group) {
-            if ((MarksOf(group: group) & mark) != 0) { return false; }
+            if (Holds(group: group)) { return false; }
             MarksOf(group: group) |= mark;
             m_items.Add(item: group);
             return true;

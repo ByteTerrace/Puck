@@ -30,9 +30,18 @@ public readonly ref struct WorldAnchorScope(IWorldStampSource Source, WorldCreat
     public int Slot { get; } = Slot;
 }
 
+/// <summary>Resolves an anchor's pose this frame for one presentation consumer, over the scope that consumer reads
+/// (<see cref="WorldAnchorPoses.TryResolve"/> with its own <see cref="WorldAnchorScope"/>): the form a camera program's
+/// subjects are resolved through, since a program's rig outlives the frame a scope is built for.</summary>
+/// <param name="anchor">The anchor.</param>
+/// <param name="pose">The pose, or default when the anchor resolves nothing.</param>
+/// <returns><see langword="true"/> when the anchored thing is drawn this frame.</returns>
+public delegate bool WorldAnchorResolver(WorldAnchor anchor, out SdfAnchor pose);
+
 /// <summary>
 /// The one resolver of a <see cref="WorldAnchor"/> to a pose, which every presentation consumer reads: cameras (the main
-/// window's named cameras, filmed views, session projections), lights, speakers and overlay subjects. An anchor
+/// window's named cameras, filmed views, session projections) and their programs' subjects
+/// (<see cref="WorldCameraSubject.AsAnchor"/>), lights, speakers and overlay subjects. An anchor
 /// resolves to the pose the frame draws the anchored thing at, position and facing both, so a camera, a light and a
 /// speaker on one anchor agree within a frame.
 /// </summary>
@@ -43,9 +52,11 @@ public readonly ref struct WorldAnchorScope(IWorldStampSource Source, WorldCreat
 /// <para>A body part rides its packed pose (<see cref="WorldEntityPartResolver"/>).</para>
 /// <para>A placement rides its live pose whenever the pool holds a registration for it (an animated row, an attached
 /// row, an inhabited row's body), composed with the named shape's pose and facing, and an inhabited row the pool has
-/// not registered yet rides its live inhabitant's root. An attached row whose carrier is not live this frame, and an
-/// inhabited row with no live inhabitant, resolve nothing, as the renderer draws nothing for them. Any other row rides
-/// its rest pose (<see cref="TryRestPlacement"/>); a dealt template draws nothing and resolves nothing.</para>
+/// not registered yet rides its live inhabitant's root. A row whose root moves that the rigid catalog copies rides the
+/// presented root its copy is drawn at (<see cref="WorldTurnedPose.Root"/>). An attached row whose carrier is not live
+/// this frame, and an inhabited row with no live inhabitant, resolve nothing, as the renderer draws nothing for them.
+/// Any other row rides its rest pose (<see cref="TryRestPlacement"/>); a dealt template draws nothing and resolves
+/// nothing.</para>
 /// <para>A group rides its members' raw centroid with no facing; a consumer that smooths it (the main window's
 /// establishing shot) does so over this answer. A seat-relative anchor rides its seat's perceived body, or the recent
 /// speaker, exactly as an entity or body-part anchor on that body would. A null anchor is the world origin.</para>
@@ -53,6 +64,18 @@ public readonly ref struct WorldAnchorScope(IWorldStampSource Source, WorldCreat
 /// shows.</para>
 /// </remarks>
 public static class WorldAnchorPoses {
+    /// <summary>Returns a resolver over a pose source alone, with no stamp pool, packed transforms or seats: a placement
+    /// rides its presented root or its rest pose, an entity its body pose, and a body part, a seat or a speaker resolves
+    /// nothing. The resolver a presentation that draws no stamps (a session's mirrored world, a document read offline)
+    /// hands a camera program.</summary>
+    /// <param name="source">The body poses and document the anchors read.</param>
+    /// <returns>The resolver.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="source"/> is <see langword="null"/>.</exception>
+    public static WorldAnchorResolver Over(IWorldStampSource source) {
+        ArgumentNullException.ThrowIfNull(argument: source);
+
+        return (WorldAnchor anchor, out SdfAnchor pose) => TryResolve(anchor: anchor, pose: out pose, scope: new WorldAnchorScope(Source: source, Stamps: null, Transforms: default));
+    }
     /// <summary>Resolves an anchor's pose this frame.</summary>
     /// <param name="anchor">The anchor; <see langword="null"/> is the world origin.</param>
     /// <param name="scope">What the pose is read from.</param>
@@ -139,11 +162,19 @@ public static class WorldAnchorPoses {
             return true;
         }
 
-        // A responding row riding a body that the rigid catalog copies, not the pool, rides its body's presented pose.
-        if ((WorldDefinitionRows.FindPlacement(id: placementId, placements: source.Definition.Placements) is { Attach: { } attach } riding) && (riding.Inhabit is null) && (riding.Deal is null)) {
-            var (position, orientation) = WorldAttachedPose.Root(attach: attach, source: source);
+        // A row whose root moves that the rigid catalog copies, not the pool, rides the presented root its copy is drawn at:
+        // the body it rides, shifted and turned. One riding a body that is not live draws nothing, so it resolves nothing.
+        if ((WorldDefinitionRows.FindPlacement(id: placementId, placements: source.Definition.Placements) is { MovesRoot: true, Inhabit: null, Deal: null } moving)) {
+            if ((moving.Attach is { } attach) && !WorldAttachedPose.IsRiding(attach: attach, source: source)) {
+                pose = default;
 
-            pose = AtShape(definition: source.Definition, orientation: orientation, placement: riding, position: position, scale: riding.Scale, shapeId: shapeId);
+                return false;
+            }
+
+            var frame = ((moving.Attach is null) ? WorldDefinitionRows.ResolvedFrame(definition: source.Definition, placement: moving) : default);
+            var (position, orientation) = WorldTurnedPose.Root(orientation: frame.Rotation, position: frame.Position, reads: null, row: moving, source: source);
+
+            pose = AtShape(definition: source.Definition, orientation: orientation, placement: moving, position: position, scale: ((moving.Attach is null) ? frame.Scale : moving.Scale), shapeId: shapeId);
             return true;
         }
 

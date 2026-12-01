@@ -691,7 +691,8 @@ A rule places a thing (the standard's time field shell, shifted to where its
 caster stood) or moves it (the play floor's button, sinking under a foot). The
 authority reads it exactly (`WorldPlacementShift.OffsetAt`), a solid row's
 colliders pose with it every tick (`WorldColliderSet.RefreshAttached`), and the
-drawn copy reads the mirror's presented cells every frame
-(`WorldTurnedPose.Shifted`). Like a turn, it leaves the row's static frame
+drawn copy and every anchor on it (a camera, a camera program's subject, a
+light) read the mirror's presented cells every frame (`WorldTurnedPose.Root`,
+the one composer of a moving row's presented root). Like a turn, it leaves the row's static frame
 behind: no distribution, mirror, inhabit or deal, no board, pointer, spatial or
 surface facet, and no row composes over it.

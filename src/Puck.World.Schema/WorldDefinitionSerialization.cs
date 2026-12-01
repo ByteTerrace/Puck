@@ -76,9 +76,11 @@ namespace Puck.World;
 [JsonSerializable(typeof(WorldCameraProgram))]
 [JsonSerializable(typeof(WorldCameraProgramOp))]
 [JsonSerializable(typeof(WorldCameraSubject))]
-// WorldAnchor.Placement and WorldCameraSubject.Placement share a simple name, which the source generator would
-// otherwise resolve to one generated accessor for both (SYSLIB1031). Naming this arm explicitly keeps both.
+// WorldCameraSubject's Placement, Entity and Seat share their simple names with WorldAnchor's arms, which the source
+// generator would otherwise resolve to one generated accessor for both (SYSLIB1031). Naming these arms keeps both.
 [JsonSerializable(typeof(WorldCameraSubject.Placement), TypeInfoPropertyName = "WorldCameraSubjectPlacement")]
+[JsonSerializable(typeof(WorldCameraSubject.Entity), TypeInfoPropertyName = "WorldCameraSubjectEntity")]
+[JsonSerializable(typeof(WorldCameraSubject.Seat), TypeInfoPropertyName = "WorldCameraSubjectSeat")]
 [JsonSerializable(typeof(CellSetExpression.Board), TypeInfoPropertyName = "WorldCellSetBoard")]
 [JsonSerializable(typeof(CellSetExpression.Family), TypeInfoPropertyName = "WorldCellSetFamily")]
 [JsonSerializable(typeof(CellSetExpression.Zone), TypeInfoPropertyName = "WorldCellSetZone")]

@@ -1,0 +1,125 @@
+// The cinematic shot's lab: the standard's `cinematicShot` (../../standard/cinematic.puck) on the stage's floor, with a
+// mark the body ends on and three posts across the view for the dolly and the pan to read against. Boot it with
+// `--world worlds/debug/labs/cinematic.puck`; the seat starts on the stage.
+//
+// The shot `labDolly` starts from the seat's own first-person view at the first key, holds it a second, dollies 2.8 m
+// east along a path roughed in by four noisy middle keys while the look pans from the north-east to due north over two
+// seconds, and holds the last key. The route `dolly` plays it as a recording would: it poses the body at the first
+// key, turns to first person, shows the shot, walks the body onto the mark while the eye moves (the body stays hidden
+// within the eye's head radius, and the view looks across its way), and hands the view back. `route.play dolly quiet`
+// plays it without the benchmark panel; `lab.dolly` and `lab.dolly.stop` play and end the shot alone.
+
+schema: "puck.world.definition.v1"
+basis: "../stage"
+documentId: "cinematic-lab"
+
+import "lab-standard"
+import "../still-noon"
+import "../../standard/benchmark"
+import "../../standard/cinematic"
+
+metadata {
+  title: "Cinematic lab"
+  description: "A cinematic shot's dolly and pan, played from the seat's first-person view by a route."
+}
+
+// The mark the body ends on, at the stage's middle, and where the body starts: the first key's eye stands 1.72 m over
+// it and 0.222 m behind it along the body's heading, as a first-person eye does.
+let labMark = [0, 0, 0]
+let labDollyStart = [-2.317, 0, 0.306]
+let labDollyEnd = [0.389, 0, 0.042]
+let labDollyHeading = 202
+
+cinematicShot(name: "labDolly", command: "lab.dolly", keys: [
+  { eye [-2.4, 1.72, 0.1], target [-2.025, 1.72, 1.027] }
+  { eye [-2.15, 1.72, 0.12], target: null }
+  { eye [-1.6, 1.73, -0.09], target [-1.36, 1.7, 0.88] }
+  { eye [-1.0, 1.71, -0.04], target: null }
+  { eye [-0.55, 1.72, -0.11], target [-0.39, 1.69, 0.87] }
+  { eye [0.4, 1.72, -0.18], target [0.353, 1.7, 0.819] }
+])
+
+spawnPoints [
+  { id: "cinematic", position: labDollyStart, yawDegrees: labDollyHeading }
+]
+
+grants [
+  { capability: Edit, grantee: "seat1", subject: "state:labDollyTime" }
+  { capability: Edit, grantee: "seat1", subject: "state:labDollyShown" }
+]
+
+routes [
+  {
+    name: "dolly"
+    program: "walker"
+    chapters [
+      {
+        name: "the dolly onto the mark"
+        steps [
+          { $type: "pose", point: labDollyStart, yawDegrees: labDollyHeading }
+          { $type: "line", text: "player.camera.view first" }
+          { $type: "rest", seconds: 2 }
+          { $type: "line", text: "lab.dolly" }
+          // The shot holds its first key a second; the body sets off 0.8 s into the move, so it reaches the mark about
+          // when the eye does, never far ahead of it.
+          { $type: "rest", seconds: 1.8 }
+          { $type: "go", point: labDollyEnd, pace: "walk", direct: true, within: 0.15 }
+          // The seat's own look turns to where the shot ends, so handing the view back moves nothing.
+          { $type: "rest", seconds: 3, lookAt [0.353, 1.7, 0.819] }
+          { $type: "line", text: "lab.dolly.stop" }
+          { $type: "rest", seconds: 1 }
+        ]
+      }
+    ]
+  }
+]
+
+placements {
+  placement "cinematic-mark" {
+    prototype: "cinematic-mark"
+    position: labMark
+  }
+  placement "cinematic-post-west" {
+    prototype: "cinematic-post"
+    position [-1.6, 0, 6]
+  }
+  placement "cinematic-post-north" {
+    prototype: "cinematic-post"
+    position [0, 0, 7.5]
+  }
+  placement "cinematic-post-east" {
+    prototype: "cinematic-post"
+    position [1.8, 0, 5]
+  }
+}
+
+prototypes {
+  prototype "cinematic-mark" {
+    document {
+      name: "cinematic-mark"
+      schema: "puck.creation.v2"
+      palette [
+        { color: "#C9A227", emissive: 0, specular: 0.1, roughness: 0.5 }
+      ]
+      shape Box "plate" {
+        material: 0
+        position [0, 0.01, 0]
+        scale [0.45, 0.01, 0.45]
+      }
+    }
+  }
+  prototype "cinematic-post" {
+    document {
+      name: "cinematic-post"
+      schema: "puck.creation.v2"
+      palette [
+        { color: "#3F6E8C", emissive: 0, specular: 0.05, roughness: 0.7 }
+      ]
+      shape Box "post" {
+        material: 0
+        position [0, 1.2, 0]
+        scale [0.15, 1.2, 0.15]
+      }
+    }
+  }
+}

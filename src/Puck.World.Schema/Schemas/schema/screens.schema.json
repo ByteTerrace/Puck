@@ -322,7 +322,7 @@
             "default": null
           },
           "pose": {
-            "description": "The look\u0027s Poses frame that holds while the body carries it; authored with Look and only then. Omitted from the wire when null.",
+            "description": "The look\u0027s Poses frame that holds while the body carries it, or null for a box the look always carries; authored only with Look. Omitted from the wire when null.",
             "type": [
               "string",
               "null"
@@ -350,6 +350,19 @@
               "null"
             ],
             "default": null
+          },
+          "face": {
+            "description": "Which of the box\u0027s faces shows the picture: its front (-Z, a held device\u0027s glass, which the body holding it looks at) or its back (\u002BZ, a worn device\u0027s glass, which faces out of the body that wears it). Omitted from the wire at its default, Front.",
+            "enum": [
+              "Front",
+              "Back"
+            ],
+            "default": "Front",
+            "title": "WorldScreenCarryFace",
+            "x-enumDescriptions": {
+              "Front": "The box\u0027s -Z face, which a body holding the device looks at.",
+              "Back": "The box\u0027s \u002BZ face, which faces out of a body wearing the device."
+            }
           }
         },
         "required": [

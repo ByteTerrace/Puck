@@ -67,6 +67,23 @@ public static partial class SdfWorldPackage {
     /// <summary>The words one output pixel holds in the stationary window: a word a jitter phase and the air word.
     /// SdfIsaHlsl generates it into the kernels as <c>SDF_HISTORY_WINDOW_WORDS</c>.</summary>
     public const uint HistoryWindowWords = (TemporalPeriod + 1);
+    /// <summary>The stationary window of a footprint that shows glass, which the opaque window cannot hold since the
+    /// opaque history must stay the opaque image for reprojection and reflections: a temporal resolve with glass keeps one
+    /// in place, pooled by output tile (<see cref="ShaderPipelineStorageCounts.TileEdge"/> pixels a side). The buffer
+    /// opens with a word for each output tile, naming its slot plus one, and a slot is <see cref="GlassWindowSlotWords"/>
+    /// words: its owner word (the tile plus one and the frame it last held the slot), then
+    /// <see cref="GlassWindowPixelWords"/> for each of its tile's pixels, in planes. A tile claims a free or
+    /// lapsed slot as its pixels first need one and keeps it while they do; a pool too small for the glass on screen leaves
+    /// the unslotted tiles showing the current glass, as a footprint in motion does (<c>passes/sdf-resolve.comp.hlsl</c>).</summary>
+    public const string GlassWindowWritten = "glassWindowRW";
+    /// <summary>The words one output pixel holds in a slot of <see cref="GlassWindowWritten"/>: a jitter phase's
+    /// premultiplied color, a shared-exponent word, per phase, its alpha as a half float two phases a word, and the word of
+    /// the phases it holds. The glass image's alpha is not a coverage the opaque window's codes round without loss.</summary>
+    public const uint GlassWindowPixelWords = (TemporalPeriod + (TemporalPeriod / 2) + 1);
+    /// <summary>The words of one slot of <see cref="GlassWindowWritten"/>: the owner word, then
+    /// <see cref="GlassWindowPixelWords"/> for each pixel of an output tile. SdfIsaHlsl generates it as
+    /// <c>SDF_GLASS_WINDOW_SLOT_WORDS</c>.</summary>
+    public const uint GlassWindowSlotWords = (1 + (GlassWindowPixelWords * ShaderPipelineStorageCounts.TileEdge * ShaderPipelineStorageCounts.TileEdge));
 
     /// <summary>The resolve interface: the common frame values, the render-grid color, the resolved lit image and surface
     /// transport it writes, the visibility records it reads the render grid through, and what the
@@ -92,6 +109,8 @@ public static partial class SdfWorldPackage {
             ShaderInterfaceMember.StorageImage(format: RenderGraphPackageCatalog.WorkingFormat, group: ShaderInterfaceGroup.Pass, name: HistoryColorWritten, type: ShaderValueType.Float4),
             Written(element: ShaderValueType.Uint, name: HistorySurfaceWritten),
             Written(element: ShaderValueType.Uint, name: HistoryWindowWritten),
+            // A view with no glass binds the tables' dummy, which holds no slot.
+            Written(element: ShaderValueType.Uint, name: GlassWindowWritten),
             // The render-grid color is the glass image where the glass tiles show a sample's tile (GlassTiles); a view with
             // no glass this frame binds the tables' dummy at both, which holds no tile.
             Read(element: ShaderValueType.Uint, name: GlassImage),

@@ -167,6 +167,12 @@ public sealed class RecordingSession : ICaptureSink, IAudioPacketSink {
             path2: (options.FileNamePrefix + extension)
         );
     }
+    // The video track's extent: the document's own size, else the source's, trimmed to even because the encoders take
+    // NV12. Frames keep the source's extent; the encoder crops or fits them into this one.
+    private static (int Width, int Height) TrackExtent(RecordingSessionOptions options) => (
+        ((options.Document.Video?.Width ?? options.SourceWidth) & ~1),
+        ((options.Document.Video?.Height ?? options.SourceHeight) & ~1)
+    );
     private static IVideoEncoder? ResolveVideoEncoder(RecordingSessionOptions options, List<string> notes) {
         if (
             (options.VideoEncoderFactory is null) ||
@@ -175,8 +181,7 @@ public sealed class RecordingSession : ICaptureSink, IAudioPacketSink {
             return null;
         }
 
-        var width = (video.Width ?? options.SourceWidth);
-        var height = (video.Height ?? options.SourceHeight);
+        var (width, height) = TrackExtent(options: options);
         var encoder = options.VideoEncoderFactory.Create(
             bitrateKilobitsPerSecond: video.BitrateKbps,
             codecLadder: (video.CodecLadder ?? ["av1", "h264"]),
@@ -567,8 +572,7 @@ public sealed class RecordingSession : ICaptureSink, IAudioPacketSink {
             b: "V_AV1",
             comparisonType: StringComparison.Ordinal
         ));
-        m_videoWidth = (document.Video?.Width ?? options.SourceWidth);
-        m_videoHeight = (document.Video?.Height ?? options.SourceHeight);
+        (m_videoWidth, m_videoHeight) = TrackExtent(options: options);
         CodecLanded = codecLanded;
         OutputPath = outputPath;
 

@@ -1569,6 +1569,12 @@ public static partial class WorldDefinitionValidator {
                     placementIds: placementIds,
                     program: camera.Rig
                 );
+                // A camera that rides nothing stands in the world frame, and one no carried screen names gets no
+                // picture's face either, so its program's `reference` would name the world origin: the author meant a
+                // thing in the world, which the program names itself (an entity, a seat, a placement) or the camera rides.
+                if ((camera.Anchor is null) && (camera.Anchors is null) && NamesReference(program: camera.Rig) && !CarriesCamera(definition: definition, camera: camera.Name)) {
+                    errors.Add(item: $"{path}.rig names its 'reference', but camera '{camera.Name}' rides no anchor and no carried screen names it, so the reference is the world origin; give the camera an 'anchor', or name the subject in the program (entity, seat, placement or worldPoint).");
+                }
 
                 if (
                     (camera.RenderWidth == 0U) ||
