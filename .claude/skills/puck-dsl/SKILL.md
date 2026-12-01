@@ -45,7 +45,9 @@ A document's `schema:` field selects its vocabulary, never the filename.
   expansion and recursion guard. It emits the canonical graph admitted by
   `SdfShadeProgram`, with typed stamp reads, live-read flags and checked cost.
   `lanes.slot[index]` and `lanes.world[index]` lower to the same reads as the
-  named lanes. A list (`shade [base.shade, terrain(...)]`) composes programs in
+  named lanes. A list that composes no program (`shade []`) adds nothing, and the row keeps the world's default. A
+  function parameter holds data, so a shade template call passed through one reaches the `shade` as data and is
+  refused by name (PUCK126); write the shade where the row is written. A list (`shade [base.shade, terrain(...)]`) composes programs in
   order into one: an element is a template call, a block, or an admitted program
   read as a value (a row's `shade`; an absent one adds nothing), a later
   element's output replaces an earlier one's, and its surface phase reads what
@@ -182,8 +184,17 @@ A document's `schema:` field selects its vocabulary, never the filename.
   is PUCK110 (`WorldCallArguments.FormOf`, `Declares` of kind Clock or State). Write the state row it follows bare too
   (`name: fiber`), which the state section admits.
 - **Aliases lower to one name.** `sqrt`, `abs`, `sin`, `cos`, `asin`, `acos`, `atan`, `atan2`, `hypot`, `ceil` and `pow` are `ExpressionVocabulary.Aliases`,
-  read as their canonical names by both languages; `fract`/`frac` are the document's (`DocumentBuiltins.Canonical`).
-  `min`/`max` stay the rule language's reductions.
+  read as their canonical names by both languages, and a shade program reads either spelling too (`sine` is `sin`,
+  `squareRoot` is `sqrt`; `WorldShadeLowering.Spellings` derives the table from the aliases, so none is retyped);
+  `fract`/`frac` are the document's (`DocumentBuiltins.Canonical`). `min`/`max` stay the rule language's reductions:
+  a document value spells them `minimum`/`maximum`, a shade program reads both. **One `function` serves a document
+  value and a shade program** when it uses only words both read (the operators, `let … in`, `floor`, `round`, `sign`,
+  `fraction`, `clamp`, `hypotenuse`, `logarithm`, `pi`, `.x` to `.w` and `v[0]` to `v[3]`); the words that differ are
+  the stamp and the shade operations (shade only), the collection builtins, text, records and the integer family
+  (document only), and `length`, which counts an array's elements and is a shade vector's norm
+  ([the reference](../../../docs/reference/dsl.md#one-function-a-value-and-a-shade-program)). A value that hides a
+  function of its name (a template parameter, a `let`) is refused when called, naming both
+  (`DocumentLowering.ValueCalledAsFunction`).
 - **A `for` inside a rule body unrolls into the body.** A loop
   over an n-element array that declares `local $"name{i}" = …` compiles to a
   rule carrying n separate locals, `name0` through `name<n-1>`, each with its
