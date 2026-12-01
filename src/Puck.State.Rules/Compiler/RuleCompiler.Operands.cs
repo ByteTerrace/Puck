@@ -267,6 +267,31 @@ public static partial class RuleCompiler {
             );
         }
         if (operand.PoolField is { Binding: { } bindingName } bindingField) {
+            if (
+                (cell is null) &&
+                (context.FindRow(name: bindingName) is { EffectiveDomain: StateDomain.Window windowDomain } windowRow)
+            ) {
+                var windowOrdinal = ResolveRowOrdinal(context: context, name: bindingName);
+                var (windowField, valueKind) = ResolveWindowField(
+                    cell: bindingField.Field,
+                    key: bindingField.Field,
+                    row: windowRow,
+                    ruleName: site.RuleName,
+                    site: in site,
+                    window: windowDomain
+                );
+
+                return new ResolvedOperand(
+                    describe: name,
+                    operand: new WindowOperand(
+                        field: windowField,
+                        rowKind: windowRow.Kind,
+                        rowOrdinal: windowOrdinal,
+                        valueKind: valueKind,
+                        window: windowDomain
+                    )
+                );
+            }
             throw new RuleException(
                 detail: (context.TryInstanceBinding(binding: out _, name: bindingName)
                     ? $"pool binding '{bindingName}' has no field '{bindingField.Field}'"
