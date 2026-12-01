@@ -37,14 +37,10 @@ public static class AllocationWindow {
     /// <summary>The most windows one measurement opens.</summary>
     public const int MaximumWindows = 16;
 
-    // The runtime's AllocationSampled event: Microsoft-Windows-DotNETRuntime event 303 under AllocationSamplingKeyword.
-    private const int AllocationSampledEventId = 303;
-    private const long AllocationSamplingKeyword = 0x80000000000L;
-    // The runtime's mean sampling distance, and how many of them a diagnosis allocates before it stops.
-    private const long SamplingDistanceBytes = (100L * 1024L);
+    // How many of the runtime's sampling distances (RuntimeEvents.SamplingDistanceBytes) a diagnosis allocates before it
+    // stops.
     private const long DiagnosisIntervals = 16L;
     private const int MaximumDiagnosisRuns = (1 << 16);
-    private const string RuntimeSourceName = "Microsoft-Windows-DotNETRuntime";
     private const int SampledTypesNamed = 8;
 
     /// <summary>Gets the host's GC mode, as a verdict reports it: <c>workstation</c> or <c>server</c>, then
@@ -128,7 +124,7 @@ public static class AllocationWindow {
         var runs = ((int)Math.Clamp(
             max: MaximumDiagnosisRuns,
             min: 1L,
-            value: (SamplingDistanceBytes * DiagnosisIntervals).CeilingDivide(divisor: least)
+            value: (RuntimeEvents.SamplingDistanceBytes * DiagnosisIntervals).CeilingDivide(divisor: least)
         ));
 
         for (var run = 0; (run < runs); run++) {
@@ -198,38 +194,19 @@ public static class AllocationWindow {
         }
 
         protected override void OnEventSourceCreated(EventSource eventSource) {
-            if (string.Equals(
-                a: eventSource.Name,
-                b: RuntimeSourceName,
-                comparisonType: StringComparison.Ordinal
-            )) {
+            if (RuntimeEvents.IsRuntime(eventSource: eventSource)) {
                 EnableEvents(
                     eventSource: eventSource,
                     level: EventLevel.Informational,
-                    matchAnyKeyword: ((EventKeywords)AllocationSamplingKeyword)
+                    matchAnyKeyword: ((EventKeywords)RuntimeEvents.AllocationSamplingKeyword)
                 );
             }
         }
         protected override void OnEventWritten(EventWrittenEventArgs eventData) {
-            if ((eventData.EventId != AllocationSampledEventId) || (eventData.Payload is not { } payload) || (eventData.PayloadNames is not { } names)) {
-                return;
-            }
+            if (eventData.EventId != RuntimeEvents.AllocationSampledEventId) { return; }
 
-            var type = "?";
-            var bytes = 0L;
-
-            for (var index = 0; (index < names.Count); index++) {
-                switch (names[index]) {
-                    case "TypeName":
-                        type = ((payload[index] as string) ?? type);
-
-                        break;
-                    case "ObjectSize":
-                        bytes = Convert.ToInt64(value: payload[index], provider: System.Globalization.CultureInfo.InvariantCulture);
-
-                        break;
-                }
-            }
+            var type = ((RuntimeEvents.Field(eventData: eventData, name: "TypeName") as string) ?? "?");
+            var bytes = ((RuntimeEvents.Field(eventData: eventData, name: "ObjectSize") is { } size) ? Convert.ToInt64(value: size, provider: System.Globalization.CultureInfo.InvariantCulture) : 0L);
 
             lock (m_gate) {
                 m_samples.Add(item: (eventData.OSThreadId, type, bytes));

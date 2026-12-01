@@ -19,14 +19,10 @@ namespace Puck.Abstractions.Counting;
 /// during a collection misses it. Each pause is timed by the events' own timestamps: suspension from
 /// <c>GCSuspendEEBegin</c> to <c>GCSuspendEEEnd</c>, work from there to <c>GCRestartEEBegin</c>.</remarks>
 public static class CollectorWatch {
-    private const string RuntimeSourceName = "Microsoft-Windows-DotNETRuntime";
-    private const long GcKeyword = 0x1L;
-    private const long AllocationSamplingKeyword = 0x80000000000L;
     private const int GcStartEventId = 1;
     private const int RestartBeginEventId = 7;
     private const int SuspendEndEventId = 8;
     private const int SuspendBeginEventId = 9;
-    private const int AllocationSampledEventId = 303;
     // GCStart's Type and Reason values the reading counts: a blocking collection outside a background one, and a
     // collection the process induced (GC.Collect, forced or not).
     private const uint NonConcurrentType = 0u;
@@ -94,8 +90,8 @@ public static class CollectorWatch {
         }
 
         protected override void OnEventSourceCreated(EventSource eventSource) {
-            if (string.Equals(a: eventSource.Name, b: RuntimeSourceName, comparisonType: StringComparison.Ordinal)) {
-                EnableEvents(eventSource: eventSource, level: EventLevel.Informational, matchAnyKeyword: ((EventKeywords)(GcKeyword | AllocationSamplingKeyword)));
+            if (RuntimeEvents.IsRuntime(eventSource: eventSource)) {
+                EnableEvents(eventSource: eventSource, level: EventLevel.Informational, matchAnyKeyword: ((EventKeywords)(RuntimeEvents.GcKeyword | RuntimeEvents.AllocationSamplingKeyword)));
             }
         }
         protected override void OnEventWritten(EventWrittenEventArgs eventData) {
@@ -132,31 +128,18 @@ public static class CollectorWatch {
                         if ((depth == 2u) && (type == NonConcurrentType)) { m_reading = m_reading with { BlockingFull = (m_reading.BlockingFull + 1L) }; }
                         if (reason is InducedReason or InducedNotForcedReason) { m_reading = m_reading with { Induced = (m_reading.Induced + 1L) }; }
                         break;
-                    case AllocationSampledEventId:
-                        if ((Text(eventData: eventData, name: "TypeName") is { } name) && (Field(eventData: eventData, name: "ObjectSize") is var size)) {
+                    case RuntimeEvents.AllocationSampledEventId:
+                        if (RuntimeEvents.Field(eventData: eventData, name: "TypeName") is string name) {
                             // Each sample stands for about one sampling distance of allocation, whatever its own size.
-                            m_types[name] = (m_types.GetValueOrDefault(key: name) + Math.Max(val1: (long)size, val2: SamplingDistanceBytes));
+                            m_types[name] = (m_types.GetValueOrDefault(key: name) + Math.Max(val1: (long)Field(eventData: eventData, name: "ObjectSize"), val2: RuntimeEvents.SamplingDistanceBytes));
                         }
                         break;
                 }
             }
         }
-        private const long SamplingDistanceBytes = (100L * 1024L);
-
-        private static ulong Field(EventWrittenEventArgs eventData, string name) {
-            if ((eventData.Payload is not { } payload) || (eventData.PayloadNames is not { } names)) { return 0UL; }
-            for (var index = 0; (index < names.Count); index++) {
-                if (string.Equals(a: names[index], b: name, comparisonType: StringComparison.Ordinal)) { return Convert.ToUInt64(value: payload[index], provider: CultureInfo.InvariantCulture); }
-            }
-            return 0UL;
-        }
-        private static string? Text(EventWrittenEventArgs eventData, string name) {
-            if ((eventData.Payload is not { } payload) || (eventData.PayloadNames is not { } names)) { return null; }
-            for (var index = 0; (index < names.Count); index++) {
-                if (string.Equals(a: names[index], b: name, comparisonType: StringComparison.Ordinal)) { return payload[index] as string; }
-            }
-            return null;
-        }
+        // A numeric payload field, zero where the event carries none.
+        private static ulong Field(EventWrittenEventArgs eventData, string name) =>
+            ((RuntimeEvents.Field(eventData: eventData, name: name) is { } value) ? Convert.ToUInt64(value: value, provider: CultureInfo.InvariantCulture) : 0UL);
     }
 }
 
