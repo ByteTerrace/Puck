@@ -4934,26 +4934,6 @@ iteration is the first fundamental (the owner's ruling) · Next:
 what a shading edit still allocates and a reboot for an edit outside
 `PuckHotReload`.
 
-Shade-specialization findings from the 2060 partner, traced in the source but not run:
-
-- [medium] Reverting a shade edit recompiles it. A retired program's units are disposed (`PrepareShade`), so a
-  revert repeats reflection and pipeline creation, and the program shades interpreted meanwhile. Fix: park retired
-  units in a bounded least-recently-used table keyed by `SdfShadeKernels.Identity`, and publish a parked unit at
-  once.
-- [medium] Glass needs can go stale and are all-or-nothing.
-  - `GlassShadeIdentities` returns null when any host draw is glass, so every program gets the glass kernel.
-  - `PrepareShade`'s key and its change test leave out host draws.
-  - The glass-material walk is written twice.
-  - Fix: derive the identities from the host glass draws' own materials, never null, as one cached derivation.
-- [medium] The interpreted and specialized tiers can disagree.
-  - A component at lane 1 or above of a scalar reads 0 when interpreted (`SdfShadeHlsl`'s interpreter arm), but
-    reads the scalar itself when specialized.
-  - The specialized arm writes constants as literals the compiler may fold differently.
-  - Its stage hooks read data the interpreter reads from header words.
-  - `ShadeTierEquivalenceTests` covers only tree-lab programs, through a hand-written copy.
-  - Fix: generate both tiers' constant, parameter, input and component arms from one table. Then check with a
-    pinned-exposure still in each tier.
-
 The loop is an author's and a developer's, so it is built and timed on the
 lead machine in the lead's quiet window. A player install never builds the
 World (AGENTS.md, "The bars"), and what a player's boot costs is the player

@@ -35,7 +35,7 @@ standard module the lab, the gallery and any author compose.
   next-member scan over bit words (`BitWords.NextMember`, `NextAbsent`) replaces four copies. The standard gains
   `timers.puck` (a lapsing flag, which can hold a body's drive, and a repeating timer with a cue), which marks' ping
   now uses, and the rules lab (`worlds/debug/labs/rules.puck`) composes ordering, a capped sweep, a fixpoint group,
-  the timers and a drive hold. Its `puck test --reproduce` verdicts pass (the lead's run).
+  the timers and a drive hold. `puck test --reproduce` passes on the rules lab, board-games-stress and chess-tests.
 - **State solvers** (`jam-solvers`): a rule reading a row that only eases (a dynamics trait) is no longer judged every
   tick, since a rule reads the stored target; a rule reading an advancing clock stands until the clock's read value
   next moves (`StateAdvance.TryNextChange`), so the standard's `camera-on-wall`, `menu-read`, `boot-boost-off` and
@@ -54,3 +54,12 @@ standard module the lab, the gallery and any author compose.
   played the whole `gallery-quick` route against a `gallery-root` authority on the RTX 4070. Every correction lands in
   the carriers, every restore is inexact and the authority's clock falls behind the seat's, which the partner's
   prediction lane takes next.
+- **Shade edit loop** (`jam-shade`): retired specialized shade units park in a bounded `ContentAddressedLruCache`
+  (`ParkedShadeCapacity = 32`) keyed by `SdfShadeKernels.Identity` (cleared on interpreter change and device loss),
+  so reverting a shade edit publishes the parked unit at once with no recompile; `SdfWorldTables.HostGlassRevision`
+  and `UpdateGlassMaterials` derive glass shade programs and identities per host glass draw's own materials in one
+  cached walk (never null) and feed `PrepareShade`'s change key; `SdfShadeHlsl` generates both tiers' `Constant`,
+  `Parameter`, `Input` and `Component` arms from one `SpecialOps` table and routes all stage hooks through
+  `sdfShadeHeader`, with `ShadeTierEquivalenceTests` extended to execute the real generated HLSL over every shade
+  admitted by `gallery-root.puck` and `tree.puck`. Builds, shader regeneration, and the tree-lab edit-and-revert and
+  pinned-exposure tier stills wait for the lead.

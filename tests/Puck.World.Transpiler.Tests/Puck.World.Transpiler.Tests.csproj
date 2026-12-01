@@ -19,6 +19,7 @@
         <Using Include="Puck.State" />
     </ItemGroup>
     <ItemGroup>
+        <ProjectReference Include="../../src/Puck.SdfVm.Model/Puck.SdfVm.Model.csproj" />
         <ProjectReference Include="../../src/Puck.Transpiler/Puck.Transpiler.csproj" />
         <ProjectReference Include="../../src/Puck.World.Transpiler/Puck.World.Transpiler.csproj" />
         <ProjectReference Include="../../src/Puck.World.Schema/Puck.World.Schema.csproj" />
