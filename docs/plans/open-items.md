@@ -4218,10 +4218,11 @@ Companions, beside the protocol's steps:
   seat, is driven where it arrives instead of standing inert; the player's HUD
   notice on a refusal; driver grants keyed by placement or role group (the
   standard `companion` template's grants still name the population slot a
-  world hands it); the companion's lasting state in registers. `lane/companion-v1`
-  holds the prior art step 9 ports onto `WorldCompanionCustody.TryBinding`
-  (`TryRoleVerdict`, the `WorldRole` fields, the faerie split); keep the
-  branch until then.
+  world hands it); the companion's lasting state in registers. Step 9's prior
+  art (`TryRoleVerdict`, the `WorldRole` fields, the faerie split, ported onto
+  `WorldCompanionCustody.TryBinding`) was on a lane branch that is no longer on
+  the remote, so step 9 is built from this description; a partner's clone may
+  still hold a copy.
 - [medium] No law shows the federation correlation of custody steps
   (`WorldRemoteAuthority`'s `HopQuery`, `HopRequest`, `CustodyQuery` and
   `HopSettled`): two concurrent questions about different keys must not share

@@ -1123,8 +1123,9 @@ history, which is why thinning removes whole plants.
 
 G3a shares no files with V2a and V1a and runs beside them; G3b waits on moving
 blends publishing its margin. G4 is V2b and lands where the visibility plan
-places it. G5 is built on `lane/g5`, which is unmerged and far behind the
-integration branch; it lands on its windowed check after a merge: at flight B
+places it. G5 was built on a lane branch that is no longer on the remote, so it is
+rebuilt from this plan (a partner's clone may still hold a copy); it lands on
+its windowed check: at flight B
 facing the motion gallery through the stairwell wall, `world.rates` reads the
 gallery's exhibits at the floor tier with the query latency printed, a
 presented burst stepping into the gallery shows no exhibit pose staler than one
