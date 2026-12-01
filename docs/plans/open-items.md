@@ -682,7 +682,22 @@ and is reached through a portal on level 3 of the gallery:
     whose feed reaches the wrist screen or a HUD output.
   - **Shared work:** this builds on the camera-subjects lane (cameras that ride moving subjects, the in-world camera
     operator), so a filming companion is that operator, never a second one.
-  - **Proof:** a running route keeps everything moving at once.
+  - **Proof:** a running route keeps everything moving at once, including a long, continuous guided flight with the
+    camera chasing the companion: the lab's own version of the gallery fly-through below.
+- **Diegetic benchmark walkthroughs in the gallery** (the owner's request, the gallery integration the owner described):
+  the walkthroughs the benchmark relies on become things the world does, not a camera an instrument drives. There are
+  two routes, each played and measured as a benchmark route is today:
+  - **The player's route** goes around the gallery and exercises its interactions: lifts, the climbing wall, terminals,
+    the button and its net, seats, the toybox, the portals' mirrors.
+  - **The companion's fly-through** is a long, continuous flight past the gallery's most interesting and stressful
+    visual places (glass, reflections, the tree, the lit screens, the far views, the nets), with the camera chasing
+    the companion. It's tuned for covering the most visual stress per second, not for interaction.
+
+  Each route keeps the benchmark's instruments: frame statistics, conditions, the settled stamp, and counted work by
+  chapter. It builds on the companion lab, the camera-subjects lane (the camera riding a moving subject, the in-world
+  operator) and the cinematic shot (eased paths and timelines), and comes after them. Its look and feel draw on a
+  companion leading a player through a place in one unbroken shot, in Puck's own way, never a recreation of another
+  game's scene.
 - **Dense forest lab:** the debug world's forest (`worlds/debug/forest*.puck`
   and `forest.md`, with [dense landscapes](#dense-landscapes)) as a forest
   dense enough to stress instancing, streaming, shadows, foliage and its
