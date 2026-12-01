@@ -51,7 +51,7 @@ public static class WorldSessionRelay {
             if (session.Site is not WorldObservationSite.Screen screen) {
                 continue;
             }
-            var self = IsSelf(source: session.Source);
+            var self = (session.Source.Destination is WorldFaceRoutes.SelfDestination);
             var observation = session.Observation;
 
             into.Add(item: (self
@@ -85,13 +85,13 @@ public static class WorldSessionRelay {
 
         foreach (var screen in definition.Screens) {
             if ((screen.Index == session.Screen) && (screen.Source is WorldScreenSource.Session declared)) {
-                return ((!session.Self || IsSelf(source: declared)) ? declared : null);
+                return ((!session.Self || (declared.Destination is WorldFaceRoutes.SelfDestination)) ? declared : null);
             }
         }
         if (!WorldFaceCatalog.For(definition: definition).TryFindScreen(row: out var row, screenIndex: session.Screen) || (row.Source is not WorldScreenSource.Session faceSource)) {
             return null;
         }
-        if (!session.Self || IsSelf(source: faceSource)) {
+        if (!session.Self || (faceSource.Destination is WorldFaceRoutes.SelfDestination)) {
             return faceSource;
         }
 
@@ -100,7 +100,6 @@ public static class WorldSessionRelay {
             ? (WorldFaceRouting.Self(face: routed).Source as WorldScreenSource.Session)
             : null;
     }
-    private static bool IsSelf(WorldScreenSource.Session source) => string.Equals(a: source.Destination, b: WorldFaceRoutes.SelfDestination, comparisonType: StringComparison.Ordinal);
     /// <summary>Encodes a table.</summary>
     /// <param name="sessions">The table.</param>
     /// <returns>The record body.</returns>
