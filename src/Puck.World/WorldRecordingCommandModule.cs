@@ -86,13 +86,25 @@ internal sealed class WorldRecordingCommandModule(
         // sources were handed (the frozen factory has no per-session hook).
         m_clock.ResetEpochToNow();
 
+        // The track takes the presented surface's size, which can differ from the window's requested one (a window's
+        // frame and title bar take part of it); before any frame it falls back to the request.
+        var (presentedWidth, presentedHeight) = m_capture.LastSurfaceExtent;
+        // NV12 needs an even extent, so an odd one loses its last row or column.
+        var sourceWidth = (((presentedWidth > 0)
+            ? presentedWidth
+            : ((int)m_window.Value.Width)
+        ) & ~1);
+        var sourceHeight = (((presentedHeight > 0)
+            ? presentedHeight
+            : ((int)m_window.Value.Height)
+        ) & ~1);
         var created = RecordingSession.TryCreate(
             options: new RecordingSessionOptions {
                 AudioSourceFactory = m_audioSources,
                 Clock = m_clock,
                 Document = document,
-                SourceHeight = ((int)m_window.Value.Height),
-                SourceWidth = ((int)m_window.Value.Width),
+                SourceHeight = sourceHeight,
+                SourceWidth = sourceWidth,
                 VideoEncoderFactory = m_videoEncoders,
             },
             session: out var session,

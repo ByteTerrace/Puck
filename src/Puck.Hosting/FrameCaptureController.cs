@@ -25,7 +25,19 @@ public sealed class FrameCaptureController : IDisposable {
     private readonly Lock m_sync = new();
 
     private bool m_disposed;
+    private long m_lastExtent;
     private Session? m_session;
+
+    /// <summary>Gets the width and height, in pixels, of the last root surface offered for capture, armed or not; both
+    /// are zero before the first frame. A recording sizes its track from this, since the presented surface can differ
+    /// from the window's requested size.</summary>
+    public (int Width, int Height) LastSurfaceExtent {
+        get {
+            var packed = Interlocked.Read(location: ref m_lastExtent);
+
+            return (PackedIntPair.High(value: packed), PackedIntPair.Low(value: packed));
+        }
+    }
 
     /// <summary>Gets the armed sink, or <see langword="null"/> when idle.</summary>
     public ICaptureSink? CurrentSink {
@@ -176,6 +188,16 @@ public sealed class FrameCaptureController : IDisposable {
     /// <param name="context">The frame context the root rendered with (<see cref="RootFrame.Context"/>).</param>
     /// <param name="readback">The active presenter's optional GPU-surface readback capability.</param>
     public void Capture(Surface surface, in FrameContext context, IPresentSurfaceReadback? readback) {
+        if (!surface.IsEmpty) {
+            _ = Interlocked.Exchange(
+                location: ref m_lastExtent,
+                value: PackedIntPair.Pack(
+                    high: ((int)surface.Width),
+                    low: ((int)surface.Height)
+                )
+            );
+        }
+
         lock (m_sync) {
             if (
                 (m_session is not { Fault: null } session) ||

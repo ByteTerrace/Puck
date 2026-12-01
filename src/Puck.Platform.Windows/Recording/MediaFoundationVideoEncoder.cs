@@ -160,18 +160,38 @@ internal sealed class MediaFoundationVideoEncoder : IVideoEncoder {
                 m_fitScratch = new byte[fitBytes];
             }
 
-            PixelToNv12Converter.Fit(
-                destination: m_fitScratch,
-                height: m_height,
-                pixels: pixels,
-                sourceHeight: height,
-                sourceWidth: width,
-                width: m_width
+            // A frame at most one pixel larger each way is an odd extent trimmed to even: crop it, never resample.
+            var cropped = (
+                ((width - m_width) is 0 or 1) &&
+                ((height - m_height) is 0 or 1)
             );
+
+            if (cropped) {
+                for (var row = 0; (row < m_height); row++) {
+                    pixels.Slice(
+                        length: (m_width * 4),
+                        start: ((row * width) * 4)
+                    ).CopyTo(destination: m_fitScratch.AsSpan(
+                        length: (m_width * 4),
+                        start: ((row * m_width) * 4)
+                    ));
+                }
+            } else {
+                PixelToNv12Converter.Fit(
+                    destination: m_fitScratch,
+                    height: m_height,
+                    pixels: pixels,
+                    sourceHeight: height,
+                    sourceWidth: width,
+                    width: m_width
+                );
+            }
 
             if (!m_fitReported) {
                 m_fitReported = true;
-                Console.Error.WriteLine(value: $"[recording] frames arrive at {width}x{height}; fitted into the {m_width}x{m_height} track.");
+                Console.Error.WriteLine(value: $"[recording] frames arrive at {width}x{height}; {(cropped
+                    ? "cropped"
+                    : "fitted")} into the {m_width}x{m_height} track.");
             }
 
             pixels = m_fitScratch.AsSpan(
