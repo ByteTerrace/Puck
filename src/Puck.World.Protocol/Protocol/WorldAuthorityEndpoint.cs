@@ -200,10 +200,11 @@ public sealed class WorldAuthorityEndpoint : IDisposable {
         orientation = Quaternion.Identity;
         return false;
     }
-    /// <summary>Reads the pose a presentation draws an entity at this frame: its previous and current delivered poses
-    /// blended by <see cref="InterpolationAlpha"/>, the fraction the endpoint's own scene draws its bodies at, so a camera
-    /// following the entity moves with it every frame rather than at each delivered snapshot. Only while the complete
-    /// generation-addressed identity is still the active occupant.</summary>
+    /// <summary>Reads the pose a presentation draws an entity at this frame, the one its scene draws the body at
+    /// (<see cref="WorldSessionMirror.PresentedPosition"/>): a seat's own pose where one presents it, else its previous
+    /// and current delivered poses blended by <see cref="InterpolationAlpha"/>, so a camera following the entity moves
+    /// with it every frame rather than at each delivered snapshot. Only while the complete generation-addressed identity
+    /// is still the active occupant.</summary>
     /// <param name="entity">The entity's address.</param>
     /// <param name="position">The presented position, when this returns <see langword="true"/>.</param>
     /// <param name="orientation">The presented orientation, when this returns <see langword="true"/>.</param>
@@ -214,10 +215,8 @@ public sealed class WorldAuthorityEndpoint : IDisposable {
             m_mirror.IsActive(index: entity.Index) &&
             (m_mirror.Address(index: entity.Index) == entity)
         ) {
-            var alpha = m_mirror.InterpolationAlpha;
-
-            position = WorldPoseInterpolation.Position(previous: m_mirror.PreviousPosition(index: entity.Index), current: m_mirror.CurrentPosition(index: entity.Index), alpha: alpha);
-            orientation = Quaternion.Normalize(value: WorldPoseInterpolation.Orientation(previous: m_mirror.PreviousOrientation(index: entity.Index), current: m_mirror.CurrentOrientation(index: entity.Index), alpha: alpha));
+            position = m_mirror.PresentedPosition(index: entity.Index);
+            orientation = m_mirror.PresentedOrientation(index: entity.Index);
             return true;
         }
 
