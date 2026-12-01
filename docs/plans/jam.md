@@ -36,7 +36,13 @@ standard module the lab, the gallery and any author compose.
    removed.
    Fix it, triage the local suite's failures, re-run `gh workflow run azure.yml --ref lead/next -f deploy=false`, and
    merge once it and a bulk window are green.
-2. **Lighting reports and converges truthfully.** These reproduce on the RTX 4070, the RTX 2060 and the Steam Machine.
+2. **The AGB firmware becomes wholly ByteTerrace's.** `src/Puck.AdvancedGamingBrick/Firmware/entrypoint.s` adapts
+   its exception and IRQ structure from Cult-of-GBA/BIOS, and `math.c` takes its ArcTan coefficients from that
+   project's documentation. Rewrite the entry point from GBATEK's documented contract, and derive the coefficients
+   from a standard approximation. Then drop the upstream copyright from the firmware `LICENSE`, the file headers and
+   the provenance section of the firmware README, and take the firmware out of `THIRD-PARTY-NOTICES.md`. The README
+   already describes the result. Re-run the AGB firmware fixtures.
+3. **Lighting reports and converges truthfully.** These reproduce on the RTX 4070, the RTX 2060 and the Steam Machine.
    - Floor admission never fires: under a device budget below the fixed owners' total, `forced-jobs` stays 0 and
      refusals climb. The refusing owner is `sdf.gpu-work/probe` on the 4070 and `world shadows` on the 2060 and the
      Steam Machine.
@@ -49,15 +55,15 @@ standard module the lab, the gallery and any author compose.
    - On the Steam Machine the low-budget shadow lattice does not recover when the budget returns.
    - The gallery never settles at `gallery.time 0.6`, reading `moving-relight-behind` with the day held, on the 2060
      and the Steam Machine.
-3. **Gallery frame time.** The gallery is GPU-bound far over the bar: about 63 ms on the RTX 2060 and 51–61 ms on the
+4. **Gallery frame time.** The gallery is GPU-bound far over the bar: about 63 ms on the RTX 2060 and 51–61 ms on the
    Steam Machine. Probes, glass and views lead the Steam Machine's timing. The Steam Machine also draws stair-stepped
    sun-shadow edges in the light lab at the default budget.
-4. **State exposure for the table work.** `agy-odds` builds exact outcome odds and a proven-bound multiset fingerprint
+5. **State exposure for the table work.** `agy-odds` builds exact outcome odds and a proven-bound multiset fingerprint
    in `worlds/debug/labs/odds.puck`. When it hands back, a second lane exposes windowed aggregates (`SlidingAggregate`),
    evenly spread draws (`StratifiedShuffle`, `LowDiscrepancy`, `DigitalNetSampler`) and display fractions
    (`SimplestRational`) in a companion lab. Constraint solving (`BooleanSatisfiability`) is designed with the first
    puzzle-style table; event-stream patterns and set sketches (`BottomKSketch`) wait for a consumer.
-5. **The README** is finalized with the owner; its three shots are on `lead/next`.
+6. **The README** is finalized with the owner; its three shots are on `lead/next`.
 
 ## Landed
 

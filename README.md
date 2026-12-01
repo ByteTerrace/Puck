@@ -235,5 +235,11 @@ See [acknowledgments](ACKNOWLEDGMENTS.md) for the work Puck builds on, and the
 Puck is open source under the [Apache License 2.0](LICENSE.md). Anyone may use,
 modify, and redistribute it, commercially or not, on that license's terms.
 
-Separately licensed components, including the bundled GamingBrick firmware,
-retain their own terms; see the [license inventory](THIRD-PARTY-NOTICES.md).
+The firmware bundled with the emulated GamingBrick machines is ByteTerrace's own
+work, written from public hardware documentation with no retail BIOS image or
+code. It is dual-licensed: use it under the Apache License 2.0 or the MIT
+License, whichever you prefer, so it can travel with homebrew and other
+emulators.
+
+The third-party components Puck redistributes keep their own terms; the
+[license inventory](THIRD-PARTY-NOTICES.md) lists each one.
