@@ -3420,7 +3420,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 var candidate = candidates[(first + index)];
 
                 results[index] = Process(candidate: candidate, changes: changes, feedback: feedback, geometry: geometry, hits: hits, index: index, layout: layout, lighting: lighting,
-                    lights: lights, lows: lows, prepared: prepared?[index], scene: scene, sweep: sweep, hold: in hold);
+                    lights: lights, lows: lows, pass: pass, prepared: prepared?[index], scene: scene, sweep: sweep, hold: in hold);
             });
             if (GpuTrace is not null) {
                 committed = BeginRelightGpu(batch: batch, feedback: feedback, lighting: lighting);
@@ -3561,7 +3561,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // One probe of a batch: its placement and hit buffer, when it lacks a trace against the current geometry, then its
     // relight under the batch's lighting. An invalid probe takes no relight: no view reads it.
     private ProbeData Process(in Candidate candidate, int geometry, (int Geometry, ChangeTree? Tree)[] changes, Layout layout, Lighting lighting, (int X, int Y, int Z)[] lows,
-        SdfMeshIrradianceScene scene, bool feedback, ProbeBlock? hits, LightBlock lights, int index, int sweep, ProbeData? prepared, in ReaderEpochs<Reclaimable>.Hold hold) {
+        SdfMeshIrradianceScene scene, bool feedback, ProbeBlock? hits, LightBlock lights, int index, int sweep, int pass, ProbeData? prepared, in ReaderEpochs<Reclaimable>.Hold hold) {
         var cache = m_levels[candidate.Level].Cache;
         ProbeData probe;
 
@@ -3595,11 +3595,15 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         // under a lighting the clock moved, which keeps a moving light's correction tracking it; every other relight
         // holds the correction, so the bounce iteration under one lighting reads no sampling noise and converges as the
         // fixed rays alone do.
-        var reset = (candidate.Trace || (previous.Lighting == 0) || (previous.Lighting < lighting.Jump));
+        // A drain's first pass (pass == 0) starts every probe from no correction, history or draw count, as a fresh
+        // trace does, so a lighting-converged frame's light never depends on the sky, bounce or history earlier frames
+        // left in the cache.
+        var freshCorrection = (candidate.Trace || (pass == 0));
+        var reset = (freshCorrection || (previous.Lighting == 0) || (previous.Lighting < lighting.Jump));
         var sampled = (m_fillList || m_drainFill || (!reset && (previous.Lighting != lighting.Version)));
         var held = (reset ? 0 : previous.History);
         var history = (sampled ? Math.Min(val1: (held + 1), val2: SdfMeshProbeRelight.HistoryLimit) : held);
-        var draws = (sampled ? unchecked(previous.Draws + 1u) : previous.Draws);
+        var draws = (freshCorrection ? 0u : (sampled ? unchecked(previous.Draws + 1u) : previous.Draws));
 
         // A listed probe either traced against this geometry or holds hits no change since its own geometry reaches.
         probe = (probe with { Geometry = geometry, LightIndex = index, Moved = false, Sweep = sweep, Lighting = lighting.Version, LocalVersion = lighting.LocalVersion, LitAt = lighting.CapturedAt, Passes = passes, ShadingBlock = lights.Index,
@@ -3620,7 +3624,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 lows: lows, origin: origin, radiance: lights.Radiance(index: index), reuseLocal: reuseLocal, scene: scene, sky: lights.SkyLight(index: index), hold: in hold,
                 receiverReach: SurfaceReachOf(spacing: spacing), draw: probe.Draws, history: probe.SampledHistory,
                 correction: lights.Correction(index: index), skyCorrection: lights.SkyCorrection(index: index),
-                previous: (candidate.Trace || (previous.Shading is null)) ? null : previous);
+                previous: (freshCorrection || (previous.Shading is null)) ? null : previous);
             probe = (probe with { Moved = Moves(trace: candidate.Trace, previous: previous, radiance: lights.Radiance(index: index), sky: lights.SkyLight(index: index),
                 correction: lights.Correction(index: index), skyCorrection: lights.SkyCorrection(index: index)) });
         }

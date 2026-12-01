@@ -16,6 +16,7 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     if ((flags & 1u) == 0) { return; }
     bool reuse = (flags & 2u) != 0;
     bool traced = (flags & 4u) != 0;
+    bool clearCorrection = traced || ((flags & SDF_PROBE_RELIGHT_CLEAR_CORRECTION_FLAG) != 0u);
     uint cache = sdfProbeInput[input + 3] * SDF_PROBE_CACHE_WORDS + SDF_PROBE_CACHE_RESULT_WORD;
     bool device = (flags & 8u) != 0;
     uint before = device ? cache : input + SDF_PROBE_RELIGHT_PREVIOUS_WORD;
@@ -51,8 +52,8 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         // A history of zero holds the correction and drew no quarter (SdfMeshIrradiance.ProbeData.SampledHistory).
         float share = history == 0 ? 0 : 1.0 / float(history);
         float scale = SDF_PROBE_RELIGHT_RADIANCE_QUARTERS / total;
-        correction = lerp(traced ? 0 : keptCorrection, correction * scale, share);
-        skyCorrection = lerp(traced ? 0 : keptSkyCorrection, skyCorrection * scale, share);
+        correction = lerp(clearCorrection ? 0 : keptCorrection, correction * scale, share);
+        skyCorrection = lerp(clearCorrection ? 0 : keptSkyCorrection, skyCorrection * scale, share);
         [unroll] for (uint c = 0; c < 3; c++) {
             sdfProbeHitsRW[output + 3 * lane + c] = asuint(max(varying[c] + correction[c], 0));
             sdfProbeHitsRW[output + 18 + 3 * lane + c] = asuint(local[c]);
