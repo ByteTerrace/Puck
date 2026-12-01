@@ -10,8 +10,6 @@ namespace Puck.World;
 /// <param name="Numerical">Fixed-point and transform arithmetic uncertainty.</param>
 /// <param name="BakeHalfDiagonal">Half the rendered bake cell diagonal, when a baked mesh is compared.</param>
 public sealed record WorldDiagnosticBudget(double CollisionMargin, double ContactSkin, double Numerical, double BakeHalfDiagonal = 0) {
-    /// <summary>A shape-derived maximum inward error of a conservative collider. Never permits outward error.</summary>
-    public double ConservativeInset { get; init; }
     /// <summary>The rest band a rigid support settles within past the contact skin
     /// (<c>WorldPopulation.RigidRestBand</c>), in metres; zero for any other body.</summary>
     public double RestBand { get; init; }
