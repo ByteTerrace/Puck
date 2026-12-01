@@ -228,9 +228,7 @@ internal sealed partial class PlayerCommandModule {
             var joinReply = instance.Server.ApplySession(request: new SessionRequest.Join(
                 Principal: context.Principal,
                 Slot: WorldPopulation.EntityFromDisplay(number: instanceSlot),
-                IdentityName: instanceIdentity,
-                WireProtocolKey: WorldProtocol.WireProtocolKey
-            ));
+                IdentityName: instanceIdentity            ));
 
             return (joinReply.Accepted
                 ? new CommandResult(Output: $"[player.join: '{instance.Name}' seat {instanceSlot} entered{((instanceIdentity is null)

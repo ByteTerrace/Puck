@@ -26,9 +26,7 @@ public sealed class CrossingRecoveryLawTests {
         Assert.True(condition: server.ApplySession(request: new Puck.World.Protocol.SessionRequest.Join(
             IdentityName: null,
             Principal: Puck.Commands.Principal.Seat(slot: 0),
-            Slot: 0,
-            WireProtocolKey: Puck.World.Protocol.WorldProtocol.WireProtocolKey
-        )).Accepted);
+            Slot: 0        )).Accepted);
 
         var failure = Assert.Throws<InvalidOperationException>(testCode: () => restarted.Host.RecoverCrossings(
             row: restarted.Destination.Instance,

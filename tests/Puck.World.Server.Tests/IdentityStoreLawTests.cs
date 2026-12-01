@@ -176,7 +176,7 @@ public sealed class IdentityStoreLawTests {
         using var fixture = Fixtures.FreshServer(definition: document);
 
         Assert.True(condition: fixture.Server.Profiles.ReplaceFromSync(document: IdentityDocument(id: Character, homeScoped: null), reason: out var adopted), userMessage: adopted);
-        Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(IdentityName: Character, Principal: Principal.Seat(slot: 0), Slot: 0, WireProtocolKey: WorldProtocol.WireProtocolKey)).Accepted);
+        Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(IdentityName: Character, Principal: Principal.Seat(slot: 0), Slot: 0)).Accepted);
 
         var identity = Assert.IsType<WorldIdentity>(@object: fixture.Server.Profiles.FindById(id: Character));
 

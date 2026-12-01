@@ -91,9 +91,7 @@ public sealed class CueLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             seat,
             seat.Index,
-            null,
-            WorldProtocol.WireProtocolKey
-        )).Accepted);
+            null        )).Accepted);
         Assert.NotNull(@object: fixture.Server.Body(index: BallIndex));
 
         return fixture;

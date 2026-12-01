@@ -43,9 +43,7 @@ internal sealed class CompanionRows : IDisposable {
             Assert.True(condition: Home.Server.ApplySession(request: new SessionRequest.Join(
                 IdentityName: null,
                 Principal: Principal.Seat(slot: slot),
-                Slot: slot,
-                WireProtocolKey: WorldProtocol.WireProtocolKey
-            )).Accepted);
+                Slot: slot            )).Accepted);
         }
         // A retained row stays up when its last body leaves (a persistent world), so a law that compares every
         // authority's state after each step always finds it running.

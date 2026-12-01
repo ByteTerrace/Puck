@@ -299,9 +299,7 @@ public sealed partial class WorldSiloCrossingRecoveryLawTests {
             ? rowA.Server.ApplySession(request: new SessionRequest.Join(
                 IdentityName: null,
                 Principal: Principal.Seat(slot: travelerSlot),
-                Slot: travelerSlot,
-                WireProtocolKey: WorldProtocol.WireProtocolKey
-            )).Accepted
+                Slot: travelerSlot            )).Accepted
             : rowA.Server.Population.TryAdmitRemotePeerAt(
             slot: Slot,
             source: IntentSource.Live,
@@ -320,9 +318,7 @@ public sealed partial class WorldSiloCrossingRecoveryLawTests {
             Assert.True(condition: rowA.Server.ApplySession(request: new SessionRequest.Join(
                 IdentityName: null,
                 Principal: Principal.Seat(slot: 1),
-                Slot: 1,
-                WireProtocolKey: WorldProtocol.WireProtocolKey
-            )).Accepted);
+                Slot: 1            )).Accepted);
         }
         var checkpoint = original.CheckpointNowAsync(
             source,

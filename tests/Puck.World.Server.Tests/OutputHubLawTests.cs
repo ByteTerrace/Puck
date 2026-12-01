@@ -145,9 +145,7 @@ public sealed class OutputHubLawTests {
         _ = fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: actor,
             Slot: actor.Index,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        ));
+            IdentityName: null        ));
 
         // Stamp body 0 with a hard-teleport continuity hint through the ordinary authoritative door — the ONE-SHOT
         // flag BuildSnapshot's ordinary (consuming) path is due to report on the NEXT tick's broadcast.

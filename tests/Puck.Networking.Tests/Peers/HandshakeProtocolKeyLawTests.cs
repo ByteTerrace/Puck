@@ -4,12 +4,12 @@ using Xunit;
 
 namespace Puck.Networking.Tests.Peers;
 
-/// <summary>The Hello offer opens with the peer wire contract's protocol key, and a peer that offers another key is
-/// refused <see cref="PeerRefusal.ProtocolMismatch"/> before its key or challenge is looked at. Runs over an in-memory
-/// connection pair with the law standing in for the far side.</summary>
+/// <summary>The Hello offer opens with the peer's wire identity, and a peer that offers another is refused
+/// <see cref="PeerRefusal.IdentityMismatch"/>, naming both, before its key or challenge is looked at. Runs over an
+/// in-memory connection pair with the law standing in for the far side.</summary>
 public sealed class HandshakeProtocolKeyLawTests {
     [Fact]
-    public async Task TheOfferCarriesTheProtocolKeyAndAnotherKeyIsRefusedAsAProtocolMismatch() {
+    public async Task TheOfferCarriesTheWireIdentityAndAnotherIsRefusedAsAnIdentityMismatch() {
         var ct = TestContext.Current.CancellationToken;
         var identityA = PeerIdentity.Create();
 
@@ -64,13 +64,14 @@ public sealed class HandshakeProtocolKeyLawTests {
         var thrown = await Assert.ThrowsAsync<PeerRefusedException>(testCode: () => dialing.WaitAsync(cancellationToken: ct));
 
         Assert.Equal(
-            expected: PeerRefusal.ProtocolMismatch,
+            expected: PeerRefusal.IdentityMismatch,
             actual: thrown.Failure.Refusal
         );
-        Assert.Contains(
-            actualString: thrown.Failure.Detail,
-            expectedSubstring: "offered protocol key"
+        Assert.Equal(
+            expected: PeerWireProtocol.DescribeIdentityMismatch(offered: (PeerWireProtocol.ProtocolKey ^ 1UL), own: PeerWireProtocol.ProtocolKey),
+            actual: thrown.Failure.Detail
         );
+        Assert.True(condition: PeerWireProtocol.IsIdentityMismatch(exception: thrown, failure: out _));
         Assert.Empty(collection: peerA.Links);
     }
 }

@@ -52,6 +52,11 @@ public enum WireRefusal : byte {
     /// <summary>The lane's per-request deadline expired once the request write began — no response arrived, or the
     /// write itself never completed; the detail says which.</summary>
     RequestTimedOut,
+
+    /// <summary>The peer runs a build whose wire identity differs from this one's
+    /// (<see cref="Peers.PeerRefusal.IdentityMismatch"/>); the detail names both. No reconnect can change it, so the
+    /// request was not sent and the peer is not dialed again.</summary>
+    IdentityMismatch,
 }
 /// <summary>One named transport refusal plus narration suitable for a console or error frame.</summary>
 /// <param name="Refusal">The stable refusal name.</param>

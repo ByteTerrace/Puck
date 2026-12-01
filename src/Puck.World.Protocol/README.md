@@ -79,9 +79,7 @@ the command router to the wire; `GrantSubjectKind.Region`/`Seat` and
 `WorldGrant.EventBudget` are the world-events feed's grant vocabulary, both
 untrusted-principal-only), `ChannelPolicy.cs` (in Schema: the reach and
 consent masks the co-driving fold consumes), `SessionRequest.cs` (join/leave/
-profile/population, with a `WireProtocolKey` checked against
-`WorldProtocol.WireProtocolKey`—a mismatched client is rejected in the
-reply, never silently admitted), `WorldSnapshot.cs` (the per-tick pose
+profile/population), `WorldSnapshot.cs` (the per-tick pose
 delivery—poses flow OUT only—and `WorldObserverDisclosureEvaluation`, the
 per-observer disclosure-policy evaluation over a live `EntitySnapshot`),
 `WorldComposition.cs` and `WorldSessionLever.cs` (the composition and
@@ -93,7 +91,10 @@ names on-disk content), and `WorldSubmissionResult.cs`.
 A session lever carries four presentation-only value lanes, A through D. The
 shadow policy uses one `shadow-slots` delivery for its stable slots, fade
 slots, duration and overflow policy, so a preset never publishes a partial
-shadow configuration. The strict World wire key is `PUCKWRL4`.
+shadow configuration. The interactive dialect key is `PUCKWRLD`; whether two
+builds can talk at all is decided beneath every dialect, by the peer
+handshake's wire identity (`WorldWire.Identity`), which `WireIdentityGenerator`
+derives from this assembly and every other wire source.
 
 `WorldSubmissionCodec.cs` is the single encoder/decoder owner for each of the
 thirteen payload leaves (`TryEncodeCommittedMutation`/`TryDecodeCommittedMutation`
@@ -114,9 +115,8 @@ refused like any other undeclared value. `WorldFrameCodec.cs` wraps a leaf as li
 `Puck.Networking`'s transport-neutral frame grammar; malformed caller state
 and bytes return a `WorldCodecRefusal` name. Loopback always round-trips
 through that frame. `Puck.World.Server`'s `WorldFederationCodec` is the
-second surface built on `Puck.Networking`'s reader/writer. The opaque
-`WorldProtocol.WireProtocolKey` is checked by `WorldHelloDoor` and echoed by
-`Join`; it is deliberately unrelated to replay-tape magic and guest-ABI pins.
+second surface built on `Puck.Networking`'s reader/writer. The dialect key
+`WorldProtocol.WireProtocolKey` is checked by `WorldHelloDoor`; it is deliberately unrelated to replay-tape magic and guest-ABI pins.
 `WorldServerEvent.cs` declares the server-authored peer admission/disconnect
 records; they are ordered events, never client submission payloads.
 

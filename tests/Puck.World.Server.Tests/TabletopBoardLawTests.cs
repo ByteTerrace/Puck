@@ -893,9 +893,7 @@ public sealed class TabletopBoardLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             left,
             left.Index,
-            null,
-            WorldProtocol.WireProtocolKey
-        )).Accepted);
+            null        )).Accepted);
 
         var body = fixture.Server.Body(index: 0)!;
 
@@ -942,9 +940,7 @@ public sealed class TabletopBoardLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             left,
             left.Index,
-            null,
-            WorldProtocol.WireProtocolKey
-        )).Accepted);
+            null        )).Accepted);
 
         var body = fixture.Server.Body(index: 0)!;
 
@@ -1058,9 +1054,7 @@ public sealed class TabletopBoardLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             left,
             left.Index,
-            null,
-            WorldProtocol.WireProtocolKey
-        )).Accepted);
+            null        )).Accepted);
 
         var body = fixture.Server.Body(index: 0)!;
 

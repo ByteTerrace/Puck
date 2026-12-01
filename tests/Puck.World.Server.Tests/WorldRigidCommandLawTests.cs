@@ -68,9 +68,7 @@ public sealed class WorldRigidCommandLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             seat,
             seat.Index,
-            null,
-            WorldProtocol.WireProtocolKey
-        )).Accepted);
+            null        )).Accepted);
 
         var body = fixture.Server.Body(index: 0)!;
 
@@ -203,9 +201,7 @@ public sealed class WorldRigidCommandLawTests {
         Assert.True(condition: control.Server.ApplySession(request: new SessionRequest.Join(
             seat,
             seat.Index,
-            null,
-            WorldProtocol.WireProtocolKey
-        )).Accepted);
+            null        )).Accepted);
 
         var controlBall = control.Server.Body(index: 0)!;
 
@@ -223,9 +219,7 @@ public sealed class WorldRigidCommandLawTests {
         Assert.True(condition: shrunk.Server.ApplySession(request: new SessionRequest.Join(
             seat,
             seat.Index,
-            null,
-            WorldProtocol.WireProtocolKey
-        )).Accepted);
+            null        )).Accepted);
 
         var shrunkBall = shrunk.Server.Body(index: 0)!;
 
@@ -256,9 +250,7 @@ public sealed class WorldRigidCommandLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             seat,
             seat.Index,
-            null,
-            WorldProtocol.WireProtocolKey
-        )).Accepted);
+            null        )).Accepted);
 
         var ball = fixture.Server.Body(index: 0)!;
 
@@ -310,9 +302,7 @@ public sealed class WorldRigidCommandLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             seat,
             seat.Index,
-            null,
-            WorldProtocol.WireProtocolKey
-        )).Accepted);
+            null        )).Accepted);
 
         var ball = fixture.Server.Body(index: 0)!;
 
@@ -380,9 +370,7 @@ public sealed class WorldRigidCommandLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             seat,
             seat.Index,
-            null,
-            WorldProtocol.WireProtocolKey
-        )).Accepted);
+            null        )).Accepted);
 
         var ball = fixture.Server.Body(index: 0)!;
         var ceiling = FixedQ4816.FromDouble(value: 20d);
@@ -431,9 +419,7 @@ public sealed class WorldRigidCommandLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             seat,
             seat.Index,
-            null,
-            WorldProtocol.WireProtocolKey
-        )).Accepted);
+            null        )).Accepted);
 
         var ball = fixture.Server.Body(index: 0)!;
         var nearMaximum = FixedQ4816.FromRawBits(value: (long.MaxValue - 32L));
@@ -520,9 +506,7 @@ public sealed class WorldRigidCommandLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             seat,
             seat.Index,
-            null,
-            WorldProtocol.WireProtocolKey
-        )).Accepted);
+            null        )).Accepted);
 
         var ball = fixture.Server.Body(index: 0)!;
 

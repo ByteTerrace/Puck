@@ -65,9 +65,7 @@ public sealed class EngageAuthorityLawTests {
         _ = fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: actor,
             Slot: actor.Index,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        ));
+            IdentityName: null        ));
 
         // The actor's own wildcard goes FIRST, so its later hold over the target is the one fact that moves. The
         // composition is then established under CONSOLE's authority (seeded Control/all), which leaves the actor
@@ -132,9 +130,7 @@ public sealed class EngageAuthorityLawTests {
         _ = fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: actor,
             Slot: actor.Index,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        ));
+            IdentityName: null        ));
 
         // Strip the boot-seeded wildcard FIRST — without this, CheckEngage would allow the denied case through via
         // WildcardHold and the law would prove nothing (README.md red-line #2: every test must fail for a real

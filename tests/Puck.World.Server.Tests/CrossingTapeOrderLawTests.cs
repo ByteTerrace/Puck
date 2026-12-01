@@ -128,9 +128,7 @@ public sealed partial class CrossingTapeOrderLawTests {
                 Assert.True(condition: Source.Server.ApplySession(request: new SessionRequest.Join(
                     IdentityName: null,
                     Principal: Principal.Seat(slot: slot),
-                    Slot: slot,
-                    WireProtocolKey: WorldProtocol.WireProtocolKey
-                )).Accepted);
+                    Slot: slot                )).Accepted);
             }
 
             var name = $"order-{Guid.NewGuid():N}";

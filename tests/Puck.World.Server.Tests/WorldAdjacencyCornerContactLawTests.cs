@@ -190,9 +190,7 @@ public sealed class WorldAdjacencyCornerContactLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             actor,
             actor.Index,
-            null,
-            WorldProtocol.WireProtocolKey
-        )).Accepted);
+            null        )).Accepted);
 
         return new SeamWalker(
             fixture: fixture,
@@ -258,9 +256,7 @@ public sealed class WorldAdjacencyCornerContactLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             actor,
             actor.Index,
-            null,
-            WorldProtocol.WireProtocolKey
-        )).Accepted);
+            null        )).Accepted);
         fixture.Server.Body(index: actor.Index)!.Pose(
             pitchRadians: 0f,
             rollRadians: 0f,

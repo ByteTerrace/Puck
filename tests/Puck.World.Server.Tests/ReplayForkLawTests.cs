@@ -185,9 +185,7 @@ public sealed class ReplayForkLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: Principal.Seat(slot: 0),
             Slot: 0,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            IdentityName: null        )).Accepted);
         Assert.True(
             condition: tape.TryBeginRecording(
                 name: parent,
@@ -356,9 +354,7 @@ public sealed class ReplayForkLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: Principal.Seat(slot: 0),
             Slot: 0,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            IdentityName: null        )).Accepted);
         Assert.True(
             condition: tape.TryBeginRecording(
                 name: parent,

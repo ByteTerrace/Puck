@@ -13,14 +13,11 @@ namespace Puck.World.Protocol;
 /// <param name="Principal">The acting identity the request is attributed to.</param>
 public abstract record SessionRequest(Principal Principal) {
     /// <summary>Joins a player: a named <see cref="IdentityName"/> joins directly active on it, a null one joins pending
-    /// (a profile is chosen, then confirmed). A <see cref="Slot"/> of -1 takes the next free slot. The
-    /// <paramref name="WireProtocolKey"/> is checked against <see cref="WorldProtocol.WireProtocolKey"/> — a mismatch is rejected
-    /// with a reason.</summary>
+    /// (a profile is chosen, then confirmed). A <see cref="Slot"/> of -1 takes the next free slot.</summary>
     /// <param name="Principal">The acting identity.</param>
     /// <param name="Slot">The 0-based slot to join, or -1 for the next free slot.</param>
     /// <param name="IdentityName">The owned-world identity to seat on, or <see langword="null"/> to join pending.</param>
-    /// <param name="WireProtocolKey">The client's <see cref="WorldProtocol.WireProtocolKey"/> echo.</param>
-    public sealed record Join(Principal Principal, int Slot, string? IdentityName, ulong WireProtocolKey) : SessionRequest(Principal);
+    public sealed record Join(Principal Principal, int Slot, string? IdentityName) : SessionRequest(Principal);
     /// <summary>Removes a scripted or device player, unmapping its devices and freeing its profile (slot 0 never leaves).</summary>
     /// <param name="Principal">The acting identity.</param>
     /// <param name="Slot">The 0-based slot to free.</param>

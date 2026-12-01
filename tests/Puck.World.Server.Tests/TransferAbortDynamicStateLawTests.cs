@@ -27,9 +27,7 @@ public sealed class TransferAbortDynamicStateLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: actor,
             Slot: actor.Index,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            IdentityName: null        )).Accepted);
 
         var population = fixture.Server.Population;
         var body = fixture.Server.Body(index: actor.Index)!;

@@ -1,4 +1,3 @@
-using Puck.Networking;
 using Puck.World.Server;
 
 namespace Puck.World;
@@ -48,19 +47,10 @@ public sealed partial class WorldRemoteAuthority {
         var output = session.Output;
 
         request = request with { Continuation = session.Lineage.Lend(owner: relay) };
-        await using var stream = await upstream.m_network.ConnectAsync(
-            upstream.m_route.Endpoint,
-            ct
-        ).ConfigureAwait(continueOnCapturedContext: false);
-
-        await HandshakeWireFormat.WriteHelloAsync(
+        await using var stream = await upstream.OpenFederationStreamAsync(
+            authenticator: upstream,
             ct: ct,
-            key: WorldFederationCodec.WireKey,
-            stream: stream
-        ).ConfigureAwait(continueOnCapturedContext: false);
-        await upstream.AuthenticateAsync(
-            ct: ct,
-            stream: stream
+            endpoint: upstream.m_route.Endpoint
         ).ConfigureAwait(continueOnCapturedContext: false);
         await WorldFederationCodec.WriteRequestAsync(
             stream,

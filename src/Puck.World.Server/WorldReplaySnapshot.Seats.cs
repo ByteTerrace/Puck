@@ -20,9 +20,7 @@ public sealed partial class WorldReplaySnapshot {
             _ = server.ApplySession(request: new SessionRequest.Join(
                 Principal: Principal.Seat(slot: seat.Slot),
                 Slot: seat.Slot,
-                IdentityName: seat.Profile?.Name,
-                WireProtocolKey: WorldProtocol.WireProtocolKey
-            ));
+                IdentityName: seat.Profile?.Name            ));
 
             if (seat.Profile is not { } pin) {
                 continue;

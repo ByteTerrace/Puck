@@ -14,8 +14,7 @@ public sealed partial class CompanionCrossingLawTests {
             Destination: rows.B.Server,
             Hook: () => {
                 Assert.True(rows.Home.Server.ApplySession(new SessionRequest.Join(
-                    IdentityName: null, Principal: Principal.Seat(0), Slot: 0,
-                    WireProtocolKey: WorldProtocol.WireProtocolKey)).Accepted);
+                    IdentityName: null, Principal: Principal.Seat(0), Slot: 0)).Accepted);
                 var key = rows.Records(rows.B).OfType<WorldCrossingRecord.Lease>().Last().Key;
                 rows.B.Server.AbortTransfer(key.SourceAuthority, key.TransferId);
             }));

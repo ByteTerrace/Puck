@@ -492,9 +492,7 @@ public sealed partial class PlayerRoster : IInputSlotResolver, IPrincipalResolve
             request: new SessionRequest.Join(
                 Principal: actingPrincipal,
                 Slot: slot,
-                IdentityName: profile.Name,
-                WireProtocolKey: WorldProtocol.WireProtocolKey
-            ),
+                IdentityName: profile.Name            ),
             completion: reply => {
                 if (!reply.Accepted) {
                     WorldClientDiagnostics.Report(channel: "player.join", text: $"denied: {reply.Reason}");
