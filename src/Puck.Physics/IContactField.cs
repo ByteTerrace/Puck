@@ -55,8 +55,9 @@ public interface IContactField {
             volumes: volumes
         );
     /// <summary>Collects every static surface a body volume lies within a margin of, at a fixed pose, one exact query
-    /// per surface (<see cref="FixedStaticContactSolver.CollectContacts"/>). A provider that cannot answer per surface (a
-    /// signed-distance field, a cross-authority merge) declines with a negative count, and the caller probes by sweep.</summary>
+    /// per surface (<see cref="FixedStaticContactSolver.CollectContacts"/>). A provider that cannot answer per surface (the
+    /// world-wide signed-distance field, a cross-authority merge, a field collider whose solve proves nothing there)
+    /// declines with a negative count, and the caller probes by sweep.</summary>
     /// <param name="position">The body's world position.</param>
     /// <param name="orientation">The body's world orientation.</param>
     /// <param name="volume">The body-local convex volume.</param>

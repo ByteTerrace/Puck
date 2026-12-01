@@ -3537,18 +3537,17 @@ left worse, then the valley sectors' buried colliders.
 
 ### Rigid bodies and physics
 
-Owner: physics lane · ordinary · Next: per-surface contacts over a field
-collider, then the lifecycle lows as one pass.
+Owner: physics lane · ordinary · Next: the joint constraint, then the
+lifecycle lows as one pass.
 
 - [low · unconfirmed] A field lattice's travel resistance may stand stale
   when lattices reinstall without the population rebuilding. Reinstall a lattice under a
   walking body and read its path.
-- [medium] A rigid body near a field collider generates its contacts by sweep:
-  `FixedStaticContactSolver.CollectContacts` declines when a field collider
-  lies within the step's reach, and `WorldBody.ProbeRigidSurface` sweeps the
-  predicted motion. The game tables carry relief, so a knocked Go stone costs
-  dozens of queries a tick. Answer per surface over a field collider; done
-  when the Go knock scene counts about one exact query per candidate pair.
+- [low] A rigid piece thinner than two contact skins (a Go stone under the
+  standard's 2 cm skin) still stands part of the skin off a static surface:
+  `FixedBodyColliderVolume.Inset` gives up at most half of each length.
+  Answer it where the skin is chosen (a skin per body family, or one sized to
+  the smallest piece a world places), not by insetting further.
 - [medium] The SDF field counters still count through the shared atomic
   `WorkCounterSet` on per-query paths: `SdfFieldEvaluator.PointWork`
   (`PointEvaluations` and `PointInstructions` per point walk,
