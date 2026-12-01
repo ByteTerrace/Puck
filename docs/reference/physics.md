@@ -590,7 +590,7 @@ that core's centre (`FixedPairManifoldSlot.TrackedA`, `TrackedB`) rather than
 the material point at the contact, which rolling turns up off the surface: a
 rolling ball keeps its height and its load through the step. A rigid body
 meets static surfaces with its volume inset by the world's contact skin
-(`FixedBodyColliderVolume.Inset`, `WorldBody.RigidStaticVolume`), so the skin
+(`FixedBodyColliderVolume.Inset`, `WorldBody.StaticContactVolumes`), so the skin
 every static query keeps puts its own surface, not a shell a skin out, on the
 floor; body pairs keep no skin and meet the full volume. A manifold's points
 are solved together (each takes an equal share of what it asks for from the

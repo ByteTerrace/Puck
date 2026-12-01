@@ -235,12 +235,14 @@ witness after `kinematics:`. `worlds/debug/tree-walk-tests.puck` plays the
   handles only locomotion neighbours.
 - **A rigid body meets static surfaces with its skin-inset volume.** Every static
   query keeps `collision.contactSkin` between a volume and a surface, so a rigid
-  body asks with `WorldBody.RigidStaticVolume` (its volume through
-  `FixedBodyColliderVolume.Inset`), and its drawn surface, not a shell a skin
-  out, rests on the floor. The probe (`ProbeRigidSurface`, both its per-surface
-  query and its sweep) and the guard sweep (`CommitRigidStep`) ask with it; a new
-  static query for a rigid body asks with it too, or that body reads a skin into
-  its floor. Surface anchors and body pairs keep the full volume
+  body asks with `WorldBody.StaticContactVolumes` (its volume through
+  `FixedBodyColliderVolume.Inset`, the skin handed in by
+  `SetContactConfiguration`), and its drawn surface, not a shell a skin out,
+  rests on the floor. The probe (`ProbeRigidSurface`, both its per-surface query
+  and its sweep), the guard sweep (`CommitRigidStep`), a carried follow, the
+  release check (`IsPenetratingStaticGeometry`) and a continuum arrival ask with
+  it; a new static query for a rigid body asks with it too, or that body reads a
+  skin into its floor. Surface anchors and body pairs keep the full volume
   (`RigidContactShape`). A part thinner than two skins insets by half its
   thickness and still stands the rest off.
 - **A round side is followed by its core.** Every candidate names each side's core
