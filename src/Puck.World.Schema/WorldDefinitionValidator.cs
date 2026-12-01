@@ -1002,6 +1002,10 @@ public static partial class WorldDefinitionValidator {
             defaults: definition.PlayerDefaults,
             errors: errors
         );
+        ValidateAvatars(
+            definition: definition,
+            errors: errors
+        );
         ValidateEditor(
             definition: definition,
             errors: errors

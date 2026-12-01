@@ -76,6 +76,30 @@ function playerAvatar(name, body, suits = [], worn = null, companion = null) = {
 // The form an avatar's body is born in.
 function wornForm(avatar) = first(avatar.forms, f => (f.value == avatar.worn), avatar.body)
 
+// The worn-suit register's values of the forms granting an action (actions.puck's names: "jetpack", "dash", …), so a
+// rule asks whether a body's form grants it rather than listing the suits that do:
+//
+//   when any(formsGranting(avatar, "jetpack"), v => bodyState(each, suit) == v)
+function formsGranting(avatar, action) = map(
+  filter(avatar.forms, f => any(f.actions, a => (a.name == action))),
+  f => f.value
+)
+
+// The body registers every form's actions use, declared once.
+function avatarRegisters(avatar) = distinct(flatMap(avatar.forms, f => flatMap(f.actions, a => a.registers)))
+
+// The avatar as the module the world exports (seatDefaults.avatars): the kit and look its body is born in, every kit and
+// look its forms wear, and the registers they and the worn-suit selectors read. A character claiming it carries these
+// rows into every world that admits them (the engine's avatar install).
+function avatarExport(avatar) = {
+  name: avatar.name
+  kit: wornForm(avatar).kit
+  look: wornForm(avatar).look
+  kits: distinct(map(avatar.forms, f => f.kit))
+  looks: distinct(map(avatar.forms, f => f.look))
+  registers: concat(map(avatarRegisters(avatar), r => r.name), ((length(avatar.suits) > 0) ? ["suit"] : []))
+}
+
 // What a form's kit holds, rests under and moves at, read from its actions.
 function formRestore(form) = first(form.actions, a => (a.restore != null), a => a.restore, null)
 function formSpeed(form) = first(
@@ -125,12 +149,20 @@ template player(avatar, rig = "player-camera", wall = wallFraming(), focus = nul
 
   // A correction of a player's body under a metre (the authority's, or a remote seat's own prediction) eases out;
   // a wider one is a jump and shows at once.
-  motion { moveSpeed: 0.01, turnSpeed: 0.01, maxSmoothError: 1 }
+  motion {
+    moveSpeed: 0.01
+    turnSpeed: 0.01
+    maxSmoothError: 1
+  }
 
   defaultSeatKit: $"{worn.kit}"
 
+  seatDefaults {
+    avatars [avatarExport(avatar)]
+  }
+
   state {
-    body: distinct(flatMap(avatar.forms, f => flatMap(f.actions, a => a.registers)))
+    body: avatarRegisters(avatar)
   }
 
   if length(avatar.suits) > 0 {
@@ -146,8 +178,11 @@ template player(avatar, rig = "player-camera", wall = wallFraming(), focus = nul
     }
   }
 
+  // Forms naming one kit share it: one compiled kit, and a switch between them recompiles nothing.
   for form in avatar.forms {
-    playerKit(form)
+    if form.name == first(avatar.forms, f => (f.kit == form.kit), form).name {
+      playerKit(form)
+    }
   }
 
   looks {

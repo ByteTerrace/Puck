@@ -36,24 +36,9 @@
                     "type": "number"
                   },
                   "envelope": {
+                    "$ref": "./common.schema.json#/$defs/MotionScalarEnvelope",
                     "description": "The inclusive bound a seated player\u0027s live profile speed (and the profileless Value fallback) is clamped to at seat time, or null (the default) for no bound \u2014 a feel-pinned world authors this to keep a seat\u0027s speed inside its own kit\u0027s envelope regardless of what the player\u0027s identity requests. null reproduces an unclamped resolve exactly; Min == Max pins the effective speed outright; a narrower-than-wide-open range still admits a bounded profile override.",
-                    "type": [
-                      "object",
-                      "null"
-                    ],
-                    "properties": {
-                      "min": {
-                        "description": "The least admitted value (inclusive).",
-                        "type": "number"
-                      },
-                      "max": {
-                        "description": "The greatest admitted value (inclusive) \u2014 WorldDefinitionValidator refuses Max \u003C Min by name. Equal to Min pins the scalar outright regardless of what a profile requests.",
-                        "type": "number"
-                      }
-                    },
-                    "additionalProperties": false,
-                    "default": null,
-                    "title": "MotionScalarEnvelope"
+                    "default": null
                   },
                   "held": {
                     "description": "The held-multiplier channel (a \u0022boost\u0022/\u0022sprint\u0022), or null for a kit with no held speed multiplier. The multiplier applies AFTER Envelope clamps the resolved value: the envelope pins the base rate, the multiplier rides on top.",

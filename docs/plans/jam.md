@@ -41,6 +41,17 @@ standard module the lab, the gallery and any author compose.
   `timers.puck` (a lapsing flag, which can hold a body's drive, and a repeating timer with a cue), which marks' ping
   now uses, and the rules lab (`worlds/debug/labs/rules.puck`) composes ordering, a capped sweep, a fixpoint group,
   the timers and a drive hold. `puck test --reproduce` passes on the rules lab, board-games-stress and chess-tests.
+- **Avatar modules** (`jam-avatars`): an avatar module is engine machinery. A world exports its avatars
+  (`seatDefaults.avatars`, which the standard player module writes, so the walker and the Moth both export), an
+  identity claims one by content key (its identity section's `avatar`, carried in its projection), and a world admits a claimed module through its admit policy
+  (`seatDefaults.admit`: `Accept`, `Restyle`, `Substitute`; the standard's accepts up to 2.5 m and 8 m/s) through one
+  door, `WorldAvatarInstall`, reached by the authority-only `InstallAvatar` mutation: rows named under the module's
+  hash, deduplicated by a marker selector, kits clamped into the speed envelope, a module the validator refuses
+  substituted. Installed rows select only the bodies whose identity claims the module, and a body keeps only its own
+  avatar's forms resident. The player module compiles a kit several forms name once, the Moth's bell suit is the mech
+  suit's form with its own kit and look rather than a copy of its actions, and her jetpack rules read which forms grant
+  a jetpack (`formsGranting`) rather than listing suit values. The arrival handler, the claim's setter and the Moth's
+  own portability remain ([H10](hub-and-saves.md#build-order), [open item 16](open-items.md#next)).
 - **State solvers** (`jam-solvers`): a rule reading a row that only eases (a dynamics trait) is no longer judged every
   tick, since a rule reads the stored target; a rule reading an advancing clock stands until the clock's read value
   next moves (`StateAdvance.TryNextChange`), so the standard's `camera-on-wall`, `menu-read`, `boot-boost-off` and
