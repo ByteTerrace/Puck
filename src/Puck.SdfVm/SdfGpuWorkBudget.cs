@@ -330,7 +330,7 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
             var allowance = (m_share * m_period);
             var holder = HolderAt(now: now);
 
-            if ((holder is not null) && !ReferenceEquals(objA: holder, objB: turn)) { return new(Queued: true, Seconds: 0.0); }
+            if (HeldFrom(holder: holder, turn: turn)) { return Drained; }
             if (m_aheadJobs > 0) { return new(Queued: true, Seconds: Math.Max(val1: 0.0, val2: (allowance - m_ahead))); }
             // A job still in flight ahead of an earlier frame leaves the next frame's allowance whole, but the job must fit
             // it: only a job with nothing in flight at all is admitted whatever its price.
@@ -357,7 +357,7 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
         var now = m_time.GetTimestamp();
 
         lock (m_gate) {
-            if (HolderAt(now: now) is { } holder && !ReferenceEquals(objA: holder, objB: turn)) { return; }
+            if (HeldFrom(holder: HolderAt(now: now), turn: turn)) { return; }
             if (m_holder is null) { m_holds++; }
             m_holder = turn;
             m_heldSeconds = seconds;
@@ -372,6 +372,10 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
         LetGo();
         return null;
     }
+    // Whether a standing hold is another turn's, so the asking turn queues nothing (Drained) while the queue drains for it.
+    private static bool HeldFrom(SdfGpuWorkTurn? holder, SdfGpuWorkTurn turn) => ((holder is not null) && !ReferenceEquals(objA: holder, objB: turn));
+    // The allowance of a turn another turn's hold keeps from queueing anything.
+    private static SdfGpuWorkAllowance Drained => new(Queued: true, Seconds: 0.0);
     // Ends the hold, under the gate.
     private void LetGo() {
         m_holder = null;
@@ -417,7 +421,7 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
         var now = m_time.GetTimestamp();
 
         lock (m_gate) {
-            if ((HolderAt(now: now) is { } holder) && !ReferenceEquals(objA: holder, objB: turn)) { return new(Queued: true, Seconds: 0.0); }
+            if (HeldFrom(holder: HolderAt(now: now), turn: turn)) { return Drained; }
             return ((m_queuedJobs == 0) ? new(Queued: false, Seconds: m_owedFrame) : new(Queued: true, Seconds: Math.Max(val1: 0.0, val2: (m_owedFrame - m_ahead))));
         }
     }
