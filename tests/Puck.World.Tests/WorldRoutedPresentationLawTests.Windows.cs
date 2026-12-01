@@ -185,9 +185,9 @@ public sealed partial class WorldRoutedPresentationLawTests {
         Names(refusing: () => _ = new WorldEnvironmentResolve(domains: null!));
         Names(refusing: () => _ = new WorldThemeResolve(domains: null!));
         Names(refusing: () => _ = WorldMarkerAlphas.Resolve(domains: null!, index: 0, marker: new WorldMarkerRow(Id: "m", Source: new WorldMarkerSource.Speakers(), Icon: "i", Ring: null, Style: new WorldMarkerStyle(ChipAlpha: 1f, Size: 1f, RingAlpha: 1f, RingColor: new BindableColor(Raw: "#000000"))), mirror: mirror));
-        Names(refusing: () => _ = WorldCameraRigCompiler.Compile(definition: document, domains: null!, mirror: mirror, program: program));
-        Names(refusing: () => _ = new WorldCameraRigCompiler.Cache().Resolve(definition: document, domains: null!, mirror: mirror, program: program));
-        Names(refusing: () => _ = new WorldSeatViewState().ResolveChase(bodyOrientation: System.Numerics.Quaternion.Identity, definition: document, domains: null!, mirror: mirror, views: WorldViewDefaults.Absent));
+        Names(refusing: () => _ = WorldCameraRigCompiler.Compile(anchors: ClientFixtures.NoAnchors, definition: document, domains: null!, mirror: mirror, program: program));
+        Names(refusing: () => _ = new WorldCameraRigCompiler.Cache().Resolve(anchors: ClientFixtures.NoAnchors, definition: document, domains: null!, mirror: mirror, program: program));
+        Names(refusing: () => _ = new WorldSeatViewState().ResolveChase(anchors: ClientFixtures.NoAnchors, bodyOrientation: System.Numerics.Quaternion.Identity, definition: document, domains: null!, mirror: mirror, views: WorldViewDefaults.Absent));
         Names(refusing: () => _ = WorldSessionSceneEmitter.ResolveCamera(cameraName: null, domains: null!, height: 1u, mirror: north.Mirror, width: 1u));
         Names(refusing: () => _ = new WorldSessionSceneEmitter(domains: null!, effectiveCameraName: null, mirror: north.Mirror));
         Names(refusing: () => _ = new WorldRoutedScene(domains: null!, endpoint: north, hostFrame: static () => null));

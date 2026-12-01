@@ -4100,7 +4100,7 @@
       "title": "WorldSolid"
     },
     "WorldCameraSubjectReference": {
-      "description": "The program\u0027s externally supplied reference pose \u2014 a named camera\u0027s own WorldAnchor, or a seat rig\u0027s currently perceived body (the seat\u0027s own avatar, or a possessed camera body). Resolved outside the program and handed to it as the SdfAnchor the compiled rig receives every frame.",
+      "description": "The program\u0027s externally supplied reference pose: a named camera\u0027s own WorldAnchor, the picture\u0027s face a carried screen\u0027s camera runs against (Camera), or a seat rig\u0027s currently perceived body (the seat\u0027s own avatar, or a possessed camera body). Resolved outside the program and handed to it as the SdfAnchor the compiled rig receives every frame. A named camera that rides nothing and that no carry names has no reference to name (the validator refuses it there).",
       "properties": {
         "$type": {
           "const": "reference"
@@ -4110,7 +4110,7 @@
       "title": "WorldCameraSubjectReference"
     },
     "WorldCameraSubjectPlacement": {
-      "description": "Rides a placement\u0027s authored stamped transform (position only \u2014 a placement carries no live facing through this static resolve, the same limitation a placeable camera\u0027s own Placement arm and a speaker share).",
+      "description": "Rides a placement where the frame draws it: its live root and facing, or the named shape\u0027s animated pose (Placement).",
       "properties": {
         "$type": {
           "const": "placement"
@@ -4120,7 +4120,7 @@
           "type": "string"
         },
         "shapeId": {
-          "description": "The referenced creation\u0027s own shape to ride, or null for the placement\u0027s stamped root transform.",
+          "description": "The referenced creation\u0027s own shape to ride, or null for the placement\u0027s root.",
           "type": [
             "integer",
             "null"
@@ -4133,6 +4133,57 @@
       ],
       "additionalProperties": false,
       "title": "WorldCameraSubjectPlacement"
+    },
+    "WorldCameraSubjectEntity": {
+      "description": "Rides a body by its population index where the frame draws it: its drawn root, or a part its look publishes (Entity, EntityPart). A camera that rides or frames another body (a vehicle, a lift car, a companion that operates the camera) names it here.",
+      "properties": {
+        "$type": {
+          "const": "entity"
+        },
+        "index": {
+          "description": "The 0-based entity index, bounded by the world\u0027s authored population capacity.",
+          "type": "integer"
+        },
+        "partId": {
+          "description": "The part id the body\u0027s look publishes, or null for its root.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "index"
+      ],
+      "additionalProperties": false,
+      "title": "WorldCameraSubjectEntity"
+    },
+    "WorldCameraSubjectSeat": {
+      "description": "Rides the body a seat perceives as its own, so possession follows (Seat), at its root or a part.",
+      "properties": {
+        "$type": {
+          "const": "seat"
+        },
+        "number": {
+          "description": "The 1-based seat, or null for the seat the view is resolved for (seat 1 for a view no seat owns).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "default": null
+        },
+        "partId": {
+          "description": "The part id the body\u0027s look publishes, or null for its root.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "title": "WorldCameraSubjectSeat"
     },
     "WorldCameraSubjectWorldPoint": {
       "description": "A fixed world-space point.",
@@ -4179,7 +4230,7 @@
       "title": "WorldCameraSubjectBoundPoint"
     },
     "WorldCameraSubject": {
-      "description": "The subject an Anchor/LookAt op resolves against \u2014 the closed \u0022what a camera program can key off\u0022 vocabulary. Distinct from WorldAnchor (WHERE a whole placeable camera or speaker rides, resolved OUTSIDE the program and handed in as one reference pose): this is presentation math INSIDE the program, so it stays float and needs no live entity table \u2014 a placement\u0027s pose is its rest pose (Puck.World.Client.WorldAnchorPoses.TryRestPlacement), the document-only branch of the resolver a placeable camera\u0027s own anchor and a speaker read live.",
+      "description": "The subject an Anchor/LookAt op resolves against \u2014 the closed \u0022what a camera program can key off\u0022 vocabulary. A subject that names a thing drawn in the world (Placement, Entity, Seat) is a WorldAnchor spelled as a subject (AsAnchor), resolved every frame by the one resolver every anchor reads (Puck.World.Client.WorldAnchorPoses), so a program frames it where the frame draws it: a body at its interpolated pose, a row that rides a body, shifts or turns at its presented root, a shape at its animated pose.",
       "type": "object",
       "required": [
         "$type"
@@ -4190,6 +4241,12 @@
         },
         {
           "$ref": "#/$defs/WorldCameraSubjectPlacement"
+        },
+        {
+          "$ref": "#/$defs/WorldCameraSubjectEntity"
+        },
+        {
+          "$ref": "#/$defs/WorldCameraSubjectSeat"
         },
         {
           "$ref": "#/$defs/WorldCameraSubjectWorldPoint"
@@ -4259,7 +4316,7 @@
       "title": "WorldCameraProgramOpOffset"
     },
     "WorldCameraSubjectNullable": {
-      "description": "The subject an Anchor/LookAt op resolves against \u2014 the closed \u0022what a camera program can key off\u0022 vocabulary. Distinct from WorldAnchor (WHERE a whole placeable camera or speaker rides, resolved OUTSIDE the program and handed in as one reference pose): this is presentation math INSIDE the program, so it stays float and needs no live entity table \u2014 a placement\u0027s pose is its rest pose (Puck.World.Client.WorldAnchorPoses.TryRestPlacement), the document-only branch of the resolver a placeable camera\u0027s own anchor and a speaker read live.",
+      "description": "The subject an Anchor/LookAt op resolves against \u2014 the closed \u0022what a camera program can key off\u0022 vocabulary. A subject that names a thing drawn in the world (Placement, Entity, Seat) is a WorldAnchor spelled as a subject (AsAnchor), resolved every frame by the one resolver every anchor reads (Puck.World.Client.WorldAnchorPoses), so a program frames it where the frame draws it: a body at its interpolated pose, a row that rides a body, shifts or turns at its presented root, a shape at its animated pose.",
       "type": [
         "object",
         "null"
@@ -4273,6 +4330,12 @@
         },
         {
           "$ref": "#/$defs/WorldCameraSubjectPlacement"
+        },
+        {
+          "$ref": "#/$defs/WorldCameraSubjectEntity"
+        },
+        {
+          "$ref": "#/$defs/WorldCameraSubjectSeat"
         },
         {
           "$ref": "#/$defs/WorldCameraSubjectWorldPoint"

@@ -418,7 +418,8 @@ aside while the picture is framed.
 **A carried screen.** A screen row's `carry` (`WorldScreenCarry`: `shape` and
 one anchor) hands its picture to a creation's ungrouped box wherever that
 creation is drawn. The anchor is a body's look (`look` and `pose`: while a body
-wearing that creation look holds the look's `pose` frame) or attached placement
+wearing that creation look holds the look's `pose` frame, or whenever it wears
+the look when the carry names no `pose`, as a worn device) or attached placement
 rows (`placements`: the first listed row riding a live body whose shown creation
 has the box, so responses choose which row shows the device). While the anchor
 holds the box, the screen's own slab is not drawn (`WorldStaticSceneEmit`
@@ -426,7 +427,9 @@ declares the surface alone, `SdfProgramBuilder.ScreenSurface`), the box is
 emitted in the screen's material (`WorldCreationInstances.CarriedScreenMaterials`;
 a listed row stays in the stamp pool rather than the rigid catalog,
 `WorldRigidAssets.Rides`, since its box's material is its screen's), the
-screen's surface rides the box's front face (author `-Z`) every frame through
+screen's surface rides the box's face `face` names (`Front`, author `-Z`, the
+default, which a body holding the device looks at; `Back`, `+Z`, a worn glass
+reading outward) every frame through
 the residency's screen-surface transform seam, never a rebake
 (`WorldFramePresenter.ScreenSurfaceTransforms`, the pool's
 `ScreenSurfaceTransforms` over `TryCarriedScreen`; `WorldScreenCarryLawTests`

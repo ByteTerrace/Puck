@@ -23,14 +23,18 @@ public sealed partial class WorldScreenBinder {
     // The pose a camera's anchor holds this frame for a seat: the winning ranked candidate (or the bare anchor) resolved
     // through the one resolver every presentation consumer reads. A presentation whose anchor source is no world pose
     // source (no client) resolves an entity through that source alone, and the world frame when nothing is anchored.
-    private bool TryResolveRankedAnchor(WorldCamera camera, int slot, out SdfAnchor anchor) {
-        var selected = WorldSeatAnchors.SelectAnchor(
+    private bool TryResolveRankedAnchor(WorldCamera camera, int slot, out SdfAnchor anchor) => TryResolveAnchor(
+        anchor: out anchor,
+        selected: WorldSeatAnchors.SelectAnchor(
             camera: camera,
             candidateIndex: out _,
             evaluator: m_facts(),
             slot: slot
-        );
-
+        ),
+        slot: slot
+    );
+    // One anchor's pose this frame for a 0-based seat, which a camera's own anchor and its program's subjects both read.
+    private bool TryResolveAnchor(WorldAnchor? selected, int slot, out SdfAnchor anchor) {
         if (m_anchors is IWorldStampSource source) {
             return WorldAnchorPoses.TryResolve(
                 anchor: selected,
@@ -183,6 +187,18 @@ public sealed partial class WorldScreenBinder {
             )
             : (Vector3.Zero, -Vector3.UnitZ, (MathF.PI / 3f))
         );
+
+        // The program's dynamics ease the eye's boom from its target over the presentation time since the view last
+        // filmed, as a seat's camera eases its own.
+        if (registration.Rig is { } eased) {
+            registration.Boom.Apply(
+                deltaSeconds: MathF.Max(x: 0f, y: (presentationSeconds - (registration.BoomSeconds ?? presentationSeconds))),
+                dynamics: eased.Dynamics,
+                eye: ref eye,
+                target: ref target
+            );
+            registration.BoomSeconds = presentationSeconds;
+        }
         // The declared extent sets the aspect, whatever extent the render graph schedules the view at.
         var camera = CameraSnapshot.LookAt(
             fieldOfViewRadians: fovRadians,
