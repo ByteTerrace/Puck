@@ -353,6 +353,19 @@ bool sdfResolveGlassFootprint(float2 position, uint2 render) {
 
     return (((a | b | c | d) & SdfResolveGlassCovered) != 0u);
 }
+// Whether the current output footprint shows glass at any jitter: the union of sdfResolveGlassFootprint's four taps over
+// every offset in the jitter's half-sample square, the 3x3 samples about the unjittered position. A silhouette's pixel
+// whose own footprint meets the glass on some phases and not others is near it on every phase, so its glass window
+// keeps all of them and shows their mean.
+bool sdfResolveGlassNear(float2 position) {
+    int2 at = int2(floor(position - 0.5));
+    uint covered = 0u;
+
+    [unroll] for (uint tap = 0u; tap < 9u; tap++) {
+        covered |= sdfResolveTileGlass[sdfResolveTileEntry(at + int2((int)(tap % 3u), (int)(tap / 3u)))];
+    }
+    return ((covered & SdfResolveGlassCovered) != 0u);
+}
 
 // What the temporal path resolves for one output pixel.
 struct SdfResolveTemporalResult {
@@ -964,6 +977,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
     uint glassBase = 0u;
     bool glassFresh = true;
     bool glassFootprint = false;
+    bool glassNear = false;
 
     if (glassWindowed) {
         if (lane == 0u) {
@@ -971,10 +985,11 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
         }
         GroupMemoryBarrierWithGroupSync();
         if (all(id.xy < extent)) {
-            float2 at = (((((float2(id.xy) + 0.5) * float2(render)) / float2(extent)) - 0.5) - jitter);
+            float2 position = ((((float2(id.xy) + 0.5) * float2(render)) / float2(extent)) - 0.5);
 
-            glassFootprint = sdfResolveGlassFootprint(at, render);
-            if (glassFootprint) {
+            glassFootprint = sdfResolveGlassFootprint((position - jitter), render);
+            glassNear = (glassFootprint || sdfResolveGlassNear(position));
+            if (glassNear) {
                 InterlockedOr(sdfGlassWindowWanted, 1u);
             }
         }
@@ -1065,7 +1080,9 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
         }
         if (glassOutput) {
             float2 at = (position - (unjittered ? float2(0.0, 0.0) : jitter));
-            bool footprint = (glassWindowed ? glassFootprint : (!temporal || sdfResolveGlassFootprint(at, render)));
+            // A held window filters every pixel near the glass, so the window's phases agree whichever side of a
+            // silhouette the jitter samples; without one, only the footprints that meet the glass this frame.
+            bool footprint = (glassWindowed ? ((glassBase != 0u) ? glassNear : glassFootprint) : (!temporal || sdfResolveGlassFootprint(at, render)));
 
             if (footprint) {
                 // Use a positive filter for the current multilayer image at its actual jittered positions, kept over the
@@ -1082,6 +1099,11 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
 
                 copied = (copied && all(windowed == resolved));
                 resolved = windowed;
+                // The spatial filter's air is its nearest tap's, which flips across a depth edge with the jitter; a
+                // stationary pixel composites with the air its opaque window holds, as an opaque pixel does.
+                if (history.stationary && history.aired) {
+                    air = history.air;
+                }
             }
         }
         if (!keeps || glassOutput) {
