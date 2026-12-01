@@ -486,18 +486,20 @@ public sealed partial class PuckLanguageServer {
                 var relatedInfo = new JsonArray();
 
                 if (diagnostic.Related is { } related) {
-                    var relatedUri = ((related.SourcePath is { Length: > 0 } relPath)
-                        ? ToDocumentUri(path: relPath)
-                        : ownerUri);
-                    var relatedText = TextFor(sourcePath: related.SourcePath, targetUri: relatedUri);
+                    foreach (var link in related.Chain()) {
+                        var relatedUri = ((link.SourcePath is { Length: > 0 } relPath)
+                            ? ToDocumentUri(path: relPath)
+                            : ownerUri);
+                        var relatedText = TextFor(sourcePath: link.SourcePath, targetUri: relatedUri);
 
-                    relatedInfo.Add(item: new JsonObject {
-                        ["location"] = new JsonObject {
-                            ["uri"] = relatedUri,
-                            ["range"] = LspJson.Range(source: relatedText, span: related.Span),
-                        },
-                        ["message"] = related.Message,
-                    });
+                        relatedInfo.Add(item: new JsonObject {
+                            ["location"] = new JsonObject {
+                                ["uri"] = relatedUri,
+                                ["range"] = LspJson.Range(source: relatedText, span: link.Span),
+                            },
+                            ["message"] = link.Message,
+                        });
+                    }
                 } else {
                     var useSpan = SourceSpan.None;
 

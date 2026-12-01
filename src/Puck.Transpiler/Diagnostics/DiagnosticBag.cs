@@ -18,7 +18,7 @@ public sealed class DiagnosticBag : IReadOnlyList<Diagnostic> {
 
     /// <summary>Temporarily attributes diagnostics reported without an explicit <see cref="Diagnostic.SourcePath"/>
     /// to <paramref name="sourcePath"/> (or back to the compilation root when <paramref name="sourcePath"/> is
-    /// <see langword="null"/>), attaching <paramref name="related"/> as the use site when present.</summary>
+    /// <see langword="null"/>), linking <paramref name="related"/> onto the enclosing chain when present.</summary>
     /// <param name="sourcePath">The source file owning spans reported inside this scope, or <see langword="null"/> for the root.</param>
     /// <param name="related">Optional use-site location in the caller that entered this source.</param>
     /// <returns>A scope that restores the enclosing attribution when disposed.</returns>
@@ -27,9 +27,22 @@ public sealed class DiagnosticBag : IReadOnlyList<Diagnostic> {
         var previousRelated = m_activeRelated;
 
         m_activeSourcePath = sourcePath;
-        m_activeRelated = related;
+        m_activeRelated = LinkRelated(head: related, tail: previousRelated);
 
         return new SourceScope(bag: this, previousRelated: previousRelated, previousSourcePath: previousSourcePath);
+    }
+
+    private static DiagnosticRelated? LinkRelated(DiagnosticRelated? head, DiagnosticRelated? tail) {
+        if (head is null) {
+            return null;
+        }
+        if (tail is null) {
+            return head;
+        }
+
+        return ((head.Next is null)
+            ? (head with { Next = tail })
+            : (head with { Next = LinkRelated(head: head.Next, tail: tail) }));
     }
 
     private sealed class SourceScope(DiagnosticBag bag, string? previousSourcePath, DiagnosticRelated? previousRelated) : IDisposable {
