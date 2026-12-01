@@ -1051,6 +1051,29 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
     /// consumer cannot recover from.</remarks>
     public bool Raycast(FixedPosition origin, FixedVector3 dir, FixedQ4816 maxDist, out RayHit hit) =>
         SdfFieldMarch.Raycast(direction: dir, hit: out hit, marcher: this, maxDistance: maxDist, origin: origin);
+    /// <summary>Reads the union of one or two fields at a point, the field a set of parts answers as one (a static field's
+    /// fixed and responding parts): the lesser distance and the material of the surface it measures. Either field may
+    /// decline the point; the union declines it only when both do.</summary>
+    /// <param name="first">The field.</param>
+    /// <param name="second">A second field, or <see langword="null"/> for none.</param>
+    /// <param name="position">The point.</param>
+    /// <param name="distance">The union's signed distance, when the method returns <see langword="true"/>.</param>
+    /// <param name="material">The material id of the nearer field's surface, when the method returns
+    /// <see langword="true"/>.</param>
+    /// <returns>Whether either field answered.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="first"/> is <see langword="null"/>.</exception>
+    public static bool TryUnionDistance(IFieldEvaluator first, IFieldEvaluator? second, FixedPosition position, out FixedQ4816 distance, out int material) {
+        ArgumentNullException.ThrowIfNull(argument: first);
+
+        var found = first.TryDistance(distance: out distance, material: out material, position: position);
+
+        if ((second is not null) && second.TryDistance(distance: out var other, material: out var otherMaterial, position: position) && (!found || (other < distance))) {
+            distance = other;
+            material = otherMaterial;
+            found = true;
+        }
+        return found;
+    }
     /// <summary>Walks a point ray through the union of one or two fields and records each solid stretch it passes
     /// through, nearest first (<see cref="SdfRayCrossing"/>): the <c>k</c>-th surface along a line of sight is the far
     /// side of the <c>k</c>-th crossing. The walk is the shared march's, lowered to intervals: it reads the fields through
@@ -1070,7 +1093,7 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
     public static int Crossings(SdfFieldEvaluator first, SdfFieldEvaluator? second, FixedPosition origin, FixedVector3 direction, FixedQ4816 maxDistance, Span<SdfRayCrossing> crossings) {
         ArgumentNullException.ThrowIfNull(argument: first);
 
-        var sampler = new SdfFieldMarch.UnionSampler(first: first, second: second);
+        var sampler = new SdfFieldMarch.ExactSampler(evaluator: first, second: second);
         var scale = ((second is null) ? first.m_stepScale : FixedQ4816.Min(x: first.m_stepScale, y: second.m_stepScale));
         return SdfFieldMarch.Crossings(budget: SdfFieldMarch.IterationsFor(stepScale: scale), crossings: crossings, direction: direction, maxDistance: maxDistance, origin: origin, sampler: ref sampler, stepScale: scale);
     }

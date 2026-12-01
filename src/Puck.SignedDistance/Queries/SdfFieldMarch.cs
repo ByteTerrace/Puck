@@ -42,11 +42,14 @@ internal interface ISdfFieldMarcher {
 internal static class SdfFieldMarch {
     internal const int BaseMarchIterations = 512;
 
-    // An exact live sample, independent of whether its field is a program or a posed composition.
-    internal readonly struct ExactSampler(IFieldEvaluator evaluator) : ISdfMarchSampler {
+    // An exact live sample, independent of whether its field is a program or a posed composition: of one field, or of the
+    // union of two (SdfFieldEvaluator.TryUnionDistance).
+    internal readonly struct ExactSampler(IFieldEvaluator evaluator, IFieldEvaluator? second = null) : ISdfMarchSampler {
         public bool TrySample(FixedPosition position, FixedQ4816 radius, out FixedQ4816 distance, out int material, out bool exact) {
             exact = true;
-            return evaluator.TryDistance(distance: out distance, material: out material, position: position);
+            return ((second is null)
+                ? evaluator.TryDistance(distance: out distance, material: out material, position: position)
+                : SdfFieldEvaluator.TryUnionDistance(distance: out distance, first: evaluator, material: out material, position: position, second: second));
         }
     }
 
@@ -319,24 +322,6 @@ internal static class SdfFieldMarch {
             SdfQueryWork.ProcessWork.Add(amount: failedSamples, kind: SdfQueryWork.FailedSamples);
         }
     }
-    // The union of two exact fields: the lesser distance and the nearer surface's material, the field a set of parts
-    // answers as one (a static field's fixed and responding parts). Either part may decline a point; the union declines
-    // it only when both do.
-    internal readonly struct UnionSampler(IFieldEvaluator first, IFieldEvaluator? second) : ISdfMarchSampler {
-        public bool TrySample(FixedPosition position, FixedQ4816 radius, out FixedQ4816 distance, out int material, out bool exact) {
-            exact = true;
-
-            var found = first.TryDistance(distance: out distance, material: out material, position: position);
-
-            if ((second is not null) && second.TryDistance(distance: out var other, material: out var otherMaterial, position: position) && (!found || (other < distance))) {
-                distance = other;
-                material = otherMaterial;
-                found = true;
-            }
-            return found;
-        }
-    }
-
     // The surfaces a point ray crosses, nearest first: each solid interval the ray passes through, from the distance it
     // enters to the distance it leaves. The same field, accept band and Lipschitz advance as Run, lowered to an interval
     // walk: outside a solid the ray advances by the scaled field and enters where the raw field falls within HitEpsilon;
