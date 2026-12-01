@@ -7,6 +7,7 @@ using Puck.Abstractions.Memory;
 using Puck.SignedDistance;
 using Puck.SignedDistance.Baking;
 using BakeGate = Puck.SdfVm.SdfMeshBakeReport.Gate;
+using BakeStage = Puck.SdfVm.SdfMeshBakeReport.Stage;
 
 namespace Puck.SdfVm;
 
@@ -224,9 +225,12 @@ public sealed partial class SdfMeshPathBake {
         try {
             if (group.Retired) { return; }
 
+            var started = SdfMeshBakeReport.StageStart.Now();
             var key = SampleInput(keys, in request);
+            var read = (keys.Store.MayHoldSamples(keys.Sampling, key) && keys.Store.TryReadSamples(keys.Sampling, key, length, samples.Storage));
 
-            if (keys.Store.MayHoldSamples(keys.Sampling, key) && keys.Store.TryReadSamples(keys.Sampling, key, length, samples.Storage)) {
+            Account(since: started, stage: BakeStage.Load);
+            if (read) {
                 using var answer = Decode(group, in request, samples, offset: 0);
                 using (EnterGate(site: BakeGate.Checkpoint)) {
                     if (!GroupList.Holds(group: group)) { return; }
