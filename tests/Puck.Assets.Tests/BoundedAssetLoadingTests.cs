@@ -52,6 +52,6 @@ public sealed class BoundedAssetLoadingTests {
         Assert.Equal(1, cache.Count);
         Assert.False(cache.TryTake("a", out _));
         Assert.True(cache.Remove("b"));
-        Assert.Equal(["beta"], evicted);
+        Assert.Equal<string>(["beta"], evicted);
     }
 }

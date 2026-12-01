@@ -16,6 +16,7 @@ namespace Puck.World.Transpiler.Tests;
 /// <c>worlds/debug/gallery-root.puck</c> and <c>worlds/debug/labs/tree.puck</c>.</summary>
 public sealed partial class ShadeTierEquivalenceTests {
     private static readonly GeneratedTier InterpreterTier = GeneratedTier.Parse(hlsl: SdfShadeHlsl.Generate(), specialized: false);
+    private static readonly bool[] BoolStates = [true, false];
 
     [Fact]
     public void GalleryRootAndTreeLabShadesAgreeAcrossBothGeneratedTiers() {
@@ -95,8 +96,8 @@ public sealed partial class ShadeTierEquivalenceTests {
         Assert.Equal(expected: 1u, actual: specialized.EvaluateArm(program: program));
 
         // Stage hooks agree for bound (styled and unstyled) and unbound bindings across all phases plus out-of-range.
-        foreach (var bound in new[] { true, false }) {
-            foreach (var unstyled in new[] { false, true }) {
+        foreach (var bound in BoolStates) {
+            foreach (var unstyled in BoolStates) {
                 var arm = (bound ? 1u : 0u);
                 var t1Reads = InterpreterTier.EvaluateReadsOf(program: program, bound: bound, arm: 0u, unstyled: unstyled);
                 var t2Reads = specialized.EvaluateReadsOf(program: program, bound: bound, arm: arm, unstyled: unstyled);
@@ -288,7 +289,7 @@ public sealed partial class ShadeTierEquivalenceTests {
                 }
                 foreach (Match opMatch in OpSwitchRegex().Matches(input: switchBody)) {
                     var opCode = defines[opMatch.Groups[1].Value];
-                    var inner = opMatch.Groups[2].Value;
+                    var inner = ExtractBlock(text: switchBody, openBrace: ((opMatch.Index + opMatch.Length) - 1));
 
                     foreach (Match sigMatch in SigCaseRegex().Matches(input: inner)) {
                         var sig = uint.Parse(s: sigMatch.Groups[1].Value, provider: CultureInfo.InvariantCulture);
@@ -521,8 +522,8 @@ public sealed partial class ShadeTierEquivalenceTests {
 
                     return Concrete4(v: v);
                 }
-                // Specialized nested switch (binding.arm) { case 1u: switch (phase) { case 0u: return uint4(...); ... } }
-                var armCase = $"case {m_arm}u:";
+                // Specialized nested switch (binding.arm) { case 1u:\nswitch (phase) { case 0u: return uint4(...); ... } }
+                var armCase = $"case {m_arm}u:\nswitch (phase)";
                 var armPos = body.IndexOf(value: armCase, comparisonType: StringComparison.Ordinal);
 
                 if (armPos < 0) { return (0u, 0u, 0u, 0u); }
@@ -862,9 +863,17 @@ public sealed partial class ShadeTierEquivalenceTests {
                     if (m_pos == start) { throw new InvalidOperationException(message: $"Expected identifier at '{text[m_pos..]}' in '{text}'."); }
                     var full = text[start..m_pos];
 
-                    // Keep compound names like `op.w`, `binding.arm`, `binding.range.y`, `binding.unstyled`, `carry.c0` intact;
-                    // backtrack before `.x`/`.xy`/etc. swizzles so ParsePostfix applies them.
-                    if (env.Locals.ContainsKey(key: full) || (full is "binding.range.xy" or "binding.range.zw")) { return full; }
+                    // Keep the longest compound name that names a local (`op.w`, `binding.arm`, `binding.range.y`,
+                    // `binding.unstyled`, `carry.c0`) or binding range intact; backtrack before `.x`/`.xy` swizzles so
+                    // ParsePostfix applies them.
+                    for (var end = full.Length; (end > 0); end = full.LastIndexOf(value: '.', startIndex: (end - 1))) {
+                        var prefix = full[..end];
+
+                        if (env.Locals.ContainsKey(key: prefix) || (prefix is "binding.range.xy" or "binding.range.zw")) {
+                            m_pos = (start + end);
+                            return prefix;
+                        }
+                    }
                     var dot = full.IndexOf(value: '.');
 
                     if (dot > 0) {
@@ -949,7 +958,7 @@ public sealed partial class ShadeTierEquivalenceTests {
     private static partial Regex OpDeclRegex();
     [GeneratedRegex(@"case\s+(SDF_SHADE_(?:CONSTANT|PARAMETER|INPUT|COMPONENT)):\s*value\s*=\s*([^;]+);\s*break;")]
     private static partial Regex SpecialCaseRegex();
-    [GeneratedRegex(@"case\s+(SDF_SHADE_[A-Z0-9_]+):\s*switch\s*\(signature\)\s*\{([^}]*)\}\s*break;", RegexOptions.Singleline)]
+    [GeneratedRegex(@"case\s+(SDF_SHADE_[A-Z0-9_]+):\s*switch\s*\(signature\)\s*\{")]
     private static partial Regex OpSwitchRegex();
     [GeneratedRegex(@"case\s+([0-9]+)u:\s*\{\s*precise\s+(?:float[234]?|uint[234]?)\s+result\s*=\s*([^;]+);\s*value\s*=\s*([^;]+);\s*break;\s*\}")]
     private static partial Regex SigCaseRegex();

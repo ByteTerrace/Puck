@@ -19,6 +19,8 @@ public sealed partial class SdfWorldTables {
     private (SdfProgram Program, SdfShadePipelines[] Selection)? m_shadePublished;
     private (SdfAppearance Appearance, SdfShadeProgram? Default, long Views, long HostGlass, SdfShadePipelines[] Ready)? m_glassSelectionKey;
     private SdfShadePipelines[] m_glassSelection = [];
+    private (SdfAppearance Appearance, SdfShadeProgram? Default, long Views, long HostGlass)? m_glassAllIdentitiesKey;
+    private IReadOnlySet<string> m_glassAllIdentities = new HashSet<string>(StringComparer.Ordinal);
     private (SdfAppearance Appearance, SdfShadeProgram? Default, long HostGlass)? m_glassBaseKey;
     private SdfShadeProgram[] m_glassPrograms = [];
     private HashSet<string> m_glassBaseIdentities = new(StringComparer.Ordinal);
@@ -133,11 +135,19 @@ public sealed partial class SdfWorldTables {
         var hostGlass = HostGlassRevision(frame: frame);
         var key = (frame.Program.Appearance, frame.ShadeDefault, m_shadeViewRevision, hostGlass, ready);
         if (m_glassSelectionKey != key) {
-            var identities = GlassShadeIdentities(frame: frame, views: m_shadeViewBindings);
+            var identities = GlassShadeIdentitiesCached(frame: frame, hostGlass: hostGlass);
             m_glassSelection = Array.FindAll(ready, unit => unit.Holds(kernel: SdfKernel.Glass) && identities.Contains(unit.Request.Programs[0].Identity));
             m_glassSelectionKey = key;
         }
         return m_glassSelection;
+    }
+    private IReadOnlySet<string> GlassShadeIdentitiesCached(SdfFrame frame, long hostGlass) {
+        var key = (frame.Program.Appearance, frame.ShadeDefault, m_shadeViewRevision, hostGlass);
+        if (m_glassAllIdentitiesKey != key) {
+            m_glassAllIdentities = GlassShadeIdentities(frame: frame, views: m_shadeViewBindings);
+            m_glassAllIdentitiesKey = key;
+        }
+        return m_glassAllIdentities;
     }
     // The identities of the programs a frame's glass runs: its palette's glass materials' (or the default's, which a
     // glass material without one inherits), the host glass draws' own materials', and those each view's own bindings
@@ -158,7 +168,7 @@ public sealed partial class SdfWorldTables {
     // interface stack can mix two programs or require the interpreter dispatch.
     internal bool GlassSingleShade(SdfFrame frame, IReadOnlyList<SdfShadePipelines> selection) {
         if (selection.Count != 1) { return false; }
-        var identities = GlassShadeIdentities(frame: frame, views: m_shadeViewBindings);
+        var identities = GlassShadeIdentitiesCached(frame: frame, hostGlass: HostGlassRevision(frame: frame));
         return (identities.Count == 1) && selection[0].Holds(kernel: SdfKernel.Glass) && identities.Contains(selection[0].Request.Programs[0].Identity);
     }
 

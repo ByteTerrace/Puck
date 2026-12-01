@@ -3,6 +3,7 @@ using Puck.Abstractions.Counting;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Presentation;
 using Puck.Abstractions.Waiting;
+using Puck.Assets;
 using Puck.Hosting;
 using Puck.Hosting.Jobs;
 using Puck.Maths;

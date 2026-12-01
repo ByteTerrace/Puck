@@ -149,7 +149,7 @@ public static partial class SdfShadeHlsl {
     // One table owns the four non-signature ops (Constant, Parameter, Input, Component) for both tiers, so the
     // interpreter and straight-line arms always evaluate them through the same HLSL helpers and never fold constants
     // differently or disagree on out-of-range scalar lanes.
-    private readonly record struct SpecialOpArm(SdfShadeOp Op, Func<string, string?, string> Expression);
+    private sealed record SpecialOpArm(SdfShadeOp Op, Func<string, string?, string> Expression);
 
     private static readonly SpecialOpArm[] SpecialOps = [
         new(SdfShadeOp.Constant, static (immediate, _) => $"sdfShadeRead(slice, {immediate})"),
@@ -184,7 +184,6 @@ void sdfShadeInterpret(uint2 slice, uint2 parameters, uint phase, SdfShadeStamp 
         uint signature = types.x | (types.y << 4u) | (types.z << 8u) | (types.w << 12u);
         uint4 value = 0u;
         switch (op.x) {
-
 """);
         foreach (var special in SpecialOps) {
             text.Append(value: "        case SDF_SHADE_").Append(value: special.Op.ToString().ToUpperInvariant())
