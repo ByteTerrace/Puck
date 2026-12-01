@@ -490,27 +490,6 @@ WHILE LOWERING: a document carries the array they produced and never the call. A
 builtins, a [list fold](#folds-over-a-list), or a [function or template that calls it](#passing-a-function). A function
 that takes values only (`sine`) is refused with PUCK042 when it is handed a lambda, as is a lambda read as a value.
 
-### Passing a function
-
-A `function`'s or a template's parameter may be given a function, and its body calls it as it calls any function:
-
-```puck
-function apply(f, x) = f(x)
-function scaleBy(k) = x => x * k
-
-let eleven = apply(x => x + 1, 10)     // a lambda
-let fifteen = apply(scaleBy(3), 5)     // a call of a function whose body is a lambda, over its arguments
-```
-
-The function passed is a lambda, a declared `function` named bare, a parameter or `let` that holds one, or a call of a
-function whose body is a lambda, which captures that call's arguments. A builtin (`floor`, `sin`) is passed wrapped in a
-lambda (`x => floor(x)`). Nothing is first-class at run time: every call
-inlines the function's body where it stands, in a document value and in a shade program alike, so the document is the
-one the pasted form compiles to (worlds/standard/wood.puck's `barkFace` takes `hollows`, which limbs.puck's
-`braidFlutes` makes). A function never reaches itself, however it is handed on: a call of one already expanding is
-refused by name (PUCK048). A function read as a value (stored, compared or printed) is PUCK042. A rule operand calls
-declared functions only.
-
 A cartridge's `arrays` section (`worlds/debug/cartridges/shared/tetromino.puck` is the working form; a world
 document has no `arrays` member) shows the builtins at work:
 
@@ -579,6 +558,27 @@ second way.
 | `slice(array, start, end)` | the items from `start` up to, not including, `end` (the array's end when omitted); a negative bound counts from the end and a bound past either end stops there |
 | `join(array, separator)` | the strings and numbers joined into one string, the separator (empty when omitted) between them |
 | `minimum(array)`, `maximum(array)` | the smallest or largest number of a non-empty array (with two arguments, the scalar functions) |
+
+### Passing a function
+
+A `function`'s or a template's parameter may be given a function, and its body calls it as it calls any function:
+
+```puck
+function apply(f, x) = f(x)
+function scaleBy(k) = x => x * k
+
+let eleven = apply(x => x + 1, 10)     // a lambda
+let fifteen = apply(scaleBy(3), 5)     // a call of a function whose body is a lambda, over its arguments
+```
+
+The function passed is a lambda, a declared `function` named bare, a parameter or `let` that holds one, or a call of a
+function whose body is a lambda, which captures that call's arguments. A builtin (`floor`, `sin`) is passed wrapped in a
+lambda (`x => floor(x)`). Nothing is first-class at run time: every call inlines the function's body where it stands, in
+a document value and in a shade program alike, so the document is the one the pasted form compiles to
+(worlds/standard/wood.puck's `barkFace` takes `hollows`, which limbs.puck's `braidFlutes` makes). A function never
+reaches itself, however it is handed on: a call of one already expanding is refused by name (PUCK048). A function read
+as a value (stored, compared or printed) is PUCK042, and so is a function given to a declared function a rule or
+machine operand calls, since an operand splices declared functions only.
 
 ### Folds over a list
 

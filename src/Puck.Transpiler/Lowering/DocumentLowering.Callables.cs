@@ -100,12 +100,19 @@ public static partial class DocumentLowering {
     private static DocumentCallable? ResolveCallable(ExpressionNode? expression, string? name, DocumentScope scope, bool bind) {
         for (var hops = 0; (hops < DocumentEvaluationBudget.DepthLimit); hops++) {
             if (name is not null) {
-                if (scope.Locals.ContainsKey(key: name) || !scope.TryGetExpression(name, out var declared, out var lexical) || (declared is null)) { return null; }
-                if (declared is FunctionExpressionNode function) {
-                    return new DocumentCallable(Body: function.Body, Captures: false, Declaration: function, Parameters: function.Parameters, Scope: scope);
+                // Every call a document evaluates asks this of its name, so a name bound to a value answers before its
+                // lexical scope, which a scope holding locals derives anew, is looked up.
+                if (scope.Locals.ContainsKey(key: name) || !scope.Constants.TryGetValue(key: name, value: out var declared)) { return null; }
+                switch (declared) {
+                    case FunctionExpressionNode function:
+                        return new DocumentCallable(Body: function.Body, Captures: false, Declaration: function, Parameters: function.Parameters, Scope: scope);
+                    case LambdaExpressionNode or IdentifierExpressionNode or CallExpressionNode or DocumentBoundExpression:
+                        _ = scope.TryGetExpression(name, out _, out var lexical);
+                        (expression, name, scope) = (declared, null, lexical);
+                        continue;
+                    default:
+                        return null;
                 }
-                (expression, name, scope) = (declared, null, lexical);
-                continue;
             }
             switch (expression) {
                 case LambdaExpressionNode lambda:

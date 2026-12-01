@@ -67,8 +67,8 @@ ignores them would build a second implementation (rule 7).
   partitioned validation (layers 1 and 2) before per-declaration expansions
   (layer 3, build step 10).
 - **Limits are checked where they are hit, not where they are caused.**
-  `DocumentEvaluationBudget.Enter` (`DocumentEvaluationBudget.cs:221-240`)
-  refuses past depth 64 at the span of the 65th nested evaluation, with the
+  `DocumentEvaluationBudget.Expand` refuses past depth 64 at the span of the
+  65th nested template expansion (an inlined function spends none), with the
   use site as related information when a library's template threw. It keeps
   no chain of the frames that led there. The shade cap (PUCK129) is checked in
   `SdfShadeProgram.Compiler` after the whole program is assembled
@@ -341,8 +341,8 @@ on its merits.
 
 **For Puck.**
 
-- *PUCK047 depth.* `DocumentEvaluationBudget.Enter` already receives the span
-  of every nested evaluation. Keeping those spans on a small stack (it is at
+- *PUCK047 depth.* `DocumentEvaluationBudget.Expand` already receives the span
+  of every nested template expansion. Keeping those spans on a small stack (it is at
   most 64 deep) lets the refusal list the chain, outermost first, as related
   information: template `a` (its file and line), then the `for` inside it, then
   `let b`, and so on. Recursion then shows as a repeated frame, which is the usual
