@@ -28,6 +28,36 @@ standard module the lab, the gallery and any author compose.
 - **Codex** returns when its quota does; the lanes wait for it rather than routing around it.
 - **The parked lane branches** `lane/restart-continuity` and `lane/pixel-shade` stay on origin.
 
+## Next session, in order
+
+1. **Make `main` green, then merge.** The Azure validation run on `lead/next` failed at "Compile and package .NET
+   payloads", and every later job was skipped. The one compile error: `tests/Puck.World.Presentation.Tests/SessionLeverLawTests.cs`
+   calls `WorldRenderSettings.ResolveToon`, which the bake change that gave a world's frame settings one builder removed.
+   Fix it, triage the local suite's failures, re-run `gh workflow run azure.yml --ref lead/next -f deploy=false`, and
+   merge once it and a bulk window are green.
+2. **Lighting reports and converges truthfully.** These reproduce on the RTX 4070, the RTX 2060 and the Steam Machine.
+   - Floor admission never fires: under a device budget below the fixed owners' total, `forced-jobs` stays 0 and
+     refusals climb. The refusing owner is `sdf.gpu-work/probe` on the 4070 and `world shadows` on the 2060 and the
+     Steam Machine.
+   - The irradiance law for the floor passed while the live path failed. Make the law drive the state the live World
+     reaches.
+   - Settled is reported falsely: about 10 s after a sky change, and throughout a refused budget on the 2060 and the
+     Steam Machine. Under refusal the 2060 draws night pure black.
+   - A sky change does not render as a fresh boot does. It leaves smeared rainbow streaks on the gallery's roof panels
+     and a daylight-bright, warm hall where a fresh boot shows dusk.
+   - On the Steam Machine the low-budget shadow lattice does not recover when the budget returns.
+   - The gallery never settles at `gallery.time 0.6`, reading `moving-relight-behind` with the day held, on the 2060
+     and the Steam Machine.
+3. **Gallery frame time.** The gallery is GPU-bound far over the bar: about 63 ms on the RTX 2060 and 51–61 ms on the
+   Steam Machine. Probes, glass and views lead the Steam Machine's timing. The Steam Machine also draws stair-stepped
+   sun-shadow edges in the light lab at the default budget.
+4. **State exposure for the table work.** `agy-odds` builds exact outcome odds and a proven-bound multiset fingerprint
+   in `worlds/debug/labs/odds.puck`. When it hands back, a second lane exposes windowed aggregates (`SlidingAggregate`),
+   evenly spread draws (`StratifiedShuffle`, `LowDiscrepancy`, `DigitalNetSampler`) and display fractions
+   (`SimplestRational`) in a companion lab. Constraint solving (`BooleanSatisfiability`) is designed with the first
+   puzzle-style table; event-stream patterns and set sketches (`BottomKSketch`) wait for a consumer.
+5. **The README** is finalized with the owner; its three shots are on `lead/next`.
+
 ## Landed
 
 - **Rules engine** (`jam-rules`): a binding's verdict cache names only its own family member's rows, so one station's move no longer
