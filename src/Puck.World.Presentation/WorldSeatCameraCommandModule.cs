@@ -9,14 +9,14 @@ namespace Puck.World;
 /// <summary>The seat-owned camera read-back. Camera yaw and pitch participate in camera-relative simulation input,
 /// so their observability belongs to the authoritative client/seat core and is available in every executable shape,
 /// including a headless federation canary.</summary>
-public sealed class WorldSeatCameraCommandModule(WorldClient client, PlayerRoster roster, WorldContinuum continuum, WorldSeatAuthorityRouter seatRouter, WorldSeatBindings seatBindings) : ICommandModule {
+public sealed class WorldSeatCameraCommandModule(WorldClient client, PlayerRoster roster, WorldContinuum continuum, WorldSeatAuthorityRouter seatRouter, WorldSeatBindings seatBindings, WorldSeatViewports viewports) : ICommandModule {
     private static readonly CommandForms WorldViewCameraForms = CommandForms.Of(verb: "world.view.camera", "[<player>] [full|compact|<key>,<key>...]");
     private static readonly CommandForms ViewRecenterForms = CommandForms.Of(verb: "view.recenter", "[player]");
     private static readonly CommandForms PlayerCameraViewForms = CommandForms.Of(verb: "player.camera.view", "[first|third|toggle|auto]");
     private static readonly CommandForms PlayerCameraAutomaticForms = CommandForms.Of(verb: "player.camera.automatic", "[on|off|auto|toggle]");
     // The keys the default reading keeps: where the rendered camera is and looks, how, the framing row it holds, and what
     // the clearance did to the view.
-    private static readonly string[] CompactKeys = ["tick", "view", "eye", "target", "yaw", "pitch", "fov", "framing", "fade", "clearance", "cutaway", "cut", "cutNear"];
+    private static readonly string[] CompactKeys = ["tick", "source", "camera", "view", "eye", "target", "forward", "yaw", "pitch", "fov", "framing", "fade", "clearance", "cutaway", "cut", "cutNear"];
 
     // The reading `world.view.camera [player] [full|compact|<key>,<key>...]` asks for: the compact set by default,
     // every field for `full`, or the named keys in the order given. A key the seat does not report is named in the
@@ -101,6 +101,7 @@ public sealed class WorldSeatCameraCommandModule(WorldClient client, PlayerRoste
         var gyro = seatLook.Gyro;
         var control = definition.Views.SeatControl;
         var state = seat?.View;
+        var presented = viewports.Seat(slot: slot);
         var angularVelocity = (seat?.MotionAngularVelocity ?? Vector3.Zero);
         var route = seatRouter.Route(slot: slot);
         var fields = new List<KeyValuePair<string, string>>();
@@ -116,7 +117,12 @@ public sealed class WorldSeatCameraCommandModule(WorldClient client, PlayerRoste
         static string Flag(bool value) => (value ? "true" : "false");
 
         Add(key: "tick", value: $"{continuum.Tick}");
-        Add(key: "fov", value: $"{float.RadiansToDegrees(radians: (state?.FieldOfView ?? 0f)):0.##}");
+        Add(key: "source", value: $"{(presented.Present ? presented.Source : "seat")}");
+        if (presented.CameraName is { } name) {
+            Add(key: "camera", value: $"{name}");
+        }
+        var fov = (presented.Present ? 2f * MathF.Atan(x: presented.Camera.TanHalfFieldOfView) : (state?.FieldOfView ?? 0f));
+        Add(key: "fov", value: $"{float.RadiansToDegrees(radians: fov):0.##}");
         Add(key: "player", value: $"{PlayerRoster.DisplayNumber(slot: slot)}");
         Add(key: "authority", value: $"{route.Endpoint.Identity}");
         Add(key: "entity", value: $"{route.Entity.Authority}/{route.Entity.Index}#{route.Entity.Generation}");
@@ -152,14 +158,18 @@ public sealed class WorldSeatCameraCommandModule(WorldClient client, PlayerRoste
         Add(key: "motionControls", value: $"{Flag(value: (seat?.MotionControlsActive ?? false))}");
         Add(key: "angularVelocity", value: $"({angularVelocity.X:0.####},{angularVelocity.Y:0.####},{angularVelocity.Z:0.####})");
 
-        if (state is not null) {
-            // The camera the seat's view renders, after every framing that follows the chase eye's clearance; the
-            // clearance's own placement reads as boomEye and boomTarget below.
-            var eye = state.PresentedEye;
-            var target = state.PresentedTarget;
-
+        if (presented.Present || state is not null) {
+            var eye = (presented.Present ? presented.Camera.Position : state!.PresentedEye);
+            var target = (presented.Present ? presented.Target : state!.PresentedTarget);
             Add(key: "eye", value: $"({eye.X:0.###},{eye.Y:0.###},{eye.Z:0.###})");
             Add(key: "target", value: $"({target.X:0.###},{target.Y:0.###},{target.Z:0.###})");
+        }
+        if (presented.Present) {
+            var forward = presented.Camera.Forward;
+
+            Add(key: "forward", value: $"({forward.X:0.###},{forward.Y:0.###},{forward.Z:0.###})");
+        }
+        if (state is not null) {
             Add(key: "autoFirstPerson", value: $"{Flag(value: state.AutomaticFirstPerson(control: control, feel: seatLook))}");
 
             // The client's clearance reading is a fixed run of key=value tokens that hold no free text.
@@ -305,7 +315,7 @@ public sealed class WorldSeatCameraCommandModule(WorldClient client, PlayerRoste
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Unbindable,
             name: "world.view.camera",
-            description: $"Echoes a seat's camera: {WorldViewCameraForms.Spelling}, player 1..{PlayerRoster.MaxSlots}; the default reading is tick, view, eye, target, yaw, pitch, fov, framing (while a framing row holds), fade, clearance, cutaway, and cut and cutNear (while the view's program cuts). `full` reads every field (control policy, held free-look state, motion-input state, camera orbit and the last presented eye), and a comma list reads just those keys in the order given; a value holding a space is quoted. tick= is the latest simulation tick the client received, view= first or third, eye= and target= the last framed seat camera's (the one its view renders, after any door, screen, tabletop or framing row moved it) in world metres, yaw= and pitch= degrees, fov= the vertical field of view in degrees of that camera (0 before any frame, as in a headless World), framing= the views.framings row it holds and framingWeight= how far it has eased onto it. full also reads viewSource= player, program or clearance, transition= zero (third) to one (first), autoFirstPerson= the effective preference, room= independent head clearance in full-size metres, dwell= consecutive entry/exit seconds, boomEye= and boomTarget= where the chase eye's arm placed the eye and its target, boom= the placed boom over the authored one, rise= the degrees the boom rose over the body, near= the metres of geometry the near plane cuts away between the eye and the body, fade= zero (solid) to one (hidden), clearance= none (the camera program authors no clearance op), open, shortened, risen or crowded, then the clearance op's parameters as the frame resolved them, full-size: cutaway= true or false, eyeRadius=, surfaceSkin=, maxRise= degrees, minimumBoom=, fadeStart=, fadeEnd=, closeTarget=, closeTargetStart=, closeTargetFull=, nearMargin=, retractionSkin= and obstructedTargetSkin=. While the view's program cuts (a cut op), cut= the surface it cuts past, cutNear= the near plane it placed in metres, cutGoal= where the near plane is heading, crossings= the walls the centre ray crossed and focused= the crossing it holds (0 for none). The definition follows the seat's current authority route; profile look preferences remain seat-owned across handoff.",
+            description: $"Echoes the camera of the last composed view and the seat's controls. {WorldViewCameraForms.Spelling}, player 1..{PlayerRoster.MaxSlots}. source=seat, framing or override. camera= names a named camera or $operator. eye= and target= are in world metres, forward= is the rendered direction, and fov= is the vertical field of view in degrees. Until a view is composed, including headless, the readout uses seat state. tick= is the latest simulation tick received, view= is the seat's first- or third-person mode, and yaw= and pitch= are its control angles in degrees. The compact view includes framing, fade, clearance, cutaway, cut and cutNear when available. Use `full` for every field including seat look policy, input, clearance and cut details, or pass a comma-separated list of keys in reading order. A value holding a space is quoted.",
             forms: WorldViewCameraForms,
             handler: Read,
             routing: CommandRouting.Immediate
