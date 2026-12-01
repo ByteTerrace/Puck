@@ -377,10 +377,10 @@ deduction from the machine's budget and `play-beyond-held` as play's part of
 it, and use the disjoint physical rows to attribute actual storage. The bar's
 room is never narrowed by the bytes beyond the owners: play's owners fit the
 bar less the headroom on what they hold and have promised, and fixed
-allocations, region floors, the forced job and an owner's progress floor
-(`MemoryAccount.Owner.TryReserveProgress`, a mesh bake's readback) may spend
-the bar's headroom, though the forced job and a progress floor never the
-machine's: neither is admitted while the system signals low memory or past
+allocations, region floors and the forced job (a mesh bake's readback
+window among them, `SdfMeshPathBake.ReadbackOwner`) may spend the bar's
+headroom, though the forced job never the machine's: it is not admitted
+while the system signals low memory or past
 the machine's free physical memory less the headroom (`MemoryAccount.FitsMachine`),
 so a bake on a short machine waits instead of exhausting it. No admission can shrink the bytes beyond the owners, so a limit
 taken from the bar less those bytes refused the owners exactly while unclaimed
@@ -591,7 +591,7 @@ held, promised and room.
 |---|---|---|---|
 | Mesh payloads on the CPU (`mesh`, `mesh-materials`) | Play | The selector's grant: a payload exists because a tier is resident or cached, and [decision 6](#decision-6-what-a-landed-mesh-keeps-on-the-cpu) releases the planes a landed mesh no longer needs | 3, 6 |
 | Bake workspaces: final lattices, contour tables, the material cut's lists (`SdfMeshMaterialCut`), under `mesh-bake-group` | Authoring | The workspace class's reservation, with one forced job in the process; a group whose peak passes the class is split or failed by name. The refinement's per-cell masks (`SdfSampledLattice.Refine`) and the contour's rented scratch (`SdfDualContouring`, the weld and crease split) are rented under the group's owner (`RentedArrays.Rent`'s `owner`, held by the lease or list that rents it), so they count against the reserved peak (`SdfMeshPathBake`'s `PeakOf`) as they live and a charge past it is refused and readmits the group | 3, 11 |
-| A bake's answered samples (`mesh-bake-readback`) | Authoring | A standing reservation of `SdfMeshPathBake.ReadbackBytes`, a progress floor | 3 |
+| A bake's answered samples (`mesh-bake-readback`) | Authoring | A reservation of `SdfMeshPathBake.ReadbackBytes` within the room (or as the forced job), held while any of the bake's groups is admitted or any answer is in flight | 3 |
 | The store's writes of what a bake baked (`mesh-store-writes`) and the sample sets a bake reads in place of a dispatch (`mesh-bake-samples`) | Authoring | A workspace reservation; a refused write or read does without | 3 |
 | The store's reads of an entry a boot decodes (`mesh-entry`) | Play | A workspace reservation; a refused read leaves the entry in the store | 3 |
 | The trace scene's CPU hierarchy and a scene build's pieces beside the old scene | Play | A reservation for the build's peak; each geometry's copies of its mesh level are native (`SdfMeshIrradianceScene.Geometry`) and its nodes managed; the hierarchy goes when placement reads the GPU trace | 9 |
