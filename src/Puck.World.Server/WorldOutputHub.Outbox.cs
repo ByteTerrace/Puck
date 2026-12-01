@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Puck.Abstractions.Memory;
+using Puck.World.Client;
 using Puck.World.Protocol;
 
 namespace Puck.World.Server;
@@ -497,6 +498,16 @@ public sealed class WorldSinkRoute {
     public void CloseSpan(ulong stream) {
         if (m_faulted) { return; }
         if (Defers) { m_hub.RecordCloseSpan(this, stream); } else { m_sink.CloseSpan(stream); }
+    }
+    /// <summary>Tells the sink one audit's verdict at once, on the thread that read the delivery: a count that orders
+    /// against nothing, so it never waits for the collect. A sink that counts no audits ignores it.</summary>
+    /// <param name="compared">What the audit compared.</param>
+    /// <param name="diverged">The compared parts the reader holds differently from what the authority sealed.</param>
+    /// <param name="stream">The stamp of the audited delivery.</param>
+    /// <param name="tick">The authoritative tick the delivery stands at, or zero when it names none.</param>
+    public void DeliverAudit(WorldProjectionParts compared, WorldProjectionParts diverged, in WorldStreamStamp stream, ulong tick) {
+        if (m_faulted) { return; }
+        (m_sink as IWorldAuditSink)?.Audited(compared, diverged, in stream, tick);
     }
     /// <summary>Hands the sink an accepted composition override.</summary>
     /// <param name="composition">The composition override.</param>

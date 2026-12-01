@@ -47,7 +47,7 @@ namespace Puck.World.Client;
 /// publishes when it finishes, through a <see cref="PublishBuffer{T}"/>, so it never waits on a delivery in
 /// progress.</para>
 /// </remarks>
-public sealed class WorldSessionMirror : IClientSink, IWorldInhabitants {
+public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldInhabitants {
     // The entity extras the pose table does not keep, at one length. Grown with the pose table by Extend before a writer
     // touches a slot, and replaced whole, so a lock-free reader reads one complete generation and bounds its index
     // against it (At): a slot past it reads as never delivered.
@@ -210,14 +210,51 @@ public sealed class WorldSessionMirror : IClientSink, IWorldInhabitants {
     /// <summary>Gets the deliveries this mirror has applied since it was constructed, each kind's count, each moved
     /// once its delivery has applied.</summary>
     public WorldDeliveryWork DeliveryWork => new(
+        Audits: Interlocked.Read(location: ref m_audits),
         Definitions: Interlocked.Read(location: ref m_definitionsApplied),
+        Diverged: Interlocked.Read(location: ref m_diverged),
+        Document: Interlocked.Read(location: ref m_divergedDocument),
+        ImageAudits: Interlocked.Read(location: ref m_imageAudits),
+        Images: Interlocked.Read(location: ref m_divergedImages),
+        Observations: Interlocked.Read(location: ref m_divergedObservations),
         Snapshots: Interlocked.Read(location: ref m_snapshotsApplied),
-        States: Interlocked.Read(location: ref m_statesApplied)
+        Spaces: Interlocked.Read(location: ref m_divergedSpaces),
+        States: Interlocked.Read(location: ref m_statesApplied),
+        Timeline: Interlocked.Read(location: ref m_divergedTimeline)
     );
+    /// <summary>Gets the first audit that found the mirror's projection different from the authority's, as the parts that
+    /// differed and the delivery's tick and stream place, or <see langword="null"/> while every audit has agreed.</summary>
+    public string? FirstDivergence => Volatile.Read(location: ref m_firstDivergence);
 
+    private long m_audits;
     private long m_definitionsApplied;
+    private long m_diverged;
+    private long m_divergedDocument;
+    private long m_divergedImages;
+    private long m_divergedObservations;
+    private long m_divergedSpaces;
+    private long m_divergedTimeline;
+    private string? m_firstDivergence;
+    private long m_imageAudits;
     private long m_snapshotsApplied;
     private long m_statesApplied;
+
+    /// <inheritdoc/>
+    void IWorldAuditSink.Audited(WorldProjectionParts compared, WorldProjectionParts diverged, in WorldStreamStamp stream, ulong tick) {
+        Counted(count: ref ((compared == WorldProjectionParts.Snapshot) ? ref m_imageAudits : ref m_audits));
+        if (diverged == WorldProjectionParts.None) { return; }
+        Counted(count: ref m_diverged);
+        if (diverged.HasFlag(flag: WorldProjectionParts.Document)) { Counted(count: ref m_divergedDocument); }
+        if (diverged.HasFlag(flag: WorldProjectionParts.Observations)) { Counted(count: ref m_divergedObservations); }
+        if (diverged.HasFlag(flag: WorldProjectionParts.Spaces)) { Counted(count: ref m_divergedSpaces); }
+        if (diverged.HasFlag(flag: WorldProjectionParts.Timeline)) { Counted(count: ref m_divergedTimeline); }
+        if (diverged.HasFlag(flag: WorldProjectionParts.Snapshot)) { Counted(count: ref m_divergedImages); }
+        _ = Interlocked.CompareExchange(
+            location1: ref m_firstDivergence,
+            value: $"{diverged} at authority tick {tick}, stream {stream.Stream} generation {stream.Generation} ordinal {stream.Ordinal}",
+            comparand: null
+        );
+    }
 
     // Counts one applied delivery of a kind. A route seed applies a definition from its own thread, so the count is
     // interlocked; no delivery reads a clock to be counted.

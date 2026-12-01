@@ -961,6 +961,9 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
                             stream: definitionStream,
                             version: definitionVersion
                         );
+                        if ((definitionTier == WorldDisclosureTier.Presentation) && hold.Audit() is { } wholeVerdict) {
+                            sink.DeliverAudit(compared: WorldProjectionHold.Compared, diverged: wholeVerdict, stream: in definitionStream, tick: 0UL);
+                        }
                         break;
                     }
                 case WorldFederationResponse.PresentationRows: {
@@ -1013,6 +1016,9 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
                                 version: deltaVersion
                             );
                         }
+                        if (hold.Audit() is { } deltaVerdict) {
+                            sink.DeliverAudit(compared: WorldProjectionHold.Compared, diverged: deltaVerdict, stream: in deltaStream, tick: deltaStamp.Tick);
+                        }
 
                         break;
                     }
@@ -1038,6 +1044,14 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
                             value: snapshot.Authority
                         );
                         sink.DeliverSnapshot(snapshot: in snapshot, stream: snapshotStream);
+                        if (snapshot.Check != 0UL) {
+                            sink.DeliverAudit(
+                                compared: WorldProjectionParts.Snapshot,
+                                diverged: ((WorldFederationCodec.SnapshotDigest(snapshot: in snapshot) == snapshot.Check) ? WorldProjectionParts.None : WorldProjectionParts.Snapshot),
+                                stream: in snapshotStream,
+                                tick: snapshot.Tick
+                            );
+                        }
                         _ = Interlocked.Exchange(
                             location1: ref latestAck,
                             value: frame.Body[..WorldFederationCodec.StreamStampBytes].ToArray()

@@ -564,7 +564,11 @@ the replica tier, which carries everything.
   world, so a remote chapter's places read `<endpoint>:<place>`.
 - A chapter's `stateHash` is absent against a remote authority: a client has
   no authority state to hash, and the boot world's hash would describe a world
-  the seat is not in.
+  the seat is not in. It reports `stateCheck` instead: how many deliveries the
+  seat's mirror compared with the authority's own digest of them, how many
+  differed, and in which part (`document`, `observations`, `spaces`,
+  `timeline`, `images`), over what the seat's disclosure tier delivers
+  ([the check](remote-content.md#what-the-seat-holds-is-checked)).
 
 **Where it stands.** In process, the route plays every chapter of `debug`
 through the delivered-only driver: the Wonderland chapter at a quarter scale,

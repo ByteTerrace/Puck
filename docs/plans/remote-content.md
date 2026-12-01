@@ -742,6 +742,23 @@ snapped, their mean and largest distance, and the distances by which the
 authority's continuation missed the pose the seat presented for its tick. They
 belong to the counter family the prediction already reports.
 
+**What the seat holds is checked.** A presentation-tier stream seals each
+delivery with a digest of what its recipient must hold once the delivery
+applies, and the seat's side compares it with what it holds; a mismatch is
+counted and named by part. The projection's provenance carries the check
+(`WorldProjectionProvenance.Check`, digested by `WorldProjectionDigest` into
+the document, the observed state rows and cells, the vector spaces and the
+clocks), so a whole delivery and every delta carry it; the seat's
+`WorldProjectionHold.Audit` digests the projection it assembled. A snapshot
+record carries the digest of its whole tick image on one record in
+`WorldFederationProjectionSink.SnapshotCheckEvery`
+(`WorldSnapshot.Check`), and the seat compares it once it has rebuilt the image
+from changes: the bodies, nets, field cells, solid sizes and cues. The counts
+are `WorldDeliveryWork`'s (`Audits`, `Diverged` and one count per part), so a
+benchmark chapter's `stateCheck` and its `delivery` read the one family. A
+check says what the tier delivered was held exactly; it says nothing of what
+the tier withholds.
+
 **Timing is measured, not mapped.** A batch carries the seat-clock tick it was
 sent at, and the lead is the least of the recent answers' authority tick less
 that sent tick: the clocks' offset and the link's delay in one measured figure.
