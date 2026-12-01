@@ -15,7 +15,7 @@ scratch reload or a spill store across a write to the same slot.
 ## Where
 
 - Mesa 26.2.0-devel, git `5c65d4fc31`, RADV and ACO.
-- AMD NAVI33 (RDNA 3) in the Steam Machine, Linux 7.2.7-valve2.
+- AMD NAVI33 (RDNA 3) in a Steam Machine, Linux 7.2.7-valve2.
 - Shaders from dxc 1.9.2609, SPIR-V for Vulkan 1.2 and 1.3.
 
 NVIDIA's driver runs the same `-O3` module correctly, so the defect is the driver's, not the module's.
@@ -51,16 +51,17 @@ the gradient kernel past the register file. With that reshape the gradient kerne
 without spilling, and a replay of group -211 gives bit-identical samples at `-O0` and `-O3`, with and without the
 scheduler, with no misses against the CPU field (`puck kernel-statistics`, `puck mesh replay-bake`).
 
-The SPIR-V optimization level is the build's `PuckSpirvOptimization` property, chosen on measurement rather than
-as a workaround: it defaults to `-O0` because `-O3` costs the two bake kernels two of their six waves per SIMD on
-RADV and gains nothing elsewhere.
+The build's `PuckSpirvOptimization` property sets the SPIR-V optimization level. It defaults to `-O0`: on RADV,
+`-O3` drops the two bake kernels from six waves per SIMD to four, and it gains nothing on RADV or NVIDIA.
 
-A kernel that spills on RADV meets the defect again, so `puck kernel-statistics` reports spills for every kernel,
-and the render kernels that still spill (`sdf-world-views`, `sdf-world-views-shade`, `sdf-glass`) are being
-reshaped the same way. The page goes when Mesa ships a fixed scheduler, confirmed by replaying the reduced module
-under both settings.
+Any kernel that spills on RADV can still hit the defect. `puck kernel-statistics` reports spills for every kernel.
+Three render kernels still spill: `sdf-world-views`, `sdf-world-views-shade` and `sdf-glass`. Reshaping them is
+open work.
+
+This page is deleted when a Mesa release fixes the scheduler, confirmed by replaying the reduced module under both
+scheduler settings.
 
 ## Report
 
-Drafted, held for the owner. The draft follows this page's sections, attaching the reduced module, its
+Not filed yet; the owner files it. A report follows this page's sections and attaches the reduced module, its
 disassembly, the 219 KB starting module and, on request, `RADV_DEBUG=shaders` dumps of both pipelines.
