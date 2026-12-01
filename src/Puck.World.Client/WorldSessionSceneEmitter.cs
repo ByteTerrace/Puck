@@ -8,7 +8,6 @@ using Puck.SdfVm.Views;
 using Puck.SignedDistance;
 using Puck.SignedDistance.Queries;
 using Puck.Text;
-using Puck.World.Authoring;
 
 namespace Puck.World.Client;
 
@@ -444,48 +443,20 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
                 MeshDrawChanges = meshDraws.Changes,
                 MeshDrawChangesSerial = meshDraws.Serial,
             },
-            settings: new SdfFrameSettings {
-                // The mirrored world's own far plane (its render.farDistance), so the panel frames the same depth its
-                // authority renders.
+            // The mirrored world's own document under the presenting session's levers: a device's row (the rays, the shadow
+            // map, the reflections, the indirect budget) is the presenting device's, never the destination document's.
+            // Its tier is the destination's own: its views read its own irradiance volume, which also meters its
+            // exposure and occludes its fixtures, as a seat presented there would.
+            settings: WorldRenderSettings.FrameSettingsOf(definition: m_mirror.Definition, environment: in environment, levers: Session,
+                indirectTier: (m_mirror.Definition.Render.Indirect?.Tier ?? SdfIndirectTier.Medium),
+                shadeDefault: WorldRenderSettings.CompileShade(Session?.ShadeOverride ?? m_mirror.Definition.Render.Shade?.Definition)) with {
+                // The far plane the panel was dressed at, which its field surface queries end at too.
                 FarDistance = m_dressedFarDistance,
-                ShadowCoverage = WorldRenderFarDistance.ResolveShadowCoverage(defaults: m_mirror.Definition.Render),
-                AmbientObscurance = (m_mirror.Definition.Render.AmbientObscurance ?? default),
-                ScreenStandby = (m_mirror.Definition.Render.ScreenStandby?.Pack() ?? default),
-                // The destination's own authored tier: its views read its own irradiance volume, which also meters its
-                // exposure and occludes its fixtures, as a seat presented there would.
-                IndirectTier = (m_mirror.Definition.Render.Indirect?.Tier ?? SdfIndirectTier.Medium),
-                // Whether the volume's rays take the ray hardware changes what the trace costs on this device, not what
-                // it answers, so it is the presenting session's lever (render.rayQueries at its boot, then `world.rays`,
-                // a quality preset or a device profile), never the destination document's: a painting world authors no
-                // device's cost.
-                RayQueries = (Session?.RayQueries ?? m_mirror.Definition.Render.RayQueries),
-                AwaitedWorkShare = (m_mirror.Definition.Render.AwaitedWorkShare ?? 0f),
-                // The distant shadow map's reach, texels and tolerance are a device table's row, so the presenting
-                // session's lever too, as the rays are.
-                DistantShadows = WorldRenderFarDistance.ResolveDistantShadows(authored: ((Session is { } session) ? session.DistantShadows : m_mirror.Definition.Render.DistantShadows)),
-                FarShadows = WorldRenderFarDistance.ResolveFarShadows(authored: ((Session is { } presenting) ? presenting.FarShadows : m_mirror.Definition.Render.FarShadows)),
-                // What a cascade's layers hold is the presenting device's row, as the distant map's is, and so are the
-                // screen-space reflections its temporal views trace.
-                ShadowTexels = WorldRenderSettings.ResolveShadowTexels(row: Session?.ShadowTexels),
-                Reflections = ((Session is { } reflecting) ? reflecting.Reflections : m_mirror.Definition.Render.Reflections),
-                SurfaceQuality = ((Session is { } surfacing) ? surfacing.SurfaceQuality : m_mirror.Definition.Render.Surface),
-                IndirectSources = environment.Indirect.Gains.Sources,
-                IndirectGains = environment.Indirect.Gains,
-                IndirectBounces = environment.Indirect.Bounces,
-                // What a frame may spend on lighting is the presenting device's row, as the distant map's and the rays are.
-                IndirectBudget = WorldRenderSettings.ResolveIndirectBudget(authored: environment.Indirect.Budget, row: Session?.IndirectBudget),
                 // What the presenting session's nested-view table keeps of the volume at the glass's presented size, and
                 // the share of the display the glass covers, which weighs this world's background work against the
                 // others'.
                 IndirectLevels = (Session?.NestedIndirectLevels(view: ViewName) ?? 0),
                 DisplayShare = (Session?.NestedDisplayShare(view: ViewName) ?? 1f),
-                IndirectLightingGrid = environment.Indirect.LightingGrid,
-                IndirectApply = environment.Indirect.Apply,
-                Toon = ToonStyleDocument.ResolveDefault(toon: m_mirror.Definition.Render.Toon, shown: Session?.ToonOverride),
-                Tone = WorldRenderSettings.ToneOf(render: m_mirror.Definition.Render),
-                ShadePrograms = Session?.ShadePrograms ?? true,
-                ShadeDefault = WorldRenderSettings.CompileShade(Session?.ShadeOverride ?? m_mirror.Definition.Render.Shade?.Definition),
-                ShadeDeclared = WorldRenderSettings.DeclaredShades(definition: m_mirror.Definition),
             }
         );
 

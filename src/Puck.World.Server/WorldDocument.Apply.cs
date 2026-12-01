@@ -1992,6 +1992,10 @@ public sealed partial class WorldDocument {
                 }
 
                 break;
+            case WorldCommand.ClaimAvatar claim:
+                ApplyAvatarClaim(claim: claim, connectionId: connectionId, correlationId: correlationId);
+
+                break;
             case WorldCommand.SetControl control:
                 if (Host.Population.SupportsSource(
                     index: control.EntityIndex,

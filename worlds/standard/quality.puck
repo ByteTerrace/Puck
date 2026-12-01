@@ -22,9 +22,9 @@ let nestedCadence = [
 ]
 
 render {
-  // While an author waits on an edit or a reload, its bakes may take up to half the frame's own GPU time ahead of each
-  // frame until they land, so the changed form shows in seconds while the frames run slower; play and a boot's arrival
-  // keep the ordinary shares.
+  // While an author waits on an edit or a reload, its bakes may take up to half of what the frame leaves idle of its
+  // period, ahead of each frame until they land, so the changed form shows sooner without a frame running past its
+  // period; play and a boot's arrival keep the ordinary shares.
   awaitedWorkShare: 0.5
   ambientObscurance {
     radius: 0.75

@@ -97,7 +97,7 @@ otherwise writes **[opened]** (`src/Puck.World.Schema/WorldIdentity.cs:503-508`,
 ```
 
 The write lands on the owned document, or on the travelling row of an identity
-rebuilt from a projection **[opened]** (`src/Puck.World.Schema/WorldIdentity.cs:615-624`):
+rebuilt from a projection **[opened]** (`src/Puck.World.Schema/WorldIdentity.cs:641-650`):
 
 ```csharp
     // The facts row lives on the owned document, or on the travelling row of an identity that arrived as a projection.

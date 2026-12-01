@@ -90,7 +90,7 @@ public static partial class WorldDocumentEmitter {
         // Keep ordinary rule syntax in its own tree. Project authored calls into the shared inliner and bring back
         // their expanded syntax, numbering the interpolated atoms after those already in the operand.
         internal Syntax.SyntaxNode Inline(Syntax.SyntaxNode node, OperandExpressionNode operand) {
-            if ((node is not Syntax.SourceLet) && ((node is not Syntax.SourceCall call) || !MayInline(call: call))) {
+            if (((node is not Syntax.SourceLet let) || !BindsCallable(let: let)) && ((node is not Syntax.SourceCall call) || !MayInline(call: call))) {
                 return Syntax.MapSourceChildren(map: child => Inline(node: child, operand: operand), node: node);
             }
             var expression = PuckParser.OperandSource(node: node, operand: operand);
@@ -109,11 +109,16 @@ public static partial class WorldDocumentEmitter {
             return Renumber(node: tree, offset: offset);
         }
 
-        private bool MayInline(Syntax.SourceCall call) => ((!IsRuntimeName(name: call.Name) && scope.Constants.ContainsKey(key: call.Name) &&
-            DocumentLowering.IsCallable(new IdentifierExpressionNode(call.Name), scope)) ||
+        private bool MayInline(Syntax.SourceCall call) => (IsAuthoredCallable(name: call.Name) ||
             (ListFolds.Shaped(arguments: call.Arguments.Count, name: call.Name, secondIsLambda: true) &&
                 ((call.Arguments[1].Value is Syntax.SourceName or Syntax.SourceAccess or Syntax.SourceCall) ||
+                 ((call.Arguments[0].Value is Syntax.SourceCall list) && IsAuthoredCallable(name: list.Name)) ||
                  ((call.Name == "first") && (call.Arguments.Count == 4) && (call.Arguments[2].Value is not Syntax.SourceLambda)))));
+        private bool IsAuthoredCallable(string name) => (!IsRuntimeName(name: name) && scope.Constants.ContainsKey(key: name) &&
+            DocumentLowering.IsCallable(new IdentifierExpressionNode(name), scope));
+        // A let the shared inliner expands: one binding a function, which a body calls. A let of a bare name no binding
+        // holds (a row, `let c = count in c * c`) binds that row's value, which ExpandLet writes in place.
+        private bool BindsCallable(Syntax.SourceLet let) => ((let.Value is not Syntax.SourceName { Quoted: false } name) || IsAuthoredCallable(name: name.Name));
         // A parameter's every bare reading becomes its argument, grouped unless the argument is a primary, so an
         // argument's operators keep their own precedence; a lambda binder or a let of the same name shadows it.
         private static Syntax.SyntaxNode Substitute(Syntax.SyntaxNode node, IReadOnlyDictionary<string, Syntax.SyntaxNode> arguments) => node switch {

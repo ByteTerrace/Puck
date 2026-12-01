@@ -1,4 +1,3 @@
-using Puck.Abstractions.Collections;
 using Puck.Commands;
 using Puck.Hosting;
 using Puck.Maths;
@@ -117,7 +116,7 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
         // where the authority takes the next input. The lead carries the clocks' offset and the link's delay in one
         // measured figure, so no mapping of one clock onto the other enters a prediction: a mapping anchored before
         // the authority dropped steps would time a send past the tick that answers it.
-        public readonly WindowedExtremes Leads = new(length: 16);
+        public readonly SlidingAggregate<MinMonoid<long>, long, long> Leads = new(capacity: 16);
         public uint LeadSequence;
         public ulong LeadEpoch;
         // The owner incarnation (WorldSeatSentInput.Incarnation) the leads were timed under.
@@ -251,7 +250,7 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
             ? string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"last missed by {(double)error:0.###} m")
             : "no prediction answered yet");
 
-        return string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"predicted {seat.Body.Steps} tick(s) past tick {seat.Body.ContinuationTick}, {missed}; an input sent lands {seat.Leads.Minimum} tick(s) past the seat's clock (the least of the last {seat.Leads.Count} answered batches' answer tick less sent seat-clock tick), the authority's clock moved {client.SeatSentInput(slot: slot).Clock.Moved} tick(s) against the seat's; {counts}");
+        return string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"predicted {seat.Body.Steps} tick(s) past tick {seat.Body.ContinuationTick}, {missed}; an input sent lands {((seat.Leads.Count == 0) ? 0L : seat.Leads.Aggregate)} tick(s) past the seat's clock (the least of the last {seat.Leads.Count} answered batches' answer tick less sent seat-clock tick), the authority's clock moved {client.SeatSentInput(slot: slot).Clock.Moved} tick(s) against the seat's; {counts}");
     }
     // Names the parts counted, with how many each: empty while none has. A count past the named parts is named last.
     private static string DescribeParts(long[] counts, int named, string last = "engine tick", string prefix = ": ") {
@@ -344,7 +343,7 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
             answeredBatch = answeredPosition;
         }
         if ((answeredBatch >= 0) && ((answer.Sequence != seat.LeadSequence) || (answer.Epoch != seat.LeadEpoch))) {
-            seat.Leads.Add(value: ((long)answer.Tick - (long)sent.At(position: answeredBatch).ClientTick));
+            seat.Leads.Push(value: ((long)answer.Tick - (long)sent.At(position: answeredBatch).ClientTick));
             seat.LeadSequence = answer.Sequence;
             seat.LeadEpoch = answer.Epoch;
         }
@@ -356,7 +355,7 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
         var delivered = Math.Max(val1: mirror.Tick, val2: own.Tick);
         // An input sent now lands after the latest tick the authority has delivered, whatever the recent answers timed:
         // an authority that ran ahead of the seat's clock (the seat dropped steps) raises the lead at once.
-        var lead = Math.Max(val1: seat.Leads.Minimum, val2: (((long)delivered + 1L) - (long)now));
+        var lead = Math.Max(val1: seat.Leads.Aggregate, val2: (((long)delivered + 1L) - (long)now));
 
         sent.Clock.Observe(clientTick: now, deliveredTick: delivered);
 

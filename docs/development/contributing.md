@@ -154,7 +154,7 @@ into the repository.
 - **Antigravity.** Install its CLI and sign in with the owner's account. Run
   `agy -p "<brief>" --model <slug> --effort <level> --settings
   '{"enableTerminalSandbox":false}' --output-format stream-json` from a worktree
-  outside `.claude/` that the lead creates (`.tmp/wt/<lane>`), without `--mode`;
+  the lead creates under `.claude/worktrees/<lane>`, without `--mode`;
   with the terminal sandbox on no lane can build. [Orchestration's Antigravity
   section](../../.claude/skills/orchestration/SKILL.md#antigravity-lanes) holds the
   rest of the launch.
@@ -191,13 +191,17 @@ stands for the checkout's absolute path, written with forward slashes in
 `write_file` and as a Windows path in `trustedWorkspaces`. Login and trust state stays local; the workspace trust entry below
 records the approved configuration, not portable login or trust state.
 
-A lane runs with the terminal sandbox off (the owner's ruling): with it on, a
-headless run's commands could write nothing under a worktree's `obj/` and read
-no `NuGet.Config` under `AppData\Roaming`, so no lane could build, and the
-bypass a lane asks for is refused by Antigravity's own review. The CLI drops an
-`enableTerminalSandbox` key written into this file, so every launch passes
-`--settings '{"enableTerminalSandbox":false}'` instead. Git-safety and the
-command policy hook still guard every command.
+A lane's builds run outside the terminal sandbox (the owner's ruling). Inside it,
+a headless run's commands can write nothing under a worktree's `obj/` and read
+no `NuGet.Config` under `AppData\Roaming`. On Windows auto mode keeps the
+sandbox on whatever `enableTerminalSandbox` says, so the allow rules carry
+`command(*)`: a command an allow rule matches runs outside the sandbox without a
+prompt, and on Windows only `command(*)` matches
+([antigravity-cli#619](https://github.com/google-antigravity/antigravity-cli/issues/619)).
+Without it a build's bypass request goes to Antigravity's own review, which
+refuses it unpredictably. Every launch still passes
+`--settings '{"enableTerminalSandbox":false}'`. Git-safety and the command
+policy hook still guard every command.
 
 ```json
 {
@@ -205,6 +209,7 @@ command policy hook still guard every command.
   "model": "Gemini 4 Neon (High)",
   "permissions": {
     "allow": [
+      "command(*)",
       "command(regex:.*)",
       "command(git)",
       "command(dotnet)",

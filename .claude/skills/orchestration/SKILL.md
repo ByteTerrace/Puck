@@ -559,23 +559,23 @@ AGENTS.md sets Antigravity's place beside Claude's agents and Codex. Its models 
 
 - **Launch.** `agy -p "$(cat <brief>)" --model <slug> --effort <level> --settings
   '{"enableTerminalSandbox":false}' --output-format stream-json`, from a worktree the lead creates
-  outside `.claude/` (`.tmp/wt/<lane>`), writing to the lane log. With the terminal sandbox on no lane
+  at `.claude/worktrees/<lane>`, as for any lane, writing to the lane log. With the terminal sandbox on no lane
   can build ([contributing](../../../docs/development/contributing.md#antigravity-user-settings)). Pass
   no `--mode`: headless flag validation rejects `--mode auto` before sign-in, and the user-level
   `agentMode: "auto"` applies afterwards. Set `DOTNET_CLI_TELEMETRY_OPTOUT=1`, since `dotnet` can die
   reading its telemetry device id. The launch goes in a reviewed script file that takes the lane,
   worktree, model and effort as arguments, because the worktree guard cannot read a
   `"$(cat <brief>)"` argument statically.
-- **The sandbox can stay on.** On Windows, CLI 1.5.20 kept the terminal sandbox on despite
-  `--settings '{"enableTerminalSandbox":false}'`. That held in a trusted worktree outside `.claude/`,
-  with packages restored. Inside the sandbox `dotnet` can neither read the user's NuGet.Config nor
-  write `obj/`. A lane that asks to leave the sandbox is refused by a pre-tool hook whose text tells
-  it to stop, and Antigravity obeys that text and ends the run with its work uncommitted. Until a
-  one-line probe lane (`dotnet build` of one small project) shows it can build, give Antigravity
-  only research, review and documentation briefs. Its code goes unbuilt otherwise: one jam lane
-  landed about 1,250 lines that had never compiled. Each such brief still says to commit as it goes
-  and never ask to leave the sandbox. Put the worktree at the repository root's `.tmp/wt/<lane>`;
-  `.tmp/` inside a worktree under `.claude/` doesn't count.
+- **Builds run outside the sandbox.** On Windows the terminal sandbox runs in every headless run,
+  whatever `enableTerminalSandbox` says (auto mode turns it on), and inside it `dotnet` can neither
+  write `obj/` nor read the user's NuGet.Config. A command an allow rule matches runs outside the
+  sandbox without a prompt, but on Windows only `command(*)` matches
+  ([antigravity-cli#619](https://github.com/google-antigravity/antigravity-cli/issues/619)), so the
+  user settings carry it ([contributing](../../../docs/development/contributing.md#antigravity-user-settings)).
+  Without it every build falls to a sandbox-bypass request that the CLI's safety monitor allows or
+  refuses unpredictably, and a refusal's text tells the lane to stop with its work uncommitted. So
+  every Antigravity coding brief says to run builds and tests with `BypassSandbox: true`, and to
+  commit as it goes.
 - **The log.** `stream-json` writes one NDJSON line per step, so `puck lanes` sees progress through a
   long read phase. The final `result` event's `response` is the hand-back (in PowerShell,
   `Get-Content <log> | Where-Object { $_ -match '"event":"result"' } | ConvertFrom-Json |

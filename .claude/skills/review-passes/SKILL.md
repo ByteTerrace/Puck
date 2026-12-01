@@ -84,8 +84,7 @@ copies, the lead's GPU legs and heavy-work leases.
   lead puts a local follow-up branch on the verified head for the next batch.
   Never point it at another lane's checkout, and never run two passes in one
   worktree. Keep the worktree under the checkout's `.claude/worktrees/<name>`,
-  except an Antigravity lane's, which the lead creates outside `.claude/` at
-  `.tmp/wt/<lane>` ([its launch](../orchestration/SKILL.md#antigravity-lanes)).
+  an Antigravity lane's included ([its launch](../orchestration/SKILL.md#antigravity-lanes)).
 - Never launch a `--write` pass into a tree a canary, counters or parity run
   builds from: an edit mid-run changes the source state that run reuses. Wait
   for the run to finish or give the pass a separate worktree.

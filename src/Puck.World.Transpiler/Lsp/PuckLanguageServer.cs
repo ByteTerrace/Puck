@@ -627,8 +627,8 @@ public sealed partial class PuckLanguageServer {
         }
 
         foreach (var symbol in imported) {
-            // Aliased symbols are completed after `alias.`; offer unaliased imported symbols directly.
-            if (symbol.Name.Contains(value: '.') || !offered.Add(item: symbol.Name)) {
+            // Aliased symbols are completed after `alias.`, and library-private renamed symbols stay hidden.
+            if (symbol.Name.Contains(value: '.') || Puck.State.GeneratedName.IsGenerated(name: symbol.Name) || !offered.Add(item: symbol.Name)) {
                 continue;
             }
             var origin = Path.GetFileName(path: symbol.SourcePath);

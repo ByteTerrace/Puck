@@ -12,7 +12,9 @@ Every lab is also meant to be a room players reach through a portal, so each
 proves the cross-world crossing it is reached by. Nothing links to or from a lab
 at present: the gallery is an isolated world while it tests composition, its
 level 3's twelve portals are mirrors, and a lab has no way back to the gallery.
-A lab is booted alone and references no other world. The next architecture pass
+A lab is booted alone and references no other world, except where crossing
+between worlds is its subject: the avatar lab is two worlds with a door
+between them, and neither reaches the gallery or the debug world. The next architecture pass
 routes the gallery's portals to the labs through their panels, gives each lab
 its way back and gives the portal lab its library of labs.
 
@@ -501,6 +503,25 @@ Places: `hero` and `portal-panel` at the panel, `portal` 3.2 m before the
 portal's glass; `debug.go <place>` poses a body there. `world.portals` names the
 door's route (`route=<n>/1`; 1 is the mirror), and `world.state.cell.set
 panelChoice portal <n>` points it from the console as a tap does.
+
+### Avatars
+
+[avatars.puck](avatars.puck) and [avatars-visit.puck](avatars-visit.puck): a
+character carrying the avatar it claims from one world into another. The home
+seats the standard's plain walker and exports it; the visit is the Moth's set,
+whose admit policy (`seatDefaults.admit`) takes a claimed avatar under a 3 m/s
+speed envelope. `identity.avatar walker` makes the seat's character claim the
+walker, and walking through the door (`debug.go door`) carries it to the visit,
+which installs the walker's rows under the module's hash when the crossing
+commits and seats the body in them, its pace held to 3 m/s. `world.assign`
+shows the installed selectors (`avatar=` and `otherwise=`), and
+`identity.show`'s moveEffective the clamped pace. A character claiming nothing
+wears the visit's own Moth; one claiming the Moth is substituted in the home,
+since her looks read rows no module carries yet. Each world's door leads to
+the other.
+
+Places: `hero` on each floor, `door` 3.2 m before the door; `debug.go <place>`
+poses a body there.
 
 ### Custody
 

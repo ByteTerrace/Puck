@@ -528,4 +528,41 @@ public class CartridgeRoundTripTests {
             Canonical(document: recompiled)
         );
     }
+    [Fact]
+    public void TestCartridgeComponentAndIndexReadsLowerAlike() {
+        const string MemberSource = """
+            schema: "puck.cartridge.v1"
+            target: "cgb"
+
+            let wide = [2, 4, 6, 8, 10]
+            let kit = { wide [1, 3, 5, 7, 9] }
+
+            rule "step" {
+                when ph == wide.x
+                ph = ph + wide.y + kit.wide.z + wide.w
+            }
+            """;
+        const string IndexSource = """
+            schema: "puck.cartridge.v1"
+            target: "cgb"
+
+            let wide = [2, 4, 6, 8, 10]
+            let kit = { wide [1, 3, 5, 7, 9] }
+
+            rule "step" {
+                when ph == wide[0]
+                ph = ph + wide[1] + kit.wide[2] + wide[3]
+            }
+            """;
+
+        var byMember = Compile(source: MemberSource);
+        var byIndex = Compile(source: IndexSource);
+
+        Assert.Equal(expected: Canonical(document: byMember), actual: Canonical(document: byIndex));
+
+        var rule = Assert.IsType<JsonObject>(@object: Assert.IsType<JsonArray>(@object: byIndex["rules"])[0]);
+        var gate = Assert.IsType<JsonObject>(@object: rule["when"]);
+
+        Assert.Equal(expected: "2", actual: gate["right"]?.GetValue<string>());
+    }
 }

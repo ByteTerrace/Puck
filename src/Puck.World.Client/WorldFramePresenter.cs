@@ -2482,7 +2482,9 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 // render.lanes at the presented tick, resolved with the sky through the state mirror.
                 WorldLanes = lighting.Lanes,
             },
-            settings: new SdfFrameSettings {
+            // Off the live definition: a world.row.set render lands on the next frame, like the lighting.
+            settings: WorldRenderSettings.FrameSettingsOf(definition: m_client.Definition, environment: in lighting, indirectTier: m_settings.IndirectTier, levers: m_settings,
+                shadeDefault: m_settings.ResolveShade(m_client.Definition.Render, program)) with {
                 // A frame whose render inputs match the previous one re-composites the retained image instead of
                 // re-marching it; any camera, program, pose, lever or twinkle change renders.
                 EnableCadenceGate = m_settings.CadenceGate,
@@ -2493,35 +2495,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 UpdateRates = RatesOf(rates: m_settings.UpdateRates, settles: SettlesCapture),
                 RateCounts = m_settings.RateCounts,
                 RateIntervals = m_settings.RateIntervals,
-                IndirectTier = m_settings.IndirectTier,
-                RayQueries = m_settings.RayQueries,
-                // Off the live definition, as the far distance below: a world.row.set render moves it on the next frame.
-                AwaitedWorkShare = (m_client.Definition.Render.AwaitedWorkShare ?? 0f),
-                IndirectSources = lighting.Indirect.Gains.Sources,
-                IndirectGains = lighting.Indirect.Gains,
-                IndirectBounces = lighting.Indirect.Bounces,
-                IndirectBudget = WorldRenderSettings.ResolveIndirectBudget(authored: lighting.Indirect.Budget, row: m_settings.IndirectBudget),
-                IndirectLightingGrid = lighting.Indirect.LightingGrid,
-                IndirectApply = lighting.Indirect.Apply,
-                // The far plane every march ends at: render.farDistance off the LIVE definition (a world.row.set render
-                // lands on the next frame, like the lighting), or the engine's pinned default when unauthored.
-                FarDistance = WorldRenderFarDistance.Resolve(defaults: m_client.Definition.Render),
-                ShadowCoverage = WorldRenderFarDistance.ResolveShadowCoverage(defaults: m_client.Definition.Render),
-                AmbientObscurance = (m_client.Definition.Render.AmbientObscurance ?? default),
-                ScreenStandby = (m_client.Definition.Render.ScreenStandby?.Pack() ?? default),
-                // The distant shadow map: render.distantShadows at boot, then the device table's row a quality preset
-                // applies.
-                DistantShadows = WorldRenderFarDistance.ResolveDistantShadows(authored: m_settings.DistantShadows),
                 ViewsRate = m_settings.ViewsRate,
-                Reflections = m_settings.Reflections,
-                SurfaceQuality = m_settings.SurfaceQuality,
-                FarShadows = WorldRenderFarDistance.ResolveFarShadows(authored: m_settings.FarShadows),
-                ShadowTexels = WorldRenderSettings.ResolveShadowTexels(row: m_settings.ShadowTexels),
-                Toon = m_settings.ResolveToon(render: m_client.Definition.Render),
-                Tone = WorldRenderSettings.ToneOf(render: m_client.Definition.Render),
-                ShadePrograms = m_settings.ShadePrograms,
-                ShadeDefault = m_settings.ResolveShade(m_client.Definition.Render, program),
-                ShadeDeclared = WorldRenderSettings.DeclaredShades(definition: m_client.Definition),
                 DiagnosticSource = m_diagnosticSource,
             }
         );

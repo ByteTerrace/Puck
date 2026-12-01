@@ -1,3 +1,4 @@
+using Puck.Maths;
 using System.Globalization;
 
 namespace Puck.Cli.Host;
@@ -301,7 +302,7 @@ public sealed record HostLoadThresholds(double? CapacityCpuPercent, double? Pres
 /// One line per transition: a state that holds prints nothing more. PRESSURE wins over CAPACITY within one reading.
 /// </summary>
 public sealed class HostLoadMonitor(HostLoadThresholds thresholds, int cpuSamples) {
-    private readonly Queue<double> m_cpu = new();
+    private readonly SlidingAggregate<SampleSummaryMonoid, double, SampleSummary> m_cpu = new(capacity: cpuSamples);
 
     private bool? m_gpuBusy;
     // The admission state last printed (PRESSURE with its reasons, CAPACITY or LOADED), or null before the first.
@@ -313,7 +314,7 @@ public sealed class HostLoadMonitor(HostLoadThresholds thresholds, int cpuSample
     /// <c>LOADED</c>), or <see langword="null"/> before capacity can be judged.</summary>
     public string? Admission => m_admission;
     /// <summary>Gets the CPU mean, in percent, over the readings the window holds.</summary>
-    public double CpuMean => ((m_cpu.Count == 0) ? double.NaN : m_cpu.Average());
+    public double CpuMean => ((m_cpu.Count == 0) ? double.NaN : m_cpu.Aggregate.Mean);
 
     /// <summary>What capacity is waiting on, including an incomplete CPU window; null only with capacity.</summary>
     public string? CapacityWait { get; private set; } = "collecting CPU samples";
@@ -327,13 +328,9 @@ public sealed class HostLoadMonitor(HostLoadThresholds thresholds, int cpuSample
     public IReadOnlyList<string> Observe(HostSample sample) {
         List<string> lines = [];
 
-        m_cpu.Enqueue(item: sample.CpuPercent);
+        m_cpu.Push(value: sample.CpuPercent);
 
-        while (m_cpu.Count > cpuSamples) {
-            _ = m_cpu.Dequeue();
-        }
-
-        var mean = m_cpu.Average();
+        var mean = m_cpu.Aggregate.Mean;
         var commit = (double.IsNaN(d: sample.CommitPercent) ? string.Empty : $" commit={sample.CommitPercent.ToString(format: "0", provider: CultureInfo.InvariantCulture)}%");
         var values = $"cpu={mean.ToString(format: "0", provider: CultureInfo.InvariantCulture)}% freeRAM={Number(value: sample.FreeRamGb)}GB freeDisk={Number(value: sample.FreeDiskGb)}GB{commit} reuseNodes={sample.ReuseNodes.ToString(provider: CultureInfo.InvariantCulture)}";
         var busy = (sample.GpuHolder is not null);

@@ -85,10 +85,19 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
   reading first and its affine reading (`SdfBoundsReading.Affine`) only where
   the interval is wider than the box's diagonal, and only while that pays for
   the group (`AffineTrialWalks`, `AffineWalksPerSettle`); both are certified, so
-  the policy moves work, never which blocks skip. The done line's `bound=[…]`
-  counts the lattices bounded, refused (a field the CPU cannot read), walks,
-  affine walks and the boxes they settled past the interval, and skipped
-  samples.
+  the policy moves work, never which blocks skip. The walks are priced too: past
+  `BoundTrialWalks`, a lattice walks on only while the samples it has skipped
+  would have cost the GPU (the bake client's measured `SdfGpuWorkRate`, which
+  `SdfMeshPathBake.SampleRate` carries) at least the walks' own time, and every
+  box still unsettled is then sampled. A large field's interval walk can cost
+  thousands of samples' GPU time, and an unpriced final lattice of the gallery
+  tree walks for tens of seconds on one worker to skip a few percent of its
+  samples, on the edit's critical path. A CPU bake has no rate and always
+  bounds. The done line's `bound=[…]` counts the lattices
+  bounded, refused (a field the CPU cannot read), priced out, walks, affine
+  walks and the boxes they settled past the interval, and skipped samples; its
+  `stages=[…]` times the bounds (`bound`) and the sample store's reads (`load`)
+  beside the other stages.
 - **Count ownership classes, then fill owned indexes.** `SdfSampledLattice.Refine`
   counts distinct samples by the cell faces they touch: low boundary, interior,
   or high boundary on each axis. Every interior coordinate has the same holders,

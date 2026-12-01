@@ -1,4 +1,6 @@
+using System.Globalization;
 using Puck.Assets.Documents;
+using Puck.State;
 using Puck.Transpiler.Ast;
 using Puck.Transpiler.Diagnostics;
 using Puck.Transpiler.Lowering;
@@ -68,10 +70,16 @@ public static class ModuleResolver {
     // What the loads a walk makes cost: the work charged, and the part of it that rewrote declarations, which an alias
     // over them rewrites again.
     private readonly record struct ImportCost(long RewriteWork, long Work);
-    // A library loaded under one namespace, its path spelled as its key (PuckPaths.Key), so two spellings of one file are
-    // one load.
-    private readonly record struct ModuleImportIdentity(string PathKey, string Namespace) {
-        public static ModuleImportIdentity Of(string path, string @namespace) => new(Namespace: @namespace, PathKey: Puck.Abstractions.PuckPaths.Key(path: path));
+    // A library loaded under one namespace and selection, its path spelled as its key (PuckPaths.Key), so two
+    // spellings of one file with the same selection are one load.
+    private readonly record struct ModuleImportIdentity(string PathKey, string Namespace, string Selection) {
+        public static ModuleImportIdentity Of(string path, string @namespace, IReadOnlyList<string> selected) => new(
+            Namespace: @namespace,
+            PathKey: Puck.Abstractions.PuckPaths.Key(path: path),
+            Selection: ((selected.Count == 0)
+                ? string.Empty
+                : string.Join(separator: ",", values: selected.Distinct(comparer: StringComparer.Ordinal).Order(comparer: StringComparer.Ordinal)))
+        );
     }
     // The vocabulary-free reading of an import: the name is a library beside the importer.
     private sealed class FileDocuments : IDocumentVocabulary {
@@ -85,22 +93,107 @@ public static class ModuleResolver {
         val1: (DocumentEvaluationBudget.WorkLimit + 1L),
         val2: (left + right)
     );
-    // Renames a module's own declarations, which are exactly its top-level `let`s and templates, and every read of
-    // them, to the names its importer sees.
+    private static string? DeclarationName(StatementNode statement) => (statement switch {
+        LetNode let => let.Name,
+        TemplateNode template => template.Name,
+        _ => null,
+    });
+    // Renames the chosen top-level `let` and template declarations, and every read of them, through the one rewriter.
+    private static IReadOnlyList<StatementNode> RenameModuleSymbols(IReadOnlyList<StatementNode> statements, Dictionary<string, string> symbols) {
+        if (symbols.Count == 0) {
+            return statements;
+        }
+
+        return [.. new ImportedSymbolRewriter(symbols: symbols).Rewrite(document: new DocumentNode(null, null, statements)).Statements.Select(selector: statement => (statement switch {
+            LetNode let when symbols.TryGetValue(key: let.Name, value: out var renamed) => let with { Name = renamed },
+            TemplateNode template when symbols.TryGetValue(key: template.Name, value: out var renamed) => template with { Name = renamed },
+            _ => statement,
+        }))];
+    }
+    // Renames a module's public declarations (skipping already-private generated symbols) to the aliased names its
+    // importer sees.
     private static IReadOnlyList<StatementNode> PrefixModuleSymbols(IReadOnlyList<StatementNode> statements, string alias) {
         var symbols = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
 
         foreach (var statement in statements) {
-            var name = statement switch { LetNode let => let.Name, TemplateNode template => template.Name, _ => null };
+            var name = DeclarationName(statement: statement);
 
-            if (name is not null) { symbols.TryAdd(key: name, value: QualifiedName.Parse(text: alias).Append(member: name).ToString()); }
+            if ((name is not null) && !GeneratedName.IsGenerated(name: name)) {
+                symbols.TryAdd(key: name, value: QualifiedName.Parse(text: alias).Append(member: name).ToString());
+            }
         }
 
-        return [.. new ImportedSymbolRewriter(symbols: symbols).Rewrite(document: new DocumentNode(null, null, statements)).Statements.Select(selector: statement => (statement switch {
-            LetNode let => let with { Name = symbols[let.Name] },
-            TemplateNode template => template with { Name = symbols[template.Name] },
-            _ => statement,
-        }))];
+        return RenameModuleSymbols(statements: statements, symbols: symbols);
+    }
+    private static bool HasExplicitExports(DocumentNode document, out HashSet<string> exported) {
+        exported = new HashSet<string>(comparer: StringComparer.Ordinal);
+        var found = false;
+
+        foreach (var export in document.Statements.OfType<ExportNode>()) {
+            if (export.FacetExplicit) { continue; }
+            found = true;
+            exported.UnionWith(other: export.Names);
+        }
+
+        return found;
+    }
+    private static HashSet<string> DeclaredNames(DocumentNode document) {
+        var declared = new HashSet<string>(comparer: StringComparer.Ordinal);
+
+        foreach (var statement in document.Statements) {
+            if (DeclarationName(statement: statement) is { } name) {
+                declared.Add(item: name);
+            }
+        }
+
+        return declared;
+    }
+    // Computes the names visible inside `document` (its own declarations plus what its library imports bring in) and
+    // the surface it exports to its importers (explicit `export` declarations when present, otherwise all visible names).
+    private static (HashSet<string> Visible, HashSet<string> Exported, bool Explicit) LibrarySurface(
+        DocumentNode document,
+        string directory,
+        ImportContext context,
+        HashSet<string> active
+    ) {
+        var visible = DeclaredNames(document: document);
+
+        foreach (var import in document.Statements.OfType<ImportNode>()) {
+            if (context.Library(directory: directory, import: import) is not { } childPath) { continue; }
+            if (!active.Add(item: childPath)) { continue; }
+            try {
+                var childDoc = context.Read(path: childPath);
+                var (_, childExported, _) = LibrarySurface(
+                    active: active,
+                    context: context,
+                    directory: (Path.GetDirectoryName(path: childPath) ?? ""),
+                    document: childDoc
+                );
+                var brought = ((import.Names.Count > 0)
+                    ? childExported.Where(predicate: name => import.Names.Contains(value: name, comparer: StringComparer.Ordinal))
+                    : childExported);
+
+                if (import.Alias is { } alias) {
+                    var prefix = QualifiedName.Parse(text: alias);
+
+                    foreach (var name in brought) {
+                        visible.Add(item: prefix.Append(member: name).ToString());
+                    }
+                } else {
+                    visible.UnionWith(other: brought);
+                }
+            } catch (Exception ex) when (ex is not OperationCanceledException) {
+                // Parse failures are reported by TraverseImports.
+            } finally {
+                active.Remove(item: childPath);
+            }
+        }
+
+        if (HasExplicitExports(document: document, exported: out var explicitSet)) {
+            return (visible, explicitSet, true);
+        }
+
+        return (visible, visible, false);
     }
 
     // Rewrites each read of a module declaration to its imported name. A name a node binds for a child
@@ -205,6 +298,16 @@ public static class ModuleResolver {
                         span: importNode.Span
                     );
                     success = false;
+                } else if (importNode.Names.Count > 0) {
+                    diagnostics.ReportError(
+                        code: PuckDiagnosticCodes.ImportGraph,
+                        message: DiagnosticText.Compose(
+                            fix: $"Write 'import \"{importNode.Path}\"' without '{{ ... }}' to compose the document",
+                            problem: $"Selective import '{{ {string.Join(separator: ", ", values: importNode.Names)} }}' targets document '{importNode.Path}', and selective imports apply only to module libraries"
+                        ),
+                        span: importNode.Span
+                    );
+                    success = false;
                 }
 
                 continue;
@@ -265,6 +368,41 @@ public static class ModuleResolver {
                 )) {
                     success = false;
                 }
+                if (importNode.Names.Count > 0) {
+                    var (_, childExported, childExplicit) = LibrarySurface(
+                        active: new HashSet<string>(comparer: Puck.Abstractions.PuckPaths.Comparer) { library },
+                        context: context,
+                        directory: (Path.GetDirectoryName(path: library) ?? ""),
+                        document: subDoc
+                    );
+                    var childDeclared = DeclaredNames(document: subDoc);
+                    var available = ((childExported.Count == 0)
+                        ? "none"
+                        : string.Join(separator: ", ", values: childExported.Order(comparer: StringComparer.Ordinal)));
+
+                    foreach (var requested in importNode.Names) {
+                        if (childExported.Contains(item: requested)) { continue; }
+                        if (childExplicit && childDeclared.Contains(item: requested)) {
+                            diagnostics.ReportError(
+                                code: PuckDiagnosticCodes.ImportTargetMissing,
+                                message: DiagnosticText.Compose(
+                                    fix: $"Add 'export {requested}' in '{importNode.Path}', or import one of its exports: {available}",
+                                    problem: $"'{requested}' is private in library '{importNode.Path}'"
+                                ),
+                                span: importNode.Span
+                            );
+                        } else {
+                            var suggestion = DocumentNearestNames.Suggestion(candidates: childExported, name: requested);
+
+                            diagnostics.ReportError(
+                                code: PuckDiagnosticCodes.ImportTargetMissing,
+                                message: $"{DiagnosticText.Compose(problem: $"Library '{importNode.Path}' does not export '{requested}'")}{suggestion} {DiagnosticText.Compose(problem: $"Its exports are: {available}")}",
+                                span: importNode.Span
+                            );
+                        }
+                        success = false;
+                    }
+                }
             } catch (Exception ex) when ((ex is not OperationCanceledException)) {
                 diagnostics.ReportError(
                     code: PuckDiagnosticCodes.ImportGraph,
@@ -275,6 +413,30 @@ public static class ModuleResolver {
                     span: importNode.Span
                 );
                 success = false;
+            }
+        }
+
+        if (inLibrary && HasExplicitExports(document: doc, exported: out _)) {
+            var (visible, _, _) = LibrarySurface(
+                active: new HashSet<string>(comparer: Puck.Abstractions.PuckPaths.Comparer) { fullPath },
+                context: context,
+                directory: currentDir,
+                document: doc
+            );
+
+            foreach (var export in doc.Statements.OfType<ExportNode>()) {
+                if (export.FacetExplicit) { continue; }
+                foreach (var exportName in export.Names) {
+                    if (visible.Contains(item: exportName)) { continue; }
+                    var suggestion = DocumentNearestNames.Suggestion(candidates: visible, name: exportName);
+
+                    diagnostics.ReportError(
+                        code: PuckDiagnosticCodes.ImportGraph,
+                        message: $"{DiagnosticText.Compose(problem: $"Library '{Path.GetFileName(path: fullPath)}' exports '{exportName}', which it does not declare")}{suggestion}",
+                        span: export.Span
+                    );
+                    success = false;
+                }
             }
         }
 
@@ -391,7 +553,7 @@ public static class ModuleResolver {
             }
             var nextNamespace = ((import.Alias is not { } alias) ? namespacePath : ((namespacePath.Length == 0) ? alias : QualifiedName.Parse(text: namespacePath).Append(member: alias).ToString()));
 
-            if (!loaded.Add(item: ModuleImportIdentity.Of(@namespace: nextNamespace, path: path))) { continue; }
+            if (!loaded.Add(item: ModuleImportIdentity.Of(@namespace: nextNamespace, path: path, selected: import.Names))) { continue; }
             var imported = context.Read(path: path);
             var ownRewriteWork = (imported.Statements.Any(predicate: static statement => (statement is LetNode or TemplateNode))
                 ? Math.Max(val1: 1, val2: context.SourceLength(path: path))
@@ -453,14 +615,28 @@ public static class ModuleResolver {
     private static List<StatementNode> CollectModules(DocumentNode rootDoc, string rootPath, ImportContext context) {
         var fullPath = Path.GetFullPath(path: rootPath);
         var collected = new List<StatementNode>();
+        var emitted = new HashSet<(string PathKey, string Namespace, string Symbol)>();
+        var privateCounter = 0;
 
-        CollectModules(rootDoc, (Path.GetDirectoryName(path: fullPath) ?? ""), "", [], collected, context, [fullPath]);
+        CollectModules(rootDoc, (Path.GetDirectoryName(path: fullPath) ?? ""), "", [], collected, context, [fullPath], emitted, ref privateCounter);
 
         return collected;
     }
-    // A library is loaded once per namespace, which is the chain of aliases it was imported through: an import
-    // without one adds nothing to the chain, so two unaliased routes to one library under one alias are one load.
-    private static void CollectModules(DocumentNode document, string currentDir, string namespacePath, HashSet<ModuleImportIdentity> loaded, List<StatementNode> output, ImportContext context, List<string> chain) {
+    // A library is loaded once per namespace and selection: an import without an alias adds nothing to the namespace
+    // chain, so two identical routes to one library are one load. When a library declares explicit `export` names or
+    // an importer selects `{ a, b }`, unexported/unselected symbols stay privately renamed so internal helpers remain
+    // reachable without leaking into or colliding with the importer's scope.
+    private static void CollectModules(
+        DocumentNode document,
+        string currentDir,
+        string namespacePath,
+        HashSet<ModuleImportIdentity> loaded,
+        List<StatementNode> output,
+        ImportContext context,
+        List<string> chain,
+        HashSet<(string PathKey, string Namespace, string Symbol)> emitted,
+        ref int privateCounter
+    ) {
         foreach (var import in document.Statements.OfType<ImportNode>()) {
             context.CancellationToken.ThrowIfCancellationRequested();
             if (context.Library(directory: currentDir, import: import) is not { } path) { continue; }
@@ -468,7 +644,7 @@ public static class ModuleResolver {
             if ((chain.Count >= DocumentEvaluationBudget.DepthLimit) || chain.Contains(path, Puck.Abstractions.PuckPaths.Comparer)) { continue; }
             var nextNamespace = ((import.Alias is not { } alias) ? namespacePath : ((namespacePath.Length == 0) ? alias : QualifiedName.Parse(text: namespacePath).Append(member: alias).ToString()));
 
-            if (!loaded.Add(item: ModuleImportIdentity.Of(@namespace: nextNamespace, path: path))) { continue; }
+            if (!loaded.Add(item: ModuleImportIdentity.Of(@namespace: nextNamespace, path: path, selected: import.Names))) { continue; }
             DocumentNode imported;
 
             try {
@@ -476,10 +652,15 @@ public static class ModuleResolver {
             } catch (Exception exception) when ((exception is not OperationCanceledException)) {
                 continue;
             }
+            var hasExplicit = HasExplicitExports(document: imported, exported: out var explicitSet);
+            var selective = (import.Names.Count > 0);
+            var filtersSurface = (hasExplicit || selective);
+            var childLoaded = (filtersSurface ? new HashSet<ModuleImportIdentity>() : loaded);
+            var childEmitted = (filtersSurface ? new HashSet<(string PathKey, string Namespace, string Symbol)>() : emitted);
             var nested = new List<StatementNode>();
 
             chain.Add(item: path);
-            CollectModules(imported, (Path.GetDirectoryName(path: path) ?? ""), nextNamespace, loaded, nested, context, chain);
+            CollectModules(imported, (Path.GetDirectoryName(path: path) ?? ""), nextNamespace, childLoaded, nested, context, chain, childEmitted, ref privateCounter);
             chain.RemoveAt(index: (chain.Count - 1));
             nested.AddRange(collection: imported.Statements.Where(predicate: static statement => (statement is LetNode or TemplateNode))
                 .Select(selector: statement => (statement switch {
@@ -487,7 +668,37 @@ public static class ModuleResolver {
                     LetNode let => let with { DefinitionPath = path },
                     _ => statement,
                 })));
-            output.AddRange(collection: ((import.Alias is null) ? nested : PrefixModuleSymbols(alias: import.Alias, statements: nested)));
+
+            var pathKey = Puck.Abstractions.PuckPaths.Key(path: path);
+            IReadOnlyList<StatementNode> prepared = nested;
+            Dictionary<string, string>? privateRenames = null;
+            string? privateTag = null;
+            HashSet<string>? exposed = null;
+
+            if (filtersSurface) {
+                exposed = ((hasExplicit && selective)
+                    ? new HashSet<string>(collection: import.Names.Where(predicate: explicitSet.Contains), comparer: StringComparer.Ordinal)
+                    : (hasExplicit ? explicitSet : new HashSet<string>(collection: import.Names, comparer: StringComparer.Ordinal)));
+            }
+
+            // A name is judged once per load, so a library that declares one name twice keeps both declarations visible
+            // and the scope reports the repeat under the name the author wrote.
+            var judged = new HashSet<string>(comparer: StringComparer.Ordinal);
+
+            foreach (var statement in nested) {
+                if ((DeclarationName(statement: statement) is not { } name) || GeneratedName.IsGenerated(name: name) || !judged.Add(item: name)) { continue; }
+                var hide = (((exposed is not null) && !exposed.Contains(item: name)) || !emitted.Add(item: (pathKey, nextNamespace, name)));
+
+                if (hide) {
+                    privateRenames ??= new Dictionary<string, string>(comparer: StringComparer.Ordinal);
+                    privateTag ??= (++privateCounter).ToString(provider: CultureInfo.InvariantCulture);
+                    privateRenames.TryAdd(key: name, value: GeneratedName.Join("mod", privateTag, name));
+                }
+            }
+            if (privateRenames is not null) {
+                prepared = RenameModuleSymbols(statements: prepared, symbols: privateRenames);
+            }
+            output.AddRange(collection: ((import.Alias is null) ? prepared : PrefixModuleSymbols(alias: import.Alias, statements: prepared)));
         }
     }
 

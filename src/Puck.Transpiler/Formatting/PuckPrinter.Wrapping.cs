@@ -141,9 +141,7 @@ public static partial class PuckPrinter {
             array.Elements.All(predicate: static element => (IsNumber(element: element) && (element.Trivia.Leading.Count == 0) && (element.Trivia.Trailing is null))) &&
             array.Elements.Skip(count: 1).All(predicate: static element => element.Trivia.OnNewLine)
         );
-        // `a + b + c`, one operator level read left to right, as one operand a line with each operator ending the
-        // line before the operand it joins. The parentheses are the flat printer's, operand by operand.
-        private void BrokenChain(BinaryExpressionNode binary, int level) {
+        private static (List<ExpressionNode> Operands, List<string> Operators) FlattenChain(BinaryExpressionNode binary) {
             var precedence = Precedence(@operator: binary);
             var operands = new List<ExpressionNode> { binary.Right };
             var operators = new List<string> { binary.Operator };
@@ -157,6 +155,14 @@ public static partial class PuckPrinter {
             operands.Add(item: current);
             operands.Reverse();
             operators.Reverse();
+
+            return (operands, operators);
+        }
+        // `a + b + c`, one operator level read left to right, as one operand a line with each operator ending the
+        // line before the operand it joins. The parentheses are the flat printer's, operand by operand.
+        private void BrokenChain(BinaryExpressionNode binary, int level) {
+            var precedence = Precedence(@operator: binary);
+            var (operands, operators) = FlattenChain(binary: binary);
             Operand(
                 level: level,
                 operand: operands[0],

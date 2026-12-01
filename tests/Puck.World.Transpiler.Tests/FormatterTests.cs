@@ -131,4 +131,16 @@ public class FormatterTests {
             PuckFormat.Format(source: formatted)
         );
     }
+    [Fact]
+    public void TestFormatterWrapsNestedCallComparisonInOnePass() {
+        const string SingleLine = "function shellPlanterClear(x) = (count(shellPlanterBlocked, span => overlaps([(x - galleryTile), (x + galleryTile)], span)) == 0)\n";
+        const string MultiLine = "function shellPlanterClear(x) = (count(\n  shellPlanterBlocked,\n  span => overlaps([(x - galleryTile), (x + galleryTile)], span)\n) == 0)\n";
+
+        var fromSingle = PuckFormat.Format(source: SingleLine);
+        var fromMulti = PuckFormat.Format(source: MultiLine);
+
+        Assert.Equal(expected: MultiLine, actual: fromSingle);
+        Assert.Equal(expected: fromSingle, actual: PuckFormat.Format(source: fromSingle));
+        Assert.Equal(expected: MultiLine, actual: fromMulti);
+    }
 }

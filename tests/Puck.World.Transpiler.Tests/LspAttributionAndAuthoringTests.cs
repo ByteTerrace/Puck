@@ -177,6 +177,83 @@ public sealed class LspAttributionAndAuthoringTests {
         Assert.Equal(expected: 2, actual: errC.Span.Line);
     }
 
+    [Fact]
+    public async Task MultiHopImportChainPrintsAllLinksAndEmitsAllLspRelatedInformation() {
+        using var directory = new TemporaryDirectory(prefix: "puck-import-chain-");
+
+        var leafPath = directory.WriteText(
+            name: "leaf.puck",
+            text: """
+                let leafValue = 1
+                import "missing-target"
+                """
+        );
+        var midPath = directory.WriteText(
+            name: "mid.puck",
+            text: """
+                let midValue = 1
+                import "leaf"
+                """
+        );
+        var rootPath = directory.WriteText(
+            name: "root.puck",
+            text: """
+                schema: "puck.world.definition.v1"
+                import "mid"
+                """
+        );
+
+        var comp = WorldCompileSession.Shared.CompileFile(path: rootPath, cancellationToken: TestContext.Current.CancellationToken);
+        var error = Assert.Single(collection: comp.Diagnostics, predicate: static d => (d.Code == PuckDiagnosticCodes.ImportTargetMissing));
+
+        Assert.Equal(expected: Path.GetFullPath(path: leafPath), actual: Path.GetFullPath(path: error.SourcePath!), ignoreCase: true);
+        Assert.NotNull(@object: error.Related);
+
+        var links = error.Related!.Chain().ToArray();
+
+        Assert.Equal(expected: 2, actual: links.Length);
+        Assert.Equal(expected: Path.GetFullPath(path: midPath), actual: Path.GetFullPath(path: links[0].SourcePath!), ignoreCase: true);
+        Assert.Equal(expected: 2, actual: links[0].Span.Line);
+        Assert.Null(@object: links[1].SourcePath);
+        Assert.Equal(expected: 2, actual: links[1].Span.Line);
+
+        var formatted = error.Format(filePath: rootPath);
+        var report = comp.Diagnostics.FormatReport(filePath: rootPath);
+        var midLink = $"  imported from {Path.GetFullPath(path: midPath)}(2,1): Imported 'leaf' here.";
+        var rootLink = $"  imported from {rootPath}(2,1): Imported 'mid' here.";
+
+        Assert.Contains(expectedSubstring: midLink, actualString: formatted, comparisonType: StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(expectedSubstring: rootLink, actualString: formatted, comparisonType: StringComparison.OrdinalIgnoreCase);
+        Assert.True(condition: (formatted.IndexOf(value: midLink, comparisonType: StringComparison.OrdinalIgnoreCase) < formatted.IndexOf(value: rootLink, comparisonType: StringComparison.OrdinalIgnoreCase)));
+        Assert.Contains(expectedSubstring: midLink, actualString: report, comparisonType: StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(expectedSubstring: rootLink, actualString: report, comparisonType: StringComparison.OrdinalIgnoreCase);
+
+        var leafUri = new Uri(uriString: leafPath).AbsoluteUri;
+        var midUri = new Uri(uriString: midPath).AbsoluteUri;
+        var rootUri = new Uri(uriString: rootPath).AbsoluteUri;
+        var transcript = await LanguageServerClient.SessionAsync(
+            text: File.ReadAllText(path: rootPath),
+            uri: rootUri
+        );
+        var leafPublish = transcript.Notifications(method: "textDocument/publishDiagnostics").LastOrDefault(predicate: n => string.Equals(
+            a: n["params"]?["uri"]?.ToString(),
+            b: leafUri,
+            comparisonType: StringComparison.OrdinalIgnoreCase
+        ));
+
+        Assert.NotNull(@object: leafPublish);
+
+        var leafDiagnostics = Assert.IsType<JsonArray>(@object: leafPublish!["params"]?["diagnostics"]);
+        var finding = Assert.Single(collection: leafDiagnostics);
+        var related = Assert.IsType<JsonArray>(@object: finding?["relatedInformation"]);
+
+        Assert.Equal(expected: 2, actual: related.Count);
+        Assert.Equal(expected: midUri, actual: related[0]?["location"]?["uri"]?.ToString(), ignoreCase: true);
+        Assert.Equal(expected: 1, actual: related[0]?["location"]?["range"]?["start"]?["line"]?.GetValue<int>());
+        Assert.Equal(expected: rootUri, actual: related[1]?["location"]?["uri"]?.ToString(), ignoreCase: true);
+        Assert.Equal(expected: 1, actual: related[1]?["location"]?["range"]?["start"]?["line"]?.GetValue<int>());
+    }
+
     // --- F3: Unknown template (PUCK134) and bad template argument (PUCK135) with suggestions and argument span ------
 
     [Fact]

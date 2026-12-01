@@ -122,6 +122,8 @@ public sealed partial class SdfMeshPathBake {
     }
     // Counts a window whose slot held its lattice's instance mask already (Accounts.MasksReused); on the recording thread.
     internal void NoteMaskReused() => _ = Interlocked.Increment(location: ref m_accounts.MasksReused);
+    // Adds a dispatch's measured GPU time (Accounts.GpuMicroseconds); on the thread that answers its job.
+    internal void NoteGpu(double seconds) => _ = Interlocked.Add(location1: ref m_accounts.GpuMicroseconds, value: (long)(seconds * 1e6));
     // Gives back the output bytes a batch or probe was granted, once their storage is freed or was never made.
     internal void ReleaseReadback(long bytes) {
         if (bytes == 0L) { return; }
