@@ -566,16 +566,16 @@ AGENTS.md sets Antigravity's place beside Claude's agents and Codex. Its models 
   reading its telemetry device id. The launch goes in a reviewed script file that takes the lane,
   worktree, model and effort as arguments, because the worktree guard cannot read a
   `"$(cat <brief>)"` argument statically.
-- **The sandbox can stay on.** On Windows, CLI 1.5.20 and 1.5.21 ran the terminal sandbox in every
-  headless run, despite `--settings '{"enableTerminalSandbox":false}'` (the CLI logs show
-  `trusted-cli-escape` wiring in runs that built and runs that didn't). Inside it, `dotnet` cannot
-  write `obj/` or read the user's NuGet.Config, even where the sandbox's capability SID holds Modify.
-  Builds worked only when the lane asked to leave the sandbox and the CLI's safety monitor allowed
-  it, which it does unpredictably; a refusal's text tells the lane to stop, and it ends the run with
-  its work uncommitted. Until a one-line probe lane (`dotnet build` of one small project) builds
-  inside the sandbox, give Antigravity research, review and documentation briefs only, each saying
-  to commit as it goes and never to ask to leave the sandbox. One jam lane landed about 1,250 lines
-  that had never compiled.
+- **Builds run outside the sandbox.** On Windows the terminal sandbox runs in every headless run,
+  whatever `enableTerminalSandbox` says (auto mode turns it on), and inside it `dotnet` can neither
+  write `obj/` nor read the user's NuGet.Config. A command an allow rule matches runs outside the
+  sandbox without a prompt, but on Windows only `command(*)` matches
+  ([antigravity-cli#619](https://github.com/google-antigravity/antigravity-cli/issues/619)), so the
+  user settings carry it ([contributing](../../../docs/development/contributing.md#antigravity-user-settings)).
+  Without it every build falls to a sandbox-bypass request that the CLI's safety monitor allows or
+  refuses unpredictably, and a refusal's text tells the lane to stop with its work uncommitted. So
+  every Antigravity coding brief says to run builds and tests with `BypassSandbox: true`, and to
+  commit as it goes.
 - **The log.** `stream-json` writes one NDJSON line per step, so `puck lanes` sees progress through a
   long read phase. The final `result` event's `response` is the hand-back (in PowerShell,
   `Get-Content <log> | Where-Object { $_ -match '"event":"result"' } | ConvertFrom-Json |
