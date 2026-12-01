@@ -127,6 +127,17 @@ void sdfResolveVarianceBox(float3 mean, float3 square, inout float3 boxMin, inou
     boxMin = max(boxMin, (mean - deviation));
     boxMax = min(boxMax, (mean + deviation));
 }
+// The weight a sample takes in the blend of a pixel without a complete stationary window: one over one plus its
+// luminance on the display (`storedLuma`, its YCoCg luma at the stored light scale, carried to the display by the view's
+// exposure). In linear light an edge's bright samples carry each frame's mean wherever the jitter puts them, and the
+// history, clipped to that neighbourhood, follows, so a lit edge flickers while the view moves; weighed so, the blend
+// is the mean of the samples' display brightness, which the jitter moves far less. A complete window is the exact mean
+// of its phases and takes none of it.
+float sdfResolveBrightnessWeight(float storedLuma) {
+    float exposed = (max(storedLuma, 0.0) * (max(passGroup.exposure, 0.0) / sdfStoredLightScale(passGroup.debugMode, passGroup.lightScale)));
+
+    return (1.0 / (1.0 + exposed));
+}
 // Whether a phase's gather (its coverage code and its color over its coverage) changed from the window's stored phase past
 // SdfResolvePhaseChange, in coverage or in the light of its premultiplied term.
 bool sdfResolvePhaseChanged(uint code, uint packed, uint storedCode, uint storedColor) {
@@ -406,6 +417,8 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
     int2 nearest = int2(floor(center - jitter));
     float4 sum = float4(0.0, 0.0, 0.0, 0.0);
     float weightSum = 0.0;
+    float4 tonedSum = float4(0.0, 0.0, 0.0, 0.0);
+    float tonedWeightSum = 0.0;
     float3 boxMin = float3(3.402823e+38, 3.402823e+38, 3.402823e+38);
     float3 boxMax = -boxMin;
     // The 3x3's first and second moments in YCoCg, which bound what the history may carry (sdfResolveVarianceBox).
@@ -471,6 +484,11 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
             }
             sum += (weight * color);
             weightSum += weight;
+            // The moving blend's sums, each tap also weighed by its brightness on the display (sdfResolveBrightnessWeight).
+            float toned = (weight * sdfResolveBrightnessWeight(ycocg.x));
+
+            tonedSum += (toned * color);
+            tonedWeightSum += toned;
             boxMin = min(boxMin, ycocg);
             boxMax = max(boxMax, ycocg);
             momentOne += ycocg;
@@ -770,8 +788,12 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
             result.accumulated = lerp(result.current, previous, trailShare);
             result.total = (trailLeft * SDF_HISTORY_WEIGHT_CAP);
         } else {
+            // The gathered weight counts the samples whole; the blend weighs each, the history among them, by its
+            // brightness on the display, so a bright sample the jitter moves across an edge does not carry the mean.
+            float historyToned = (historyWeight * sdfResolveBrightnessWeight(sdfToYCoCg(history.rgb).x));
+
             result.total = (historyWeight + weightSum);
-            result.accumulated = (((history * historyWeight) + sum) / max(result.total, 1.0e-6));
+            result.accumulated = (((history * historyToned) + tonedSum) / max((historyToned + tonedWeightSum), 1.0e-6));
         }
     }
     // The working history is half-float. A non-finite current sample contributes no reusable history, and a finite

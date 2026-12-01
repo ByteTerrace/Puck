@@ -64,7 +64,8 @@ public sealed class SdfTemporalHistory {
     // Whether the renders m_settling counts are a moved change's (MovedRenders) and no other change still owes more.
     private bool m_settlingMoved;
 
-    /// <summary>Gets whether the view settles from a change that moved only draws it shows: it has rendered fewer than
+    /// <summary>Gets whether the view settles from a change that moved only draws it shows, the shadow layers it reads or the
+    /// lights (<see cref="Changed"/>): it has rendered fewer than
     /// <see cref="MovedRenders"/> since, and no earlier change still owes renders. Its resolve then restarts a still
     /// pixel whose phase changed (<c>SdfWorldPackage.TemporalMoved</c>).</summary>
     public bool Moving => (m_settlingMoved && (m_settled < m_settling));
@@ -204,10 +205,12 @@ public sealed class SdfTemporalHistory {
     }
     /// <summary>Records that the view's rendered inputs changed this frame (a moved pose, camera or frame value): a
     /// temporally resolved view renders one more period of samples before it stands again, or, when only draws its view
-    /// shows moved or the shadow layers it reads changed, <see cref="MovedRenders"/>. The resolve keeps the rest honest per pixel: a moved pixel carries its
-    /// reprojected history, a disoccluded one restarts from its samples, and a still pixel whose phase changed restarts
-    /// its window, so no pixel shows the draw where it stood.</summary>
-    /// <param name="moved">Whether the change was of draws the view shows, or of the shadow layers it reads, alone: the camera, the frame's values, the lighting and the grid all stood.</param>
+    /// shows moved, the shadow layers it reads changed or a light moved or changed its output, <see cref="MovedRenders"/>.
+    /// The resolve keeps the rest honest per pixel: a moved pixel carries its reprojected history, a disoccluded one
+    /// restarts from its samples, and a still pixel whose phase changed restarts its window, so no pixel shows the draw,
+    /// or the light's pool, where it stood.</summary>
+    /// <param name="moved">Whether the change was of draws the view shows, the shadow layers it reads or the lights table,
+    /// alone: the camera, the frame's values, the rest of the lighting and the grid all stood.</param>
     /// <param name="frame">The frame the change was found in, counted by the view's owner, which a moved change measures
     /// how recently the last one came by (<see cref="RecurringSeconds"/>).</param>
     /// <param name="displayHertz">The presented frames a second the host paces the display at, or zero when it is unknown

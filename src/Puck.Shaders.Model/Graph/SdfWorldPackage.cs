@@ -56,9 +56,10 @@ public static partial class SdfWorldPackage {
     /// <summary>The pass-group value set to one when the view runs <see cref="TemporalFragment"/>: the views pass
     /// then writes the reactivity buffer and the resolve reconstructs over time (<c>uint</c>).</summary>
     public const string Temporal = "temporal";
-    /// <summary>The pass-group value set to one while a temporal view settles from a change that moved only draws it shows
-    /// (<c>SdfTemporalHistory.Moving</c>): the resolve then restarts the window and the history of a still pixel whose
-    /// phase changed, which a shadow or a body the draws carried across it leaves (<c>uint</c>).</summary>
+    /// <summary>The pass-group value set to one while a temporal view settles from a change that moved only draws it shows,
+    /// the shadow layers it reads or the lights (<c>SdfTemporalHistory.Moving</c>): the resolve then restarts the window and
+    /// the history of a still pixel whose phase changed, which a shadow, a body or a light's pool carried across it leaves
+    /// (<c>uint</c>).</summary>
     public const string TemporalMoved = "temporalMoved";
     /// <summary>The pass-group value holding a trailing view's trail (<c>SdfViewTrail</c>): x the share of the surface that
     /// stood at a pixel the resolve keeps when the pixel uncovers another, zero for a view that keeps no trail, and y the
