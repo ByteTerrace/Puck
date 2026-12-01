@@ -355,3 +355,341 @@ template fingerprintTableState(prefix) {
     ]
   }
 }
+
+// ---- Evenly spread draw generators (`LowDiscrepancy`, `Stratified`, `UniformPlane`) ----
+
+// A two-tier loot generator (common = 0, rare = 1) with configurable draw mode (`WithReplacement`, `LowDiscrepancy`
+// or `Stratified`) for use inside `generators [ ... ]`.
+function lootTableGenerator(name, mode = "WithReplacement", rareWeight = 1, commonWeight = 9) = {
+  name: name
+  generator {
+    source: WeightedNumeric
+    mode: mode
+    weighted [
+      { value: 0, weight: commonWeight }
+      { value: 1, weight: rareWeight }
+    ]
+  }
+}
+
+// A 2D square scatter generator (`UniformPlane`) packing `(x, y)` in `[rangeMin, rangeMax]^2` as `pair(x, y)`.
+function spawnPlaneGenerator(name, mode = "Stratified", rangeMin = 0, rangeMax = 63) = {
+  name: name
+  generator {
+    source: UniformPlane
+    mode: mode
+    rangeMin: rangeMin
+    rangeMax: rangeMax
+  }
+}
+
+// A stream-draw generator for deck shuffles (`WithReplacement` for uniform Fisher–Yates, `LowDiscrepancy` or
+// `Stratified` for spread dealer shuffles).
+function shuffleStreamGenerator(name, mode = "Stratified") = {
+  name: name
+  generator {
+    source: StreamDraw
+    mode: mode
+  }
+}
+
+// ---- Rolling-window table (entry-bounded + tick-bounded sliding aggregates) ----
+
+// State rows for a rolling-best, hot-streak and summary window table plus a tick-bounded burst window.
+template rollingWindowTableState(prefix, scores, capacity = 5, burstTicks = 10) {
+  row {
+    name: $"{prefix}Best"
+    kind: "Int"
+    domain: window(capacity: capacity, monoid: Max, empty: 0)
+  }
+  row {
+    name: $"{prefix}Streak"
+    kind: "Int"
+    domain: window(capacity: capacity, monoid: Sum)
+  }
+  row {
+    name: $"{prefix}Stats"
+    kind: "Int"
+    domain: window(capacity: capacity, monoid: Summary)
+  }
+  row {
+    name: $"{prefix}Burst"
+    kind: "Int"
+    domain: window(capacity: 8, monoid: Sum, ticks: burstTicks)
+  }
+  row {
+    name: $"{prefix}Round"
+    kind: "Int"
+    value: 0
+  }
+  row {
+    name: $"{prefix}Scores"
+    kind: "Int"
+    capacity: length(scores)
+    cells: map(range(0, length(scores)), i => { key: $"{i}", value: scores[i] })
+  }
+  row {
+    name: $"{prefix}Ctrl"
+    kind: "Int"
+    capacity: 4
+    cells [
+      { key: "phase", value: 0 }
+      { key: "targetRound", value: length(scores) }
+    ]
+  }
+  row {
+    name: $"{prefix}Trace"
+    kind: "Int"
+    capacity: 24
+    cells [
+      { key: "bestAtMid", value: 0 }
+      { key: "streakAtMid", value: 0 }
+      { key: "sumAtMid", value: 0 }
+      { key: "meanAtMid", value: 0 }
+      { key: "bestAtEnd", value: 0 }
+      { key: "streakAtEnd", value: 0 }
+      { key: "sumAtEnd", value: 0 }
+      { key: "meanAtEnd", value: 0 }
+      { key: "bestAfterUndo", value: 0 }
+      { key: "streakAfterUndo", value: 0 }
+      { key: "sumAfterUndo", value: 0 }
+      { key: "meanAfterUndo", value: 0 }
+      { key: "bestAfterReplay", value: 0 }
+      { key: "streakAfterReplay", value: 0 }
+      { key: "sumAfterReplay", value: 0 }
+      { key: "meanAfterReplay", value: 0 }
+      { key: "undoMatched", value: 0 }
+      { key: "replayMatched", value: 0 }
+      { key: "burstPeak", value: 0 }
+      { key: "burstMid", value: 0 }
+      { key: "burstExpired", value: 0 }
+    ]
+  }
+}
+
+// ---- Spread loot vs plain uniform draws + 2D spawn scatter + stratified dealer shuffle ----
+
+// State rows comparing plain uniform, low-discrepancy and stratified loot dry streaks alongside 2D stratified spawn
+// scatter and a 16-card 4-suit stratified dealer shuffle.
+template spreadLootTableState(prefix, uniformGen, ldGen, stratGen, spawnGen, dealerGen) {
+  row {
+    name: $"{prefix}UniformSite"
+    kind: "Int"
+    draw {
+      source: uniformGen
+      timing: "Event"
+    }
+  }
+  row {
+    name: $"{prefix}LdSite"
+    kind: "Int"
+    draw {
+      source: ldGen
+      timing: "Event"
+    }
+  }
+  row {
+    name: $"{prefix}StratSite"
+    kind: "Int"
+    draw {
+      source: stratGen
+      timing: "Event"
+    }
+  }
+  row {
+    name: $"{prefix}Uniform"
+    kind: "Int"
+    capacity: 6
+    cells [
+      { key: "draws", value: 0 }
+      { key: "hits", value: 0 }
+      { key: "curDry", value: 0 }
+      { key: "maxDry", value: 0 }
+      { key: "primed", value: 0 }
+      { key: "done", value: 0 }
+    ]
+  }
+  row {
+    name: $"{prefix}Ld"
+    kind: "Int"
+    capacity: 6
+    cells [
+      { key: "draws", value: 0 }
+      { key: "hits", value: 0 }
+      { key: "curDry", value: 0 }
+      { key: "maxDry", value: 0 }
+      { key: "primed", value: 0 }
+      { key: "done", value: 0 }
+    ]
+  }
+  row {
+    name: $"{prefix}Strat"
+    kind: "Int"
+    capacity: 6
+    cells [
+      { key: "draws", value: 0 }
+      { key: "hits", value: 0 }
+      { key: "curDry", value: 0 }
+      { key: "maxDry", value: 0 }
+      { key: "primed", value: 0 }
+      { key: "done", value: 0 }
+    ]
+  }
+  row {
+    name: $"{prefix}SpawnSite"
+    kind: "Int"
+    draw {
+      source: spawnGen
+      timing: "Event"
+    }
+  }
+  row {
+    name: $"{prefix}SpawnGrid"
+    kind: "Int"
+    capacity: 16
+    cells: map(range(0, 16), i => { key: $"{i}", value: 0 })
+  }
+  row {
+    name: $"{prefix}SpawnStats"
+    kind: "Int"
+    capacity: 6
+    cells [
+      { key: "draws", value: 0 }
+      { key: "primed", value: 0 }
+      { key: "covered", value: 0 }
+      { key: "lastX", value: 0 }
+      { key: "lastY", value: 0 }
+      { key: "done", value: 0 }
+    ]
+  }
+  row {
+    name: $"{prefix}CardTokens"
+    kind: "Int"
+    capacity: 16
+    domain { $type: "keys" }
+    cells: map(range(0, 16), i => { key: $"c{i}", value: floor(i / 4) })
+  }
+  row {
+    name: $"{prefix}Deck"
+    kind: "Bool"
+    capacity: 16
+    domain {
+      $type: "keysOf"
+      row: $"{prefix}CardTokens"
+      ordered: true
+    }
+    cells: map(range(0, 16), i => { key: $"c{i}", value: true })
+  }
+  row {
+    name: $"{prefix}DealerSite"
+    kind: "Int"
+    draw {
+      source: dealerGen
+      timing: "Event"
+    }
+  }
+  row {
+    name: $"{prefix}SuitGrid"
+    kind: "Int"
+    capacity: 16
+    cells: map(range(0, 16), i => { key: $"{i}", value: 0 })
+  }
+  row {
+    name: $"{prefix}DealerStats"
+    kind: "Int"
+    capacity: 6
+    cells [
+      { key: "shuffled", value: 0 }
+      { key: "dealt", value: 0 }
+      { key: "uniqueQuarterSuits", value: 0 }
+      { key: "balanced", value: 0 }
+    ]
+  }
+}
+
+// Rules driving one loot stream (`Uniform`, `Ld`, or `Strat`) for `maxDraws` sequential trials (`batch` draws per tick
+// off the same stream cursor) and tracking hits and longest dry streak.
+template spreadLootStreamRules(prefix, streamTag, maxDraws = 1000, batch = 5) {
+  rule $"{prefix}-{streamTag}-step" {
+    when $"{prefix}{streamTag}"["done"] == 0 and $"{prefix}{streamTag}"["draws"] < maxDraws
+    mode: Level
+    for k in range(0, batch) {
+      if $"{prefix}{streamTag}"["draws"] < maxDraws {
+        generate(row: $"{prefix}{streamTag}Site")
+        if $"{prefix}{streamTag}Site" == 1 {
+          $"{prefix}{streamTag}"["hits"] += 1
+          $"{prefix}{streamTag}"["curDry"] = 0
+        } else {
+          $"{prefix}{streamTag}"["curDry"] += 1
+          if $"{prefix}{streamTag}"["curDry"] > $"{prefix}{streamTag}"["maxDry"] {
+            $"{prefix}{streamTag}"["maxDry"] = $"{prefix}{streamTag}"["curDry"]
+          }
+        }
+        $"{prefix}{streamTag}"["draws"] += 1
+      }
+    }
+  }
+
+  rule $"{prefix}-{streamTag}-finish" {
+    when $"{prefix}{streamTag}"["done"] == 0 and $"{prefix}{streamTag}"["draws"] >= maxDraws
+    mode: Level
+    $"{prefix}{streamTag}"["done"] = 1
+  }
+}
+
+// ---- Display fractions table (`simplestFraction` / `simplestRatio` paired with `odds` / `bagOdds`) ----
+
+// State rows for readable table odds fractions ("1 in 6", "5 to 1") derived from exact `odds(...)` and `bagOdds(...)`.
+template fractionDisplayTableState(prefix) {
+  row {
+    name: $"{prefix}3d6"
+    kind: "Int"
+    capacity: 8
+    cells [
+      { key: "exactNum", value: 0 }
+      { key: "exactDen", value: 0 }
+      { key: "num", value: 0 }
+      { key: "den", value: 0 }
+      { key: "against", value: 0 }
+      { key: "ratioNum", value: 0 }
+      { key: "ratioDen", value: 0 }
+    ]
+  }
+  row {
+    name: $"{prefix}Deck20"
+    kind: "Int"
+    capacity: 8
+    cells [
+      { key: "exactNum", value: 0 }
+      { key: "exactDen", value: 0 }
+      { key: "num", value: 0 }
+      { key: "den", value: 0 }
+      { key: "against", value: 0 }
+      { key: "reducedNum", value: 0 }
+      { key: "reducedDen", value: 0 }
+    ]
+  }
+  row {
+    name: $"{prefix}Bag"
+    kind: "Int"
+    capacity: 6
+    cells [
+      { key: "a", value: 1 }
+      { key: "b", value: 4 }
+      { key: "c", value: 7 }
+      { key: "d", value: 10 }
+      { key: "e", value: 10 }
+      { key: "f", value: 10 }
+    ]
+  }
+  row {
+    name: $"{prefix}Bag17"
+    kind: "Int"
+    capacity: 6
+    cells [
+      { key: "num", value: 0 }
+      { key: "den", value: 0 }
+      { key: "against", value: 0 }
+    ]
+  }
+}

@@ -1,0 +1,346 @@
+// The chance lab: sliding-window aggregates (`StateDomain.Window` over `SlidingAggregate`), evenly spread draws
+// (`LowDiscrepancy`, `Stratified`, `UniformPlane` and spread dealer shuffle), and display fractions
+// (`simplestFraction` / `simplestRatio` over `SimplestRational`) proved at three game tables on a studio floor.
+// Boot headless or interactively with `--world worlds/debug/labs/chance.puck`.
+//
+// Three tables facing the arrival spawn:
+//
+//   1. Rolling-window table (teal felt, [-2.6, 0, -3]): 12 scored rounds pushed into rolling-best (`Max`), hot-streak
+//      (`Sum`), and full summary (`Summary`) windows of capacity 5 inside an undo-enabled staged workflow (`winTurn`),
+//      rewound 5 turns via `rewindGroup("winTurn")` and replayed forward to prove exact undo and replay identity,
+//      beside a 10-tick burst window (`winBurst`) that expires automatically without further pushes;
+//   2. Spread loot & dealer table (burgundy felt, [0, 0, -3]): 1,000 seeded 10%-rare loot draws comparing plain
+//      uniform (`WithReplacement`) against `LowDiscrepancy` and `Stratified` (counting hits and longest dry streak in
+//      each), 16 stratified 2D `UniformPlane` spawn points verifying 1-per-cell coverage across a 4x4 grid, and a
+//      16-card 4-suit deck shuffled with a `Stratified` dealer stream;
+//   3. Fraction display table (navy felt, [2.6, 0, -3]): `simplestFraction` and `simplestRatio` paired with exact
+//      `odds(...)` and `bagOdds(...)` channels, bound onto a live HUD display panel reading "1 in 6 (5 to 1)",
+//      "1 in 11 (10 to 1)", and "3 in 5 (2 to 3)".
+
+schema: "puck.world.definition.v1"
+basis: "../stage"
+documentId: "chance"
+
+import "lab-standard"
+import "../still-noon"
+import "../../standard/skies"
+import "../../standard/chance-tables"
+import "lab-kit"
+
+metadata {
+  title: "Chance lab"
+  description: "Sliding-window aggregates with undo and replay, evenly spread loot and dealer draws, and display fractions."
+}
+
+labFloor(halfX: 12, halfZ: 12)
+
+generators [
+  uniformDieGenerator(name: "d6", sides: 6)
+  valueDeckGenerator(name: "valueDeck")
+  lootTableGenerator(name: "lootUniform", mode: "WithReplacement", rareWeight: 1, commonWeight: 9)
+  lootTableGenerator(name: "lootLowDisc", mode: "LowDiscrepancy", rareWeight: 1, commonWeight: 9)
+  lootTableGenerator(name: "lootStrat", mode: "Stratified", rareWeight: 1, commonWeight: 9)
+  spawnPlaneGenerator(name: "spawnStrat", mode: "Stratified", rangeMin: 0, rangeMax: 63)
+  shuffleStreamGenerator(name: "dealerStrat", mode: "Stratified")
+]
+
+let windowCloth = "#1F6D72"
+let spreadCloth = "#7B263B"
+let fractionCloth = "#24477F"
+
+prototypes {
+  chanceTablePrototype(id: "chance-window-table", cloth: windowCloth)
+  chanceTablePrototype(id: "chance-spread-table", cloth: spreadCloth)
+  chanceTablePrototype(id: "chance-fraction-table", cloth: fractionCloth)
+}
+
+placements {
+  placement "chance-window-table" {
+    prototype: "chance-window-table"
+    position [-2.6, -0.5, -3.0]
+    solid
+  }
+  placement "chance-spread-table" {
+    prototype: "chance-spread-table"
+    position [0.0, -0.5, -3.0]
+    solid
+  }
+  placement "chance-fraction-table" {
+    prototype: "chance-fraction-table"
+    position [2.6, -0.5, -3.0]
+    solid
+  }
+}
+
+spawnPoints [
+  { id: "hero", position [0, 0, 2.2], yawDegrees: 180 }
+  { id: "chance", position [0, 0, 2.2], yawDegrees: 180 }
+  { id: "windows", position [-2.6, 0, -0.8], yawDegrees: 180 }
+  { id: "spread", position [0.0, 0, -0.8], yawDegrees: 180 }
+  { id: "fractions", position [2.6, 0, -0.8], yawDegrees: 180 }
+]
+
+let chanceScores = [12, 8, 19, 15, 21, 9, 25, 11, 14, 18, 7, 22]
+
+state {
+  world {
+    // Table 1: Rolling best, hot-streak and summary windows + 10-tick burst window.
+    rollingWindowTableState(prefix: "win", scores: chanceScores, capacity: 5, burstTicks: 10)
+
+    // Table 2: Plain uniform vs LowDiscrepancy vs Stratified loot (1,000 draws) + 2D spawn + stratified shuffle.
+    spreadLootTableState(
+      prefix: "loot",
+      uniformGen: "lootUniform",
+      ldGen: "lootLowDisc",
+      stratGen: "lootStrat",
+      spawnGen: "spawnStrat",
+      dealerGen: "dealerStrat"
+    )
+
+    // Table 3: Display fractions paired with exact `odds(...)` and `bagOdds(...)`.
+    fractionDisplayTableState(prefix: "frac")
+  }
+}
+
+// ---- Table 1: Entry-bounded rolling windows with undo & replay + tick-bounded burst window ----
+
+workflow winTurn undo({ rows ["winBest", "winStreak", "winStats", "winRound"] depth: 16 }) {
+  step record {
+    local score = winScores[winRound]
+    local hot = (score >= 15) ? 1 : 0
+    when (winCtrl.phase == 0 or winCtrl.phase == 2) and winRound < winCtrl.targetRound
+    mode: Level
+    push winBest = score
+    push winStreak = hot
+    push winStats = score
+    winRound += 1
+  }
+}
+
+rule "win-snapshot-mid" {
+  when winCtrl.phase == 0 and winRound == 7 and winTrace.bestAtMid == 0
+  mode: Level
+  winTrace.bestAtMid = winBest
+  winTrace.streakAtMid = winStreak
+  winTrace.sumAtMid = winStats.sum
+  winTrace.meanAtMid = winStats.mean
+}
+
+rule "win-snapshot-end-and-start-undo" {
+  when winCtrl.phase == 0 and winRound == 12
+  mode: Level
+  winTrace.bestAtEnd = winBest
+  winTrace.streakAtEnd = winStreak
+  winTrace.sumAtEnd = winStats.sum
+  winTrace.meanAtEnd = winStats.mean
+  winCtrl.phase = 1
+}
+
+rule "win-rewind-step" {
+  when winCtrl.phase == 1 and winRound > 7
+  mode: Level
+  rewindGroup(winTurn)
+}
+
+rule "win-verify-undo-and-start-replay" {
+  when winCtrl.phase == 1 and winRound == 7
+  mode: Level
+  winTrace.bestAfterUndo = winBest
+  winTrace.streakAfterUndo = winStreak
+  winTrace.sumAfterUndo = winStats.sum
+  winTrace.meanAfterUndo = winStats.mean
+  winTrace.undoMatched = (
+    winBest == winTrace.bestAtMid and
+    winStreak == winTrace.streakAtMid and
+    winStats.sum == winTrace.sumAtMid and
+    winStats.mean == winTrace.meanAtMid
+  ) ? 1 : 0
+  winCtrl.phase = 2
+}
+
+rule "win-verify-replay-and-finish" {
+  when winCtrl.phase == 2 and winRound == 12
+  mode: Level
+  winTrace.bestAfterReplay = winBest
+  winTrace.streakAfterReplay = winStreak
+  winTrace.sumAfterReplay = winStats.sum
+  winTrace.meanAfterReplay = winStats.mean
+  winTrace.replayMatched = (
+    winBest == winTrace.bestAtEnd and
+    winStreak == winTrace.streakAtEnd and
+    winStats.sum == winTrace.sumAtEnd and
+    winStats.mean == winTrace.meanAtEnd
+  ) ? 1 : 0
+  winCtrl.phase = 3
+}
+
+rule "win-burst-push-first" {
+  when $tick == 2
+  mode: Level
+  push winBurst = 30
+}
+
+rule "win-burst-push-second" {
+  when $tick == 5
+  mode: Level
+  push winBurst = 45
+}
+
+rule "win-burst-sample-peak" {
+  when $tick == 6
+  mode: Level
+  winTrace.burstPeak = winBurst
+}
+
+rule "win-burst-sample-mid" {
+  when $tick == 12
+  mode: Level
+  winTrace.burstMid = winBurst
+}
+
+rule "win-burst-sample-expired" {
+  when $tick == 16
+  mode: Level
+  winTrace.burstExpired = winBurst
+}
+
+// ---- Table 2: Evenly spread loot vs plain uniform (1,000 draws) + 2D spawn + stratified shuffle ----
+
+spreadLootStreamRules(prefix: "loot", streamTag: "Uniform", maxDraws: 1000, batch: 5)
+spreadLootStreamRules(prefix: "loot", streamTag: "Ld", maxDraws: 1000, batch: 5)
+spreadLootStreamRules(prefix: "loot", streamTag: "Strat", maxDraws: 1000, batch: 5)
+
+rule "loot-spawn-step" {
+  local px = pairX(lootSpawnSite)
+  local py = pairY(lootSpawnSite)
+  local cell = (px / 16) * 4 + (py / 16)
+  when lootSpawnStats.done == 0 and lootSpawnStats.draws < 16
+  mode: Level
+  if lootSpawnStats.primed == 1 {
+    lootSpawnGrid[cell] += 1
+    if lootSpawnGrid[cell] == 1 {
+      lootSpawnStats.covered += 1
+    }
+    lootSpawnStats.lastX = px
+    lootSpawnStats.lastY = py
+    lootSpawnStats.draws += 1
+  }
+  if lootSpawnStats.draws < 16 {
+    generate(row: lootSpawnSite)
+    lootSpawnStats.primed = 1
+  } else {
+    lootSpawnStats.done = 1
+  }
+}
+
+rule "loot-dealer-shuffle" {
+  when $tick >= 1 and lootDealerStats.shuffled == 0
+  mode: Level
+  shuffle lootDeck with lootDealerSite
+  lootDealerStats.shuffled = 1
+}
+
+rule "loot-dealer-deal-check" {
+  local suit = lootCardTokens[zone(lootDeck, first)]
+  local slot = (lootDealerStats.dealt / 4) * 4 + suit
+  when lootDealerStats.shuffled == 1 and lootDealerStats.dealt < 16
+  mode: Level
+  lootSuitGrid[slot] += 1
+  if lootSuitGrid[slot] == 1 {
+    lootDealerStats.uniqueQuarterSuits += 1
+  }
+  remove lootDeck[zone(lootDeck, first)]
+  lootDealerStats.dealt += 1
+  if lootDealerStats.dealt == 16 and lootDealerStats.uniqueQuarterSuits == 16 {
+    lootDealerStats.balanced = 1
+  }
+}
+
+// ---- Table 3: Display fractions paired with exact `odds(...)` and `bagOdds(...)` ----
+
+rule "chance-fractions-compute" {
+  local f3d6 = simplestFraction(odds(probAtLeast, d6, 3, 14), 0.01)
+  local r3d6 = simplestRatio(odds(atLeast, d6, 3, 14), odds(total, d6, 3), 1, 100)
+  local fDeck = simplestFraction(odds(prob, valueDeck, 2, 20), 0.005)
+  local rDeckExact = simplestRatio(odds(count, valueDeck, 2, 20), odds(total, valueDeck, 2), 0, 1)
+  local fBag = simplestFraction(bagOdds(probAtLeast, fracBag, 2, 17), 0.001)
+  when $tick >= 0 and frac3d6.den == 0
+  mode: Level
+  frac3d6.exactNum = odds(atLeast, d6, 3, 14)
+  frac3d6.exactDen = odds(total, d6, 3)
+  frac3d6.num = pairX(f3d6)
+  frac3d6.den = pairY(f3d6)
+  frac3d6.against = pairY(f3d6) - pairX(f3d6)
+  frac3d6.ratioNum = pairX(r3d6)
+  frac3d6.ratioDen = pairY(r3d6)
+  fracDeck20.exactNum = odds(count, valueDeck, 2, 20)
+  fracDeck20.exactDen = odds(total, valueDeck, 2)
+  fracDeck20.num = pairX(fDeck)
+  fracDeck20.den = pairY(fDeck)
+  fracDeck20.against = pairY(fDeck) - pairX(fDeck)
+  fracDeck20.reducedNum = pairX(rDeckExact)
+  fracDeck20.reducedDen = pairY(rDeckExact)
+  fracBag17.num = pairX(fBag)
+  fracBag17.den = pairY(fBag)
+  fracBag17.against = pairY(fBag) - pairX(fBag)
+}
+
+// Live HUD table display showing the simplified fractions and dry-streak comparison.
+hud {
+  panels [
+    {
+      id: "chance-display"
+      rect { x: 0.02, y: 0.03, width: 0.44, height: 0.24 }
+      layer: Over
+      style: Panel
+      elements [
+        {
+          id: "title"
+          kind: Text
+          style: Primary
+          rect { x: 0.03, y: 0.05, width: 0.94, height: 0.16 }
+          text: "Table Odds & Spread Readout"
+        }
+        {
+          id: "odds-3d6"
+          kind: Text
+          style: Accent
+          rect { x: 0.03, y: 0.24, width: 0.94, height: 0.15 }
+          template: "3d6 >= 14: {state.frac3d6.num} in {state.frac3d6.den} ({state.frac3d6.against} to {state.frac3d6.num})  [exact {state.frac3d6.exactNum}/{state.frac3d6.exactDen}]"
+        }
+        {
+          id: "odds-deck20"
+          kind: Text
+          style: Accent
+          rect { x: 0.03, y: 0.41, width: 0.94, height: 0.15 }
+          template: "52-card 20: {state.fracDeck20.num} in {state.fracDeck20.den} ({state.fracDeck20.against} to {state.fracDeck20.num})  [exact {state.fracDeck20.reducedNum}/{state.fracDeck20.reducedDen}]"
+        }
+        {
+          id: "odds-bag17"
+          kind: Text
+          style: Positive
+          rect { x: 0.03, y: 0.58, width: 0.94, height: 0.15 }
+          template: "6-card bag >= 17: {state.fracBag17.num} in {state.fracBag17.den} ({state.fracBag17.against} to {state.fracBag17.num})"
+        }
+        {
+          id: "loot-dry"
+          kind: Text
+          style: Dim
+          rect { x: 0.03, y: 0.76, width: 0.94, height: 0.16 }
+          template: "10% loot max dry (1k): uniform {state.lootUniform.maxDry} | R1 {state.lootLd.maxDry} | strat {state.lootStrat.maxDry}"
+        }
+      ]
+    }
+  ]
+}
+
+commands [
+  goCommand(help: "Moves to one of the chance lab's tables (hero, windows, spread, fractions).", home: "hero")
+]
+
+render {
+  farDistance: 200
+  atmosphere {
+    clearDayAir()
+  }
+}
