@@ -133,9 +133,7 @@ public static partial class WorldDefinitionFileSource {
     // changed since, which is what this check is.
     private static bool ImageStillStands(WorldComposedDocument image, IWorldDocumentSource source, byte[]? ownBytes) {
         if (image.Inputs is { } inputs) {
-            if (((ownBytes is not null) && !ownBytes.AsSpan().SequenceEqual(other: image.Chain[0].Bytes)) || inputs.Any(predicate: static input => !input.StillHolds())) { return false; }
-            CompileInputs.Restate(inputs: inputs);
-            return true;
+            return (((ownBytes is null) || ownBytes.AsSpan().SequenceEqual(other: image.Chain[0].Bytes)) && CompileInputs.Stand(inputs: inputs));
         }
         for (var index = 0; (index < image.Chain.Count); index++) {
             var link = image.Chain[index];
