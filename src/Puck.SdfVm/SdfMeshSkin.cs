@@ -165,7 +165,7 @@ public static class SdfMeshSkin {
         var finest = ((group.Detail > 0f) ? MathF.Min(x: least, y: group.Detail) : least);
 
         foreach (var (slot, fieldProgram) in skin.MemberFields()) {
-            using var field = new SdfMeshCpuField(program: fieldProgram);
+            var field = new SdfMeshCpuField(program: fieldProgram);
             var (low, high) = skin.PartBox(slot: slot);
             var piece = SdfMeshPathBake.ContourLevel(field, low, high, SplitCell(low: low, high: high, finest: finest), 0f, group.Geometry.ContainsGlyph, false, null, SplitSamples, 0f, out _);
 

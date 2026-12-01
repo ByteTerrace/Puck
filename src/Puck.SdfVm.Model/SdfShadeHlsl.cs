@@ -47,6 +47,10 @@ public static partial class SdfShadeHlsl {
         text.Append("#define SDF_SHADE_MAX_PHASE_WORK ").Append(SdfShadeProgram.MaxPhaseWork).Append("u\n");
         // The straight-line arms the include holds: zero for the interpreter, which shades every bound program.
         text.Append("#define SDF_SHADE_ARMS ").Append((programs?.Length ?? 0)).Append("u\n");
+        // How a shading walk repeats its body for each side of the light list (SdfLightSidesDirectional): unrolled, so each
+        // copy drops the other side's state, except around the interpreter, which a second copy would double for no
+        // registers it does not already spill.
+        text.Append(value: "#if defined(SDF_SHADE_EMPTY) || (SDF_SHADE_ARMS != 0u)\n#define SDF_SHADE_LIGHT_SIDES [unroll]\n#else\n#define SDF_SHADE_LIGHT_SIDES [loop]\n#endif\n");
         if (programs is { Length: > 0 }) {
             uint mask = 0;
             foreach (var program in programs) {
@@ -66,10 +70,15 @@ public static partial class SdfShadeHlsl {
         // driver answers from memory; as one field each behind a switch, every one stayed in registers for the whole
         // pixel. The inputs are one thread-private array rather than a stamp field, since a stamp passed by value copies
         // an array member at every call: a thread holds one stamp at a time (sdfShadeStamp clears it). A straight-line arm
-        // indexes them by constants, which still promotes to registers.
+        // indexes them by constants, which still promotes to registers. The stamp's frame (its layer rotation and draw
+        // direction, which the frame operations read) follows the inputs in the same array: as stamp fields, its 13 floats
+        // stayed in registers across every phase.
         text.Append(value: "#define SDF_SHADE_INPUTS ").Append(value: SdfShadeOps.Inputs.Count).Append(value: "u\n");
-        text.Append(value: "static uint4 sdfShadeStampInputs[SDF_SHADE_INPUTS];\n");
-        text.Append(value: "struct SdfShadeStamp { float4 layerRotation; float3x3 drawDirection; };\n");
+        text.Append(value: "#define SDF_SHADE_FRAME SDF_SHADE_INPUTS\n");
+        text.Append(value: "static uint4 sdfShadeStampInputs[SDF_SHADE_INPUTS + 4u];\n");
+        text.Append(value: "struct SdfShadeStamp { uint unused; };\n");
+        text.Append(value: "float4 sdfShadeStampLayerRotation(SdfShadeStamp stamp) { return asfloat(sdfShadeStampInputs[SDF_SHADE_FRAME]); }\n");
+        text.Append(value: "float3x3 sdfShadeStampDrawDirection(SdfShadeStamp stamp) { return float3x3(asfloat(sdfShadeStampInputs[SDF_SHADE_FRAME + 1u].xyz), asfloat(sdfShadeStampInputs[SDF_SHADE_FRAME + 2u].xyz), asfloat(sdfShadeStampInputs[SDF_SHADE_FRAME + 3u].xyz)); }\n");
         text.Append(value: "struct SdfShadeOutputs { uint assigned; ");
         for (var i = 0; (i < SdfShadeProgram.OutputCapacity); i++) { text.Append(value: "uint4 o").Append(value: i).Append(value: "; "); }
         // A material's program as the stage holds it: its slice and parameter ranges, and the straight-line arm a
@@ -371,9 +380,9 @@ uint4 sdfShadeRead(uint2 slice, uint relative) {
     if (relative >= slice.y || !sdfProgramRange(slice.x, slice.y, 1u)) return 0u;
     return asuint(sdfWords[slice.x + relative]);
 }
-precise float3 sdfShadeToLayer(SdfShadeStamp stamp, float3 v) { return rotatePointByInverseQuaternion(v, stamp.layerRotation); }
-precise float3 sdfShadeToWorld(SdfShadeStamp stamp, float3 v) { return rotatePointByQuaternion(v, stamp.layerRotation); }
-precise float3 sdfShadeDrawDirection(SdfShadeStamp stamp, float3 v) { return mul(stamp.drawDirection, v); }
+precise float3 sdfShadeToLayer(SdfShadeStamp stamp, float3 v) { return rotatePointByInverseQuaternion(v, sdfShadeStampLayerRotation(stamp)); }
+precise float3 sdfShadeToWorld(SdfShadeStamp stamp, float3 v) { return rotatePointByQuaternion(v, sdfShadeStampLayerRotation(stamp)); }
+precise float3 sdfShadeDrawDirection(SdfShadeStamp stamp, float3 v) { return mul(sdfShadeStampDrawDirection(stamp), v); }
 precise float3 sdfShadeTilt(float3 normal, float3 slope, float angle) {
     precise float3 tangent = slope - normal * dot(slope, normal);
     precise float magnitude = length(tangent);

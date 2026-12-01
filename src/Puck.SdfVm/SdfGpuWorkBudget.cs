@@ -84,10 +84,11 @@ namespace Puck.SdfVm;
 /// longer, which would hold the work back and keep the clock down. The control law, once a reading
 /// (<see cref="Observe"/>): a reading whose wall interval since the previous one is at least <see cref="MissedShare"/>
 /// periods is a missed refresh. A missed refresh while owed work entered the queue in the last
-/// <see cref="OwedEpochsWatched"/> frames, or a frame newly judged missed behind background work
-/// (<see cref="FramesMissedBehind"/>), halves the allowance at once (<see cref="OwedFallShare"/>) and holds it for
-/// <see cref="FollowFrames"/> readings; any other reading past the hold raises it by <see cref="OwedRiseShare"/> of the
-/// period. It stays between the floor, <see cref="SdfGpuWork.GpuShare"/> of the period, and the ceiling
+/// <see cref="OwedEpochsWatched"/> frames, unless the frames' own work is over the period (that miss is theirs), or a
+/// frame newly judged missed behind background work (<see cref="FramesMissedBehind"/>), halves the allowance at once
+/// (<see cref="OwedFallShare"/>) and holds it for <see cref="FollowFrames"/> readings; any other reading past the hold
+/// raises it by <see cref="OwedRiseShare"/> of the period. It stays between the floor (<see cref="OwedFloorOf"/>:
+/// <see cref="SdfGpuWork.GpuShare"/> of the period, or of the frames' own GPU time while they are over it) and the ceiling
 /// (<see cref="OwedCeilingOf"/>): the period short of <see cref="HeadroomShare"/> less the frames' own GPU time at the
 /// adapter's highest clock (their measured mean scaled by the clock share <see cref="Observe"/> is handed; as measured
 /// without one), never more than one period, and the floor until a window of readings has measured the frames. So
@@ -428,6 +429,17 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
 
         return (double.IsNaN(d: idle) ? least : Math.Clamp(max: periodSeconds, min: least, value: idle));
     }
+    /// <summary>Returns the least GPU time, in seconds, the work the frame owes may queue ahead of one frame:
+    /// <see cref="SdfGpuWork.GpuShare"/> of the display's period, or of the frames' own GPU time where that is longer. A
+    /// frame over its period presents once per its own length, not once per period, so the owed work keeps the same share
+    /// of each presented frame however slow the frames run: an arrival's detail, which ends the coarse floor a view shows,
+    /// is never starved by the frames that floor is drawn in. The frames' own time excludes background work, so the floor
+    /// does not feed on itself.</summary>
+    /// <param name="periodSeconds">The display's period, in seconds; positive.</param>
+    /// <param name="frameSeconds">The frames' own GPU time, in seconds; zero or less for a frame within its period.</param>
+    /// <returns>The owed allowance's floor, in seconds.</returns>
+    public static double OwedFloorOf(double periodSeconds, double frameSeconds) =>
+        (SdfGpuWork.GpuShare * Math.Max(val1: periodSeconds, val2: (double.IsFinite(d: frameSeconds) ? frameSeconds : 0.0)));
     // What a frame whose own submissions take `frameSeconds` leaves of its period short of HeadroomShare: the one
     // figure the share (ShareOf) and the owed ceiling (OwedCeilingOf) bound; NaN for a NaN input.
     private static double IdleSecondsOf(double periodSeconds, double frameSeconds) => (((1.0 - HeadroomShare) * periodSeconds) - Math.Max(val1: 0.0, val2: frameSeconds));
@@ -435,12 +447,14 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
     // refresh behind owed work or a frame newly judged missed behind background work, holds after a fall, and otherwise
     // rises, between the floor and the ceiling.
     private void StepOwed(double periodSeconds, double intervalSeconds) {
-        var least = (SdfGpuWork.GpuShare * periodSeconds);
+        var least = OwedFloorOf(frameSeconds: (m_over ? m_frameSeconds : 0.0), periodSeconds: periodSeconds);
 
         m_owedCeiling = (m_frameMeasured ? OwedCeilingOf(frameSeconds: (m_frameSeconds * m_clockShare), periodSeconds: periodSeconds) : least);
 
+        // A frame whose own work already fills its period misses its refresh with or without the owed work beside it, so
+        // that miss is the frame's and never lowers the allowance.
         var missed = ((intervalSeconds > 0.0) && (intervalSeconds >= (MissedShare * periodSeconds)));
-        var ours = (missed && ((m_owedEpochs & ((1 << OwedEpochsWatched) - 1)) != 0));
+        var ours = (missed && !m_over && ((m_owedEpochs & ((1 << OwedEpochsWatched) - 1)) != 0));
         var judged = (m_framesMissed > m_missedActed);
 
         if (missed) { m_missedRefreshes++; }

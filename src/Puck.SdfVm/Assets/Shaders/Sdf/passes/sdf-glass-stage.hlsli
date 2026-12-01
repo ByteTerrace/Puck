@@ -202,7 +202,6 @@ float3 sdfGlassReceived(SdfMaterialData material, float3 position, float3 normal
     bool indirectSky = ((passGroup.indirectSources & SDF_INDIRECT_SOURCES_SKY) != 0u);
 
     radiance = (indirectSky ? float3(0.0, 0.0, 0.0) : (worldSkyIrradiance(normal) * analyticOcclusion));
-    SdfLightWalk walk = sdfLightWalkStart(lights);
     SdfLightSource light;
     SdfShadeCarry shadeCarry = sdfShadeLightPrologue(shadeBinding, shadeStamp);
     bool bound = sdfShadeBound(shadeBinding);
@@ -211,16 +210,23 @@ float3 sdfGlassReceived(SdfMaterialData material, float3 position, float3 normal
     rim = float3(0.0, 0.0, 0.0);
     attenuation = 1.0;
     linework = 0.0;
-    [loop]
-    while (sdfLightNext(walk, light)) {
-        SdfLightResponse response = sdfShadeLightPhase(shadeBinding, shadeStamp, shadeCarry, light, surface);
+    // The directional lights, then the rest (SdfLightSidesDirectional).
+    SDF_SHADE_LIGHT_SIDES
+    for (uint sides = SdfLightSidesDirectional; sides <= SdfLightSidesRanged; sides++) {
+        SdfLightWalk walk = sdfLightWalkStart(lights);
 
-        radiance += response.diffuse;
-        highlights += response.specular;
-        if (bound) {
-            rim += response.rim;
-            attenuation *= response.attenuation;
-            linework = max(linework, response.linework);
+        [loop]
+        while (sdfLightNext(walk, light, sides)) {
+            if (!sdfLightOnSide(light, sides)) continue;
+            SdfLightResponse response = sdfShadeLightPhase(shadeBinding, shadeStamp, shadeCarry, light, surface);
+
+            radiance += response.diffuse;
+            highlights += response.specular;
+            if (bound) {
+                rim += response.rim;
+                attenuation *= response.attenuation;
+                linework = max(linework, response.linework);
+            }
         }
     }
 
@@ -234,16 +240,22 @@ float3 sdfGlassReceived(SdfMaterialData material, float3 position, float3 normal
 // interface's diffuse lighting and resolved probes.
 float3 sdfGlassSpecularHighlights(SdfMaterialData material, float3 position, float3 normal, float3 rayDirection, SdfMeshProbes probes, SdfLightList lights) {
     SdfShadeSurface surface = sdfGlassMakeSurface(material, position, normal, rayDirection, probes, lights.occluders);
-    SdfLightWalk walk = sdfLightWalkStart(lights);
     SdfLightSource light;
     float3 highlights = float3(0.0, 0.0, 0.0);
 
-    [loop]
-    while (sdfLightNext(walk, light)) {
-        SdfLightInputs inputs = sdfLightInputs(light, surface, false, false);
-        SdfLightResponse response = sdfLightResponse(light, surface, inputs, (SdfLightReplacesDiffuse | SdfLightReplacesRim | SdfLightReplacesAttenuation));
+    // The directional lights, then the rest (SdfLightSidesDirectional).
+    [unroll]
+    for (uint sides = SdfLightSidesDirectional; sides <= SdfLightSidesRanged; sides++) {
+        SdfLightWalk walk = sdfLightWalkStart(lights);
 
-        highlights += response.specular;
+        [loop]
+        while (sdfLightNext(walk, light, sides)) {
+            if (!sdfLightOnSide(light, sides)) continue;
+            SdfLightInputs inputs = sdfLightInputs(light, surface, false, false);
+            SdfLightResponse response = sdfLightResponse(light, surface, inputs, (SdfLightReplacesDiffuse | SdfLightReplacesRim | SdfLightReplacesAttenuation));
+
+            highlights += response.specular;
+        }
     }
 
     return highlights;
@@ -504,7 +516,7 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
                 sdfShadeSet_paint_coverage(shadeStamp, paintCoverage);
                 if (!hasNearDirection) {
                     nearRecord = hit.record;
-                    nearDrawDirection = shadeStamp.drawDirection;
+                    nearDrawDirection = sdfShadeStampDrawDirection(shadeStamp);
                     hasNearDirection = true;
                 }
             }

@@ -644,7 +644,7 @@ internal static partial class SdfFieldFormulas {
         var distance = f.Input("distance", Distance);
         var p = f.Input("p", Point);
         var weight = f.Input("weight", Weight);
-        var frequency = f.Input("frequency", Data0X);
+        var frequency = Vec3(f.Input("frequencyX", Data0X), f.Input("frequencyY", Data1Y), f.Input("frequencyZ", Data1Z));
         var amplitude = f.Input("amplitude", Data0Y);
         var gain = f.Input("gain", Data0Z);
         var lacunarity = f.Input("lacunarity", Data0W);
@@ -652,7 +652,7 @@ internal static partial class SdfFieldFormulas {
         var seed = f.Input("seed", ShapeLane);
         var octaves = f.Input("octaves", BlendLane);
         f.ReturnIf(Equal(weight, Zero), distance);
-        var relief = f.Bind("relief", (amplitude * normalizer) * Fbm3(Scale(p, frequency), seed, octaves, gain, lacunarity));
+        var relief = f.Bind("relief", (amplitude * normalizer) * Fbm3(Multiply(p, frequency), seed, octaves, gain, lacunarity));
         f.Return(distance + (relief * weight));
     });
     // A relief mask band's weight at its regions' distance: its outside at or beyond its end, its inside at or below

@@ -66,6 +66,10 @@ public sealed class SdfRefinementMap {
     public int Refined => Count(flags: m_refined);
     /// <summary>Gets the coarse cells a sheet or gap thinner than a cell crosses an edge of.</summary>
     public int Thin => Count(flags: m_thin);
+    /// <summary>Gets the count of authored gap regions that requested finer samples.</summary>
+    public int GapRequests { get; internal init; }
+    /// <summary>Gets the count of gap regions admitted at their requested sample spacing.</summary>
+    public int GapPlans { get; internal init; }
 
     /// <summary>Reads what the refinement did with the coarse cell that holds a point.</summary>
     /// <param name="point">The point, in the lattice's frame.</param>

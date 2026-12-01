@@ -137,7 +137,7 @@ public sealed partial class SdfProgram {
                 // the run (DecodeReliefRuns).
                 _ = SdfNoiseDisplacement.Of(instruction: instruction);
                 audit.MarkDerived(lanes: SdfOperandLanes.Data1X);
-                audit.Zero(lanes: (SdfOperandLanes.Data1Y | SdfOperandLanes.Data1Z | SdfOperandLanes.Data1W));
+                audit.Zero(lanes: SdfOperandLanes.Data1W);
                 break;
             case SdfAdmissionAction.AxialProfile:
                 audit.Require(condition: Enum.IsDefined(value: ((SdfAxis)instruction.Shape)), lane: SdfOperandLanes.Shape, requirement: "it names the profile axis, a defined SdfAxis");

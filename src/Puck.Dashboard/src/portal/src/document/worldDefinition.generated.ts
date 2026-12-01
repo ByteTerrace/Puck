@@ -4320,17 +4320,21 @@ export type ShapeCurveDocument = {
 };
 
 /**
- * The authored form of Displace: a bounded separable sine relief added to the shape's own field inside its own scope, the SDF-native height map (the relief is real geometry, so it shadows and self-occludes). Admitted on every closed primitive (Displace), evaluated at the shape's rigid frame like Cells. Render-only: contact rides the undisplaced primitive.
+ * A bounded sine or noise relief added to the shape's own field inside its own scope, the SDF-native height map (the relief is real geometry, so it shadows and self-occludes). Admitted on every closed primitive (Displace), evaluated at the shape's rigid frame like Cells. Render-only: contact rides the undisplaced primitive.
  */
 export type ShapeDisplaceDocument = {
   /**
-   * The per-axis angular frequency, radians per creation unit (each clamped to [-MaxFrequency, MaxFrequency]).
+   * The per-axis frequency, in radians for sine or lattice cells for noise, per creation unit (each clamped to [-MaxFrequency, MaxFrequency]).
    */
   frequency: DocumentVector3;
   /**
    * The relief's height either way, creation units (clamped to [-MaxAmplitude, MaxAmplitude]).
    */
   amplitude: number;
+  /**
+   * Use fractal value noise in the shape's local axes. Lower frequencies stretch the relief along their axes. The default uses a product of sines.
+   */
+  noise?: boolean;
   /**
    * The farthest the relief carries the surface outward.
    */
@@ -4482,7 +4486,7 @@ export type ShapeDocument = {
    */
   warp?: ShapeWarpDocument | null;
   /**
-   * The shape's sine relief (null = none) — see ShapeDisplaceDocument. Added to the shape's own field inside its own scope. Render-only.
+   * The shape's geometric relief (null = none) — see ShapeDisplaceDocument. Added to the shape's own field inside its own scope. Render-only.
    */
   displace?: ShapeDisplaceDocument | null;
   /**

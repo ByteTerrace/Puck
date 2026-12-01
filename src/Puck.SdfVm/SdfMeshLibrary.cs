@@ -26,7 +26,8 @@ namespace Puck.SdfVm;
 /// the run alone.</param>
 /// <param name="byteBudget">The retained byte budget, or null for the machine-derived default.</param>
 /// <param name="allocator">The host allocator for published payloads; null keeps an offline library managed.</param>
-public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget = null, IAllocator? allocator = null) : IDisposable {
+/// <param name="surfaceOnly">Keep merged surfaces for offline consumers that use no coarser levels. Requires a memory-only library.</param>
+public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget = null, IAllocator? allocator = null, bool surfaceOnly = false) : IDisposable {
     /// <summary>Gets the maximum retained bytes; live residencies retain their own in-use meshes independently.</summary>
     public long ByteBudget => Math.Max(val1: 0, val2: Math.Min(val1: (byteBudget ?? Account.CacheBudget), val2: (Account.Read().Budget / 16)));
 
@@ -58,7 +59,11 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
     private readonly ConcurrentDictionary<(UInt128 Identity, SdfMeshGeometry Geometry), Lazy<StoredMesh>> m_reads = new();
 
     /// <summary>Gets the store the library keeps its meshes in between runs, or <see langword="null"/>.</summary>
-    public SdfMeshStore? Disk { get; } = store;
+    public SdfMeshStore? Disk { get; } = surfaceOnly && (store is not null)
+        ? throw new ArgumentException("A surface-only library must be memory-only.", nameof(store))
+        : store;
+
+    internal bool SurfaceOnly { get; } = surfaceOnly;
 
     [Puck.SideTable(reason: "the drawn tiers of each world a presentation draws twice, which leave with the world's key")]
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, TierBoard> m_tiers = [];
