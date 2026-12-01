@@ -29,6 +29,8 @@ namespace Puck.State;
 /// <param name="HasTraits">Whether the row or any of its cells declares a value-over-time trait.</param>
 /// <param name="OptionalColumns">The optional columns this row's declaration reserves.</param>
 /// <param name="ValueTopology">The topology bounding a token-position row's values.</param>
+/// <param name="VariesWithTime">Whether a live read of the row can answer differently at another tick with nothing
+/// written (<see cref="ArenaLayout.VariesWithTime"/>): an advance or a cycle, which a dynamics trait alone is not.</param>
 public readonly record struct ArenaRowLayout(
     int Ordinal,
     StateLane Lane,
@@ -51,7 +53,8 @@ public readonly record struct ArenaRowLayout(
     int LaneCapacity,
     bool HasTraits,
     ulong OptionalColumns = 0UL,
-    CompiledTopology? ValueTopology = null
+    CompiledTopology? ValueTopology = null,
+    bool VariesWithTime = false
 ) {
     /// <summary>Gets a value indicating whether this board's cells are derived from a token row rather than
     /// written directly.</summary>
@@ -276,6 +279,29 @@ public sealed partial class ArenaLayout {
                 (cell is not null) &&
                 ((cell.Advance is not null) || (cell.Cycle is not null) || (cell.Dynamics is not null) || (cell.Behavior != StateCellBehavior.Inherit))
             ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Returns whether a live read of a row (<see cref="StateArena.TryReadLive(int, CellKey, in ArenaTime, out CellValue)"/>) can answer differently at
+    /// another tick with nothing written: the row or a cell declares an advance or a cycle. A dynamics trait alone does
+    /// not, since a live read answers a dynamics cell's stored target and only the eased presentation read
+    /// (<see cref="StateArena.TryReadEased"/>) follows the clock; a cell's behavior override only opts out. A read of a row
+    /// this answers false for is proved unchanged by its version alone.</summary>
+    /// <param name="row">The row.</param>
+    /// <returns><see langword="true"/> when the row's live value is a function of the clocks.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="row"/> is <see langword="null"/>.</exception>
+    public static bool VariesWithTime(StateRow row) {
+        ArgumentNullException.ThrowIfNull(argument: row);
+
+        if ((row.Advance is not null) || (row.Cycle is not null)) {
+            return true;
+        }
+        foreach (var cell in (row.Cells ?? [])) {
+            if ((cell is not null) && ((cell.Advance is not null) || (cell.Cycle is not null))) {
                 return true;
             }
         }
@@ -597,6 +623,7 @@ public sealed partial class ArenaLayout {
                                     _ => 0L,
                                 }),
                                 HasTraits: HasTraits(row: row),
+                                VariesWithTime: VariesWithTime(row: row),
                                 OptionalColumns: rowColumns[ordinal],
                                 HostOwned: descriptor.HostOwned,
                                 InverseCodesOrdinal: (((row.Inverse is { } codes) && ordinalsByName.TryGetValue(
