@@ -100,6 +100,8 @@ public sealed partial class DocumentScope {
 
         var dotted = QualifiedName.Parse(text: reference);
 
+        // Which module instances a scope holds is no read a kept evaluation's record holds.
+        if (dotted.IsQualified && DocumentKeptEvaluations.Recording) { DocumentKeptEvaluations.Taint(); }
         if (
             !dotted.IsQualified ||
             !Annotations.TryGetValue(

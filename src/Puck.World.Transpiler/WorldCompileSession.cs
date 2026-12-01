@@ -73,6 +73,7 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
         public CodeDerivedCache<string, HeldBuffer> Buffers { get; } = new(capacity: MaxHeldBuffers);
         public Lock PersistLock { get; } = new();
         public PuckSourceTable Sources { get; } = sources;
+        public Puck.Transpiler.Lowering.DocumentKeptEvaluations Kept { get; } = new();
     }
     // An editor buffer's latest compile: the text and vocabulary it compiled, and the compilation, whose diagnostics are
     // the session's own copy.
@@ -111,6 +112,10 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
     public string? Directory => Volatile.Read(location: ref m_state.Directory);
     /// <summary>Gets the parses this session's import walks read every library through.</summary>
     public PuckSourceTable Sources => m_state.Sources;
+    /// <summary>Gets the evaluations this session's compiles keep for its later compiles: a call of a document-level
+    /// function and a document-level binding's value, each served again while everything it read stands, so an edit
+    /// evaluates again only what read what it changed.</summary>
+    public Puck.Transpiler.Lowering.DocumentKeptEvaluations Kept => m_state.Kept;
 
     // The identity a product of the parser or compiler is keyed by, in memory and on disk: the normalized IL and layouts
     // reachable from the compile's own code (CompilerCode, remembered for the build), with an update applied to any of it

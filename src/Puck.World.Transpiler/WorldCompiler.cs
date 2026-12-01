@@ -50,6 +50,12 @@ public sealed record WorldCompilation(
     /// <summary>Gets the work units the lowering charged its <see cref="Puck.Transpiler.Lowering.DocumentEvaluationBudget"/>,
     /// of the <see cref="Puck.Transpiler.Lowering.DocumentEvaluationBudget.WorkLimit"/> (PUCK047) it may spend.</summary>
     public long EvaluationWork { get; init; }
+    /// <summary>Gets the part of <see cref="EvaluationWork"/> that kept evaluations served from the session charged
+    /// (<see cref="Puck.Transpiler.Lowering.DocumentKeptEvaluations"/>): work counted, as a compile from nothing counts
+    /// it, but not done.</summary>
+    public long KeptWork { get; init; }
+    /// <summary>Gets how many kept evaluations the session served this compile.</summary>
+    public long KeptServed { get; init; }
     /// <summary>Gets the asset verification context. An explicit refresh is saved by the caller after validation.</summary>
     public AssetCompilationContext? Assets { get; init; }
     /// <summary>Gets the <c>allow</c> lines of the compiled tree and of the libraries it imported, read once from
@@ -238,7 +244,7 @@ internal static class WorldCompiler {
         var declaration = WorldSourceDeclaration.Of(document: document);
         var walkedImports = false;
         // One budget for the whole compile: the import walk charges it first and the lowering goes on charging it.
-        var budget = new DocumentEvaluationBudget { CancellationToken = cancellationToken };
+        var budget = new DocumentEvaluationBudget { CancellationToken = cancellationToken, Kept = session.Kept };
 
         if (effectiveImports == ImportHandling.Validate) {
             var withModules = ModuleResolver.ImportModules(
@@ -303,6 +309,8 @@ internal static class WorldCompiler {
             inheritedState: inheritedState
         );
 
+        WorldBootWork.Current.Add(amount: budget.KeptServed, kind: WorldBootWork.KeptServed);
+        WorldBootWork.Current.Add(amount: budget.KeptWork, kind: WorldBootWork.KeptWork);
         if (!allowMultiple && (worlds.Count > 1)) {
             diagnostics.ReportError(code: PuckDiagnosticCodes.InvalidValue, message: "This source emits several worlds. Compile them to individual documents before selecting one for this consumer.", span: document.Span);
         }
@@ -338,7 +346,7 @@ internal static class WorldCompiler {
             Json: ((worlds.Count == 0) ? loweringResult.Value : ((worlds.Count == 1) ? worlds[0].Json : null)),
             SourceMap: ((worlds.Count == 1) ? worlds[0].SourceMap : sourceMap),
             TestWorlds: testWorlds
-        ) { Declaration = declaration, Acknowledgements = SourceAcknowledgements.Of(document: document, sourcePath: sourcePath), Assets = assets, EvaluationWork = loweringResult.EvaluationWork, Worlds = worlds };
+        ) { Declaration = declaration, Acknowledgements = SourceAcknowledgements.Of(document: document, sourcePath: sourcePath), Assets = assets, EvaluationWork = loweringResult.EvaluationWork, KeptServed = budget.KeptServed, KeptWork = budget.KeptWork, Worlds = worlds };
     }
 
     // A test's expectation about a sibling document is judged in the document a crossing starts, so one naming a

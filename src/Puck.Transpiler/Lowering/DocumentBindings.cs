@@ -24,6 +24,14 @@ public sealed class DocumentBindings<TValue> {
 
     /// <summary>Gets whether no name is bound.</summary>
     public bool IsEmpty => (m_top is null);
+    // Whether these are a document's own constants, which every document-level declaration resolves its names in;
+    // bindings derived from them are not (DocumentKeptEvaluations keeps only what reads these).
+    internal bool IsDocumentLevel { get; private set; }
+
+    internal DocumentBindings<TValue> AsDocumentLevel() {
+        IsDocumentLevel = true;
+        return this;
+    }
 
     /// <summary>Sets the value a name binds, replacing a binding of the same name for these bindings and every one
     /// derived from them afterwards; bindings derived before keep the value they saw.</summary>
@@ -33,19 +41,43 @@ public sealed class DocumentBindings<TValue> {
         set => Set(name: name, value: value);
     }
 
-    /// <summary>Reads the value a name binds, the newest binding first.</summary>
+    /// <summary>Reads the value a name binds, the newest binding first. While an evaluation is kept
+    /// (<see cref="DocumentKeptEvaluations"/>), a read that resolves outside the bindings the evaluation made itself is
+    /// recorded as one of its inputs.</summary>
     /// <param name="key">The name.</param>
     /// <param name="value">The value, or the default when the name is unbound.</param>
     /// <returns><see langword="true"/> when the name is bound.</returns>
-    public bool TryGetValue(string key, out TValue value) {
+    public bool TryGetValue(string key, out TValue value) => TryGetValue(key: key, serial: out _, value: out value);
+    // The read every lookup makes: `serial` is the serial of the frame that answered, or of the oldest frame asked when
+    // none did (long.MaxValue when there is no frame), so a kept evaluation can tell a binding it made from one it read.
+    internal bool TryGetValue(string key, out TValue value, out long serial) {
+        var oldest = long.MaxValue;
+
         for (var frame = m_top; (frame is not null); frame = frame.Parent) {
             if (frame.TryGetValue(name: key, value: out value)) {
+                serial = frame.Serial;
+                if (DocumentKeptEvaluations.Recording && (Role != DocumentBindingRole.None)) {
+                    DocumentKeptEvaluations.NoteBinding(found: true, name: key, role: Role, serial: serial, value: value);
+                }
                 return true;
             }
+            oldest = frame.Serial;
+        }
+        serial = oldest;
+        // Bindings with no frame asked nothing that could have answered.
+        if ((m_top is not null) && DocumentKeptEvaluations.Recording && (Role != DocumentBindingRole.None)) {
+            DocumentKeptEvaluations.NoteBinding(found: false, name: key, role: Role, serial: serial, value: null);
         }
         value = default!;
         return false;
     }
+    // What a lookup in these bindings reads, for a kept evaluation's record: a constant's declaration, a local's value,
+    // or nothing an evaluation depends on (the scope a template argument is evaluated in).
+    private static readonly DocumentBindingRole Role = ((typeof(TValue) == typeof(Puck.Transpiler.Ast.ExpressionNode))
+        ? DocumentBindingRole.Declaration
+        : ((typeof(TValue) == typeof(System.Text.Json.Nodes.JsonNode))
+            ? DocumentBindingRole.Local
+            : DocumentBindingRole.None));
     /// <summary>Returns whether a name is bound.</summary>
     /// <param name="key">The name.</param>
     /// <returns><see langword="true"/> when the name is bound.</returns>
@@ -145,6 +177,10 @@ public sealed class DocumentBindings<TValue> {
         public Frame? Parent { get; } = parent;
         public int Depth { get; } = ((parent?.Depth ?? 0) + 1);
         public bool Frozen { get; set; }
+        // When the frame was made, on this thread's clock (DocumentBindingSerials). A flattened frame holds bindings
+        // older frames made, so it takes the oldest serial among them: a binding it holds is never mistaken for one a
+        // kept evaluation made itself.
+        public long Serial { get; private set; } = DocumentBindingSerials.Next();
 
         // The chain ending at this frozen frame as one frozen frame, built once and shared by every scope that
         // writes over it.
@@ -159,6 +195,7 @@ public sealed class DocumentBindings<TValue> {
 
                 while (frames.TryPop(result: out var frame)) {
                     frame.CopyTo(into: flat);
+                    flat.Serial = Math.Min(val1: flat.Serial, val2: frame.Serial);
                 }
                 flat.Frozen = true;
                 m_flattened = flat;

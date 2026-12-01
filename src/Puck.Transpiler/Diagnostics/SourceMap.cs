@@ -86,6 +86,8 @@ public sealed class SourceMap {
     public void Register(string jsonPointer, SourceOrigin origin) {
         ArgumentNullException.ThrowIfNull(origin);
         if (string.IsNullOrEmpty(value: jsonPointer) || (origin.Span.Line <= 0)) { return; }
+        // A kept evaluation's record holds no registration to replay, so one that registers is not kept.
+        if (Lowering.DocumentKeptEvaluations.Recording) { Lowering.DocumentKeptEvaluations.Taint(); }
         var pointer = NormalizePointer(pointer: jsonPointer);
 
         if (origin.DefinesNode && (origin.ValueSpan is null) && m_pathToOrigin.TryGetValue(key: pointer, value: out var previous)) {

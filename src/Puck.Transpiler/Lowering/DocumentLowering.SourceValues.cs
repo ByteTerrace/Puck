@@ -8,6 +8,20 @@ public static partial class DocumentLowering {
 
     private sealed record ValueLocation(string Pointer, int IndexOffset);
 
+    // Whether lowering in `scope` maps the values it builds to the text that wrote them, under a member's pointer.
+    internal static bool HasValueLocation(DocumentScope scope) => (scope.Annotations.GetValueOrDefault(key: ValuePointerKey) is ValueLocation);
+    // Lowers with no value location until disposed: an expression that is not the text written at the member it fills
+    // (a function's body, a binding's own expression) maps nothing under that member.
+    internal static ValueLocationScope ClearValueLocation(DocumentScope scope) {
+        if (scope.Annotations.GetValueOrDefault(key: ValuePointerKey) is not ValueLocation location) { return default; }
+        scope.Annotations[ValuePointerKey] = null;
+        return new ValueLocationScope(location: location, scope: scope);
+    }
+    internal readonly struct ValueLocationScope(DocumentScope? scope, object? location) : IDisposable {
+        public void Dispose() {
+            if (scope is not null) { scope.Annotations[ValuePointerKey] = location; }
+        }
+    }
     private static string? ValueChild(DocumentScope scope, string member) =>
         ((scope.Annotations.GetValueOrDefault(key: ValuePointerKey) is ValueLocation location)
             ? Puck.Assets.Documents.DocumentJsonPointer.Child(name: member, pointer: location.Pointer)

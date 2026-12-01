@@ -25,6 +25,13 @@ public sealed class DocumentEvaluationBudget {
     private int m_depth;
     private int m_evaluationDepth;
     private int m_work;
+    // The deepest expansion and evaluation nesting reached since the evaluation being recorded began (BeginPeaks).
+    private int m_peakDepth;
+    private int m_peakEvaluationDepth;
+    private int m_keptServed;
+    private int m_keptRecorded;
+    private int m_keptWork;
+    private Dictionary<JsonNode, UInt128>? m_keptDigests;
     // Each string node a vocabulary recorded as written beside a directory, keyed weakly by reference, so a record
     // follows the node through every copy this budget makes and never keeps a discarded node alive.
     [SideTable(reason: "records the directory each node was written beside, carried through copies")]
@@ -32,8 +39,55 @@ public sealed class DocumentEvaluationBudget {
 
     /// <summary>Gets the cancellation signal shared by all evaluations in this compilation.</summary>
     public CancellationToken CancellationToken { get; init; }
-    /// <summary>Gets the work units charged so far, of the <see cref="WorkLimit"/> a compilation may spend.</summary>
+    /// <summary>Gets the work units charged so far, of the <see cref="WorkLimit"/> a compilation may spend, kept
+    /// evaluations served included (<see cref="KeptWork"/>).</summary>
     public int Work => m_work;
+    /// <summary>Gets the evaluations the compilation's session keeps for its later compiles, or <see langword="null"/>
+    /// for a compilation that keeps none and is served none.</summary>
+    public DocumentKeptEvaluations? Kept { get; init; }
+    /// <summary>Gets how many kept evaluations this compilation was served.</summary>
+    public int KeptServed => m_keptServed;
+    /// <summary>Gets how many of its evaluations this compilation kept for later compiles.</summary>
+    public int KeptRecorded => m_keptRecorded;
+    /// <summary>Gets the work units the kept evaluations this compilation was served charged in its place: work it
+    /// counted but did not do.</summary>
+    public int KeptWork => m_keptWork;
+    // A value's digest by its node, for the kept evaluations' proofs; a node is one value for the compilation's life.
+    internal Dictionary<JsonNode, UInt128> KeptDigests => (m_keptDigests ??= new(comparer: ReferenceEqualityComparer.Instance));
+
+    // Whether an evaluation that charged `work` and nested `nesting` evaluations and `expansion` expansions past where it
+    // began fits in what this compilation has left, from where it stands now.
+    internal bool HasRoomFor(int work, int nesting, int expansion) => (
+        (work <= (WorkLimit - m_work)) &&
+        ((m_evaluationDepth + nesting) <= Puck.State.ExpressionSpelling.MaxNesting) &&
+        ((m_depth + expansion) <= DepthLimit)
+    );
+    // Charges a kept evaluation's work as it is served, and its nesting as the deepest it reached from here.
+    internal void Replay(int work, int nesting, int expansion) {
+        CancellationToken.ThrowIfCancellationRequested();
+        m_work += work;
+        m_keptWork += work;
+        m_keptServed++;
+        m_peakEvaluationDepth = Math.Max(val1: m_peakEvaluationDepth, val2: (m_evaluationDepth + nesting));
+        m_peakDepth = Math.Max(val1: m_peakDepth, val2: (m_depth + expansion));
+    }
+    internal void CountKept() => m_keptRecorded++;
+    // Starts measuring how deep an evaluation nests: answers the depths and the peaks it began at, which EndPeaks
+    // restores, folding the evaluation's own peak into them.
+    internal (int Evaluation, int Depth, int PeakEvaluation, int PeakDepth) BeginPeaks() {
+        var start = (m_evaluationDepth, m_depth, m_peakEvaluationDepth, m_peakDepth);
+
+        (m_peakEvaluationDepth, m_peakDepth) = (m_evaluationDepth, m_depth);
+        return start;
+    }
+    // Ends BeginPeaks: how much deeper than it began the evaluation nested its evaluations and its expansions.
+    internal (int Nesting, int Expansion) EndPeaks((int Evaluation, int Depth, int PeakEvaluation, int PeakDepth) start) {
+        var reached = (Nesting: Math.Max(val1: 0, val2: (m_peakEvaluationDepth - start.Evaluation)), Expansion: Math.Max(val1: 0, val2: (m_peakDepth - start.Depth)));
+
+        m_peakEvaluationDepth = Math.Max(val1: start.PeakEvaluation, val2: m_peakEvaluationDepth);
+        m_peakDepth = Math.Max(val1: start.PeakDepth, val2: m_peakDepth);
+        return reached;
+    }
 
     /// <summary>Checks and charges a collection before constructing it.</summary>
     /// <param name="count">The requested number of elements.</param>
@@ -267,7 +321,7 @@ public sealed class DocumentEvaluationBudget {
                 span
             );
         }
-        ++m_evaluationDepth;
+        if (++m_evaluationDepth > m_peakEvaluationDepth) { m_peakEvaluationDepth = m_evaluationDepth; }
         return new DepthScope(budget: this, evaluation: true);
     }
     /// <summary>Enters one expansion of a template, loop, or conditional.</summary>
@@ -281,7 +335,7 @@ public sealed class DocumentEvaluationBudget {
                 span
             );
         }
-        ++m_depth;
+        if (++m_depth > m_peakDepth) { m_peakDepth = m_depth; }
         return new DepthScope(budget: this, evaluation: false);
     }
 
