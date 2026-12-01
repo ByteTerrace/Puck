@@ -99,6 +99,54 @@ public sealed class FieldColliderContactLawTests {
         public bool TryFieldGradient(FixedPosition position, FixedQ4816 epsilon, out FixedVector3 gradient) => throw new NotSupportedException();
     }
 
+    // F(p) = n·p for a unit normal n: a plane's exact distance, its box bounds the interval of n·p over the box.
+    private sealed class PlaneField(Vector3 normal) : IFieldEvaluator, IFieldBounds {
+        public FieldEvaluatorCapabilities Capabilities => new(StepScale: FixedQ4816.One, WarpFree: true);
+        public FixedQ4816 StepScale => FixedQ4816.One;
+
+        public bool TryDistanceBounds(FixedPosition lower, FixedPosition upper, out FixedInterval distance) {
+            distance = default;
+            if (!lower.TryDelta(delta: out var low, origin: FixedPosition.Zero) || !upper.TryDelta(delta: out var high, origin: FixedPosition.Zero)) { return false; }
+            var (least, most) = (0d, 0d);
+            foreach (var (n, a, b) in new[] { (normal.X, (double)low.X, (double)high.X), (normal.Y, (double)low.Y, (double)high.Y), (normal.Z, (double)low.Z, (double)high.Z) }) {
+                least += Math.Min(val1: (n * a), val2: (n * b));
+                most += Math.Max(val1: (n * a), val2: (n * b));
+            }
+            var slack = (2d / 65536d);
+            distance = new FixedInterval(lower: FixedQ4816.FromDouble(value: (least - slack)), upper: FixedQ4816.FromDouble(value: (most + slack)));
+            return true;
+        }
+        public bool TryDistance(FixedPosition position, out FixedQ4816 distance, out int material) {
+            material = 0;
+            distance = FixedQ4816.Zero;
+            if (!position.TryDelta(delta: out var point, origin: FixedPosition.Zero)) { return false; }
+            distance = FixedVector3.Dot(left: point, right: FixedVector3.FromVector3(value: normal));
+            return true;
+        }
+        public bool TryFieldGradient(FixedPosition position, out FixedVector3 gradient) => throw new NotSupportedException();
+        public bool TryFieldGradient(FixedPosition position, FixedQ4816 epsilon, out FixedVector3 gradient) => throw new NotSupportedException();
+    }
+
+    // A capsule whose foot sphere's centre stands 0.47 m off a 13 degree slope, past its 0.4 m reach: the cube about the
+    // core dips below the slope (0.4 × 1.2 m along its normal), so only the slabs (0.4 × 1.13 m) prove it clear.
+    [Fact]
+    public void ACapsuleJustClearOfASlopeIsProvedClearNotUnproved() {
+        var angle = ((13d * Math.PI) / 180d);
+        var field = new PlaneField(normal: new Vector3(x: (float)-Math.Sin(a: angle), y: (float)Math.Cos(d: angle), z: 0f));
+        var collider = FixedStaticCollider.FieldSurface(center: FixedVector3.Zero, field: new FixedColliderField(field: field, gradientStep: Q(value: 1d / 32d),
+            bounded: false) { Bounds = field }, halfExtent: FixedVector3.Zero, rotation: FixedQuaternion.Identity);
+        var clear = FixedFieldColliderContact.Solve(collider: in collider, orientation: FixedQuaternion.Identity,
+            position: V(x: 0d, y: ((0.47d / Math.Cos(d: angle)) - 0.35d), z: 0d), skin: Skin, volume: Capsule());
+
+        Assert.Equal(expected: FixedFieldContactOutcome.Clear, actual: clear.Outcome);
+        // Within the reach the slabs prove nothing, and the solve measures the contact.
+        var touching = FixedFieldColliderContact.Solve(collider: in collider, orientation: FixedQuaternion.Identity,
+            position: V(x: 0d, y: ((0.38d / Math.Cos(d: angle)) - 0.35d), z: 0d), skin: Skin, volume: Capsule());
+
+        Assert.Equal(expected: FixedFieldContactOutcome.Contact, actual: touching.Outcome);
+        Near(actual: touching.Penetration, expected: 0.02d);
+    }
+
     private static readonly FixedQ4816 Radius = Q(value: 10d);
     private static readonly FixedQ4816 Skin = Q(value: 0.05d);
 
