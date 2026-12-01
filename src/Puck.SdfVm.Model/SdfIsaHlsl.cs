@@ -584,6 +584,7 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_HISTORY_SURFACE_WORDS", value: SdfWorldPackage.HistorySurfaceWords);
         declarations.Count(name: "SDF_HISTORY_COVERAGE_STEPS", value: SdfWorldPackage.HistoryCoverageSteps);
         declarations.Count(name: "SDF_HISTORY_WINDOW_WORDS", value: SdfWorldPackage.HistoryWindowWords);
+        declarations.Count(name: "SDF_GLASS_WINDOW_SLOT_WORDS", value: SdfWorldPackage.GlassWindowSlotWords);
         declarations.Count(name: "SDF_TEMPORAL_PERIOD", value: SdfWorldPackage.TemporalPeriod);
         declarations.Tuning(name: "SDF_HISTORY_WEIGHT_CAP", value: SdfWorldPackage.TemporalPeriod);
         declarations.Section(title: "The reflection pass's ray outcomes (SdfWorldPackage.ReflectionOutcomes): the count, and each outcome's named detail row.");

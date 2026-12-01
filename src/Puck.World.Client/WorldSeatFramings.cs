@@ -59,6 +59,7 @@ public sealed class WorldSeatFramings {
     /// <param name="enabled">Whether a row may hold this frame; <see langword="false"/> eases back to the seat's
     /// camera.</param>
     /// <param name="anchor">The seat's body pose, the reference a framing program's ops resolve against.</param>
+    /// <param name="anchors">The seat's resolver a framing program's subjects are read through.</param>
     /// <param name="clock">The frame's camera clock.</param>
     /// <param name="chase">The chase rig's reported dynamics, which time the ease for a program that authors none.</param>
     /// <param name="look">The seat's live look, which turns a row's program where the row asks for it
@@ -70,7 +71,7 @@ public sealed class WorldSeatFramings {
     /// <returns>The camera's near-plane distance, in world units: zero for the seat's own camera, the row's
     /// <see cref="WorldSeatFraming.Near"/> once framed, and the blend between while easing.</returns>
     /// <exception cref="ArgumentNullException">A reference argument is <see langword="null"/>.</exception>
-    public float Apply(WorldDefinition definition, WorldStateMirror mirror, WorldStateLease reads, WorldValueDomainGuard domains, bool enabled, in SdfAnchor anchor, in SdfCameraClock clock, in SdfCameraDynamics chase, SdfCameraLook look, float deltaSeconds, ref Vector3 eye, ref Vector3 target, ref float fieldOfView) {
+    public float Apply(WorldDefinition definition, WorldStateMirror mirror, WorldStateLease reads, WorldValueDomainGuard domains, bool enabled, in SdfAnchor anchor, WorldAnchorResolver anchors, in SdfCameraClock clock, in SdfCameraDynamics chase, SdfCameraLook look, float deltaSeconds, ref Vector3 eye, ref Vector3 target, ref float fieldOfView) {
         ArgumentNullException.ThrowIfNull(argument: definition);
         ArgumentNullException.ThrowIfNull(argument: mirror);
         ArgumentNullException.ThrowIfNull(argument: reads);
@@ -97,7 +98,7 @@ public sealed class WorldSeatFramings {
             );
         }
 
-        var rig = m_rig.Resolve(definition: definition, domains: domains, interactive: row.Look, mirror: mirror, program: program);
+        var rig = m_rig.Resolve(anchors: anchors, definition: definition, domains: domains, interactive: row.Look, mirror: mirror, program: program);
 
         rig.Reads = reads;
         rig.Look = (row.Look ? look : default);

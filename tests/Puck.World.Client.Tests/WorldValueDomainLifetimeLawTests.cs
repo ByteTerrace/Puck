@@ -48,6 +48,7 @@ public sealed class WorldValueDomainLifetimeLawTests {
         value: value
     );
     private static float Fov(WorldDefinition definition, WorldStateMirror mirror, WorldValueDomainGuard domains, int camera = 0) => WorldCameraRigCompiler.Compile(
+        anchors: ClientFixtures.NoAnchors,
         definition: definition,
         domains: domains,
         mirror: mirror,

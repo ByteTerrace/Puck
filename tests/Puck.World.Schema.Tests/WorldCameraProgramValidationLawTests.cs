@@ -13,11 +13,11 @@ namespace Puck.World.Schema.Tests;
 /// </summary>
 public sealed class WorldCameraProgramValidationLawTests {
     [Fact]
-    public void FirstPersonRequiresAnEyeAndPositiveTransitionAndHideShell() {
+    public void FirstPersonRequiresAnEyeAndNonNegativeTransitionAndHideShell() {
         var eye = new WorldCameraProgramOp.FirstPerson(new Vector3(0f, 1.75f, 0.22f), new BindableScalar(0f));
         var control = Program("eye", eye, Fov());
         Refuses(Program("eye", eye with { EyePoint = new Vector3(float.NaN) }, Fov()), control, "eyePoint");
-        Refuses(Program("eye", eye with { TransitionSeconds = 0f }, Fov()), control, "transitionSeconds");
+        Refuses(Program("eye", eye with { TransitionSeconds = -1f }, Fov()), control, "transitionSeconds");
         Refuses(Program("eye", eye with { HideRadius = -1f }, Fov()), control, "hideRadius");
         Refuses(Program("eye", eye with { Active = new BindableScalar(2f) }, Fov()), control, "active");
         Refuses(Program("eye", eye, eye, Fov()), control, "second 'firstPerson'");
@@ -45,12 +45,13 @@ public sealed class WorldCameraProgramValidationLawTests {
     }
 
     // A document carrying ONE authored camera whose rig is the program under test. A camera row imposes no
-    // interactivity rule of its own, so it is the honest place to state an op-level refusal.
-    private static WorldDefinition DocumentWithCamera(WorldCameraProgram rig) => (Fixtures.BuildDocument() with {
+    // interactivity rule of its own, so it is the honest place to state an op-level refusal. It rides the seat's body,
+    // so a program's `reference` names something.
+    private static WorldDefinition DocumentWithCamera(WorldCameraProgram rig, WorldAnchor? anchor = null) => (Fixtures.BuildDocument() with {
         CamerasRaw = [
             new WorldCamera(
             Name: "probe",
-            Anchor: null,
+            Anchor: (anchor ?? new WorldAnchor.Seat()),
             Rig: rig,
             RenderWidth: 320u,
             RenderHeight: 240u
@@ -469,8 +470,40 @@ public sealed class WorldCameraProgramValidationLawTests {
             new WorldCameraProgramOp.Anchor(Subject: new WorldCameraSubject.Placement(PlacementId: "no-such-placement")),
             Fov()
         ),
-        expected: "references undeclared placement 'no-such-placement'"
+        expected: "placementId 'no-such-placement' names no placement row"
     );
+    [Fact]
+    public void ABodySubjectOutsideThePopulationIsRefusedByName() => Refuses(
+        control: Program(
+            "probe-rig",
+            new WorldCameraProgramOp.Anchor(Subject: new WorldCameraSubject.Seat()),
+            new WorldCameraProgramOp.LookAt(Subject: new WorldCameraSubject.Seat(Number: 1, PartId: "head")),
+            Fov()
+        ),
+        denied: Program(
+            "probe-rig",
+            new WorldCameraProgramOp.Anchor(Subject: new WorldCameraSubject.Entity(Index: -1)),
+            Fov()
+        ),
+        expected: ".subject.index -1 is outside"
+    );
+    // An unanchored camera stands in the world frame, so a program of its naming `reference` names nothing: the author
+    // meant a body or a placement, which the program names itself.
+    [Fact]
+    public void AnUnanchoredCameraNamingItsReferenceIsRefusedByName() {
+        var rig = Program(
+            "probe-rig",
+            new WorldCameraProgramOp.Anchor(Subject: new WorldCameraSubject.Reference()),
+            Fov()
+        );
+        var unanchored = (DocumentWithCamera(rig: rig) with {
+            CamerasRaw = [DocumentWithCamera(rig: rig).Cameras[0] with { Anchor = null }],
+        });
+
+        Assert.False(condition: WorldDefinitionValidator.TryValidateLocally(definition: unanchored, reason: out var reason));
+        Assert.Contains(actualString: reason, comparisonType: StringComparison.Ordinal, expectedSubstring: "names its 'reference'");
+        Assert.True(condition: WorldDefinitionValidator.TryValidateLocally(definition: DocumentWithCamera(rig: rig), reason: out var controlReason), userMessage: controlReason);
+    }
     [Fact]
     public void AnAnchorOpAwayFromTheFrontIsRefusedByName() => Refuses(
         control: Program(

@@ -23,6 +23,8 @@ internal enum EncoderCodec {
 internal sealed class MediaFoundationVideoEncoder : IVideoEncoder {
     private readonly EncoderCodec m_codec;
     private readonly int m_frameRate;
+    private readonly int m_height;
+    private readonly int m_width;
     private readonly IMFMediaEventGenerator? m_eventGenerator;
     private readonly bool m_isAsync;
     private readonly bool m_providesSamples;
@@ -32,6 +34,8 @@ internal sealed class MediaFoundationVideoEncoder : IVideoEncoder {
 
     private byte[] m_codecPrivate = [];
     private bool m_disposed;
+    private byte[] m_fitScratch = [];
+    private bool m_fitReported;
     private bool m_firstOutputSeen;
     private int m_needInputCredits;
     private byte[] m_nv12Scratch = [];
@@ -50,6 +54,8 @@ internal sealed class MediaFoundationVideoEncoder : IVideoEncoder {
         m_transform = transform;
         m_codec = codec;
         m_frameRate = frameRate;
+        m_height = height;
+        m_width = width;
         MftName = mftName;
         CodecId = ((codec == EncoderCodec.Av1)
             ? "V_AV1"
@@ -130,6 +136,71 @@ internal sealed class MediaFoundationVideoEncoder : IVideoEncoder {
             instance: this
         );
         m_packets.Clear();
+
+        // The transform reads a whole frame of its configured extent from every sample, so a frame of any other extent
+        // would be read past its end inside the driver: refuse a short buffer, and fit a differently sized frame.
+        if (
+            (width <= 0) ||
+            (height <= 0) ||
+            (pixels.Length < ((((long)width) * height) * 4))
+        ) {
+            throw new ArgumentException(
+                message: $"a {width}x{height} frame needs {(((long)width) * height) * 4} bytes; {pixels.Length} were given",
+                paramName: nameof(pixels)
+            );
+        }
+
+        if (
+            (width != m_width) ||
+            (height != m_height)
+        ) {
+            var fitBytes = ((m_width * m_height) * 4);
+
+            if (m_fitScratch.Length < fitBytes) {
+                m_fitScratch = new byte[fitBytes];
+            }
+
+            // A frame at most one pixel larger each way is an odd extent trimmed to even: crop it, never resample.
+            var cropped = (
+                ((width - m_width) is 0 or 1) &&
+                ((height - m_height) is 0 or 1)
+            );
+
+            if (cropped) {
+                for (var row = 0; (row < m_height); row++) {
+                    pixels.Slice(
+                        length: (m_width * 4),
+                        start: ((row * width) * 4)
+                    ).CopyTo(destination: m_fitScratch.AsSpan(
+                        length: (m_width * 4),
+                        start: ((row * m_width) * 4)
+                    ));
+                }
+            } else {
+                PixelToNv12Converter.Fit(
+                    destination: m_fitScratch,
+                    height: m_height,
+                    pixels: pixels,
+                    sourceHeight: height,
+                    sourceWidth: width,
+                    width: m_width
+                );
+            }
+
+            if (!m_fitReported) {
+                m_fitReported = true;
+                Console.Error.WriteLine(value: $"[recording] frames arrive at {width}x{height}; {(cropped
+                    ? "cropped"
+                    : "fitted")} into the {m_width}x{m_height} track.");
+            }
+
+            pixels = m_fitScratch.AsSpan(
+                length: fitBytes,
+                start: 0
+            );
+            width = m_width;
+            height = m_height;
+        }
 
         var input = BuildInputSample(
             format: format,

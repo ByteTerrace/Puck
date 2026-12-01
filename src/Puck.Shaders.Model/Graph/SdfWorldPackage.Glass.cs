@@ -292,6 +292,8 @@ public static partial class SdfWorldPackage {
             var readsLit = pass.Inputs.Any(predicate: input => (input.Name == lit));
             var resolved = temporal ? pass.Name switch {
                 Resolve => pass with {
+                    Inputs = [.. pass.Inputs, new ResourceReference(Name: Parts.GlassWindow)],
+                    InputAccesses = [.. pass.InputAccesses, RenderGraphPortAccess.ComputeReadWrite],
                     Outputs = [.. pass.Outputs, new ResourceReference(Name: Parts.Lit)],
                     OutputAccesses = [.. pass.OutputAccesses, RenderGraphPortAccess.ComputeWrite],
                 },
@@ -316,7 +318,15 @@ public static partial class SdfWorldPackage {
             Passes = passes,
             Resources = [
                 .. fragment.Resources,
-                .. (temporal ? [Image(format: RenderGraphPackageCatalog.WorkingFormat, from: null, name: Parts.Lit, retained: true)] : Array.Empty<ShaderPipelineResource>()),
+                .. (temporal
+                    ? [
+                        Image(format: RenderGraphPackageCatalog.WorkingFormat, from: null, name: Parts.Lit, retained: true),
+                        // A slot word an output tile, then the pool's slots, as many as the glass pool's.
+                        Buffer(count: [Term(1, ShaderPipelineCountBasis.ExtentTiles), Term(GlassWindowSlotWords, ShaderPipelineCountBasis.GlassTiles)], name: Parts.GlassWindow, sizeBytes: null, strideBytes: sizeof(uint)) with {
+                            Initialization = ShaderPipelineInitialization.Zero,
+                        },
+                    ]
+                    : Array.Empty<ShaderPipelineResource>()),
                 Buffer(count: imageCount, name: Parts.GlassImage, sizeBytes: null, strideBytes: sizeof(uint)),
                 probeHistory with { Count = probeHistoryCount, Name = Parts.GlassProbeHistory },
                 Buffer(count: probeCount, name: Parts.GlassProbes, sizeBytes: null, strideBytes: sizeof(uint)),

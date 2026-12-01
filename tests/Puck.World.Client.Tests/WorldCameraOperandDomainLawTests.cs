@@ -82,7 +82,7 @@ public sealed class WorldCameraOperandDomainLawTests {
             engineTick: (25UL * FixedTickConversion.TicksPerSecond)
         );
 
-        return WorldCameraRigCompiler.Compile(domains: new WorldValueDomainGuard(),
+        return WorldCameraRigCompiler.Compile(anchors: ClientFixtures.NoAnchors, domains: new WorldValueDomainGuard(),
             definition: definition,
             mirror: mirror,
             program: definition.Cameras[0].Rig
@@ -197,6 +197,7 @@ public sealed class WorldCameraOperandDomainLawTests {
         domains.Report = reports.Add;
 
         float Chase() => seat.ResolveChase(
+            anchors: ClientFixtures.NoAnchors,
             bodyOrientation: Quaternion.Identity,
             definition: world.Current,
             domains: domains,

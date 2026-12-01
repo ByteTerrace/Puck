@@ -274,8 +274,16 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     // inputs move. A rig ResolveCamera resolves holds no history (its look and spread stay at rest), so the cached
     // rig answers what a fresh compile would.
     private static readonly Puck.Abstractions.CodeDerivedTable<WorldStateMirror, Puck.Abstractions.CodeDerivedTable<WorldCameraProgram, WorldCameraRigCompiler.Cache>> ResolvedRigs = new();
-    // Each destination mirror read as the pose source its cameras' anchors resolve against, so a resolve allocates none.
-    private static readonly Puck.Abstractions.CodeDerivedTable<WorldSessionMirror, WorldSessionStampSource> AnchorSources = new();
+    // Each destination mirror's resolver over its mirrored poses (WorldAnchorPoses.Over), so a resolve allocates none: a
+    // placement rides its presented root, an entity its mirrored body, and what the mirror cannot answer (a part, a seat,
+    // since the presentation seats no one in the destination) resolves nothing. A camera's own anchor and its program's
+    // subjects read it alike.
+    private static readonly Puck.Abstractions.CodeDerivedTable<WorldSessionMirror, WorldAnchorResolver> AnchorResolvers = new();
+
+    private static WorldAnchorResolver AnchorResolver(WorldSessionMirror mirror) => AnchorResolvers.GetValue(
+        key: mirror,
+        derive: static held => WorldAnchorPoses.Over(source: new WorldSessionStampSource(mirror: held))
+    );
 
     /// <summary>Resolves the camera a session's ordinary projection renders a destination through this frame: the named
     /// camera if the destination still declares it, else the destination's first declared camera, else a fixed overview
@@ -300,14 +308,9 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
         );
 
         if (row is { } cameraRow) {
-            // The one resolver over the destination's mirrored poses, with no stamp pool: a placement rides its rest
-            // pose, an entity its mirrored body, and what the mirror cannot answer (a part, a seat, since the
-            // presentation seats no one in the destination) frames the origin.
-            var (position, orientation) = (WorldAnchorPoses.TryResolve(
-                anchor: cameraRow.Anchor,
-                pose: out var anchorPose,
-                scope: new WorldAnchorScope(Source: AnchorSources.GetValue(key: mirror, derive: static held => new WorldSessionStampSource(mirror: held)), Stamps: null, Transforms: default)
-            )
+            // An unanchored camera, and an anchor the mirror cannot answer, frame the world frame.
+            var anchors = AnchorResolver(mirror: mirror);
+            var (position, orientation) = (((cameraRow.Anchor is { } cameraAnchor) && anchors(anchor: cameraAnchor, pose: out var anchorPose))
                 ? (anchorPose.Position, anchorPose.Orientation)
                 : (Vector3.Zero, Quaternion.Identity));
             var state = mirror.FollowState();
@@ -316,6 +319,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
 
             lock (cache) {
                 rig = cache.Resolve(
+                    anchors: anchors,
                     definition: definition,
                     domains: domains,
                     mirror: state,

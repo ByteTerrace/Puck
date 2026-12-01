@@ -51,10 +51,11 @@ public sealed class MotionClearance : IMotionClearance {
         m_placements = placements;
 
         var domains = new WorldValueDomainGuard();
+        var anchors = WorldAnchorPoses.Over(source: client);
 
         foreach (var camera in definition.Cameras) {
             if (camera.Rig is { } rig) {
-                m_rigs[camera.Name] = WorldCameraRigCompiler.Compile(definition: definition, domains: domains, mirror: client.StateMirror, program: rig);
+                m_rigs[camera.Name] = WorldCameraRigCompiler.Compile(anchors: anchors, definition: definition, domains: domains, mirror: client.StateMirror, program: rig);
             }
         }
     }

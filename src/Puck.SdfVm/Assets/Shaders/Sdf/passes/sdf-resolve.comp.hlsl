@@ -378,6 +378,9 @@ struct SdfResolveTemporalResult {
     uint phases;
     // Whether the history this pixel writes may be read: its mean is finite.
     bool reusable;
+    // Whether the pixel's footprint stands still with a valid, unreactive sample this frame, the condition a stationary
+    // window, the opaque one or the glass one (sdfResolveGlassWindow), keeps its phases under.
+    bool stationary;
     // Whether the pixel trails (passGroup.historyTrail): it shows its mean whole, and writes the trail mark with the share
     // of the earlier surface left as its total.
     bool trail;
@@ -626,6 +629,7 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
     // A pixel that is not stationary keeps no phase, this frame's included: its window starts from the first frame it
     // stands still, so a pixel in motion writes an empty phases word and no word of the window.
     bool sampleValid = ((reactive <= 0.0) && result.gathered);
+    result.stationary = (stationary && sampleValid);
     uint storedPhases = (stationary ? historySurface[sdfHistoryWord(pixelIndex, SdfHistoryPhasesWord, extent)] : 0u);
 
     result.phases = 0u;
@@ -776,6 +780,167 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
     return result;
 }
 
+// The glass window (glassWindowRW, SdfWorldPackage.GlassWindowWritten): a stationary window for the footprints that show
+// glass, whose image the opaque window cannot hold since the history color must stay the opaque image (reprojection and
+// reflections read it). It keeps the filtered glass image's phases, pooled by output tile: a word an output tile of the
+// extent naming its slot plus one, then the slots, each its owner word and its tile's pixels' words in planes
+// (SDF_GLASS_WINDOW_SLOT_WORDS): a phase's premultiplied color a shared-exponent word, its alpha a half float two phases a
+// word, and the mask of the phases held. The alpha is kept exactly rather than as the opaque window's coverage code: the
+// glass image's alpha is not a coverage, and rounding it to a code's step moves a pane's mean. A dispatch group is one
+// output tile, so the group claims its tile's slot once, and each invocation touches only its own pixel's words.
+//
+// The owner word holds the owning tile plus one above the frame it last held the slot (passGroup.historyFrames, in
+// SdfGlassWindowStampBits bits). A tile keeps its slot by moving the stamp to this frame, and claims one whose stamp is
+// zero or lapsed (SdfGlassWindowLapse frames or more old, which an epoch's restart of historyFrames makes of every stamp);
+// every change of an owner word is a compare-exchange, so two tiles never both win one slot. A slot the tile held on the
+// preceding frame keeps its window; any other, a claimed one or one its tile held before a gap, starts empty, so a window
+// never mixes samples across frames its pixels did not see. A tile's slot word may name a slot another tile has since
+// claimed, or one past a pool that was reallocated: the owner word decides, never the slot word.
+static const uint SdfGlassWindowStampBits = 15u;
+static const uint SdfGlassWindowStampMask = ((1u << SdfGlassWindowStampBits) - 1u);
+static const uint SdfGlassWindowLapse = SDF_TEMPORAL_PERIOD;
+// The slots a tile without one tries, from one its index hashes to, before it shows the current glass this frame.
+static const uint SdfGlassWindowProbes = 8u;
+static const uint SdfGlassWindowPixels = 64u;
+
+groupshared uint sdfGlassWindowWanted;
+// The group's slot plus one, or zero, and whether its window starts empty this frame.
+groupshared uint sdfGlassWindowHeld;
+groupshared uint sdfGlassWindowFresh;
+
+uint sdfGlassWindowTiles(uint2 extent) {
+    uint2 tiles = ((extent + 7u) / 8u);
+
+    return (tiles.x * tiles.y);
+}
+uint sdfGlassWindowCapacity(uint tiles) {
+    uint words;
+    uint stride;
+
+    glassWindowRW.GetDimensions(words, stride);
+    return ((words > tiles) ? ((words - tiles) / SDF_GLASS_WINDOW_SLOT_WORDS) : 0u);
+}
+// The first word of slot `slot` of a pool after `tiles` slot words.
+uint sdfGlassWindowSlotBase(uint tiles, uint slot) {
+    return (tiles + (slot * SDF_GLASS_WINDOW_SLOT_WORDS));
+}
+// The words of a pixel's glass window after its phases' colors: the alphas, two phases a word, then the mask.
+static const uint SdfGlassWindowAlphaWord = SDF_TEMPORAL_PERIOD;
+static const uint SdfGlassWindowMaskWord = (SdfGlassWindowAlphaWord + (SDF_TEMPORAL_PERIOD / 2u));
+#if SDF_GLASS_WINDOW_SLOT_WORDS != (1 + ((SDF_TEMPORAL_PERIOD + (SDF_TEMPORAL_PERIOD / 2) + 1) * 64))
+#error A glass window slot holds its owner word and each of 64 pixels' phase colors, alphas and mask.
+#endif
+// Word `word` of pixel `pixel` of the slot at `base`.
+uint sdfGlassWindowWord(uint base, uint word, uint pixel) {
+    return ((base + 1u) + ((word * SdfGlassWindowPixels) + pixel));
+}
+// Claims or keeps tile `tile`'s slot for this frame (the head of this section): the slot plus one, or zero when the pool
+// has none to give; `fresh` says the slot's window starts empty.
+uint sdfGlassWindowClaim(uint tile, uint tiles, uint frame, out bool fresh) {
+    uint capacity = sdfGlassWindowCapacity(tiles);
+    uint owner = (tile + 1u);
+    uint mine = ((owner << SdfGlassWindowStampBits) | (frame & SdfGlassWindowStampMask));
+
+    fresh = true;
+    if ((capacity == 0u) || (owner >= (1u << (32u - SdfGlassWindowStampBits)))) {
+        return 0u;
+    }
+
+    uint named = glassWindowRW[tile];
+
+    if ((named != 0u) && (named <= capacity)) {
+        uint at = sdfGlassWindowSlotBase(tiles, (named - 1u));
+        uint word = glassWindowRW[at];
+
+        if ((word >> SdfGlassWindowStampBits) == owner) {
+            uint prior;
+
+            InterlockedCompareExchange(glassWindowRW[at], word, mine, prior);
+            if (prior == word) {
+                fresh = ((word & SdfGlassWindowStampMask) != ((frame - 1u) & SdfGlassWindowStampMask));
+                return named;
+            }
+        }
+    }
+    [loop] for (uint probe = 0u; probe < SdfGlassWindowProbes; probe++) {
+        uint slot = (((tile * 2654435761u) + probe) % capacity);
+        uint at = sdfGlassWindowSlotBase(tiles, slot);
+        uint word = glassWindowRW[at];
+        bool lapsed = ((word == 0u) || (((frame - word) & SdfGlassWindowStampMask) >= SdfGlassWindowLapse));
+
+        if (lapsed) {
+            uint prior;
+
+            InterlockedCompareExchange(glassWindowRW[at], word, mine, prior);
+            if (prior == word) {
+                glassWindowRW[tile] = (slot + 1u);
+                return (slot + 1u);
+            }
+        }
+    }
+    return 0u;
+}
+// The glass window's update for one pixel of a held slot: keeps this phase of `resolved` (the filtered glass image,
+// premultiplied) while the footprint stands still, and returns its window's mean once every phase is held, else
+// `resolved`. A pixel that does not stand still empties its window, so its next stillness starts afresh.
+float4 sdfResolveGlassWindow(uint base, uint pixel, uint phase, bool keeps, bool fresh, float4 resolved) {
+    uint maskAt = sdfGlassWindowWord(base, SdfGlassWindowMaskWord, pixel);
+
+    if (!keeps) {
+        glassWindowRW[maskAt] = 0u;
+        return resolved;
+    }
+
+    uint bit = (1u << phase);
+    uint stored = (fresh ? 0u : glassWindowRW[maskAt]);
+    uint packed = puckPackSharedExponent(max(resolved.rgb, 0.0));
+    uint colorAt = sdfGlassWindowWord(base, phase, pixel);
+    uint alphaAt = sdfGlassWindowWord(base, (SdfGlassWindowAlphaWord + (phase >> 1u)), pixel);
+    uint shift = ((phase & 1u) * 16u);
+    uint alphas = glassWindowRW[alphaAt];
+    uint alpha = (f32tof16(resolved.a) & 0xFFFFu);
+
+    // As the opaque window does: under draws that moved, a phase that changed past SdfResolvePhaseChange (in its alpha or
+    // the light of its color) restarts the window from this frame's sample (sdfResolveTemporal).
+    if ((passGroup.temporalMoved != 0u) && ((stored & bit) != 0u)) {
+        float storedAlpha = f16tof32((alphas >> shift) & 0xFFFFu);
+        float light = sdfToYCoCg(puckUnpackSharedExponent(packed)).x;
+        float storedLight = sdfToYCoCg(puckUnpackSharedExponent(glassWindowRW[colorAt])).x;
+
+        if ((abs(resolved.a - storedAlpha) > SdfResolvePhaseChange) ||
+            (abs(light - storedLight) > (SdfResolvePhaseChange * max(max(light, storedLight), 1.0e-4)))) {
+            stored = 0u;
+        }
+    }
+
+    uint mask = (stored | bit);
+
+    glassWindowRW[colorAt] = packed;
+    glassWindowRW[alphaAt] = ((alphas & ~(0xFFFFu << shift)) | (alpha << shift));
+    if (mask != stored) {
+        glassWindowRW[maskAt] = mask;
+    }
+    if (mask != ((1u << SDF_TEMPORAL_PERIOD) - 1u)) {
+        return resolved;
+    }
+
+    float4 windowColor = float4(0.0, 0.0, 0.0, 0.0);
+    float4 windowMin = float4(3.402823e+38, 3.402823e+38, 3.402823e+38, 3.402823e+38);
+    float4 windowMax = -windowMin;
+
+    [unroll] for (uint sample = 0u; sample < SDF_TEMPORAL_PERIOD; sample++) {
+        uint pair = ((sample == phase) ? 0u : glassWindowRW[sdfGlassWindowWord(base, (SdfGlassWindowAlphaWord + (sample >> 1u)), pixel)]);
+        float4 term = ((sample == phase)
+            ? float4(puckUnpackSharedExponent(packed), f16tof32(alpha))
+            : float4(puckUnpackSharedExponent(glassWindowRW[sdfGlassWindowWord(base, sample, pixel)]), f16tof32((pair >> ((sample & 1u) * 16u)) & 0xFFFFu)));
+
+        windowColor += term;
+        windowMin = min(windowMin, term);
+        windowMax = max(windowMax, term);
+    }
+    return clamp((windowColor / float(SDF_TEMPORAL_PERIOD)), windowMin, windowMax);
+}
+
 [numthreads(8, 8, 1)]
 void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lane : SV_GroupIndex) {
     uint2 extent = passGroup.extent;
@@ -791,6 +956,41 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
     // the dispatch's, so the whole group reaches the tile's barrier.
     if (temporal || any(render != extent)) {
         sdfResolveTileFill((groupId.xy * 8u), lane, extent, render);
+    }
+    // The group's glass window slot, claimed while any of its pixels' footprints shows glass; the choice to claim is the
+    // dispatch's, so the whole group reaches both barriers.
+    bool glassWindowed = (temporal && glassOutput);
+    uint glassTiles = sdfGlassWindowTiles(extent);
+    uint glassBase = 0u;
+    bool glassFresh = true;
+    bool glassFootprint = false;
+
+    if (glassWindowed) {
+        if (lane == 0u) {
+            sdfGlassWindowWanted = 0u;
+        }
+        GroupMemoryBarrierWithGroupSync();
+        if (all(id.xy < extent)) {
+            float2 at = (((((float2(id.xy) + 0.5) * float2(render)) / float2(extent)) - 0.5) - jitter);
+
+            glassFootprint = sdfResolveGlassFootprint(at, render);
+            if (glassFootprint) {
+                InterlockedOr(sdfGlassWindowWanted, 1u);
+            }
+        }
+        GroupMemoryBarrierWithGroupSync();
+        if (lane == 0u) {
+            bool fresh = true;
+            uint tilesAcross = ((extent.x + 7u) / 8u);
+
+            sdfGlassWindowHeld = ((sdfGlassWindowWanted != 0u)
+                ? sdfGlassWindowClaim(((groupId.y * tilesAcross) + groupId.x), glassTiles, passGroup.historyFrames, fresh)
+                : 0u);
+            sdfGlassWindowFresh = (fresh ? 1u : 0u);
+        }
+        GroupMemoryBarrierWithGroupSync();
+        glassBase = ((sdfGlassWindowHeld != 0u) ? sdfGlassWindowSlotBase(glassTiles, (sdfGlassWindowHeld - 1u)) : 0u);
+        glassFresh = (sdfGlassWindowFresh != 0u);
     }
     if (all(id.xy < extent)) {
         // The spatial path at this frame's sample grid: the sample of render pixel i lies at i + 0.5 + jitter.
@@ -808,6 +1008,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
         history.current = float4(0.0, 0.0, 0.0, 0.0);
         history.air = float4(0.0, 0.0, 0.0, 0.0);
         history.aired = false;
+        history.stationary = false;
         history.trail = false;
         if (temporal) {
             history = sdfResolveTemporal(id, extent, render, jitter, airDirection);
@@ -864,10 +1065,23 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
         }
         if (glassOutput) {
             float2 at = (position - (unjittered ? float2(0.0, 0.0) : jitter));
-            if (!temporal || sdfResolveGlassFootprint(at, render)) {
-                // Use a positive filter for the current multilayer image at its actual jittered positions.
-                sdfResolveSpatial(id.xy, at, (unjittered && all(render == extent)), true, 0.0, render, resolved, air, copied, copyWord);
+            bool footprint = (glassWindowed ? glassFootprint : (!temporal || sdfResolveGlassFootprint(at, render)));
+
+            if (footprint) {
+                // Use a positive filter for the current multilayer image at its actual jittered positions, kept over the
+                // jitter period in the glass window while the footprint stands still. A windowed pixel filters on every
+                // phase, the unjittered one included: an exact copy carries no air, and the window's mean composites with
+                // the air of whichever phase shows it.
+                sdfResolveSpatial(id.xy, at, (unjittered && all(render == extent) && (glassBase == 0u)), true, 0.0, render, resolved, air, copied, copyWord);
                 shows = all(isfinite(resolved));
+            }
+            if (glassBase != 0u) {
+                uint phase = (passGroup.historyFrames % SDF_TEMPORAL_PERIOD);
+                float4 windowed = sdfResolveGlassWindow(glassBase, (((id.y & 7u) * 8u) + (id.x & 7u)), phase,
+                    (footprint && history.stationary && shows), glassFresh, resolved);
+
+                copied = (copied && all(windowed == resolved));
+                resolved = windowed;
             }
         }
         if (!keeps || glassOutput) {
