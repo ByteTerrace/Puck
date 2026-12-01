@@ -44,24 +44,6 @@ public sealed class WorldDiagnosticMeshQueryLawTests {
         Assert.False(condition: sample.IsRed);
         Assert.Equal(0, sample.Distance);
     }
-    [Fact]
-    public void AShapeBoundExplainsOnlyAnInwardMeshSeparation() {
-        var budget = new WorldDiagnosticBudget(0, 0, 0.001) { ConservativeInset = 0.03 };
-        var inside = WorldDiagnosticMeshQuery.Measure(Scene(gap: -0.025f), Vector3.Zero, budget, 0.01);
-
-        Assert.NotNull(@object: inside);
-        Assert.True(condition: inside.Inside);
-        Assert.False(condition: inside.IsRed);
-        var outside = WorldDiagnosticMeshQuery.Measure(Scene(gap: 0.025f), Vector3.Zero, budget, 0.01);
-
-        Assert.NotNull(@object: outside);
-        Assert.False(condition: outside.Inside);
-        Assert.True(condition: outside.IsRed);
-        var beyond = WorldDiagnosticMeshQuery.Measure(Scene(gap: -0.05f), Vector3.Zero, budget, 0.01);
-
-        Assert.NotNull(@object: beyond);
-        Assert.True(condition: beyond.IsRed);
-    }
 
     private static SdfMeshIrradianceScene Scene(float gap) {
         var mesh = new SdfMesh(new Vector3[] { new(x: -1, y: -gap, z: -1), new(x: 1, y: -gap, z: -1), new(x: 0, y: -gap, z: 1) }, new uint[] { 0, 2, 1 }) {

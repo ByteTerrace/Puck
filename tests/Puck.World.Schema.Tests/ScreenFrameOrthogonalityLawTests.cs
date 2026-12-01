@@ -4,8 +4,8 @@ using Xunit;
 namespace Puck.World.Schema.Tests;
 
 /// <summary>A screen row's frame is read twice by two subsystems that cannot compare notes: the client derives the
-/// slab's orientation and sampled UV from the right/up pair, while <c>Server.WorldColliderSet.ScreenBox</c> projects
-/// the slab's half-extents onto the authored axes. Only an orthogonal pair makes those the same solid, so the document
+/// slab's orientation and sampled UV from the right/up pair, while <c>Server.WorldColliderSet.ScreenCollider</c> turns
+/// the slab's box onto the authored axes. Only an orthogonal pair makes those the same solid, so the document
 /// validator refuses a skewed one by name rather than letting the two halves disagree at runtime.</summary>
 public sealed class ScreenFrameOrthogonalityLawTests {
     private const int LawScreenIndex = 1;

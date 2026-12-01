@@ -179,16 +179,6 @@ public sealed class WorldDiagnosticReportTests {
         Assert.Null(@object: WorldDiagnosticGeometry.ClassifyBoundary(budget.Total, budget));
         Assert.NotNull(@object: WorldDiagnosticGeometry.ClassifyBoundary((budget.Total + ((double)FixedQ4816.Epsilon)), budget));
     }
-    [Fact]
-    public void AComputedInsetBoundExplainsOnlyInwardApproximation() {
-        var contraction = new Vector2(x: 0.02f, y: 0.01f);
-        var budget = new WorldDiagnosticBudget(0, 0, 0.001) { ConservativeInset = contraction.Length() };
-
-        Assert.Null(@object: WorldDiagnosticGeometry.ClassifyBoundary(budget: budget, separation: -0.0005));
-        Assert.Equal("known-approximation", WorldDiagnosticGeometry.ClassifyBoundary(budget: budget, separation: -0.02));
-        Assert.Equal("authored-solid-outside-collider", WorldDiagnosticGeometry.ClassifyBoundary(budget: budget, separation: -0.024));
-        Assert.Equal("collider-outside-authored-solid", WorldDiagnosticGeometry.ClassifyBoundary(budget: budget, separation: 0.002));
-    }
     [InlineData(0, 0.08, false)]
     [InlineData((-Math.PI / 4), 0.08, false)]
     [InlineData(0.6, 0.4, true)]

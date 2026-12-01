@@ -118,13 +118,7 @@ function chessStationBodies(station) = map(range(0, 32), i => {
 // on its foot, as wide as the foot's step and as tall as a pawn, so it rests, slides and topples as a turned piece does.
 template chessStationSet(stations) {
   looks: concat(
-    map(chessStationKinds, name => {
-      motion { cues [], replayFrames: false, secondsPerFrame: 0 }
-      name: name
-      scale: chessStationPieceScale
-      source: creation(prototypeId: name)
-      transition: holodeckTransition
-    }),
+    map(stillLooks(chessStationKinds, chessStationPieceScale), look => look with { transition: holodeckTransition }),
     holodeckLooks(looks: chessStationPawnLooks(stations), scale: chessStationPieceScale)
   )
 

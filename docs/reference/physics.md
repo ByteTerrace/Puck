@@ -309,12 +309,11 @@ tilted box edges are still conservative. A superellipsoid above exponent two
 and the carved primitives remain bounded approximations in the analytic
 provider, and a triaxial ellipsoid under a margin collides as its true
 margined surface while its gauge field dilates farther along its long axes.
-Rounded or chamfered circular rims currently use a contained cylinder core.
-The diagnostic reports the length of its radial/height contraction as the
-maximum inward approximation error. Such an error is a known approximation
-within that shape-derived bound and red beyond it; outward error receives
-only the arithmetic and authored-margin budget. The remaining fix is an
-exact rim contact.
+A circular cylinder collides as drawn: a core whose rims a 45-degree chamfer
+may cut, offset by a sphere for a rounded rim or a margin
+(`FixedCylinderContact`), measured as its profile's nearest point in the
+point's meridian. A solid screen collides as its drawn slab, turned onto its
+`Right` and `Up` and rounded by its `round`.
 
 Every contact solve asks its surfaces at the contact skin plus a resting band
 (`FixedContactPushMath.RestingBand`): a push leaves a body exactly at the skin,

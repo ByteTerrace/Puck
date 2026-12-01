@@ -43,7 +43,6 @@ internal sealed class WorldDiagnostics(WorldServer server, WorldRenderProbe? ren
     public string Presentation { get; set; } = "default";
     public string Instance { get; set; } = "world";
 
-    public bool Amber { get; set; }
     public bool DrawnReady {
         get {
             if ((render?.Residency is not { Frame: { } frame } residency) || residency.MeshPathBake.Pending || !Equals(objA: frame.DiagnosticSource, objB: server.DocumentVersion)) { return false; }
@@ -93,9 +92,9 @@ internal sealed class WorldDiagnostics(WorldServer server, WorldRenderProbe? ren
             m_collectedTick = tick;
         }
 
-        return ((ReferenceEquals(objA: m_copy.Report, objB: report) &&(m_copy.Mode == Mode) && (m_copy.Presentation == Presentation) && (m_copy.Amber == Amber))
+        return ((ReferenceEquals(objA: m_copy.Report, objB: report) &&(m_copy.Mode == Mode) && (m_copy.Presentation == Presentation))
             ? m_copy
-            : (m_copy = new WorldDiagnosticCopy(Amber: Amber, Mode: Mode, Presentation: Presentation, Report: report)));
+            : (m_copy = new WorldDiagnosticCopy(Mode: Mode, Presentation: Presentation, Report: report)));
     }
 
     private sealed record ContactInput(int Index, ContactSupportWitness? DiagnosticSupport, bool IsRigid,
@@ -260,9 +259,7 @@ internal sealed class WorldDiagnostics(WorldServer server, WorldRenderProbe? ren
                     for (var rowIndex = 0; (rowIndex < rows.Count); rowIndex++) {
                         token.ThrowIfCancellationRequested();
                         var row = rows[rowIndex];
-                        var budget = new WorldDiagnosticBudget(row.Margin, 0, WorldDiagnosticGeometry.Numerical(collider: row.Collider)) {
-                            ConservativeInset = row.ConservativeInset,
-                        };
+                        var budget = new WorldDiagnosticBudget(row.Margin, 0, WorldDiagnosticGeometry.Numerical(collider: row.Collider));
                         var source = $"analytic/{row.Collider.Kind}/{row.Node}";
                         var scope = $"{row.Stamp}|{source}";
 
@@ -285,7 +282,7 @@ internal sealed class WorldDiagnostics(WorldServer server, WorldRenderProbe? ren
                             var gradient = reading.Gradient;
                             var observed = ((double)reading.Distance);
 
-                            Count(comparison: "collision-versus-authored-field", red: (WorldDiagnosticGeometry.ClassifyBoundary(budget: budget, separation: observed) is not (null or "known-approximation")));
+                            Count(comparison: "collision-versus-authored-field", red: (WorldDiagnosticGeometry.ClassifyBoundary(budget: budget, separation: observed) is not null));
                             if (row.Opaque && !rendered) {
                                 excludedMesh++;
                             } else if (row.Opaque && (rowIndex >= staticCount)) {
@@ -351,10 +348,9 @@ internal sealed class WorldDiagnostics(WorldServer server, WorldRenderProbe? ren
                             if (WorldDiagnosticGeometry.ClassifyBoundary(budget: budget, separation: observed) is not { } contradiction) {
                                 continue;
                             }
-                            findings.Add(item: new WorldDiagnosticFinding("", view, ((contradiction == "known-approximation") ? "amber" : "red"), source,
+                            findings.Add(item: new WorldDiagnosticFinding("", view, "red", source,
                                 contradiction,
-                                ((contradiction == "known-approximation") ? "conservative collider lies inside the authored solid within its computed shape bound" :
-                                "effective collision boundary agrees with authored solid within collision margin and arithmetic uncertainty"),
+                                "effective collision boundary agrees with authored solid within collision margin and arithmetic uncertainty",
                                 observed, budget, point, gradient.ToVector3(),
                                 Identity(row.Stamp, row.Stamp, row.Creation, row.Node, row.Operation),
                                 Details: new Dictionary<string, string> {
