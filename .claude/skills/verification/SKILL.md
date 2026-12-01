@@ -489,7 +489,11 @@ because it looks in the default `bin` and `obj` directories.
   outlives the build and holds memory (`puck host load` counts them as
   `reuseNodes`). Never pass it to `dotnet test`: Microsoft.Testing.Platform
   rejects it (the exact text and exit status vary by version). Build with the flag,
-  then run `dotnet test <project> --no-build`.
+  then run `dotnet test --project <project> --no-build`. The xUnit runner
+  selects a focused test with `--filter-method "<fully-qualified-method>"`,
+  a class with `--filter-class "<class-or-glob>"`, or a trait with
+  `--filter-trait Name=Value`. See the
+  [focused test example](../../../docs/development/contributing.md#engine-changes-and-verification-coverage).
   `dotnet run` forwards `-nodeReuse:false` to the application, which can reject it.
   Build separately with that flag, then use `dotnet run --no-build`. A file-based
   app takes no MSBuild switch at all
@@ -551,7 +555,7 @@ named traces and small scopes run with the ordinary suite; its large scopes
 all) are explicit tests carrying `Category=ModelCheck`:
 
 ```text
-dotnet test tests/Puck.World.Protocol.Tests/Puck.World.Protocol.Tests.csproj -c Release --no-build --explicit on --filter-trait Category=ModelCheck
+dotnet test --project tests/Puck.World.Protocol.Tests/Puck.World.Protocol.Tests.csproj -c Release --no-build --explicit on --filter-trait Category=ModelCheck
 ```
 
 A change to the protocol (the model, its specification, or the engine code that

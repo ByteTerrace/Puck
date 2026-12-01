@@ -3,6 +3,30 @@
 // paving and scenery placement share.
 // A quadratic Bezier's point at t in [0, 1], for controls of any dimension (arrays add element-wise).
 function quadraticPoint(a, b, c, t) = ((a * ((1 - t) * (1 - t))) + (b * ((2 * t) * (1 - t))) + (c * (t * t)))
+// The cubic Bernstein weights at t: what each of a cubic Bezier's four control points contributes to its point there.
+function cubicWeights(t) = [
+  ((1 - t) * (1 - t)) * (1 - t),
+  (3 * ((1 - t) * (1 - t))) * t,
+  (3 * (1 - t)) * (t * t),
+  (t * t) * t
+]
+// The four control points of the cubic Bezier from `first` to `last` that passes nearest `points`, each taken at its
+// parameter in `params` (in [0, 1], one for each point), for controls of any dimension. The two inner control points
+// minimise the squared distances from the curve to the points, plus `stiffness` times their squared distances from the
+// evenly spaced points of the straight line between the ends: a 2 by 2 linear system shared by every axis, solved in
+// closed form. With no points the curve is that straight line, so a stiffness above zero is needed.
+function cubicFit(first, last, points, params, stiffness) = let towardFirst = first + ((last - first) / 3) in
+let towardLast = first + (((last - first) * 2) / 3) in
+let weights = map(params, t => cubicWeights(t)) in
+let indices = range(0, length(points)) in
+let m11 = stiffness + sum(map(weights, w => w[1] * w[1])) in
+let m12 = sum(map(weights, w => w[1] * w[2])) in
+let m22 = stiffness + sum(map(weights, w => w[2] * w[2])) in
+let residuals = map(indices, i => points[i] - (first * weights[i][0]) - (last * weights[i][3])) in
+let r1 = reduce(indices, towardFirst * stiffness, (total, i) => total + (residuals[i] * weights[i][1])) in
+let r2 = reduce(indices, towardLast * stiffness, (total, i) => total + (residuals[i] * weights[i][2])) in
+let determinant = (m11 * m22) - (m12 * m12) in
+[first, ((r1 * m22) - (r2 * m12)) / determinant, ((r2 * m11) - (r1 * m12)) / determinant, last]
 // The item of a list at index i read round the list as a loop, so -1 is the last and the length is the first.
 function loopItem(items, i) = items[floorModulo(i, length(items))]
 // A list's items, each with its place in the list as `index`.

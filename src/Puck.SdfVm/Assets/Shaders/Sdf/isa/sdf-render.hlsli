@@ -327,11 +327,12 @@
 #define SDF_MESH_IRRADIANCE_DEPTH_SHEET_COVERAGE_SCALE  8.0
 
 // The temporal resolve: the history surface's words an output pixel (SdfWorldPackage.HistorySurfaceWords), the steps a stationary phase's coverage is held at (SdfWorldPackage.HistoryCoverageSteps), the stationary window's words (SdfWorldPackage.HistoryWindowWords), the jitter period in samples (SdfWorldPackage.TemporalPeriod) and the weight a history saturates at, one period.
-#define SDF_HISTORY_SURFACE_WORDS  3u
-#define SDF_HISTORY_COVERAGE_STEPS 14u
-#define SDF_HISTORY_WINDOW_WORDS   9u
-#define SDF_TEMPORAL_PERIOD        8u
-#define SDF_HISTORY_WEIGHT_CAP     8.0
+#define SDF_HISTORY_SURFACE_WORDS   3u
+#define SDF_HISTORY_COVERAGE_STEPS  14u
+#define SDF_HISTORY_WINDOW_WORDS    9u
+#define SDF_GLASS_WINDOW_SLOT_WORDS 833u
+#define SDF_TEMPORAL_PERIOD         8u
+#define SDF_HISTORY_WEIGHT_CAP      8.0
 
 // The reflection pass's ray outcomes (SdfWorldPackage.ReflectionOutcomes): the count, and each outcome's named detail row.
 #define SDF_REFLECT_OUTCOME_COUNT            9u

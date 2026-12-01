@@ -237,6 +237,13 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
     // ResolveNamedCamera's compiled-rig cache, keyed by camera row name (several named cameras may resolve in one
     // frame — a camera-bearing layout slot).
     private readonly Dictionary<string, WorldCameraRigCompiler.Cache> m_namedCameraRigCache = new(comparer: StringComparer.Ordinal);
+    // The pose each named camera's anchor last resolved to, which a frame it resolves nothing in (a carrier gone, a
+    // stamp not yet packed) holds, keyed by camera row name.
+    private readonly Dictionary<string, SdfAnchor> m_namedCameraAnchors = new(comparer: StringComparer.Ordinal);
+    // The boom each named camera's program dynamics ease (SdfCameraBoomFollower), keyed by camera row name.
+    private readonly Dictionary<string, SdfCameraBoomFollower> m_namedCameraBooms = new(comparer: StringComparer.Ordinal);
+    // Each seat's camera-subject resolver (NewAnchorResolvers), made on first use.
+    private WorldAnchorResolver[]? m_anchorResolvers;
     private readonly WorldGroupAnchors m_groupAnchors = new();
     private readonly List<SdfViewSnapshot> m_views = new(capacity: PlayerRoster.MaxSlots);
     // The extent the root reads each of m_views at, retained until the transition chain settles (WorldViewOutputRegions).
@@ -991,7 +998,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
     // is drawn at and the orbit pivot rides it live. The audio listener follows by construction: the
     // WorldSeatCameraPose this camera fills is the listener policy's per-seat candidate.
     // aimsByEye answers whether the returned camera is the seat's own first-person eye (WorldSeatView.AimsByEye).
-    private CameraSnapshot ResolveCamera(int slot, NormalizedRect region, uint width, uint height, float deltaSeconds, float interpolationAlpha, out Vector3 eye, out Vector3 target, out CameraBloom bloom, out bool aimsByEye, WorldScreen? engaged = null, WorldHeldView? held = null, float share = 1f, Vector2 offset = default) {
+    private CameraSnapshot ResolveCamera(int slot, NormalizedRect region, uint width, uint height, float deltaSeconds, float interpolationAlpha, out Vector3 eye, out Vector3 target, out CameraBloom bloom, out bool aimsByEye, out string source, WorldScreen? engaged = null, WorldHeldView? held = null, float share = 1f, Vector2 offset = default) {
         var route = m_continuum.Route(slot: slot);
         var views = route.Endpoint.Definition.Views;
         // A seat presented elsewhere frames in the coordinates of the world it is presented in, where the boot world's
@@ -1040,6 +1047,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         // The seat's look advances on the same fixed ticks as the body it steers, so the frame presents it at the
         // fraction the body above was interpolated at.
         var chase = view.ResolveChase(
+            anchors: AnchorResolver(slot: slot),
             bodyOrientation: bodyOrientation,
             definition: definition,
             domains: m_domains,
@@ -1258,6 +1266,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
 
         var framingNear = view.Framings.Apply(
             anchor: in anchor,
+            anchors: AnchorResolver(slot: slot),
             chase: chase.Dynamics,
             clock: in clock,
             definition: definition,
@@ -1311,6 +1320,9 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         // first-person look this camera's own, so the image's centre is where the seat aims.
         var ownEye = ((eye == clearedEye) && (target == clearedTarget));
 
+        source = ((!ownEye || m_screenFraming[slot].Weight > 0f || m_tabletopFraming[slot].Weight > 0f || view.Framings.Weight > 0f)
+            ? "framing"
+            : "seat");
         aimsByEye = (presentedHere && ReferenceEquals(objA: rig, objB: chase) && view.FirstPersonLook && ownEye);
 
         return CameraSnapshot.LookAt(
@@ -1508,7 +1520,8 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
     // A named camera's anchor pose through the one resolver (WorldAnchorPoses), which lights, speakers and filmed views
     // read too. A ranked list selects its winner every frame for the slot the view is resolved for; a camera-bearing
     // layout slot has no seat and resolves as seat 1. Only a group differs: this camera smooths its centroid and
-    // widens for its spread, a per-camera state keyed by the row. An anchor that resolves nothing frames the origin.
+    // widens for its spread, a per-camera state keyed by the row. An anchor that resolves nothing this frame holds the
+    // pose it last resolved, as a filmed view holds its last camera, and the world frame before it has resolved one.
     private (Vector3 Position, Quaternion Orientation, float Spread) ResolveCameraAnchorPose(WorldCamera row, float deltaSeconds) {
         var anchor = WorldSeatAnchors.SelectAnchor(
             camera: row,
@@ -1529,21 +1542,41 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             return (centroid, Quaternion.Identity, spread);
         }
 
-        return (WorldAnchorPoses.TryResolve(anchor: anchor, pose: out var pose, scope: AnchorScope())
-            ? (pose.Position, pose.Orientation, 0f)
-            : (Vector3.Zero, Quaternion.Identity, 0f));
+        if (WorldAnchorPoses.TryResolve(anchor: anchor, pose: out var pose, scope: AnchorScope())) {
+            m_namedCameraAnchors[row.Name] = pose;
+        } else if (!m_namedCameraAnchors.TryGetValue(key: row.Name, value: out pose)) {
+            pose = new SdfAnchor(Position: Vector3.Zero, Orientation: Quaternion.Identity);
+        }
+
+        return (pose.Position, pose.Orientation, 0f);
     }
     // What this presentation's anchors resolve against this frame: the client's render poses, the stamp pool's last
-    // pack and the frame's packed transforms, for seat 1.
-    private WorldAnchorScope AnchorScope() => new(
+    // pack and the frame's packed transforms, for a 0-based seat (seat 1 for a view no seat owns).
+    private WorldAnchorScope AnchorScope(int slot = 0) => new(
         Perception: m_anchor,
+        Slot: slot,
         Source: m_client,
         Speech: m_speech,
         Stamps: m_animator,
         Transforms: m_transforms
     );
+    // The resolver a seat's camera programs read their subjects through, over AnchorScope for that 0-based seat; seat 0
+    // also serves every view no seat owns.
+    private WorldAnchorResolver AnchorResolver(int slot = 0) => (m_anchorResolvers ??= NewAnchorResolvers())[slot];
+    private WorldAnchorResolver[] NewAnchorResolvers() {
+        var resolvers = new WorldAnchorResolver[PlayerRoster.MaxSlots];
+
+        for (var slot = 0; (slot < resolvers.Length); slot++) {
+            var seat = slot;
+
+            resolvers[slot] = (WorldAnchor anchor, out SdfAnchor pose) => WorldAnchorPoses.TryResolve(anchor: anchor, pose: out pose, scope: AnchorScope(slot: seat));
+        }
+
+        return resolvers;
+    }
     private IWorldCameraProgramRig ResolveCameraModeRig(WorldCameraProgram cameraRig, WorldDefinition definition, WorldStateMirror mirror, int slot) =>
         (m_cameraModeRigCache[slot] ??= new WorldCameraRigCompiler.Cache()).Resolve(
+            anchors: AnchorResolver(slot: slot),
             definition: definition,
             domains: m_domains,
             interactive: true,
@@ -1601,8 +1634,9 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
     // Resolves a named authored camera into a CameraSnapshot framed in `region`: its anchor pose (entity/part/placement/
     // group, or null = world), motion, aim, lens, and group spread. Returns
     // false when the name resolves no camera row (a faulted layout slot renders nothing rather than a bogus view).
-    private bool ResolveNamedCamera(string name, NormalizedRect region, uint width, uint height, float deltaSeconds, out CameraSnapshot camera, out CameraBloom bloom, out WorldCameraProgram? program, out SdfViewClip clip) {
+    private bool ResolveNamedCamera(string name, NormalizedRect region, uint width, uint height, float deltaSeconds, out CameraSnapshot camera, out Vector3 target, out CameraBloom bloom, out WorldCameraProgram? program, out SdfViewClip clip) {
         camera = default;
+        target = default;
         bloom = default;
         program = null;
         clip = default;
@@ -1651,10 +1685,17 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             AuthoritativeTick: m_client.Tick
         );
 
-        var (eye, target, fieldOfView) = rig.Resolve(
+        var (eye, aim, fieldOfView) = rig.Resolve(
             anchor: in anchor,
             clock: in clock
         );
+        target = aim;
+
+        // The program's dynamics ease the eye's boom from its target, as a seat's camera and a filmed view ease theirs.
+        if (!m_namedCameraBooms.TryGetValue(key: name, value: out var boom)) {
+            m_namedCameraBooms[name] = boom = new SdfCameraBoomFollower();
+        }
+        boom.Apply(deltaSeconds: deltaSeconds, dynamics: rig.Dynamics, eye: ref eye, target: ref target);
 
         var placed = PlacedExtent(height: height, region: region, width: width);
 
@@ -1721,6 +1762,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         }
 
         return cache.Resolve(
+            anchors: AnchorResolver(),
             definition: definition,
             domains: m_domains,
             mirror: m_client.StateMirror,
@@ -2169,11 +2211,12 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
 
         // Compose the window: layout selection + eased transition. An empty authored layout list falls through to
         // the built-in seat ladder.
+        var cameraOverride = m_composition.EffectiveCamera;
         m_composer.Compose(
             joinedCount: joinedCount,
             views: m_client.Definition.Views,
             layoutOverride: m_composition.ActiveLayout,
-            cameraOverride: m_composition.EffectiveCamera,
+            cameraOverride: cameraOverride,
             elapsedSeconds: m_elapsedSeconds
         );
 
@@ -2182,10 +2225,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         // published below for every joined seat the layout binds no seat slot to, so the cursor, the radial wheel,
         // and pointer unprojection ride the view the player is actually looking at instead of vanishing with the
         // seat slot.
-        var seatViewFallbackRegion = default(NormalizedRect);
-        var seatViewFallbackCamera = default(CameraSnapshot);
-        var seatViewFallbackIndex = 0;
-        var hasSeatViewFallback = false;
+        var seatViewFallback = (Index: -1, Name: (string?)null, Target: Vector3.Zero);
         var markerSeatCount = 0;
         Span<bool> seatSlotBound = stackalloc bool[PlayerRoster.MaxSlots];
         // Indexed, since the list is an interface and a foreach over it boxes its enumerator every frame.
@@ -2234,11 +2274,8 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                         ResolvedRenderScale = transitionScale,
                         UpscaleSharpness = m_settings.UpscaleSharpness,
                     });
-                    if (!hasSeatViewFallback) {
-                        hasSeatViewFallback = true;
-                        seatViewFallbackCamera = free;
-                        seatViewFallbackRegion = region;
-                        seatViewFallbackIndex = (m_views.Count - 1);
+                    if (seatViewFallback.Index < 0) {
+                        seatViewFallback = (m_views.Count - 1, operatorName, free.Position + free.Forward);
                     }
                 }
 
@@ -2255,6 +2292,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                     name: cameraName,
                     program: out var namedProgram,
                     region: region,
+                    target: out var namedTarget,
                     width: width
                 )) {
                     var namedView = WorldCameraLook.Dress(program: namedProgram, view: new SdfViewSnapshot(
@@ -2274,11 +2312,8 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
 
                     m_views.Add(item: namedView);
                     Anticipate(cut: m_namedCameraCuts[cameraName], view: in namedView);
-                    if (!hasSeatViewFallback) {
-                        hasSeatViewFallback = true;
-                        seatViewFallbackCamera = namedCamera;
-                        seatViewFallbackRegion = region;
-                        seatViewFallbackIndex = (m_views.Count - 1);
+                    if (seatViewFallback.Index < 0) {
+                        seatViewFallback = (m_views.Count - 1, cameraName, namedTarget);
                     }
                 }
 
@@ -2344,6 +2379,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 region: region,
                 share: share,
                 slot: slot,
+                source: out var source,
                 target: out var target,
                 width: width
             );
@@ -2373,6 +2409,8 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 region: region,
                 renderInstance: ViewProducerName(view: m_views.Count),
                 slot: slot,
+                source: source,
+                target: target,
                 width: width
             );
             // The live render-scale tier is each view's ceiling (RenderScale), which sizes its scratch and chooses its
@@ -2473,17 +2511,23 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             start: 0
         )));
 
-        if (hasSeatViewFallback) {
+        if (seatViewFallback.Index >= 0) {
+            var fallback = m_views[seatViewFallback.Index];
+            var source = (seatViewFallback.Name == cameraOverride ? "override" : "framing");
+
             for (var order = 0; (order < joinedRosterCount); order++) {
                 var slot = joinedRosterSlots[order];
 
                 if (!seatSlotBound[slot]) {
                     m_viewports.Publish(
-                        camera: in seatViewFallbackCamera,
+                        camera: fallback.Camera,
+                        cameraName: seatViewFallback.Name,
                         height: height,
-                        region: seatViewFallbackRegion,
-                        renderInstance: ViewProducerName(view: seatViewFallbackIndex),
+                        region: fallback.Region,
+                        renderInstance: ViewProducerName(view: seatViewFallback.Index),
                         slot: slot,
+                        source: source,
+                        target: seatViewFallback.Target,
                         width: width
                     );
                 }

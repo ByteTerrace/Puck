@@ -418,21 +418,15 @@ public sealed partial class WorldRigidAssets {
     // The riding copies' reads of the state their shifts bind; every pack reads every riding copy, so nothing watches it.
     private readonly WorldStateLease m_ridingReads = new();
 
-    // Roots every riding copy on its body's presented pose (WorldAttachedPose) and turns every turning one
-    // (WorldTurnedPose), naming each copy whose row moved. Such a copy is dynamic: its pose reaches its draws through its
-    // root row, as a body copy's does.
+    // Roots every riding, shifting or turning copy at its row's presented root (WorldTurnedPose.Root), naming each copy
+    // whose row moved. Such a copy is dynamic: its pose reaches its draws through its root row, as a body copy's does.
     private void PackRiding(IWorldStampSource source) {
         if (m_ridingCopies.Count > 0) { m_ridingReads.Bind(bodyIndex: -1, mirror: source.StateMirror); } else if (m_ridingReads.Count > 0) { m_ridingReads.Release(); }
         foreach (var index in m_ridingCopies) {
             var occurrence = m_staticCopies[index];
             var copyIndex = (m_bodies.Count + index);
             var previous = m_copies[copyIndex];
-            var (position, orientation) = ((occurrence.Placement.Attach is { } attach)
-                ? WorldAttachedPose.Root(attach: attach, source: source)
-                : (occurrence.Position, occurrence.Orientation));
-
-            orientation = WorldTurnedPose.Turned(mirror: source.StateMirror, orientation: orientation, turn: occurrence.Placement.Turn);
-            position = WorldTurnedPose.Shifted(reads: m_ridingReads, position: position, shift: occurrence.Placement.Shift);
+            var (position, orientation) = WorldTurnedPose.Root(orientation: occurrence.Orientation, position: occurrence.Position, reads: m_ridingReads, row: occurrence.Placement, source: source);
 
             if (previous.Update(-1, occurrence.Target, occurrence.MotionKey, new DynamicTransform(Position: position, Orientation: orientation), previous.Scale, true, null, null, 0, [], usesRootMaterialFrame: occurrence.Asset.Creation.LocalMaterials, templateRange: occurrence.Asset.Range)) {
                 m_changedCopies.Add(item: copyIndex);

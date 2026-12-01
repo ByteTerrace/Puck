@@ -8,6 +8,12 @@ namespace Puck.World.Testing;
 /// <summary>The suite's one construction of a presentation client that runs no server: its roster sits on
 /// <see cref="SilentLink"/>, which answers only the construction-time channel query.</summary>
 internal static class ClientFixtures {
+    /// <summary>Gets a camera-subject resolver that resolves nothing, for a law whose programs name no drawn thing.</summary>
+    public static WorldAnchorResolver NoAnchors { get; } = (WorldAnchor _, out Puck.SdfVm.SdfAnchor pose) => {
+        pose = default;
+
+        return false;
+    };
     /// <summary>Builds a client over <paramref name="definition"/> with a fresh composition state and seat router.</summary>
     /// <param name="definition">The document the client presents.</param>
     /// <returns>The client.</returns>

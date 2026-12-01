@@ -170,6 +170,7 @@ public sealed class WorldValueDomainLawTests {
             Path: "cameras[0].rig.operations[0].weight",
             // The blend's field of view is the two programs' interpolated by the presented weight.
             Present: static (definition, mirror, domains) => ((WorldCameraRigCompiler.Compile(
+                anchors: ClientFixtures.NoAnchors,
                 definition: definition,
                 domains: domains,
                 mirror: mirror,
@@ -185,6 +186,7 @@ public sealed class WorldValueDomainLawTests {
             },
             Path: "cameras[0].rig.operations[0].fieldOfViewRadians",
             Present: static (definition, mirror, domains) => WorldCameraRigCompiler.Compile(
+                anchors: ClientFixtures.NoAnchors,
                 definition: definition,
                 domains: domains,
                 mirror: mirror,

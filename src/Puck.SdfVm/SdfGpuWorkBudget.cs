@@ -43,7 +43,9 @@ namespace Puck.SdfVm;
 /// the allowance is so admitted at most at the share's pace, and never not at all: a unit costlier than what is left (a
 /// bake lattice, which is never split) would otherwise wait for good while another residency's service keeps the queue
 /// busy or the frames stay over their period, and the bake behind it would never settle. The work the frame owes
-/// (<see cref="OwedAllowance"/>) is not held, since it is the frame's own. The queued length moves only through a charge
+/// (<see cref="OwedAllowance"/>) takes the same hold: an owed job past what is left of the owed allowance holds the
+/// budget, every other service's owed and budgeted job waits, and the holder's job is admitted once nothing is queued,
+/// with no credit to bank since it is the frame's own. The queued length moves only through a charge
 /// (<see cref="ChargeGpu"/>, which enters the job), that charge's leaving (<see cref="Leave"/>, once its job completed or
 /// was abandoned) and a frame passing (<see cref="FramePassed"/>, which the presentation calls once a frame after the
 /// frame submitted); the service leaves each charge at the one place a slot gives up its job.
@@ -328,7 +330,7 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
             var allowance = (m_share * m_period);
             var holder = HolderAt(now: now);
 
-            if ((holder is not null) && !ReferenceEquals(objA: holder, objB: turn)) { return new(Queued: true, Seconds: 0.0); }
+            if (HeldFrom(holder: holder, turn: turn)) { return Drained; }
             if (m_aheadJobs > 0) { return new(Queued: true, Seconds: Math.Max(val1: 0.0, val2: (allowance - m_ahead))); }
             // A job still in flight ahead of an earlier frame leaves the next frame's allowance whole, but the job must fit
             // it: only a job with nothing in flight at all is admitted whatever its price.
@@ -355,7 +357,7 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
         var now = m_time.GetTimestamp();
 
         lock (m_gate) {
-            if (HolderAt(now: now) is { } holder && !ReferenceEquals(objA: holder, objB: turn)) { return; }
+            if (HeldFrom(holder: HolderAt(now: now), turn: turn)) { return; }
             if (m_holder is null) { m_holds++; }
             m_holder = turn;
             m_heldSeconds = seconds;
@@ -370,6 +372,10 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
         LetGo();
         return null;
     }
+    // Whether a standing hold is another turn's, so the asking turn queues nothing (Drained) while the queue drains for it.
+    private static bool HeldFrom(SdfGpuWorkTurn? holder, SdfGpuWorkTurn turn) => ((holder is not null) && !ReferenceEquals(objA: holder, objB: turn));
+    // The allowance of a turn another turn's hold keeps from queueing anything.
+    private static SdfGpuWorkAllowance Drained => new(Queued: true, Seconds: 0.0);
     // Ends the hold, under the gate.
     private void LetGo() {
         m_holder = null;
@@ -399,14 +405,24 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
     /// <returns><see langword="true"/> when the frame is over its period.</returns>
     public static bool FrameIsOver(double periodSeconds, double frameSeconds) =>
         (double.IsFinite(d: frameSeconds) && (frameSeconds >= ((1.0 - HeadroomShare) * periodSeconds)));
-    /// <summary>Gets what the next job the frame owes may take before the frame's deadline: the owed frame
+    /// <summary>Returns what a service's next job the frame owes may take before the frame's deadline: the owed frame
     /// allowance (<see cref="OwedFrameSeconds"/>) less the priced length of every charged job in flight, owed or not, and
-    /// whether any is. Safe to read from any thread.</summary>
-    public SdfGpuWorkAllowance OwedAllowance {
-        get {
-            lock (m_gate) {
-                return ((m_queuedJobs == 0) ? new(Queued: false, Seconds: m_owedFrame) : new(Queued: true, Seconds: Math.Max(val1: 0.0, val2: (m_owedFrame - m_ahead))));
-            }
+    /// whether any is; no seconds while another service holds the budget (<see cref="Hold"/>), so the queue drains for the
+    /// holder's job, which is then admitted whatever its price. Without that, an owed job priced past what is left (a bake
+    /// lattice's next sample window after its first window measured slow) waits for good while any other owed work keeps
+    /// the queue busy: the hold's progress guarantee covers owed work as it does the rest. Safe to read from any
+    /// thread.</summary>
+    /// <param name="turn">The asking service's turn (<see cref="Join"/>).</param>
+    /// <returns>The allowance.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="turn"/> is <see langword="null"/>.</exception>
+    public SdfGpuWorkAllowance OwedAllowance(SdfGpuWorkTurn turn) {
+        ArgumentNullException.ThrowIfNull(argument: turn);
+
+        var now = m_time.GetTimestamp();
+
+        lock (m_gate) {
+            if (HeldFrom(holder: HolderAt(now: now), turn: turn)) { return Drained; }
+            return ((m_queuedJobs == 0) ? new(Queued: false, Seconds: m_owedFrame) : new(Queued: true, Seconds: Math.Max(val1: 0.0, val2: (m_owedFrame - m_ahead))));
         }
     }
     /// <summary>Gets the GPU time, in seconds, the jobs the frame owes may queue ahead of one frame, as the latest reading
@@ -774,14 +790,13 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
                 // Zero marks an idle turn (Idle), which a clock that reads zero must not.
                 turn.ActiveAt = Math.Max(val1: now, val2: 1L);
             }
+            // The holder's job, owed or not, is the one its hold banked or drained the queue for.
+            if ((turn is not null) && ReferenceEquals(objA: m_holder, objB: turn)) { LetGo(); }
             if (owed) {
                 m_owedJobs++;
                 m_owedEpochs |= 1;
                 return new SdfGpuWorkCharge(Debited: 0.0, Queued: queued) { Epoch = m_epoch, Owed = true, Turn = turn, Weight = weight };
             }
-            // The holder's job is the one its hold banked for.
-            if ((turn is not null) && ReferenceEquals(objA: m_holder, objB: turn)) { LetGo(); }
-
             return new SdfGpuWorkCharge(Debited: Charge(seconds: seconds), Queued: queued) { Epoch = m_epoch, Turn = turn, Weight = weight };
         }
     }

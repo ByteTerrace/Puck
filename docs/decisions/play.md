@@ -675,6 +675,29 @@ eases onto it through the step the board view eases through. The engine keeps
 the ease and the selection; the document keeps the framing and when it holds.
 The board view stays engine-fitted until a camera program can fit a footprint.
 
+**A camera program's subject is read where the frame draws it.** The owner's
+aim is an in-world camera operator: a camera that rides or follows anything
+that moves (a body, a prop a body carries, a vehicle, a lift car, another
+player) and lags and frames it as a filming character does. A subject read
+at its rest pose in the document frames nothing that moves: a prop a body
+carries has no rest pose, so its camera stands at the world origin. A second
+pose reader for cameras was rejected: the stamp pool, the rigid copies, lights, speakers
+and carried screens already read one presented pose. So every subject that
+names a drawn thing (`placement`, `entity`, `seat`) is a `WorldAnchor` spelled
+as a subject, resolved every frame through the one anchor resolver
+(`WorldAnchorPoses`) with the caller's own scope, which each caller hands the
+rig when it compiles it (`WorldAnchorResolver`), so no camera can frame its
+subject from anywhere else. A moving row's presented root (a carrier, a
+shift, a turn) is composed in one place (`WorldTurnedPose.Root`) for every
+reader. A subject not drawn this frame holds where it was last framed. A
+named camera that rides no anchor stands in the world frame, so its program
+naming `reference` is refused: the author names the subject instead. The
+operator itself is a body moving under its own program, such as the
+standard's companion, ridden as `entity(index:)`, and a program's `dynamics`
+eases a named camera's boom as it eases a seat's, so the shot trails a move;
+`ridingCamera` in `worlds/standard/camera.puck` authors the pattern, and the
+camera-operator lab (`worlds/debug/labs/camera-operator.puck`) proves it.
+
 ## Tabletop
 
 **The game station is the table, and its board is a holodeck** (the owner's

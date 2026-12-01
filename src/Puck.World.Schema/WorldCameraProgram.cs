@@ -5,14 +5,16 @@ namespace Puck.World;
 
 /// <summary>
 /// The subject an <see cref="WorldCameraProgramOp.Anchor"/>/<see cref="WorldCameraProgramOp.LookAt"/> op resolves
-/// against — the closed "what a camera program can key off" vocabulary. Distinct from <see cref="WorldAnchor"/> (WHERE
-/// a whole placeable camera or speaker rides, resolved OUTSIDE the program and handed in as one reference pose): this
-/// is presentation math INSIDE the program, so it stays float and needs no live entity table — a placement's pose
-/// is its rest pose (<c>Puck.World.Client.WorldAnchorPoses.TryRestPlacement</c>), the document-only branch of the
-/// resolver a placeable camera's own anchor and a speaker read live.
+/// against — the closed "what a camera program can key off" vocabulary. A subject that names a thing drawn in the world
+/// (<see cref="Placement"/>, <see cref="Entity"/>, <see cref="Seat"/>) is a <see cref="WorldAnchor"/> spelled as a
+/// subject (<see cref="AsAnchor"/>), resolved every frame by the one resolver every anchor reads
+/// (<c>Puck.World.Client.WorldAnchorPoses</c>), so a program frames it where the frame draws it: a body at its
+/// interpolated pose, a row that rides a body, shifts or turns at its presented root, a shape at its animated pose.
 /// </summary>
 [System.Text.Json.Serialization.JsonDerivedType(typeof(WorldCameraSubject.Reference), typeDiscriminator: "reference")]
 [System.Text.Json.Serialization.JsonDerivedType(typeof(WorldCameraSubject.Placement), typeDiscriminator: "placement")]
+[System.Text.Json.Serialization.JsonDerivedType(typeof(WorldCameraSubject.Entity), typeDiscriminator: "entity")]
+[System.Text.Json.Serialization.JsonDerivedType(typeof(WorldCameraSubject.Seat), typeDiscriminator: "seat")]
 [System.Text.Json.Serialization.JsonDerivedType(typeof(WorldCameraSubject.WorldPoint), typeDiscriminator: "worldPoint")]
 [System.Text.Json.Serialization.JsonDerivedType(typeof(WorldCameraSubject.BoundPoint), typeDiscriminator: "boundPoint")]
 [System.Text.Json.Serialization.JsonPolymorphic(TypeDiscriminatorPropertyName = "$type")]
@@ -20,17 +22,49 @@ public abstract record WorldCameraSubject {
     private WorldCameraSubject() {
     }
 
-    /// <summary>The program's externally supplied reference pose — a named camera's own <see cref="WorldAnchor"/>, or a
-    /// seat rig's currently perceived body (the seat's own avatar, or a possessed camera body). Resolved outside the
-    /// program and handed to it as the <c>SdfAnchor</c> the compiled rig receives every frame.</summary>
+    /// <summary>Returns the anchor a subject that names a drawn thing resolves through, or <see langword="null"/> for a
+    /// subject that names a point or the program's reference.</summary>
+    /// <returns>The anchor, or <see langword="null"/>.</returns>
+    public WorldAnchor? AsAnchor() => this switch {
+        Placement placement => new WorldAnchor.Placement(PlacementId: placement.PlacementId, ShapeId: placement.ShapeId),
+        Entity { PartId: { } partId } entity => new WorldAnchor.EntityPart(Index: entity.Index, PartId: partId),
+        Entity entity => new WorldAnchor.Entity(Index: entity.Index),
+        Seat seat => new WorldAnchor.Seat(Number: seat.Number, PartId: seat.PartId),
+        _ => null,
+    };
+
+    /// <summary>The program's externally supplied reference pose: a named camera's own <see cref="WorldAnchor"/>, the
+    /// picture's face a carried screen's camera runs against (<see cref="WorldScreenCarry.Camera"/>), or a seat rig's
+    /// currently perceived body (the seat's own avatar, or a possessed camera body). Resolved outside the program and
+    /// handed to it as the <c>SdfAnchor</c> the compiled rig receives every frame. A named camera that rides nothing and
+    /// that no carry names has no reference to name (the validator refuses it there).</summary>
     public sealed record Reference : WorldCameraSubject;
-    /// <summary>Rides a placement's authored stamped transform (position only — a placement carries no live facing
-    /// through this static resolve, the same limitation a placeable camera's own <see cref="WorldAnchor.Placement"/>
-    /// arm and a speaker share).</summary>
+    /// <summary>Rides a placement where the frame draws it: its live root and facing, or the named shape's animated
+    /// pose (<see cref="WorldAnchor.Placement"/>).</summary>
     /// <param name="PlacementId">The referenced <see cref="WorldPlacement.Id"/> (must resolve).</param>
     /// <param name="ShapeId">The referenced creation's own shape to ride, or <see langword="null"/> for the
-    /// placement's stamped root transform.</param>
+    /// placement's root.</param>
     public sealed record Placement([property: DocumentName(WorldNameKind.Placement, WorldNameRole.Names)] string PlacementId, int? ShapeId = null) : WorldCameraSubject;
+    /// <summary>Rides a body by its population index where the frame draws it: its drawn root, or a part its look
+    /// publishes (<see cref="WorldAnchor.Entity"/>, <see cref="WorldAnchor.EntityPart"/>). A camera that rides or
+    /// frames another body (a vehicle, a lift car, a companion that operates the camera) names it here.</summary>
+    /// <param name="Index">The 0-based entity index, bounded by the world's authored population capacity.</param>
+    /// <param name="PartId">The part id the body's look publishes, or <see langword="null"/> for its root.</param>
+    public sealed record Entity(
+        int Index,
+        [property: DocumentText("a part id local to a creation")]
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? PartId = null
+    ) : WorldCameraSubject;
+    /// <summary>Rides the body a seat perceives as its own, so possession follows (<see cref="WorldAnchor.Seat"/>), at its
+    /// root or a part.</summary>
+    /// <param name="Number">The 1-based seat, or <see langword="null"/> for the seat the view is resolved for (seat 1
+    /// for a view no seat owns).</param>
+    /// <param name="PartId">The part id the body's look publishes, or <see langword="null"/> for its root.</param>
+    public sealed record Seat(
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] int? Number = null,
+        [property: DocumentText("a part id local to a creation")]
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? PartId = null
+    ) : WorldCameraSubject;
     /// <summary>A fixed world-space point.</summary>
     /// <param name="Point">The world-space position.</param>
     public sealed record WorldPoint(DocumentVector3 Point) : WorldCameraSubject;
