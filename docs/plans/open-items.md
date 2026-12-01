@@ -3674,8 +3674,9 @@ intent is in its guide.
   converge: builders passed views the critic failed with pixel evidence, and
   many critic items were engine limits, which proceed on their own
   ([bake detail](#bake-detail), [modeling authoring](modeling-authoring.md)).
-  The work so far is on `lane/moth-suit`, `lane/moth-pilot` and
-  `lane/swallow-7`. The session's agenda:
+  The earlier suit, pilot and swallow lane branches are no longer on the
+  remote, so that work restarts from this agenda and the concept packs. The
+  session's agenda:
   - The Moth is rebuilt to [her concept pack](../game/art/moth-concept-pack/README.md):
     the suit, the off-suit pilot and the shared head. Her current sculpt,
     palette, rig and bake cost carry no weight
