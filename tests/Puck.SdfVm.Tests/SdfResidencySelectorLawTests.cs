@@ -481,8 +481,8 @@ public sealed class SdfResidencySelectorLawTests {
         Assert.True(condition: budget.AllowanceOf(turn: holder).Admits(seconds: (0.5 * SdfGpuWorkBudget.LeastFrameSeconds)));
         // A held job comes back after a period, since nothing queued will wake it.
         Assert.Equal(expected: Period, actual: budget.DeadlineRetrySeconds, precision: 12);
-        // The work the frame owes is the frame's own and is not held.
-        Assert.False(condition: budget.OwedAllowance.Queued);
+        // The work the frame owes is the frame's own: with nothing queued and no hold it is admitted whatever its price.
+        Assert.False(condition: budget.OwedAllowance(turn: holder).Queued);
 
         // The job past the allowance holds the budget: every other service's job waits, and the credit banks its price
         // at the share's rate, one retry a period, until the holder's take is admitted whatever its price.
@@ -491,6 +491,10 @@ public sealed class SdfResidencySelectorLawTests {
         budget.Hold(seconds: price, turn: other);
         Assert.Contains(expectedSubstring: "holding:holder/", actualString: budget.Describe());
         Assert.Equal(expected: 0.0, actual: budget.AllowanceOf(turn: other).Seconds);
+        // The hold drains the queue of owed work too: another service queues none ahead of the holder, whose own owed job
+        // is admitted whatever its price once nothing is queued.
+        Assert.Equal(expected: new SdfGpuWorkAllowance(Queued: true, Seconds: 0.0), actual: budget.OwedAllowance(turn: other));
+        Assert.False(condition: budget.OwedAllowance(turn: holder).Queued);
 
         var periods = 0;
         var banked = budget.GpuCredit;
