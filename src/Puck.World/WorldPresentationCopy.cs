@@ -148,36 +148,33 @@ public static class WorldPresentationCopy {
             Window: window
         );
     }
-    /// <summary>Captures every running world instance's machine presentation, by instance name. Call on the pump inside
-    /// the boundary window.</summary>
+    /// <summary>Captures every running world instance's machine presentation, by instance name, and each remote world's
+    /// whose machines this process runs a copy of, by its authority's identity
+    /// (<see cref="WorldInstanceHost.RemoteMachines"/>). Call on the pump inside the boundary window.</summary>
     /// <param name="instances">The running world instances.</param>
     /// <param name="held">The table the last capture made, returned again when no world's presentation moved.</param>
+    /// <param name="scratch">A list the capture reuses for the worlds it reads; it holds them after the call.</param>
     /// <returns>The table.</returns>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
-    public static WorldMachineTable Machines(WorldInstanceHost instances, WorldMachineTable held) {
+    public static WorldMachineTable Machines(WorldInstanceHost instances, WorldMachineTable held, List<KeyValuePair<string, WorldMachinePresentation>> scratch) {
         ArgumentNullException.ThrowIfNull(argument: instances);
         ArgumentNullException.ThrowIfNull(argument: held);
+        ArgumentNullException.ThrowIfNull(argument: scratch);
 
-        var names = instances.Names;
-        var copied = ((held.Count != names.Count) ? new KeyValuePair<string, WorldMachinePresentation>[names.Count] : null);
-
-        for (var index = 0; (index < names.Count); index++) {
-            var name = names[index];
-            var presentation = ((instances.TryGet(instance: out var instance, name: name) && (instance is not null))
+        scratch.Clear();
+        foreach (var name in instances.Names) {
+            scratch.Add(item: new(key: name, value: ((instances.TryGet(instance: out var instance, name: name) && (instance is not null))
                 ? instance.Server.Machines.CapturePresentation()
-                : WorldMachinePresentation.None);
+                : WorldMachinePresentation.None)));
+        }
+        instances.RemoteMachines(into: scratch);
 
-            if ((copied is null) && (!string.Equals(a: held.At(index: index).Key, b: name, comparisonType: StringComparison.Ordinal) || !ReferenceEquals(objA: held.At(index: index).Value, objB: presentation))) {
-                copied = new KeyValuePair<string, WorldMachinePresentation>[names.Count];
-                for (var kept = 0; (kept < index); kept++) {
-                    copied[kept] = held.At(index: kept);
-                }
-            }
-            if (copied is not null) {
-                copied[index] = new(key: name, value: presentation);
-            }
+        var moved = (held.Count != scratch.Count);
+
+        for (var index = 0; (!moved && (index < scratch.Count)); index++) {
+            moved = (!string.Equals(a: held.At(index: index).Key, b: scratch[index].Key, comparisonType: StringComparison.Ordinal) || !ReferenceEquals(objA: held.At(index: index).Value, objB: scratch[index].Value));
         }
 
-        return ((copied is null) ? held : new WorldMachineTable(worlds: copied));
+        return (moved ? new WorldMachineTable(worlds: [.. scratch]) : held);
     }
 }

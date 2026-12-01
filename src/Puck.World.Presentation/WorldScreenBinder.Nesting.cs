@@ -297,6 +297,30 @@ public sealed partial class WorldScreenBinder {
             if (WorldTextCatalog.Unheld(definition: definition) is { } fault) {
                 _ = builder.Append(value: $" text-fault {fault}");
             }
+            AppendMachineScreens(builder: builder, definition: definition, machines: MachinesOf(world: endpoint.Authority));
+        }
+    }
+    // Each machine screen of a world this host draws nothing of, and whether the copy of its machines this process runs
+    // resolves the screen's output: `<index>:<instance>`, with the reason in parentheses when it does not.
+    private static void AppendMachineScreens(System.Text.StringBuilder builder, WorldDefinition definition, Puck.World.Protocol.WorldMachinePresentation? machines) {
+        var any = false;
+
+        foreach (var screen in definition.Screens) {
+            if (screen.Source is not WorldScreenSource.Machine machine) {
+                continue;
+            }
+            _ = builder.Append(value: (any ? " " : " machine-screens "));
+            any = true;
+            var reason = ((machines is null)
+                ? "no machines run here"
+                : ((machines.VideoOutput(instance: machine.Instance, output: machine.Output) is not null)
+                    ? null
+                    : (machines.Faults.GetValueOrDefault(key: machine.Instance) ?? "no output")));
+
+            _ = builder.Append(
+                provider: System.Globalization.CultureInfo.InvariantCulture,
+                handler: $"{screen.Index}:{machine.Instance}{((reason is null) ? "" : $" ({reason})")}"
+            );
         }
     }
     private void AppendScreens(System.Text.StringBuilder builder, WorldNestedScreens<SessionFeed> screens, string? textFault) {

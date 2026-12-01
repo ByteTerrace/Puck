@@ -250,4 +250,24 @@ public interface IWorldMachineHost : IWorldExtensionRuntime, IWorldMachineMemory
     /// <param name="name">The link name.</param>
     /// <returns>Whether the link existed, and a message.</returns>
     (bool Ok, string Message) TryUnlink(string name);
+    /// <summary>Captures the image a client starts its copy of this host's machines from: every machine not in
+    /// <paramref name="withheld"/> as it runs (its content, prepared assets and the tick's verdicts) and the host
+    /// checkpoint of their runtimes, slots and links. Call at a tick boundary.</summary>
+    /// <param name="withheld">The machines a client is not run, which the image leaves out.</param>
+    /// <returns>The image.</returns>
+    /// <exception cref="InvalidOperationException">A relayed machine cannot save its state, or a cable couples machines
+    /// live; the message names which.</exception>
+    WorldMachineReplicaImage CaptureReplica(IReadOnlySet<string> withheld) => throw new InvalidOperationException(message: "this machine host cannot be run on a client");
+    /// <summary>Makes this empty host a copy of another host's machines: creates each machine of
+    /// <paramref name="image"/> from the assets it carries, opening no path, and restores the image's runtimes, slots,
+    /// links and verdicts.</summary>
+    /// <param name="image">The image the authority captured (<see cref="CaptureReplica"/>).</param>
+    /// <exception cref="InvalidDataException">The image does not fit this host's screens, or a machine refuses its
+    /// runtime image.</exception>
+    /// <exception cref="InvalidOperationException">This host already holds machines.</exception>
+    void AdoptReplica(WorldMachineReplicaImage image) => throw new InvalidOperationException(message: "this machine host cannot copy another's machines");
+    /// <summary>Digests each running machine's state, in instance-name order, after every accepted step completed.</summary>
+    /// <param name="withheld">The machines to leave out, or <see langword="null"/> for none.</param>
+    /// <returns>Each machine's name and the digest of its runtime image (<see cref="WorldMachineRelay.Digest"/>).</returns>
+    IReadOnlyList<KeyValuePair<string, ulong>> CaptureDigests(IReadOnlySet<string>? withheld) => [];
 }

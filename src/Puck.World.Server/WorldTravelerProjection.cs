@@ -173,6 +173,8 @@ internal static class WorldTravelerProjection {
                 isCurrent: Authorized,
                 lineage: session.Lineage,
                 recipient: principal,
+                // A traveler's client presents this world, so it runs the world's machines from their inputs.
+                relaysMachines: true,
                 server: server,
                 tier: held.Ceiling,
                 view: view

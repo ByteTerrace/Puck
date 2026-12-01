@@ -153,10 +153,38 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
         }
         foreach (var remote in m_remoteAuthorities.Values) {
             remote.CollectDeliveries();
+            // A copy of a remote world's machines replays its records here, where this process's own machines step.
+            remote.Machines?.Pump();
         }
         foreach (var remote in m_recoveredRemoteAuthorities.Values) {
             remote.CollectDeliveries();
         }
+    }
+    /// <summary>Adds what a frame reads of each remote world's machines this process runs a copy of, keyed by the
+    /// authority identity its deliveries are stamped with, the name a screen of that world is resolved under. Call on
+    /// the pump.</summary>
+    /// <param name="into">Receives each copy's presentation; a copy before its first image adds none.</param>
+    public void RemoteMachines(List<KeyValuePair<string, WorldMachinePresentation>> into) {
+        ArgumentNullException.ThrowIfNull(argument: into);
+        foreach (var remote in m_remoteAuthorities.Values) {
+            if (remote.Machines?.Presentation is { } presentation) {
+                into.Add(item: new(key: remote.Authority, value: presentation));
+            }
+        }
+    }
+    /// <summary>Describes the copy of a remote world's machines this process runs, by the authority identity its
+    /// deliveries are stamped with (<see cref="WorldMachineReplica.Describe"/>), or <see langword="null"/> when it runs
+    /// none.</summary>
+    /// <param name="authority">The remote authority's identity.</param>
+    /// <returns>The description, or <see langword="null"/>.</returns>
+    public string? DescribeRemoteMachines(string authority) {
+        foreach (var remote in m_remoteAuthorities.Values) {
+            if ((remote.Machines is { } machines) && string.Equals(a: remote.Authority, b: authority, comparisonType: StringComparison.Ordinal)) {
+                return machines.Describe();
+            }
+        }
+
+        return null;
     }
     // The transfer id a seat's crossing hold has already been announced under, so the held-crossing line prints
     // once per traversal rather than once per suppressed scan.
@@ -417,6 +445,7 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
         }
         _ = m_remoteCustodyPeers.TryRemove(key: travelerRoute, value: out _);
         travelerRoute.Dispose();
+        travelerRoute.Machines?.Dispose();
         if (m_authorityEndpoints.Remove(
             key: location.Identity,
             value: out var travelerEndpoint
@@ -469,6 +498,7 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
 
         foreach (var authority in m_remoteAuthorities.Values) {
             authority.Dispose();
+            authority.Machines?.Dispose();
         }
         foreach (var authority in m_recoveredRemoteAuthorities.Values) { authority.Dispose(); }
 

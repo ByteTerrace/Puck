@@ -292,6 +292,16 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
     /// was attached — the seam its own <see cref="WorldFederatedServerLink"/> narrates a held credential through
     /// too, rather than carrying a second hub reference.</summary>
     public WorldOutputHub? NarrationHub => m_narrationHub;
+
+    private WorldMachineReplica? m_machines;
+
+    /// <summary>Gets or sets the copy of this authority's machines its observation stream feeds, or
+    /// <see langword="null"/> for a route whose machines this process does not run. Set before the observation starts;
+    /// the authority's records reach nothing while it is unset.</summary>
+    public WorldMachineReplica? Machines {
+        get => Volatile.Read(location: ref m_machines);
+        set => Volatile.Write(location: ref m_machines, value: value);
+    }
     /// <summary>Gets the number of deliveries recorded while the host's boundary window was closed and not yet replayed.</summary>
     public int PendingDeliveries => m_outbox.PendingRecords;
 
@@ -1043,6 +1053,23 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
                             value: frame.Body[..WorldFederationCodec.StreamStampBytes].ToArray()
                         );
                         try { _ = ackSignal.Release(); } catch (SemaphoreFullException) { }
+                        break;
+                    }
+                case WorldFederationResponse.Machines: {
+                        if (!Admits(opens: false, record: frame.Body.Span, stamp: out _, body: out var machineBody, failure: out var machineFailure)) {
+                            if (m_narrationHub is { HasNarrationSink: true }) {
+                                m_narrationHub.Narrate(channel: "world.projection", text: $"[world.projection: remote observer '{Endpoint}' refused a machine record ({machineFailure})]");
+                            }
+
+                            return false;
+                        }
+                        if (Volatile.Read(location: ref m_machines) is { } machines) {
+                            if (WorldMachineRelay.TryDecode(body: machineBody, failure: out var undecoded, record: out var machineRecord)) {
+                                machines.Deliver(record: machineRecord!);
+                            } else if (m_narrationHub is { HasNarrationSink: true }) {
+                                m_narrationHub.Narrate(channel: "world.projection", text: $"[world.projection: remote observer '{Endpoint}' could not read a machine record ({undecoded})]");
+                            }
+                        }
                         break;
                     }
             }
