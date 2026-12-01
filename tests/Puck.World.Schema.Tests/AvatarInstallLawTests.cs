@@ -104,6 +104,35 @@ public sealed class AvatarInstallLawTests {
     }
 
     [Fact]
+    public void TheAvatarLabsVisitAcceptsTheHomesWalkerUnderItsEnvelope_AndSeatsTheMothAsItsOwn() {
+        var home = Load(relativePath: "worlds/debug/labs/avatars.puck");
+        var visit = Load(relativePath: "worlds/debug/labs/avatars-visit.puck");
+        var walker = Export(definition: home, name: "walker");
+        var arrived = WorldAvatarInstall.Install(current: visit, module: walker);
+
+        Assert.True(condition: (arrived.Policy == WorldAvatarPolicy.Accept), userMessage: string.Join(separator: " | ", values: arrived.Refusals));
+        Assert.Equal(expected: 3f, actual: WorldDefinitionRows.FindKit(kits: arrived.Definition.Kits, name: WorldAvatarInstall.Name(key: arrived.Key, row: "walker"))!.Motion.Speed.Value);
+        Assert.True(condition: WorldAvatarInstall.IsInstalled(definition: arrived.Definition, key: WorldAvatarModule.Key(module: walker)));
+        Assert.Contains(collection: WorldAvatarModule.Exported(definition: home).Keys, expected: arrived.Key);
+
+        var moth = Export(definition: visit, name: "moth");
+
+        Assert.Equal(expected: WorldAvatarPolicy.Substitute, actual: WorldAvatarInstall.Install(current: home, module: moth).Policy);
+    }
+
+    [Fact]
+    public void AClaimIsTapedAsTheExportItNames() {
+        var claim = new Protocol.WorldCommand.ClaimAvatar(Avatar: "walker", EntityIndex: 0, Principal: Commands.Principal.Seat(slot: 1));
+        var none = (claim with { Avatar = null });
+
+        foreach (var command in new Protocol.WorldCommand[] { claim, none }) {
+            Assert.True(condition: Protocol.WorldSubmissionCodec.TryEncodeCommand(bytes: out var bytes, command: command, failure: out var failure), userMessage: failure.Detail);
+            Assert.True(condition: Protocol.WorldSubmissionCodec.TryDecodeCommand(bytes: bytes, command: out var decoded, failure: out failure), userMessage: failure.Detail);
+            Assert.Equal(expected: command, actual: decoded);
+        }
+    }
+
+    [Fact]
     public void InstalledRowsSelectOnlyTheBodiesClaimingTheModule() {
         var minimal = Load(relativePath: "worlds/minimal/minimal.puck");
         var walker = Export(definition: minimal, name: "walker");
@@ -112,7 +141,7 @@ public sealed class AvatarInstallLawTests {
 
         Assert.Equal(expected: WorldAvatarInstall.Name(key: installed.Key, row: "walker"), actual: WorldRowSelector.Match(registers: new Claimant(Claim: installed.Key), selectors: selectors));
         Assert.Null(WorldRowSelector.Match(registers: new Claimant(Claim: null), selectors: selectors));
-        Assert.Null(WorldRowSelector.Match(registers: new Claimant(Claim: "sha256-64/0000000000000000"), selectors: selectors));
+        Assert.Null(WorldRowSelector.Match(registers: new Claimant(Claim: Assets.ContentPin.OfText(text: "another module").ToString()), selectors: selectors));
     }
 
     // A body reading no register, claiming one avatar or none.

@@ -354,6 +354,20 @@ public sealed partial class WorldIdentity {
         SeatLook = document.PlayerDefaults.SeatLook;
     }
 
+    /// <summary>Sets the avatar module this identity claims, in its owned world's identity section where it has one, so
+    /// the claim is saved with the character and carried in its projection.</summary>
+    /// <param name="key">The module's content key, or <see langword="null"/> to claim none.</param>
+    /// <exception cref="ArgumentException"><paramref name="key"/> is not an avatar module's content key.</exception>
+    public void SetAvatar(string? key) {
+        if ((key is not null) && !WorldAvatarInstall.IsKey(key: key)) {
+            throw new ArgumentException(message: $"'{key}' is not an avatar module's content key", paramName: nameof(key));
+        }
+
+        Avatar = key;
+        if (Document?.Identity is { } identity) {
+            Document = Document with { Identity = identity with { Avatar = key } };
+        }
+    }
     /// <summary>Changes display identity in the owned world.</summary>
     /// <param name="name">The new display name.</param>
     /// <param name="colorHex">The new authored color, as <c>#RRGGBB</c>.</param>

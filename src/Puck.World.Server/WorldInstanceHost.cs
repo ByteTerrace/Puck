@@ -120,6 +120,8 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
     private readonly Action<WorldRemoteAuthority>? m_travelerRouteStarted;
 
     private readonly Dictionary<string, WorldInstance> m_instances = new(comparer: StringComparer.Ordinal);
+    // The avatar modules every row resolves a claim against: each admitted row's exports and every module a seat claims.
+    private readonly WorldAvatarModuleTable m_avatarModules = new();
     // Every document path a crossing resolved, by the path it named (TryResolveDocument).
     private readonly Dictionary<string, string> m_resolvedDocuments = new(comparer: StringComparer.Ordinal);
     // Whether the instance's own document came from a composed image this process already held when the instance
@@ -1577,6 +1579,8 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
 
         row.Server.Boundary = m_linkBoundary;
         row.Server.TransferForwarder = this;
+        row.Server.AvatarModules = m_avatarModules;
+        m_avatarModules.AddExports(definition: row.Server.Definition);
         row.Server.CustodyPeers = ResolveCustodyPeer;
         m_instances[row.Name] = row;
         m_custodyPeers[row.Server.AuthorityIdentity] = row.Server;

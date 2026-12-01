@@ -916,8 +916,9 @@ each engine piece is proven in the lab before the exhibit uses it.
     The fix is in the module, not in each world: her per-body presentation
     state moves to body registers the module carries, the dynamics and curve
     rows her rig reads travel with it under its hash, and the rules that ease
-    her poses become part of what an avatar module brings (a design question
-    for the next lane: the plan's module holds no rules today).
+    her poses become part of what an avatar module brings. Whether a module
+    carries rules is a design question the lead puts to the owner: the plan's
+    module holds no rules today.
 17. [medium] **Arithmetic in the right place:** affine bounds in `RuleBounds`
     where repeated reads of one value correlate, and units of measure on live
     state slots and rule parameters, erased before the tick loop.

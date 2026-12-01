@@ -63,6 +63,18 @@ public abstract record WorldCommand(Principal Principal, int EntityIndex) {
         Principal,
         EntityIndex
     );
+    /// <summary>Sets the avatar a body's identity claims to one this world exports, or to none, and has the world admit
+    /// it: the authority gathers the export into its module, installs it through the world's admission
+    /// (<see cref="WorldMutation.InstallAvatar"/>, derived from this command, so a drive derives it again) and sets the
+    /// claim, which the body's avatar-guarded selectors read from the next selection.</summary>
+    /// <param name="Principal">The acting identity.</param>
+    /// <param name="EntityIndex">The 0-based entity index.</param>
+    /// <param name="Avatar">The name of an avatar the world exports (<c>seatDefaults.avatars</c>), or
+    /// <see langword="null"/> to claim none.</param>
+    public sealed record ClaimAvatar(Principal Principal, int EntityIndex, string? Avatar) : WorldCommand(
+        Principal,
+        EntityIndex
+    );
     /// <summary>Sets an entity's named body motion program — an authoritative switch (does not glide).</summary>
     /// <param name="Principal">The acting identity.</param>
     /// <param name="EntityIndex">The 0-based entity index.</param>

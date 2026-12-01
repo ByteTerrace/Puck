@@ -85,17 +85,43 @@ public sealed record WorldAvatarAdmission(
 /// worlds that export the same rows export one module.</summary>
 public static class WorldAvatarModule {
     private static readonly WorldDocumentDerivedTable<string> Keys = new();
+    private static readonly WorldDocumentDerivedTable<IReadOnlyDictionary<string, WorldDefinition>> Exports = new();
 
-    /// <summary>Returns a module's content key: the content hash of its compact canonical serialization.</summary>
+    /// <summary>Returns a module's content key: the <see cref="ContentPin"/> of its compact canonical serialization, the
+    /// pin a content store holds and fetches the module's bytes by.</summary>
     /// <param name="module">The module.</param>
-    /// <returns>The key, <c>sha256-64/</c> and sixteen hex digits.</returns>
+    /// <returns>The key, <c>sha256/</c> and sixty-four hex digits.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="module"/> is <see langword="null"/>.</exception>
     public static string Key(WorldDefinition module) {
         ArgumentNullException.ThrowIfNull(argument: module);
 
         return Keys.GetValue(
             definition: module,
-            derive: static document => AssetContentHash.Compute(content: WorldDefinitionSerialization.SerializeCompact(definition: document)).ToString()
+            derive: static document => ContentPin.Compute(content: WorldDefinitionSerialization.SerializeCompact(definition: document)).ToString()
+        );
+    }
+    /// <summary>Returns every avatar a world exports, gathered into its module and keyed by the module's content key,
+    /// derived once per document: the table a host resolves a claim against. An export that does not gather (which the
+    /// validator refuses) is left out.</summary>
+    /// <param name="definition">The exporting world.</param>
+    /// <returns>The modules by content key.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="definition"/> is <see langword="null"/>.</exception>
+    public static IReadOnlyDictionary<string, WorldDefinition> Exported(WorldDefinition definition) {
+        ArgumentNullException.ThrowIfNull(argument: definition);
+
+        return Exports.GetValue(
+            definition: definition,
+            derive: static document => {
+                var modules = new Dictionary<string, WorldDefinition>(comparer: StringComparer.Ordinal);
+
+                foreach (var export in document.PlayerDefaults.Avatars) {
+                    if (TryExport(definition: document, module: out var module, name: export.Name, reason: out _)) {
+                        modules[Key(module: module!)] = module!;
+                    }
+                }
+
+                return modules;
+            }
         );
     }
     /// <summary>Gathers one of a world's exported avatars (<see cref="WorldPlayerDefaults.Avatars"/>) into its module.</summary>
@@ -225,12 +251,17 @@ public static class WorldAvatarInstall {
     /// <summary>The part of a marker selector's name after the module's hash.</summary>
     public const string MarkerPart = "avatar";
 
+    // How many of the key's hex digits name its rows: enough that two modules a world installs never share a prefix in
+    // practice, short enough to read; a marker also carries the whole key, which IsInstalled compares.
+    private const int NameDigits = 16;
+
     /// <summary>Returns whether a text is an avatar module's content key.</summary>
     /// <param name="key">The text.</param>
-    /// <returns><see langword="true"/> for <c>sha256-64/</c> and sixteen lowercase hex digits.</returns>
-    public static bool IsKey(string? key) => AssetContentHash.TryParse(hash: out _, text: key);
-    /// <summary>Returns the name a module's row takes in a world that installs it: the row's own name under the module's
-    /// hash.</summary>
+    /// <returns><see langword="true"/> for a <see cref="ContentPin"/>'s text, <c>sha256/</c> and sixty-four lowercase
+    /// hex digits.</returns>
+    public static bool IsKey(string? key) => ContentPin.TryParse(pin: out _, text: key);
+    /// <summary>Returns the name a module's row takes in a world that installs it: the row's own name under the first
+    /// digits of the module's hash.</summary>
     /// <param name="key">The module's content key.</param>
     /// <param name="row">The row's name in the module.</param>
     /// <returns>The namespaced name.</returns>
@@ -241,8 +272,9 @@ public static class WorldAvatarInstall {
             throw new ArgumentException(message: $"'{key}' is not an avatar module's content key", paramName: nameof(key));
         }
 
-        return GeneratedName.Qualify(head: key[AssetContentHash.Prefix.Length..], name: row);
+        return GeneratedName.Qualify(head: Head(key: key), name: row);
     }
+    private static string Head(string key) => key.Substring(startIndex: ContentPin.Prefix.Length, length: NameDigits);
     /// <summary>Returns the name of the selector every decision about a module installs, in the kit assignment and, where
     /// the decision gives a look, in the look assignment.</summary>
     /// <param name="key">The module's content key.</param>
@@ -258,7 +290,8 @@ public static class WorldAvatarInstall {
 
         var marker = Marker(key: key);
 
-        return definition.Assignment.Selectors.Any(predicate: selector => string.Equals(a: selector.Name, b: marker, comparisonType: StringComparison.Ordinal));
+        return definition.Assignment.Selectors.Any(predicate: selector => string.Equals(a: selector.Name, b: marker, comparisonType: StringComparison.Ordinal) &&
+            string.Equals(a: selector.Avatar, b: key, comparisonType: StringComparison.Ordinal));
     }
     /// <summary>Installs a claimed module into a world under the world's admission: tries each policy in order and keeps
     /// the first whose candidate the world's validator admits, substituting when none does.</summary>
@@ -298,7 +331,7 @@ public static class WorldAvatarInstall {
     // world's, and a substituted module installs no kit of its own.
     private static WorldAvatarPolicy Decided(WorldDefinition definition, string key) {
         var marker = Marker(key: key);
-        var head = string.Concat(str0: key[AssetContentHash.Prefix.Length..], str1: GeneratedName.Joiner.ToString());
+        var head = string.Concat(str0: Head(key: key), str1: GeneratedName.Joiner.ToString());
         var kit = definition.Assignment.Selectors.First(predicate: selector => (selector.Name == marker)).Otherwise;
         var look = definition.LookAssignment.Selectors.FirstOrDefault(predicate: selector => (selector.Name == marker))?.Otherwise;
 

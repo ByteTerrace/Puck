@@ -2337,7 +2337,7 @@ public static partial class WorldDefinitionValidator {
         // selects them and no one else, and its otherwise row stands in for a register it may not name.
         if (select.Avatar is { } avatar) {
             if (!WorldAvatarInstall.IsKey(key: avatar)) {
-                errors.Add(item: $"{path}.avatar '{avatar}' is not an avatar module's content key ('{Puck.Assets.AssetContentHash.Prefix}' and {Puck.Assets.AssetContentHash.HexLength} hex digits).");
+                errors.Add(item: $"{path}.avatar '{avatar}' is not an avatar module's content key ('{Puck.Assets.ContentPin.Prefix}' and {Puck.Assets.ContentPin.HexLength} hex digits).");
             }
             if (select.Otherwise is { } otherwise) {
                 RequireDeclared(

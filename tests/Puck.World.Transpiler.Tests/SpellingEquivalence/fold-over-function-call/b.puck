@@ -1,0 +1,20 @@
+schema: "puck.world.definition.v1"
+documentId: "pair"
+
+state {
+  world {
+    slot suit = 0
+    slot flying = 0
+    slot dashing = 0
+  }
+}
+
+rule "fly" {
+  when suit == 1 or suit == 3
+  flying = 1
+}
+
+rule "dash" {
+  when suit == 1 or suit == 2
+  dashing = 1
+}
