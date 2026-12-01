@@ -4,22 +4,46 @@ using System.Text.Unicode;
 namespace Puck.Maths.Tests;
 
 /// <summary>Claims over <see cref="ShiftAutomaton"/>: packed stepping against a plain walk of the transition table it
-/// was packed from, and a packed UTF-8 validator against the runtime's own validator.</summary>
+/// was packed from, and a packed UTF-8 validator and decoder against the runtime's own.</summary>
 internal static class ShiftAutomatonClaims {
-    private const int Accept = 0;
-    private const int Reject = 1;
+    private const int Reject = ShiftAutomaton.Reject;
+    // The UTF-8 automaton's states: between scalars, resynchronizing mid-stream, the partial sequences by bytes
+    // consumed of bytes owed, and the four lead bytes whose first continuation is narrowed.
+    private const int Between = 0;
+    private const int Resume = 1;
+    private const int OneOfTwo = 2;
+    private const int OneOfThree = 3;
+    private const int TwoOfThree = 4;
+    private const int OneOfFour = 5;
+    private const int TwoOfFour = 6;
+    private const int ThreeOfFour = 7;
+    private const int LeadE0 = 8;
+    private const int LeadED = 9;
+    private const int LeadF0 = 10;
+    private const int LeadF4 = 11;
+    private const int Utf8States = 12;
+    // How many bytes of a partial sequence each state has consumed, the back-up a decoder makes when the next byte
+    // rejects.
+    private static readonly int[] Consumed = [0, 0, 1, 1, 2, 1, 2, 3, 1, 1, 1, 1];
 
     public static string? StepVsTable() {
         var random = new Random(Seed: 20261201);
+        var rejections = 0;
+        var overlaps = 0;
 
-        for (var trial = 0; (trial < 400); trial++) {
-            var states = ((trial < 300) ? (1 + (trial % 10)) : (11 + random.Next(maxValue: 14)));
-            var symbols = (((trial % 7) == 0) ? ShiftAutomaton.MaxSymbols : (1 + random.Next(maxValue: 40)));
+        // Trials 0..299 are dense tables of 1..10 states, 300..399 dense tables of 11..24, and 400..499 sparse tables
+        // of 7..16 states, most transitions falling to state 0, which pack by overlapping fields. A third of the
+        // trials reject on a third of their transitions.
+        for (var trial = 0; (trial < 500); trial++) {
+            var sparse = (trial >= 400);
+            var states = ((trial < 300) ? (1 + (trial % 10)) : (sparse ? (7 + random.Next(maxValue: 10)) : (11 + random.Next(maxValue: 14))));
+            var symbols = (sparse ? (2 + random.Next(maxValue: 11)) : (((trial % 7) == 0) ? ShiftAutomaton.MaxSymbols : (1 + random.Next(maxValue: 40))));
+            var rejecting = ((trial % 3) == 1);
             var table = new int[(states * symbols)];
             var accepting = 0UL;
 
             for (var entry = 0; (entry < table.Length); entry++) {
-                table[entry] = random.Next(maxValue: states);
+                table[entry] = ((rejecting && (random.Next(maxValue: 3) == 0)) ? Reject : ((sparse && (random.Next(maxValue: 4) != 0)) ? 0 : random.Next(maxValue: states)));
             }
 
             for (var state = 0; (state < states); state++) {
@@ -29,25 +53,38 @@ internal static class ShiftAutomatonClaims {
             }
 
             var start = random.Next(maxValue: states);
+            var guaranteed = (!rejecting && (states <= 10));
 
-            // Past ten states a packing may not exist, so those trials search briefly and check only what they find.
-            var budget = ((states <= 10) ? ShiftAutomaton.DefaultSearchBudget : (1L << 12));
-
-            if (!ShiftAutomaton.TryPack(transitions: table, symbols: symbols, start: start, accepting: accepting, automaton: out var automaton, searchBudget: budget)) {
-                if (states <= 10) {
+            // Only complete tables of ten states or fewer are sure to pack, side by side and so whatever the budget;
+            // every trial searches briefly and checks what it finds.
+            if (!ShiftAutomaton.TryPack(transitions: table, symbols: symbols, start: start, accepting: accepting, automaton: out var automaton, searchBudget: (sparse ? 200_000L : 20_000L))) {
+                if (guaranteed) {
                     return $"trial {trial}: {states} states over {symbols} symbols found no packing";
                 }
 
                 continue;
             }
 
-            if ((states <= 6) && (automaton!.WordBits != 32)) {
+            if (!rejecting && (states <= 6) && (automaton!.WordBits != 32)) {
                 return $"trial {trial}: {states} states packed in {automaton.WordBits} bits, not 32";
             }
 
             if (Check(automaton: automaton!, table: table, states: states, symbols: symbols, start: start, accepting: accepting, random: random) is { } failure) {
                 return $"trial {trial} ({states} states, {symbols} symbols, {automaton!.WordBits}-bit): {failure}";
             }
+
+            if (rejecting) {
+                rejections++;
+            }
+            else if ((states * ((automaton!.WordBits == 64) ? 6 : 5)) > automaton.WordBits) {
+                overlaps++;
+            }
+        }
+
+        // The trials must reach the search, not only the side-by-side layout; the floors sit just under what the
+        // seeded trials pack.
+        if ((rejections < 80) || (overlaps < 40)) {
+            return $"only {rejections} rejecting and {overlaps} overlapping automata packed";
         }
 
         int[] two = [0, 1, 1, 0];
@@ -55,6 +92,7 @@ internal static class ShiftAutomatonClaims {
         if (!Throws<ArgumentOutOfRangeException>(action: () => ShiftAutomaton.TryPack(transitions: two, symbols: 2, start: 2, accepting: 0UL, automaton: out _))) { return "a start past the states is not refused"; }
         if (!Throws<ArgumentOutOfRangeException>(action: () => ShiftAutomaton.TryPack(transitions: two, symbols: 3, start: 0, accepting: 0UL, automaton: out _))) { return "a ragged table is not refused"; }
         if (!Throws<ArgumentOutOfRangeException>(action: () => ShiftAutomaton.TryPack(transitions: [0, 2], symbols: 1, start: 0, accepting: 0UL, automaton: out _))) { return "a transition past the states is not refused"; }
+        if (!Throws<ArgumentOutOfRangeException>(action: () => ShiftAutomaton.TryPack(transitions: [0, -2], symbols: 1, start: 0, accepting: 0UL, automaton: out _))) { return "a transition below Reject is not refused"; }
         if (!Throws<ArgumentOutOfRangeException>(action: () => ShiftAutomaton.TryPack(transitions: two, symbols: 2, start: 0, accepting: 4UL, automaton: out _))) { return "an accepting bit past the states is not refused"; }
         if (!Throws<ArgumentOutOfRangeException>(action: () => ShiftAutomaton.TryPack(transitions: new int[(65 * 1)], symbols: 1, start: 0, accepting: 0UL, automaton: out _))) { return "a state past MaxStates is not refused"; }
         if (!Throws<ArgumentOutOfRangeException>(action: () => ShiftAutomaton.TryPack(transitions: new int[257], symbols: 257, start: 0, accepting: 0UL, automaton: out _))) { return "a symbol past MaxSymbols is not refused"; }
@@ -69,11 +107,15 @@ internal static class ShiftAutomatonClaims {
     public static string? Utf8VsRuntime() {
         var table = Utf8Table();
 
-        if (!ShiftAutomaton.TryPack(transitions: table, symbols: 256, start: Accept, accepting: (1UL << Accept), automaton: out var automaton)) {
-            return "the nine-state UTF-8 automaton found no packing";
+        if (!ShiftAutomaton.TryPack(transitions: table, symbols: 256, start: Between, accepting: (1UL << Between), automaton: out var automaton)) {
+            return "the twelve-state UTF-8 automaton found no packing";
         }
 
-        if (Check(automaton: automaton!, table: table, states: 9, symbols: 256, start: Accept, accepting: (1UL << Accept), random: new Random(Seed: 3629)) is { } shape) {
+        if (automaton!.WordBits != 32) {
+            return $"the twelve-state UTF-8 automaton packed in {automaton.WordBits} bits, not 32";
+        }
+
+        if (Check(automaton: automaton, table: table, states: Utf8States, symbols: 256, start: Between, accepting: (1UL << Between), random: new Random(Seed: 3629)) is { } shape) {
             return $"against its table: {shape}";
         }
 
@@ -91,7 +133,7 @@ internal static class ShiftAutomatonClaims {
                     continue;
                 }
 
-                if (Disagrees(automaton: automaton!, input: bytes.AsSpan(start: 0, length: length)) is { } failure) {
+                if (Disagrees(automaton: automaton, input: bytes.AsSpan(start: 0, length: length)) is { } failure) {
                     return failure;
                 }
             }
@@ -104,7 +146,7 @@ internal static class ShiftAutomatonClaims {
         for (var trial = 0; (trial < 4000); trial++) {
             text.Clear();
 
-            var runes = random.Next(maxValue: 40);
+            var runes = random.Next(maxValue: 60);
 
             for (var rune = 0; (rune < runes); rune++) {
                 var code = (random.Next(maxValue: 4) switch {
@@ -129,24 +171,37 @@ internal static class ShiftAutomatonClaims {
                 input[random.Next(maxValue: input.Length)] = (byte)random.Next(maxValue: 256);
             }
 
-            if (Disagrees(automaton: automaton!, input: input) is { } failure) {
+            if (Disagrees(automaton: automaton, input: input) is { } failure) {
                 return failure;
             }
 
             var split = ((input.Length == 0) ? 0 : random.Next(maxValue: (input.Length + 1)));
-            var resumed = automaton!.Run(symbols: input.AsSpan(start: split), packed: automaton.Run(symbols: input.AsSpan(start: 0, length: split), packed: automaton.Start));
+            var resumed = automaton.Run(symbols: input.AsSpan(start: split), packed: automaton.Run(symbols: input.AsSpan(start: 0, length: split), packed: automaton.Start));
 
             if (automaton.Accepts(packed: resumed) != Utf8.IsValid(value: input)) {
                 return $"split at {split} of {Convert.ToHexString(inArray: input)}: the resumed run disagrees with the whole";
+            }
+
+            var chunk = (1 + random.Next(maxValue: 24));
+
+            if (ValidInLanes(automaton: automaton, input: input, chunk: chunk) != Utf8.IsValid(value: input)) {
+                return $"{Convert.ToHexString(inArray: input)} in lanes of {chunk}: the lanes say {!Utf8.IsValid(value: input)}";
+            }
+
+            var decoded = Decode(automaton: automaton, input: input);
+            var runtime = Encoding.UTF8.GetString(bytes: input);
+
+            if (!string.Equals(a: decoded, b: runtime, comparisonType: StringComparison.Ordinal)) {
+                return $"{Convert.ToHexString(inArray: input)} decodes as {Convert.ToHexString(inArray: Encoding.Unicode.GetBytes(s: decoded))}, the runtime {Convert.ToHexString(inArray: Encoding.Unicode.GetBytes(s: runtime))}";
             }
         }
 
         return null;
     }
 
-    // The automaton against an independent walk of its own table: every state's step by every symbol, runs over
-    // seeded strings (whole and resumed), acceptance, the offset round trip, and lane stepping at every length that
-    // crosses a vector's width.
+    // The automaton against an independent walk of its own table, where a rejecting transition is a sink: every
+    // state's step by every symbol, runs over seeded strings, acceptance, the offset round trip, and lane stepping at
+    // every length that crosses a vector's width.
     private static string? Check(ShiftAutomaton automaton, int[] table, int states, int symbols, int start, ulong accepting, Random random) {
         if ((automaton.States != states) || (automaton.Symbols != symbols)) {
             return $"reports {automaton.States} states over {automaton.Symbols} symbols";
@@ -156,22 +211,30 @@ internal static class ShiftAutomatonClaims {
             return $"starts at {automaton.Decode(packed: automaton.Start)}, not {start}";
         }
 
-        for (var state = 0; (state < states); state++) {
-            var packed = automaton.Encode(state: state);
-
-            if (automaton.Decode(packed: packed) != state) {
-                return $"state {state} decodes as {automaton.Decode(packed: packed)}";
+        string? Against(ulong packed, int expected, string what) {
+            if (expected == Reject) {
+                return (automaton.IsRejected(packed: packed) ? (automaton.Accepts(packed: packed) ? $"{what} rejects but accepts" : null) : $"{what} holds state {automaton.Decode(packed: packed)}, not a rejection");
             }
 
-            if (automaton.Accepts(packed: packed) != (((accepting >> state) & 1UL) != 0UL)) {
-                return $"state {state} accepts {automaton.Accepts(packed: packed)}";
+            if (automaton.IsRejected(packed: packed)) {
+                return $"{what} rejects, not state {expected}";
+            }
+
+            if (automaton.Decode(packed: packed) != expected) {
+                return $"{what} holds state {automaton.Decode(packed: packed)}, not {expected}";
+            }
+
+            return ((automaton.Accepts(packed: packed) != (((accepting >> expected) & 1UL) != 0UL)) ? $"{what} at state {expected} accepts {automaton.Accepts(packed: packed)}" : null);
+        }
+
+        for (var state = 0; (state < states); state++) {
+            if (Against(packed: automaton.Encode(state: state), expected: state, what: $"state {state}'s offset") is { } own) {
+                return own;
             }
 
             for (var symbol = 0; (symbol < symbols); symbol++) {
-                var next = automaton.Decode(packed: automaton.Step(packed: packed, symbol: symbol));
-
-                if (next != table[((state * symbols) + symbol)]) {
-                    return $"state {state} by {symbol} steps to {next}, not {table[((state * symbols) + symbol)]}";
+                if (Against(packed: automaton.Step(packed: automaton.Encode(state: state), symbol: symbol), expected: table[((state * symbols) + symbol)], what: $"state {state} by {symbol}") is { } step) {
+                    return step;
                 }
             }
         }
@@ -186,17 +249,11 @@ internal static class ShiftAutomatonClaims {
             var walked = start;
 
             foreach (var symbol in input) {
-                walked = table[((walked * symbols) + symbol)];
+                walked = ((walked == Reject) ? Reject : table[((walked * symbols) + symbol)]);
             }
 
-            var run = automaton.Run(symbols: input, packed: automaton.Start);
-
-            if (automaton.Decode(packed: run) != walked) {
-                return $"a run of {input.Length} ends at {automaton.Decode(packed: run)}, not {walked}";
-            }
-
-            if (automaton.Accepts(packed: run) != (((accepting >> walked) & 1UL) != 0UL)) {
-                return $"a run of {input.Length} ending at {walked} accepts {automaton.Accepts(packed: run)}";
+            if (Against(packed: automaton.Run(symbols: input, packed: automaton.Start), expected: walked, what: $"a run of {input.Length}") is { } run) {
+                return run;
             }
         }
 
@@ -216,13 +273,51 @@ internal static class ShiftAutomatonClaims {
             automaton.StepLanes(offsets: offsets, symbols: symbolsOf);
 
             for (var lane = 0; (lane < lanes); lane++) {
-                if ((offsets[lane] != automaton.Encode(state: expected[lane])) || (automaton.Decode(packed: offsets[lane]) != expected[lane])) {
-                    return $"lane {lane} of {lanes} holds offset {offsets[lane]}, not state {expected[lane]}'s";
+                if (Against(packed: offsets[lane], expected: expected[lane], what: $"lane {lane} of {lanes}") is { } stepped) {
+                    return stepped;
                 }
             }
         }
 
         return null;
+    }
+    // A decoder that replaces each maximal ill-formed subpart with U+FFFD, the Unicode practice the runtime follows:
+    // when a byte rejects, the bytes the state had consumed are one subpart and the byte is read again between
+    // scalars; a byte that rejects between scalars is a subpart of its own.
+    private static string Decode(ShiftAutomaton automaton, byte[] input) {
+        var output = new StringBuilder();
+        var state = automaton.Start;
+        var first = 0;
+
+        for (var at = 0; (at < input.Length); at++) {
+            var next = automaton.Step(packed: state, symbol: input[at]);
+
+            if (automaton.IsRejected(packed: next)) {
+                _ = output.Append(value: '�');
+
+                if (Consumed[automaton.Decode(packed: state)] > 0) {
+                    at--;
+                }
+
+                state = automaton.Start;
+                first = (at + 1);
+
+                continue;
+            }
+
+            state = next;
+
+            if (automaton.Decode(packed: state) == Between) {
+                _ = output.Append(value: Encoding.UTF8.GetString(bytes: input, index: first, count: ((at + 1) - first)));
+                first = (at + 1);
+            }
+        }
+
+        if (Consumed[automaton.Decode(packed: state)] > 0) {
+            _ = output.Append(value: '�');
+        }
+
+        return output.ToString();
     }
     private static int[] Dense(int states, int symbols, int seed) {
         var random = new Random(Seed: seed);
@@ -241,19 +336,13 @@ internal static class ShiftAutomatonClaims {
             ? null
             : $"{Convert.ToHexString(bytes: input)}: the automaton says {accepted}, the runtime {!accepted}");
     }
-    // RFC 3629's well-formed byte sequences as a nine-state automaton: Accept between scalars, Reject absorbing, three
-    // states owing one to three continuation bytes, and four lead states whose first continuation is narrowed (E0 to
-    // A0..BF against overlong forms, ED to 80..9F against surrogates, F0 to 90..BF against overlong forms, F4 to
-    // 80..8F against values past U+10FFFF).
+    // RFC 3629's well-formed byte sequences, keeping apart partial sequences that consumed different counts so a
+    // decoder knows how far to back up. The lead bytes narrow their first continuation (E0 to A0..BF against overlong
+    // forms, ED to 80..9F against surrogates, F0 to 90..BF against overlong forms, F4 to 80..8F against values past
+    // U+10FFFF). Resume is a mid-stream start: it passes continuation bytes until a scalar begins. Every other
+    // transition rejects.
     private static int[] Utf8Table() {
-        const int OweOne = 2;
-        const int OweTwo = 3;
-        const int OweThree = 4;
-        const int LeadE0 = 5;
-        const int LeadED = 6;
-        const int LeadF0 = 7;
-        const int LeadF4 = 8;
-        var table = new int[(9 * 256)];
+        var table = new int[(Utf8States * 256)];
 
         table.AsSpan().Fill(value: Reject);
 
@@ -263,23 +352,81 @@ internal static class ShiftAutomatonClaims {
             }
         }
 
-        Range(state: Accept, low: 0x00, high: 0x7F, target: Accept);
-        Range(state: Accept, low: 0xC2, high: 0xDF, target: OweOne);
-        Range(state: Accept, low: 0xE0, high: 0xE0, target: LeadE0);
-        Range(state: Accept, low: 0xE1, high: 0xEC, target: OweTwo);
-        Range(state: Accept, low: 0xED, high: 0xED, target: LeadED);
-        Range(state: Accept, low: 0xEE, high: 0xEF, target: OweTwo);
-        Range(state: Accept, low: 0xF0, high: 0xF0, target: LeadF0);
-        Range(state: Accept, low: 0xF1, high: 0xF3, target: OweThree);
-        Range(state: Accept, low: 0xF4, high: 0xF4, target: LeadF4);
-        Range(state: OweOne, low: 0x80, high: 0xBF, target: Accept);
-        Range(state: OweTwo, low: 0x80, high: 0xBF, target: OweOne);
-        Range(state: OweThree, low: 0x80, high: 0xBF, target: OweTwo);
-        Range(state: LeadE0, low: 0xA0, high: 0xBF, target: OweOne);
-        Range(state: LeadED, low: 0x80, high: 0x9F, target: OweOne);
-        Range(state: LeadF0, low: 0x90, high: 0xBF, target: OweTwo);
-        Range(state: LeadF4, low: 0x80, high: 0x8F, target: OweTwo);
+        foreach (var state in (ReadOnlySpan<int>)[Between, Resume]) {
+            Range(state: state, low: 0x00, high: 0x7F, target: Between);
+            Range(state: state, low: 0xC2, high: 0xDF, target: OneOfTwo);
+            Range(state: state, low: 0xE0, high: 0xE0, target: LeadE0);
+            Range(state: state, low: 0xE1, high: 0xEC, target: OneOfThree);
+            Range(state: state, low: 0xED, high: 0xED, target: LeadED);
+            Range(state: state, low: 0xEE, high: 0xEF, target: OneOfThree);
+            Range(state: state, low: 0xF0, high: 0xF0, target: LeadF0);
+            Range(state: state, low: 0xF1, high: 0xF3, target: OneOfFour);
+            Range(state: state, low: 0xF4, high: 0xF4, target: LeadF4);
+        }
+
+        Range(state: Resume, low: 0x80, high: 0xBF, target: Resume);
+        Range(state: OneOfTwo, low: 0x80, high: 0xBF, target: Between);
+        Range(state: OneOfThree, low: 0x80, high: 0xBF, target: TwoOfThree);
+        Range(state: TwoOfThree, low: 0x80, high: 0xBF, target: Between);
+        Range(state: OneOfFour, low: 0x80, high: 0xBF, target: TwoOfFour);
+        Range(state: TwoOfFour, low: 0x80, high: 0xBF, target: ThreeOfFour);
+        Range(state: ThreeOfFour, low: 0x80, high: 0xBF, target: Between);
+        Range(state: LeadE0, low: 0xA0, high: 0xBF, target: TwoOfThree);
+        Range(state: LeadED, low: 0x80, high: 0x9F, target: TwoOfThree);
+        Range(state: LeadF0, low: 0x90, high: 0xBF, target: TwoOfFour);
+        Range(state: LeadF4, low: 0x80, high: 0x8F, target: TwoOfFour);
 
         return table;
+    }
+    // Validation split across lanes stepped together: lane 0 runs its chunk from the start, and every later lane
+    // starts four bytes before its chunk in the resynchronizing state. Well-formed text holds a scalar's first byte
+    // in any four in a row, where the lane falls into step, and the resynchronizing state never rejects well-formed
+    // text; so the first ill-formed byte is caught by the lane that owns it, every byte before it being well formed.
+    // The text is valid when no lane rejects and the last ends between scalars.
+    private static bool ValidInLanes(ShiftAutomaton automaton, byte[] input, int chunk) {
+        const int Overlap = 4;
+        var lanes = Math.Max(val1: 1, val2: ((input.Length + (chunk - 1)) / chunk));
+        var offsets = new uint[lanes];
+        var from = new int[lanes];
+        var symbols = new byte[lanes];
+        var longest = 0;
+
+        for (var lane = 0; (lane < lanes); lane++) {
+            from[lane] = ((lane == 0) ? 0 : Math.Max(val1: 0, val2: ((lane * chunk) - Overlap)));
+            offsets[lane] = (uint)automaton.Encode(state: ((lane == 0) ? Between : Resume));
+            longest = Math.Max(val1: longest, val2: (Math.Min(val1: input.Length, val2: ((lane + 1) * chunk)) - from[lane]));
+        }
+
+        var active = new uint[lanes];
+        var indices = new List<int>(capacity: lanes);
+
+        for (var step = 0; (step < longest); step++) {
+            indices.Clear();
+
+            for (var lane = 0; (lane < lanes); lane++) {
+                if ((from[lane] + step) < Math.Min(val1: input.Length, val2: ((lane + 1) * chunk))) {
+                    indices.Add(item: lane);
+                }
+            }
+
+            for (var at = 0; (at < indices.Count); at++) {
+                active[at] = offsets[indices[at]];
+                symbols[at] = input[(from[indices[at]] + step)];
+            }
+
+            automaton.StepLanes(offsets: active.AsSpan(start: 0, length: indices.Count), symbols: symbols.AsSpan(start: 0, length: indices.Count));
+
+            for (var at = 0; (at < indices.Count); at++) {
+                offsets[indices[at]] = active[at];
+            }
+        }
+
+        for (var lane = 0; (lane < lanes); lane++) {
+            if (automaton.IsRejected(packed: offsets[lane])) {
+                return false;
+            }
+        }
+
+        return automaton.Accepts(packed: offsets[(lanes - 1)]);
     }
 }

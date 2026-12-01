@@ -8,8 +8,10 @@
       { "Type": "Puck.Maths.ShiftAutomaton", "Name": "Decode" },
       { "Type": "Puck.Maths.ShiftAutomaton", "Name": "DefaultSearchBudget" },
       { "Type": "Puck.Maths.ShiftAutomaton", "Name": "Encode" },
+      { "Type": "Puck.Maths.ShiftAutomaton", "Name": "IsRejected" },
       { "Type": "Puck.Maths.ShiftAutomaton", "Name": "MaxStates" },
       { "Type": "Puck.Maths.ShiftAutomaton", "Name": "MaxSymbols" },
+      { "Type": "Puck.Maths.ShiftAutomaton", "Name": "Reject" },
       { "Type": "Puck.Maths.ShiftAutomaton", "Name": "Run" },
       { "Type": "Puck.Maths.ShiftAutomaton", "Name": "Start" },
       { "Type": "Puck.Maths.ShiftAutomaton", "Name": "States" },
@@ -24,8 +26,8 @@
       {
         "Kind": "Classical",
         "Flavor": "None",
-        "Subject": "ShiftAutomaton.TryPack over 400 seeded complete automata (300 of 1..10 states, 100 of 11..24 states) reading 1..40 symbols or all 256, with seeded accepting sets and start states: every packing of at most 10 states found, and every packing of at most 6 states in 32-bit words; then every state's Step by every symbol, Encode and Decode round trips, Accepts, 50 seeded Runs per automaton from Start, and StepLanes at every lane count 0..19 (the gathered vector path and its scalar tail); and the refusals of a bad start, a ragged table, an out-of-range transition or accepting bit, more than MaxStates states or MaxSymbols symbols, a symbol past Symbols in Run or StepLanes, unequal lane spans, and a zero search budget.",
-        "Against": "An independent walk of the same row-major transition table (plain array indexing, no ShiftAutomaton member) and the authored accepting mask, compared through Decode.",
+        "Subject": "ShiftAutomaton.TryPack over 500 seeded automata (dense tables of 1..10 and 11..24 states over 1..40 symbols or all 256, and sparse tables of 7..16 states over 2..12 symbols whose transitions mostly fall to one state, a third of all trials rejecting on a third of their transitions), each searched within a small budget: every complete table of at most 10 states packs, every one of at most 6 in 32-bit words, and the packings found include floors of rejecting and of overlapping-field automata; then every state's Step by every symbol, Encode and Decode round trips, Accepts and IsRejected (a rejected run never accepts), 50 seeded Runs per automaton from Start, and StepLanes at every lane count 0..19 (the gathered vector path and its scalar tail); and the refusals of a bad start, a ragged table, a transition past the states or below Reject, an accepting bit past the states, more than MaxStates states or MaxSymbols symbols, a symbol past Symbols in Run or StepLanes, unequal lane spans, and a zero search budget.",
+        "Against": "An independent walk of the same row-major transition table (plain array indexing, no ShiftAutomaton member), with a rejecting transition a sink, and the authored accepting mask, compared through Decode and IsRejected.",
         "Shared": "",
         "Citation": "Packing after the shift-based DFA of Per Vognsen and the 32-bit UTF-8 validator of orlp (https://orlp.net/blog/utf8-dfa/).",
         "Absolute": ""
@@ -36,18 +38,23 @@
     "Id": "shift-automaton.utf8-vs-runtime",
     "Tier": "Default",
     "Members": [
-      { "Type": "Puck.Maths.ShiftAutomaton", "Name": "TryPack" },
+      { "Type": "Puck.Maths.ShiftAutomaton", "Name": "Accepts" },
+      { "Type": "Puck.Maths.ShiftAutomaton", "Name": "Decode" },
+      { "Type": "Puck.Maths.ShiftAutomaton", "Name": "Encode" },
+      { "Type": "Puck.Maths.ShiftAutomaton", "Name": "IsRejected" },
       { "Type": "Puck.Maths.ShiftAutomaton", "Name": "Run" },
-      { "Type": "Puck.Maths.ShiftAutomaton", "Name": "Accepts" }
+      { "Type": "Puck.Maths.ShiftAutomaton", "Name": "Step" },
+      { "Type": "Puck.Maths.ShiftAutomaton", "Name": "StepLanes" },
+      { "Type": "Puck.Maths.ShiftAutomaton", "Name": "TryPack" }
     ],
     "Legs": [
       {
         "Kind": "Classical",
         "Flavor": "None",
-        "Subject": "RFC 3629's well-formed UTF-8 as a nine-state, 256-symbol automaton packed by TryPack: its packing checked against its own table, then acceptance of every one- and two-byte string and every three-byte string led by E0..FF, and of 4000 seeded strings of random scalars from all four length classes with up to two random byte mutations each, run whole and resumed from a seeded split.",
-        "Against": "System.Text.Unicode.Utf8.IsValid, the runtime's own validator, which calls no Puck.Maths member.",
+        "Subject": "RFC 3629's well-formed UTF-8 as a twelve-state, 256-symbol automaton that keeps apart partial sequences by bytes consumed and has a mid-stream resynchronizing state, every other transition rejecting: TryPack must pack it in 32-bit words at the default budget, and the packing is checked against its own table. Then acceptance of every one- and two-byte string and every three-byte string led by E0..FF; and of 4000 seeded strings of random scalars from all four length classes with up to two random byte mutations each, run whole, resumed from a seeded split, and split into seeded chunks stepped together by StepLanes, each later chunk starting four bytes early in the resynchronizing state; and a decoder that replaces each maximal ill-formed subpart with U+FFFD, backing up by the bytes its state consumed.",
+        "Against": "System.Text.Unicode.Utf8.IsValid for acceptance and System.Text.Encoding.UTF8.GetString (which replaces maximal ill-formed subparts) for decoding, the runtime's own, which call no Puck.Maths member.",
         "Shared": "",
-        "Citation": "RFC 3629 section 4 (the well-formed byte sequences table).",
+        "Citation": "RFC 3629 section 4 (the well-formed byte sequences table); the automaton and its chunked validation after orlp (https://orlp.net/blog/utf8-dfa/); the Unicode Standard section 3.9, U+FFFD substitution of maximal subparts.",
         "Absolute": ""
       }
     ]

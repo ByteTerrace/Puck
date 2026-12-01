@@ -414,9 +414,8 @@ constant loads.
 
 ### Shift automata
 
-`ShiftAutomaton.TryPack` takes a complete transition table (any state by any
-symbol, up to 64 states and 256 symbols) and gives every state a bit offset
-into a word. Each symbol's word holds, in the field starting at a state's
+`ShiftAutomaton.TryPack` takes a transition table (any state by any symbol, up
+to 64 states and 256 symbols) and gives every state a bit offset into a word. Each symbol's word holds, in the field starting at a state's
 offset, the offset of the state that symbol moves it to. A step is then
 `state = word[symbol] >> state`: the machine's shift masks its count to the
 word's width, so the low 5 bits (32-bit words) or 6 bits (64-bit words) of the
@@ -424,21 +423,37 @@ running value always name the current state, and nothing else is read. The
 table load does not depend on the state, so a long run's loads issue ahead of
 its shifts.
 
-Fields laid side by side always satisfy every transition: up to 6 states in
-32-bit words and up to 10 in 64-bit words. Past that, neighbouring states'
-fields must overlap and agree on their shared bits, and a deterministic search
-looks for offsets that make every class of symbols consistent. Structured
-automata, where most transitions fall to a few states, pack well past the
-side-by-side limit: RFC 3629's nine-state UTF-8 validator packs into 32-bit
-words, the shape of [orlp's validator](https://orlp.net/blog/utf8-dfa/).
-Dense random automata of more than about 10 states usually find no packing,
-and `TryPack` then returns `false` for the caller to keep a plain table.
+A transition may be `ShiftAutomaton.Reject`. It then lands on an offset no
+state holds, and every such offset steps to another under every symbol, so a
+rejected run stays rejected (`IsRejected`) and the rejection costs no state.
+
+Fields laid side by side always satisfy every transition of a complete table:
+up to 6 states in 32-bit words and up to 10 in 64-bit words. Past that,
+neighbouring states' fields must overlap and agree on their shared bits, and an
+exact search looks for the offsets. Once offsets are chosen, each symbol
+class's word is a sliding-window problem: every field must take a value from an
+allowed set, and since each field shares all but one bit with the next, the
+words that satisfy them are walks in a de Bruijn graph, settled from the top bit
+down by carrying the set of reachable upper bits. The search places the state
+with the fewest feasible offsets next and keeps an offset only while every
+class's walk survives it. The budget counts those walks, so the work is
+proportional to it.
+
+Structured automata, where most transitions fall to a few states or reject,
+pack well past the side-by-side limit. The twelve-state UTF-8 validator of
+[orlp's post](https://orlp.net/blog/utf8-dfa/), which keeps partial sequences
+apart by bytes consumed so a decoder knows how far to back up, packs into
+32-bit words at the default budget. Dense random automata of more than about 10
+states usually find no packing within a budget, and `TryPack` then returns
+`false` for the caller to keep a plain table.
 
 `StepLanes` steps many automata sharing one table, one symbol each: the many
-small state machines of one world's entities. With AVX2 and 32-bit words it
-gathers and shifts eight lanes per instruction. The packing is a function of
-the table alone, so it is a derived cache: compute it from the table, never
-store it as truth.
+small state machines of one world's entities, or one long stream split into
+chunks. A chunk can start early in a resynchronizing state when the automaton
+has one; the UTF-8 law validates text that way, each later chunk starting four
+bytes before its first. With AVX2 and 32-bit words it gathers and shifts eight
+lanes per instruction. The packing is a function of the table alone, so it is
+a derived cache: compute it from the table, never store it as truth.
 
 ### Sliding aggregates
 
