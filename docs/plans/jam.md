@@ -75,7 +75,20 @@ standard module the lab, the gallery and any author compose.
 5. **Gallery frame time.** The gallery is GPU-bound far over the bar: about 63 ms on the RTX 2060 and 51–61 ms on the
    Steam Machine. Probes, glass and views lead the Steam Machine's timing. The Steam Machine also draws stair-stepped
    sun-shadow edges in the light lab at the default budget.
-6. **State exposure for the table work: review and merge two Antigravity lanes.** Both handed back unreviewed and
+6. **Native capture for showcase clips.** Recording the net-button shot found these gaps:
+   - `capture.start` stamps frames by the wall clock. The gallery ran at about 21 FPS under capture's synchronous
+     readback, so clips stutter. A smooth clip needs the recording document's `Sim` clock with presentation locked to
+     ticks, which `capture.start` cannot select.
+   - The shipped `src/Puck.World/Assets/recordings/default.recording.json`:
+     - arms microphone and loopback audio by default, which records a player's mic without asking;
+     - burns in a "CAPTURE ONLY" label and a timecode.
+
+     A showcase take needs a clean document chosen at the command, not an edited asset.
+   - `gallery/toybox.puck`'s `toyboxAttention` (40 m) suspends the cabinets across the hall from the time puzzle,
+     so a shot there shows dark screens; 60 m covers the hall.
+   - The capture flow (pin the start key, park the body, release the pin as the shot fires) is worth a `cinematic`
+     helper so a take is one command.
+7. **State exposure for the table work: review and merge two Antigravity lanes.** Both handed back unreviewed and
    unmerged, and wait on origin.
    - `lane/agy-odds` builds exact outcome odds (generating functions over the number-theoretic transform), a
      proven-bound multiset fingerprint, closed-form chance folding in the search, `worlds/standard/chance-tables.puck`
