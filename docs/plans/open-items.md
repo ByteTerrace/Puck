@@ -692,6 +692,12 @@ and is reached through a portal on level 3 of the gallery:
   the lab's chase camera rides the companion itself, and the bell is heard through the rule's own cue (`emitCue` with
   an `audio.cues` row sounding from a speaker). What remains is the done list above judged in the lab, by the readings
   its book lists.
+
+  Seen live, the companion's torch doesn't yet light the player's way. Its beam keeps the flashlight's authored
+  direction, 7° below level, and the companion flies at about 1.4 m, so the pool lands about 11 m ahead. `faceAt` turns
+  only its yaw toward the point 4 m ahead of its owner. The carried light needs an aim at its target point in pitch
+  too: an attached light or placement that tracks a point, or a pitched `faceAt` for a flying body. Reuse an existing
+  look-at before writing one.
 - **Diegetic benchmark walkthroughs in the gallery** (the owner's request, the gallery integration the owner described):
   the walkthroughs the benchmark relies on become things the world does, not a camera an instrument drives. There are
   two routes, each played and measured as a benchmark route is today:
@@ -720,6 +726,10 @@ and is reached through a portal on level 3 of the gallery:
   - **Judged offline:** look critics score many generated tours, and each place's shot bounds are tuned until the worst
     tour is still good.
   - **Risks:** streaming ahead of a fast flight, and holding the frame bar.
+- **The presented burst's luma report doesn't say whether the world was settled.** `world.screenshot … presented N`
+  prints its luma-range counts with no settled state. A burst taken while lighting still converges reads every lit
+  surface as flickering (334,847 px over 4, against 6,386 settled at the same pose). It should name the window's
+  settled state, as `puck_capture_frame`'s settled still does, and say plainly when the counts are unsettled.
 - **Local content outside a worktree:** a World booted from a worktree finds only shipped homebrew, because
   `toyboxLibrary` reads the checkout's untracked `roms/`, which only the main checkout holds. Make the local content
   folder one per-user setting that every checkout reads.
