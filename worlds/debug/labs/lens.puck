@@ -1,0 +1,237 @@
+// The see-through lens's lab (README.md): the standard's lens (../../standard/lens.puck) over a run of nested rooms, so
+// the cut, its hold on a wall, its eased steps, the residency's lead and the lens view's frame time are judged on their
+// own, booted alone. Boot it with `--world worlds/debug/labs/lens.puck`.
+//
+// Five walls cross the run one after another, 6 m apart, each with a doorway at alternate ends, so a body running the
+// rooms zigzags and turns at every door. Between them stand four rooms, each painted its own colour round a lit pillar
+// at its centre, and the third room holds a sealed room of its own with a figure inside, which nothing but the lens ever
+// shows. The rooms have no roof, so the day lights them and a cut opens onto lit rooms.
+//
+// The seat boots at `hero`, before the first wall facing the run. `body.press lens` turns the lens on (and off), and
+// while it is on `body.press lensIn` and `body.press lensOut` step it a wall deeper or back. The route `lens-run`
+// (`world.benchmark run lens-run`) turns the lens on, runs the rooms through every door stepping deeper as it goes,
+// and runs back stepping out, with the lens on the whole way.
+//
+// Its document id is `lab-lens`.
+
+schema: "puck.world.definition.v1"
+basis: "../stage"
+documentId: "lab-lens"
+
+import "../still-noon"
+import "lab-standard"
+import "../../standard/bounds"
+import "../../standard/benchmark"
+import "../../standard/lens"
+import "lab-kit"
+
+metadata {
+  title: "See-through lens lab"
+  description: "Nested rooms behind successive walls, for judging the see-through lens while a player runs, turns and steps its zoom."
+}
+
+// The walls crossing the run: each at `z`, spanning the rooms' width, with its doorway centred at `door` along x.
+let lensWalls = [
+  { z: 0, door: 5 }
+  { z: -6, door: -5 }
+  { z: -12, door: 5 }
+  { z: -18, door: -5 }
+  { z: -24, door: 5 }
+]
+let lensRoomHalf = 10
+let lensWallHeight = 4
+let lensWallThick = 0.3
+let lensDoorHalf = 0.9
+let lensDoorHeight = 2.6
+// The rooms between the walls, each centred between two of them; the third holds the sealed room.
+let lensRooms = map(range(0, (length(lensWalls) - 1)), i => {
+  id: $"room-{i + 1}"
+  z: ((lensWalls[i].z + lensWalls[i + 1].z) / 2)
+  slot: (i + 2)
+})
+let lensSealedHalf = 1.4
+let lensSealedHeight = 2.8
+// The palette: the walls' paint, the side walls', then one paint a room for its pillar, then the sealed room's shell and
+// the figure inside it, which glows so a cut through the shell finds it at once.
+let lensPalette = [
+  { color: "#D9D2C5", roughness: 0.8, specular: 0.04 }
+  { color: "#8C877E", roughness: 0.85, specular: 0.04 }
+  { color: "#C8553D", roughness: 0.5, specular: 0.1 }
+  { color: "#3D8C6E", roughness: 0.5, specular: 0.1 }
+  { color: "#3D5C8C", roughness: 0.5, specular: 0.1 }
+  { color: "#C8A23D", roughness: 0.5, specular: 0.1 }
+  { color: "#5B4F6B", roughness: 0.7, specular: 0.06 }
+  { color: "#F2E6C8", roughness: 0.3, specular: 0.2, emissive: 600 }
+]
+
+spawnPoints [
+  { id: "hero", position [0, 0, 6], yawDegrees: 0 }
+  { id: "rooms-end", position [-5, 0, -27], yawDegrees: 180 }
+]
+
+commands [goCommand(help: "Poses a body at one of the lab's places: hero (before the first wall, facing the rooms) or rooms-end (past the last wall, facing back).")]
+
+labFloor(halfX: 16, halfZ: 24)
+
+seeThroughLens()
+
+prototypes {
+  prototype "lab-lens-rooms" {
+    document {
+      name: "lab-lens-rooms"
+      schema: "puck.creation.v2"
+      palette: lensPalette
+      // Each crossing wall in two pieces either side of its doorway, and a lintel over it.
+      for (w, i) in lensWalls {
+        boundsBox(
+          label: $"wall-{i}-west",
+          x0: (0 - lensRoomHalf),
+          x1: (w.door - lensDoorHalf),
+          y0: 0,
+          y1: lensWallHeight,
+          z0: (w.z - (lensWallThick / 2)),
+          z1: (w.z + (lensWallThick / 2)),
+          slot: 0
+        )
+        boundsBox(
+          label: $"wall-{i}-east",
+          x0: (w.door + lensDoorHalf),
+          x1: lensRoomHalf,
+          y0: 0,
+          y1: lensWallHeight,
+          z0: (w.z - (lensWallThick / 2)),
+          z1: (w.z + (lensWallThick / 2)),
+          slot: 0
+        )
+        boundsBox(
+          label: $"wall-{i}-lintel",
+          x0: (w.door - lensDoorHalf),
+          x1: (w.door + lensDoorHalf),
+          y0: lensDoorHeight,
+          y1: lensWallHeight,
+          z0: (w.z - (lensWallThick / 2)),
+          z1: (w.z + (lensWallThick / 2)),
+          slot: 0
+        )
+      }
+      // The side walls that close the rooms.
+      for side in [-1, 1] {
+        boundsBox(
+          label: $"side-{side}",
+          x0: ((side * lensRoomHalf) - (lensWallThick / 2)),
+          x1: ((side * lensRoomHalf) + (lensWallThick / 2)),
+          y0: 0,
+          y1: lensWallHeight,
+          z0: lensWalls[length(lensWalls) - 1].z,
+          z1: lensWalls[0].z,
+          slot: 1
+        )
+      }
+      // Each room's pillar, in its room's paint, off the run's line so a runner passes it.
+      for r in lensRooms {
+        boundsBox(label: $"{r.id}-pillar", x0: -0.4, x1: 0.4, y0: 0, y1: 2.2, z0: (r.z - 0.4), z1: (r.z + 0.4), slot: r.slot)
+      }
+      // The sealed room in the third room, standing over its pillar: four walls and a roof with no way in.
+      boundsBox(
+        label: "sealed-north",
+        x0: (0 - lensSealedHalf),
+        x1: lensSealedHalf,
+        y0: 0,
+        y1: lensSealedHeight,
+        z0: ((lensRooms[2].z - lensSealedHalf) - 0.2),
+        z1: (lensRooms[2].z - lensSealedHalf),
+        slot: 6
+      )
+      boundsBox(
+        label: "sealed-south",
+        x0: (0 - lensSealedHalf),
+        x1: lensSealedHalf,
+        y0: 0,
+        y1: lensSealedHeight,
+        z0: (lensRooms[2].z + lensSealedHalf),
+        z1: ((lensRooms[2].z + lensSealedHalf) + 0.2),
+        slot: 6
+      )
+      for side in [-1, 1] {
+        boundsBox(
+          label: $"sealed-side-{side}",
+          x0: ((side * lensSealedHalf) - 0.1),
+          x1: ((side * lensSealedHalf) + 0.1),
+          y0: 0,
+          y1: lensSealedHeight,
+          z0: (lensRooms[2].z - lensSealedHalf),
+          z1: (lensRooms[2].z + lensSealedHalf),
+          slot: 6
+        )
+      }
+      boundsBox(
+        label: "sealed-roof",
+        x0: ((0 - lensSealedHalf) - 0.1),
+        x1: (lensSealedHalf + 0.1),
+        y0: lensSealedHeight,
+        y1: (lensSealedHeight + 0.2),
+        z0: ((lensRooms[2].z - lensSealedHalf) - 0.2),
+        z1: ((lensRooms[2].z + lensSealedHalf) + 0.2),
+        slot: 6
+      )
+      shape Sphere "sealed-figure" {
+        material: 7
+        position [0, 1.4, lensRooms[2].z]
+        scale [0.45, 0.45, 0.45]
+      }
+    }
+  }
+}
+
+placements {
+  placement "lab-lens-rooms" {
+    prototype: "lab-lens-rooms"
+    position [0, 0, 0]
+    solid
+  }
+}
+
+// The run: the lens on before the first wall, then through every doorway, a step deeper at each of the first three
+// rooms, and back again stepping out, at a run, so the cut is judged while the body runs, turns at each door and steps.
+function lensDoor(w, side) = { $type: "go", point [w.door, 0, (w.z + (side * 1.4))], pace: "run", direct: true, within: 0.6 }
+function lensPress(channel) = { $type: "line", text: $"body.press {channel} 1 0.1" }
+let lensRunRoute = {
+  name: "lens-run"
+  program: "walker"
+  chapters [
+    {
+      name: "the lens on before the first wall"
+      steps [
+        { $type: "pose", spawn: hero }
+        { $type: "rest", seconds: 2 }
+        lensPress("lens")
+        { $type: "rest", seconds: 1.5 }
+      ]
+    }
+    {
+      name: "through the rooms, a wall deeper at each of the first three"
+      steps: flatMap(range(0, length(lensWalls)), i => concat(
+        [lensDoor(lensWalls[i], 1), lensDoor(lensWalls[i], -1)],
+        ((i < 3) ? [lensPress("lensIn")] : [])
+      ))
+    }
+    {
+      name: "back through the rooms, a wall shallower at each of the last three"
+      steps: flatMap(range(0, length(lensWalls)), j => concat(
+        [lensDoor(lensWalls[(length(lensWalls) - 1) - j], -1), lensDoor(lensWalls[(length(lensWalls) - 1) - j], 1)],
+        ((j < 3) ? [lensPress("lensOut")] : [])
+      ))
+    }
+    {
+      name: "the lens off where the run began"
+      steps [
+        { $type: "go", point [0, 0, 6], pace: "run", direct: true, within: 0.6 }
+        { $type: "rest", seconds: 1 }
+        lensPress("lens")
+        { $type: "rest", seconds: 2 }
+      ]
+    }
+  ]
+}
+
+routes [lensRunRoute]

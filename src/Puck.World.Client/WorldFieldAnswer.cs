@@ -54,7 +54,7 @@ public sealed record WorldFieldQueryFamily(WorkKind Requests, WorkKind Skipped, 
     }
 }
 /// <summary>The presentation-side field queries' process totals (<c>world.counters world.field-queries</c>): the
-/// effectors' surface probes and the chase camera's clearance sweeps.</summary>
+/// effectors' surface probes, the chase camera's clearance sweeps and the view cuts' crossing walks.</summary>
 public static class WorldFieldQueryWork {
     /// <summary>The effector surface probes (<see cref="WorldEffectorSolver.TryProbeSurface"/>).</summary>
     public static WorldFieldQueryFamily Surface { get; } = new(
@@ -72,10 +72,19 @@ public static class WorldFieldQueryWork {
         Reused: new(name: "world.field-queries.clearance.reused", unit: "count", workClass: WorkClass.Pacing),
         Skipped: new(name: "world.field-queries.clearance.skipped", unit: "count", workClass: WorkClass.Pacing)
     );
+    /// <summary>The view cuts' walks of their centre rays through the walls (<see cref="WorldViewCut"/>).</summary>
+    public static WorldFieldQueryFamily Crossings { get; } = new(
+        Marched: new(name: "world.field-queries.crossings.marched", unit: "count", workClass: WorkClass.Pacing),
+        Projected: new(name: "world.field-queries.crossings.projected", unit: "count", workClass: WorkClass.Pacing),
+        Requests: new(name: "world.field-queries.crossings.requests", unit: "count", workClass: WorkClass.Pacing),
+        Reused: new(name: "world.field-queries.crossings.reused", unit: "count", workClass: WorkClass.Pacing),
+        Skipped: new(name: "world.field-queries.crossings.skipped", unit: "count", workClass: WorkClass.Pacing)
+    );
     /// <summary>Process totals; read twice to measure a window.</summary>
     public static WorkCounterSet Process { get; } = new(name: "world.field-queries", kinds: [
         Surface.Requests, Surface.Skipped, Surface.Reused, Surface.Projected, Surface.Marched,
         Clearance.Requests, Clearance.Skipped, Clearance.Reused, Clearance.Projected, Clearance.Marched,
+        Crossings.Requests, Crossings.Skipped, Crossings.Reused, Crossings.Projected, Crossings.Marched,
     ]);
 }
 /// <summary>

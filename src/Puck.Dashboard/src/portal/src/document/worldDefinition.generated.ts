@@ -6981,6 +6981,8 @@ export type WorldCameraBoom = {
   step: number;
 };
 
+export type WorldCameraHistory = "Kept" | "None";
+
 /**
  * An authored camera program — the ordered op list a rig resolves through every frame.
  */
@@ -7001,12 +7003,16 @@ export type WorldCameraProgram = {
    * The camera's optical scatter override; absent inherits the world.
    */
   bloom?: CameraBloom | null;
+  /**
+   * What temporal history the view keeps while this program frames it; absent keeps the view's own (Kept).
+   */
+  history?: WorldCameraHistory | null;
 };
 
 /**
  * One instruction in an authored camera program's ordered op list — the presentation-side pose algebra bodyMotionPrograms established for sim-side movement, promoted to cameras: an authored rig is an ordered list of these trivial ops rather than a bespoke closed motion/aim union, so a new camera behavior is authored data, never new engine code. This is the AUTHORING vocabulary only: Puck.World.Client.WorldCameraRigCompiler translates it to Puck.SdfVm.Views.SdfCameraOp and resolves each frame's bindings and subject poses, and Puck.SdfVm.Views.SdfCameraProgramEvaluator — which parses no document — walks the result. Floats throughout; presentation carries no fixed-point burden.
  */
-export type WorldCameraProgramOp = WorldCameraProgramOpAnchor | WorldCameraProgramOpOffset | WorldCameraProgramOpLookAt | WorldCameraProgramOpOrbit | WorldCameraProgramOpPath | WorldCameraProgramOpDynamics | WorldCameraProgramOpClampPitch | WorldCameraProgramOpFieldOfView | WorldCameraProgramOpBlend | WorldCameraProgramOpSelectProgram | WorldCameraProgramOpFirstPerson | WorldCameraProgramOpClearance | null;
+export type WorldCameraProgramOp = WorldCameraProgramOpAnchor | WorldCameraProgramOpOffset | WorldCameraProgramOpLookAt | WorldCameraProgramOpOrbit | WorldCameraProgramOpPath | WorldCameraProgramOpDynamics | WorldCameraProgramOpClampPitch | WorldCameraProgramOpFieldOfView | WorldCameraProgramOpBlend | WorldCameraProgramOpSelectProgram | WorldCameraProgramOpFirstPerson | WorldCameraProgramOpClearance | WorldCameraProgramOpCut | null;
 
 /**
  * Establishes the CURRENT subject — the pose Offset/Orbit place the eye relative to, and LookAt aims along the facing of when it names no subject of its own. Also re-seeds the eye at the resolved subject's own position (the "first person" default before any Offset/Orbit runs). At most one per program, and it must be the first operation when present; a program that omits it starts from Reference implicitly.
@@ -7122,6 +7128,37 @@ export type WorldCameraProgramOpClearance = {
    * The target the look migrates to as the boom compresses, in the axes of the preceding LookAt's target offset, which must name a subject; absent keeps the rest target.
    */
   closeTargetOffset?: DocumentVector3;
+  /**
+   * Gets this op's authored $type token — the one spelling a refusal, a read-back, and the document all use.
+   */
+  opcode?: string | null;
+};
+
+/**
+ * Cuts the view just past the Surface-th surface its centre ray crosses: the seat walks the ray from the eye through the static geometry it holds and moves the near plane to the far side of that surface plus Skin, so every wall before it is seen through and the geometry beyond draws as usual. The cut holds the wall it focuses while the ray still crosses that wall, so running and turning keep it steady: it takes another wall only when its wall leaves the line (no crossing within Hold of where the wall stood) or the surface number changes, and every such change eases on the program's Dynamics. With fewer surfaces on the line than asked for, it cuts past the last one; with none, or a surface number below one, it cuts nothing. The geometry seen through is the static field the client holds; what stands behind a wall draws only as the authority discloses it. At most one per program; read by a seat's camera (its chase rig, a camera mode's program, or a held framing's). Every parameter is a literal or a state.<row>[.<key>] binding. Distances are metres.
+ */
+export type WorldCameraProgramOpCut = {
+  $type?: "cut";
+  /**
+   * The surface the cut lies past, counted from the eye: one is the first wall, rounded to the nearest whole number.
+   */
+  surface: BindableScalar;
+  /**
+   * How far past the surface's far side the near plane lies, so the surface's own back is not drawn edge-on.
+   */
+  skin: BindableScalar;
+  /**
+   * The farthest the centre ray is walked; a wall beyond it is never cut.
+   */
+  reach: BindableScalar;
+  /**
+   * How far the focused wall's far side may move along the ray between two frames, past what the eye's own travel explains, and still be the same wall.
+   */
+  hold: BindableScalar;
+  /**
+   * The field of view, in radians, the view is heading to (a zoom's stored target, .$target), which the residency is asked to make ready with the cut's own goal before the view eases onto them; absent leads with the drawn field of view.
+   */
+  leadFieldOfView?: BindableScalar;
   /**
    * Gets this op's authored $type token — the one spelling a refusal, a read-back, and the document all use.
    */
@@ -15961,6 +15998,10 @@ export type WorldSeatFraming = {
    * The framing's near-plane distance from its eye, in world units, so nothing nearer draws (a seated avatar between the eye and what it frames); zero keeps the camera's own. Non-negative.
    */
   near?: number;
+  /**
+   * Whether the seat's live look turns the row's program, as it turns a camera mode's: its orbits add the look to their angles and a look-at with no subject looks where the seat looks, so a player aims the framing (a first-person view the player runs about in). false, the default, holds the program at its authored angles.
+   */
+  look?: boolean;
 };
 
 export type WorldSeatGyro = {

@@ -224,6 +224,12 @@ public sealed class WorldValueDomainLawTests {
         [WorldValueFields.ClearanceNearMargin] = Clear(member: "nearMargin", author: static (c, s) => c with { NearMargin = s }),
         [WorldValueFields.ClearanceRetractionSkin] = Clear(member: "retractionSkin", author: static (c, s) => c with { RetractionSkin = s }),
         [WorldValueFields.ClearanceObstructedTargetSkin] = Clear(member: "obstructedTargetSkin", author: static (c, s) => c with { ObstructedTargetSkin = s }),
+        // A cut op reaches the camera as one record the seat's cut reads, so the validator's judgement is the law for each
+        // of its scalars.
+        [WorldValueFields.CutSkin] = CutCase(member: "skin", author: static (c, s) => c with { Skin = s }),
+        [WorldValueFields.CutReach] = CutCase(member: "reach", author: static (c, s) => c with { Reach = s }),
+        [WorldValueFields.CutHold] = CutCase(member: "hold", author: static (c, s) => c with { Hold = s }),
+        [WorldValueFields.CutLeadFieldOfView] = CutCase(member: "leadFieldOfView", author: static (c, s) => c with { LeadFieldOfView = s }),
         [WorldValueFields.MarkerRingAlpha] = Marker(author: s => new WorldMarkerStyle(ChipAlpha: 0.9f, Size: 12f, RingAlpha: s, RingColor: new BindableColor(Raw: "#9BA3AB")), present: static a => a.Ring, member: "ringAlpha"),
         [WorldValueFields.HapticLow] = Haptic(author: s => new WorldHapticRow(Id: "beat", Low: s, High: 0.25f, DurationSeconds: 0.1f), field: WorldValueFields.HapticLow, member: "low", read: static row => row.Low),
         [WorldValueFields.HapticHigh] = Haptic(author: s => new WorldHapticRow(Id: "beat", Low: 0.25f, High: s, DurationSeconds: 0.1f), field: WorldValueFields.HapticHigh, member: "high", read: static row => row.High),
@@ -292,6 +298,26 @@ public sealed class WorldValueDomainLawTests {
             ))],
         },
         Controls: controls,
+        Path: $"cameras[0].rig.operations[1].{member}"
+    );
+    // A cut whose every scalar is a valid literal, the one the cases vary a field of.
+    private static WorldCameraProgramOp.Cut CutBase => new(
+        Surface: new BindableScalar(literal: 1f),
+        Skin: new BindableScalar(literal: 0.1f),
+        Reach: new BindableScalar(literal: 20f),
+        Hold: new BindableScalar(literal: 0.5f)
+    );
+    private static Case CutCase(string member, Func<WorldCameraProgramOp.Cut, BindableScalar, WorldCameraProgramOp.Cut> author) => new(
+        Author: s => Fixtures.BuildDocument() with {
+            CamerasRaw = [Camera(name: "probe", rig: new WorldCameraProgram(
+                Name: "probe-rig",
+                Operations: [
+                    new WorldCameraProgramOp.FieldOfView(FieldOfViewRadians: LowFov),
+                    author(arg1: CutBase, arg2: s),
+                ],
+                Version: WorldCameraProgram.CurrentVersion
+            ))],
+        },
         Path: $"cameras[0].rig.operations[1].{member}"
     );
     private static string Key(WorldValueField field) => $"{field.Owner.Name}.{field.Member}";

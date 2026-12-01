@@ -319,6 +319,91 @@ internal static class SdfFieldMarch {
             SdfQueryWork.ProcessWork.Add(amount: failedSamples, kind: SdfQueryWork.FailedSamples);
         }
     }
+    // The union of two exact fields: the lesser distance and the nearer surface's material, the field a set of parts
+    // answers as one (a static field's fixed and responding parts). Either part may decline a point; the union declines
+    // it only when both do.
+    internal readonly struct UnionSampler(IFieldEvaluator first, IFieldEvaluator? second) : ISdfMarchSampler {
+        public bool TrySample(FixedPosition position, FixedQ4816 radius, out FixedQ4816 distance, out int material, out bool exact) {
+            exact = true;
+
+            var found = first.TryDistance(distance: out distance, material: out material, position: position);
+
+            if ((second is not null) && second.TryDistance(distance: out var other, material: out var otherMaterial, position: position) && (!found || (other < distance))) {
+                distance = other;
+                material = otherMaterial;
+                found = true;
+            }
+            return found;
+        }
+    }
+
+    // The surfaces a point ray crosses, nearest first: each solid interval the ray passes through, from the distance it
+    // enters to the distance it leaves. The same field, accept band and Lipschitz advance as Run, lowered to an interval
+    // walk: outside a solid the ray advances by the scaled field and enters where the raw field falls within HitEpsilon;
+    // inside one it advances by the scaled magnitude of the (negative) field, which no surface lies nearer than, and leaves
+    // where the raw field climbs past HitEpsilon. Both advances are floored at HitEpsilon, so a solid thinner than the band
+    // the march already calls contact may be stepped over, and an exit is placed within HitEpsilon past the true one. A ray
+    // that starts inside a solid enters it at zero. A solid the ray is still inside at maxDistance ends there and is marked
+    // open. The walk stops early, keeping what it found, when the buffer fills, a sample fails, or the sample budget
+    // (Run's per-march budget once per crossing the buffer holds, and once more for the open stretch after them) runs out.
+    internal static int Crossings<TSampler>(ref TSampler sampler, FixedPosition origin, FixedVector3 direction, FixedQ4816 maxDistance, FixedQ4816 stepScale, int budget, Span<SdfRayCrossing> crossings)
+        where TSampler : struct, ISdfMarchSampler {
+        var samples = 0;
+        var failed = 0;
+        var count = 0;
+
+        SdfQueryWork.ProcessWork.Count(kind: SdfQueryWork.Marches);
+
+        try {
+            var unit = direction.Normalize();
+
+            if ((unit == FixedVector3.Zero) || (maxDistance <= FixedQ4816.Zero) || crossings.IsEmpty) {
+                return 0;
+            }
+
+            var traveled = FixedQ4816.Zero;
+            var inside = false;
+            var enter = FixedQ4816.Zero;
+            var enterMaterial = 0;
+            var total = (((long)budget) * (crossings.Length + 1L));
+
+            while (samples < total) {
+                samples++;
+                if (!sampler.TrySample(distance: out var field, exact: out _, material: out var material, position: (origin + (unit * traveled)), radius: FixedQ4816.Zero)) {
+                    failed++;
+                    break;
+                }
+                if (!inside) {
+                    if (field <= HitEpsilon) {
+                        inside = true;
+                        enter = traveled;
+                        enterMaterial = material;
+                    }
+                } else if (field > HitEpsilon) {
+                    crossings[count++] = new SdfRayCrossing(Enter: enter, Exit: traveled, Material: enterMaterial, Open: false);
+                    inside = false;
+                    if (count == crossings.Length) {
+                        return count;
+                    }
+                }
+                if (traveled >= maxDistance) {
+                    break;
+                }
+
+                var advance = FixedQ4816.Max(x: ScaleDistanceDown(distance: FixedQ4816.Abs(value: field), scale: stepScale), y: HitEpsilon);
+
+                traveled = FixedQ4816.Min(x: (traveled + advance), y: maxDistance);
+            }
+            if (inside) {
+                crossings[count++] = new SdfRayCrossing(Enter: enter, Exit: traveled, Material: enterMaterial, Open: true);
+            }
+            return count;
+        } finally {
+            SdfQueryWork.ProcessWork.Add(amount: samples, kind: SdfQueryWork.Samples);
+            SdfQueryWork.ProcessWork.Add(amount: (samples - failed), kind: SdfQueryWork.ExactSamples);
+            SdfQueryWork.ProcessWork.Add(amount: failed, kind: SdfQueryWork.FailedSamples);
+        }
+    }
     // Both operands are non-negative on every call. FixedQ4816 multiplication rounds to nearest, which can round a
     // Lipschitz lower bound UP by half a tick and thereby authorize an unproved advance. This directed product floors
     // the widened raw value so the fixed result remains a lower bound. Scale is in [0,1], so the narrowed quotient

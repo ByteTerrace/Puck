@@ -4692,6 +4692,50 @@
       "additionalProperties": false,
       "title": "WorldCameraProgramOpClearance"
     },
+    "WorldCameraProgramOpCut": {
+      "description": "Cuts the view just past the Surface-th surface its centre ray crosses: the seat walks the ray from the eye through the static geometry it holds and moves the near plane to the far side of that surface plus Skin, so every wall before it is seen through and the geometry beyond draws as usual. The cut holds the wall it focuses while the ray still crosses that wall, so running and turning keep it steady: it takes another wall only when its wall leaves the line (no crossing within Hold of where the wall stood) or the surface number changes, and every such change eases on the program\u0027s Dynamics. With fewer surfaces on the line than asked for, it cuts past the last one; with none, or a surface number below one, it cuts nothing. The geometry seen through is the static field the client holds; what stands behind a wall draws only as the authority discloses it. At most one per program; read by a seat\u0027s camera (its chase rig, a camera mode\u0027s program, or a held framing\u0027s). Every parameter is a literal or a state.\u003Crow\u003E[.\u003Ckey\u003E] binding. Distances are metres.",
+      "properties": {
+        "$type": {
+          "const": "cut"
+        },
+        "surface": {
+          "$ref": "#/$defs/BindableScalar",
+          "description": "The surface the cut lies past, counted from the eye: one is the first wall, rounded to the nearest whole number."
+        },
+        "skin": {
+          "$ref": "#/$defs/BindableScalar",
+          "description": "How far past the surface\u0027s far side the near plane lies, so the surface\u0027s own back is not drawn edge-on."
+        },
+        "reach": {
+          "$ref": "#/$defs/BindableScalar",
+          "description": "The farthest the centre ray is walked; a wall beyond it is never cut."
+        },
+        "hold": {
+          "$ref": "#/$defs/BindableScalar",
+          "description": "How far the focused wall\u0027s far side may move along the ray between two frames, past what the eye\u0027s own travel explains, and still be the same wall."
+        },
+        "leadFieldOfView": {
+          "$ref": "#/$defs/BindableScalar",
+          "description": "The field of view, in radians, the view is heading to (a zoom\u0027s stored target, .$target), which the residency is asked to make ready with the cut\u0027s own goal before the view eases onto them; absent leads with the drawn field of view.",
+          "default": null
+        },
+        "opcode": {
+          "description": "Gets this op\u0027s authored $type token \u2014 the one spelling a refusal, a read-back, and the document all use.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "surface",
+        "skin",
+        "reach",
+        "hold"
+      ],
+      "additionalProperties": false,
+      "title": "WorldCameraProgramOpCut"
+    },
     "WorldCameraProgramOp": {
       "description": "One instruction in an authored camera program\u0027s ordered op list \u2014 the presentation-side pose algebra bodyMotionPrograms established for sim-side movement, promoted to cameras: an authored rig is an ordered list of these trivial ops rather than a bespoke closed motion/aim union, so a new camera behavior is authored data, never new engine code. This is the AUTHORING vocabulary only: Puck.World.Client.WorldCameraRigCompiler translates it to Puck.SdfVm.Views.SdfCameraOp and resolves each frame\u0027s bindings and subject poses, and Puck.SdfVm.Views.SdfCameraProgramEvaluator \u2014 which parses no document \u2014 walks the result. Floats throughout; presentation carries no fixed-point burden.",
       "type": [
@@ -4737,6 +4781,9 @@
         },
         {
           "$ref": "#/$defs/WorldCameraProgramOpClearance"
+        },
+        {
+          "$ref": "#/$defs/WorldCameraProgramOpCut"
         }
       ],
       "title": "WorldCameraProgramOp"
@@ -4745,6 +4792,18 @@
       "type": "array",
       "items": {
         "$ref": "#/$defs/WorldCameraProgramOp"
+      }
+    },
+    "WorldCameraHistory": {
+      "enum": [
+        "Kept",
+        "None",
+        null
+      ],
+      "title": "WorldCameraHistory",
+      "x-enumDescriptions": {
+        "Kept": "The view keeps its temporal history: it jitters and resolves its samples over frames, and a pixel a cut uncovers starts its history afresh, because every history read is validated against the surface the pixel shows now.",
+        "None": "The view keeps no temporal history while the program frames it: it renders its view\u0027s non-temporal passes, with no jitter, resolve history, stationary window, reflection reuse or probe reuse, so nothing is computed and discarded. Entering and leaving the program changes the view\u0027s pass graph."
       }
     },
     "WorldAnchorNonNullable": {
@@ -14443,6 +14502,11 @@
         "bloom": {
           "$ref": "#/$defs/CameraBloom",
           "description": "The camera\u0027s optical scatter override; absent inherits the world.",
+          "default": null
+        },
+        "history": {
+          "$ref": "#/$defs/WorldCameraHistory",
+          "description": "What temporal history the view keeps while this program frames it; absent keeps the view\u0027s own (Kept).",
           "default": null
         }
       },
