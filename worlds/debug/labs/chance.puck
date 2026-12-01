@@ -15,7 +15,7 @@
 //      16-card 4-suit deck shuffled with a `Stratified` dealer stream;
 //   3. Fraction display table (navy felt, [2.6, 0, -3]): `simplestFraction` and `simplestRatio` paired with exact
 //      `odds(...)` and `bagOdds(...)` channels, bound onto a live HUD display panel reading "1 in 6 (5 to 1)",
-//      "1 in 11 (10 to 1)", and "3 in 5 (2 to 3)".
+//      "1 in 11 (10 to 1)", and "2 in 5 (3 to 2)".
 
 schema: "puck.world.definition.v1"
 basis: "../stage"
@@ -211,23 +211,21 @@ spreadLootStreamRules(prefix: "loot", streamTag: "Ld", maxDraws: 1000, batch: 5)
 spreadLootStreamRules(prefix: "loot", streamTag: "Strat", maxDraws: 1000, batch: 5)
 
 rule "loot-spawn-step" {
+  // Boot already filled `lootSpawnSite` with net index 0; record each index 0..15 before advancing to the next.
   local px = pairX(lootSpawnSite)
   local py = pairY(lootSpawnSite)
   local cell = (px / 16) * 4 + (py / 16)
   when lootSpawnStats.done == 0 and lootSpawnStats.draws < 16
   mode: Level
-  if lootSpawnStats.primed == 1 {
-    lootSpawnGrid[cell] += 1
-    if lootSpawnGrid[cell] == 1 {
-      lootSpawnStats.covered += 1
-    }
-    lootSpawnStats.lastX = px
-    lootSpawnStats.lastY = py
-    lootSpawnStats.draws += 1
+  lootSpawnGrid[cell] += 1
+  if lootSpawnGrid[cell] == 1 {
+    lootSpawnStats.covered += 1
   }
+  lootSpawnStats.lastX = px
+  lootSpawnStats.lastY = py
+  lootSpawnStats.draws += 1
   if lootSpawnStats.draws < 16 {
     generate(row: lootSpawnSite)
-    lootSpawnStats.primed = 1
   } else {
     lootSpawnStats.done = 1
   }
