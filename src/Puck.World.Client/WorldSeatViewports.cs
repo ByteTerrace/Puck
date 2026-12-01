@@ -18,6 +18,12 @@ public readonly record struct WorldSeatView(
     uint Width,
     uint Height
 ) {
+    /// <summary>Gets the resolved camera source: seat, framing or override.</summary>
+    public string Source { get; init; } = "seat";
+    /// <summary>Gets the authored camera name when a named camera supplies the view.</summary>
+    public string? CameraName { get; init; }
+    /// <summary>Gets the point the render camera was aimed at when it was composed.</summary>
+    public Vector3 Target { get; init; }
     /// <summary>Gets the exact rendered producer for this seat, or null until the presenter publishes one.</summary>
     public string? RenderInstance { get; init; }
     /// <summary>Gets whether <see cref="Camera"/> is the seat's own first-person eye, unmoved by anything that takes
@@ -120,7 +126,10 @@ public sealed class WorldSeatViewports {
     /// <param name="renderInstance">The producer that rendered this view, used by presentation picking.</param>
     /// <param name="aimsByEye">Whether <paramref name="camera"/> is the seat's own first-person eye
     /// (<see cref="WorldSeatView.AimsByEye"/>).</param>
-    public void Publish(int slot, NormalizedRect region, in CameraSnapshot camera, uint width, uint height, string? renderInstance = null, bool aimsByEye = false) {
+    /// <param name="source">The resolved camera source.</param>
+    /// <param name="cameraName">The camera row's name, when named.</param>
+    /// <param name="target">The point the resolved camera was aimed at.</param>
+    public void Publish(int slot, NormalizedRect region, in CameraSnapshot camera, uint width, uint height, string? renderInstance = null, bool aimsByEye = false, string source = "seat", string? cameraName = null, Vector3 target = default) {
         if (((uint)slot) < ((uint)m_seats.Length)) {
             m_seats[slot] = new WorldSeatView(
                 Camera: camera,
@@ -128,7 +137,7 @@ public sealed class WorldSeatViewports {
                 Present: true,
                 Region: region,
                 Width: width
-            ) { AimsByEye = aimsByEye, RenderInstance = renderInstance };
+            ) { AimsByEye = aimsByEye, RenderInstance = renderInstance, Source = source, CameraName = cameraName, Target = target };
         }
     }
     /// <summary>Publishes the live OS client-area extent — the space pointer positions arrive in, distinct from the

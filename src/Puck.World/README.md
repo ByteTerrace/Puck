@@ -584,9 +584,12 @@ continues. Its full control table is
 `views.seatRig` authors framing, `views.seatControl` authors the
 world's `World|Body` yaw reference and pitch envelope, and
 `seatDefaults.seatCameraFeel` authors portable sensitivity/inversion/arming/rate.
-`world.view.camera [player] [full|<key>,<key>...]` reads the same seat-owned state movement and both
-local/travel renderers use: by default tick, view, eye, target, yaw, pitch, fov,
-mode, fade and clearance; `full` every field; a key list just those.
+`world.view.camera [player] [full|<key>,<key>...]` reads the last composed
+camera's eye, target, forward direction and vertical field of view. The
+`source` is `seat`, `framing` or `override`. The `camera` field names an
+authored camera or `$operator` when one supplies the view. The seat's yaw and
+pitch still describe its controls. Use `full` for every field or pass a list
+of keys to read just those fields.
 
 A seat's camera reads its rig from the document of the authority the seat is
 routed to, and a rig operand bound to `state.<row>[.<key>]` reads that same
