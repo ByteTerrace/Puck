@@ -11,7 +11,10 @@ namespace Puck.World.Server;
 /// <param name="ElapsedTicks">The engine ticks of the move already travelled.</param>
 /// <param name="ExitVelocity">The planar velocity, in world units per second, an exclusive move hands the body on the
 /// tick it ends; zero leaves it at rest.</param>
-public readonly record struct WorldTimedBodyMove(FixedTimedMove Motion, FixedQ4816 StartYaw, ulong ElapsedTicks, FixedVector3 ExitVelocity = default) {
+/// <param name="Owed">The travel, in world units, an exclusive move's earlier steps proposed and contact withheld,
+/// proposed again with the next step's so the move still arrives where its path ends once the way clears.</param>
+public readonly record struct WorldTimedBodyMove(FixedTimedMove Motion, FixedQ4816 StartYaw, ulong ElapsedTicks, FixedVector3 ExitVelocity = default,
+    FixedVector3 Owed = default) {
     internal bool IsActive => (Motion.DurationTicks != 0);
 
     internal (FixedVector3 Displacement, FixedQ4816 RelativeYaw, ulong Elapsed) SampleStep(ulong stepTicks) {
@@ -33,6 +36,7 @@ public readonly record struct WorldTimedBodyMove(FixedTimedMove Motion, FixedQ48
         writer.WriteFixedVector(value: move.Motion.Arc);
         writer.WriteBoolean(value: move.Motion.Exclusive);
         writer.WriteFixedVector(value: move.ExitVelocity);
+        writer.WriteFixedVector(value: move.Owed);
     }
 
     internal static WorldTimedBodyMove Read(ref WireReader reader) {
@@ -47,11 +51,13 @@ public readonly record struct WorldTimedBodyMove(FixedTimedMove Motion, FixedQ48
         var arc = reader.ReadFixedVector();
         var exclusive = reader.ReadBoolean();
         var exitVelocity = reader.ReadFixedVector();
+        var owed = reader.ReadFixedVector();
         if ((elapsed >= duration) || !Enum.IsDefined(curve)) {
             reader.Fail(detail: "invalid timed move continuation", refusal: WireRefusal.PayloadMalformed);
             return default;
         }
-        return new(Motion: new(displacement, yaw, duration, curve, arc, exclusive), StartYaw: startYaw, ElapsedTicks: elapsed, ExitVelocity: exitVelocity);
+        return new(Motion: new(displacement, yaw, duration, curve, arc, exclusive), StartYaw: startYaw, ElapsedTicks: elapsed, ExitVelocity: exitVelocity,
+            Owed: owed);
     }
 }
 
@@ -119,7 +125,12 @@ public sealed partial class WorldBody {
             ClearBallisticTangent();
             m_grounded = false;
         }
-        if (!FixedVector3.TryAdd(scratch.NextPosition, sample.Displacement, out var nextPosition)
+        var step = sample.Displacement;
+        if (m_timedMove.Motion.Exclusive && !FixedVector3.TryAdd(step, m_timedMove.Owed, out step)) {
+            NoteSweepRefusal(refusal: ContactRefusal.UnrepresentableSweep);
+            return false;
+        }
+        if (!FixedVector3.TryAdd(scratch.NextPosition, step, out var nextPosition)
             || !FixedVector3.TrySubtract(nextPosition, m_position, out _)) {
             NoteSweepRefusal(refusal: ContactRefusal.UnrepresentableSweep);
             return false;
@@ -144,5 +155,15 @@ public sealed partial class WorldBody {
             m_timedMove = m_timedMove with { ElapsedTicks = sample.Elapsed };
         }
         return true;
+    }
+
+    // An exclusive move's step is the path's own travel plus what contact withheld before, so travel a face or an edge
+    // stops (a mantle's arc meeting the top it pulls over) is owed until the way clears, and the move arrives where its
+    // path ends, which its contact query proved can be stood on. Runs after the contact resolve, with the position the
+    // proposal aimed at; a finished move owes nothing.
+    private void SettleTimedMove(in FixedVector3 proposed, in FixedVector3 resolved) {
+        if (!m_timedMove.IsActive || !m_timedMove.Motion.Exclusive) { return; }
+
+        m_timedMove = m_timedMove with { Owed = (proposed - resolved) };
     }
 }
