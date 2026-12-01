@@ -7,12 +7,29 @@ using Puck.Hosting.Jobs;
 namespace Puck.World.Transpiler;
 
 public sealed partial class WorldCompileSession {
-    private T? ReadPersisted<T>(string key, Func<BinaryReader, T> read, string? identity = null) where T : class {
+    // Reads an entry back when it is whole and is this identity's entry for this key. `stands`, when given, reads the
+    // input facts the entry begins with and answers whether they still hold; it is asked before the entry is read whole
+    // or its digest checked, so an entry whose inputs moved costs the read of its facts, never of its body. A fact read
+    // from a damaged entry can only fail to hold, and a damaged entry whose facts happen to hold fails its digest after.
+    private T? ReadPersisted<T>(string key, Func<BinaryReader, T> read, string? identity = null, Func<BinaryReader, bool>? stands = null) where T : class {
         identity ??= CompilerIdentity;
         if (EntryPath(identity: identity, key: key) is not { } path) { return null; }
         try {
             if (!File.Exists(path: path)) { return null; }
-            var bytes = File.ReadAllBytes(path: path);
+            byte[] bytes;
+
+            using (var file = new FileStream(path: path, mode: FileMode.Open, access: FileAccess.Read, share: FileShare.Read, bufferSize: 4096)) {
+                if (stands is not null) {
+                    using var prefix = new BinaryReader(file, Encoding.UTF8, leaveOpen: true);
+                    Span<byte> magic = stackalloc byte[Magic.Length];
+
+                    prefix.BaseStream.ReadExactly(buffer: magic);
+                    if (!magic.SequenceEqual(other: Magic) || (prefix.ReadString() != identity) || (prefix.ReadString() != key) || !stands(arg: prefix)) { return null; }
+                    file.Position = 0;
+                }
+                bytes = new byte[file.Length];
+                file.ReadExactly(buffer: bytes);
+            }
 
             if (bytes.Length < (Magic.Length + 32)) { return null; }
             var body = bytes.AsSpan(0, (bytes.Length - 32));

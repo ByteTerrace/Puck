@@ -50,6 +50,22 @@ public static partial class DocumentLowering {
     [ThreadStatic]
     private static string? EvaluatedField;
 
+    // Whether a value evaluated now for `fieldKey` is entered within the evaluation of that same field, which checks its
+    // dimension once (Evaluate): part of what a kept evaluation is keyed by.
+    internal static bool EntersOwnField(string? fieldKey) => (EvaluatingField && string.Equals(a: EvaluatedField, b: fieldKey, comparisonType: StringComparison.Ordinal));
+    // The field being evaluated on this thread, for a kept evaluation's record of a read, and the scope that reads again
+    // as it was read.
+    internal static (bool Evaluating, string? Field) FieldState => (EvaluatingField, EvaluatedField);
+    internal static FieldStateScope InFieldState((bool Evaluating, string? Field) state) {
+        var outer = (EvaluatingField, EvaluatedField);
+
+        (EvaluatingField, EvaluatedField) = state;
+        return new FieldStateScope(outer: outer);
+    }
+    internal readonly struct FieldStateScope((bool Evaluating, string? Field) outer) : IDisposable {
+        public void Dispose() => (EvaluatingField, EvaluatedField) = outer;
+    }
+
     /// <summary>Evaluates an expression and says whether the result is owned: a value this evaluation built from
     /// nothing any binding, cache or vocabulary holds, every node beneath it included, so it can go into a container
     /// as it stands. Everything else is borrowed, and a container takes a copy
@@ -94,7 +110,11 @@ public static partial class DocumentLowering {
             fieldKey: fieldKey,
             scope: scope,
             value: out var specialized
-        )) { return specialized; }
+        )) {
+            // What a vocabulary's own lowering reads is its own, so no kept evaluation's record can hold it.
+            if (DocumentKeptEvaluations.Recording) { DocumentKeptEvaluations.Taint(); }
+            return specialized;
+        }
 
         owned = true;
 
@@ -476,7 +496,9 @@ public static partial class DocumentLowering {
                     }
                     // A call that is no compile-time function and no arm the vocabulary declares anywhere would reach the
                     // document as an arm nothing reads, and fail far from here; it is refused at the call instead, by
-                    // name, with no alias taken (`min` is not `minimum`).
+                    // name, with no alias taken (`min` is not `minimum`). Whether a template bears the name is no read
+                    // a kept evaluation's record holds.
+                    if ((arm is null) && DocumentKeptEvaluations.Recording) { DocumentKeptEvaluations.Taint(); }
                     if (
                         (arm is null) &&
                         !scope.Templates.ContainsKey(key: call.Name) &&
@@ -728,6 +750,7 @@ public static partial class DocumentLowering {
             ), span: span);
             return refused;
         }
+        if (DocumentKeptEvaluations.Recording) { DocumentKeptEvaluations.NoteExpansion(declaration: function); }
         try {
             return expand();
         } finally {
@@ -766,13 +789,27 @@ public static partial class DocumentLowering {
     }
 
     // A call of a function at compile time: the body evaluated in its scope with each parameter bound to its argument
-    // (BodyScope).
+    // (BodyScope), through the door that serves a call kept from an earlier evaluation with the same arguments.
     private static JsonNode? CallFunction(CallExpressionNode call, DocumentCallable callee, string? fieldKey, DocumentScope scope) {
-        if (BodyScope(call: call, callee: callee, scope: scope) is not { } body) {
+        if ((BindFunctionArguments(arguments: call.Arguments, name: call.Name, parameters: callee.Parameters, scope: scope, span: call.Span) is not { } bound) ||
+            (BindArguments(bind: null, bound: bound, builtinName: null, call: call, callee: callee, functions: out var functions, scope: scope) is not { } values)) {
             return null;
         }
-        return InlineCall(call, callee, scope, () => EvaluateValue(expr: callee.Body, fieldKey: fieldKey, scope: body), null);
+        return DocumentKeptEvaluations.Call(
+            arguments: ((functions is null) ? values : null),
+            callee: callee,
+            caller: scope,
+            evaluate: () => {
+                var body = BodyOf(bind: null, bound: bound, call: call, callee: callee, functions: functions, scope: scope, values: values);
+
+                return InlineCall(call, callee, scope, () => EvaluateValue(expr: callee.Body, fieldKey: fieldKey, scope: body), null);
+            },
+            fieldKey: fieldKey
+        );
     }
+    // Whether `function` is being expanded where `scope` reads (ExpandFunction): a call of it there would recur.
+    internal static bool IsExpanding(DocumentScope scope, SyntaxNode function) =>
+        ((scope.Annotations.GetValueOrDefault(key: CallingFunctionsKey) is HashSet<SyntaxNode> calling) && calling.Contains(item: function));
 
     /// <summary>Gets the position the value being lowered fills, in the vocabulary's own terms.</summary>
     /// <param name="scope">The lowering scope.</param>
@@ -808,16 +845,23 @@ public static partial class DocumentLowering {
             return JsonValue.Create(value: word.Name);
         }
 
-        return AtValuePointer(scope: scope, pointer: sourcePointer, indexOffset: sourceIndexOffset, lower: () => At(
-            context: scope.Vocabulary.MemberContext(context: holder, memberName: memberName),
-            lower: static member => member.Scope.Vocabulary.NormalizeMemberValue(
-                form: member.Form,
+        // Static lambdas over the member's state, so lowering a member builds no closure.
+        return AtValuePointer(
+            indexOffset: sourceIndexOffset,
+            lower: static member => At(
+                context: member.Scope.Vocabulary.MemberContext(context: member.Holder, memberName: member.MemberName),
+                lower: static member => member.Scope.Vocabulary.NormalizeMemberValue(
+                    form: member.Form,
+                    scope: member.Scope,
+                    value: LowerValue(expr: Operand(form: member.Form, value: member.Value), fieldKey: member.FieldKey, scope: member.Scope)
+                ),
                 scope: member.Scope,
-                value: LowerValue(expr: Operand(form: member.Form, value: member.Value), fieldKey: member.FieldKey, scope: member.Scope)
+                state: member
             ),
+            pointer: sourcePointer,
             scope: scope,
-            state: (Scope: scope, Form: form, Value: value, FieldKey: fieldKey)
-        ));
+            state: (Scope: scope, Form: form, Value: value, FieldKey: fieldKey, Holder: holder, MemberName: memberName)
+        );
     }
     /// <summary>Runs <paramref name="lower"/> with <paramref name="context"/> as the position its values fill.</summary>
     /// <typeparam name="T">What <paramref name="lower"/> returns.</typeparam>
@@ -851,6 +895,8 @@ public static partial class DocumentLowering {
 
         var outer = MemberContext(scope: scope);
 
+        // A position the vocabulary reads more than its identity at makes what lowers there no kept evaluation's.
+        if (DocumentKeptEvaluations.Recording && !scope.Vocabulary.KeepsAt(context: context)) { DocumentKeptEvaluations.Taint(); }
         scope.Annotations[MemberContextKey] = context;
 
         try {

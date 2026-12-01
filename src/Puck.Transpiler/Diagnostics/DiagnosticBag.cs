@@ -47,6 +47,9 @@ public sealed class DiagnosticBag : IReadOnlyList<Diagnostic> {
 
     /// <summary>Gets the count of diagnostics in the bag.</summary>
     public int Count => m_diagnostics.Count;
+    /// <summary>Gets how many reports the bag has taken, each one counted whether or not it held an equal report
+    /// already: what tells an evaluation that reported a fault from one that reported none.</summary>
+    public long Reported { get; private set; }
     /// <summary>Gets whether any error-level diagnostics have been reported.</summary>
     public bool HasErrors => m_diagnostics.Exists(match: d => (d.Severity == DiagnosticSeverity.Error));
     /// <summary>Gets whether any warning-level diagnostics have been reported.</summary>
@@ -178,6 +181,7 @@ public sealed class DiagnosticBag : IReadOnlyList<Diagnostic> {
     /// <exception cref="ArgumentNullException"><paramref name="diagnostic"/> is <see langword="null"/>.</exception>
     public void Report(Diagnostic diagnostic) {
         ArgumentNullException.ThrowIfNull(diagnostic);
+        Reported++;
         if ((diagnostic.SourcePath is null) && (m_activeSourcePath is not null)) {
             diagnostic = (diagnostic with {
                 Related = (diagnostic.Related ?? m_activeRelated),

@@ -17,10 +17,21 @@ public interface IDocumentVocabulary {
     /// <param name="fieldKey">The destination field.</param>
     /// <param name="value">The schema's JSON representation.</param>
     /// <returns>Whether this vocabulary owns the field's value semantics.</returns>
+    /// <remarks>An answer of <see langword="true"/> keeps the value out of every kept evaluation
+    /// (<see cref="DocumentKeptEvaluations"/>). An answer of <see langword="false"/> must rest on nothing but the
+    /// expression's syntax, the field, the position (<see cref="KeepsAt"/>) and bindings read through the scope, which
+    /// is what a kept evaluation's record holds.</remarks>
     bool TryLowerValue(ExpressionNode expression, DocumentScope scope, string? fieldKey, out JsonNode? value) {
         value = null;
         return false;
     }
+    /// <summary>Returns whether a value lowered at <paramref name="context"/> rests on nothing of the position but its
+    /// identity, so an evaluation that lowers there may be kept for a later compile
+    /// (<see cref="DocumentKeptEvaluations"/>): a position whose lowering reads compile state of its own (pool
+    /// bindings, a document's directory) is not.</summary>
+    /// <param name="context">The position, in the vocabulary's own terms, or <see langword="null"/> for none.</param>
+    /// <returns><see langword="true"/> when an evaluation lowering there may be kept.</returns>
+    bool KeepsAt(object? context) => true;
     /// <summary>Returns the physical dimension a field of this document carries, governing which unit suffixes its
     /// values admit and what they convert to.</summary>
     /// <param name="fieldKey">The bare property name, or the qualified <c>call.argument</c> key.</param>
@@ -172,7 +183,7 @@ public sealed partial class DocumentScope {
         arguments: new(),
         basePath: basePath,
         budget: new(),
-        constants: new DocumentBindings<ExpressionNode>().With(bindings: (constants ?? [])),
+        constants: new DocumentBindings<ExpressionNode>().With(bindings: (constants ?? [])).AsDocumentLevel(),
         currentPointer: currentPointer,
         diagnostics: (diagnostics ?? new DiagnosticBag()),
         evaluating: new(comparer: StringComparer.Ordinal),
@@ -265,6 +276,9 @@ public sealed partial class DocumentScope {
 
     /// <summary>Gets the work budget shared by every scope of this compilation.</summary>
     public DocumentEvaluationBudget Budget { get; init; }
+    // Whether this scope's names resolve in the document's own constants: a document-level declaration's scope, whose
+    // evaluation a later compile may be served (DocumentKeptEvaluations).
+    internal bool ReadsDocumentConstants => Constants.IsDocumentLevel;
 
     /// <summary>Binds <paramref name="name"/> to a constant whose value no read may take: a name the vocabulary knows
     /// but cannot give one value, such as a bare enum member two enums declare. The name still reads as bound, so a
@@ -337,6 +351,8 @@ public sealed partial class DocumentScope {
     /// <param name="value">The let's value expression.</param>
     /// <returns>The defining source path, or <see langword="null"/> for a let this source declares.</returns>
     public static string? DefinitionPathOf(ExpressionNode value) => (ConstantSources.TryGetValue(key: value, value: out var path) ? path : null);
+    // Whether a bound expression is a binding no read may take the value of (BindRefused).
+    internal static bool IsRefusedBinding(ExpressionNode expression) => RefusedBindings.TryGetValue(key: expression, value: out _);
 
     internal void BindArgument(string name, ExpressionNode expression, DocumentScope caller) {
         Constants[name] = expression;
@@ -376,6 +392,7 @@ public sealed partial class DocumentScope {
         }
         if (!Constants.TryGetValue(
             key: name,
+            serial: out var serial,
             value: out var expression
         )) {
             // The language's named constants sit outside every scope, so a binding of the same name hides one.
@@ -392,16 +409,34 @@ public sealed partial class DocumentScope {
         if (!memo.TryGetValue(key: key, value: out value)) {
             value = memo[key] = EvaluateBinding(expression: expression, fieldKey: fieldKey, lexical: lexical, name: name);
         }
+        if (DocumentKeptEvaluations.Recording) { DocumentKeptEvaluations.NoteValue(field: fieldKey, name: name, position: null, serial: serial, value: value); }
         return true;
     }
     // A closure is built at the start of the method that declares what it captures, so each binding's guarded
     // evaluation is its own method: the closure is built for a binding evaluated, never for a read of a local or the
     // memo. A binding's value is data until something uses it, and it is kept across uses, so it is evaluated at no
-    // position: what it holds is classified where it lands, never where it was first read.
+    // position: what it holds is classified where it lands, never where it was first read, and it maps nothing under the
+    // value of the reader that happened to read it first.
     private JsonNode? EvaluateBinding(string name, ExpressionNode expression, string? fieldKey, DocumentScope lexical) =>
-        Guarded(evaluate: _ => DocumentLowering.EvaluateAtNoPosition(expr: expression, fieldKey: fieldKey, scope: lexical), expression: expression, lexical: lexical, name: name);
+        Guarded(evaluate: _ => {
+            using var cleared = DocumentLowering.ClearValueLocation(scope: lexical);
+
+            return DocumentKeptEvaluations.Binding(
+                evaluate: () => DocumentLowering.EvaluateAtNoPosition(expr: expression, fieldKey: fieldKey, scope: lexical),
+                expression: expression,
+                fieldKey: fieldKey,
+                lexical: lexical,
+                position: null
+            );
+        }, expression: expression, lexical: lexical, name: name);
     private JsonNode? LowerBindingAt(string name, ExpressionNode expression, string? fieldKey, object position, DocumentScope lexical) =>
-        Guarded(evaluate: _ => DocumentLowering.At(context: position, lower: () => DocumentLowering.LowerValue(expr: expression, fieldKey: fieldKey, scope: lexical), scope: lexical), expression: expression, lexical: lexical, name: name);
+        Guarded(evaluate: _ => DocumentKeptEvaluations.Binding(
+            evaluate: () => DocumentLowering.At(context: position, lower: () => DocumentLowering.LowerValue(expr: expression, fieldKey: fieldKey, scope: lexical), scope: lexical),
+            expression: expression,
+            fieldKey: fieldKey,
+            lexical: lexical,
+            position: position
+        ), expression: expression, lexical: lexical, name: name);
 
     /// <summary>Lowers a <c>let</c> holding a record at the position it lands in, as the record written there would
     /// lower: its closed words read as that position's words, never as a name some other declaration binds.</summary>
@@ -412,8 +447,15 @@ public sealed partial class DocumentScope {
     /// <returns><see langword="true"/> when the name is a let and no local shadows it.</returns>
     /// <exception cref="DocumentEvaluationException">The let refers to itself.</exception>
     public bool TryLowerBindingAt(string name, string? fieldKey, object position, out JsonNode? value) {
+        var found = TryLowerBindingAtHeld(fieldKey: fieldKey, name: name, position: position, value: out var lowered);
+
+        value = lowered?.DeepClone();
+        return found;
+    }
+    // TryLowerBindingAt's lowered value as the memo holds it, never placed: what a kept evaluation's proof reads.
+    internal bool TryLowerBindingAtHeld(string name, string? fieldKey, object position, out JsonNode? value) {
         value = null;
-        if (Locals.ContainsKey(key: name) || !Constants.TryGetValue(key: name, value: out var expression)) {
+        if (Locals.ContainsKey(key: name) || !Constants.TryGetValue(key: name, serial: out var serial, value: out var expression)) {
             return false;
         }
         // Lowered once per position, so a let read in many places refuses a misspelling once, against its own source.
@@ -421,10 +463,10 @@ public sealed partial class DocumentScope {
         var memo = MemoFor(lexical: lexical);
         (ByReference<ExpressionNode> Expression, string? Field) key = (expression, $"{fieldKey}\0{position}");
 
-        if (!memo.TryGetValue(key: key, value: out var lowered)) {
-            lowered = memo[key] = LowerBindingAt(expression: expression, fieldKey: fieldKey, lexical: lexical, name: name, position: position);
+        if (!memo.TryGetValue(key: key, value: out value)) {
+            value = memo[key] = LowerBindingAt(expression: expression, fieldKey: fieldKey, lexical: lexical, name: name, position: position);
         }
-        value = lowered?.DeepClone();
+        if (DocumentKeptEvaluations.Recording) { DocumentKeptEvaluations.NoteValue(field: fieldKey, name: name, position: position, serial: serial, value: value); }
         return true;
     }
     // The scope a binding evaluates in: the caller's for a template argument, the declaring scope for a `let`, and a
@@ -443,6 +485,8 @@ public sealed partial class DocumentScope {
         }
         using var sourceScope = Diagnostics.PushSource(sourcePath: bindingSourcePath);
         using var detached = Budget.Detach();
+        // What the binding reads and charges is its own: whatever is being recorded reads the binding's value instead.
+        using var binding = DocumentKeptEvaluations.Bind(budget: Budget);
         try {
             return evaluate(arg: bindingSourcePath);
         } catch (DocumentEvaluationException error) when (!error.SourceAttributed) {
@@ -662,6 +706,8 @@ public sealed partial class DocumentScope {
         if (Locals.ContainsKey(key: name) || !Constants.TryGetValue(key: name, value: out var expression)) {
             return false;
         }
+        // Lowered under the reader's own annotations, which no kept evaluation's record holds.
+        if (DocumentKeptEvaluations.Recording) { DocumentKeptEvaluations.Taint(); }
         value = LowerContextualBinding(expression: expression, fieldKey: fieldKey, lexical: LexicalScopeOf(name: name), name: name);
         return true;
     }
