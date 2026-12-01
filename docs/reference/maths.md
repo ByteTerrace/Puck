@@ -330,6 +330,7 @@ surface, including parameters, return values, and exceptions.
 | `BinaryIntegerFunctions` / `UnsignedNumberFunctions` / `PrimeExtensions` | Supply generic bit and decimal-digit operations, integer roots and pairing, an add, a multiply and a power that report overflow (`TryAdd`, `TryMultiply`, `TryExponentiate`), a narrowing that refuses an out-of-range value (`TryNarrow`), exact 64-bit primality and 32-bit factorization, and [32-bit prime counting and rank selection](prime-exploration.md#selecting-one-prime). |
 | `SignedByteVectorFunctions` | Quantized signed 8-bit vector arithmetic normalized on radius 127: unit sphere admission, dot product, Q48.16 cosine similarity, unit normalization, and weighted combination. |
 | `ShiftAutomaton` | A finite automaton of up to 64 states packed so a transition is one table load and one shift; see [shift automata](#shift-automata). |
+| `BooleanSatisfiability` / `SatisfiabilityResult` | Decide a formula of clauses over Boolean variables and find a satisfying assignment, within a conflict budget, deterministically; see [Boolean satisfiability](#boolean-satisfiability). |
 | `IAggregateMonoid<TValue, TAggregate>` / `SlidingAggregate<TMonoid, TValue, TAggregate>` | Keep a summary (a minimum, a sum, a pair of extremes, any associative operation) over the most recent values of a window or a queue in amortised constant time per push and pop and constant time per read; see [sliding aggregates](#sliding-aggregates). |
 
 The chooser above is the quickest way into these types. The API reference is
@@ -454,6 +455,30 @@ has one; the UTF-8 law validates text that way, each later chunk starting four
 bytes before its first. With AVX2 and 32-bit words it gathers and shifts eight
 lanes per instruction. The packing is a function of the table alone, so it is
 a derived cache: compute it from the table, never store it as truth.
+
+### Boolean satisfiability
+
+`BooleanSatisfiability` decides whether a set of clauses (each "at least one
+of these literals holds", over numbered Boolean variables) has an assignment
+that satisfies them all, and finds one. It is a conflict-driven
+clause-learning solver: unit propagation through two watched literals, a
+learnt clause from each conflict that jumps the search back past the
+decisions that did not cause it, the most active variable decided next,
+restarts on the Luby sequence, and periodic deletion of the less useful learnt
+clauses.
+
+Use it for a finite combinatorial question that has no structure a direct
+algorithm exploits: a layout, an assignment or a consistency check over a
+few thousand variables, asked at load or bake time. `Solve` takes a conflict
+budget and answers `Unknown` when it runs out, so a caller bounds its cost.
+Clauses may be added between solves.
+
+Every choice is a function of the clauses in the order they were added, and
+activities are integers, so the same formula gives the same answer and the
+same assignment on every machine. When a problem has structure, an exact
+search built on it usually wins: the shift-automaton packer's window walks
+settle the twelve-state UTF-8 packing about ten times faster than this solver
+does through a direct encoding.
 
 ### Sliding aggregates
 
