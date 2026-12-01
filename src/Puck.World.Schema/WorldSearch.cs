@@ -1071,7 +1071,7 @@ public static class WorldSearchCompilation {
             if (
                 (tokens is not { IsKeyed: true }) ||
                 (tokens.Kind is CellKind.Text or CellKind.Vector) ||
-                (tokens.EffectiveDomain is StateDomain.CellsOf or StateDomain.Ring or StateDomain.KeysOf { Ordered: true })
+                (tokens.EffectiveDomain is StateDomain.CellsOf or StateDomain.Ring or StateDomain.Tally or StateDomain.Window or StateDomain.KeysOf { Ordered: true })
             ) {
                 reason = $"search '{row.Name}' tokens '{row.Tokens}' must be the keyed row the zones draw their tokens from";
 
@@ -1125,7 +1125,7 @@ public static class WorldSearchCompilation {
 
             if (
                 (tokens is not { IsKeyed: true, Kind: CellKind.Int }) ||
-                (tokens.EffectiveDomain is StateDomain.CellsOf or StateDomain.Ring)
+                (tokens.EffectiveDomain is StateDomain.CellsOf or StateDomain.Ring or StateDomain.Tally or StateDomain.Window)
             ) {
                 reason = $"search '{row.Name}' tokens '{row.Tokens}' must be a keyed integer row";
 

@@ -5840,6 +5840,8 @@
         "SquareScale",
         "SquareTranslate",
         "GreatestCommonDivisor",
+        "SimplestFraction",
+        "SimplestRatio",
         "LeastCommonMultiple",
         "FloorModulo",
         "FloorDivide",
@@ -14979,7 +14981,8 @@
         "UniformRange",
         "WeightedNumeric",
         "StreamDraw",
-        "SymmetryOrbit"
+        "SymmetryOrbit",
+        "UniformPlane"
       ],
       "title": "GeneratorSource",
       "x-enumDescriptions": {
@@ -14987,7 +14990,8 @@
         "UniformRange": "One draw over the closed integer range [RangeMin, RangeMax] \u2014 reads only those two fields, writes an int or fixed value. The shared Maths rejection sampler makes every accepted value equally likely. The cursor counts all raw words, including rejected words. A result attempts at most MaxBoundedAttempts words, then refuses without a biased fallback.",
         "WeightedNumeric": "One alias-table draw over Weighted\u0027s numeric outcomes \u2014 reads that field and Mode, writes an int or fixed value. Each outcome\u0027s probability is exactly its weight over the total. A draw takes two advances, plus the raw words of one exact wide draw on the one word in 2\u00B3\u00B2 that lands on a column\u0027s threshold; the result reports the advances consumed, and the Markov walk pays the same per token. Under an exhausting mode the outcomes are drawn through the site\u0027s one DrawnMasks mask, which is the numeric shuffle bag.",
         "StreamDraw": "One raw, unshaped 32-bit draw off the site\u0027s own stream \u2014 no range, no weights \u2014 widened into the target\u0027s raw value as-is. One fixed-cost advance per draw. The unshaped-entropy primitive: no distribution is applied.",
-        "SymmetryOrbit": "One uniform draw over an orbit of the symmetry lattice: the thirty nodes of Ring, or the nodes Node visits under Word (the lattice\u0027s own cycle when none is authored, so the node\u0027s ring) \u2014 reads those fields and Mode, writes the node index in the site\u0027s displayed unit (a fixed site stores node.0, the phase a cycle trait reads). The units are the orbit\u0027s nodes in walk order, equally weighted, drawn under an exhausting mode through the site\u0027s one DrawnMasks mask exactly as a weighted numeric source is; two advances per draw, plus the rare exact wide draw a weighted numeric source takes."
+        "SymmetryOrbit": "One uniform draw over an orbit of the symmetry lattice: the thirty nodes of Ring, or the nodes Node visits under Word (the lattice\u0027s own cycle when none is authored, so the node\u0027s ring) \u2014 reads those fields and Mode, writes the node index in the site\u0027s displayed unit (a fixed site stores node.0, the phase a cycle trait reads). The units are the orbit\u0027s nodes in walk order, equally weighted, drawn under an exhausting mode through the site\u0027s one DrawnMasks mask exactly as a weighted numeric source is; two advances per draw, plus the rare exact wide draw a weighted numeric source takes.",
+        "UniformPlane": "One two-dimensional point over the closed integer square [RangeMin, RangeMax]\u00B2, packed as an IntPair (read with pairX and pairY). Under WithReplacement it draws two independent uniform coordinates; under LowDiscrepancy it samples R2; under Stratified it samples the two-dimensional (0, m, 2)-net via SamplePlane and StratifiedShuffle."
       }
     },
     "GeneratorAlternative": {
@@ -15056,13 +15060,17 @@
       "enum": [
         "WithReplacement",
         "WithoutReplacement",
-        "RestartOnExhaustion"
+        "RestartOnExhaustion",
+        "LowDiscrepancy",
+        "Stratified"
       ],
       "title": "GeneratorMode",
       "x-enumDescriptions": {
         "WithReplacement": "Every sample leaves the entry set unchanged \u2014 the ordinary weighted draw.",
         "WithoutReplacement": "Each entry may be drawn at most once per pass; a set whose entries are all drawn refuses the whole emission by name (never a silent stall, never a re-draw).",
-        "RestartOnExhaustion": "Each entry may be drawn at most once per pass; a set whose entries are all drawn clears its mask and draws again from the full set, deterministically, in the same emission \u2014 the shuffle bag."
+        "RestartOnExhaustion": "Each entry may be drawn at most once per pass; a set whose entries are all drawn clears its mask and draws again from the full set, deterministically, in the same emission \u2014 the shuffle bag.",
+        "LowDiscrepancy": "Draws follow the deterministic low-discrepancy additive recurrence (R1 in one dimension, R2 in two dimensions), seeded from the site\u0027s seed and indexed by its persisted DrawCursor (one advance per draw, no drawn masks). By the Three-Distance Theorem, every weighted outcome or subinterval of probability p is hit with bounded gaps, eliminating long dry streaks while keeping exact marginal proportions.",
+        "Stratified": "Draws follow the base-two Sobol digital (0, m, 2)-net (DigitalNetSampler) re-indexed by StratifiedShuffle with a site-derived digital shift, indexed by the site\u0027s persisted DrawCursor (one advance per draw, no drawn masks). Every aligned dyadic block of 2^m draws places exactly one point in every dyadic stratum of measure 2^-m."
       }
     },
     "GeneratorWeightedNumeric": {

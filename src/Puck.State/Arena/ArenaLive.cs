@@ -427,6 +427,13 @@ public sealed partial class StateArena {
         }
 
         var row = DocumentRow(rowOrdinal: rowOrdinal);
+
+        if (row.EffectiveDomain is StateDomain.Window { Ticks: > 0L } window) {
+            return (StateWindow.HasLiveEntries(arena: this, rowOrdinal: rowOrdinal, time: in time, window: window)
+                ? (time.EngineTick + 1UL)
+                : ulong.MaxValue);
+        }
+
         var earliest = ulong.MaxValue;
         var cursor = 0;
 

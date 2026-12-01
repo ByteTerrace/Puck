@@ -593,6 +593,9 @@ public static partial class RuleCompiler {
             if (family.EffectiveDomain is StateDomain.Tally) {
                 throw Malformed(detail: $"folds tally '{fold.Family}', whose cells are the engine's table — read a count by key");
             }
+            if (family.EffectiveDomain is StateDomain.Window) {
+                throw Malformed(detail: $"folds window '{fold.Family}', whose cells are the engine's sliding aggregate — read its aggregate directly");
+            }
 
             var member = family.Kind;
 

@@ -1626,6 +1626,9 @@ public static partial class WorldDefinitionValidator {
         if ((row.EffectiveDomain is StateDomain.Tally) && !StateTally.TryValidate(reason: out var tallyRefusal, row: row)) {
             errors.Add(item: $"{path} ('{row.Name}') {tallyRefusal}.");
         }
+        if ((row.EffectiveDomain is StateDomain.Window) && !StateWindow.TryValidate(reason: out var windowRefusal, row: row)) {
+            errors.Add(item: $"{path} ('{row.Name}') {windowRefusal}.");
+        }
         ValidateAdvance(
             errors: errors,
             numeric: numeric,

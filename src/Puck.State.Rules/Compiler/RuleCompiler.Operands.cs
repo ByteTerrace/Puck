@@ -128,7 +128,7 @@ public static partial class RuleCompiler {
             context.Catalog.TryGetFamily(family: out var family, name: familyName) &&
             family.TryFirstOrdinal(ordinal: out var first) &&
             (context.FindRowAt(rowOrdinal: first) is { } member) &&
-            (member.IsSlot || (whole && (member.EffectiveDomain is StateDomain.Tally))) &&
+            (member.IsSlot || (whole && (member.EffectiveDomain is StateDomain.Tally or StateDomain.Window))) &&
             TryResolveLiveRow(context: context, name: $"{name}[{cell.Spelling}]", row: out live, ruleName: ruleName, where: where));
     }
     /// <summary>Returns whether a name argument spells the binding's own member of a declared row family,
@@ -497,6 +497,14 @@ public static partial class RuleCompiler {
             return new ResolvedOperand(
                 describe: describe,
                 operand: new TallyOperand(capacity: tally.Capacity, key: tallyKey, keyFrom: tallyKeyFrom, rowOrdinal: rowOrdinal)
+            );
+        }
+        if (row.EffectiveDomain is StateDomain.Window window) {
+            var (windowField, valueKind) = ResolveWindowField(cell: cell, key: key, row: row, ruleName: ruleName, site: in site, window: window);
+
+            return new ResolvedOperand(
+                describe: describe,
+                operand: new WindowOperand(field: windowField, rowKind: row.Kind, rowOrdinal: rowOrdinal, valueKind: valueKind, window: window)
             );
         }
         if (TryResolveDynamicKey(
@@ -920,6 +928,16 @@ public static partial class RuleCompiler {
             return new ResolvedOperand(
                 describe: describe,
                 operand: new TallyOperand(capacity: tally.Capacity, key: tallyKey, keyFrom: tallyKeyFrom, rowFrom: live, rowOrdinal: FirstCandidate(row: live))
+            );
+        }
+        if ((live.Family is not null) && (context.FindRowAt(rowOrdinal: FirstCandidate(row: live)) is { EffectiveDomain: StateDomain.Window window } windowRow)) {
+            RequireOneWindowShape(context: context, live: live, ruleName: ruleName, verb: site.Verb, window: window);
+
+            var (field, valueKind) = ResolveWindowField(cell: key, key: key?.Spelling, row: windowRow, ruleName: ruleName, site: in site, window: window);
+
+            return new ResolvedOperand(
+                describe: describe,
+                operand: new WindowOperand(field: field, rowFrom: live, rowKind: windowRow.Kind, rowOrdinal: FirstCandidate(row: live), valueKind: valueKind, window: window)
             );
         }
         if (TryResolveDynamicKey(

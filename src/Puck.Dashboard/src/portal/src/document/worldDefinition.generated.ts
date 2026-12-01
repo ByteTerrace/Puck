@@ -2224,7 +2224,7 @@ export type GeneratorExtended = {
 /**
  * How a StateGenerator's entries — a Markov context's alternatives, or a weighted numeric source's outcomes — are consumed: the multiset-sampling vocabulary. Authored, never inferred: exhaustion behaviour is a declaration, not a fallback the engine picks.
  */
-export type GeneratorMode = "WithReplacement" | "WithoutReplacement" | "RestartOnExhaustion";
+export type GeneratorMode = "WithReplacement" | "WithoutReplacement" | "RestartOnExhaustion" | "LowDiscrepancy" | "Stratified";
 
 export type GeneratorRow = {
   /**
@@ -2240,7 +2240,7 @@ export type GeneratorRow = {
 /**
  * The closed vocabulary of a StateGenerator's draw shape — which of its fields are read, and what one emission produces: a Markov text walk, a multiset draw, a uniform range, a weighted numeric table, and a raw stream draw are sources of one family, never parallel primitives with their own seeding, cursoring, and refusal stories.
  */
-export type GeneratorSource = "Markov" | "UniformRange" | "WeightedNumeric" | "StreamDraw" | "SymmetryOrbit";
+export type GeneratorSource = "Markov" | "UniformRange" | "WeightedNumeric" | "StreamDraw" | "SymmetryOrbit" | "UniformPlane";
 
 /**
  * One numeric outcome of a WeightedNumeric source: the raw value it writes and its relative weight — the numeric twin of GeneratorAlternative, minus Token (nothing to join into text) and Next (a numeric draw is one terminal pick, never a walk).
@@ -4978,7 +4978,7 @@ export type ShapeNonNullable8 = {
   name: string;
 };
 
-export type ShapeNonNullable9 = "ToFixed" | "ToInt" | "Add" | "Subtract" | "Multiply" | "Divide" | "Minimum" | "Maximum" | "Clamp" | "Remainder" | "BitAnd" | "BitOr" | "BitXor" | "BitNot" | "ShiftLeft" | "ShiftRight" | "ShiftRightLogical" | "Equal" | "NotEqual" | "Less" | "LessOrEqual" | "Greater" | "GreaterOrEqual" | "Select" | "SetBitCount" | "LeadingZeroCount" | "TrailingZeroCount" | "LowestSetBit" | "ClearLowestSetBit" | "RotateLeft" | "RotateRight" | "ByteSwap" | "ReverseBits" | "Negate" | "Absolute" | "ParallelBitExtract" | "ParallelBitDeposit" | "BitField" | "BitInsert" | "Sign" | "Pair" | "PairX" | "PairY" | "PairSwap" | "PairMaximum" | "PairMinimum" | "PairSum" | "PairDifference" | "PairTranslate" | "PairScale" | "MortonIndex" | "MortonX" | "MortonY" | "HilbertIndex" | "HilbertX" | "HilbertY" | "HexIndex" | "HexQ" | "HexR" | "HexRadius" | "HexEuclideanSquared" | "HexDistance" | "HexNeighbor" | "HexRotate" | "HexMirror" | "HexSwap" | "HexAdd" | "HexSubtract" | "HexMultiply" | "HexScale" | "HexTranslate" | "Layer" | "LayerOffset" | "LayerStart" | "LayerSize" | "SquareRoot" | "Sine" | "Cosine" | "ArcSine" | "ArcCosine" | "ArcTangent" | "ArcTangent2" | "Hypotenuse" | "SquareIndex" | "SquareX" | "SquareY" | "SquareRadius" | "SquareLength" | "SquareEuclideanSquared" | "SquareDistance" | "SquareChebyshev" | "SquareNeighbor" | "SquareRotate" | "SquareMirror" | "SquareSwap" | "SquareAdd" | "SquareSubtract" | "SquareMultiply" | "SquareScale" | "SquareTranslate" | "GreatestCommonDivisor" | "LeastCommonMultiple" | "FloorModulo" | "FloorDivide" | "FloorDivideModulo" | "DivideRemainder" | "Power" | "Logarithm" | "ModularPower" | "ModularInverse" | "ExtendedGreatestCommonDivisor" | "CycleForward" | "CycleDistance" | "SmallestMissing" | "IsPrime" | "PrimeAt" | "BinomialCoefficient" | "Factorial" | "SubsetRank" | "SubsetAt" | "SubsetMember" | "ArrangementRank" | "ArrangementAt" | "ArrangementMember" | "Floor" | "Ceiling" | "Round" | "ReplicationMask" | "RepeatBits" | "IsAbsent" | "Coalesce" | "Member" | "And" | "Or" | "Not" | "Hash" | "FingerprintAdd" | "FingerprintRemove" | "FingerprintUnion";
+export type ShapeNonNullable9 = "ToFixed" | "ToInt" | "Add" | "Subtract" | "Multiply" | "Divide" | "Minimum" | "Maximum" | "Clamp" | "Remainder" | "BitAnd" | "BitOr" | "BitXor" | "BitNot" | "ShiftLeft" | "ShiftRight" | "ShiftRightLogical" | "Equal" | "NotEqual" | "Less" | "LessOrEqual" | "Greater" | "GreaterOrEqual" | "Select" | "SetBitCount" | "LeadingZeroCount" | "TrailingZeroCount" | "LowestSetBit" | "ClearLowestSetBit" | "RotateLeft" | "RotateRight" | "ByteSwap" | "ReverseBits" | "Negate" | "Absolute" | "ParallelBitExtract" | "ParallelBitDeposit" | "BitField" | "BitInsert" | "Sign" | "Pair" | "PairX" | "PairY" | "PairSwap" | "PairMaximum" | "PairMinimum" | "PairSum" | "PairDifference" | "PairTranslate" | "PairScale" | "MortonIndex" | "MortonX" | "MortonY" | "HilbertIndex" | "HilbertX" | "HilbertY" | "HexIndex" | "HexQ" | "HexR" | "HexRadius" | "HexEuclideanSquared" | "HexDistance" | "HexNeighbor" | "HexRotate" | "HexMirror" | "HexSwap" | "HexAdd" | "HexSubtract" | "HexMultiply" | "HexScale" | "HexTranslate" | "Layer" | "LayerOffset" | "LayerStart" | "LayerSize" | "SquareRoot" | "Sine" | "Cosine" | "ArcSine" | "ArcCosine" | "ArcTangent" | "ArcTangent2" | "Hypotenuse" | "SquareIndex" | "SquareX" | "SquareY" | "SquareRadius" | "SquareLength" | "SquareEuclideanSquared" | "SquareDistance" | "SquareChebyshev" | "SquareNeighbor" | "SquareRotate" | "SquareMirror" | "SquareSwap" | "SquareAdd" | "SquareSubtract" | "SquareMultiply" | "SquareScale" | "SquareTranslate" | "GreatestCommonDivisor" | "SimplestFraction" | "SimplestRatio" | "LeastCommonMultiple" | "FloorModulo" | "FloorDivide" | "FloorDivideModulo" | "DivideRemainder" | "Power" | "Logarithm" | "ModularPower" | "ModularInverse" | "ExtendedGreatestCommonDivisor" | "CycleForward" | "CycleDistance" | "SmallestMissing" | "IsPrime" | "PrimeAt" | "BinomialCoefficient" | "Factorial" | "SubsetRank" | "SubsetAt" | "SubsetMember" | "ArrangementRank" | "ArrangementAt" | "ArrangementMember" | "Floor" | "Ceiling" | "Round" | "ReplicationMask" | "RepeatBits" | "IsAbsent" | "Coalesce" | "Member" | "And" | "Or" | "Not" | "Hash" | "FingerprintAdd" | "FingerprintRemove" | "FingerprintUnion";
 
 /**
  * A second-material inset face region carried by a ShapeDocument — one authored shape that reads as two: an eroded copy of the same primitive, offset along its own local face and composed with its own material, recessed into or raised proud of the plate. Authored as one shape that bakes two field operands; no budget admits or refuses them, StampShapeCount only reports that bake work (a panelled shape counts as 2).
@@ -5299,6 +5299,26 @@ export type StateDomainTally = {
    * The most distinct keys the row holds between resets, from 1 to MaxCapacity.
    */
   capacity: number;
+};
+
+export type StateDomainWindow = {
+  $type?: "window";
+  /**
+   * The most entries the window holds at once, from 1 to MaxCapacity.
+   */
+  capacity: number;
+  /**
+   * Which associative summary (WindowMonoid) the window maintains.
+   */
+  monoid: WindowMonoid;
+  /**
+   * Optional tick-span length: when positive, only entries pushed within the last Ticks simulation ticks contribute to the aggregate; zero for an entry-count window.
+   */
+  ticks?: number;
+  /**
+   * The value read for min/max/primary aggregate while the window holds no live entries (default zero; count, sum and mean always read zero when empty).
+   */
+  empty?: number;
 };
 
 /**
@@ -6229,6 +6249,8 @@ export type VolumeDocument = {
    */
   isKnownKind?: boolean;
 };
+
+export type WindowMonoid = "Sum" | "Min" | "Max" | "MinMax" | "Summary";
 
 export type WorldAddonMemoryWatch = {
   /**
@@ -16918,7 +16940,7 @@ export type WorldStateRow = {
   /**
    * A StateRow's declared cell domain — the closed answer to "which keys does this row's storage admit" that IsKeyed/IsSlot/CellCeiling switch over, replacing the five hand-kept discriminators (a null Board, Tokens, Zone, KeysFrom, or History facet) inference used to read the same shape off of. Orthogonal traits — a row's Advance/Dynamics/Cycle/ Draw/Visibility/Knowledge/ Phase/PhaseOf/ Evicts/Min/Max/ Overflow — are unaffected by which case a row declares; every combination the validator already refused (a lattice row carrying advance, a phase row carrying capacity) is refused the identical way with the case substituted for the old field.
    */
-  domain?: StateDomainSlot | StateDomainKeys | StateDomainKeysOf | StateDomainCellsOf | StateDomainRing | StateDomainTally | null;
+  domain?: StateDomainSlot | StateDomainKeys | StateDomainKeysOf | StateDomainCellsOf | StateDomainRing | StateDomainTally | StateDomainWindow | null;
   /**
    * A CellsOf row's declared inverse: the board's cells are not authored directly but derived from a keyed Tokens row naming cells of the same topology and a Codes row keyed the same way, giving each token's code. Legitimate only on a Int or Bool row (TryProveDerivedDomain) whose EffectiveDomain is CellsOf and that carries no field trait — a document project's validator enforces both.
    */

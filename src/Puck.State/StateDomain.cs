@@ -28,6 +28,7 @@ namespace Puck.State;
 [JsonDerivedType(typeof(CellsOf), "cellsOf")]
 [JsonDerivedType(typeof(Ring), "ring")]
 [JsonDerivedType(typeof(Tally), "tally")]
+[JsonDerivedType(typeof(Window), "window")]
 [Union]
 public abstract record StateDomain {
     private StateDomain() { }
@@ -88,4 +89,39 @@ public abstract record StateDomain {
     /// <see cref="StateTally.MaxCapacity"/>.</param>
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     public sealed record Tally(int Capacity) : StateDomain;
+    /// <summary>A sliding-window aggregate over <see cref="Puck.Maths.SlidingAggregate"/>: rules push values with
+    /// <c>push row = value</c>, empty the window with <c>row = 0</c>, and read its aggregate as a cell in constant
+    /// amortised time per push. When <see cref="Ticks"/> is positive, entries older than <see cref="Ticks"/> simulation
+    /// ticks expire automatically on both reads and pushes. All working state lives in indexed arena cells
+    /// (<see cref="StateWindow"/>), so undo, hashing, checkpoints and replay cover it identically to ordinary state.</summary>
+    /// <param name="Capacity">The most entries the window holds at once, from 1 to
+    /// <see cref="StateWindow.MaxCapacity(WindowMonoid, bool)"/>.</param>
+    /// <param name="Monoid">Which associative summary (<see cref="WindowMonoid"/>) the window maintains.</param>
+    /// <param name="Ticks">Optional tick-span length: when positive, only entries pushed within the last
+    /// <see cref="Ticks"/> simulation ticks contribute to the aggregate; zero for an entry-count window.</param>
+    /// <param name="Empty">The value read for <c>min</c>/<c>max</c>/primary aggregate while the window holds no live
+    /// entries (default zero; <c>count</c>, <c>sum</c> and <c>mean</c> always read zero when empty).</param>
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    public sealed record Window(
+        int Capacity,
+        WindowMonoid Monoid,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] long Ticks = 0,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] long Empty = 0
+    ) : StateDomain;
+}
+
+/// <summary>The associative monoid a <see cref="StateDomain.Window"/> row aggregates over
+/// (<see cref="Puck.Maths.SlidingAggregate"/>).</summary>
+[JsonConverter(typeof(StrictEnumConverter<WindowMonoid>))]
+public enum WindowMonoid : byte {
+    /// <summary>Running sum (<see cref="Puck.Maths.SumMonoid{T}"/>).</summary>
+    Sum = 0,
+    /// <summary>Running minimum (<see cref="Puck.Maths.MinMonoid{T}"/>).</summary>
+    Min,
+    /// <summary>Running maximum (<see cref="Puck.Maths.MaxMonoid{T}"/>).</summary>
+    Max,
+    /// <summary>Running minimum and maximum together (<see cref="Puck.Maths.MinMaxMonoid{T}"/>).</summary>
+    MinMax,
+    /// <summary>Running count, sum, minimum, maximum and mean (<see cref="Puck.Maths.SampleSummaryMonoid{T}"/>).</summary>
+    Summary,
 }
