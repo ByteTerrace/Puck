@@ -211,19 +211,25 @@ redrawn for the changed body. Its windowed check is in the
 **Engine flaws seen in the gallery, still open:**
 - the entrance's haze, the blocky reflection inside its doorway and a floating
   black blob seen through it;
-- a shimmer around both glass lifts seen from the tree. If a presented burst
-  from the tree with `world.temporal off` shows it gone, it is the resolve's
-  eight-frame window at the lifts' thin glass silhouettes; otherwise it is the
-  glass lookup, whose interfaces past the nearest gather afresh at each
-  frame's jittered receiver;
+- a shimmer around both glass lifts (`gallery.shot lifts`). It is neither the
+  resolve nor the glass: it holds with `world.temporal off`, and it is the key
+  light's cascade answer flipping between fully lit and fully shadowed at small
+  creases (the lift frame's joints, window sills, railing posts), a few pixels
+  each, at irregular frames, as `world.debug-view shadow` shows. It holds with
+  the simulation paused, the day held and temporal off, while the shadow layers
+  are not redrawn (`world.residency`'s `uploads` stands) and the
+  `visibility` and `material-id` views stand still, so an unchanged input reads
+  two answers. Next: Vulkan synchronization validation over the surface and
+  filter passes, then the record's shadow word read frame to frame at one
+  flipping pixel;
 - views reading the irradiance volume's relights before they finish
   ([illumination](illumination.md#after-the-gpu-trace) owes the published
   table);
-- a live render-scale change costs every view's probe lookup its history:
-  `sdfProbeHistoryReads` reads the preceding render's entries only at an equal
-  grid, so each cell gathers afresh after any grid change, a likely share of
-  the 70 to 100 ms frame (unmeasured). The world-space probe cache below ends
-  it.
+- the glass lookup's history still reads only at an equal render grid
+  (`sdfProbeHistoryReads`), since the glass pool's tiles are numbered by this
+  render's grid; a view's own lookup reads across a grid change. Measured on
+  the opaque lookup, losing the history cost about 0.2 ms a grid change, so
+  this is small.
 
 **Continuity across a program restart.** A restart pairs each new group with
 what it is, not with what stood at its selector
