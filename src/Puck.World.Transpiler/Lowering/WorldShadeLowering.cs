@@ -39,6 +39,8 @@ internal sealed class WorldShadeLowering {
     private readonly Dictionary<(SdfShadePhase, string), SdfShadeExpression> m_outputs = [];
     private readonly HashSet<ExpressionNode> m_resolving = new(ReferenceEqualityComparer.Instance);
     private readonly List<string> m_names = [];
+    private readonly Dictionary<JsonNode, string> m_localSlots = new(comparer: ReferenceEqualityComparer.Instance);
+    private readonly HashSet<JsonNode> m_loopLocals = new(comparer: ReferenceEqualityComparer.Instance);
 
     private int m_nextParameter;
     // A composed program (`shade: [a, b]`) lowers its elements in order into one program. While a later element lowers,
@@ -257,6 +259,33 @@ internal sealed class WorldShadeLowering {
         m_values.Add(key: name, value: data);
         return new Runtime(Parameter: name);
     }
+    // A runtime slot of the parameter block, one a parameter and type it is read as.
+    private SdfShadeExpression Slot(string parameter, SdfShadeType? expected) {
+        var literal = Literal(m_values[parameter], expected);
+        var key = (parameter, literal.Type);
+
+        if (!m_typedParameters.TryGetValue(key, out var typedName)) {
+            typedName = $"p{m_parameters.Count}";
+            m_typedParameters.Add(key, typedName);
+            m_parameters.Add(new(typedName, literal.Type, literal.Bits!));
+        }
+        return new("parameter", Name: typedName);
+    }
+    // A document value read in a phase. A phase `for`'s item and index shape the program and enter as constants
+    // (m_loopLocals). Every other local is data the document computed outside the program, a function's argument
+    // or a value a lambda captured (a relief's height reading its row's frame and seed), and enters as a runtime slot,
+    // as a template's runtime argument does: rows that differ only in such data share one program and one specialized
+    // kernel. Each local takes one slot however often it is read.
+    private SdfShadeExpression Local(JsonNode? local, SdfShadeType? expected) {
+        if ((local is null) || m_loopLocals.Contains(item: local)) { return Literal(expected: expected, node: local); }
+        if (!m_localSlots.TryGetValue(key: local, value: out var name)) {
+            _ = Literal(local);
+            name = $"p{m_nextParameter++}";
+            m_values.Add(key: name, value: local);
+            m_localSlots.Add(key: local, value: name);
+        }
+        return Slot(parameter: name, expected: expected);
+    }
     private void Phase(StatementNode statement, DocumentScope scope) {
         if (statement is LetNode let) { BindLet(let, scope); return; }
         if ((statement is not BlockNode block) || !Enum.TryParse<SdfShadePhase>(block.Identifier, true, out var phase) || !Enum.IsDefined(value: phase)) {
@@ -278,7 +307,12 @@ internal sealed class WorldShadeLowering {
                 m_outputs[(phase, property.Name)] = Expression(property.Value, scope, SdfShadeProgram.OutputType(phase, property.Name)); break;
             case ForStatementNode loop:
                 loop = loop with { Sequence = RequireStructural(expression: loop.Sequence, scope: scope) };
-                foreach (var (item, iteration) in DocumentLowering.ExpandForStatements(bindLets: false, loop: loop, scope: scope)) { Statement(phase: phase, scope: iteration, statement: item); }
+                foreach (var (item, iteration) in DocumentLowering.ExpandForStatements(bindLets: false, loop: loop, scope: scope)) {
+                    foreach (var name in (string?[])[loop.Item, loop.Index]) {
+                        if ((name is not null) && iteration.Locals.TryGetValue(key: name, value: out var bound) && (bound is not null)) { m_loopLocals.Add(item: bound); }
+                    }
+                    Statement(phase: phase, scope: iteration, statement: item);
+                }
                 break;
             case ExpressionStatementNode { Expression: CallExpressionNode call }:
                 DocumentLowering.ExpandFunction(((SyntaxNode?)scope.Templates.GetValueOrDefault(key: call.Name) ?? call), call.Name, call.Span, scope, () => {
@@ -308,14 +342,7 @@ internal sealed class WorldShadeLowering {
                 }
                 return value;
             case Runtime parameter:
-                var literal = Literal(m_values[parameter.Parameter], expected);
-                var key = (parameter.Parameter, literal.Type);
-                if (!m_typedParameters.TryGetValue(key, out var typedName)) {
-                    typedName = $"p{m_parameters.Count}";
-                    m_typedParameters.Add(key, typedName);
-                    m_parameters.Add(new(typedName, literal.Type, literal.Bits!));
-                }
-                return new("parameter", Name: typedName);
+                return Slot(parameter: parameter.Parameter, expected: expected);
             case IdentifierExpressionNode id:
                 if (id.Name.Length > 2 && id.Name[^2] == '.' && "xyzw".IndexOf(id.Name[^1]) is var channel && channel >= 0) {
                     var parent = id.Name[..^2];
@@ -323,7 +350,7 @@ internal sealed class WorldShadeLowering {
                         ? Expression(selected!, selectedScope) : Read(parent);
                     return new("component", [target], Name: channel.ToString(CultureInfo.InvariantCulture));
                 }
-                if (scope.Locals.TryGetValue(key: id.Name, value: out var local)) { return Literal(expected: expected, node: local); }
+                if (scope.Locals.TryGetValue(key: id.Name, value: out var local)) { return Local(local: local, expected: expected); }
                 if (scope.TryGetExpression(id.Name, out var declared, out var lexical)) {
                     if (!m_resolving.Add(item: declared!)) { throw new SdfShadeException(code: "PUCK128", message: DiagnosticText.Compose(fix: "Define the binding from other values, or rename the earlier one it reads", problem: $"The shade binding '{id.Name}' reads itself before it is defined")); }
                     try { return Expression(expected: expected, expression: declared!, scope: lexical); } finally { m_resolving.Remove(item: declared!); }
