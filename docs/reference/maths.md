@@ -330,6 +330,7 @@ surface, including parameters, return values, and exceptions.
 | `BinaryIntegerFunctions` / `UnsignedNumberFunctions` / `PrimeExtensions` | Supply generic bit and decimal-digit operations, integer roots and pairing, an add, a multiply and a power that report overflow (`TryAdd`, `TryMultiply`, `TryExponentiate`), a narrowing that refuses an out-of-range value (`TryNarrow`), exact 64-bit primality and 32-bit factorization, and [32-bit prime counting and rank selection](prime-exploration.md#selecting-one-prime). |
 | `SignedByteVectorFunctions` | Quantized signed 8-bit vector arithmetic normalized on radius 127: unit sphere admission, dot product, Q48.16 cosine similarity, unit normalization, and weighted combination. |
 | `ShiftAutomaton` | A finite automaton of up to 64 states packed so a transition is one table load and one shift; see [shift automata](#shift-automata). |
+| `WindowedWord` / `IWindowConstraint` | Decide whether a word of up to 64 bits exists whose window of up to 6 bits at every offset takes an allowed value, and find the least one, in time linear in the width; see [windowed words](#windowed-words). |
 | `BooleanSatisfiability` / `SatisfiabilityResult` | Decide a formula of clauses over Boolean variables and find a satisfying assignment, within a conflict budget, deterministically; see [Boolean satisfiability](#boolean-satisfiability). |
 | `IAggregateMonoid<TValue, TAggregate>` / `SlidingAggregate<TMonoid, TValue, TAggregate>` | Keep a summary (a minimum, a sum, a pair of extremes, any associative operation) over the most recent values of a window or a queue in amortised constant time per push and pop and constant time per read; see [sliding aggregates](#sliding-aggregates). |
 
@@ -455,6 +456,24 @@ has one; the UTF-8 law validates text that way, each later chunk starting four
 bytes before its first. With AVX2 and 32-bit words it gathers and shifts eight
 lanes per instruction. The packing is a function of the table alone, so it is
 a derived cache: compute it from the table, never store it as truth.
+
+### Windowed words
+
+`WindowedWord` answers: given, for every bit of a word, the set of values the
+window of `windowBits` bits starting there may take, is there a word that
+satisfies them all, and what is the least one? Bits past the word's top read
+as zero. Each window shares all but its lowest bit with the window above it,
+so the satisfying words are walks in a de Bruijn graph, and the question is
+settled exactly from the top bit down by carrying the set of values the upper
+bits can hold: one interleave, mask and fold per bit, with no search.
+
+`Exists` stops at the first offset no word reaches; its generic overload asks
+an `IWindowConstraint` struct for each offset's allowed set as it goes, so a
+caller that computes the sets pays only for the offsets it reaches.
+`TryFindLeast` builds the word. The shift-automaton packer is the first
+caller: each symbol class's word is such a problem once the state offsets are
+placed. Others are any packed table read through overlapping bit fields, and
+bit strings whose every short run must avoid or match given patterns.
 
 ### Boolean satisfiability
 
