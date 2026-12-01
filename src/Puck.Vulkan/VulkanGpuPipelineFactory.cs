@@ -26,9 +26,11 @@ namespace Puck.Vulkan;
 /// <param name="graphicsPipelineApi">The graphics pipeline API.</param>
 /// <param name="allocator">The unmanaged allocator that marshals a planned layout's bindings.</param>
 /// <param name="naming">The naming every created pipeline is handed to.</param>
-/// <param name="capturesStatistics">Whether compute pipelines keep their driver statistics: the device reports through
-/// its debug layers or a capture tool, the diagnostic mode in which they are reported.</param>
-public sealed class VulkanGpuPipelineFactory(IVulkanDeviceContext deviceContext, IVulkanComputePipelineApi computePipelineApi, IVulkanGraphicsPipelineApi graphicsPipelineApi, IAllocator allocator, GpuObjectNaming naming, bool capturesStatistics = false) : IGpuPipelineFactory {
+/// <param name="reportsStatistics">Whether each compute pipeline's driver statistics are also written on standard error
+/// as it is created (<see cref="VulkanPipelineStatistics.Report"/>): the device reports through its debug layers or a
+/// capture tool. Every compute pipeline keeps its statistics (<see cref="IGpuComputePipeline.Statistics"/>) wherever
+/// the device enabled <c>VK_KHR_pipeline_executable_properties</c>.</param>
+public sealed class VulkanGpuPipelineFactory(IVulkanDeviceContext deviceContext, IVulkanComputePipelineApi computePipelineApi, IVulkanGraphicsPipelineApi graphicsPipelineApi, IAllocator allocator, GpuObjectNaming naming, bool reportsStatistics = false) : IGpuPipelineFactory {
     private const uint BlendFactorOne = 1;
     private const uint BlendFactorZero = 0;
     private const uint BlendOpAdd = 0;
@@ -89,19 +91,15 @@ public sealed class VulkanGpuPipelineFactory(IVulkanDeviceContext deviceContext,
             name: in name
         );
 
-        if (CapturesStatistics(device: deviceContext.LogicalDevice.Commands)) {
+        if (reportsStatistics && (pipeline.Statistics is { } statistics)) {
             VulkanPipelineStatistics.Report(
-                device: deviceContext.LogicalDevice.Commands,
                 name: name.ToString(),
-                pipelineHandle: pipeline.Handle
+                statistics: statistics
             );
         }
 
         return pipeline;
     }
-
-    private bool CapturesStatistics(VulkanDeviceCommands device) =>
-        (capturesStatistics && VulkanPipelineStatistics.IsAvailable(device: device));
 
     private VulkanGpuComputePipeline CreateCompute(IGpuShaderModule computeShaderModule, GpuComputePipelineDescription description) {
         ArgumentNullException.ThrowIfNull(computeShaderModule);
@@ -127,7 +125,7 @@ public sealed class VulkanGpuPipelineFactory(IVulkanDeviceContext deviceContext,
                     PushConstantSize: 0,
                     PushConstantStageFlags: 0,
                     ShaderModuleHandle: computeShaderModule.Handle,
-                    CaptureStatistics: CapturesStatistics(device: device)
+                    CaptureStatistics: VulkanPipelineStatistics.IsAvailable(device: device)
                 )
             );
 
@@ -147,7 +145,8 @@ public sealed class VulkanGpuPipelineFactory(IVulkanDeviceContext deviceContext,
                 groupLayoutHandles: groups.SetLayoutHandles,
                 layoutHandle: groups.PipelineLayoutHandle,
                 pipelineHandle: groupPipeline,
-                setGroups: logicalDevice.SetGroups
+                setGroups: logicalDevice.SetGroups,
+                statistics: VulkanPipelineStatistics.Read(device: device, pipelineHandle: groupPipeline)
             );
         }
 
@@ -180,7 +179,7 @@ public sealed class VulkanGpuPipelineFactory(IVulkanDeviceContext deviceContext,
                 PipelineCache: logicalDevice.PipelineCache,
                 PushConstantSize: (pushConstantBinding?.Size ?? 0u),
                 PushConstantStageFlags: ((uint)(pushConstantBinding?.StageFlags ?? GpuShaderStage.None)),
-                CaptureStatistics: CapturesStatistics(device: device)
+                CaptureStatistics: VulkanPipelineStatistics.IsAvailable(device: device)
             ),
             descriptorSetLayoutHandle: out var setLayout,
             pipelineLayoutHandle: out var pipelineLayout,
@@ -192,7 +191,8 @@ public sealed class VulkanGpuPipelineFactory(IVulkanDeviceContext deviceContext,
             descriptorSetLayoutHandle: setLayout,
             device: device,
             layoutHandle: pipelineLayout,
-            pipelineHandle: pipeline
+            pipelineHandle: pipeline,
+            statistics: VulkanPipelineStatistics.Read(device: device, pipelineHandle: pipeline)
         );
     }
 

@@ -16,4 +16,8 @@ public interface IGpuComputePipeline : IDisposable {
     nint Handle { get; }
     /// <summary>Gets the native pipeline-layout handle push constants and descriptor sets are bound through.</summary>
     nint LayoutHandle { get; }
+    /// <summary>Gets what the driver reported about the compiled pipeline (registers, occupancy, private and shared
+    /// memory), or <see langword="null"/> where the backend or driver reports nothing: Vulkan reads them through
+    /// <c>VK_KHR_pipeline_executable_properties</c>, and Direct3D 12 has no portable query.</summary>
+    GpuPipelineStatistics? Statistics => null;
 }

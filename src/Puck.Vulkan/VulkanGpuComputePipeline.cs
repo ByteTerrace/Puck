@@ -27,7 +27,9 @@ public sealed class VulkanGpuComputePipeline : IGpuComputePipeline {
     /// or <see langword="null"/> for any other pipeline.</param>
     /// <param name="setGroups">The device's set groups, which record <paramref name="groupLayoutHandles"/> for as long as
     /// the pipeline lives, or <see langword="null"/> for a pipeline of no group.</param>
-    public VulkanGpuComputePipeline(IVulkanComputePipelineApi api, VulkanDeviceCommands device, nint descriptorSetLayoutHandle, nint layoutHandle, nint pipelineHandle, IReadOnlyList<nint>? groupLayoutHandles = null, VulkanDescriptorSetGroups? setGroups = null) {
+    /// <param name="statistics">The driver's statistics for the pipeline (<see cref="VulkanPipelineStatistics.Read"/>), or
+    /// <see langword="null"/> where it reports none.</param>
+    public VulkanGpuComputePipeline(IVulkanComputePipelineApi api, VulkanDeviceCommands device, nint descriptorSetLayoutHandle, nint layoutHandle, nint pipelineHandle, IReadOnlyList<nint>? groupLayoutHandles = null, VulkanDescriptorSetGroups? setGroups = null, GpuPipelineStatistics? statistics = null) {
         m_api = api;
         m_device = device;
         m_pipeline = pipelineHandle;
@@ -35,6 +37,7 @@ public sealed class VulkanGpuComputePipeline : IGpuComputePipeline {
         DescriptorSetLayoutHandle = descriptorSetLayoutHandle;
         GroupLayoutHandles = (groupLayoutHandles ?? []);
         LayoutHandle = layoutHandle;
+        Statistics = statistics;
         m_setGroups?.AddLayouts(setLayoutHandles: GroupLayoutHandles);
     }
 
@@ -46,6 +49,8 @@ public sealed class VulkanGpuComputePipeline : IGpuComputePipeline {
     public nint Handle => m_pipeline;
     /// <inheritdoc/>
     public nint LayoutHandle { get; }
+    /// <inheritdoc/>
+    public GpuPipelineStatistics? Statistics { get; }
 
     /// <inheritdoc/>
     public void Dispose() {
