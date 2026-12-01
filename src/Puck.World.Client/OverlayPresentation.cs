@@ -53,6 +53,56 @@ public static class OverlayRecency {
         ));
     }
 }
+/// <summary>Evaluates the logical structure shared by overlay predicates in every presentation scope.</summary>
+public static class OverlayPredicateLogic {
+    /// <summary>Evaluates a predicate using the facts supplied by its presentation scope.</summary>
+    public static bool Evaluate(int slot, OverlayPredicate? predicate, Func<int, OverlayPredicate, bool> fact) {
+        switch (predicate) {
+            case null:
+                return true;
+            // Indexed, since the lists are interfaces and a foreach over one boxes its enumerator for each predicate every frame.
+            case OverlayPredicate.All all: {
+                    var inners = (all.Predicates ?? []);
+
+                    for (var index = 0; (index < inners.Count); index++) {
+                        if (!Evaluate(
+                            fact: fact,
+                            predicate: inners[index],
+                            slot: slot
+                        )) {
+                            return false;
+                        }
+                    }
+
+                    return true;
+                }
+            case OverlayPredicate.Any any: {
+                    var inners = (any.Predicates ?? []);
+
+                    for (var index = 0; (index < inners.Count); index++) {
+                        if (Evaluate(
+                            fact: fact,
+                            predicate: inners[index],
+                            slot: slot
+                        )) {
+                            return true;
+                        }
+                    }
+
+                    return false;
+                }
+            case OverlayPredicate.Not not:
+                return !Evaluate(
+                    fact: fact,
+                    predicate: not.Predicate,
+                    slot: slot
+                );
+            default:
+                return fact(slot, predicate);
+        }
+    }
+}
+
 /// <summary>Evaluates an <see cref="OverlayPredicate.State"/> against the state mirror: text rows compare ordinally,
 /// every other row compares as <see cref="FixedQ4816"/> through <see cref="ExpressionComparisons.Holds(ExpressionOp, FixedQ4816, FixedQ4816)"/>.
 /// The binding reads the eased follower by default and the stored truth with <c>.$target</c>, at the tick the mirror

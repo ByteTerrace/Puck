@@ -25,8 +25,6 @@ public sealed partial class WorldScreenBinder {
     // The frame being prepared, through which a session view captures the world's frame before its own.
     private FrameContext m_frameContext;
     private bool m_hasFrameContext;
-    // The simulation tick the frame the world renders presents, which a camera rig's clock reads.
-    private ulong m_viewAuthoritativeTick;
 
     // The views as the render graph last received them, set again whenever a registration, a screen or a session moves.
     private readonly WorldViewSet m_views = new();
@@ -40,16 +38,14 @@ public sealed partial class WorldScreenBinder {
     public SdfWorldResidency? ViewHost { get; set; }
 
     /// <summary>Hands the binder the frame the world renders once the presenter has captured it: its packed transforms and
-    /// simulation tick, which the camera views filmed it with (<see cref="FilmViews"/>). The routed residencies no scene
+    /// camera views filmed it with (<see cref="FilmViews"/>). The routed residencies no scene
     /// presents any longer are released, and an armed crossing capture follows the pinned route and render completion.</summary>
     /// <param name="transforms">The frame's packed dynamic transforms.</param>
-    /// <param name="authoritativeTick">The latest authoritative simulation tick available to presentation.</param>
     /// <exception cref="ArgumentNullException"><paramref name="transforms"/> is <see langword="null"/>.</exception>
-    public void PresentFrame(DynamicTransform[] transforms, ulong authoritativeTick) {
+    public void PresentFrame(DynamicTransform[] transforms) {
         ArgumentNullException.ThrowIfNull(argument: transforms);
 
         m_viewTransforms = transforms;
-        m_viewAuthoritativeTick = authoritativeTick;
         ReconcileRoutedResidencies();
         PresentCrossing();
     }
