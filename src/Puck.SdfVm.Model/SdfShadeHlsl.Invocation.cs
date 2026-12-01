@@ -47,11 +47,14 @@ SdfShadeBinding sdfShadeBinding(int material) {
 #endif
     return binding;
 }
+bool sdfShadeHas(SdfShadeBinding binding, uint phase) { return (phase == 0u || !binding.unstyled) && sdfShadeHeader(binding, phase).y != 0u; }
+uint sdfShadeReadsOf(SdfShadeBinding binding) { return sdfShadeHeader(binding, 0u).w; }
+uint sdfShadeAssigned(SdfShadeBinding binding, uint phase) { return phase != 0u ? sdfShadeHeader(binding, phase).w : 0u; }
 bool sdfShadeBound(SdfShadeBinding binding) { return binding.range.y != 0u; }
 float3 sdfShadeDiagnostic(int material, int mode) {
     SdfShadeBinding binding = sdfShadeBinding(material);
     if (mode == SDF_DEBUG_VIEW_SHADE_TIER) return sdfShadeBound(binding) ? (binding.arm != 0u ? float3(0.0, 1.0, 0.2) : float3(0.0, 0.8, 1.0)) : 0.15;
-    float work = float(sdfShadeRead(binding.range.xy, 0u).z + sdfShadeRead(binding.range.xy, 1u).z + sdfShadeRead(binding.range.xy, 2u).z + sdfShadeRead(binding.range.xy, 3u).z) / float(SDF_SHADE_MAX_PHASE_WORK);
+    float work = float(sdfShadeHeader(binding, 0u).z + sdfShadeHeader(binding, 1u).z + sdfShadeHeader(binding, 2u).z + sdfShadeHeader(binding, 3u).z) / float(SDF_SHADE_MAX_PHASE_WORK);
     return float3(work, work * work, 0.0);
 }
 // A pixel's edges, which a program reads as its edge.* members: the distance in display pixels to the nearest edge of

@@ -104,6 +104,42 @@ public static class BitWords {
         words[(first + 1)..last].Fill(value: ulong.MaxValue);
         words[last] |= high;
     }
+    /// <summary>Returns the least member at or after <paramref name="from"/> and below <paramref name="end"/>, reading a word
+    /// at a time, so the cost is one step a word the range touches.</summary>
+    /// <param name="words">The words; a position past their end reads as clear.</param>
+    /// <param name="from">The first position looked at; a negative one reads as zero.</param>
+    /// <param name="end">One past the last position looked at.</param>
+    /// <returns>The member, or -1 when the range holds none.</returns>
+    public static int NextMember(ReadOnlySpan<ulong> words, int from, int end = int.MaxValue) => Next(complement: 0UL, end: end, from: from, words: words);
+    /// <summary>Returns the least position at or after <paramref name="from"/> and below <paramref name="end"/> that is not a
+    /// member (a free slot of an occupancy set), reading a word at a time.</summary>
+    /// <param name="words">The words; a position past their end reads as clear, so it is never returned.</param>
+    /// <param name="from">The first position looked at; a negative one reads as zero.</param>
+    /// <param name="end">One past the last position looked at; positions from the span's end on are not looked at.</param>
+    /// <returns>The position, or -1 when every position of the range inside the span is a member.</returns>
+    public static int NextAbsent(ReadOnlySpan<ulong> words, int from, int end) => Next(complement: ulong.MaxValue, end: end, from: from, words: words);
+    // The least position in [from, end) whose bit, xor complement, is set; the range is clipped to the span.
+    private static int Next(ReadOnlySpan<ulong> words, int from, int end, ulong complement) {
+        from = Math.Max(val1: 0, val2: from);
+        end = (int)Math.Min(val1: end, val2: ((long)words.Length) << 6);
+        if (from >= end) {
+            return -1;
+        }
+
+        var word = (from >> 6);
+        var held = ((words[word] ^ complement) & (ulong.MaxValue << (from & 63)));
+
+        while (held == 0UL) {
+            if ((++word << 6) >= end) {
+                return -1;
+            }
+            held = (words[word] ^ complement);
+        }
+
+        var found = ((word << 6) + BitOperations.TrailingZeroCount(value: held));
+
+        return ((found < end) ? found : -1);
+    }
     /// <summary>Clears a member of a span of words.</summary>
     /// <param name="words">The words.</param>
     /// <param name="index">The member, inside the span.</param>

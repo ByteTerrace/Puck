@@ -247,6 +247,9 @@ uint4 sdfShadeRead(uint2 slice, uint relative) {
     if (relative >= slice.y || !sdfProgramRange(slice.x, slice.y, 1u)) return 0u;
     return asuint(sdfWords[slice.x + relative]);
 }
+uint4 sdfShadeComponent(uint4 a, uint lane) {
+    return uint4(lane == 0u ? a.x : lane == 1u ? a.y : lane == 2u ? a.z : lane == 3u ? a.w : 0u, 0u, 0u, 0u);
+}
 precise float3 sdfShadeToLayer(SdfShadeStamp stamp, float3 v) { return rotatePointByInverseQuaternion(v, sdfShadeStampLayerRotation(stamp)); }
 precise float3 sdfShadeToWorld(SdfShadeStamp stamp, float3 v) { return rotatePointByQuaternion(v, sdfShadeStampLayerRotation(stamp)); }
 precise float3 sdfShadeDrawDirection(SdfShadeStamp stamp, float3 v) { return mul(sdfShadeStampDrawDirection(stamp), v); }
@@ -547,11 +550,10 @@ void sdfShadeInterpret(uint2 slice, uint2 parameters, uint phase, SdfShadeStamp 
         uint4 c = regs[indices.z], d = regs[indices.w];
         uint signature = types.x | (types.y << 4u) | (types.z << 8u) | (types.w << 12u);
         uint4 value = 0u;
-        switch (op.x) {
-        case SDF_SHADE_CONSTANT: value = sdfShadeRead(slice, op.w); break;
+        switch (op.x) {        case SDF_SHADE_CONSTANT: value = sdfShadeRead(slice, op.w); break;
         case SDF_SHADE_PARAMETER: value = sdfShadeRead(parameters, op.w); break;
         case SDF_SHADE_INPUT: value = sdfShadeInput(stamp, op.w); break;
-        case SDF_SHADE_COMPONENT: value.x = op.w == 0u ? a.x : op.w == 1u ? a.y : op.w == 2u ? a.z : op.w == 3u ? a.w : 0u; break;
+        case SDF_SHADE_COMPONENT: value = sdfShadeComponent(a, op.w); break;
         case SDF_SHADE_VECTOR2: switch (signature) {
             case 17u: { precise float2 result = sdfShade_Vector2_17(slice, stamp, op.w, asfloat(a).x, asfloat(b).x); value = uint4(asuint(result), 0u, 0u); break; }
         } break;
@@ -906,18 +908,14 @@ void sdfShadeInterpret(uint2 slice, uint2 parameters, uint phase, SdfShadeStamp 
     sdfWorkShadeOperations += count;
 }
 uint sdfShadeArm(uint2 slice) { return 0u; }
-bool sdfShadeHas(SdfShadeBinding binding, uint phase) { return binding.range.y != 0u && (phase == 0u || !binding.unstyled) && sdfShadeRead(binding.range.xy, phase).y != 0u; }
-uint sdfShadeReadsOf(SdfShadeBinding binding) { return binding.range.y != 0u ? sdfShadeRead(binding.range.xy, 0u).w : 0u; }
-uint sdfShadeAssigned(SdfShadeBinding binding, uint phase) { return phase != 0u && binding.range.y != 0u ? sdfShadeRead(binding.range.xy, phase).w : 0u; }
+uint4 sdfShadeHeader(SdfShadeBinding binding, uint phase) { return (binding.range.y != 0u && phase < SDF_SHADE_PHASES) ? sdfShadeRead(binding.range.xy, phase) : 0u; }
 SdfShadeCarry sdfShadeLightCarry(SdfShadeBinding binding, SdfShadeStamp stamp) { return (SdfShadeCarry)0; }
 void sdfShadeExecute(SdfShadeBinding binding, uint phase, SdfShadeStamp stamp, SdfShadeCarry carry, out SdfShadeOutputs outputs) {
     sdfShadeInterpret(binding.range.xy, binding.range.zw, phase, stamp, outputs);
 }
 #else
 uint sdfShadeArm(uint2 slice) { return 0u; }
-bool sdfShadeHas(SdfShadeBinding binding, uint phase) { return false; }
-uint sdfShadeReadsOf(SdfShadeBinding binding) { return 0u; }
-uint sdfShadeAssigned(SdfShadeBinding binding, uint phase) { return 0u; }
+uint4 sdfShadeHeader(SdfShadeBinding binding, uint phase) { return 0u; }
 SdfShadeCarry sdfShadeLightCarry(SdfShadeBinding binding, SdfShadeStamp stamp) { return (SdfShadeCarry)0; }
 void sdfShadeExecute(SdfShadeBinding binding, uint phase, SdfShadeStamp stamp, SdfShadeCarry carry, out SdfShadeOutputs outputs) { outputs = (SdfShadeOutputs)0; }
 #endif
@@ -957,11 +955,14 @@ SdfShadeBinding sdfShadeBinding(int material) {
 #endif
     return binding;
 }
+bool sdfShadeHas(SdfShadeBinding binding, uint phase) { return (phase == 0u || !binding.unstyled) && sdfShadeHeader(binding, phase).y != 0u; }
+uint sdfShadeReadsOf(SdfShadeBinding binding) { return sdfShadeHeader(binding, 0u).w; }
+uint sdfShadeAssigned(SdfShadeBinding binding, uint phase) { return phase != 0u ? sdfShadeHeader(binding, phase).w : 0u; }
 bool sdfShadeBound(SdfShadeBinding binding) { return binding.range.y != 0u; }
 float3 sdfShadeDiagnostic(int material, int mode) {
     SdfShadeBinding binding = sdfShadeBinding(material);
     if (mode == SDF_DEBUG_VIEW_SHADE_TIER) return sdfShadeBound(binding) ? (binding.arm != 0u ? float3(0.0, 1.0, 0.2) : float3(0.0, 0.8, 1.0)) : 0.15;
-    float work = float(sdfShadeRead(binding.range.xy, 0u).z + sdfShadeRead(binding.range.xy, 1u).z + sdfShadeRead(binding.range.xy, 2u).z + sdfShadeRead(binding.range.xy, 3u).z) / float(SDF_SHADE_MAX_PHASE_WORK);
+    float work = float(sdfShadeHeader(binding, 0u).z + sdfShadeHeader(binding, 1u).z + sdfShadeHeader(binding, 2u).z + sdfShadeHeader(binding, 3u).z) / float(SDF_SHADE_MAX_PHASE_WORK);
     return float3(work, work * work, 0.0);
 }
 // A pixel's edges, which a program reads as its edge.* members: the distance in display pixels to the nearest edge of

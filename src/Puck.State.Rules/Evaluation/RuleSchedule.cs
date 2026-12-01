@@ -94,8 +94,77 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
     public int[] MemberIndices { get; init; } = [];
     /// <summary>Gets a value indicating whether versions alone cannot prove the reads unchanged.</summary>
     public bool Volatile => (Volatility != RuleVolatility.None);
-    /// <summary>Gets how many versions one capture of the schedule holds: one per row, then one per fact.</summary>
+    /// <summary>Gets how many versions one capture of the whole schedule holds: one per row, then one per fact. A binding's
+    /// own capture holds one per row of <see cref="RowsFor"/>, then one per fact.</summary>
     public int Dependencies => (Rows.Length + Facts.Length);
+    /// <summary>Gets a value indicating whether some row of <see cref="Rows"/> is read only by the bindings whose own key
+    /// selects one family member (<see cref="MemberIndices"/>), so a binding depends on fewer rows than the rule.</summary>
+    public bool HasMemberRows => (Projection().ByMember.Length > 0);
+
+    /// <summary>Returns the rows of <see cref="Rows"/> one binding's judgement depends on, ascending: every row but those
+    /// only another member's bindings read. A row <see cref="MemberIndices"/> tags with family index <c>m</c> is reached
+    /// only through the member the binding's own key selects (<see cref="RuleReads.BoundOwnIndex"/>), so a binding whose
+    /// own index is not <c>m</c> never reads it, and the version door that stands for the binding's verdict names only
+    /// the rows it can read. This is the per-binding twin of the due list's member marks (<see cref="RowReach.Member"/>,
+    /// <see cref="RowReach.MemberEach"/>), which wake only that member's bindings when such a row moves.</summary>
+    /// <param name="own">The family index the binding's own key selects, or <see langword="null"/> when it spells none,
+    /// which answers every row.</param>
+    /// <returns>The rows; <see cref="Rows"/> itself when no row is tagged or <paramref name="own"/> is
+    /// <see langword="null"/>. Each array is built once per schedule and member and kept.</returns>
+    public int[] RowsFor(long? own) {
+        var projection = Projection();
+
+        if ((own is not { } index) || (projection.ByMember.Length == 0)) {
+            return Rows;
+        }
+
+        return (((ulong)index < (ulong)projection.ByMember.Length) ? projection.ByMember[index] : projection.Shared);
+    }
+
+    // The per-member projections of Rows, derived from Rows and MemberIndices once and published whole, so a reader on
+    // any thread sees either none or a complete one. It names the arrays it was derived from, so a copy made with other
+    // rows derives its own.
+    private sealed record MemberProjection(int[] Rows, int[] Indices, int[][] ByMember, int[] Shared);
+
+    private MemberProjection? m_projection;
+
+    private MemberProjection Projection() {
+        if ((System.Threading.Volatile.Read(location: ref m_projection) is { } held) && ReferenceEquals(objA: held.Rows, objB: Rows) && ReferenceEquals(objA: held.Indices, objB: MemberIndices)) {
+            return held;
+        }
+
+        var highest = -1;
+
+        for (var position = 0; (position < Math.Min(val1: Rows.Length, val2: MemberIndices.Length)); position++) {
+            highest = Math.Max(val1: highest, val2: MemberIndices[position]);
+        }
+
+        int[] Keep(int member) {
+            var kept = new List<int>(capacity: Rows.Length);
+
+            for (var position = 0; (position < Rows.Length); position++) {
+                var tag = ((position < MemberIndices.Length) ? MemberIndices[position] : -1);
+
+                if ((tag < 0) || (tag == member)) {
+                    kept.Add(item: Rows[position]);
+                }
+            }
+
+            return [.. kept];
+        }
+
+        var byMember = new int[(highest + 1)][];
+
+        for (var member = 0; (member <= highest); member++) {
+            byMember[member] = Keep(member: member);
+        }
+
+        var projection = new MemberProjection(ByMember: byMember, Indices: MemberIndices, Rows: Rows, Shared: ((highest < 0) ? Rows : Keep(member: -1)));
+
+        System.Threading.Volatile.Write(location: ref m_projection, value: projection);
+
+        return projection;
+    }
     /// <summary>Gets a value indicating whether any host fact is read for the body bound to <c>$each</c>.</summary>
     public bool ReadsEachBody => Array.Exists(array: Facts, match: static fact => (fact.Body == FactRead.EachBody));
 

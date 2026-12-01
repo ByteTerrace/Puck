@@ -95,17 +95,11 @@ public sealed partial class StateArena {
     }
     private int FindFreeMemberSlot(in ArenaRowLayout layout) {
         var end = (layout.CellStart + layout.CellCapacity);
+        var slot = BitWords.NextAbsent(end: end, from: layout.CellStart, words: m_presence);
 
-        for (var start = layout.CellStart; (start < end);) {
-            var offset = start & 63;
-            var bits = Math.Min(val1: (64 - offset), val2: (end - start));
-            var mask = bits.LowMask<ulong>();
-            var free = (~m_presence[(start >> 6)] >> offset) & mask;
+        // One lane a presence word the search read.
+        Visit(lanes: ((((slot < 0) ? (end - 1) : slot) >> 6) - (layout.CellStart >> 6) + 1));
 
-            Visit(lanes: 1L);
-            if (free != 0UL) { return (start + System.Numerics.BitOperations.TrailingZeroCount(value: free)); }
-            start += bits;
-        }
-        throw new InvalidOperationException(message: "The admitted member has no free cell slot.");
+        return ((slot >= 0) ? slot : throw new InvalidOperationException(message: "The admitted member has no free cell slot."));
     }
 }
