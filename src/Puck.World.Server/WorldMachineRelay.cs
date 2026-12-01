@@ -1,5 +1,5 @@
-using System.Collections.Concurrent;
 using Puck.Abstractions.Machines;
+using Puck.Hosting.Jobs;
 using Puck.Maths;
 using Puck.Networking;
 using Puck.World.Protocol;
@@ -463,13 +463,25 @@ public sealed class WorldMachineTape {
 /// A client's copy of the machines of a world another authority runs: a machine host started from the authority's
 /// image (<see cref="IWorldMachineHost.AdoptReplica"/>) and fed every call the authority's tick made, so its screens show
 /// what the authority's show (docs/plans/remote-content.md, decision 2). Records arrive on the stream's thread and are
-/// replayed on the pump (<see cref="Pump"/>), where the host's own machines step, so a frame reads its presentation as it
-/// reads a local host's.
+/// replayed, in the order they arrived, on the replica's own serial worker (a <see cref="BoundedWorkQueue{T}"/> of one),
+/// never on the pump: replaying is the authority's emulation over again, as long as the ticks it covers, and a client
+/// that fell behind (a cold bake, a stall) would otherwise hold its frame thread for the whole backlog. The copy is
+/// presentation only, never this process's simulation state, so where it runs moves no state hash; the order its calls
+/// replay in, which the authority's digests check, is the stream's.
+/// <para>
+/// The worker owns the machine host: it alone creates, steps and disposes it. A frame reads only
+/// <see cref="Presentation"/>, the whole record the worker publishes after each record it replays, whose outputs are the
+/// runtimes' own presentation objects that the machines' threads already hand completed frames to.
+/// </para>
 /// </summary>
-/// <param name="create">Builds an empty machine host over the screens of the world the records are of.</param>
-/// <param name="screens">Reads the screens of the delivered world.</param>
-public sealed class WorldMachineReplica(Func<IReadOnlyList<WorldScreen>, IWorldMachineHost> create, Func<IReadOnlyList<WorldScreen>> screens) : IDisposable {
-    private readonly ConcurrentQueue<WorldMachineRelayRecord> m_records = new();
+public sealed class WorldMachineReplica : IDisposable {
+    private readonly BoundedWorkQueue<WorldMachineRelayRecord?> m_replay;
+    private readonly Func<IReadOnlyList<WorldScreen>, IWorldMachineHost> m_create;
+    private readonly Func<IReadOnlyList<WorldScreen>> m_screens;
+    // The ledger the replayed steps count into: the one attributed where the replica was made, since the worker's pool
+    // thread carries no flow of its own.
+    private readonly WorldProjectionWork m_ledger = WorldProjectionWork.Current;
+    // The worker's alone.
     private IWorldMachineHost? m_host;
     private ulong m_epoch;
     private long m_steps;
@@ -477,56 +489,89 @@ public sealed class WorldMachineReplica(Func<IReadOnlyList<WorldScreen>, IWorldM
     private long m_digests;
     private long m_differences;
     private string? m_fault;
-    private bool m_disposed;
+    private WorldMachinePresentation? m_presentation;
+    private volatile bool m_disposed;
 
-    /// <summary>Gets the replica's presentation, or <see langword="null"/> before its first image.</summary>
-    public WorldMachinePresentation? Presentation { get; private set; }
+    /// <summary>Initializes a new instance of the <see cref="WorldMachineReplica"/> class. No machine runs until the
+    /// stream delivers an image.</summary>
+    /// <param name="create">Builds an empty machine host over the screens of the world the records are of; called on the
+    /// replica's worker.</param>
+    /// <param name="screens">Reads the screens of the delivered world; called on the replica's worker, so it reads a
+    /// value published for other threads.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="create"/> or <paramref name="screens"/> is
+    /// <see langword="null"/>.</exception>
+    public WorldMachineReplica(Func<IReadOnlyList<WorldScreen>, IWorldMachineHost> create, Func<IReadOnlyList<WorldScreen>> screens) {
+        ArgumentNullException.ThrowIfNull(argument: create);
+        ArgumentNullException.ThrowIfNull(argument: screens);
+        m_create = create;
+        m_screens = screens;
+        m_replay = new BoundedWorkQueue<WorldMachineRelayRecord?>(concurrency: 1, run: Replay);
+    }
+
+    /// <summary>Gets the replica's presentation as its worker last published it, or <see langword="null"/> before its
+    /// first image, after a fault and once disposed.</summary>
+    public WorldMachinePresentation? Presentation => Volatile.Read(location: ref m_presentation);
     /// <summary>Gets why the replica shows no machines, or <see langword="null"/> while it runs them.</summary>
     public string? Fault => Volatile.Read(location: ref m_fault);
+    /// <summary>Gets the records delivered and not yet replayed, the one replaying included: how far the copy runs
+    /// behind the stream.</summary>
+    public int Behind => m_replay.Unfinished;
 
-    /// <summary>Queues one record from the stream's thread.</summary>
+    /// <summary>Queues one record from the stream's thread for the replica's worker.</summary>
+    /// <param name="record">The record.</param>
     public void Deliver(WorldMachineRelayRecord record) {
-        if (!m_disposed) { m_records.Enqueue(item: record); }
+        if (!m_disposed) { m_replay.Enqueue(item: record); }
     }
-    /// <summary>Describes the replica in one line: its images, replayed steps, digests compared and differences.</summary>
-    public string Describe() => $"images {Interlocked.Read(location: ref m_images)} steps {Interlocked.Read(location: ref m_steps)} digests {Interlocked.Read(location: ref m_digests)} differences {Interlocked.Read(location: ref m_differences)}{((Fault is { } fault) ? $" fault {fault}" : "")}";
+    /// <summary>Describes the replica in one line: its images, replayed steps, digests compared and differences, and
+    /// the records it has still to replay.</summary>
+    /// <returns>The description.</returns>
+    public string Describe() => $"images {Interlocked.Read(location: ref m_images)} steps {Interlocked.Read(location: ref m_steps)} digests {Interlocked.Read(location: ref m_digests)} differences {Interlocked.Read(location: ref m_differences)} behind {Behind}{((Fault is { } fault) ? $" fault {fault}" : "")}";
 
-    /// <summary>Replays every queued record. Call on the pump, inside the boundary window.</summary>
-    public void Pump() {
-        while (!m_disposed && m_records.TryDequeue(result: out var record)) {
+    // Replays one record on the worker and publishes the presentation it leaves. The null record is Dispose's: the
+    // worker retires the host it owns.
+    private void Replay(WorldMachineRelayRecord? record) {
+        using var attributed = WorldProjectionWork.Attribute(work: m_ledger);
+
+        try {
+            if (m_disposed || (record is null)) {
+                Retire();
+                return;
+            }
             if (record.Unavailable is { } reason) {
                 Retire();
                 m_epoch = record.Epoch;
                 Volatile.Write(location: ref m_fault, value: reason);
-                continue;
+                return;
             }
             if (record.Image is { } image) {
                 Adopt(epoch: record.Epoch, image: image);
-                continue;
+            } else if ((m_host is { } host) && (record.Epoch == m_epoch)) {
+                // A step of another epoch than the image held is skipped: its image follows it on the stream.
+                var steps = 0L;
+
+                if (WorldMachineRelay.Replay(calls: record.Calls, host: host, steps: ref steps) is { } failure) {
+                    Fail(reason: $"a step record did not replay ({failure})");
+                    return;
+                }
+                _ = Interlocked.Add(location1: ref m_steps, value: steps);
+                WorldProjectionWork.Count(kind: WorldProjectionWork.MachineStepsReplayed, amount: steps);
+                if (record.Digests.Count > 0) {
+                    Compare(digests: record.Digests, host: host);
+                }
             }
-            if ((m_host is not { } host) || (record.Epoch != m_epoch)) {
-                // A step of another epoch than the image held: its image follows it on the stream.
-                continue;
-            }
-            var steps = 0L;
-            if (WorldMachineRelay.Replay(calls: record.Calls, host: host, steps: ref steps) is { } failure) {
-                Fail(reason: $"a step record did not replay ({failure})");
-                continue;
-            }
-            _ = Interlocked.Add(location1: ref m_steps, value: steps);
-            WorldProjectionWork.Count(kind: WorldProjectionWork.MachineStepsReplayed, amount: steps);
-            if (record.Digests.Count > 0) {
-                Compare(digests: record.Digests, host: host);
-            }
+            if (!m_disposed) { Volatile.Write(location: ref m_presentation, value: m_host?.CapturePresentation()); }
+        } catch (Exception exception) when (exception is InvalidOperationException or InvalidDataException or ArgumentException or MachineContentException or TimeoutException) {
+            // An exception escaping the worker's pool item would end the process: a copy that cannot go on shows its
+            // fault and waits for the next image instead.
+            Fail(reason: $"a record did not replay ({exception.Message.ReplaceLineEndings(replacementText: " ")})");
         }
-        Presentation = m_host?.CapturePresentation();
     }
     private void Adopt(ulong epoch, WorldMachineReplicaImage image) {
         Retire();
         m_epoch = epoch;
         IWorldMachineHost? host = null;
         try {
-            host = create(screens());
+            host = m_create(m_screens());
             host.AdoptReplica(image: image);
             m_host = host;
             Volatile.Write(location: ref m_fault, value: null);
@@ -559,12 +604,14 @@ public sealed class WorldMachineReplica(Func<IReadOnlyList<WorldScreen>, IWorldM
     private void Retire() {
         m_host?.Dispose();
         m_host = null;
-        Presentation = null;
+        Volatile.Write(location: ref m_presentation, value: null);
     }
-    /// <inheritdoc/>
+    /// <summary>Stops the replica: the records still queued replay nothing, and the worker disposes the machine host it
+    /// owns once the record it may be replaying ends.</summary>
     public void Dispose() {
+        if (m_disposed) { return; }
         m_disposed = true;
-        m_records.Clear();
-        Retire();
+        Volatile.Write(location: ref m_presentation, value: null);
+        m_replay.Enqueue(item: null);
     }
 }

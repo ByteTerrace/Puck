@@ -596,23 +596,17 @@ public sealed class HostFrameTimeline {
         return builder.ToString();
     }
 
-    // The least a part takes in one iteration for that iteration's line to name it.
-    private const double SlotPartMilliseconds = 0.5;
-    // Appends the named parts of one iteration that took at least SlotPartMilliseconds, produce's and the tick's, so a
+    // Appends the named parts of one iteration (HostFrameRecording.AppendNamedParts), produce's and the tick's, so a
     // slow iteration (a boot's first frames) names its work rather than only its phases; nothing when none did.
     private void AppendSlotParts(StringBuilder builder, int slot) {
-        var parts = m_workParts[slot];
-        var named = false;
+        var mark = builder.Length;
 
-        for (var part = 0; (part < (int)HostFrameWorkPart.Count); part++) {
-            var milliseconds = HostFrameRecording.WorkMilliseconds(ticks: parts[part]);
-
-            if (milliseconds < SlotPartMilliseconds) { continue; }
-            builder.Append(value: named ? ", " : " parts=(");
-            builder.Append(provider: CultureInfo.InvariantCulture, handler: $"{((HostFrameWorkPart)part).ToString().ToLowerInvariant()} {milliseconds:0.00}");
-            named = true;
+        builder.Append(value: " parts=(");
+        if (HostFrameRecording.AppendNamedParts(builder: builder, parts: in m_workParts[slot], separator: ", ")) {
+            builder.Append(value: ')');
+        } else {
+            builder.Length = mark;
         }
-        if (named) { builder.Append(value: ')'); }
     }
     // Appends one phase's (or two phases' summed) distribution over the iterations, or over those that ran a step or
     // none when stepped says which, less produce's fence waits when lessBlocked; nothing when no iteration qualifies.

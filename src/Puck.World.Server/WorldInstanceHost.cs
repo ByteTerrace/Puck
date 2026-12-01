@@ -146,15 +146,14 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
 
     /// <summary>Replays every delivery and callback recorded off the pump while the boundary window was closed: each
     /// remote authority's stream and route updates, and each admitted server's outbox when no tick of that server
-    /// executes. Call on the pump inside a settled boundary window.</summary>
+    /// executes. A copy of a remote world's machines replays on its own worker (<see cref="WorldMachineReplica"/>), not
+    /// here. Call on the pump inside a settled boundary window.</summary>
     public void CollectDeliveries() {
         foreach (var instance in m_instances.Values) {
             instance.Server.Output.Collect();
         }
         foreach (var remote in m_remoteAuthorities.Values) {
             remote.CollectDeliveries();
-            // A copy of a remote world's machines replays its records here, where this process's own machines step.
-            remote.Machines?.Pump();
         }
         foreach (var remote in m_recoveredRemoteAuthorities.Values) {
             remote.CollectDeliveries();
