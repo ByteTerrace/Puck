@@ -65,6 +65,7 @@ public static partial class BenchmarkCommand {
         public readonly Option<bool> Headless = new("--headless") { Description = "Play without a window or renderer: the arrival, state hash and host iterations are reported and every reading that needs a renderer is absent." };
         public readonly Option<string?> Remote = new("--remote") { Description = "Play against a remote authority: local starts a listening World on this machine from a staged copy of the world (its own federation key, admitting one remote player) and boots the measured World with --connect to it, sharing that key; issued starts the same authority with an issuer and the measured World signs in through it, as a hosted world's player does; an ip:port connects to an authority already listening there, signing in with --authentication-config-file. Omitted plays with the authority in process." };
         public readonly Option<string?> Authentication = new("--authentication-config-file") { Description = "The sign-in configuration (the deployment's published world-authentication.json) the measured World joins --remote <ip:port> with." };
+        public readonly Option<string?> Bundle = new("--pair-bundle") { Description = "The directory `benchmark serve` wrote on the authority's machine, copied here: with --remote <ip:port>, the measured World joins that authority with the bundle's staged delta and federation key and the namespace it proves." };
         public readonly Option<int> Jitter = CliOptions.Count("--jitter-ms", "Delay, bunch and jitter every peer stream's delivery by up to this many milliseconds (0..2000, default 0) on a seeded schedule, on both the measured World and a local authority, reproducing a loaded host's or a WAN's delivery. Requires --remote.", 0, 0, 2000);
         public readonly Option<ulong> JitterSeed = CliOptions.Count("--jitter-seed", "The seed of --jitter-ms's schedule (default 1), so a delivery schedule and any failure under it reproduces.", 0UL, 1UL);
         public readonly Option<int> Seats = CliOptions.Count("--seats", $"Play the route on this many seats of one client at once (1..{MaxSeats}, default 1): the world is staged with that many local seats seated at boot, and every seat walks the route in one world, its own or the remote authority's. A world that cannot seat them reports the leg unrun with its reason.", 1, 1, MaxSeats);
@@ -85,7 +86,7 @@ public static partial class BenchmarkCommand {
         public Command Command { get; }
 
         public RunOptions() => Command = new Command(Verb, "Play routes through a world in real time on fresh Worlds, on each backend and topology, and report every chapter's frame statistics, frame-thread parts, GPU passes, counted work, memory census and the machine's conditions; compare with an earlier report.") {
-            World, Route, Chapter, Backends, Headless, Remote, Authentication, Jitter, JitterSeed, Seats, At, Loops, Profile, Uncapped, Budget, Timeout, Width, Height, Cache, Artifact, Output, Against, All, Json,
+            World, Route, Chapter, Backends, Headless, Remote, Authentication, Bundle, Jitter, JitterSeed, Seats, At, Loops, Profile, Uncapped, Budget, Timeout, Width, Height, Cache, Artifact, Output, Against, All, Json,
         };
     }
 
@@ -153,6 +154,23 @@ public static partial class BenchmarkCommand {
             missing-metric. Exit 0: compared. Exit 1: no chapter could be compared. Exit 2: refused or unreadable.
             """);
         options.Command.Add(compare);
+
+        var serveWorld = new Option<string>("--world") { DefaultValueFactory = _ => GalleryWorld, Description = $"The world to serve (default {GalleryWorld}); the client machine needs the same checkout." };
+        var serveListen = new Option<string>("--listen") { Required = true, Description = "The ip:port the authority binds, on this machine's address on the network the client reaches it by (the any-address binds every interface)." };
+        var serveBundle = new Option<string>("--bundle") { Required = true, Description = "The directory the client's half is written to: its staged delta, manifest and the shared federation key. Copy it to the client machine." };
+        var serveSeats = CliOptions.Count("--seats", $"The remote players the authority admits (1..{MaxSeats}, default 1).", 1, 1, MaxSeats);
+        var serveTimeout = CliOptions.Count("--timeout-seconds", "How long the authority stays up (1..86400, default 3600).", 1, 3600, 86400);
+        var serve = new Command("serve", "Serve a world's authority to a client on another machine: stage the pair, bind the address and write the client's bundle.") { serveWorld, serveListen, serveBundle, serveSeats, serveTimeout };
+
+        serve.SetAction((parse, token) => Task.FromResult(Serve(serveWorld, serveListen, serveBundle, serveSeats, serveTimeout, parse, token)));
+        serve.Detail("""
+            Stages the world as a pair's authority does (the namespace `benchmark-pair` unless the world authors one, a visitor
+            admission, and a fresh federation key pinned in the delta), boots it headless on --listen and keeps it up. The bundle
+            directory holds what the client machine needs; copy it there, then play `puck benchmark --world <its copy of the
+            world> --remote <host ip>:<port> --pair-bundle <the copy> --route <route>`. The key is shared by both sides, so the
+            bundle is a secret of the pair. Open the port to UDP (QUIC) on the host's firewall.
+            """);
+        options.Command.Add(serve);
 
         var folded = new Argument<string[]>("runs") { Arity = ArgumentArity.OneOrMore, Description = "Each run.json that world.benchmark wrote, or the directory holding it." };
         var foldOutput = new Option<string?>("--output") { Description = "Parent of a unique directory that receives report.json and summary.md (default artifacts/benchmark)." };
@@ -271,6 +289,10 @@ public static partial class BenchmarkCommand {
         }
         if ((parse.GetValue(options.Authentication) is not null) && ((remote is null) || (remote is "local" or "issued"))) {
             return CliExit.Refuse(Verb, "--authentication-config-file", "signs in to a --remote <ip:port> authority; a local pair stages its own.");
+        }
+
+        if ((parse.GetValue(options.Bundle) is not null) && ((remote is null) || (remote is "local" or "issued") || (parse.GetValue(options.Authentication) is not null) || (parse.GetValue(options.Seats) > 1))) {
+            return CliExit.Refuse(Verb, "--pair-bundle", "joins a --remote <ip:port> authority on one seat, signing in with the bundle's key and not --authentication-config-file.");
         }
 
         var directory = Path.GetFullPath(path: Path.Combine(path1: (parse.GetValue(options.Output) ?? "artifacts/benchmark"), path2: Guid.NewGuid().ToString(format: "N")));
@@ -435,7 +457,12 @@ public static partial class BenchmarkCommand {
             var jitter = ((leg.Remote is null) ? PeerJitter.None : new PeerJitter(Milliseconds: parse.GetValue(options.Jitter), Seed: parse.GetValue(options.JitterSeed)));
             var allowance = (Allowance(timeout) * leg.Plays.Count);
 
-            if (local || (leg.Seats > 1)) {
+            var joined = (parse.GetValue(options.Bundle) is not null);
+            var paired = (local || joined);
+
+            if (joined) {
+                pair = RemotePair.Join(bundle: Path.GetFullPath(path: parse.GetValue(options.Bundle)!), world: world);
+            } else if (local || (leg.Seats > 1)) {
                 pair = RemotePair.Stage(directory: Path.Combine(directory, "remote"), issued: issued, pair: local, seats: leg.Seats, world: world);
             }
             if (local) {
@@ -449,12 +476,12 @@ public static partial class BenchmarkCommand {
                     // names the namespace its authority proves, as a player's build does for the world it joins; any
                     // other remote is held to the namespace the booted world declares.
                     .. ((connect is null) ? new[] { "--paused" } : ["--connect", connect]),
-                    .. ((local && (pair!.Namespace.Length > 0)) ? new[] { "--connect-authority", pair.Namespace } : []),
+                    .. ((paired && (pair!.Namespace.Length > 0)) ? new[] { "--connect-authority", pair.Namespace } : []),
                     .. SizeArguments(options: options, parse: parse, shape: shape),
                     .. (parse.GetValue(options.Cache) is { } cache ? new[] { "--cache-dir", Path.GetFullPath(cache) } : []),
                     .. (issued
                         ? new[] { "--authentication-config-file", pair!.AuthenticationFile }
-                        : (local
+                        : (paired
                             ? new[] { "--federation-key-file", pair!.KeyFile }
                             : ((parse.GetValue(options.Authentication) is { } signIn) ? new[] { "--authentication-config-file", Path.GetFullPath(path: signIn) } : []))),
                     .. jitter.Arguments(side: "client"),

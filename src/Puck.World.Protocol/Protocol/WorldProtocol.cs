@@ -1,12 +1,10 @@
 namespace Puck.World.Protocol;
 
-/// <summary>The opaque identity of the one World wire contract this build speaks.</summary>
-public static class WorldProtocol {
-    /// <summary>The first World application contract, distinguished from federation, replay, and guest messages.
-    /// The key's final digit is the contract's version: raise it whenever the wire contract changes. There is no
-    /// compatibility reader for earlier development builds.</summary>
-    public const ulong WireProtocolKey = 0x324C52574B435550UL; // "PUCKWRL2"
-}
+/// <summary>The opaque identity of the one World wire contract this build speaks. <c>WireProtocolKey</c> is written by
+/// <c>WireIdentityGenerator</c> from the token text of every source file of this assembly, so it moves whenever the
+/// contract's code does and equal commits agree on every platform; there is no compatibility reader for other builds.</summary>
+[WireIdentity(member: "WireProtocolKey", domain: "world", WholeAssembly = true)]
+public static partial class WorldProtocol;
 /// <summary>A Hello-door refusal. The name is the stable protocol diagnostic; detail is narration only. This is the
 /// version-compatibility door only — checked first, over the wire-protocol key alone, before any identity is asked
 /// for. <see cref="WorldAdmissionRefusal"/> (<c>WorldAdmission.cs</c>) is the separate identity door that runs after
@@ -39,4 +37,10 @@ public static class WorldHelloDoor {
 
         return true;
     }
+    /// <summary>Names a refusal for the peer, with both identities so the two builds can be told apart.</summary>
+    /// <param name="refusal">The refusal <see cref="TryAccept"/> returned.</param>
+    /// <param name="offeredKey">The identity the peer offered.</param>
+    /// <returns>The refusal's name, the offered identity and this build's.</returns>
+    public static string Describe(WorldHelloRefusal refusal, ulong offeredKey) =>
+        $"{refusal}: peer wire identity 0x{offeredKey:x16} != this build's 0x{WorldProtocol.WireProtocolKey:x16}; the two builds were made from different wire contract sources";
 }

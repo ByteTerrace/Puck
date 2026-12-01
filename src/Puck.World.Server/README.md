@@ -1136,11 +1136,10 @@ fillet is its authored `rounding` (none makes it sharp), the radius the renderer
 draws, retaining the authored flat-face extents at every yaw. Chamfered Boxes
 use the exact lifted-profile support map at every bevel depth, and
 Superellipsoids use their Lp surface, including the chair seat and back.
-Circular rims without an exact contact use contained cylinder cores and
-report the computed radial/height contraction bound as a known inward
-approximation; outward error never receives that allowance.
-Other finite primitives retain their oriented
-bounds, and a solid screen keeps its world-axis bounds. Smoothing and boolean
+Circular Cylinders collide as drawn, sharp, rounded or chamfered
+(`FixedCylinderContact`). Other finite primitives retain their oriented
+bounds, and a solid screen collides as its drawn slab, turned and rounded as it
+is stamped (`WorldColliderSet.ScreenCollider`). Smoothing and boolean
 carving remain approximations there. See [contact geometry](../../docs/reference/physics.md#contact-and-rigid-body-kernels)
 for the queries and remaining approximations. A solid row participates in simulation, which is why
 mutating scene, screen, creation, or placement geometry is a real authority
@@ -2067,7 +2066,7 @@ Public observation and prototype fetch require an explicit federated-authority
 disclosure row. A public observation stream ends when that admission policy changes.
 
 The same listener routes a second dialect off the first eight bytes:
-`WorldFederationCodec.WireKey` opens an authority-to-authority connection
+`WorldFederationCodec`'s generated wire key opens an authority-to-authority connection
 instead of a player connection. That connection is a persistent authenticated
 lane—reciprocal challenge/proof once (`Puck.Networking.IAuthenticator`), then framed requests
 in order, request-then-response, until `Observe` or `IntentStream` takes it

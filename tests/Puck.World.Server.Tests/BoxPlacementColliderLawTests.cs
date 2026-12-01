@@ -164,18 +164,51 @@ public sealed class BoxPlacementColliderLawTests {
     [InlineData(0.1f, 0f)]
     [InlineData(0f, 0.1f)]
     [Theory]
-    public void AConservativeCylinderRimReportsItsComputedContraction(float chamfer, float rounding) {
+    public void ARimmedCylinderCollidesAsItsDrawnSolid(float chamfer, float rounding) {
         var definition = Document(type: SdfSolidPrimitive.Cylinder, chamfer: chamfer, rounding: rounding);
         var row = Assert.Single(collection: WorldColliderSet.Build(definition: definition).DiagnosticColliders);
-        var bound = new Vector2(x: ((chamfer > 0) ? chamfer : rounding), y: ((chamfer > 0) ? 0 : rounding)).Length();
+        var budget = new WorldDiagnosticBudget(0, 0, WorldDiagnosticGeometry.Numerical(collider: row.Collider));
 
-        Assert.InRange(row.ConservativeInset, (bound - 0.0001), (bound + 0.0001));
+        Assert.Equal(Puck.Physics.FixedStaticColliderKind.Cylinder, row.Collider.Kind);
         Assert.True(condition: WorldSolidField.TryBuild(definition, out var field, out var reason), userMessage: reason);
+        // Every witness, the face centres and the rim's cut or fillet alike, lies on the drawn surface within arithmetic.
         foreach (var point in WorldDiagnosticGeometry.SurfaceSamples(collider: row.Collider, token: TestContext.Current.CancellationToken)) {
             Assert.True(condition: field!.Probe(FixedVector3.FromVector3(value: point), out var distance, out _, out _));
-            var budget = new WorldDiagnosticBudget(0, 0, WorldDiagnosticGeometry.Numerical(collider: row.Collider)) { ConservativeInset = row.ConservativeInset };
-
-            Assert.Contains(WorldDiagnosticGeometry.ClassifyBoundary(budget: budget, separation: ((double)distance)), new string?[] { null, "known-approximation" });
+            Assert.Null(@object: WorldDiagnosticGeometry.ClassifyBoundary(budget: budget, separation: ((double)distance)));
         }
+    }
+    // A solid screen turned off the world axes collides as the slab it draws, not as that slab's world-axis bounds: every
+    // witness of its collider lies on the field provider's slab, and a point the bounds would hold lies clear of it.
+    [InlineData(30f, 0f, 0f)]
+    [InlineData(30f, 0.05f, 0.02f)]
+    [InlineData(-120f, 0.05f, 0f)]
+    [Theory]
+    public void ATurnedSolidScreenCollidesAsItsDrawnSlab(float yawDegrees, float round, float margin) {
+        var yaw = ((yawDegrees * MathF.PI) / 180f);
+        var right = new Vector3(x: MathF.Cos(x: yaw), y: 0f, z: -MathF.Sin(x: yaw));
+        var tilt = Quaternion.CreateFromAxisAngle(axis: right, angle: 0.3f);
+        var up = Vector3.Transform(value: Vector3.UnitY, rotation: tilt);
+        var definition = Fixtures.BuildGradientUpDocument(gradientUp: false) with {
+            PlacementRowsRaw = [],
+            ScreensRaw = [new WorldScreen(Index: 0, Origin: new Vector3(x: 1f, y: 2f, z: -1f), Right: right, Up: up,
+                HalfWidth: 1.2f, HalfHeight: 0.7f, HalfDepth: 0.08f, Round: round, Source: new WorldScreenSource.None(),
+                Route: WorldScreenRoute.Passive, Solid: new WorldSolid(Margin: margin))],
+        };
+        var row = Assert.Single(collection: WorldColliderSet.Build(definition: definition).DiagnosticColliders);
+        var collider = row.Collider;
+        var budget = new WorldDiagnosticBudget(0, 0, (WorldDiagnosticGeometry.Numerical(collider: collider) + 0.0005));
+
+        Assert.NotEqual(Puck.Physics.FixedStaticColliderKind.AxisAlignedBox, collider.Kind);
+        Assert.True(condition: WorldSolidField.TryBuild(definition, out var field, out var reason), userMessage: reason);
+        foreach (var point in WorldDiagnosticGeometry.SurfaceSamples(collider: collider, token: TestContext.Current.CancellationToken)) {
+            Assert.True(condition: field!.Probe(FixedVector3.FromVector3(value: point), out var distance, out _, out _));
+            Assert.Null(@object: WorldDiagnosticGeometry.ClassifyBoundary(budget: budget, separation: ((double)distance)));
+        }
+        // A corner of the world-axis bounds, well off the turned slab.
+        var normal = Vector3.Normalize(value: Vector3.Cross(vector1: right, vector2: up));
+        var center = (new Vector3(x: 1f, y: 2f, z: -1f) - (normal * 0.08f));
+        var bounds = collider.WorldHalfExtent()!.Value.ToVector3();
+
+        Assert.True(condition: (WorldDiagnosticGeometry.SignedDistance(collider: collider, point: (center + (bounds * 0.95f))) > 0.1));
     }
 }

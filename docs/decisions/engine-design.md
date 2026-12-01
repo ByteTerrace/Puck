@@ -490,10 +490,10 @@ primitive collider stays inside the fillet the blend draws, and a large organic
 creation a body walks (the gallery's tree) pays analytic contact instead of a
 field solve. Relief, deformations and other blends still collide as drawn.
 The chase camera clears against the drawn field, not the colliders, so an inset
-wall collider can't make the camera clip. A conservative approximation reports
-its computed bound. Within that bound it is a known approximation, not a red
-finding; beyond it, it is red. The fix for an approximation is an exact contact,
-such as an exact chamfered-box collider. The owner confirmed this.
+wall collider can't make the camera clip. The fix for an approximation is an
+exact contact, such as the exact chamfered-box and rimmed-cylinder colliders,
+and a diagnostic names any collider surface off the drawn one red. The owner
+confirmed this.
 
 Why: the owner's ruling. Bodies floating at the round dais and at box corners
 were visible flaws.

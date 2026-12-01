@@ -193,7 +193,15 @@ its scope validation is in `WorldDefinitionValidator.BodyGates.cs`. No body gate
   alone (`IEffectHost.CommitStateTransaction` answered that the commit was the
   arena's alone); and only while every row and host fact that schedule names
   stands (`RuleEvaluator.VersionsMatch`, comparing arena rows by
-  `StateArena.RowContent` where tracked and `RowVersion` elsewhere). The
+  `StateArena.RowContent` where tracked and `RowVersion` elsewhere). A binding's
+  capture names only the rows its own evaluation can read
+  (`RuleSchedule.RowsFor` over `MemberIndices`, through `RuleEvaluator.BindingRows`):
+  a row read only through the family member the binding's own key selects
+  (`RuleReads.BoundOwnIndex`) is left out of every other member's binding, as the
+  due list's member marks leave it, so one station's move never unseats another
+  station's verdict. A fresh latch (a search judge's) keeps no verdict: its
+  bindings share one entry (`RuleLatch.RuleState.Shared`) and no schedule is
+  taken over it. The
   schedule rests on each effect's `CollectReads` and `CollectWrites`, on the
   compiler recording every facet-bearing fact and host-owned row where it
   creates it (`RuleNeeds.FacetFacts`, `RuleNeeds.HostOwnedRows`), and on the
@@ -370,6 +378,7 @@ its scope validation is in `WorldDefinitionValidator.BodyGates.cs`. No body gate
 | A recipient's write answers alike whether a row it spells is withheld or absent | `WorldRecipientMutations.Admits`, the one door, over a footprint read from the name registry; `WriteDoorFootprintLawTests` probes every registered state position of every submitted model type, every kind's classification (`WorldRecipientMutations.JudgedElsewhere`) and every replaced section; `WriteDoorNoninterferenceLawTests` runs every vocabulary entry end to end and refuses an uncovered mutation member |
 | A state write is validated only as far as its written rows reach, a rule firing's included | `WorldServer.TryValidateWrittenBindings` checks the written row's holders and each unit `WorldDefinitionValidator.TryValidateBoundUnits` reaches, both read from an index built once per document; a recipient admits each through `StateReadAccess`. An identity-bound row validates whole for every writer, and a recipient's write into a binding outside the registered units validates whole; the authority's is judged by its holders there, so no rule firing compiles the whole document on the tick. See the [bound-write checkpoint](../../../docs/plans/disclosure.md#bound-write-validation-checkpoint) and `BoundWriteValidationNoninterferenceLawTests`. |
 | A host fact declares what a derived transient discloses | the compiler, through the abstract `CollectDisclosure` on `WorldFactOperand` and `WorldFactEffect`; `WorldRuleDisclosure.Classify` withholds an undeclared facet fact from every recipient but the authority; `CueDisclosureLawTests` |
+| A binding's captured versions name every row its evaluation can read | `RuleEvaluator.BindingRows`, the one door every `VersionsMatch`, `CaptureVersions` and settled-write check (`WritesWithin`) takes its rows through, projecting `RuleSchedule.RowsFor` by `RuleReads.BoundOwnIndex`, the same index the operand selects its member row by; the projection is derived from `MemberIndices` alone, so a tag `RuleSchedule.Build` writes wrongly is caught only by `puck test --reproduce` |
 | A skipped Level firing changes nothing | the firing's own proof in `RuleEvaluator.FireProposal` (the arena's `MoveSequence`, the journal's written rows against the firing schedule, the arm queue, the refusal serial, the host's answer from `IEffectHost.CommitStateTransaction`) and the one version door `RuleEvaluator.VersionsMatch`; `puck test --reproduce` replays with every schedule off (`WorldRuleHost.JudgesEveryBinding`), which judges every binding of every rule in place and fires every Level gate that holds, and compares hashes. Nothing but that replay catches an effect whose `CollectReads` omits a row it reads |
 | A binding a due list did not visit would have answered the same | the arena's one change door (`StateArena.TryReadCellMoves`, fed where every row version moves), the host's fact moves, and the same replay, which visits every binding |
 | A fact the sheet prices by change is one the host versions | `WorldRuleHost.TryScheduleFact`, which throws for a fact `WorldFactsCompileContext.Rests` answers for and no source names |
@@ -395,6 +404,16 @@ its scope validation is in `WorldDefinitionValidator.BodyGates.cs`. No body gate
   also check the tick path allocates nothing once warm.
 - What authors wrote keeps its meaning: `tests/Puck.State.Rebuild.Corpus`
   compiles, decompiles and recompiles every shipped `.puck` source.
+- The rules lab (`worlds/debug/labs/rules.puck`) composes ordering, a capped
+  sweep, a fixpoint group, the standard's timers and a drive hold; its `test`
+  blocks are its verdicts, and as a benchmark route each chapter's `run.json`
+  keeps the measured rule sheet. A benchmark chapter's `arrival` judges only
+  pose gates, so a route of state expectations reads "arrived" whatever they say:
+  the verdict is `puck test`'s.
+- Counted work per chapter: `puck benchmark --headless` reads the `state.rules`,
+  `state.search` and `state.arena` counters and the bytes each frame-thread part
+  allocated (`frameThread.partsBytes`); `puck host allocations --pid <World>`
+  names the allocating sites.
 - A world's own verdicts: `puck test worlds/debug/<name>-tests.puck --jobs 1`,
   with `--reproduce` for anything that reaches the hash; it boots a World, so
   the lead runs it from a lane's verification request. `rule-faults-tests`,

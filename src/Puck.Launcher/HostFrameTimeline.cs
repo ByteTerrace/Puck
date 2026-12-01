@@ -223,6 +223,7 @@ public sealed class HostFrameTimeline {
                 Produce = m_open[((int)HostFramePhase.Produce)],
                 ProduceBlocked = m_openProduceBlocked,
                 Parts = m_workParts[slot],
+                PartBytes = FrameWork.Bytes,
                 ScheduledRenders = FrameWork.ScheduledRenders,
                 Simulate = m_open[((int)HostFramePhase.Simulate)],
                 Steps = m_openSteps,

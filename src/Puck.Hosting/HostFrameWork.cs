@@ -82,7 +82,8 @@ public enum HostFrameWorkPart {
     Count
 }
 
-/// <summary>Exclusive work durations in stopwatch ticks, indexed by <see cref="HostFrameWorkPart"/>.</summary>
+/// <summary>One value per named part, indexed by <see cref="HostFrameWorkPart"/>: exclusive work durations in stopwatch
+/// ticks (<see cref="HostFrameWork.Times"/>), or the bytes each part allocated (<see cref="HostFrameWork.Bytes"/>).</summary>
 [InlineArray((int)HostFrameWorkPart.Count)]
 public struct HostFrameWorkTimes {
     private long m_ticks;
@@ -104,14 +105,19 @@ public sealed class HostFrameWork {
     private readonly Dictionary<string, int> m_worlds = new(StringComparer.Ordinal);
     private readonly List<HostWorldWork> m_worldWork = [];
     private HostFrameWorkTimes m_times;
+    private HostFrameWorkTimes m_bytes;
     private HostFrameWorkPart m_part = HostFrameWorkPart.Count;
     private int m_world = -1;
     private long m_stamp;
+    private long m_allocatedStamp;
     private long m_blocked;
     private long m_executed;
 
     /// <summary>The named work of this iteration.</summary>
     public HostFrameWorkTimes Times => m_times;
+    /// <summary>The bytes each named part of this iteration allocated on the thread that ran it, indexed by
+    /// <see cref="HostFrameWorkPart"/> as <see cref="Times"/> is.</summary>
+    public HostFrameWorkTimes Bytes => m_bytes;
     /// <summary>World instance timings, held until <see cref="Clear"/>.</summary>
     public ReadOnlySpan<HostWorldWork> Worlds => CollectionsMarshal.AsSpan(m_worldWork);
     /// <summary>Gets the number of graph nodes scheduled in the current iteration.</summary>
@@ -120,6 +126,7 @@ public sealed class HostFrameWork {
     /// <summary>Clears the current iteration after the host takes its readings.</summary>
     public void Clear() {
         m_times = default;
+        m_bytes = default;
         m_worlds.Clear();
         m_worldWork.Clear();
         ScheduledRenders = 0;
@@ -152,6 +159,7 @@ public sealed class HostFrameWork {
         if ((Active is { } work) && !ReferenceEquals(work, source)) {
             for (var part = 0; (part < (int)HostFrameWorkPart.Count); part++) {
                 work.m_times[part] += source.m_times[part];
+                work.m_bytes[part] += source.m_bytes[part];
             }
             foreach (ref readonly var row in CollectionsMarshal.AsSpan(source.m_worldWork)) {
                 if (!work.m_worlds.TryGetValue(row.World, out var index)) {
@@ -216,14 +224,18 @@ public sealed class HostFrameWork {
     private void SwitchPart(HostFrameWorkPart next) {
         var now = Stopwatch.GetTimestamp();
         var blocked = GpuFenceBlocking.Blocked;
+        // A part runs on the thread that switches to it, so this thread's own count is the part's.
+        var allocated = GC.GetAllocatedBytesForCurrentThread();
         if (m_part != HostFrameWorkPart.Count) {
             var ticks = Math.Max(0L, now - m_stamp - (blocked - m_blocked));
             m_times[(int)m_part] += ticks;
+            m_bytes[(int)m_part] += (allocated - m_allocatedStamp);
             if (m_world >= 0) { CollectionsMarshal.AsSpan(m_worldWork)[m_world].Parts[(int)m_part] += ticks; }
         }
         m_part = next;
         m_stamp = now;
         m_blocked = blocked;
+        m_allocatedStamp = allocated;
     }
 
     /// <summary>A named part's measurement.</summary>

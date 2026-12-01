@@ -88,16 +88,31 @@ public sealed class ContentAddressedLruCache<TKey, TValue> where TKey : notnull 
     /// <param name="hash">The content hash to remove.</param>
     /// <returns><see langword="true"/> if an entry was removed; otherwise <see langword="false"/>.</returns>
     public bool Remove(TKey hash) {
+        if (!TryTake(hash: hash, value: out var removed)) {
+            return false;
+        }
+
+        m_onEvicted?.Invoke(removed);
+
+        return true;
+    }
+    /// <summary>Removes and returns the entry cached for <paramref name="hash"/> without invoking the eviction
+    /// callback, transferring ownership of the value to the caller.</summary>
+    /// <param name="hash">The content hash to take.</param>
+    /// <param name="value">When this method returns <see langword="true"/>, the cached value.</param>
+    /// <returns><see langword="true"/> if an entry was found and removed; otherwise <see langword="false"/>.</returns>
+    public bool TryTake(TKey hash, out TValue value) {
         if (!m_entries.Remove(
             key: hash,
             value: out var node
         )) {
+            value = default!;
             return false;
         }
 
         m_order.Remove(node: node);
         Weight -= node.Value.Weight;
-        m_onEvicted?.Invoke(node.Value.Value);
+        value = node.Value.Value;
 
         return true;
     }

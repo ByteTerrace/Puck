@@ -602,7 +602,7 @@ public sealed class WorldPeerHost : IDisposable {
             )) {
                 await WorldPeerWireFormat.WriteHelloRefusedAsync(
                     ct: handshakeCt,
-                    reason: $"version-mismatch: {helloRefusal}: wire key 0x{offeredKey:x16} != server 0x{WorldProtocol.WireProtocolKey:x16}",
+                    reason: $"version-mismatch: {WorldHelloDoor.Describe(refusal: helloRefusal, offeredKey: offeredKey)}",
                     stream: stream
                 ).ConfigureAwait(continueOnCapturedContext: false);
 

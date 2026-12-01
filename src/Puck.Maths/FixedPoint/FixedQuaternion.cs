@@ -302,6 +302,30 @@ public readonly record struct FixedQuaternion(FixedQ4816 X, FixedQ4816 Y, FixedQ
     /// rotated forward has no planar part.</returns>
     public FixedQ4816 Yaw() =>
         Rotate(vector: -FixedVector3.UnitZ).Yaw();
+    /// <summary>Creates the rotation that carries local +X onto <paramref name="right"/> and local +Y onto
+    /// <paramref name="up"/>, and so local +Z onto <c>right × up</c>: the fixed-point counterpart of
+    /// <see cref="VectorFunctions.FromBasis"/> for a frame whose third axis is the cross product of the first two.</summary>
+    /// <param name="right">The image of local +X; any non-zero magnitude.</param>
+    /// <param name="up">The image of local +Y, orthogonal to <paramref name="right"/>; any non-zero magnitude.</param>
+    /// <returns>The unit rotation: the shortest arc taking +X to <paramref name="right"/>, followed by the turn about
+    /// <paramref name="right"/> that takes the turned +Y to <paramref name="up"/>. When the turned +Y points away from
+    /// <paramref name="up"/>, a half turn about <paramref name="right"/> comes first, so the second arc never reaches the
+    /// antiparallel case whose axis <see cref="FromTo"/> would choose off <paramref name="right"/>.</returns>
+    /// <remarks>An axis-aligned frame gives the exact quaternion of that quarter or half turn only where the two arcs
+    /// compose exactly; a caller that must keep a world-axis box on its exact path tests the axes, not the rotation.</remarks>
+    public static FixedQuaternion FromBasis(FixedVector3 right, FixedVector3 up) {
+        var first = FromTo(from: FixedVector3.UnitX, to: right);
+        var turned = first.Rotate(vector: FixedVector3.UnitY);
+
+        if (FixedVector3.Dot(left: turned, right: up) < FixedQ4816.Zero) {
+            var axis = right.Normalize();
+
+            first = (new FixedQuaternion(X: axis.X, Y: axis.Y, Z: axis.Z, W: FixedQ4816.Zero) * first).Normalize();
+            turned = -turned;
+        }
+
+        return (FromTo(from: turned, to: up) * first).Normalize();
+    }
     /// <summary>Creates the shortest-arc rotation taking the direction of <paramref name="from"/> to the direction
     /// of <paramref name="to"/>.</summary>
     /// <param name="from">The start direction; any non-zero magnitude (directions are normalized internally).</param>

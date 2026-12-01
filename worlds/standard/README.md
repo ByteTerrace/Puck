@@ -50,6 +50,14 @@ progress record that travels between devices (`places.puck`). Each is a library
 of `let`s and functions; a cartridge imports it by relative path. The
 [Field Notes design](../../docs/game/edutainment/README.md) holds the contract.
 
+[timers.puck](timers.puck) is state that runs out or comes round on its own:
+`lapsingFlag(name, keys)` is a flag per key a rule starts with `<name>On[k] = 1`
+and `schedule <name>Until[k] in <time>`, which its own rule clears on that tick
+(`gatesDrive: true` makes it a drive hold that refuses a body's drive while it
+stands), and `repeatingTimer(name, period, cue)` strikes every period, counting
+its strikes and emitting its cue. A ping (marks.puck) is a lapsing flag, and the
+rules lab (`../debug/labs/rules.puck`) holds a body with one.
+
 [agreement.puck](agreement.puck) is an agreement between two worlds, each owning
 its half: `agreementOffers` in the offering world (the offer and its lease, whom
 it admits, the partner's grant it follows, and whether the agreement stands),
@@ -424,7 +432,15 @@ the worked example.
 `kits.puck` is a library of kit parts: the gravity and the ground, fall and air holds a body wears (`groundHold`,
 `fallHold`, `airHold`), the motions a kit derives its own from with `with` (`walkerMotion`, the walker's 4 m/s walk
 and run, and `stillMotion`, a body the rules pose), and the kits of a piece that stays where it is put (`pieceKit` for
-a rigid piece the physics settles, `heldKit` for a cursor the rules pose).
+a rigid piece the physics settles, `heldKit` for a cursor the rules pose). `rigidPiece` stands one such piece in a
+world (a placement inhabited by one body under the kit), and `stillLooks` writes the look rows that wear creations
+still (`stillLook` for one row with its own source), which pieces, cursors, a ship and the holodeck's looks share.
+
+`contact-course.puck` is a library of shape templates a world lays out to try how bodies meet ground: `stepUpRow`,
+`slopeRow` (with `slopeTop` and `slopeRun` for what stands past a slab), `stairFlight`, `drumRow` (sharp, rounded and
+chamfered rims side by side) and `wallRow` (walls thin enough that only a certified sweep stops a body at them). Each
+takes the palette slots its pieces wear. The Moth lab's terrain station and the physics lab
+([`../debug/labs/physics.puck`](../debug/labs/physics.puck)) are built from it.
 
 `gravity.puck` is a library of gravity designs for a world of planetoids: a gravity area row for each shape of pull
 (`ballPull` for a ball, `shapePull` toward the nearest solid surface, `axisPull` for a log or the inside of a pipe,
