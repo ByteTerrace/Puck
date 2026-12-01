@@ -3335,7 +3335,9 @@ puck benchmark compare <baseline report.json or directory> <candidate report.jso
   deviation, ticks stepped, collections and pauses, bytes allocated per iteration, the longest span that stepped no tick),
   its `hitches` (the count of iterations whose work passed the budget and the longest 32, each with its tick, the body's last
   sampled position, its phase split and its collections), each GPU pass's mean and maximum (`gpu`: the rolling window mean
-  `world.gpu-timing` prints, sampled every 30 ticks), its `frameThread` parts, and the change across the chapter of each
+  `world.gpu-timing` prints, sampled every 30 ticks), its `frameThread` parts with the bytes each part allocated on the thread
+  that ran it (`partsBytes`, totals over the chapter, which `summary.md` lists per iteration), and the change across the
+  chapter of each
   `world.residency` degradation count, the `render.record`, `gpu.queue`, `gpu`, `sdf`, `world.field-queries`,
   `world.captures`, `world.disclosure`, `physics.bodies`, `state.rules`, `state.search` and `state.arena` counters (the
   rules' evaluations, skips, firings and due visits, the search's judged candidates, the arena's work) and
