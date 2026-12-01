@@ -95,7 +95,7 @@ public sealed partial class WorldBenchmarkCommandModule {
             return new JsonObject { ["endpoint"] = null, ["kind"] = "none" };
         }
 
-        static (JsonObject Node, bool Remote, bool Ready) DescribeSeat(Puck.World.Client.WorldSeatAuthorityRouter? router, int seatSlot) {
+        (JsonObject Node, bool Remote, bool Ready) DescribeSeat(Puck.World.Client.WorldSeatAuthorityRouter? router, int seatSlot) {
             if (router?.TryRoute(slot: seatSlot) is not { } seatRoute) {
                 return (new JsonObject { ["seat"] = (seatSlot + 1), ["endpoint"] = null, ["kind"] = "none", ["bodyDelivered"] = false }, false, false);
             }
@@ -109,6 +109,7 @@ public sealed partial class WorldBenchmarkCommandModule {
                 ["endpoint"] = seatEndpoint.Identity,
                 ["kind"] = (remote ? "remote" : "in-process"),
                 ["authority"] = seatEndpoint.Authority,
+                ["own"] = server?.AuthorityIdentity,
                 ["seat"] = (seatSlot + 1),
                 ["body"] = seatRoute.EntityIndex,
                 ["generation"] = seatRoute.Entity.Generation,

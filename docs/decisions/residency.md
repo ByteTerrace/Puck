@@ -162,6 +162,44 @@ demand and priority rather than creating executors.
   (`MemoryAccount.SetDeviceBar`), as the host's does, so storage admitted
   past the limit still lands under the bar while the elastic owners give
   its room back.
+- **Fixed storage steps down before it reads over the limit.** Fixed storage
+  that can be made coarser states its sizes as a ladder, finest first and its
+  floor last, and reserves through one door
+  (`MemoryAccount.DeviceReservation.ReserveRung`): the finest rung the pool's
+  room holds is reserved, and only the floor is ever admitted past the limit.
+  A rung counts its change from the peak held, so a pool that a limit, a bar
+  or another owner's floor pushes over steps the holder down until the pool
+  is back under it; a finer rung is taken back only when the room holds its
+  rise twice, so a holder never steps up into its next step down. The order
+  follows the classes: elastic detail, workspace and caches are refused
+  first, then each laddered fixed owner steps down a rung at a time as it
+  next reserves, and the floors alone pass the limit. The irradiance volume is
+  the first such owner (`SdfMeshIrradiance.Reserve`): the views' tier and
+  levels, then the coarse volume, then one level fewer at a time down to its
+  coarsest level, its floor. A render graph's replacement and a shadow anchor
+  past the first are refused while their standing storage keeps drawing, so
+  only the installed graph and the first anchor are floors. Each change of
+  rung prints a `[memory.step]` line naming the owner, the rung and the room,
+  and `host.memory` counts `step-downs` by pool and by reservation with the
+  reservations standing below their finest rung (`stepped`).
+- **A bake's answers hold their room before its groups do.** A mesh bake's
+  readback (`SdfMeshPathBake.ReadbackOwner`) reserves its whole window
+  (`SdfMeshPathBake.ReadbackBytes`) within the room, or as the process's one
+  forced job, at the take that first promises an answer, and keeps it while
+  any of the bake's groups is admitted or any answer is in flight. A take asks
+  for that window before it admits any group, so a group's admission never
+  takes the room its answers need, and a take the account refuses admits
+  nothing and waits for room. A readback asked for only as its answers grew
+  either deadlocked against the admitted groups, which held the room, or had
+  to be granted past the room. Whether the room is the play bar's (a player's
+  build, `MemoryAccount.SetAuthoringOnPlayBar`) or the machine's less the
+  authoring margin (a developer's), the readback stays within it.
+- **The bar is read against what it bounds.** The host bar holds what play
+  holds and play's part of the private bytes beyond it
+  (`MemoryAdmissionReading.BarHeld`, with its sampled peak `BarPeak`); a
+  process's peak working set counts shared images, mapped files and, in a
+  developer's process, the bake's authoring storage, none of which the bar
+  bounds, so it is never compared with the bar.
 - **The unit that leaves is a bake tier.** Each group's floor tier, its own
   unrefined lattice (`SdfMeshTier.Floor`), stays as its floor, and the tier a
   view demands is detail above it, so evicting hands the draws back to the

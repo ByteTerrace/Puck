@@ -831,6 +831,14 @@ public sealed partial class WorldInstanceHost {
                     if (string.IsNullOrWhiteSpace(value: authorityNamespace)) {
                         throw new InvalidOperationException(message: "remote destination requires the authority namespace it must prove: name it for the run, or declare host.authorityNamespace in the destination document");
                     }
+                    // Entity addresses and custody peers are keyed by authority, so two worlds in one federation never share
+                    // a namespace: a remote that would answer to a name this host already answers to is refused here.
+                    if (
+                        string.Equals(a: authorityNamespace, b: source.Federation.Subject, comparisonType: StringComparison.Ordinal) ||
+                        m_custodyPeers.ContainsKey(key: authorityNamespace)
+                    ) {
+                        throw new InvalidOperationException(message: $"remote destination '{endpoint}' proves the authority namespace '{authorityNamespace}', which this world already answers to: two worlds in one federation cannot share a namespace, so give the remote's document its own host.authorityNamespace or sign this world under another subject");
+                    }
                     if (
                         !m_remoteAuthorities.TryGetValue(
                         key: resolvedName,

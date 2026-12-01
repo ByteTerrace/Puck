@@ -63,9 +63,9 @@ public static partial class BenchmarkCommand {
         public readonly Option<string?> Chapter = new("--chapter") { Description = "Play only the chapters whose names start with this prefix; omitted plays every chapter in declaration order." };
         public readonly Option<string[]> Backends = new("--backend") { AllowMultipleArgumentsPerToken = true, Description = "Windowed graphics backends to play on, each in its own fresh World: directx and vulkan. Omitted plays both on Windows and vulkan elsewhere. Ignored with --headless." };
         public readonly Option<bool> Headless = new("--headless") { Description = "Play without a window or renderer: the arrival, state hash and host iterations are reported and every reading that needs a renderer is absent." };
-        public readonly Option<string?> Remote = new("--remote") { Description = "Play against a remote authority: local starts a listening World on this machine from a staged copy of the world (its own federation key, admitting one remote player) and boots the measured World with --connect to it, sharing that key; issued starts the same authority with an issuer and the measured World signs in through it, as a hosted world's player does; an ip:port connects to an authority already listening there, signing in with --authentication-config-file. Omitted plays with the authority in process." };
+        public readonly Option<string?> Remote = new("--remote") { Description = "Play against a remote authority: local starts a listening World on this machine from a staged copy of the world (its own federation key, admitting one remote player) and boots the measured World with --connect to it, signing with a key and a subject of its own; issued starts the same authority with an issuer and the measured World signs in through it, as a hosted world's player does; an ip:port connects to an authority already listening there, signing in with --authentication-config-file. Omitted plays with the authority in process." };
         public readonly Option<string?> Authentication = new("--authentication-config-file") { Description = "The sign-in configuration (the deployment's published world-authentication.json) the measured World joins --remote <ip:port> with." };
-        public readonly Option<string?> Bundle = new("--pair-bundle") { Description = "The directory `benchmark serve` wrote on the authority's machine, copied here: with --remote <ip:port>, the measured World joins that authority with the bundle's staged delta and federation key and the namespace it proves." };
+        public readonly Option<string?> Bundle = new("--pair-bundle") { Description = "The directory `benchmark serve` wrote on the authority's machine, copied here: with --remote <ip:port>, the measured World joins that authority with the bundle's staged delta and client key and the namespace it proves." };
         public readonly Option<int> Jitter = CliOptions.Count("--jitter-ms", "Delay, bunch and jitter every peer stream's delivery by up to this many milliseconds (0..2000, default 0) on a seeded schedule, on both the measured World and a local authority, reproducing a loaded host's or a WAN's delivery. Requires --remote.", 0, 0, 2000);
         public readonly Option<ulong> JitterSeed = CliOptions.Count("--jitter-seed", "The seed of --jitter-ms's schedule (default 1), so a delivery schedule and any failure under it reproduces.", 0UL, 1UL);
         public readonly Option<int> Seats = CliOptions.Count("--seats", $"Play the route on this many seats of one client at once (1..{MaxSeats}, default 1): the world is staged with that many local seats seated at boot, and every seat walks the route in one world, its own or the remote authority's. A world that cannot seat them reports the leg unrun with its reason.", 1, 1, MaxSeats);
@@ -157,7 +157,7 @@ public static partial class BenchmarkCommand {
 
         var serveWorld = new Option<string>("--world") { DefaultValueFactory = _ => GalleryWorld, Description = $"The world to serve (default {GalleryWorld}); the client machine needs the same checkout." };
         var serveListen = new Option<string>("--listen") { Required = true, Description = "The ip:port the authority binds, on this machine's address on the network the client reaches it by (the any-address binds every interface)." };
-        var serveBundle = new Option<string>("--bundle") { Required = true, Description = "The directory the client's half is written to: its staged delta, manifest and the shared federation key. Copy it to the client machine." };
+        var serveBundle = new Option<string>("--bundle") { Required = true, Description = "The directory the client's half is written to: its staged delta, manifest and the client's own federation key. Copy it to the client machine." };
         var serveSeats = CliOptions.Count("--seats", $"The remote players the authority admits (1..{MaxSeats}, default 1).", 1, 1, MaxSeats);
         var serveTimeout = CliOptions.Count("--timeout-seconds", "How long the authority stays up (1..86400, default 3600).", 1, 3600, 86400);
         var serve = new Command("serve", "Serve a world's authority to a client on another machine: stage the pair, bind the address and write the client's bundle.") { serveWorld, serveListen, serveBundle, serveSeats, serveTimeout };
@@ -165,10 +165,10 @@ public static partial class BenchmarkCommand {
         serve.SetAction((parse, token) => Task.FromResult(Serve(serveWorld, serveListen, serveBundle, serveSeats, serveTimeout, parse, token)));
         serve.Detail("""
             Stages the world as a pair's authority does (the namespace `benchmark-pair` unless the world authors one, a visitor
-            admission, and a fresh federation key pinned in the delta), boots it headless on --listen and keeps it up. The bundle
+            admission, and fresh federation keys for the authority and the client, pinned in the delta under their own subjects), boots it headless on --listen and keeps it up. The bundle
             directory holds what the client machine needs; copy it there, then play `puck benchmark --world <its copy of the
-            world> --remote <host ip>:<port> --pair-bundle <the copy> --route <route>`. The key is shared by both sides, so the
-            bundle is a secret of the pair. Open the port to UDP (QUIC) on the host's firewall.
+            world> --remote <host ip>:<port> --pair-bundle <the copy> --route <route>`. The bundle holds the client's key, so
+            it is a secret of the pair. Open the port to UDP (QUIC) on the host's firewall.
             """);
         options.Command.Add(serve);
 
@@ -482,7 +482,7 @@ public static partial class BenchmarkCommand {
                     .. (issued
                         ? new[] { "--authentication-config-file", pair!.AuthenticationFile }
                         : (paired
-                            ? new[] { "--federation-key-file", pair!.KeyFile }
+                            ? new[] { "--federation-key-file", pair!.ClientKeyFile, "--federation-subject", pair.ClientSubject }
                             : ((parse.GetValue(options.Authentication) is { } signIn) ? new[] { "--authentication-config-file", Path.GetFullPath(path: signIn) } : []))),
                     .. jitter.Arguments(side: "client"),
                     .. ((parse.GetValue(options.Uncapped) && (shape == WorldShape.Windowed)) ? new[] { "--present-mode", "immediate" } : [])],

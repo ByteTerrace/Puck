@@ -339,8 +339,12 @@ and a forced head leaves one whole readback (`SdfMeshPathBake.ReadbackBytes`)
 under the machine's floor (`TryReserveForced`'s `spare`); and a take offers an
 admitted group's lattice first within its view class, though never ahead of a
 lattice the frame owes, taking no starting group's once an admitted one in view
-or owed finds no readback room. The forced job and a
-progress floor still leave the machine its floor (`MemoryAccount.FitsMachine`:
+or owed finds no readback room. A bake's readback reserves its whole window
+within the room (or as the forced job) before its take admits any group, and
+holds it while any group is admitted or any answer is in flight
+(`SdfMeshPathBake.PromiseReadback`, `SettleReadback`), so admitted groups never
+hold the room their answers need. The forced job still leaves the machine
+its floor (`MemoryAccount.FitsMachine`:
 nothing while the system signals low memory, nothing past its free physical
 memory less the headroom), so on a machine with little free memory a bake
 admits fewer groups at a time rather than exhausting it, and settles as memory

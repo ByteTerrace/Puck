@@ -70,10 +70,9 @@ public sealed class WorldContinuum(WorldClient client, WorldSeatAuthorityRouter 
                 a: projection.Neighbour.Authority,
                 b: authority,
                 comparisonType: StringComparison.Ordinal
-            ) && string.Equals(
-                a: projection.Neighbour.Definition.DocumentId,
-                b: documentId,
-                comparisonType: StringComparison.Ordinal
+            ) && WorldClient.SameDocument(
+                left: projection.Neighbour.Definition.DocumentId,
+                right: documentId
             )) {
                 return true;
             }
@@ -182,10 +181,9 @@ public sealed class WorldContinuum(WorldClient client, WorldSeatAuthorityRouter 
                 var neighbour = projection.Neighbour;
 
                 if (
-                    !string.Equals(
-                        a: neighbour.Definition.DocumentId,
-                        b: route.Endpoint.Definition.DocumentId,
-                        comparisonType: StringComparison.Ordinal
+                    !WorldClient.SameDocument(
+                        left: neighbour.Definition.DocumentId,
+                        right: route.Endpoint.Definition.DocumentId
                     ) ||
                     (((uint)entityIndex) >= ((uint)neighbour.EntityCapacity)) ||
                     !neighbour.IsEntityActive(index: entityIndex) ||
@@ -250,10 +248,9 @@ public sealed class WorldContinuum(WorldClient client, WorldSeatAuthorityRouter 
                 // A directly connected authority running this same document already speaks the presentation frame;
                 // requiring an adjacency path here would discard a valid live pose merely because no coordinate
                 // conversion is necessary. Different documents still require the authored adjacency isometry below.
-                if (string.Equals(
-                    a: route.Endpoint.Definition.DocumentId,
-                    b: m_client.Definition.DocumentId,
-                    comparisonType: StringComparison.Ordinal
+                if (WorldClient.SameDocument(
+                    left: route.Endpoint.Definition.DocumentId,
+                    right: m_client.Definition.DocumentId
                 )) {
                     position = routedPosition;
                     orientation = routedOrientation;
@@ -274,10 +271,9 @@ public sealed class WorldContinuum(WorldClient client, WorldSeatAuthorityRouter 
                         b: authority,
                         comparisonType: StringComparison.Ordinal
                     ) ||
-                        !string.Equals(
-                        a: projection.Neighbour.Definition.DocumentId,
-                        b: route.Endpoint.Definition.DocumentId,
-                        comparisonType: StringComparison.Ordinal
+                        !WorldClient.SameDocument(
+                        left: projection.Neighbour.Definition.DocumentId,
+                        right: route.Endpoint.Definition.DocumentId
                     )
                     ) {
                         continue;

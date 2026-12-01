@@ -14,16 +14,30 @@ public sealed partial class SdfMeshIrradiance {
     // and a camera sample a view, and the trace words of the meshes the frame's static draws name, from the frame they
     // name them: before their words stand in the region, before a scene builds them, and long before the probe scenes
     // grow to hold them, so the pool counts them from the first while the bake fills the region.
-    private void Reserve(SdfFrame frame, SdfLightingHold hold, SdfIndirectTier tier) {
-        var layout = Layout.Of(bounces: frame.IndirectBounces, levels: frame.IndirectLevels, reach: 1f, tier: tier);
-        var caches = checked(((SdfMeshProbeGpuWork.HitCacheBytes(capacity: HitCapacityOf(layout: layout)) + SdfMeshProbeGpuWork.BatchOutputBytes(probes: DrainBatchProbes)) +
-            SdfMeshProbeGpuWork.CameraSampleCacheBytes(origins: frame.Views.Count)));
+    //
+    // The layouts are a ladder the hold reserves the finest it has room for from (SdfLightingHold.Reserve): the tier and
+    // levels the views ask for, then the coarse volume in place of the fine one, then one level fewer at a time down to
+    // the coarsest level alone, the floor. Returns the tier and levels held, which the volume lays itself out at.
+    private (SdfIndirectTier Tier, int Levels) Reserve(SdfFrame frame, SdfLightingHold hold, SdfIndirectTier tier) {
+        var read = (((frame.IndirectLevels <= 0) || (frame.IndirectLevels >= SdfMeshIrradianceProbe.Levels)) ? SdfMeshIrradianceProbe.Levels : frame.IndirectLevels);
+        var coarse = ((tier == SdfIndirectTier.High) ? SdfIndirectTier.Medium : tier);
+        var count = (read + ((tier == SdfIndirectTier.High) ? 1 : 0));
+        Span<(SdfIndirectTier Tier, int Levels)> rungs = stackalloc (SdfIndirectTier, int)[count];
+        Span<(long Table, long Cache)> layouts = stackalloc (long, long)[count];
+        var at = 0;
 
-        hold.Reserve(
-            cacheBytes: checked((long)caches),
-            tableBytes: (((long)layout.TotalCount * SdfMeshIrradianceProbe.ProbeWords) * sizeof(uint)),
-            traceBytes: (m_traceEstimate.Update(draws: frame.DrawRows) * sizeof(uint))
-        );
+        rungs[at++] = (tier, read);
+        if (tier == SdfIndirectTier.High) { rungs[at++] = (coarse, read); }
+        for (var levels = (read - 1); (levels >= 1); levels--) { rungs[at++] = (coarse, levels); }
+
+        var shared = checked((long)(SdfMeshProbeGpuWork.BatchOutputBytes(probes: DrainBatchProbes) + SdfMeshProbeGpuWork.CameraSampleCacheBytes(origins: frame.Views.Count)));
+
+        for (at = 0; (at < count); at++) {
+            var layout = Layout.Of(bounces: frame.IndirectBounces, levels: rungs[at].Levels, reach: 1f, tier: rungs[at].Tier);
+
+            layouts[at] = (Table: (((long)layout.TotalCount * SdfMeshIrradianceProbe.ProbeWords) * sizeof(uint)), Cache: checked(((long)SdfMeshProbeGpuWork.HitCacheBytes(capacity: HitCapacityOf(layout: layout))) + shared));
+        }
+        return rungs[hold.Reserve(layouts: layouts, traceBytes: (m_traceEstimate.Update(draws: frame.DrawRows) * sizeof(uint)))];
     }
 
     // The trace words a frame's static draws need in the probe scenes (SdfMeshIrradianceScene.EstimateGpuWords): each
