@@ -12,20 +12,21 @@ of Warcraft, where every zone, character and server is its own world and
 players see, cross and act between them.
 
 <p align="center">
-  <img src="docs/assets/readme/gallery-jitter-tumble.png" width="100%"
-       alt="A low view across the gallery's ground floor: a cloud of tumbling orange, gold, magenta and black cubes hangs above a shape-catalogue console, framed by the dark bark of the central tree, with the arcade, lattice railings and sunlit tiled floor behind.">
+  <img src="docs/assets/readme/gallery-jitter-tumble.jpg" width="100%"
+       alt="A low view across the gallery's ground floor: a cloud of tumbling blue and orange cubes hangs above a shape-catalogue console, with a bough of the central tree sweeping overhead, teal arcades and rainbow lattice railings behind, and the sunlit tiled floor reflecting it all.">
 </p>
 <p align="center">
-  <img src="docs/assets/readme/gallery-toybox-night.png" width="49%"
-       alt="An arcade cabinet in the gallery's toybox at night, its screen showing a game running on the emulated console inside it and lighting the floor in front of it.">
-  <img src="docs/assets/readme/gallery-mirror-portal.png" width="49%"
-       alt="A portal frame on the gallery's top floor showing the gallery itself, with the tree's canopy across the nave, as a second live view of the world.">
+  <img src="docs/assets/readme/gallery-tree-nave.jpg" width="49%"
+       alt="The gallery's nave seen from a balcony: a great tree with a spiral stair climbs through three floors of teal arches under a glass roof, with clouds of tumbling cubes on the exhibit displays below.">
+  <img src="docs/assets/readme/gallery-mirror-portal.jpg" width="49%"
+       alt="A row of portal frames along a top-floor wall, each showing the gallery from its own angle, with the tree's canopy in the nearest.">
 </p>
 
 Every picture above is rendered by the engine in its gallery, a world that
-exists to prove that Puck's systems compose: the cubes are one
-signed-distance program, the cabinet's screen is an emulated console stepped by
-the world, and the portal is a second view of the world drawn inside the first.
+exists to prove that Puck's systems compose: each cloud of cubes is one
+signed-distance program, the tree and the building are signed-distance shapes
+baked to meshes, and each portal frame is a second view of the world drawn
+inside the first.
 
 ## What makes Puck different
 
