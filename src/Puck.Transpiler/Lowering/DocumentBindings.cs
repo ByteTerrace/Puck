@@ -182,16 +182,27 @@ public sealed class DocumentBindings<TValue> {
         // kept evaluation made itself.
         public long Serial { get; private set; } = DocumentBindingSerials.Next();
 
-        // The chain ending at this frozen frame as one frozen frame, built once and shared by every scope that
-        // writes over it.
+        // The chain ending at this frozen frame as a short frozen chain, built once and shared by every scope that writes
+        // over it: one frame holding the bindings of the frames down to the first frame below this one that indexes its
+        // bindings in a table (a document's constants, which every template invocation and function derives from), over
+        // that frame, itself shortened the same way when its own chain is deep. A large table is never copied for a few
+        // bindings written over it, and a name resolves as it did: the copied frames' bindings hide the table's.
         public Frame Flattened() {
             if (m_flattened is null) {
                 var frames = new Stack<Frame>();
+                Frame? floor = null;
 
                 for (var frame = this; (frame is not null); frame = frame.Parent) {
+                    if ((frame.m_more is not null) && !ReferenceEquals(objA: frame, objB: this)) {
+                        floor = frame;
+                        break;
+                    }
                     frames.Push(item: frame);
                 }
-                var flat = new Frame(parent: null);
+                if ((floor is not null) && (floor.Depth >= (FlattenDepth / 2))) {
+                    floor = floor.Flattened();
+                }
+                var flat = new Frame(parent: floor);
 
                 while (frames.TryPop(result: out var frame)) {
                     frame.CopyTo(into: flat);

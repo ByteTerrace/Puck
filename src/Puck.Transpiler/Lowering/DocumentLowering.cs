@@ -845,16 +845,23 @@ public static partial class DocumentLowering {
             return JsonValue.Create(value: word.Name);
         }
 
-        return AtValuePointer(scope: scope, pointer: sourcePointer, indexOffset: sourceIndexOffset, lower: () => At(
-            context: scope.Vocabulary.MemberContext(context: holder, memberName: memberName),
-            lower: static member => member.Scope.Vocabulary.NormalizeMemberValue(
-                form: member.Form,
+        // Static lambdas over the member's state, so lowering a member builds no closure.
+        return AtValuePointer(
+            indexOffset: sourceIndexOffset,
+            lower: static member => At(
+                context: member.Scope.Vocabulary.MemberContext(context: member.Holder, memberName: member.MemberName),
+                lower: static member => member.Scope.Vocabulary.NormalizeMemberValue(
+                    form: member.Form,
+                    scope: member.Scope,
+                    value: LowerValue(expr: Operand(form: member.Form, value: member.Value), fieldKey: member.FieldKey, scope: member.Scope)
+                ),
                 scope: member.Scope,
-                value: LowerValue(expr: Operand(form: member.Form, value: member.Value), fieldKey: member.FieldKey, scope: member.Scope)
+                state: member
             ),
+            pointer: sourcePointer,
             scope: scope,
-            state: (Scope: scope, Form: form, Value: value, FieldKey: fieldKey)
-        ));
+            state: (Scope: scope, Form: form, Value: value, FieldKey: fieldKey, Holder: holder, MemberName: memberName)
+        );
     }
     /// <summary>Runs <paramref name="lower"/> with <paramref name="context"/> as the position its values fill.</summary>
     /// <typeparam name="T">What <paramref name="lower"/> returns.</typeparam>

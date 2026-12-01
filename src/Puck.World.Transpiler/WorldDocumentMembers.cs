@@ -13,6 +13,9 @@ namespace Puck.World.Transpiler;
 // members supplied by a template, a collection builtin or a bound object take the same refusal and the same
 // canonical form as literal ones.
 internal static class WorldDocumentMembers {
+    // Each position type's element type when it is a list (IReadOnlyList<T>), else null: read once a type, where asking
+    // the type allocated its arguments at every node the walk visits.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, Type?> ListElements = new();
     // The positions whose numbers the model reads as single-precision floats, one by one or as a vector's components.
     private static readonly HashSet<Type> FloatPositions = [
         typeof(float), typeof(DocumentVector2), typeof(DocumentVector3), typeof(DocumentQuaternion), typeof(Vector2), typeof(Vector3), typeof(Vector4), typeof(Quaternion),
@@ -139,9 +142,10 @@ internal static class WorldDocumentMembers {
             if (type == typeof(ShadeReference)) {
                 return Use(node: node);
             }
-            var list = (type.IsGenericType && (type.GetGenericTypeDefinition() == typeof(IReadOnlyList<>)));
+            var listed = ListElements.GetOrAdd(key: type, valueFactory: static type => ((type.IsGenericType && (type.GetGenericTypeDefinition() == typeof(IReadOnlyList<>))) ? type.GetGenericArguments()[0] : null));
+            var list = (listed is not null);
 
-            if (list) { type = type.GetGenericArguments()[0]; }
+            if (listed is not null) { type = listed; }
             // A comparison, `and`, `or` and `not` are worth 1 or 0, as in a rule, so arithmetic reads them as numbers; a
             // position the model types bool reads a number as the truth a gate reads it as, zero false and any other true.
             if (!list && (type == typeof(bool)) && (node is JsonValue truth) && !truth.TryGetValue<bool>(value: out _) && Puck.Transpiler.Lowering.DocumentLowering.TryReadNumber(node: node, number: out var number)) {

@@ -82,15 +82,16 @@ public sealed class DocumentKeptEvaluations {
     /// <summary>The most bytes, estimated, a session's kept evaluations hold.</summary>
     public const long DefaultWeightCapacity = (256L << 20);
     // The least work an evaluation charges to be kept: below it, proving a record costs about what evaluating does.
-    private const int MinimumWork = 32;
+    private const int MinimumWork = 8;
     // The most records one call or binding keeps, newest first: the values it read before and after an edit.
     private const int MostVariants = 4;
-    // How many evaluations of one declaration charge under MinimumWork before the door stops recording it.
-    private const int SmallLimit = 3;
+    // How many recorded evaluations of one declaration in a row go unkept (too small, or reading what no record holds)
+    // before the door stops recording it and evaluates it as it stands.
+    private const int UnkeptLimit = 4;
 
     private readonly CodeDerivedCache<Key, Kept[]> m_kept;
-    // Each declaration whose recent evaluations were too small to keep, by its printed digest, with how many in a row.
-    private readonly ConcurrentDictionary<UInt128, int> m_small = new();
+    // Each declaration whose latest recorded evaluations were not kept, by its printed digest, with how many in a row.
+    private readonly ConcurrentDictionary<UInt128, int> m_unkept = new();
 
     /// <summary>Initializes a new instance of the <see cref="DocumentKeptEvaluations"/> class, keeping nothing.</summary>
     /// <param name="capacity">The most calls and bindings kept.</param>
@@ -297,9 +298,12 @@ public sealed class DocumentKeptEvaluations {
         if (!scope.Vocabulary.KeepsAt(context: position) || (Digests.Of(node: declaration) is not { } declared)) {
             return evaluate();
         }
-        var small = (m_small.TryGetValue(key: declared, value: out var smallRun) && (smallRun >= SmallLimit));
-
-        if (small) { return evaluate(); }
+        // A declaration not kept lately is evaluated as it stands, and recorded again now and then in case its later
+        // calls are kept.
+        if (m_unkept.TryGetValue(key: declared, value: out var unkept) && (unkept >= UnkeptLimit)) {
+            m_unkept[declared] = (((unkept + 1) >= (UnkeptLimit * 64)) ? 0 : (unkept + 1));
+            return evaluate();
+        }
         var key = KeyOf(arguments: arguments, budget: budget, declared: declared, fieldKey: fieldKey, kind: kind, position: position, scope: scope);
 
         if (m_kept.TryGetValue(key: key, value: out var variants)) {
@@ -447,23 +451,18 @@ public sealed class DocumentKeptEvaluations {
         for (var outer = Top; (outer is { Barrier: false }); outer = outer.Parent) {
             outer.ExpandedDigests.UnionWith(other: frame.ExpandedDigests);
         }
-        if (frame.Tainted || (scope.Diagnostics.Reported != reported)) {
-            Recorder.Return(recorder: frame);
-            return value;
-        }
-        if (work < MinimumWork) {
-            _ = m_small.AddOrUpdate(key: declared, addValue: 1, updateValueFactory: static (_, run) => (run + 1));
-            Recorder.Return(recorder: frame);
-            return value;
-        }
-        if (m_small.ContainsKey(key: declared)) { _ = m_small.TryRemove(key: declared, value: out _); }
-        if (Keep(budget: budget, frame: frame, value: value, work: work, nesting: nesting, expansion: expansion) is { } kept) {
-            var held = ((variants is null) ? [kept] : (Kept[])[kept, .. variants.Take(count: (MostVariants - 1))]);
+        var kept = ((frame.Tainted || (scope.Diagnostics.Reported != reported) || (work < MinimumWork))
+            ? null
+            : Keep(budget: budget, frame: frame, value: value, work: work, nesting: nesting, expansion: expansion));
 
-            m_kept.Set(key: key, value: held);
-            budget.CountKept();
-        }
         Recorder.Return(recorder: frame);
+        if (kept is null) {
+            _ = m_unkept.AddOrUpdate(key: declared, addValue: 1, updateValueFactory: static (_, run) => (run + 1));
+            return value;
+        }
+        if (m_unkept.ContainsKey(key: declared)) { _ = m_unkept.TryRemove(key: declared, value: out _); }
+        m_kept.Set(key: key, value: ((variants is null) ? [kept] : [kept, .. variants.Take(count: (MostVariants - 1))]));
+        budget.CountKept();
         return value;
     }
     // The record of a finished evaluation: its reads as digests, what it expanded, and a copy of its value with the

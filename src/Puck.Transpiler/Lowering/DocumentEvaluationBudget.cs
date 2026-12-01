@@ -32,10 +32,10 @@ public sealed class DocumentEvaluationBudget {
     private int m_keptRecorded;
     private int m_keptWork;
     private Dictionary<JsonNode, UInt128>? m_keptDigests;
-    // Each string node a vocabulary recorded as written beside a directory, keyed weakly by reference, so a record
-    // follows the node through every copy this budget makes and never keeps a discarded node alive.
-    [SideTable(reason: "records the directory each node was written beside, carried through copies")]
-    private System.Runtime.CompilerServices.ConditionalWeakTable<JsonNode, string>? m_writtenBeside;
+    // Each string node a vocabulary recorded as written beside a directory, by reference, so a record follows the node
+    // through every copy this budget makes. The budget lives for one compilation, which holds the nodes it noted until it
+    // ends: a weak table's handle a node cost more than the nodes it would have let go.
+    private Dictionary<JsonNode, string>? m_writtenBeside;
 
     /// <summary>Gets the cancellation signal shared by all evaluations in this compilation.</summary>
     public CancellationToken CancellationToken { get; init; }
@@ -136,7 +136,7 @@ public sealed class DocumentEvaluationBudget {
         ArgumentNullException.ThrowIfNull(argument: value);
         ArgumentNullException.ThrowIfNull(argument: directory);
 
-        (m_writtenBeside ??= new()).AddOrUpdate(key: value, value: directory);
+        (m_writtenBeside ??= new(comparer: ReferenceEqualityComparer.Instance))[value] = directory;
     }
     /// <summary>Returns the directory recorded for a node by <see cref="NoteWrittenBeside"/>, carried through copies.</summary>
     /// <param name="value">The node.</param>
@@ -145,7 +145,11 @@ public sealed class DocumentEvaluationBudget {
     public bool TryGetWrittenBeside(JsonNode? value, out string directory) {
         directory = string.Empty;
 
-        return ((value is not null) && (m_writtenBeside?.TryGetValue(key: value, value: out directory!) == true));
+        if ((value is null) || (m_writtenBeside is null) || !m_writtenBeside.TryGetValue(key: value, value: out var recorded)) {
+            return false;
+        }
+        directory = recorded;
+        return true;
     }
     /// <summary>Takes a value the evaluation built itself into output, charging it exactly as <see cref="Copy"/>
     /// charges a borrowed one.</summary>
@@ -285,7 +289,7 @@ public sealed class DocumentEvaluationBudget {
                     var copy = scalar.DeepClone();
 
                     if ((m_writtenBeside is not null) && m_writtenBeside.TryGetValue(key: scalar, value: out var directory)) {
-                        m_writtenBeside.AddOrUpdate(key: copy, value: directory);
+                        m_writtenBeside[copy] = directory;
                     }
                     return copy;
                 }

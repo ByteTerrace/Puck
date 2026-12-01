@@ -78,9 +78,12 @@ public sealed class SourceMap {
     /// <param name="form">The vocabulary's spelling of the value.</param>
     public void RegisterValue(string jsonPointer, SourceSpan span, DocumentValueForm form) {
         var pointer = NormalizePointer(pointer: jsonPointer);
-        var origin = (m_pathToOrigin.TryGetValue(key: pointer, value: out var existing) ? existing : CaptureOrigin(span: span) with { DefinesNode = false });
+        // One origin a value: the node already registered there with this value inside it, or this value alone.
+        var origin = (m_pathToOrigin.TryGetValue(key: pointer, value: out var existing)
+            ? (existing with { ValueSpan = span, ValueForm = form })
+            : new SourceOrigin(ModuleInstancePath: m_moduleInstancePath, SourcePath: m_sourcePath, Span: span) { DefinesNode = false, ValueForm = form, ValueSpan = span });
 
-        Register(jsonPointer: pointer, origin: origin with { ValueSpan = span, ValueForm = form });
+        Register(jsonPointer: pointer, origin: origin);
     }
     /// <summary>Registers a JSON pointer path to an already captured source origin.</summary>
     public void Register(string jsonPointer, SourceOrigin origin) {
