@@ -17,7 +17,7 @@ internal sealed class WorldWatchCommandModule(WorldSourceWatch watch, Func<TextC
             audience: CommandAudience.Local,
             name: "world.watch",
             bindability: CommandBindability.Unbindable,
-            description: $"Watches the current .puck source and every file fact its compile read: {WorldWatchForms.Spelling}. After 150 ms without another change, queues ordinary world.reload under the enabling local console or seat principal. Reload refusals retain the running world, show their diagnostic, and keep watching. A later world.load follows the new source. An already submitted reload may finish after off.",
+            description: $"Watches the current .puck source and every file fact its compile read: {WorldWatchForms.Spelling}. After 150 ms without another change, queues ordinary world.reload under the enabling local console or seat principal; saves that arrive while a reload is in flight fold into one later reload, and each decision prints one [world.watch] line on stderr. Reload refusals retain the running world, show their diagnostic, and keep watching. A later world.load follows the new source. An already submitted reload may finish after off.",
             forms: WorldWatchForms,
             handler: (context, args) => {
                 if ((args.Count != 1) || !(args.Is(index: 0, value: "on") || args.Is(index: 0, value: "off"))) {

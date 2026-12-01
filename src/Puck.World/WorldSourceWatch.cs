@@ -29,6 +29,12 @@ public sealed class WorldSourceWatch {
     private IReadOnlyList<string>? m_followed;
     private string? m_primary;
     private bool m_pending;
+    // A save was observed and went quiet while a reload was in flight: it owes one reload, queued once the verdict
+    // settles and the quiet window has passed again, so the saves of a burst fold into one reload of the latest text.
+    private bool m_held;
+    private bool m_heldNarrated;
+    // The watch's changed-read count at the last reload it queued, so the next one names how many saves it folds.
+    private int m_savesQueued;
 
     /// <summary>Creates a watch over the sources a function names.</summary>
     /// <param name="sourcePaths">Returns the paths of the sources the running worlds were loaded from, the boot world's
@@ -64,6 +70,9 @@ public sealed class WorldSourceWatch {
     public string? LastError { get; private set; }
     /// <summary>Gets or sets the host's inspector and toast report fan-out.</summary>
     public Action<string, bool>? Report { get; set; }
+    /// <summary>Gets or sets where the watch writes the one line each decision it makes (a reload held, saves folded, a
+    /// source refused or unchanged); stderr by default.</summary>
+    public Action<string> Narrate { get; set; } = static line => Console.Error.WriteLine(value: line);
 
     // Records what one source's compile read as that source's facts, the source file itself always among them.
     private void Record(string path, CompileInputLog reads) => m_sources[path] = CompileInputWatch.Facts(inputs: reads.Inputs, root: path);
@@ -124,6 +133,7 @@ public sealed class WorldSourceWatch {
         Stop();
         _ = Follow(bootReads: bootReads, sources: m_sourcePaths());
         m_reload = submitReload;
+        m_savesQueued = m_watch.ChangedReadCount;
     }
     /// <summary>Stops watching and discards changes that have not yet submitted a reload.</summary>
     public void Stop() {
@@ -131,6 +141,8 @@ public sealed class WorldSourceWatch {
         m_followed = null;
         m_primary = null;
         m_pending = false;
+        m_held = false;
+        m_heldNarrated = false;
         m_sources.Clear();
         m_watch.Clear();
     }
@@ -169,7 +181,27 @@ public sealed class WorldSourceWatch {
 
         // A save may have landed since world.load read the accepted candidate.
         if (!ReferenceEquals(objA: sources, objB: m_followed) && Follow(bootReads: null, sources: sources)) { m_watch.Retry(now: timestamp); }
-        if (m_pending || !m_watch.Poll(now: timestamp)) { return; }
+        if (m_pending) {
+            // A save while a reload is in flight never queues a second one: the watch keeps adopting what it reads, so
+            // the burst's last change restarts the quiet window, and the one reload it owes waits for the verdict.
+            if (m_watch.Poll(now: timestamp)) { m_held = true; }
+            if (!m_heldNarrated && (m_held || (m_watch.ChangedReadCount != m_savesQueued))) {
+                m_heldNarrated = true;
+                Narrate("[world.watch] reload held: a reload is in flight, later saves fold into the next one");
+            }
+            return;
+        }
+        if (m_held) {
+            m_held = false;
+            m_watch.Retry(now: timestamp);
+        }
+        if (!m_watch.Poll(now: timestamp)) { return; }
+
+        var saves = (m_watch.ChangedReadCount - m_savesQueued);
+
+        m_savesQueued = m_watch.ChangedReadCount;
+        m_heldNarrated = false;
+        if (saves > 1) { Narrate($"[world.watch] coalesced {saves} saves into one reload of the latest text"); }
         m_pending = true;
         ReloadCount++;
         reload();
@@ -180,6 +212,26 @@ public sealed class WorldSourceWatch {
     /// <param name="result">The settled command result.</param>
     public void Complete(CommandResult result) {
         m_pending = false;
+        NoteResult(result: result);
+    }
+    /// <summary>Records a reload row's answer that was reached before anything was submitted (a source that did not compile
+    /// or compose, or one still at the revision its authority holds), and narrates it when this watch's own reload is the
+    /// one in flight. No authority verdict prints these, so a watched reload would otherwise refuse or skip silently. The
+    /// refusal's diagnostics print once: a repeat of the last refusal's text prints its decision line alone.</summary>
+    /// <param name="result">The row's answer.</param>
+    /// <param name="label">The row's tag in a narrated line: empty for the boot world, otherwise a leading space and
+    /// <c>instance:&lt;name&gt;</c>.</param>
+    public void NoteUnsubmitted(CommandResult result, string label) {
+        if (m_pending) {
+            if (!result.IsError) {
+                Narrate($"[world.watch]{label} unchanged: the source composes to the revision the world holds, nothing applied");
+            } else {
+                var diagnostics = result.Output.Split(separator: '\n', options: (StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).Length;
+
+                Narrate($"[world.watch]{label} refused: {diagnostics} diagnostic(s), kept the last good document");
+                if (result.Output != LastError) { Narrate(result.Output); }
+            }
+        }
         NoteResult(result: result);
     }
     /// <summary>Publishes a manual or watched reload's diagnostic to the editor.</summary>

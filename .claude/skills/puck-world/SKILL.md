@@ -663,7 +663,11 @@ instance:<name>` reloads one. A world still at the revision its authority holds
 answers unchanged. A local operator's `.puck` source boot enables `world.watch`
 from the loader's file facts; the watch follows the compiler inputs of every running
 world's source (`WorldInstanceHost.SourcePaths`) and queues an ordinary
-`world.reload` after a quiet moment. `world.shaders.reload` reaches every residency
+`world.reload` after a quiet moment (`CompileInputWatch.DebounceMilliseconds`). A save while its reload is in
+flight is held and folds, with every later save of the burst, into one reload of the latest text queued after the
+verdict and a fresh quiet moment. A source that does not compile, or that still composes to the running revision (a
+comment or formatting edit), applies nothing. The watch writes one `[world.watch]` stderr line per decision (`reload
+held`, `coalesced N saves`, `refused … kept the last good document` with its diagnostics once, `unchanged`). `world.shaders.reload` reaches every residency
 the binder renders through (the world's own, each view's, each routed and infinity
 scene's), and a scene shown later starts from the reloaded kernels. `world.counters world.boot`
 reports watch pump calls, stamp queries, content reads, and presentation
