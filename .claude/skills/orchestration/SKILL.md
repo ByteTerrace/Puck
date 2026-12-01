@@ -233,7 +233,8 @@ boot or test itself unless the owner gives it a direct command. It stays free to
 the owner, and its lanes do the work. At most one of its lanes at a time builds or runs a World; every
 other lane does work that needs no build or test (research, documentation, reading code). The
 Steam Machine partner may run one more coding lane at a time than the RTX 2060 partner (the owner's
-ruling). The lead
+ruling): the 2060 runs one coding lane, the one that builds or runs a World, and the Steam Machine
+runs two, beside any research and documentation lanes. The lead
 briefs a fresh partner session with the current state, the channel protocol and these limits, and
 launches no partner work until the owner has agreed it.
 
