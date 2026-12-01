@@ -9,7 +9,7 @@ namespace Puck.World;
 /// <summary>The seat-owned camera read-back. Camera yaw and pitch participate in camera-relative simulation input,
 /// so their observability belongs to the authoritative client/seat core and is available in every executable shape,
 /// including a headless federation canary.</summary>
-public sealed class WorldSeatCameraCommandModule(WorldClient client, PlayerRoster roster, WorldContinuum continuum, WorldSeatAuthorityRouter seatRouter, WorldSeatBindings seatBindings, WorldSeatViewports viewports) : ICommandModule {
+public sealed class WorldSeatCameraCommandModule(WorldClient client, PlayerRoster roster, WorldContinuum continuum, WorldSeatAuthorityRouter seatRouter, WorldSeatBindings seatBindings, WorldSeatViewports? viewports = null) : ICommandModule {
     private static readonly CommandForms WorldViewCameraForms = CommandForms.Of(verb: "world.view.camera", "[<player>] [full|compact|<key>,<key>...]");
     private static readonly CommandForms ViewRecenterForms = CommandForms.Of(verb: "view.recenter", "[player]");
     private static readonly CommandForms PlayerCameraViewForms = CommandForms.Of(verb: "player.camera.view", "[first|third|toggle|auto]");
@@ -101,7 +101,8 @@ public sealed class WorldSeatCameraCommandModule(WorldClient client, PlayerRoste
         var gyro = seatLook.Gyro;
         var control = definition.Views.SeatControl;
         var state = seat?.View;
-        var presented = viewports.Seat(slot: slot);
+        // A headless World draws no viewports, so it reads the seat's own camera.
+        var presented = (viewports?.Seat(slot: slot) ?? default);
         var angularVelocity = (seat?.MotionAngularVelocity ?? Vector3.Zero);
         var route = seatRouter.Route(slot: slot);
         var fields = new List<KeyValuePair<string, string>>();
