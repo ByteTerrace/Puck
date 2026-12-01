@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-resolve' (sha256/01d495539eb82c19ab45a00de388fac7aed97a439040c9e031d23f4f19c5156a). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-resolve' (sha256/cac4e9b4889fd4d4112ae11322d3433e92c072b356289cf21a75a6599deda924). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_RESOLVE
 #define PUCK_SHADER_INTERFACE_SDF_RESOLVE
 
@@ -287,8 +287,8 @@ struct SdfResolvePass {
     [[vk::offset(3516)]] uint _pad3516;
     [[vk::offset(3520)]] float4 worldLanes;
 };
-[[vk::binding(0, 3)]] ConstantBuffer<SdfResolvePass> passGroupIsaC084782E : register(b0, space3);
-#define passGroup passGroupIsaC084782E
+[[vk::binding(0, 3)]] ConstantBuffer<SdfResolvePass> passGroupIsa9F20C505 : register(b0, space3);
+#define passGroup passGroupIsa9F20C505
 [[vk::binding(1, 3)]] Texture2D<float4> currentColor : register(t1, space3);
 [[vk::binding(2, 3)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> output : register(u2, space3);
 [[vk::binding(3, 3)]] StructuredBuffer<uint> sdfVisibilityRecords : register(t3, space3);
@@ -300,9 +300,10 @@ struct SdfResolvePass {
 [[vk::binding(9, 3)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> historyColorRW : register(u9, space3);
 [[vk::binding(10, 3)]] RWStructuredBuffer<uint> historySurfaceRW : register(u10, space3);
 [[vk::binding(11, 3)]] RWStructuredBuffer<uint> historyWindowRW : register(u11, space3);
-[[vk::binding(12, 3)]] StructuredBuffer<uint> sdfGlassImage : register(t12, space3);
-[[vk::binding(13, 3)]] StructuredBuffer<uint> sdfGlassTiles : register(t13, space3);
-[[vk::binding(14, 3)]] RWStructuredBuffer<uint> workCounters : register(u14, space3);
+[[vk::binding(12, 3)]] RWStructuredBuffer<uint> glassWindowRW : register(u12, space3);
+[[vk::binding(13, 3)]] StructuredBuffer<uint> sdfGlassImage : register(t13, space3);
+[[vk::binding(14, 3)]] StructuredBuffer<uint> sdfGlassTiles : register(t14, space3);
+[[vk::binding(15, 3)]] RWStructuredBuffer<uint> workCounters : register(u15, space3);
 
 // The pass's own work, added to its row of the node's kernel counters (GpuKernelCounters, which reads the rows
 // back): each counted kind in GpuWork.KernelKinds order, march steps, texels written, sky evaluations, sky hashes,

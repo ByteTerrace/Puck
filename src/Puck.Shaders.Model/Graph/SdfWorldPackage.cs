@@ -780,5 +780,8 @@ public static partial class SdfWorldPackage {
         /// <summary>The stationary window: each output pixel's phase mask and per-phase samples, one retained allocation
         /// the resolve updates in place (<see cref="SdfWorldPackage.HistoryWindowWritten"/>).</summary>
         public const string HistoryWindow = "historyWindow";
+        /// <summary>The stationary window of the footprints that show glass, pooled by output tile, which a temporal resolve
+        /// with glass updates in place (<see cref="SdfWorldPackage.GlassWindowWritten"/>).</summary>
+        public const string GlassWindow = "glassWindow";
     }
 }
