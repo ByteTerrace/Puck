@@ -1542,10 +1542,11 @@ public sealed class MemoryAccount {
                 return true;
             }
         }
-        // Under the account lock. Repeat requests for the same refused peak are a single wait.
+        // Under the account lock. Repeat requests for the same refused peak are a single wait. Authoring apart from play asks
+        // no trim of play's caches: play never pays the cook, and authoring's own reply is a reclaim (ReclaimForAuthoring).
         private bool RefusePeak(long peak) {
             if (m_refusedPeak != peak) {
-                m_account.Refused(pool: PhysicalMemory.Host, owner: Name);
+                m_account.Refused(pool: PhysicalMemory.Host, owner: Name, trim: !m_account.Apart(allowance: m_allowance));
                 m_refusedPeak = peak;
             }
             return false;

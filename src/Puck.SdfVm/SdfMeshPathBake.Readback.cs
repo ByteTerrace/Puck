@@ -49,6 +49,9 @@ public sealed partial class SdfMeshPathBake {
     private long m_readbackTaking;
     private long m_readbackPromised;
     private bool m_readbackReported;
+    // Under m_readbackGate: the smallest promise the account refused at the room epoch beside it (PromiseReadback).
+    private long m_readbackRefused = long.MaxValue;
+    private long m_readbackRefusedEpoch = -1L;
     private readonly Lock m_readbackGate = new();
 
     // Promises the readback a take's lattices answer with: the bytes granted, and `taking`, everything the take has taken
@@ -61,10 +64,19 @@ public sealed partial class SdfMeshPathBake {
             // asked as the forced job when the room refuses it, and passed on once held.
             var first = ((m_readbackPending == 0L) && (m_readbackTaking == 0L));
 
-            if ((promise > m_readbackPromised) && !ReadbackOwner.TryReserve(peak: promise) && !(first && ReadbackOwner.TryReserveForced(peak: promise))) {
-                if (!m_readbackReported) { SdfMeshBakeReport.ReadbackDeferred(account: HostAccount, residency: Residency, bytes: promise); m_readbackReported = true; }
-                m_accounts.ReadbackWaits++;
-                return false;
+            if (promise > m_readbackPromised) {
+                // A promise at least as large as one the account refused, with no room given back since (its room epoch
+                // unmoved), is refused again without asking: a take walks every waiting group, and each would ask.
+                var epoch = HostAccount.RoomEpoch;
+
+                if ((epoch == m_readbackRefusedEpoch) && (promise >= m_readbackRefused)) { return false; }
+                if (!ReadbackOwner.TryReserve(peak: promise) && !(first && ReadbackOwner.TryReserveForced(peak: promise))) {
+                    m_readbackRefused = (((epoch == m_readbackRefusedEpoch) && (m_readbackRefused < promise)) ? m_readbackRefused : promise);
+                    m_readbackRefusedEpoch = epoch;
+                    if (!m_readbackReported) { SdfMeshBakeReport.ReadbackDeferred(account: HostAccount, residency: Residency, bytes: promise); m_readbackReported = true; }
+                    m_accounts.ReadbackWaits++;
+                    return false;
+                }
             }
             if (first) { ReadbackOwner.PassForced(); }
             m_readbackReported = false;
