@@ -122,7 +122,11 @@ internal static class BenchmarkMetrics {
 
         foreach (var read in (reads ?? []).OfType<JsonObject>()) {
             var line = (read["read"]?.GetValue<string>() ?? string.Empty);
-            var (parse, group) = ParseOf(line: line);
+
+            if (ParseOf(line: line) is not var (parse, group)) {
+                continue;
+            }
+
             var before = ConsoleReadings.Values(parse: parse, answer: read["begin"]?.GetValue<string>(), note: out var beforeNote);
             var after = ConsoleReadings.Values(parse: parse, answer: read["end"]?.GetValue<string>(), note: out var afterNote);
 
@@ -150,13 +154,17 @@ internal static class BenchmarkMetrics {
         return (readings, unmeasured);
     }
 
-    // The reading's parse and the group its keys are listed under, from the console line that answers it.
-    private static (ReadingParse Parse, string Group) ParseOf(string line) {
+    // The reading's parse and the group its keys are listed under, from the console line that answers it, or null for a
+    // read the run keeps only as its raw answers (the measured rule sheet), which has no change to take.
+    private static (ReadingParse Parse, string Group)? ParseOf(string line) {
         if (line.StartsWith(value: "world.counters ", comparisonType: StringComparison.Ordinal)) {
             return (ReadingParse.Counters, line.Split(separator: ' ')[1]);
         }
+        if (line == "world.residency") {
+            return (ReadingParse.Residency, "residency");
+        }
 
-        return ((line == "world.residency") ? (ReadingParse.Residency, "residency") : (ReadingParse.Memory, "memory"));
+        return (line.StartsWith(value: "host.memory", comparisonType: StringComparison.Ordinal) ? (ReadingParse.Memory, "memory") : null);
     }
 
     private static bool TryNumber(string text, out double number) {
