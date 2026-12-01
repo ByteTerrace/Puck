@@ -89,15 +89,14 @@ internal sealed class WorldRecordingCommandModule(
         // The track takes the presented surface's size, which can differ from the window's requested one (a window's
         // frame and title bar take part of it); before any frame it falls back to the request.
         var (presentedWidth, presentedHeight) = m_capture.LastSurfaceExtent;
-        // NV12 needs an even extent, so an odd one loses its last row or column.
-        var sourceWidth = (((presentedWidth > 0)
+        var sourceWidth = ((presentedWidth > 0)
             ? presentedWidth
             : ((int)m_window.Value.Width)
-        ) & ~1);
-        var sourceHeight = (((presentedHeight > 0)
+        );
+        var sourceHeight = ((presentedHeight > 0)
             ? presentedHeight
             : ((int)m_window.Value.Height)
-        ) & ~1);
+        );
         var created = RecordingSession.TryCreate(
             options: new RecordingSessionOptions {
                 AudioSourceFactory = m_audioSources,
