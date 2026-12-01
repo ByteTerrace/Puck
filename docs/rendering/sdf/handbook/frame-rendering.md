@@ -1069,8 +1069,11 @@ demands nothing of its writer, and device loss starts from none.
   word of adjacent pixels in one transaction.
 - The **stationary window** (`SdfWorldPackage.HistoryWindowWritten`,
   `SdfWorldPackage.HistoryWindowWords` words a pixel in the same planes) holds
-  each jitter phase's color over its coverage, a shared-exponent word, and the
-  air of the nearest surface the pixel's footprint last saw. It is not history:
+  each jitter phase's color over its coverage, a shared-exponent word, and one
+  sample's air at the sample's own precision, which every phase composites with,
+  so a still depth edge whose samples the jitter moves from side to side adds the
+  same in-scatter every frame (the nearest surface the window's phases saw, or
+  its group's turn's phase on that surface). It is not history:
   it is one retained buffer the resolve updates in place, zeroed once. A pixel
   reads and writes only its own window words, and keeps its window only while
   its history comes from its own position, so no invocation reads what another

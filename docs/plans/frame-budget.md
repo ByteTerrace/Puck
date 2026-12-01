@@ -60,7 +60,7 @@ Per-pixel storage of the main view at 2560 by 1440 (`host.memory families 0`):
 
 | Storage | Now, MiB | Budget, MiB | How |
 |---|---|---|---|
-| Stationary window (`historyWindow`) | 127 by arithmetic | 250 | A colour word a phase and an air word (`SdfWorldPackage.HistoryWindowWords`), [below](#reconstruction) |
+| Stationary window (`historyWindow`) | 141 by arithmetic | 250 | A colour word a phase and one sample's air in two words (`SdfWorldPackage.HistoryWindowWords`), [below](#reconstruction) |
 | Probe records (`viewsProbes`) | 64 by arithmetic | 80 | A cell of four pixels a side with interpolation, as built |
 | Probe history (`viewsProbeHistory`) | 30, two copies, by arithmetic | 60 | One world-space cache a residency in place of a history a view; the glass lookup's history is the glass pool's |
 | Glass pool (sums, image, the glass lookup's records and history), tiles and arguments | 8 at the pool's floor, 81 with glass over a tenth of the tiles and 392 over every tile, by arithmetic | 40 | A slot for each tile the view's glass can cover ([step 8](#the-steps)), shrunk once the glass leaves |
@@ -617,7 +617,7 @@ pass's cost. Then the time:
    `views-reflections` under 0.5 ms in the hall, and its `texels.written` and
    `march.steps` counts.
 5. **Motion in the sample record.** The history surface holds three words and
-   the window nine ([reconstruction](#reconstruction)); the resolve reads one
+   the window ten ([reconstruction](#reconstruction)); the resolve reads one
    sample's air a pixel and no air in its tile. What is left: each render
    pixel's motion is written where the hit is resolved (the surface pass reads
    the triangle's vertices for its normal), so the resolve reprojects through no

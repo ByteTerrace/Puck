@@ -19,6 +19,17 @@ float4 puckCatmullRomWeights(float t) {
         ((-0.5 * t2) + (0.5 * t3))
     );
 }
+// The uniform cubic B-spline's four weights at a fraction `t` past the second of four texels, which sum to one and are
+// never negative: a reconstruction smooth across texels (its value and first two derivatives continuous), at the cost of
+// the blur Catmull-Rom does not add. A filter of box means or of binary tests, whose bilinear or Catmull-Rom read shows
+// the texel lattice wherever what the texels hold changes, reads smooth through it.
+float4 puckCubicBSplineWeights(float t) {
+    float t2 = (t * t);
+    float t3 = (t2 * t);
+    float g = (1.0 - t);
+
+    return (float4((g * g * g), (((3.0 * t3) - (6.0 * t2)) + 4.0), ((((-3.0 * t3) + (3.0 * t2)) + (3.0 * t)) + 1.0), t3) / 6.0);
+}
 float4 puckReconstructionTapWithin(Texture2D<float4> image, int2 pixel, uint2 sourceDims, uint2 sourceOrigin, uint4 current) {
     uint2 p = (uint2)clamp(pixel, int2(0, 0), (int2(sourceDims) - 1));
 
