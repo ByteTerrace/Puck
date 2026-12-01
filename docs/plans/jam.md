@@ -50,8 +50,15 @@ standard module the lab, the gallery and any author compose.
   substituted. Installed rows select only the bodies whose identity claims the module, and a body keeps only its own
   avatar's forms resident. The player module compiles a kit several forms name once, the Moth's bell suit is the mech
   suit's form with its own kit and look rather than a copy of its actions, and her jetpack rules read which forms grant
-  a jetpack (`formsGranting`) rather than listing suit values. The arrival handler, the claim's setter and the Moth's
-  own portability remain ([H10](hub-and-saves.md#build-order), [open item 16](open-items.md#next)).
+  a jetpack (`formsGranting`) rather than listing suit values.
+- **Avatar modules** (`jam-avatars-2`): a seat's character claims an exported avatar with `identity.avatar` (the taped
+  `ClaimAvatar` command, which derives the install), and a committed arrival installs what its travellers claim,
+  resolved from the host's table of every admitted world's exports and every claimed module (`WorldAvatarModuleTable`).
+  The key is a `ContentPin`. The avatar lab (`worlds/debug/labs/avatars.puck` and its visit) carries a walker into the
+  Moth's set under a 3 m/s envelope. A rule's fold over a list an authored function computes now evaluates that list,
+  so `wearsJetpack` reads `formsGranting` directly, and a rule's `let` of a row name binds its value (the `let-expression`
+  pair holds again). Fetching a module from another host and the Moth's own portability remain
+  ([H10](hub-and-saves.md#build-order), [open item 16](open-items.md#next)).
 - **State solvers** (`jam-solvers`): a rule reading a row that only eases (a dynamics trait) is no longer judged every
   tick, since a rule reads the stored target; a rule reading an advancing clock stands until the clock's read value
   next moves (`StateAdvance.TryNextChange`), so the standard's `camera-on-wall`, `menu-read`, `boot-boost-off` and

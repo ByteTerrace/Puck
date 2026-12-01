@@ -43,6 +43,9 @@ public enum WorldEditEchoKind {
 
     /// <summary>A body motion program switch outcome (<c>body.motion</c>).</summary>
     BodyMotion,
+
+    /// <summary>An avatar claim outcome (<c>identity.avatar</c>).</summary>
+    Avatar,
 }
 /// <summary>One edit-boundary outcome echoed beside the loud stderr line — the payload of
 /// <see cref="WorldServer.EchoTap"/>, so a UI surface (the overlay toast, the edit-echo cue lane) narrates outcomes
@@ -566,6 +569,9 @@ public sealed partial class WorldServer : IWorldServerHost {
     /// <summary>Gets or sets the composition-root route for a federated peer that subsequently leaves this
     /// authority. Null when this server is not hosted by a multi-authority composition.</summary>
     public IWorldTransferForwarder? TransferForwarder { get; set; }
+    /// <summary>Gets or sets the avatar modules this authority resolves a claim to: its own table, or the one its host
+    /// shares among every authority it runs (<see cref="WorldInstanceHost.Admit"/>).</summary>
+    public WorldAvatarModuleTable AvatarModules { get; set; } = new();
     /// <summary>Reads bounded transfer transaction, mobility credential, and in-flight mobility-lease counts.</summary>
     public WorldTransferTableCounts TransferTableCounts =>
         ExecuteAuthorityOperation(operation: () => m_transferEscrow.Counts);

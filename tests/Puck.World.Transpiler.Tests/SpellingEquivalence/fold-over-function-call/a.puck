@@ -13,7 +13,10 @@ let cast = {
   ]
 }
 
-function granting(avatar, action) = map(filter(avatar.forms, f => any(f.actions, a => (a.name == action))), f => f.value)
+function granting(avatar, action) = map(
+  filter(avatar.forms, f => any(f.actions, a => (a.name == action))),
+  f => f.value
+)
 function flies(worn) = any(granting(cast, "jetpack"), v => (worn == v))
 
 state {
@@ -30,6 +33,6 @@ rule "fly" {
 }
 
 rule "dash" {
-  when any(granting(cast, "dash"), v => (suit == v))
+  when any(granting(cast, "dash"), v -> (suit == v))
   dashing = 1
 }
