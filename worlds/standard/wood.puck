@@ -76,9 +76,9 @@ function barkHeight(p, frame, twist, size, seed, depth, furrow, age, flareHeight
 // beyond `reach` (the flutes' outer radius at each end of the span), nothing is a hollow, so a root or limb painted alike
 // takes none. Read from where the flutes run rather than from the mesh's curvature, which is constant across each
 // triangle. No flutes (`count` 0) is no hollow.
-// Twin: limbs.puck's braidWander, the same wander in document arithmetic; change both together. Two fixed-point steps
-// invert it (barkFace's `fluteHere`), which holds while neighbouring flutes bend alike (the wander's slope along the
-// bearing under 1).
+// `fluteBend` is the bend itself, in degrees at bearing `angle` and share `t` of the span: limbs.puck's braidPoint bends a
+// braid's stems by it, and barkFace takes it out again in two fixed-point steps (`fluteHere`), which holds while
+// neighbouring flutes bend alike (its slope along the bearing under 1).
 function fluteBend(angle, t, wander) = wander * (0.6 * sin(2 * angle * 0.0174532925 + 5.1 * t + 0.7) + 0.4 * sin(
   3 * angle * 0.0174532925 - 3.7 * t + 2.3
 ))
