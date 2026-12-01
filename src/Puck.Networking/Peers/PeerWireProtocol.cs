@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using Puck.Attestation;
 
 namespace Puck.Networking.Peers;
@@ -18,8 +17,32 @@ public enum PeerFrameKind : byte {
 }
 /// <summary>The constants and shared attestation configuration every side of a <see cref="PeerLink"/> handshake
 /// or message exchange reads from — one definition, so a mismatch between what one side writes and the other
-/// reads is impossible by construction.</summary>
-public static class PeerWireProtocol {
+/// reads is impossible by construction. <c>ProtocolKey</c>, the wire identity a <see cref="Peer"/> offers when its
+/// owner names none, is written by <c>WireIdentityGenerator</c> from this assembly's source and the wire sources it
+/// references.</summary>
+[WireIdentity(member: "ProtocolKey", domain: "peer")]
+public static partial class PeerWireProtocol {
+    /// <summary>Describes two builds whose wire identities differ, naming both so the builds can be told apart.</summary>
+    /// <param name="offered">The identity the far side offered.</param>
+    /// <param name="own">The identity this side offered.</param>
+    /// <returns>The narration both sides of a refused handshake report.</returns>
+    public static string DescribeIdentityMismatch(ulong offered, ulong own) =>
+        $"peer wire identity 0x{offered:x16} != this build's 0x{own:x16}; the two builds were made from different wire sources";
+    /// <summary>Returns whether a dial failed because the far side runs a build whose wire identity differs from this
+    /// one's: a refusal no reconnect can change, so a caller stops dialing that peer rather than retrying it.</summary>
+    /// <param name="exception">The exception a dial or a stream over its link raised.</param>
+    /// <param name="failure">The named refusal, naming both identities, when it is one.</param>
+    /// <returns><see langword="true"/> for a <see cref="PeerRefusal.IdentityMismatch"/>.</returns>
+    public static bool IsIdentityMismatch(Exception? exception, out PeerFailure failure) {
+        for (var current = exception; current is not null; current = current.InnerException) {
+            if (current is PeerRefusedException { Failure.Refusal: PeerRefusal.IdentityMismatch } refused) {
+                failure = refused.Failure;
+                return true;
+            }
+        }
+        failure = default;
+        return false;
+    }
     /// <summary>The fixed byte length of a handshake challenge.</summary>
     public const int ChallengeBytes = 32;
     /// <summary>The purpose every handshake identity claim declares.</summary>
@@ -66,9 +89,6 @@ public static class PeerWireProtocol {
     public static TimeSpan MaximumMessageClaimAge { get; } = TimeSpan.FromSeconds(value: 15);
     /// <summary>Gets the profile every attestation on this wire is verified under.</summary>
     public static AttestationProfile Profile { get; } = AttestationProfile.Base;
-    /// <summary>Gets the fixed protocol key every <see cref="PeerFrameKind.HelloOffer"/> carries — an ASCII
-    /// spelling read as a big-endian <see cref="ulong"/>, so the two are never independently maintained.</summary>
-    public static ulong ProtocolKey { get; } = BinaryPrimitives.ReadUInt64BigEndian(source: "PUCKPEER"u8);
     /// <summary>Gets how long a side that has written a <see cref="PeerFrameKind.HelloRefused"/> frame waits for
     /// the peer to close before closing itself, so that two sides refusing each other do not both sit until
     /// <see cref="HandshakeTimeout"/>.</summary>

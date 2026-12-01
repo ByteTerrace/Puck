@@ -148,6 +148,8 @@
         />
         <!-- WaitAnalyzer (WAIT001) holds a project to the one wait door when the project sets PuckWaitRule to true. -->
         <CompilerVisibleProperty Include="PuckWaitRule" />
+        <!-- WireIdentityGenerator records the wire identity of a project that sets PuckWireSource to true. -->
+        <CompilerVisibleProperty Include="PuckWireSource" />
     </ItemGroup>
 
     <ItemGroup>

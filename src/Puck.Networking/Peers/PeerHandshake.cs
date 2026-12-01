@@ -130,6 +130,8 @@ internal static class PeerHandshake {
 
     /// <summary>Runs the handshake to completion or refusal.</summary>
     /// <param name="local">This side's identity.</param>
+    /// <param name="wireIdentity">The wire identity this side offers; a peer offering another is refused as
+    /// <see cref="PeerRefusal.IdentityMismatch"/> before anything else it sent is read.</param>
     /// <param name="connection">The transport connection.</param>
     /// <param name="stream">The control stream, opened by one side and accepted by the other.</param>
     /// <param name="onClosed">Invoked once the resulting link closes.</param>
@@ -139,15 +141,17 @@ internal static class PeerHandshake {
     /// <returns>The established link, or the refusal that stopped the handshake:
     /// <see cref="PeerRefusal.ConnectionClosed"/> when the peer closed first (returned without writing anything),
     /// <see cref="PeerRefusal.RefusedByPeer"/> when the peer refused by name, and otherwise a refusal this side
-    /// decided and sent — <see cref="PeerRefusal.HandshakeMalformed"/>, <see cref="PeerRefusal.ProtocolMismatch"/>,
+    /// decided and sent — <see cref="PeerRefusal.HandshakeMalformed"/>, <see cref="PeerRefusal.IdentityMismatch"/>,
     /// <see cref="PeerRefusal.ChannelUnbound"/> (including a transport that proved no key at all),
-    /// <see cref="PeerRefusal.IdentityKeyInvalid"/>, or <see cref="PeerRefusal.IdentityUnproven"/>.</returns>
-    public static async Task<(PeerLink? Link, PeerFailure Failure)> RunAsync(PeerIdentity local, IPeerConnection connection, Stream stream, Action<PeerLink>? onClosed, Func<DateTimeOffset>? now, TimeProvider timeProvider, CancellationToken ct) {
+    /// <see cref="PeerRefusal.IdentityKeyInvalid"/>, or <see cref="PeerRefusal.IdentityUnproven"/>. Both sides write
+    /// their offer before reading the other's, so each side compares the two wire identities itself and either reports
+    /// a mismatch naming both.</returns>
+    public static async Task<(PeerLink? Link, PeerFailure Failure)> RunAsync(PeerIdentity local, ulong wireIdentity, IPeerConnection connection, Stream stream, Action<PeerLink>? onClosed, Func<DateTimeOffset>? now, TimeProvider timeProvider, CancellationToken ct) {
         var ownChallenge = RandomNumberGenerator.GetBytes(count: PeerWireProtocol.ChallengeBytes);
 
         var offer = new WireWriter();
 
-        offer.WriteUInt64(value: PeerWireProtocol.ProtocolKey);
+        offer.WriteUInt64(value: wireIdentity);
         offer.WriteBlock(value: local.SubjectPublicKeyInfo);
         offer.WriteBlock(value: ownChallenge);
 
@@ -195,7 +199,22 @@ internal static class PeerHandshake {
         }
 
         var offerReader = new WireReader(bytes: offerFrame.Body.Span);
-        var protocolKey = offerReader.ReadUInt64();
+        var offeredIdentity = offerReader.ReadUInt64();
+
+        // The identity comes first and is compared before the rest of the offer is read: a build that differs may also
+        // lay the rest out differently, and the reason it cannot be parsed is the identity, never a malformed frame.
+        if (!offerReader.Failed && (offeredIdentity != wireIdentity)) {
+            return (null, await RefuseAsync(
+                ct: ct,
+                failure: new PeerFailure(
+                    Detail: PeerWireProtocol.DescribeIdentityMismatch(offered: offeredIdentity, own: wireIdentity),
+                    Refusal: PeerRefusal.IdentityMismatch
+                ),
+                stream: stream,
+                timeProvider: timeProvider
+            ).ConfigureAwait(continueOnCapturedContext: false));
+        }
+
         // Read under the frame cap, not the attestation profile's SPKI cap: an oversized key (an RSA-4096 SPKI is
         // 550 bytes, over AttestationResourceLimits.SubjectPublicKeyInfoBytes) is an honest offer of the wrong key,
         // refused below as IdentityKeyInvalid, not a grammar violation. The frame's own cap already bounds the
@@ -215,18 +234,6 @@ internal static class PeerHandshake {
                 failure: new PeerFailure(
                     Detail: offerFailure.ToString(),
                     Refusal: PeerRefusal.HandshakeMalformed
-                ),
-                stream: stream,
-                timeProvider: timeProvider
-            ).ConfigureAwait(continueOnCapturedContext: false));
-        }
-
-        if (protocolKey != PeerWireProtocol.ProtocolKey) {
-            return (null, await RefuseAsync(
-                ct: ct,
-                failure: new PeerFailure(
-                    Detail: $"offered protocol key 0x{protocolKey:x16} != 0x{PeerWireProtocol.ProtocolKey:x16}",
-                    Refusal: PeerRefusal.ProtocolMismatch
                 ),
                 stream: stream,
                 timeProvider: timeProvider

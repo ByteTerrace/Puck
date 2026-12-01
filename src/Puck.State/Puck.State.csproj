@@ -8,6 +8,7 @@
         <PackageTags>determinism;rules;simulation;state</PackageTags>
         <PuckKind>Production</PuckKind>
         <PuckLayer>Engine services</PuckLayer>
+        <PuckWireSource>true</PuckWireSource>
         <RootNamespace>Puck.State</RootNamespace>
     </PropertyGroup>
     <ItemGroup>

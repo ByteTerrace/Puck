@@ -7,6 +7,7 @@
         <PackageTags>assets;caching;content-addressing;png;qr</PackageTags>
         <PuckKind>Production</PuckKind>
         <PuckLayer>Leaf contracts and data</PuckLayer>
+        <PuckWireSource>true</PuckWireSource>
         <RootNamespace>Puck.Assets</RootNamespace>
     </PropertyGroup>
     <PropertyGroup>
