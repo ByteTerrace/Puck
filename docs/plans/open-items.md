@@ -566,9 +566,6 @@ instance of an item below, so each fix also closes that item:
     and left every chapter unmeasured. The machine was busy, so it is no
     verdict, but a fresh World that cannot finish a one-minute route in ten
     minutes needs its boot and first bake read from a timestamped log;
-  - `puck format` is not idempotent: a second run on `worlds/debug/gallery/shell.puck`
-    after a merge rewrote one more line. A formatter must reach a fixed point in
-    one run;
   - `puck schema --bootstrap`'s in-tree build leaves `obj` assets that need
     `dotnet restore --force` before an ordinary build. Not reproduced: a run
     wrote every restore asset under `obj/sb` and changed no file under a
@@ -4589,20 +4586,6 @@ lane's.
 Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
 `roles` module re-check.
 
-- [medium] A component read is spelled two ways, and the two don't lower alike. The 2060 partner traced this in
-  the source; it's not run yet.
-  - A shade member (`wide.y`) folds only when its target is itself an index or a member
-    (`WorldShadeLowering`'s member arm). So `wide.y` over a five-element list is refused while `wide[1]` folds.
-  - A cartridge operand is the reverse: `CallsFunction` folds `SourceAccess` but has no `SourceIndex` arm, so
-    `v[0]` becomes a state read of row `v`.
-  - Document values agree, but the same component read is written four times in `DocumentLowering`.
-  - Fix: read `t.x` as `t[0]` once and take the index path everywhere.
-  - Add both spellings to the spelling-equivalence corpus.
-- [medium] A broken import's diagnostic names only the leaf. `PushSource` records the importer
-  (`ModuleResolver`), but `Diagnostic.Format` and `DiagnosticBag.FormatReport` never print `Related`, so
-  `puck compile` and `puck lint` show only the leaf (the language server shows the importer). `Related` also
-  holds one hop. Make it a chain that `PushSource` links, and print one `imported from` line per link.
-
 - [medium] The cost pairs two documents cannot share (static placements
   against one creation, `wall - opening` against its box tiling, a mirrored
   pair against a `symmetry` fold, union shape order, `x += 3` against
@@ -4678,11 +4661,6 @@ The dimension check, nested keys and region-bound domains have
 [decisions](../decisions/state-and-language.md#physical-units-are-checked-dimensions);
 what they leave open:
 
-- [medium] Template and function parameters take no unit annotation
-  (`template lift(height: m = 2)`), so a dimension crosses a call only when the
-  argument carries it (`DocumentDimensions.Carry`), and the value a call to an
-  author's `function` returns infers as unknown. The annotation would check the
-  argument at the binding as a `let`'s is checked (`DocumentDimensions.ReadsInUnit`).
 - [medium] The world's field table (`WorldDocumentEmitterUnits.Classify`)
   classifies fields by name and holds no compound dimension, so a speed or an
   angular rate field (`moveSpeed`, a sky layer's `spin`) admits no unit. Deriving

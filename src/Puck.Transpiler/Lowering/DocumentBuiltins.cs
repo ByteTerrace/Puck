@@ -239,6 +239,24 @@ public static partial class DocumentBuiltins {
             .FirstOrDefault();
     }
 
+    // Applies an element lambda whose optional second parameter is the zero-based index, allocating the index node
+    // only when the lambda actually declares that second parameter.
+    private static JsonNode? ApplyIndexed(LambdaExpressionNode lambda, DocumentScope scope, string? fieldKey, JsonNode? first, int index) => ApplyOwnedIndexed(
+        fieldKey: fieldKey,
+        first: first,
+        index: index,
+        lambda: lambda,
+        owned: out _,
+        scope: scope
+    );
+    private static JsonNode? ApplyOwnedIndexed(LambdaExpressionNode lambda, DocumentScope scope, string? fieldKey, JsonNode? first, int index, out bool owned) => ApplyOwned(
+        fieldKey: fieldKey,
+        first: first,
+        lambda: lambda,
+        owned: out owned,
+        scope: scope,
+        second: ((lambda.Parameters.Count > 1) ? JsonValue.Create(value: ((long)index)) : null)
+    );
     // The lambda's parameters are bound as locals rather than as constants: a bound value is an already-lowered
     // JSON node, not an expression that could be lowered again. The result is borrowed: read it, or take it into a
     // container through ApplyOwned's ownership.
@@ -397,12 +415,12 @@ public static partial class DocumentBuiltins {
         var arr = new JsonArray();
 
         for (var index = 0; (index < source!.Count); ++index) {
-            var lowered = ApplyOwned(
+            var lowered = ApplyOwnedIndexed(
                 lambda: lambda,
                 scope: scope,
                 fieldKey: fieldKey,
                 first: source[index],
-                second: JsonValue.Create(value: ((long)index)),
+                index: index,
                 owned: out var owned
             );
 
@@ -480,12 +498,12 @@ public static partial class DocumentBuiltins {
         var items = new Lent(list: source!, owned: sourceOwned);
 
         for (var index = 0; (index < items.Count); ++index) {
-            var kept = Apply(
+            var kept = ApplyIndexed(
                 lambda: lambda,
                 scope: scope,
                 fieldKey: fieldKey,
                 first: items[index],
-                second: JsonValue.Create(value: ((long)index))
+                index: index
             );
 
             if (DocumentLowering.IsTruthy(node: kept)) {
@@ -523,12 +541,12 @@ public static partial class DocumentBuiltins {
         var items = new Lent(list: source!, owned: sourceOwned);
 
         for (var index = 0; (index < items.Count); ++index) {
-            var key = Apply(
+            var key = ApplyIndexed(
                 lambda: lambda,
                 scope: scope,
                 fieldKey: fieldKey,
                 first: items[index],
-                second: JsonValue.Create(value: ((long)index))
+                index: index
             );
             var name = DocumentLowering.KeyText(node: key);
 
@@ -633,12 +651,12 @@ public static partial class DocumentBuiltins {
         var arr = new JsonArray();
 
         for (var index = 0; (index < source!.Count); ++index) {
-            var mapped = ApplyOwned(
+            var mapped = ApplyOwnedIndexed(
                 lambda: lambda,
                 scope: scope,
                 fieldKey: fieldKey,
                 first: source[index],
-                second: JsonValue.Create(value: ((long)index)),
+                index: index,
                 owned: out var owned
             );
 
@@ -838,12 +856,12 @@ public static partial class DocumentBuiltins {
             keyed.Add(item: (
                 Key: ((lambda is null)
                 ? items[index]
-                : Apply(
+                : ApplyIndexed(
                     lambda: lambda,
                     scope: scope,
                     fieldKey: fieldKey,
                     first: items[index],
-                    second: JsonValue.Create(value: ((long)index))
+                    index: index
                 )),
                 Index: index));
         }
@@ -881,9 +899,11 @@ public static partial class DocumentBuiltins {
         var values = (first ? new List<FoldValue>(capacity: source.Count) : null);
         var truth = (first || ListFolds.ReadsTruth(name: call.Name));
 
+        var needsIndex = ((term.Parameters.Count > 1) || (value?.Parameters.Count > 1));
+
         for (var index = 0; (index < source.Count); index++) {
             var item = source[index];
-            var position = JsonValue.Create(value: ((long)index));
+            var position = (needsIndex ? JsonValue.Create(value: ((long)index)) : null);
             var read = Apply(fieldKey: fieldKey, first: item, lambda: term, scope: scope, second: position);
 
             terms.Add(item: new(Node: (truth ? JsonValue.Create(value: (DocumentLowering.IsTruthy(node: read) ? 1L : 0L)) : read)));
