@@ -22,6 +22,11 @@ standard module the lab, the gallery and any author compose.
 
 - **The Codex subscription.** Codex hit its usage limit, so the non-Claude lanes on the lead machine run on
   Antigravity until it resets. Swapping subscriptions is the owner's.
+- **Remote seats at the gallery's stations.** A seat joined from another machine can sit at the board-games lab's
+  tables, because the lab's visitor admission grants Control over its stations
+  (`visitorAdmissionRow(..., controls: gameStationControls(...))`). `gallery-root`'s admission grants visitors
+  Observe only, so remote seats can't sit at the gallery's twelve stations. Granting it is a gallery document
+  change, which waits for the owner to say how.
 - **The two parked lane branches,** `lane/restart-continuity` and `lane/pixel-shade`. Later work supersedes both, but
   they hold unmerged work, so deleting them is the owner's.
 
