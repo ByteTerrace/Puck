@@ -516,31 +516,8 @@ template companionSight(owner, attention = 4, reach = 8, fact = "companionSight"
 // `companionDesign`, before any gadget: it holds what every gadget shares, the camera pod's creation and the console's
 // `companion.torch`.
 template companionGadgets() {
-  prototypes {
-    // A thumb-sized camera pod: a dark body with its lens on its forward (-Z) face.
-    prototype "companion-camera-pod" {
-      document {
-        name: "companion-camera-pod"
-        schema: "puck.creation.v2"
-        palette [
-          { color: "#2B2D31", roughness: 0.45, specular: 0.2, metal: 0.6 }
-          { color: "#1A3A5C", roughness: 0.1, specular: 0.6 }
-        ]
-        shape Box "body" {
-          material: 0
-          position [0, 0, 0]
-          scale [0.022, 0.018, 0.03]
-          rounding: 0.006
-        }
-        shape Cylinder "lens" {
-          material: 1
-          position [0, 0, -0.033]
-          rotation [-0.7071068, 0, 0, 0.7071068]
-          scale [0.011, 0.004, 0.011]
-        }
-      }
-    }
-  }
+  // A thumb-sized camera pod (camera.puck's), small enough for a companion's crown.
+  cameraPod(name: "companion-camera-pod", size: 0.45)
 
   commands [
     {
@@ -604,7 +581,7 @@ template companionTorch(owner, slot, carry = [0, -0.05, -0.1], ahead = 4) {
 // `eyeOffset` is its eye in the companion's frame, `aim` the offset from its owner's root it aims at, `fov` its vertical
 // field of view in radians, and `response` the `dynamics` row its boom eases on (camera.puck's `cameraOperatorResponse`
 // authors `camera-operator`; null holds it rigid). `slot` is the companion's population slot, as `companion` names it.
-template companionCamera(owner, slot, name = null, carry = [0, 0.27, 0], eyeOffset = [0, 0.27, -0.04], aim = [0, 1.2, 0], fov = 1.0, response = "camera-operator") {
+template companionCamera(owner, slot, name = null, carry = [0, 0.255, 0], eyeOffset = [0, 0.255, -0.04], aim = [0, 1.2, 0], fov = 1.0, response = "camera-operator") {
   placements {
     placement $"companion{owner}-camera" {
       prototype: "companion-camera-pod"
