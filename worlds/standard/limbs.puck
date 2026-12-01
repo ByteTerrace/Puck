@@ -13,6 +13,7 @@
 
 import "rig"
 import "paths"
+import "wood"
 
 // The turn that lays a shape's local +X along the direction `d` and keeps its local +Z level: a yaw about +Y, then a
 // pitch about the yawed +Z. `d` must not be vertical.
@@ -361,17 +362,34 @@ let barkUpright = rotate([0, 0, 1], 90)
 // degrees from `foot` (its height at the base) to `top`, its axis `out[0]` metres off the core at the foot and `out[1]`
 // at the top, tapering from `radius[0]` to `radius[1]`; each sweep bows `bow` metres outward at its middle so the
 // strands swell between their crossings. Drawn only: whatever the trunk collides as is the author's own core.
-function braidPoint(k, count, t, foot, top, out, turn) = polarPoint(
+// `wander` (degrees) bends each stem off its even bearing and steady turn, by a smooth function of its bearing and
+// height (wood.puck's fluteBend, which the bark's painted hollows invert), so the stems crowd, part and lean as grown
+// wood does; neighbours bend alike, so they never cross. `vary` (0 to 1) thickens or thins each stem by up to that share
+// of its radius.
+function braidPoint(k, count, t, foot, top, out, turn, wander = 0) = polarPoint(
   ((out[0] * (1 - t)) + (out[1] * t)),
-  (((360 * k) / count) + (turn * t)),
+  (let angle = (((360 * k) / count) + (turn * t)) in (angle + fluteBend(angle, t, wander))),
   ((foot * (1 - t)) + (top * t))
 )
-template braidedTrunk(label, count, foot, top, out, radius, material, turn = 150, segments = 3, bow = 0.25, smooth = 0.35) {
+function braidThickness(k, vary) = (1 + (vary * sine(((2.399 * k) + 1))))
+// The hollows between a braidedTrunk's strands, as a bark's `hollows` (wood.puck's barkSurface and barkFlute), so its
+// furrows are painted there from where the strands run, in the creation's frame where the braid's sweeps stand turned a
+// half turn about up. The parameters are the braid's own.
+function braidFlutes(count, foot, top, out, radius, turn, wander = 0) = p => barkFlute(
+  p,
+  count,
+  180,
+  turn,
+  [foot, top],
+  [(out[0] + radius[0]), (out[1] + radius[1])],
+  wander
+)
+template braidedTrunk(label, count, foot, top, out, radius, material, turn = 150, segments = 3, bow = 0.25, smooth = 0.35, wander = 0, vary = 0) {
   for k in range(0, count) {
     for s in range(0, segments) {
       let t0 = (s / segments)
       let t1 = ((s + 1) / segments)
-      let mid = braidPoint(k, count, ((t0 + t1) / 2), foot, top, out, turn)
+      let mid = braidPoint(k, count, ((t0 + t1) / 2), foot, top, out, turn, wander)
       shape Sweep $"{label}-{k}-{s}" {
         rotation: rotate([0, 1, 0], 180)
         detail: true
@@ -379,11 +397,11 @@ template braidedTrunk(label, count, foot, top, out, radius, material, turn = 150
         blend: SmoothUnion
         smooth: smooth
         curve {
-          a: braidPoint(k, count, t0, foot, top, out, turn)
+          a: braidPoint(k, count, t0, foot, top, out, turn, wander)
           b: (mid + (vectorUnit((mid * [1, 0, 1])) * bow))
-          c: braidPoint(k, count, t1, foot, top, out, turn)
-          radiusStart: ((radius[0] * (1 - t0)) + (radius[1] * t0))
-          radiusEnd: ((radius[0] * (1 - t1)) + (radius[1] * t1))
+          c: braidPoint(k, count, t1, foot, top, out, turn, wander)
+          radiusStart: (((radius[0] * (1 - t0)) + (radius[1] * t0)) * braidThickness(k, vary))
+          radiusEnd: (((radius[0] * (1 - t1)) + (radius[1] * t1)) * braidThickness(k, vary))
         }
       }
     }

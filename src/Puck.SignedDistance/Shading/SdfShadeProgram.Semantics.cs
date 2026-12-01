@@ -40,7 +40,7 @@ public sealed partial class SdfShadeProgram {
             case SdfShadeOp.Add or SdfShadeOp.Subtract or SdfShadeOp.Multiply or SdfShadeOp.Divide or
                 SdfShadeOp.Min or SdfShadeOp.Max or SdfShadeOp.Pow or SdfShadeOp.Step or SdfShadeOp.Atan2 when (allFloat && ((a == b) || (a == SdfShadeType.Float) || (b == SdfShadeType.Float))):
                 return ((SdfShadeType)Math.Max(val1: ((int)a), val2: ((int)b)));
-            case SdfShadeOp.Negate or SdfShadeOp.Abs or SdfShadeOp.Floor or SdfShadeOp.Ceil or SdfShadeOp.Saturate or
+            case SdfShadeOp.Negate or SdfShadeOp.Abs or SdfShadeOp.Floor or SdfShadeOp.Ceil or SdfShadeOp.Round or SdfShadeOp.Saturate or
                 SdfShadeOp.Exp2 or SdfShadeOp.Log2 or SdfShadeOp.Sin or SdfShadeOp.Cos or SdfShadeOp.Tan or SdfShadeOp.Asin or
                 SdfShadeOp.Acos or SdfShadeOp.Atan or SdfShadeOp.Sqrt or SdfShadeOp.Normalize when allFloat:
                 return a;

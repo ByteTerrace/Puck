@@ -272,8 +272,9 @@ in a document:
 
 Evaluated **while lowering** — a document carries the array produced, never
 the call. A lambda (`item => expr`, `(item, index) => expr`, `reduce`'s
-`(running, item) => expr`) is an argument to exactly one of these and nothing
-else; a lambda anywhere else is **PUCK042**, an unevaluable call is **PUCK041**.
+`(running, item) => expr`) is an argument to one of these, or to a `function` or
+template whose body calls it ([passing a function](../../../../docs/reference/dsl.md#passing-a-function));
+a lambda read as a value is **PUCK042**, an unevaluable call is **PUCK041**.
 
 | Builtin | Reads | Lambda |
 |---|---|---|

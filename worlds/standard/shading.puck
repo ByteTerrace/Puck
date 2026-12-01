@@ -175,13 +175,23 @@ shade template brickFace(size, mortar, seed, filterScale = 1, mortarColor = [0.5
   }
 }
 
-function celBand(cosine, visibility, threshold, softness, combined) = mix(
-  shadeStep(saturate(cosine), threshold, softness) * saturate(visibility),
-  shadeStep(saturate(cosine) * saturate(visibility), threshold, softness),
+// `bands` equal steps from `threshold` up to 1, each `softness` wide: 0 below the first, 1 above the last. Only the step
+// nearest `x` is evaluated, so a pixel pays for one however many bands there are.
+function celStep(x, threshold, softness, bands, k) = (k + shadeStep(x, threshold + k * (1 - threshold) / bands, softness)) / bands
+function celSteps(x, threshold, softness, bands) = celStep(
+  x,
+  threshold,
+  softness,
+  bands,
+  min(max(floor((x - threshold) * bands / (1 - threshold) + 0.5), 0), bands - 1)
+)
+function celBand(cosine, visibility, threshold, softness, combined, bands = 1) = mix(
+  celSteps(saturate(cosine), threshold, softness, bands) * saturate(visibility),
+  celSteps(saturate(cosine) * saturate(visibility), threshold, softness, bands),
   combined
 )
 // The cel response, the one implementation of banding. Each light's cosine (wrapped by the material) steps at
-// `threshold` over `softness`, its visibility multiplying after the band; `combined` (0 to 1) blends toward banding the
+// `threshold` over `softness`, in `bands` equal steps up to full light, its visibility multiplying after the band; `combined` (0 to 1) blends toward banding the
 // cosine and the visibility together, the harder look in which a penumbra snaps to the band. The lit paint is flat
 // (metals included) less `form` (0 to 1), the share of the cosine's falloff it keeps so a lit mass still reads round, and
 // the highlight is a bounded disc of `specularSize`.
@@ -193,13 +203,13 @@ function celBand(cosine, visibility, threshold, softness, combined) = mix(
 // `shadowTint`. So a lawn's green bounce does not turn every shade olive, and a sunlit scene's shade holds a value near
 // `restore × shadowTint` of its lit side. The result is scene light: the view's display pass tones it, so a cel pixel
 // passes one tone curve.
-shade template cel(threshold, softness, shadowTint, specularSize, combined = 0, restore = 0, bleed = 1, form = 0) {
+shade template cel(threshold, softness, shadowTint, specularSize, combined = 0, restore = 0, bleed = 1, form = 0, bands = 1) {
   light {
     // Kinds (SdfLightKind): 0 a directional, 2 a point or spot, 4 a line (tube), 5 a screen's or an emitter face's area
     // light, which glows without a band.
     let direct = (light.kind == uint(0)) + (light.kind == uint(2)) + (light.kind == uint(4))
     let cosine = max((light.cosine + surface.wrap) / (1 + surface.wrap), 0)
-    let band = celBand(cosine, light.visibility, threshold, softness, combined)
+    let band = celBand(cosine, light.visibility, threshold, softness, combined, bands)
     let shadeSide = shadowTint * ((1 - band) * restore * (0.5 + 0.5 * light.cosine) * light.probeShare)
     let lit = band * mix(1, cosine, form)
     diffuse: direct ? light.color * (light.weight * light.reach) * (shadeSide + [lit, lit, lit]) : (light.kind ==

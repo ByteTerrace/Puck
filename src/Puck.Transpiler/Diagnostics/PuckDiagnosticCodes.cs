@@ -60,9 +60,9 @@ public static class PuckDiagnosticCodes {
     /// <summary>A compile-time value is cyclic, invalid or outside its numeric representation. A name declared twice
     /// in one scope is <see cref="DuplicateName"/>.</summary>
     public const string InvalidValue = "PUCK048";
-    /// <summary>PUCK042: a lambda written where no builtin takes one. A lambda is an argument to an array builtin
-    /// and nothing else.</summary>
-    public const string LambdaOutsideBuiltin = "PUCK042";
+    /// <summary>PUCK042: a function read as a value. A lambda or a function name is called, or passed to a function,
+    /// template or collection builtin that calls it; it is inlined where it is called and never held in a document.</summary>
+    public const string LambdaAsValue = "PUCK042";
     /// <summary>An inline colour literal.</summary>
     public const string LintInlineColor = "PUCK_LINT_004";
     /// <summary>A reserved-channel prefix matching no known channel.</summary>

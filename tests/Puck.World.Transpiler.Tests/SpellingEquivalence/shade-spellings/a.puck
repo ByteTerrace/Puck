@@ -1,0 +1,38 @@
+// Equivalent authored shading: shade-spellings. The document's own names, a `let ... in`, a component by index and a
+// component by member read as the shade table's names and the hand-expanded arithmetic.
+schema: "puck.world.definition.v1"
+documentId: "shade-pair"
+function curve(x) = let h = sine(x) in h * h + squareRoot(absolute(x)) + minimum(x, 1) + maximum(x, 0) + ceiling(x) + power(x, 2)
+function odd(x) = sign(x) + hypotenuse(x, 2) + logarithm(x, 2) + round(x)
+let stops = [0.5, 0.25, 0.125, 0.0625]
+shade template program() {
+  surface {
+    let v = surface.position
+    roughness: curve(material.roughness) + odd(material.roughness) + v[2] + stops.y
+    albedo: material.albedo
+  }
+}
+prototypes {
+  prototype "p" {
+    document {
+      schema: "puck.creation.v2"
+      palette [{ color: "#808080", shade: program() }]
+      shape Box "box" {
+        scale [1, 1, 1]
+      }
+    }
+  }
+}
+
+state {
+  world {
+    table shadeCheck {
+      admitted = 1
+    }
+  }
+}
+test "shade admission" {
+  expect {
+    shadeCheck.admitted == 1
+  }
+}

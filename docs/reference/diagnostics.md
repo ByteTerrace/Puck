@@ -312,7 +312,8 @@ A compile-time call is refused, or a name is neither a compile-time function nor
 Cause: a collection function (`map`, `filter`, `reduce`, `range`, `length`, `concat` and the rest) received arguments
 that cannot be evaluated when the document compiles, or has the wrong number or kind of arguments.
 
-Example: `range(0)`, or `min(a, b)` where the spelling is `minimum`.
+Example: `range(0)`, or `min(a, b)` where the spelling is `minimum`. A name bound to a value (a `let`, a parameter or a
+loop variable) hides a `function` of the same name, so calling it is refused with both names.
 
 Fix: pass compile-time values (literals, `let` constants and results of other functions), match the form the message
 quotes, and spell a function exactly as the vocabulary names it. Nothing at run time, such as state, can be an
@@ -320,11 +321,14 @@ argument.
 
 ### PUCK042
 
-A lambda is written where no collection function takes one.
+A function is read as a value: a lambda, or a name holding one, is written where a value belongs.
 
 Example: `thickness: x => x * 2`.
 
-Fix: pass the lambda as an argument of one of the builtins that takes one (`map`, `filter`, `reduce`, `flatMap`, `groupBy`, `sort`, `any`, `all`, `count`, `sum`, `scan`, `indexOf`, `find`); the message lists them. A function that reads values only, such as `sine`, takes none.
+Fix: call it (`f(x)`), or pass it to a function or template that calls it, or to one of the builtins that take one
+(`map`, `filter`, `reduce`, `flatMap`, `groupBy`, `sort`, `any`, `all`, `count`, `sum`, `scan`, `indexOf`, `find`); the
+message lists them. A function is inlined where it is called, so a document never holds one
+([passing a function](dsl.md#passing-a-function)). A builtin that reads values only, such as `sine`, takes none.
 
 ### PUCK043
 
@@ -849,6 +853,12 @@ Example: `shade { fragment { } }`, where the phases are `surface`, `light` and `
 
 Fix: write a shade template call, a block of `surface`, `light` and `compose` phases, an admitted program, or a list of
 them.
+
+A refusal inside a shade program quotes the construct it cannot lower, with its line and column. It names the nearest
+word the program admits for a misspelling or an operator (`and` is a product, `or` a `max`), points a read of
+`surface.albedo` in the surface phase to `material.albedo`, and says when a call names a template parameter or a `let`
+that hides a `function` of the same name. A shade template call passed through a function parameter reaches the
+`shade` as data and is refused; write the shade where the row is written.
 
 It also refuses a `gradient` whose height reads an operation with no derivative (`shape`, `lines`, `refract`, `tilt`,
 or a gradient op of its point), turns its point by a rotation that varies with the point, or holds another

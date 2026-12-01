@@ -285,7 +285,7 @@ public static partial class WorldDocumentEmitter {
     }
 
     private static void ProcessStatement(StatementNode statement, JsonObject target, DocumentScope scope) {
-        using var evaluation = scope.Budget.Enter(span: statement.Span);
+        scope.Budget.Step(span: statement.Span);
 
         switch (statement) {
             case WorldDeclarationNode world:

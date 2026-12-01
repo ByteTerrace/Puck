@@ -45,7 +45,9 @@ A document's `schema:` field selects its vocabulary, never the filename.
   expansion and recursion guard. It emits the canonical graph admitted by
   `SdfShadeProgram`, with typed stamp reads, live-read flags and checked cost.
   `lanes.slot[index]` and `lanes.world[index]` lower to the same reads as the
-  named lanes. A list (`shade [base.shade, terrain(...)]`) composes programs in
+  named lanes. A list that composes no program (`shade []`) adds nothing, and the row keeps the world's default. A
+  function parameter holds data, so a shade template call passed through one reaches the `shade` as data and is
+  refused by name (PUCK126); write the shade where the row is written. A list (`shade [base.shade, terrain(...)]`) composes programs in
   order into one: an element is a template call, a block, or an admitted program
   read as a value (a row's `shade`; an absent one adds nothing), a later
   element's output replaces an earlier one's, and its surface phase reads what
@@ -136,10 +138,27 @@ A document's `schema:` field selects its vocabulary, never the filename.
   `flatMap`, `filter`, `reduce`, `distinct`, `sort`, `groupBy`) take lambdas
   (`i => 0`); a flatten is `flatMap(rows, r => [..])`, never a `reduce` over `concat`. An array of n zeros is `map(range(0, n), i => 0)` or `[for i in range(0, n) { 0 }]`; it runs once
   at compile time, the compiled JSON still holds every value, and play-time
-  behavior is unchanged. A lambda anywhere else is **PUCK042**; an unevaluable
+  behavior is unchanged. A lambda read as a value is **PUCK042**; an unevaluable
   call **PUCK041**; a `for` over something not known at compile time
   **PUCK044**.
   `range(start, end)` stops before its end: `range(1, 4)` is 1, 2 and 3, and `range(0, n)` holds n values.
+- **A function or template parameter may take a function**, which its body
+  calls as `f(x)`: a lambda, a declared `function` named bare, a name holding
+  one, or a call of a function whose body is a lambda (a closure over that
+  call's arguments: limbs.puck's `braidFlutes` makes wood.puck's `barkFace`
+  `hollows`). One walk resolves them, `DocumentLowering.CallableNamed`/
+  `CallableOf` (`IsCallable` evaluates nothing), and each call inlines the
+  body, in document values (`BodyScope`) and shade programs alike; a vocabulary's
+  lazily bound argument derives from `DocumentBoundExpression` so the walk sees
+  through it. `ExpandFunction` keys its recursion refusal by the declaration
+  node, so a function handed on under another name is still refused. A rule
+  operand calls declared functions only
+  ([dsl reference](../../../docs/reference/dsl.md#passing-a-function)).
+- **Evaluation depth counts template expansions only.** `DocumentEvaluationBudget.Step`
+  charges an expression, statement or loop (work and the stack guard);
+  `Expand` (a template expansion, the module-export walk) also spends one of
+  `DepthLimit`'s levels. Inlined helpers spend none, so splitting maths into
+  functions never meets PUCK047.
   Every `for` body binds its own `let`s (a shade program's loop excepted, whose `let`s are runtime values).
 - **A fold over a compile-time list unrolls, in a value or a rule.** `sum`, `count`, `any`, `all`, `minimum`,
   `maximum` (`name(list, x => term)`) and `first` (`first(list, x => cond, otherwise)`,
@@ -182,8 +201,17 @@ A document's `schema:` field selects its vocabulary, never the filename.
   is PUCK110 (`WorldCallArguments.FormOf`, `Declares` of kind Clock or State). Write the state row it follows bare too
   (`name: fiber`), which the state section admits.
 - **Aliases lower to one name.** `sqrt`, `abs`, `sin`, `cos`, `asin`, `acos`, `atan`, `atan2`, `hypot`, `ceil` and `pow` are `ExpressionVocabulary.Aliases`,
-  read as their canonical names by both languages; `fract`/`frac` are the document's (`DocumentBuiltins.Canonical`).
-  `min`/`max` stay the rule language's reductions.
+  read as their canonical names by both languages, and a shade program reads either spelling too (`sine` is `sin`,
+  `squareRoot` is `sqrt`; `WorldShadeLowering.Spellings` derives the table from the aliases, so none is retyped);
+  `fract`/`frac` are the document's (`DocumentBuiltins.Canonical`). `min`/`max` stay the rule language's reductions:
+  a document value spells them `minimum`/`maximum`, a shade program reads both. **One `function` serves a document
+  value and a shade program** when it uses only words both read (the operators, `let … in`, `floor`, `round`, `sign`,
+  `fraction`, `clamp`, `hypotenuse`, `logarithm`, `pi`, `.x` to `.w` and `v[0]` to `v[3]`); the words that differ are
+  the stamp and the shade operations (shade only), the collection builtins, text, records and the integer family
+  (document only), and `length`, which counts an array's elements and is a shade vector's norm
+  ([the reference](../../../docs/reference/dsl.md#one-function-a-value-and-a-shade-program)). A value that hides a
+  function of its name (a template parameter, a `let`) is refused when called, naming both
+  (`DocumentLowering.ValueCalledAsFunction`).
 - **A `for` inside a rule body unrolls into the body.** A loop
   over an n-element array that declares `local $"name{i}" = …` compiles to a
   rule carrying n separate locals, `name0` through `name<n-1>`, each with its

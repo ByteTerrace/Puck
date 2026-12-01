@@ -102,7 +102,15 @@ bake never reads a program, so the table leaves the bake identity alone.
 
 The document language's `fraction(x)`, `clamp(x, lo, hi)` and the constant `pi` are read in a phase too, and lower to
 ops the table already has (`x - floor(x)`, `min(max(x, lo), hi)`, a literal), so no op is added and a hand-written
-function of the same formula admits as the same program (`WorldShadeLowering.Expression`).
+function of the same formula admits as the same program (`WorldShadeLowering.Expression`). The rest of the document's
+shared vocabulary reads the same way, so one `function` serves a document value and a shade program when it uses only
+words both have ([the DSL reference](../../../../docs/reference/dsl.md#one-function-a-value-and-a-shade-program) lists
+those that differ): the canonical spelling of each alias (`sine` for `sin`, `squareRoot` for `sqrt`, `minimum` for
+`min`, derived from `ExpressionVocabulary.Aliases` in `WorldShadeLowering.Spellings`), `sign`, `hypotenuse` and
+`logarithm(x, base)` (lowered to table ops), `round` (the `Round` op, HLSL `round`, which rounds halves to even as the
+document's does), `let x = v in body` (lowered as a phase `let` is), and a vector's component by `.x` to `.w` or a
+literal index `v[0]` to `v[3]`. A refusal names the construct, its line and column in the shade's own source, and the
+nearest word the table admits; reading `surface.albedo` in the surface phase points to `material.albedo`.
 
 A structural argument read out of a record (`pen.uneven`) enters as its value
 (`WorldShadeLowering.BindParameter`), since inside a phase a dotted name is a

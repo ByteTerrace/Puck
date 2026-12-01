@@ -517,8 +517,9 @@ public sealed partial record ConditionalExpressionNode(
 );
 /// <summary>A value function's parameters and body: the value of the <see cref="LetNode"/> a
 /// <c>function name(p, q = d) = body</c> declaration lowers to. It is compile-time, non-recursive and inlined: a call
-/// in a document value evaluates the body with its arguments bound, and a call in a rule operand splices the body with
-/// its arguments substituted, so the program is the expression written out.</summary>
+/// in a document value or a shade program evaluates the body with its arguments bound (a parameter may be given a
+/// function, which the body calls), and a call in a rule operand splices the body with its arguments substituted, so
+/// the program is the expression written out.</summary>
 /// <param name="Parameters">The parameters, each with an optional default.</param>
 /// <param name="Body">The expression the function stands for.</param>
 /// <param name="Offset">The character offset within the source text.</param>
@@ -732,9 +733,9 @@ public sealed partial record IndexExpressionNode(
     Line,
     Column
 );
-/// <summary>A lambda: <c>item =&gt; expression</c>, or <c>(running, item) =&gt; expression</c>. It is an argument to
-/// an array builtin and nothing else — the language has no first-class functions, and a lambda is evaluated while
-/// lowering rather than kept in the document.</summary>
+/// <summary>A lambda: <c>item =&gt; expression</c>, or <c>(running, item) =&gt; expression</c>. It is a function a
+/// call passes on (to a collection builtin, a function or a template) or a name binds, and is inlined where it is
+/// called while lowering, never kept in the document (<c>DocumentLowering.CallableOf</c>).</summary>
 /// <param name="Parameters">The parameter names, in written order.</param>
 /// <param name="Body">The expression each application evaluates.</param>
 /// <param name="Offset">The character offset within the source text.</param>

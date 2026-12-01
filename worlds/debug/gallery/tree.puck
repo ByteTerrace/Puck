@@ -27,6 +27,7 @@
 
 import "../../standard/foliage"
 import "../../standard/limbs"
+import "../../standard/styles"
 import "../../standard/wood"
 import "../shapes"
 import "layout"
@@ -100,6 +101,8 @@ let treeStems = {
   radius: (treeTrunk.base * [0.34, 0.17])
   bow: 0.1
   smooth: 0.1
+  wander: 16
+  vary: 0.2
 }
 // Shelf fungus brackets every `treeFungusEvery`-th tread; burls swell the bark between the spiral's turns at
 // golden-angle bearings.
@@ -230,15 +233,18 @@ let treeBranchPlates = [0.9, 0.3, 0.3]
 // (1/m) reads as young bark.
 let treeTrunkYoung = 40
 let treeTwigPlates = [0.45, 0.12, 0.12]
-// The trunk's ridges: thin strands winding with the stems over the taper (braidedTrunk), so its outline is fluted and
-// ridged as an old trunk's is, under the plates the bark draws.
+// The trunk's ridges: broad strands winding with the stems over the taper (braidedTrunk) from below the floor, so its
+// outline is fluted as an old trunk's is and the bark's furrows are the real valleys between them.
 let treeRidges = {
-  count: 13
-  segments: 4
+  count: 12
+  segments: 6
+  foot: -0.4
   out: (treeTrunk.base * [0.96, 0.48])
-  radius: (treeTrunk.base * [0.095, 0.048])
+  radius: (treeTrunk.base * [0.2, 0.1])
   bow: 0.04
-  smooth: 0.12
+  smooth: 0.15
+  wander: 9
+  vary: 0.3
 }
 // Where the spiral's radial grain (wood.puck's grainAxial) has its one seam: on a riser, so no board shows it.
 let treeGrainSeam = (((((treeTreadStart + treeAuthorTurn) + 180) - (treeTreadStep / 2)) * pi) / 180)
@@ -249,9 +255,22 @@ function treeClump(family) = $"gallery-tree-clump-{family}"
 function treeForkFamily(i) = (((i % 3) == 2) ? "blossom" : "crown")
 // Bark (wood.puck's barkSurface) whose grain runs along `frame` (limbs.puck's barkAlong, barkUpright), twisting `twist`
 // radians a metre about the trunk's axis, in plates `plates` metres.
-// Painted gouache over carved ridges, with no ink: moss in the furrows and toward the foot, and no lichen.
-let treeBarkStyle = { toon: 0, moss: 0.35, lichen: 0 }
-function treeBarkSurface(color, under, seed, frame, plates, twist = 0, mossHeight = 2.5, ageHeight = 0, flareHeight = 0, youngCurvature = 4) = galleryCel(barkSurface(
+// Painted gouache over carved ridges, with no ink: umber in the hollows between the strands, the pattern's own furrows
+// faint splits on the ridges, moss in the furrows and toward the foot, and no lichen.
+let treeBarkStyle = { toon: 0, moss: 0.35, lichen: 0, splits: 0.35 }
+// The trunk's grain turns with its strands: radians a metre.
+let treeBarkTwist = (((treeStems.turn * pi) / 180) / treeTrunk.top)
+// The tree's light: four soft bands down to a violet shade, unlined.
+let treeLight = celStyle with {
+  threshold: 0.1
+  softness: 0.1
+  shadowTint [0.72, 0.6, 0.95]
+  restore: 0.6
+  bleed: 0.25
+  form: 0.15
+  bands: 4
+}
+function treeBarkRow(color, under, seed, frame, plates, twist = 0, mossHeight = 2.5, ageHeight = 0, flareHeight = 0, youngCurvature = 4, hollows = p => 0) = barkSurface(
   color,
   under,
   lookTree.barkCrest,
@@ -269,8 +288,30 @@ function treeBarkSurface(color, under, seed, frame, plates, twist = 0, mossHeigh
   ageHeight: ageHeight,
   youngCurvature: youngCurvature,
   flareHeight: flareHeight,
+  splits: treeBarkStyle.splits,
+  hollows: hollows,
   toon: treeBarkStyle.toon
-))
+)
+function treeBarkSurface(color, under, seed, frame, plates, mossHeight = 2.5) = celPaint(
+  treeBarkRow(color, under, seed, frame, plates, mossHeight: mossHeight),
+  treeLight
+)
+// The trunk's bark: old all over, turning with its strands, umber in the hollows between them.
+let treeTrunkBark = celPaint(
+  treeBarkRow(
+    lookTree.bark,
+    lookTree.barkUnder,
+    6113,
+    barkUpright,
+    treeTrunkPlates,
+    treeBarkTwist,
+    ageHeight: 14,
+    flareHeight: 2.2,
+    youngCurvature: treeTrunkYoung,
+    hollows: braidFlutes(treeRidges.count, treeRidges.foot, treeTrunk.top, treeRidges.out, treeRidges.radius, treeStems.turn, treeRidges.wander)
+  ),
+  treeLight
+)
 // Timber (wood.puck's timberSurface) of `color`, worn toward lookTree.worn.
 function treeTimberSurface(color, seed, mode = 0, frame = [0, 0, 0, 1], wear = 0, path = [0, 0], polish = 0, roughness = 0.6) = galleryCel(timberSurface(
   color,
@@ -397,7 +438,7 @@ template galleryTree(frame) {
         contact: Shapes
         palette: concat(
           [
-            treeBarkSurface(lookTree.bark, lookTree.barkUnder, 6113, barkUpright, treeTrunkPlates, lookTree.twist, ageHeight: 14, flareHeight: 2.2, youngCurvature: treeTrunkYoung)
+            treeTrunkBark
             // The treads and pads: grain out from the trunk as their boards run, scuffed most along the line a walker
             // takes round the spiral.
             treeTimberSurface(lookTree.deck, 6114, mode: 1, wear: 0.9, path: [treeWalkRadius, 0.9])
@@ -478,12 +519,14 @@ template galleryTree(frame) {
           turn: treeStems.turn,
           segments: treeStems.segments,
           bow: treeStems.bow,
-          smooth: treeStems.smooth
+          smooth: treeStems.smooth,
+          wander: treeStems.wander,
+          vary: treeStems.vary
         )
         braidedTrunk(
           label: "ridge",
           count: treeRidges.count,
-          foot: 0.1,
+          foot: treeRidges.foot,
           top: treeTrunk.top,
           out: treeRidges.out,
           radius: treeRidges.radius,
@@ -491,7 +534,9 @@ template galleryTree(frame) {
           turn: treeStems.turn,
           segments: treeRidges.segments,
           bow: treeRidges.bow,
-          smooth: treeRidges.smooth
+          smooth: treeRidges.smooth,
+          wander: treeRidges.wander,
+          vary: treeRidges.vary
         )
         for (root, i) in treeRootRows {
           limb(

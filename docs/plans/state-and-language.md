@@ -312,7 +312,7 @@ import, then (a) only if a site needs to derive from a row that is a
 document's own and cannot move into a library. (a) needs the compile to read
 a basis's or import's rows, which today it reads only for enums.
 
-**G3 — Value functions.** A `let` cannot hold a lambda (PUCK042) and a template
+**G3 — Value functions.** A `let` could not hold a lambda (PUCK042) and a template
 emits rows or members, not values, so a repeated value inside an array (text
 runs, paints, palette entries) cannot be named once. The Moth's blink frame is
 built twice, once in `worlds/debug/avatars/moth/suits.puck` (the `blink` frame of the
@@ -328,7 +328,9 @@ decides `function`: compile-time, inlined, non-recursive
   keyword, but a value that is sometimes a function, and two ways to name one.
 
 Decided: (a). The pair is a call against the expression
-written out with the arguments substituted.
+written out with the arguments substituted. A parameter or `let` holding a
+lambda is callable as well, a binding of a function rather than a second
+declaration ([decision](../decisions/state-and-language.md#a-function-is-passed-and-inlined)).
 
 **G7 — Totals summed by hand across documents.** `bodies.capacity`
 (`worlds/debug/debug.puck:180`, summing counts `shapes.puck` restates from each

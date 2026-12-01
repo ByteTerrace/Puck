@@ -522,6 +522,51 @@ Confidence comes from three instruments:
 [The programme's package for this ruling](../plans/state-and-language.md#s11--ergonomic-is-optimal)
 holds the designs chosen under it.
 
+### A function is passed and inlined
+
+A `function`'s or a template's parameter may be given a function, which the body
+calls as `f(x)`: a lambda, a declared `function` named bare, a parameter or `let`
+holding one, or a call of a function whose body is a lambda, which captures that
+call's arguments. Every call inlines the function's body where it stands, in a
+document value and in a shade program alike, so a document never holds a
+function and the passed form compiles to the document the pasted one does.
+`DocumentLowering.CallableOf` is the one walk from a name or an expression to
+the function it stands for; the document path (`BodyScope`) and the shade path
+call through it.
+
+- *Options weighed.* (1) Function values that inline (chosen). (2) Lambdas only
+  as collection builtins' arguments, so a function's data travels as a record or
+  flattened parameters: the gallery tree's bark took six `flute*` parameters
+  through `barkSurface` and `treeBarkRow` to say where its hollows are. (3)
+  Functions first-class at run time, held in the document or a GPU program.
+- *Evidence.* A shade `relief` and `gradient` already took a lambda, and the
+  shade lowering already followed a name to one, so (2) was a wall where the
+  machinery stood. With (1), wood.puck's `barkFace` takes `hollows` and
+  limbs.puck's `braidFlutes` makes it; bark rows that pass none fold the
+  hollow to zero and carry no flute arithmetic in their programs.
+- *Attacks closed.* A function never recurs, however it is handed on:
+  `ExpandFunction` refuses a call of a declaration already expanding, keyed by
+  the declaration node, so `h(h)` under any name is refused by name rather than
+  by a depth limit. A function read as a value is PUCK042, which says it is
+  inlined where called. (3) would put a second evaluator in the document and the
+  GPU program; nothing needs one while every function a document passes is known
+  at compile time.
+- *Limits.* A rule operand splices declared functions only. A builtin is passed
+  wrapped in a lambda (`x => floor(x)`). A `let` holding a lambda is callable
+  too: it is a binding of a function, as a parameter holding one is, and
+  `function` stays the declared form, the one with defaults.
+- *Ruling.* Ergonomic is optimal, above.
+
+**Depth counts template expansions, never inlined helpers.**
+`DocumentEvaluationBudget.DepthLimit` bounds the template expansions active at
+once (`Expand`), since a template is the one construct that may expand itself.
+An expression, a statement, a loop and a function's or binding's evaluation is a
+`Step`, charged as work and guarded by the thread's stack only: each refuses a
+reach of itself by name, so its depth is its source's nesting and the
+non-recursive bodies inlined into it. Splitting maths into helper functions
+spends nothing; the gallery root compiles to the same bytes with wood.puck's
+flute helpers as with them flattened into `let`s.
+
 ### The authoring consensus
 
 The owner asked for the language to genuinely improve, with big changes
@@ -567,7 +612,8 @@ work and its order are [S9](../plans/state-and-language.md#s9--the-authoring-con
 - **One world-authored authorization declaration** produces an addon's requests
   and its grants. An imported addon's requests never authorize themselves.
 - **Creation shapes share the world's axes** and take unit-bearing rotations.
-- **`function`**: compile-time, inlined, non-recursive.
+- **`function`**: compile-time, inlined, non-recursive; a parameter may take a
+  function ([a function is passed and inlined](#a-function-is-passed-and-inlined)).
 - **Saving edits the source.** `world.save` rewrites the source tree, so a save
   keeps `let`, `for` and modules. That work decided P1's printer: a save prints
   only changed values and new authored rows, so the decompiler's read-back of

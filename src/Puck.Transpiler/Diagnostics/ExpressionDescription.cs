@@ -8,6 +8,20 @@ namespace Puck.Transpiler.Diagnostics;
 public static class ExpressionDescription {
     private static readonly HashSet<string> Comparisons = new(collection: ["==", "!=", "<", "<=", ">", ">="], comparer: StringComparer.Ordinal);
 
+    /// <summary>Spells an expression as the author writes it, on one line and shortened, for a message that quotes the
+    /// construct it refuses.</summary>
+    /// <param name="expression">The expression.</param>
+    /// <param name="limit">The most characters kept; the rest becomes an ellipsis.</param>
+    /// <returns>The printed expression, or its <see cref="Of"/> description for a node the printer does not write.</returns>
+    public static string Quote(ExpressionNode expression, int limit = 48) {
+        ArgumentNullException.ThrowIfNull(argument: expression);
+        string text;
+
+        try { text = string.Join(separator: ' ', value: Puck.Transpiler.Formatting.PuckPrinter.PrintExpression(expression: expression).Split(separator: [' ', '\r', '\n'], options: StringSplitOptions.RemoveEmptyEntries)); }
+        catch (Exception) { return Of(expression: expression); }
+
+        return ((text.Length > limit) ? $"{text[..limit]}..." : text);
+    }
     /// <summary>Describes the value an expression writes, with the source text of the part that identifies it.</summary>
     /// <param name="expression">The expression the author wrote.</param>
     /// <returns>A phrase with its article, such as <c>a comparison ('a &gt; b')</c>, <c>a calculation</c>,
