@@ -745,7 +745,9 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
                 ["timeline"] = work.Timeline,
                 ["images"] = work.Images,
             },
-            ["firstDivergence"] = end.Mirror.FirstDivergence,
+            // The mirror keeps the first divergence of its whole life, so it names this window's only while no earlier one stood.
+            ["divergedBeforeWindow"] = workAtBegin.Diverged,
+            ["firstDivergence"] = (((work.Diverged > 0L) && (workAtBegin.Diverged == 0L)) ? end.Mirror.FirstDivergence : null),
         };
     }
 
