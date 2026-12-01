@@ -118,6 +118,7 @@ public static unsafe class DirectXTextures {
         );
 
         DirectXDeviceMemory.CountAllocated(grant: grant, memory: memory, resource: texture);
+        arena?.Prioritize(family: family, resource: texture);
 
         return texture;
     }

@@ -140,6 +140,8 @@ public sealed class GpuDeviceMemoryWork : IWorkCounterSource {
 
     /// <summary>Gets the backend's name.</summary>
     public string Backend { get; }
+    /// <summary>Gets the residency priority each owner's memory is created at, which both backends' block pools read.</summary>
+    public GpuResidencyPriorities Priorities { get; } = new();
 
     /// <summary>Forwards account pressure to the native pools. Registration does not retain a pool once it
     /// unregisters at device teardown. A ledger without an account has no pressure source.</summary>

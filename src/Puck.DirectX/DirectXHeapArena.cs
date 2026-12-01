@@ -43,23 +43,33 @@ public sealed unsafe class DirectXHeapArena {
     private readonly IDirectXCommandCalls m_calls;
     private readonly nint m_device;
     private readonly GpuDeviceMemoryWork? m_memory;
+    // Whether the device implements residency priorities, which the arena then passes the priority of each family it
+    // creates for (GpuDeviceMemoryWork.Priorities); without it every heap is made at the default priority.
+    private readonly bool m_prioritized;
     // A key's Tiles marks the heaps that back reserved buffers' tiles (PlaceTiles), kept apart from placed resources, so
-    // a resource that never moves cannot pin a heap whose tiles a shrinking buffer gives back.
-    private readonly GpuMemoryPool<(D3D12_HEAP_TYPE Type, D3D12_HEAP_FLAGS Category, GpuMemoryRole Role, bool Tiles), nint> m_pool;
+    // a resource that never moves cannot pin a heap whose tiles a shrinking buffer gives back. Its Priority is the
+    // residency priority every resource in the heap was created at, which the heap is set to.
+    private readonly record struct HeapKey(D3D12_HEAP_TYPE Type, D3D12_HEAP_FLAGS Category, GpuMemoryRole Role, bool Tiles, GpuResidencyPriority Priority);
+
+    private readonly GpuMemoryPool<HeapKey, nint> m_pool;
     // The heaps kept for tiles, of TileHeapBytes each.
-    private readonly GpuMemoryPool<(D3D12_HEAP_TYPE Type, D3D12_HEAP_FLAGS Category, GpuMemoryRole Role, bool Tiles), nint> m_tiles;
+    private readonly GpuMemoryPool<HeapKey, nint> m_tiles;
 
     /// <summary>Initializes a new instance of the <see cref="DirectXHeapArena"/> class.</summary>
     /// <param name="calls">The device calls it makes.</param>
     /// <param name="device">The device, which keys its memory counts.</param>
     /// <param name="memory">The device's memory counts, or <see langword="null"/>.</param>
+    /// <param name="prioritized">Whether the device implements residency priorities
+    /// (<see cref="GpuBackingSupport.MemoryPriority"/>), so the heaps of an owner marked in
+    /// <see cref="GpuDeviceMemoryWork.Priorities"/> are set to its priority.</param>
     /// <exception cref="ArgumentNullException"><paramref name="calls"/> is <see langword="null"/>.</exception>
-    public DirectXHeapArena(IDirectXCommandCalls calls, nint device, GpuDeviceMemoryWork? memory) {
+    public DirectXHeapArena(IDirectXCommandCalls calls, nint device, GpuDeviceMemoryWork? memory, bool prioritized = false) {
         ArgumentNullException.ThrowIfNull(argument: calls);
 
         m_calls = calls;
         m_device = device;
         m_memory = memory;
+        m_prioritized = prioritized;
         m_pool = new(allocate: Allocate, blockBytes: HeapBytes, free: (heap, _) => Free(heap: heap));
         m_tiles = new(allocate: Allocate, blockBytes: TileHeapBytes, free: (heap, _) => Free(heap: heap));
         if (m_memory is not null) { m_memory.TrimRequested += Trim; }
@@ -98,7 +108,7 @@ public sealed unsafe class DirectXHeapArena {
 
         // The resource is created and registered under the pool's lock, so FreeAll, which takes it too, never releases its
         // heap between the placement and the creation, and its sweep of Placed sees every resource the arena created.
-        return ((ID3D12Resource*)m_pool.Place(alignment: info.Alignment, key: (heapType, category, role, false), payer: family, size: info.SizeInBytes, bind: placement => {
+        return ((ID3D12Resource*)m_pool.Place(alignment: info.Alignment, key: new HeapKey(Type: heapType, Category: category, Role: role, Tiles: false, Priority: ((role == GpuMemoryRole.DeviceLocal) ? PriorityOf(family: family) : GpuResidencyPriority.Normal)), payer: family, size: info.SizeInBytes, bind: placement => {
             var placedDescription = resourceDescription;
             var placedClear = clear;
             ID3D12Resource* resource = null;
@@ -124,9 +134,23 @@ public sealed unsafe class DirectXHeapArena {
             return ((nint)resource);
         }));
     }
+    /// <summary>Sets a committed resource the device creates beside the arena's placed ones (a render target or depth
+    /// stencil) to the residency priority its family was marked with, which the arena sets its heaps to alike; a family
+    /// with none, and a device without residency priorities, leave it at the default.</summary>
+    /// <param name="resource">The committed resource.</param>
+    /// <param name="family">The family its memory is attributed to (<see cref="GpuObjectName.MemoryFamily"/>).</param>
+    public void Prioritize(ID3D12Resource* resource, string family) {
+        var priority = PriorityOf(family: family);
+
+        if (priority != GpuResidencyPriority.Normal) { _ = m_calls.SetResidencyPriority(pageable: resource, priority: priority); }
+    }
+    // The priority the objects of a family are created at: the one its owner was marked with, where the device passes
+    // priorities at all.
+    private GpuResidencyPriority PriorityOf(string family) =>
+        ((m_prioritized && (m_memory is not null)) ? m_memory.Priorities.Of(family: family) : GpuResidencyPriority.Normal);
     // The heaps kept for tiles alone.
-    private static (D3D12_HEAP_TYPE Type, D3D12_HEAP_FLAGS Category, GpuMemoryRole Role, bool Tiles) TileKey =>
-        (D3D12_HEAP_TYPE.D3D12_HEAP_TYPE_DEFAULT, D3D12_HEAP_FLAGS.D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS, GpuMemoryRole.DeviceLocal, true);
+    private static HeapKey TileKey =>
+        new(Type: D3D12_HEAP_TYPE.D3D12_HEAP_TYPE_DEFAULT, Category: D3D12_HEAP_FLAGS.D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS, Role: GpuMemoryRole.DeviceLocal, Tiles: true, Priority: GpuResidencyPriority.Normal);
 
     /// <summary>Gets the bytes of the heaps kept for tiles that no run of tiles holds: device memory the arena already
     /// holds, which only <see cref="PlaceTiles"/> takes. A heap is freed only once every run in it is returned, so tiles
@@ -191,7 +215,7 @@ public sealed unsafe class DirectXHeapArena {
 
     // Asks the ledger for the heap at its size, creates it and counts it in the segment its type's memory pool lies in.
     // A heap the account or the device refuses is never created, and its grant is handed back.
-    private nint Allocate(GpuMemoryBlockRequest<(D3D12_HEAP_TYPE Type, D3D12_HEAP_FLAGS Category, GpuMemoryRole Role, bool Tiles)> request) {
+    private nint Allocate(GpuMemoryBlockRequest<HeapKey> request) {
         var key = request.Key;
         var description = new D3D12_HEAP_DESC {
             Flags = key.Category,
@@ -211,6 +235,8 @@ public sealed unsafe class DirectXHeapArena {
 
         DirectXDeviceMemory.Settle(calls: m_calls, grant: grant, operation: "ID3D12Device::CreateHeap", result: m_calls.CreateHeap(description: &description, heap: &heap));
         if (grant is not null) { m_memory!.CountAllocated(allocation: ((nint)heap), grant: grant); }
+        // A refused priority leaves the heap at the default, which is a working heap.
+        if (key.Priority != GpuResidencyPriority.Normal) { _ = m_calls.SetResidencyPriority(pageable: heap, priority: key.Priority); }
 
         return ((nint)heap);
     }

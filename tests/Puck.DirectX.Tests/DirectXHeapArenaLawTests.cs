@@ -202,6 +202,7 @@ public sealed unsafe class DirectXHeapArenaLawTests {
             return Ok;
         }
         public bool TryReadTag(ID3D12Resource* resource, Guid key, out long value) => m_tags.TryGetValue(key: (((nint)resource), key), value: out value);
+        public bool SetResidencyPriority(void* pageable, GpuResidencyPriority priority) => false;
         public HRESULT CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE type, ID3D12CommandAllocator** allocator) => throw new NotSupportedException();
         public HRESULT CreateCommandList(D3D12_COMMAND_LIST_TYPE type, ID3D12CommandAllocator* allocator, ID3D12GraphicsCommandList** commandList) => throw new NotSupportedException();
         public HRESULT CreateCommittedResource(D3D12_HEAP_PROPERTIES* heapProperties, D3D12_HEAP_FLAGS heapFlags, D3D12_RESOURCE_DESC* description, D3D12_RESOURCE_STATES initialState, D3D12_CLEAR_VALUE* clearValue, ID3D12Resource** resource) => throw new NotSupportedException();

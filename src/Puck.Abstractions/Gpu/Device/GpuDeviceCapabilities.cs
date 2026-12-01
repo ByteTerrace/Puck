@@ -146,6 +146,10 @@ public sealed record GpuDeviceCapabilities(
     /// met.</param>
     /// <returns><see langword="true"/> when <see cref="Optional"/> holds every flag of <paramref name="required"/>.</returns>
     public bool Has(GpuOptionalCapabilities required) => ((Optional & required) == required);
+    /// <summary>Returns whether the device reports every backing capability a path needs.</summary>
+    /// <param name="required">The backing capabilities the path needs.</param>
+    /// <returns><see langword="true"/> when <see cref="Backing"/> holds every flag of <paramref name="required"/>.</returns>
+    public bool HasBacking(GpuBackingSupport required) => (((Backing ?? GpuBackingSupport.None) & required) == required);
     /// <summary>Returns these capabilities with the optional capabilities the device reports split into what it is created
     /// with and what the host withholds. A pure function of its arguments.</summary>
     /// <param name="reported">The optional capabilities the device reports.</param>
