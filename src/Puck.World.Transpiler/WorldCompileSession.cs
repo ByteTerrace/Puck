@@ -37,7 +37,8 @@ namespace Puck.World.Transpiler;
 /// that serves an entry stamps it as used, and a write keeps the directory within <see cref="MaxPersistedEntries"/>
 /// entries and <see cref="MaxPersistedBytes"/> bytes, least recently used out
 /// (<see cref="Puck.Abstractions.CacheRetention"/>), and also removes the temporary files an interrupted write left
-/// behind. A compile that fails is never held: its diagnostics come from compiling again.
+/// behind; a session that defers its writes (<see cref="DeferWrites"/>) makes them off the compiling thread. A compile
+/// that fails is never held: its diagnostics come from compiling again.
 /// </para>
 /// <para>
 /// Callers on several threads may compile at once. Concurrent misses on one source compile it once: the rest wait for
@@ -65,7 +66,7 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
     // What every view of one session shares; a view rooted at an already compiled source (WithRoot) shares it whole.
     private sealed class State(string? directory, PuckSourceTable sources) {
         public string? Directory = directory;
-        public bool DeferCompositionWrites;
+        public bool DeferWrites;
 
         public ConcurrentDictionary<string, Lock> Compiling { get; } = new(comparer: StringComparer.Ordinal);
         public CodeDerivedCache<string, WorldCompiledSource> Held { get; } = new(capacity: MaxHeldCompiles);
@@ -181,11 +182,11 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
             );
         }
     }
-    /// <summary>Writes this session's composed images to its directory off the thread that composed them from now on,
-    /// one at a time in the order they came: a long-lived host whose reload must not wait for the disk (the World) calls
-    /// this once at startup. A read of a composition waits for the writes queued before it, and the process waits for
-    /// them as it exits; a session that never calls this writes each image as it is held.</summary>
-    public void DeferCompositionWrites() => Volatile.Write(location: ref m_state.DeferCompositionWrites, value: true);
+    /// <summary>Writes this session's compiles, composed images and layers to its directory off the thread that made them
+    /// from now on, one at a time in the order they came: a long-lived host whose reload must not wait for the disk (the
+    /// World) calls this once at startup. A read of the directory waits for the writes queued before it, and the process
+    /// waits for them as it exits; a session that never calls this writes each product as it is held.</summary>
+    public void DeferWrites() => Volatile.Write(location: ref m_state.DeferWrites, value: true);
     /// <summary>Compiles <paramref name="source"/> to its canonical world document through this session: its import
     /// walk reads every library through <see cref="Sources"/>, and a basis read for its enums or a test's composed
     /// state composes through this session. The result is the caller's own and is not held; a source on disk that only
@@ -381,7 +382,7 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
             if (hold) {
                 m_state.Held.Set(key: key, value: compiled);
             }
-            WritePersisted(
+            WriteCompile(
                 compiled: compiled,
                 key: key
             );
@@ -429,6 +430,7 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
         : null
     );
     private bool TryReadPersisted(string key, out WorldCompiledSource? compiled) {
+        WaitForWrites();
         compiled = ReadPersisted(key: key, read: static reader => {
             var inputs = new CompileInput[reader.ReadInt32()];
 
@@ -475,7 +477,7 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
         });
         return (compiled is not null);
     }
-    private void WritePersisted(string key, WorldCompiledSource compiled) => WritePersisted(key: key, write: writer => {
+    private void WriteCompile(string key, WorldCompiledSource compiled) => ScheduleWrite(key: key, write: writer => {
         writer.Write(value: compiled.Inputs.Count);
         foreach (var input in compiled.Inputs) {
             writer.Write(value: input.ContentHash);

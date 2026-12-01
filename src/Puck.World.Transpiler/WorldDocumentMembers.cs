@@ -23,7 +23,7 @@ internal static class WorldDocumentMembers {
     // diagnostics, refuses a member no document member consumes. `programs` are the compilation's lowered shade
     // programs (WorldShadeLowering.ProgramsOf), canonical as held and kept out of the document until here: the table
     // takes a clone of each one the document keeps, and the walk never reads one.
-    internal static void Canonicalize(JsonObject? document, SourceMap sourceMap, DiagnosticBag? diagnostics, string? basePath, IReadOnlyDictionary<string, JsonNode> programs) {
+    internal static void Canonicalize(JsonObject? document, SourceMap sourceMap, DiagnosticBag? diagnostics, string? basePath, IReadOnlyDictionary<string, WorldShadeLowering.ProgramJson> programs) {
         if ((document is null) || ((document["schema"]?.ToString() is { } schema) && (schema != Puck.World.WorldDefinition.SchemaVersion))) { return; }
         // A document that names a basis or imports is a delta over documents not yet composed: a shape row of it that
         // omits a member refines the row of that name, so such a row keeps exactly what the author wrote. Only a
@@ -104,7 +104,7 @@ internal static class WorldDocumentMembers {
                     _ = carried?.Remove(propertyName: key);
                     table[key] = program;
                 } else if (programs.TryGetValue(key: key, value: out var lowered)) {
-                    table[key] = lowered.DeepClone();
+                    table[key] = lowered.Place();
                 } else if (whole && (diagnostics is not null)) {
                     diagnostics.Report(diagnostic: sourceMap.Place(diagnostic: Diagnostic.Error(code: PuckDiagnosticCodes.SemanticValidation,
                         message: $"A shade program use names '{key}', which the document's shades table does not hold.", span: SourceSpan.None), jsonPointer: "/shades"));
@@ -123,7 +123,7 @@ internal static class WorldDocumentMembers {
                         _ = carried.Remove(propertyName: key);
                         table[key] = written;
                     } else {
-                        table[key] = programs[key].DeepClone();
+                        table[key] = programs[key].Place();
                     }
                 }
             }
@@ -279,7 +279,7 @@ internal static class WorldDocumentMembers {
                         var identity = ShadeReference.KeyOf(definition: program.Definition);
 
                         if (!hoisted.ContainsKey(key: identity)) {
-                            hoisted[identity] = WorldShadeLowering.JsonOf(program: program).Node.DeepClone();
+                            hoisted[identity] = WorldShadeLowering.JsonOf(program: program).Place();
                         }
                         _ = named.Add(item: identity);
                         return JsonValue.Create(value: identity);
