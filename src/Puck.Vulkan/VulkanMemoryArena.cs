@@ -285,6 +285,8 @@ public sealed unsafe class VulkanMemoryArena {
         };
         var memory = m_device.AllocateCounted(allocateInfo: in allocateInfo, family: null, payer: request.Payer, payerBytes: request.PayerBytes, role: role);
 
+        if (key.Priority == GpuResidencyPriority.High) { m_device.Memory?.CountPrioritized(bytes: checked((long)bytes)); }
+
         var mapped = ((nint)0);
 
         if (role is GpuMemoryRole.HostVisible or GpuMemoryRole.HostVisibleDeviceLocal) {

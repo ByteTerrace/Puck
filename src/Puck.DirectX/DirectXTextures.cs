@@ -105,20 +105,20 @@ public static unsafe class DirectXTextures {
             return arena.Create(clearValue: clearValue, description: in description, family: family, heapType: D3D12_HEAP_TYPE.D3D12_HEAP_TYPE_DEFAULT, initialState: initialState, role: GpuMemoryRole.DeviceLocal);
         }
 
-        var answerer = (calls ?? new DirectXDeviceCommandCalls(device: device));
-        var grant = DirectXDeviceMemory.Admit(calls: answerer, description: in description, device: device, family: family, heap: in heapProperties, memory: memory, role: GpuMemoryRole.DeviceLocal);
-        var texture = DirectXCommandCalls.CreateCommittedResource(
-            calls: answerer,
+        var texture = DirectXDeviceMemory.CreateCommittedCounted(
+            calls: (calls ?? new DirectXDeviceCommandCalls(device: device)),
             clearValue: clearValue,
             description: in description,
-            grant: grant,
+            device: device,
+            family: family,
             heapFlags: heapFlags,
             heapProperties: in heapProperties,
-            initialState: initialState
+            initialState: initialState,
+            memory: memory,
+            role: GpuMemoryRole.DeviceLocal
         );
 
-        DirectXDeviceMemory.CountAllocated(grant: grant, memory: memory, resource: texture);
-        arena?.Prioritize(family: family, resource: texture);
+        arena?.Prioritize(description: in description, family: family, resource: texture);
 
         return texture;
     }

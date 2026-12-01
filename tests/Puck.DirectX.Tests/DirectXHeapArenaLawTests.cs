@@ -142,8 +142,56 @@ public sealed unsafe class DirectXHeapArenaLawTests {
         _ = Assert.Throws<ArgumentNullException>(testCode: () => new DirectXHeapArena(calls: null!, device: 0, memory: null));
     }
 
-    private static nint Create(DirectXHeapArena arena, D3D12_RESOURCE_DESC description, D3D12_HEAP_TYPE heapType, GpuMemoryRole role) =>
-        ((nint)arena.Create(clearValue: null, description: in description, family: GpuObjectName.UnnamedFamily, heapType: heapType, initialState: D3D12_RESOURCE_STATES.D3D12_RESOURCE_STATE_COMMON, role: role));
+    [Fact]
+    public void AMarkedOwnersDeviceLocalHeapsAreSetToItsPriorityAndKeptApartFromTheRest() {
+        var gpu = D3D12_HEAP_TYPE.D3D12_HEAP_TYPE_DEFAULT;
+        var calls = new FakeHeapCalls();
+        var work = new GpuDeviceMemoryWork(backend: "directx");
+
+        work.BeginDevice(device: 0xD0, segments: GpuMemorySegments.FromDirectX(profile: default));
+        work.Priorities.Prefer(owner: "view", priority: GpuResidencyPriority.High);
+
+        var arena = new DirectXHeapArena(calls: calls, device: 0xD0, memory: work, prioritized: true);
+        var marked = Create(arena: arena, description: Buffer(bytes: 1000UL), heapType: gpu, role: GpuMemoryRole.DeviceLocal, family: "view/color");
+        var sibling = Create(arena: arena, description: Buffer(bytes: 1000UL), heapType: gpu, role: GpuMemoryRole.DeviceLocal, family: "view/depth");
+        var plain = Create(arena: arena, description: Buffer(bytes: 1000UL), heapType: gpu, role: GpuMemoryRole.DeviceLocal, family: "mesh/region");
+        var upload = Create(arena: arena, description: Buffer(bytes: 1000UL), heapType: D3D12_HEAP_TYPE.D3D12_HEAP_TYPE_UPLOAD, role: GpuMemoryRole.HostVisible, family: "view/staging");
+
+        // The owner's device-local resources share one heap, set high once; the unmarked owner's and the host-visible
+        // resource's heaps are left at the default.
+        Assert.Equal(expected: 3, actual: arena.Heaps);
+        Assert.Equal(
+            expected: [
+                $"heap 1 {Heap} {D3D12_HEAP_FLAGS.D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS}",
+                "priority 1 High",
+                $"place {marked} heap 1 at 0",
+                $"place {sibling} heap 1 at 65536",
+                $"heap 2 {Heap} {D3D12_HEAP_FLAGS.D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS}",
+                $"place {plain} heap 2 at 0",
+                $"heap 3 {Heap} {D3D12_HEAP_FLAGS.D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS}",
+                $"place {upload} heap 3 at 0",
+            ],
+            actual: calls.Log
+        );
+
+        Assert.True(condition: work.TryRead(kind: GpuDeviceMemoryWork.Prioritized, value: out var prioritized));
+        Assert.Equal(expected: ((long)Heap), actual: prioritized);
+
+        // A device without residency priorities makes every heap at the default and shares one among the owners.
+        var unprioritized = new DirectXHeapArena(calls: calls, device: 0xD0, memory: work, prioritized: false);
+
+        calls.Log.Clear();
+        _ = Create(arena: unprioritized, description: Buffer(bytes: 1000UL), heapType: gpu, role: GpuMemoryRole.DeviceLocal, family: "view/color");
+        _ = Create(arena: unprioritized, description: Buffer(bytes: 1000UL), heapType: gpu, role: GpuMemoryRole.DeviceLocal, family: "mesh/region");
+        Assert.Equal(expected: 1, actual: unprioritized.Heaps);
+        Assert.DoesNotContain(collection: calls.Log, filter: static entry => entry.StartsWith(value: "priority", comparisonType: StringComparison.Ordinal));
+        arena.FreeAll();
+        unprioritized.FreeAll();
+        work.EndDevice(device: 0xD0);
+    }
+
+    private static nint Create(DirectXHeapArena arena, D3D12_RESOURCE_DESC description, D3D12_HEAP_TYPE heapType, GpuMemoryRole role, string family = GpuObjectName.UnnamedFamily) =>
+        ((nint)arena.Create(clearValue: null, description: in description, family: family, heapType: heapType, initialState: D3D12_RESOURCE_STATES.D3D12_RESOURCE_STATE_COMMON, role: role));
     private static D3D12_RESOURCE_DESC Buffer(ulong bytes) => new() {
         Dimension = D3D12_RESOURCE_DIMENSION.D3D12_RESOURCE_DIMENSION_BUFFER,
         Height = 1,
@@ -202,7 +250,11 @@ public sealed unsafe class DirectXHeapArenaLawTests {
             return Ok;
         }
         public bool TryReadTag(ID3D12Resource* resource, Guid key, out long value) => m_tags.TryGetValue(key: (((nint)resource), key), value: out value);
-        public bool SetResidencyPriority(void* pageable, GpuResidencyPriority priority) => false;
+        public bool SetResidencyPriority(void* pageable, GpuResidencyPriority priority) {
+            Log.Add(item: $"priority {((nint)pageable)} {priority}");
+
+            return true;
+        }
         public HRESULT CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE type, ID3D12CommandAllocator** allocator) => throw new NotSupportedException();
         public HRESULT CreateCommandList(D3D12_COMMAND_LIST_TYPE type, ID3D12CommandAllocator* allocator, ID3D12GraphicsCommandList** commandList) => throw new NotSupportedException();
         public HRESULT CreateCommittedResource(D3D12_HEAP_PROPERTIES* heapProperties, D3D12_HEAP_FLAGS heapFlags, D3D12_RESOURCE_DESC* description, D3D12_RESOURCE_STATES initialState, D3D12_CLEAR_VALUE* clearValue, ID3D12Resource** resource) => throw new NotSupportedException();

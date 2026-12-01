@@ -139,10 +139,15 @@ public sealed unsafe class DirectXHeapArena {
     /// with none, and a device without residency priorities, leave it at the default.</summary>
     /// <param name="resource">The committed resource.</param>
     /// <param name="family">The family its memory is attributed to (<see cref="GpuObjectName.MemoryFamily"/>).</param>
-    public void Prioritize(ID3D12Resource* resource, string family) {
+    /// <param name="description">The resource's description, which sizes what the device's counts report.</param>
+    public void Prioritize(ID3D12Resource* resource, string family, in D3D12_RESOURCE_DESC description) {
         var priority = PriorityOf(family: family);
 
-        if (priority != GpuResidencyPriority.Normal) { _ = m_calls.SetResidencyPriority(pageable: resource, priority: priority); }
+        if ((priority != GpuResidencyPriority.Normal) && m_calls.SetResidencyPriority(pageable: resource, priority: priority)) {
+            var sized = description;
+
+            m_memory?.CountPrioritized(bytes: checked((long)m_calls.AllocationInfo(description: &sized).SizeInBytes));
+        }
     }
     // The priority the objects of a family are created at: the one its owner was marked with, where the device passes
     // priorities at all.
@@ -236,7 +241,7 @@ public sealed unsafe class DirectXHeapArena {
         DirectXDeviceMemory.Settle(calls: m_calls, grant: grant, operation: "ID3D12Device::CreateHeap", result: m_calls.CreateHeap(description: &description, heap: &heap));
         if (grant is not null) { m_memory!.CountAllocated(allocation: ((nint)heap), grant: grant); }
         // A refused priority leaves the heap at the default, which is a working heap.
-        if (key.Priority != GpuResidencyPriority.Normal) { _ = m_calls.SetResidencyPriority(pageable: heap, priority: key.Priority); }
+        if ((key.Priority != GpuResidencyPriority.Normal) && m_calls.SetResidencyPriority(pageable: heap, priority: key.Priority)) { m_memory?.CountPrioritized(bytes: checked((long)request.Bytes)); }
 
         return ((nint)heap);
     }

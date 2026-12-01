@@ -327,10 +327,7 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
         }
         Console.Error.WriteLine(value: $"[draw-indirect-count] {VulkanDeviceCommands.DrawIndirectCountExtension} {(drawIndirectCount ? "ENABLED" : "unavailable")}");
 
-        var deviceFault = (m_physicalDeviceApi.HasDeviceExtension(
-            extensionName: VulkanDeviceFault.ExtensionName, instance: instance, physicalDeviceHandle: physicalDeviceHandle) &&
-            m_physicalDeviceApi.IsExtensionFeatureSupported(
-                instance: instance, physicalDeviceHandle: physicalDeviceHandle, structureType: VulkanDeviceFault.FeatureStructureType));
+        var deviceFault = SupportsExtensionFeature(extension: VulkanDeviceFault.ExtensionName, instance: instance, physicalDeviceHandle: physicalDeviceHandle, structureType: VulkanDeviceFault.FeatureStructureType);
 
         if (deviceFault) {
             extensions.Add(item: VulkanDeviceFault.ExtensionName);
@@ -356,20 +353,14 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
         Console.Error.WriteLine(value: $"[device-fault] {VulkanDeviceCheckpoints.ExtensionName} {(checkpoints ? "ENABLED" : "unavailable")}");
 
         // A fault's addresses name the objects they fall in only through the instance's address record.
-        var addressBindings = (reportsAddresses && m_physicalDeviceApi.HasDeviceExtension(
-            extensionName: VulkanDeviceAddressBindings.ExtensionName, instance: instance, physicalDeviceHandle: physicalDeviceHandle) &&
-            m_physicalDeviceApi.IsExtensionFeatureSupported(
-                instance: instance, physicalDeviceHandle: physicalDeviceHandle, structureType: VulkanDeviceAddressBindings.FeatureStructureType));
+        var addressBindings = (reportsAddresses && SupportsExtensionFeature(extension: VulkanDeviceAddressBindings.ExtensionName, instance: instance, physicalDeviceHandle: physicalDeviceHandle, structureType: VulkanDeviceAddressBindings.FeatureStructureType));
 
         if (addressBindings) {
             extensions.Add(item: VulkanDeviceAddressBindings.ExtensionName);
             featureStructureTypes.Add(item: VulkanDeviceAddressBindings.FeatureStructureType);
         }
         Console.Error.WriteLine(value: $"[device-fault] {VulkanDeviceAddressBindings.ExtensionName} {(addressBindings ? "ENABLED" : "unavailable")}");
-        if (SupportsPipelineExecutableProperties(
-            instance: instance,
-            physicalDeviceHandle: physicalDeviceHandle
-        )) {
+        if (SupportsExtensionFeature(extension: PipelineExecutablePropertiesExtension, instance: instance, physicalDeviceHandle: physicalDeviceHandle, structureType: StructureTypePhysicalDevicePipelineExecutablePropertiesFeaturesKhr)) {
             extensions.Add(item: PipelineExecutablePropertiesExtension);
             featureStructureTypes.Add(item: StructureTypePhysicalDevicePipelineExecutablePropertiesFeaturesKhr);
         }
@@ -501,20 +492,6 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
         return new VkQueue(
             familyIndex: queueFamilyIndex,
             handle: queueHandle
-        );
-    }
-    private bool SupportsPipelineExecutableProperties(VulkanInstanceCommands instance, nint physicalDeviceHandle) {
-        return (
-            m_physicalDeviceApi.HasDeviceExtension(
-            extensionName: PipelineExecutablePropertiesExtension,
-            instance: instance,
-            physicalDeviceHandle: physicalDeviceHandle
-        ) &&
-            m_physicalDeviceApi.IsExtensionFeatureSupported(
-            instance: instance,
-            physicalDeviceHandle: physicalDeviceHandle,
-            structureType: StructureTypePhysicalDevicePipelineExecutablePropertiesFeaturesKhr
-        )
         );
     }
     /// <summary>Whether the device supports the full present-timing bundle (both extensions AND both features), so the
