@@ -73,8 +73,12 @@ public sealed class ShadeTierEquivalenceTests {
             var at = ((start + (i * 3u)) * 4u);
             var (op, result, mask, immediate) = ((SdfShadeOp)program.ReadWord(relativeWord: at), (program.ReadWord(relativeWord: (at + 1u)) & (SdfShadeProgram.MaxRegisters - 1u)), program.ReadWord(relativeWord: (at + 2u)), program.ReadWord(relativeWord: (at + 3u)));
             var arity = SdfShadeOps.Get(op: op).Arity;
-            var operands = Enumerable.Range(start: 0, count: arity).Select(selector: a => (registers[program.ReadWord(relativeWord: ((at + 4u) + ((uint)a))) & (SdfShadeProgram.MaxRegisters - 1u)], (SdfShadeType)program.ReadWord(relativeWord: ((at + 8u) + ((uint)a)))));
-            var value = symbols.Of(key: Key(program: program, op: op, result: (SdfShadeType)(mask & 0xFFu), immediate: immediate, operands: operands.ToArray()));
+            var operands = Enumerable.Range(start: 0, count: arity).Select(selector: a => (registers[program.ReadWord(relativeWord: ((at + 4u) + ((uint)a))) & (SdfShadeProgram.MaxRegisters - 1u)], (SdfShadeType)program.ReadWord(relativeWord: ((at + 8u) + ((uint)a))))).ToArray();
+            // A register holds a scalar in its first lane and zero in the rest: a component of a scalar is the scalar at
+            // lane 0 and zero past it.
+            var value = ((op == SdfShadeOp.Component) && (SdfShadeOps.Width(type: operands[0].Item2) == 1))
+                ? ((immediate == 0u) ? operands[0].Item1 : symbols.Of(key: "zero"))
+                : symbols.Of(key: Key(program: program, op: op, result: (SdfShadeType)(mask & 0xFFu), immediate: immediate, operands: operands));
 
             registers[result] = value;
             for (var bit = 0; (bit < 24); bit++) {
@@ -86,10 +90,20 @@ public sealed class ShadeTierEquivalenceTests {
     // The straight-line arm: each canonical value once, then the phase's outputs.
     private static Dictionary<uint, int> Straight(SdfShadeProgram program, int phase, Symbols symbols) {
         var values = new Dictionary<int, int>();
+        var types = new Dictionary<int, SdfShadeType>();
 
         foreach (var value in program.Straight.Phases[phase]) {
-            values[value.Result.Index] = symbols.Of(key: Key(program: program, op: value.Op, result: value.Result.Type, immediate: value.Immediate,
-                operands: value.Operands.Select(selector: operand => (values[operand.Index], operand.Type)).ToArray()));
+            // The arm passes each operand as the local its producer declared, where the interpreter decodes the register
+            // by the operand's type: a scalar local where a vector is read would splat, a register would read zeros.
+            foreach (var operand in value.Operands) {
+                Assert.True(condition: (types[operand.Index] == operand.Type), userMessage: $"{program.Name} phase {phase}: {value.Op} reads a {types[operand.Index]} value as {operand.Type}");
+            }
+            types[value.Result.Index] = value.Result.Type;
+            // SdfShadeHlsl.AppendValue emits a component of a scalar as the scalar itself, whatever its lane.
+            values[value.Result.Index] = ((value.Op == SdfShadeOp.Component) && (SdfShadeOps.Width(type: value.Operands[0].Type) == 1))
+                ? values[value.Operands[0].Index]
+                : symbols.Of(key: Key(program: program, op: value.Op, result: value.Result.Type, immediate: value.Immediate,
+                    operands: value.Operands.Select(selector: operand => (values[operand.Index], operand.Type)).ToArray()));
         }
         return program.Straight.Outputs.Where(predicate: output => ((int)output.Phase == phase))
             .ToDictionary(keySelector: output => SdfShadeProgram.OutputIndex(name: output.Name, phase: output.Phase), elementSelector: output => values[output.Value.Index]);
