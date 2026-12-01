@@ -1,0 +1,248 @@
+// The odds lab: exact chance algebra (`GeneratingFunction` via NTT and `MultisetFingerprint` via Schwartz–Zippel)
+// proved at four real game tables on a small studio floor. Boot it with `--world worlds/debug/labs/odds.puck`.
+//
+// Four tables arranged facing the arrival spawn:
+//
+//   1. Dice odds table (emerald felt, [-3.6, 0, -3]): exact 3d6 generating-function counts, tail probabilities and
+//      expected value (`odds(...)`) beside 2,400 seeded 3d6 trials drawn from the same `d6` generator;
+//   2. Deck & bag draw table (royal blue felt, [-1.2, 0, -3]): exact 52-card 2-card hand odds without replacement
+//      (`odds(...)` over `valueDeck`), live 6-card bag odds (`bagOdds(...)` over `deckLiveBag`), and 150 seeded
+//      without-replacement 2-card hands;
+//   3. Expectation search table (crimson felt, [1.2, 0, -3]): an `ArenaSearch` job with `chance { row: wagerRoll,
+//      atDepth: 1, draws: 4 }` collapsing 4d6 (1,296 tuples -> 21 sums) through `GeneratingFunction` and folding the
+//      affine score `(wagerPiece[choice] == 2) ? wagerRoll[sum] : 13` in closed form so the search chooses cell 2
+//      (expected 14) over the guaranteed 13;
+//   4. Fingerprint table (amber felt, [3.6, 0, -3]): Schwartz–Zippel multiset fingerprints (`fingerprint(...)`,
+//      `fingerprintAdd`, `fingerprintRemove`, `fingerprintUnion`) agreeing across forward order, reverse order,
+//      disjoint-half union, and add/remove round-trip.
+
+schema: "puck.world.definition.v1"
+basis: "../stage"
+documentId: "odds"
+
+import "lab-standard"
+import "../still-noon"
+import "../../standard/skies"
+import "../../standard/chance-tables"
+import "lab-kit"
+
+metadata {
+  title: "Odds lab"
+  description: "Exact generating-function dice and deck odds, closed-form chance search, and Schwartz–Zippel multiset fingerprints."
+}
+
+labFloor(halfX: 12, halfZ: 12)
+
+generators [
+  uniformDieGenerator(name: "d6", sides: 6)
+  valueDeckGenerator(name: "valueDeck")
+]
+
+let diceCloth = "#1F6E4A"
+let deckCloth = "#224B8A"
+let searchCloth = "#7E2432"
+let fingerprintCloth = "#8C6321"
+
+prototypes {
+  chanceTablePrototype(id: "odds-dice-table", cloth: diceCloth)
+  chanceTablePrototype(id: "odds-deck-table", cloth: deckCloth)
+  chanceTablePrototype(id: "odds-search-table", cloth: searchCloth)
+  chanceTablePrototype(id: "odds-fp-table", cloth: fingerprintCloth)
+}
+
+placements {
+  placement "odds-dice-table" {
+    prototype: "odds-dice-table"
+    position [-3.6, -0.5, -3.0]
+    solid
+  }
+  placement "odds-deck-table" {
+    prototype: "odds-deck-table"
+    position [-1.2, -0.5, -3.0]
+    solid
+  }
+  placement "odds-search-table" {
+    prototype: "odds-search-table"
+    position [1.2, -0.5, -3.0]
+    solid
+  }
+  placement "odds-fp-table" {
+    prototype: "odds-fp-table"
+    position [3.6, -0.5, -3.0]
+    solid
+  }
+}
+
+spawnPoints [
+  { id: "hero", position [0, 0, 2.2], yawDegrees: 180 }
+  { id: "odds", position [0, 0, 2.2], yawDegrees: 180 }
+  { id: "dice", position [-3.6, 0, -0.8], yawDegrees: 180 }
+  { id: "deck", position [-1.2, 0, -0.8], yawDegrees: 180 }
+  { id: "search", position [1.2, 0, -0.8], yawDegrees: 180 }
+  { id: "fingerprint", position [3.6, 0, -0.8], yawDegrees: 180 }
+]
+
+state {
+  lattices [
+    {
+      $type: "grid"
+      name: "wagerTrack"
+      origin [1.2, 0.8, -3.0]
+      cellSize: 0.35
+      width: 3
+      depth: 1
+    }
+  ]
+
+  world {
+    // Table 1: 3d6 exact NTT odds vs seeded 2,400-trial tally.
+    diceOddsTableState(prefix: "dice", dieGenerator: "d6", targetDefault: 14, lanes: 8)
+
+    // Table 2: 52-card without-replacement deck odds + live 6-card bag odds + seeded 150-hand tally.
+    bagDrawTableState(prefix: "deck", deckGenerator: "valueDeck", targetDefault: 18)
+
+    // Table 3: Closed-form expectation search (cell 1 = guaranteed 13, cell 2 = roll 4d6 with exact expectation 14).
+    row {
+      name: "wagerBoard"
+      kind: "Int"
+      domain {
+        $type: "cellsOf"
+        topology: "wagerTrack"
+        empty: 0
+      }
+    }
+    table wagerPiece {
+      choice = 0
+    }
+    row {
+      name: "wagerRoll"
+      kind: "Int"
+      capacity: 1
+      cells [{ key: "sum", value: 0 }]
+      draw {
+        source: "d6"
+        timing: "Event"
+      }
+    }
+    slot wagerTurn = 0
+    slot wagerVerdict = 0
+    table wagerBest {
+      token = -1
+      to = -1
+      score = 0
+    }
+
+    // Table 4: Schwartz–Zippel multiset fingerprint agreement across order, union and add/remove.
+    fingerprintTableState(prefix: "fp")
+  }
+}
+
+// ---- Table 1: 3d6 exact NTT odds + seeded tally ----
+rule "odds-dice-exact" {
+  when $tick >= 0 and diceExact.total == 0
+  mode: Level
+  diceExact.total = odds(total, d6, 3)
+  diceExact.count = odds(count, d6, 3, diceExact.target)
+  diceExact.atLeast = odds(atLeast, d6, 3, diceExact.target)
+  diceExact.atMost = odds(atMost, d6, 3, diceExact.target)
+  diceExact.expectedInt = odds(expectedInt, d6, 3)
+  diceExactProb.prob = odds(prob, d6, 3, diceExact.target)
+  diceExactProb.probAtLeast = odds(probAtLeast, d6, 3, diceExact.target)
+  diceExactProb.probAtMost = odds(probAtMost, d6, 3, diceExact.target)
+  diceExactProb.expected = odds(expected, d6, 3)
+}
+diceOddsTallyRules(prefix: "dice", maxTrials: 2400, lanes: 8)
+
+// ---- Table 2: 52-card deck without-replacement odds + live bag odds + seeded tally ----
+rule "odds-deck-exact" {
+  when $tick >= 0 and deckDeckExact.total == 0
+  mode: Level
+  deckDeckExact.total = odds(total, valueDeck, 2)
+  deckDeckExact.count20 = odds(count, valueDeck, 2, 20)
+  deckDeckExact.count11 = odds(count, valueDeck, 2, 11)
+  deckDeckExact.atLeast = odds(atLeast, valueDeck, 2, deckDeckExact.target)
+  deckDeckProb.probAtLeast = odds(probAtLeast, valueDeck, 2, deckDeckExact.target)
+  deckDeckProb.expected = odds(expected, valueDeck, 2)
+  deckLiveExact.total = bagOdds(total, deckLiveBag, 2)
+  deckLiveExact.count20 = bagOdds(count, deckLiveBag, 2, 20)
+  deckLiveExact.atLeast17 = bagOdds(atLeast, deckLiveBag, 2, 17)
+  deckLiveProb.probAtLeast17 = bagOdds(probAtLeast, deckLiveBag, 2, 17)
+  deckLiveProb.expected = bagOdds(expected, deckLiveBag, 2)
+}
+bagDrawTallyRules(prefix: "deck", maxHands: 150)
+
+// ---- Table 3: Expectation search choosing 4d6 (E = 14) over guaranteed 13 ----
+rule "wager-judge" {
+  when wagerTurn == 0 and wagerPiece.choice >= 1
+  mode: Level
+  wagerVerdict = 1
+  wagerTurn = 1
+}
+
+search {
+  jobs [
+    {
+      name: "wagerExpectation"
+      tokens: wagerPiece
+      board: wagerBoard
+      turn: wagerTurn
+      verdict: wagerVerdict
+      best: wagerBest
+      depth: 2
+      shapes [relocate(displace: true)]
+      chance {
+        row: wagerRoll
+        atDepth: 1
+        draws: 4
+      }
+      score: (wagerPiece.choice == 2) ? wagerRoll.sum : 13
+    }
+  ]
+}
+
+// ---- Table 4: Schwartz–Zippel multiset fingerprint verification ----
+rule "odds-fingerprint-verify" {
+  local fwd = fingerprint(fpForward, 42)
+  local rev = fingerprint(fpReverse, 42)
+  local uni = fingerprintUnion(fingerprint(fpLeft, 42), fingerprint(fpRight, 42))
+  local inc = fingerprintRemove(
+    fingerprintAdd(
+      fingerprintAdd(
+        fingerprintAdd(
+          fingerprintAdd(
+            fingerprintAdd(
+              fingerprintAdd(
+                fingerprintAdd(1, 17, 42),
+                99, 42
+              ),
+              1, 42
+            ),
+            10, 42
+          ),
+          5, 42
+        ),
+        10, 42
+      ),
+      3, 42
+    ),
+    99, 42
+  )
+  when $tick >= 0 and fpResult.allMatch == 0
+  mode: Level
+  fpResult.forward = fwd
+  fpResult.reverse = rev
+  fpResult.union = uni
+  fpResult.incremental = inc
+  fpResult.allMatch = (fwd == rev and fwd == uni and fwd == inc) ? 1 : 0
+}
+
+commands [
+  goCommand(help: "Moves to one of the odds lab's tables (hero, dice, deck, search, fingerprint).", home: "hero")
+]
+
+render {
+  farDistance: 200
+  atmosphere {
+    clearDayAir()
+  }
+}

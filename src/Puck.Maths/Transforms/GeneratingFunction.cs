@@ -689,6 +689,21 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
         var stride = ((int)strideLong);
         var truncatedLength = ((int)truncatedLengthLong);
 
+        // When no explicit NTT plan is requested and the sparse bivariate factor update is below the NTT crossover,
+        // multiply each sparse (1 + y * x^shifted)^multiplicity factor directly in-place using a single pooled or
+        // stack-allocated table (zero intermediate allocations, exact in ulong since C(N, j) < Modulus < 2^62).
+        var sparseWork = (((long)groups.Count) * drawCount * stride);
+
+        if ((plan is null) && (sparseWork <= 131_072L)) {
+            return FromSortedBagGroupsSparse(
+                drawCount: drawCount,
+                groups: groups,
+                minValue: minValue,
+                stride: stride,
+                truncatedLength: truncatedLength
+            );
+        }
+
         // Build each group's leaf polynomial (1 + y * x^shifted)^multiplicity truncated to y^drawCount.
         var factors = new (ulong[] Coefficients, int YDegree)[groups.Count];
 
@@ -787,6 +802,103 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
                 start: laneStart
             )
         );
+    }
+    private static GeneratingFunction FromSortedBagGroupsSparse(
+        List<(long Value, int Multiplicity)> groups,
+        long minValue,
+        int drawCount,
+        int stride,
+        int truncatedLength
+    ) {
+        ulong[]? rented = null;
+        var table = ((truncatedLength <= StackScratchCeiling)
+            ? stackalloc ulong[truncatedLength]
+            : (rented = ArrayPool<ulong>.Shared.Rent(minimumLength: truncatedLength)).AsSpan(start: 0, length: truncatedLength));
+
+        try {
+            table.Clear();
+            table[0] = 1UL;
+
+            var maxSumPerLane = ((drawCount < 64)
+                ? stackalloc int[(drawCount + 1)]
+                : new int[(drawCount + 1)]);
+
+            maxSumPerLane.Fill(value: -1);
+            maxSumPerLane[0] = 0;
+
+            var currentMaxY = 0;
+            var binomBuffer = ((drawCount < 64)
+                ? stackalloc ulong[(drawCount + 1)]
+                : new ulong[(drawCount + 1)]);
+
+            for (var g = 0; (g < groups.Count); ++g) {
+                var shifted = ((int)(groups[g].Value - minValue));
+                var multiplicity = groups[g].Multiplicity;
+                var yDeg = Math.Min(val1: multiplicity, val2: drawCount);
+
+                for (var j = 1; (j <= yDeg); ++j) {
+                    binomBuffer[j] = Combinatorics.Binomial(k: j, n: multiplicity);
+                }
+
+                var nextMaxY = Math.Min(val1: drawCount, val2: (currentMaxY + yDeg));
+
+                for (var r = nextMaxY; (r >= 1); --r) {
+                    var jMin = Math.Max(val1: 1, val2: (r - currentMaxY));
+                    var jMax = Math.Min(val1: yDeg, val2: r);
+                    var dstOffset = (r * stride);
+                    var dstMax = maxSumPerLane[r];
+
+                    for (var j = jMin; (j <= jMax); ++j) {
+                        var srcLane = (r - j);
+                        var srcMax = maxSumPerLane[srcLane];
+
+                        if (srcMax < 0) { continue; }
+
+                        var srcOffset = (srcLane * stride);
+                        var shiftJ = (j * shifted);
+                        var coeff = binomBuffer[j];
+
+                        if (coeff == 1UL) {
+                            for (var s = 0; (s <= srcMax); ++s) {
+                                table[(dstOffset + s + shiftJ)] += table[(srcOffset + s)];
+                            }
+                        } else {
+                            for (var s = 0; (s <= srcMax); ++s) {
+                                var v = table[(srcOffset + s)];
+
+                                if (v != 0UL) {
+                                    table[(dstOffset + s + shiftJ)] += (v * coeff);
+                                }
+                            }
+                        }
+
+                        var candidateMax = (srcMax + shiftJ);
+
+                        if (candidateMax > dstMax) { dstMax = candidateMax; }
+                    }
+
+                    maxSumPerLane[r] = dstMax;
+                }
+
+                currentMaxY = nextMaxY;
+            }
+
+            var laneStart = (drawCount * stride);
+            var sliceLength = (maxSumPerLane[drawCount] + 1);
+
+            if (sliceLength <= 0) {
+                return Zero;
+            }
+
+            return FromTrimmedSpan(
+                offset: checked((drawCount * minValue)),
+                values: table.Slice(start: laneStart, length: sliceLength)
+            );
+        } finally {
+            if (rented is not null) {
+                ArrayPool<ulong>.Shared.Return(array: rented);
+            }
+        }
     }
 
     /// <summary>Adds two generating functions (unweighted mixture of two outcome distributions).</summary>

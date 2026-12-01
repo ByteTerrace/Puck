@@ -1,0 +1,357 @@
+// Exact chance-algebra game tables: reusable standard-package building blocks for dice sum odds, without-replacement
+// deck/bag hand odds, expectation search tables, and Schwartz–Zippel multiset fingerprint verification. Authors import
+// this library, pick their own generators, counts and targets, and compose the state, rules and tables into any world.
+
+let chanceTableWood = "#5C4028"
+let chanceTableBrass = "#D6B25E"
+
+// A pedestal table with a coloured felt surface: top at y = 1.25 m, creation floor 0.5 m below origin so placing at
+// y = floor - 0.5 rests the foot on the floor.
+template chanceTablePrototype(id, cloth, top = [0.75, 0.04, 0.55], felt = [0.68, 0.006, 0.48]) {
+  prototype id {
+    document {
+      name: id
+      schema: "puck.creation.v2"
+      palette [
+        { color: chanceTableWood, roughness: 0.58, specular: 0.14 }
+        { color: cloth, roughness: 0.88, specular: 0.03 }
+        { color: chanceTableBrass, roughness: 0.35, metal: 0.72, specular: 0.25 }
+      ]
+      shape Box "top" {
+        material: 0
+        position [0, 1.25, 0]
+        scale: top
+      }
+      shape Box "trim" {
+        material: 2
+        position [0, 1.292, 0]
+        scale [felt[0] + 0.02, 0.004, felt[2] + 0.02]
+      }
+      shape Box "felt" {
+        material: 1
+        position [0, 1.296, 0]
+        scale: felt
+      }
+      shape Cylinder "leg" {
+        material: 0
+        position [0, 0.855, 0]
+        scale [0.08, 0.355, 0.08]
+      }
+      shape Cylinder "foot" {
+        material: 0
+        position [0, 0.52, 0]
+        scale [0.38, 0.02, 0.38]
+      }
+    }
+  }
+}
+
+// A uniform die generator declaration (1..sides) for use inside `generators [ ... ]`.
+function uniformDieGenerator(name, sides = 6) = {
+  name: name
+  generator {
+    source: UniformRange
+    rangeMin: 1
+    rangeMax: sides
+  }
+}
+
+// A standard 52-card numeric value deck generator (4 each of 1..9, 16 of 10), drawn without replacement and reshuffled
+// on exhaustion (`RestartOnExhaustion`), for use inside `generators [ ... ]`.
+function valueDeckGenerator(name) = {
+  name: name
+  generator {
+    source: WeightedNumeric
+    mode: RestartOnExhaustion
+    weighted: concat(
+      map(range(1, 10), rank => { value: rank, weight: 1, multiplicity: 4 }),
+      [{ value: 10, weight: 1, multiplicity: 16 }]
+    )
+  }
+}
+
+// State rows for a 3-die sum odds table comparing exact NTT generating-function odds (`odds(...)`) against a seeded
+// empirical tally drawn from `dieGenerator` (`lanes` parallel 3-die trials per tick).
+template diceOddsTableState(prefix, dieGenerator, targetDefault = 14, lanes = 8) {
+  row {
+    name: $"{prefix}Exact"
+    kind: "Int"
+    capacity: 8
+    cells [
+      { key: "target", value: targetDefault }
+      { key: "total", value: 0 }
+      { key: "count", value: 0 }
+      { key: "atLeast", value: 0 }
+      { key: "atMost", value: 0 }
+      { key: "expectedInt", value: 0 }
+    ]
+  }
+  row {
+    name: $"{prefix}ExactProb"
+    kind: "Fixed"
+    capacity: 4
+    cells [
+      { key: "prob", value: 0 }
+      { key: "probAtLeast", value: 0 }
+      { key: "probAtMost", value: 0 }
+      { key: "expected", value: 0 }
+    ]
+  }
+  row {
+    name: $"{prefix}Tally"
+    kind: "Int"
+    capacity: 8
+    cells [
+      { key: "trials", value: 0 }
+      { key: "hits", value: 0 }
+      { key: "atLeast", value: 0 }
+      { key: "sum", value: 0 }
+      { key: "primed", value: 0 }
+      { key: "done", value: 0 }
+    ]
+  }
+  row {
+    name: $"{prefix}TallyProb"
+    kind: "Fixed"
+    capacity: 4
+    cells [
+      { key: "rateAtLeast", value: 0 }
+      { key: "mean", value: 0 }
+    ]
+  }
+  for lane in range(0, lanes) {
+    for d in range(0, 3) {
+      row {
+        name: $"{prefix}Die{lane}_{d}"
+        kind: "Int"
+        draw {
+          source: dieGenerator
+          timing: "Event"
+        }
+      }
+    }
+  }
+}
+
+// Seeded empirical 3-die tally rules for `diceOddsTableState`: draws `lanes` triples per tick until `maxTrials`.
+template diceOddsTallyRules(prefix, maxTrials = 2400, lanes = 8) {
+  rule $"{prefix}-tally-step" {
+    when $"{prefix}Tally"["done"] == 0 and $"{prefix}Tally"["trials"] < maxTrials
+    mode: Level
+    if $"{prefix}Tally"["primed"] == 1 {
+      for lane in range(0, lanes) {
+        if ($"{prefix}Die{lane}_0" + $"{prefix}Die{lane}_1" + $"{prefix}Die{lane}_2") == $"{prefix}Exact"["target"] {
+          $"{prefix}Tally"["hits"] += 1
+        }
+        if ($"{prefix}Die{lane}_0" + $"{prefix}Die{lane}_1" + $"{prefix}Die{lane}_2") >= $"{prefix}Exact"["target"] {
+          $"{prefix}Tally"["atLeast"] += 1
+        }
+        $"{prefix}Tally"["sum"] += $"{prefix}Die{lane}_0" + $"{prefix}Die{lane}_1" + $"{prefix}Die{lane}_2"
+        $"{prefix}Tally"["trials"] += 1
+      }
+    }
+    for lane in range(0, lanes) {
+      generate(row: $"{prefix}Die{lane}_0")
+      generate(row: $"{prefix}Die{lane}_1")
+      generate(row: $"{prefix}Die{lane}_2")
+    }
+    $"{prefix}Tally"["primed"] = 1
+  }
+
+  rule $"{prefix}-tally-finish" {
+    when $"{prefix}Tally"["done"] == 0 and $"{prefix}Tally"["trials"] >= maxTrials
+    mode: Level
+    $"{prefix}TallyProb"["rateAtLeast"] = toFixed($"{prefix}Tally"["atLeast"]) / toFixed($"{prefix}Tally"["trials"])
+    $"{prefix}TallyProb"["mean"] = toFixed($"{prefix}Tally"["sum"]) / toFixed($"{prefix}Tally"["trials"])
+    $"{prefix}Tally"["done"] = 1
+  }
+}
+
+// State rows for a live bag/deck without-replacement odds table (`odds` over `deckGenerator` + live `bagOdds` over a
+// keyed bag row + seeded without-replacement 2-card draws).
+template bagDrawTableState(prefix, deckGenerator, targetDefault = 18) {
+  row {
+    name: $"{prefix}DeckExact"
+    kind: "Int"
+    capacity: 6
+    cells [
+      { key: "target", value: targetDefault }
+      { key: "total", value: 0 }
+      { key: "count20", value: 0 }
+      { key: "count11", value: 0 }
+      { key: "atLeast", value: 0 }
+    ]
+  }
+  row {
+    name: $"{prefix}DeckProb"
+    kind: "Fixed"
+    capacity: 4
+    cells [
+      { key: "probAtLeast", value: 0 }
+      { key: "expected", value: 0 }
+    ]
+  }
+  row {
+    name: $"{prefix}LiveBag"
+    kind: "Int"
+    capacity: 8
+    cells [
+      { key: "a", value: 1 }
+      { key: "b", value: 4 }
+      { key: "c", value: 7 }
+      { key: "d", value: 10 }
+      { key: "e", value: 10 }
+      { key: "f", value: 10 }
+    ]
+  }
+  row {
+    name: $"{prefix}LiveExact"
+    kind: "Int"
+    capacity: 4
+    cells [
+      { key: "total", value: 0 }
+      { key: "count20", value: 0 }
+      { key: "atLeast17", value: 0 }
+    ]
+  }
+  row {
+    name: $"{prefix}LiveProb"
+    kind: "Fixed"
+    capacity: 2
+    cells [
+      { key: "probAtLeast17", value: 0 }
+      { key: "expected", value: 0 }
+    ]
+  }
+  row {
+    name: $"{prefix}CardA"
+    kind: "Int"
+    draw {
+      source: deckGenerator
+      timing: "Event"
+    }
+  }
+  row {
+    name: $"{prefix}Tally"
+    kind: "Int"
+    capacity: 8
+    cells [
+      { key: "phase", value: 0 }
+      { key: "card1", value: 0 }
+      { key: "hands", value: 0 }
+      { key: "atLeast", value: 0 }
+      { key: "sum", value: 0 }
+      { key: "done", value: 0 }
+    ]
+  }
+  row {
+    name: $"{prefix}TallyProb"
+    kind: "Fixed"
+    capacity: 2
+    cells [
+      { key: "rateAtLeast", value: 0 }
+      { key: "mean", value: 0 }
+    ]
+  }
+}
+
+// Seeded 2-card without-replacement tally rules for `bagDrawTableState` (draws 2 consecutive cards off the single
+// exhausting deck site, reshuffling automatically on exhaustion).
+template bagDrawTallyRules(prefix, maxHands = 150) {
+  rule $"{prefix}-draw-first" {
+    when $"{prefix}Tally"["done"] == 0 and $"{prefix}Tally"["phase"] == 0 and $"{prefix}Tally"["hands"] < maxHands
+    mode: Level
+    generate(row: $"{prefix}CardA")
+    $"{prefix}Tally"["phase"] = 1
+  }
+
+  rule $"{prefix}-draw-second" {
+    when $"{prefix}Tally"["done"] == 0 and $"{prefix}Tally"["phase"] == 1
+    mode: Level
+    $"{prefix}Tally"["card1"] = $"{prefix}CardA" + 0
+    generate(row: $"{prefix}CardA")
+    $"{prefix}Tally"["phase"] = 2
+  }
+
+  rule $"{prefix}-record-hand" {
+    when $"{prefix}Tally"["done"] == 0 and $"{prefix}Tally"["phase"] == 2
+    mode: Level
+    if ($"{prefix}Tally"["card1"] + $"{prefix}CardA") >= $"{prefix}DeckExact"["target"] {
+      $"{prefix}Tally"["atLeast"] += 1
+    }
+    $"{prefix}Tally"["sum"] += $"{prefix}Tally"["card1"] + $"{prefix}CardA"
+    $"{prefix}Tally"["hands"] += 1
+    $"{prefix}Tally"["phase"] = 0
+  }
+
+  rule $"{prefix}-finish" {
+    when $"{prefix}Tally"["done"] == 0 and $"{prefix}Tally"["hands"] >= maxHands
+    mode: Level
+    $"{prefix}TallyProb"["rateAtLeast"] = toFixed($"{prefix}Tally"["atLeast"]) / toFixed($"{prefix}Tally"["hands"])
+    $"{prefix}TallyProb"["mean"] = toFixed($"{prefix}Tally"["sum"]) / toFixed($"{prefix}Tally"["hands"])
+    $"{prefix}Tally"["done"] = 1
+  }
+}
+
+// State rows for a Schwartz–Zippel multiset fingerprint verification table: forward bag, reverse bag, disjoint halves
+// for union composition, and result cells recording each fingerprint and their agreement.
+template fingerprintTableState(prefix) {
+  row {
+    name: $"{prefix}Forward"
+    kind: "Int"
+    capacity: 8
+    cells [
+      { key: "e0", value: 1 }
+      { key: "e1", value: 3 }
+      { key: "e2", value: 5 }
+      { key: "e3", value: 10 }
+      { key: "e4", value: 10 }
+      { key: "e5", value: 17 }
+    ]
+  }
+  row {
+    name: $"{prefix}Reverse"
+    kind: "Int"
+    capacity: 8
+    cells [
+      { key: "r0", value: 17 }
+      { key: "r1", value: 10 }
+      { key: "r2", value: 5 }
+      { key: "r3", value: 1 }
+      { key: "r4", value: 10 }
+      { key: "r5", value: 3 }
+    ]
+  }
+  row {
+    name: $"{prefix}Left"
+    kind: "Int"
+    capacity: 4
+    cells [
+      { key: "l0", value: 1 }
+      { key: "l1", value: 5 }
+      { key: "l2", value: 10 }
+    ]
+  }
+  row {
+    name: $"{prefix}Right"
+    kind: "Int"
+    capacity: 4
+    cells [
+      { key: "u0", value: 3 }
+      { key: "u1", value: 10 }
+      { key: "u2", value: 17 }
+    ]
+  }
+  row {
+    name: $"{prefix}Result"
+    kind: "Int"
+    capacity: 8
+    cells [
+      { key: "forward", value: 0 }
+      { key: "reverse", value: 0 }
+      { key: "union", value: 0 }
+      { key: "incremental", value: 0 }
+      { key: "allMatch", value: 0 }
+    ]
+  }
+}
