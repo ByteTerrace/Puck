@@ -148,6 +148,11 @@ same change.
   contact phase writes `scratch.Velocity` back into the channels, so the
   proposal sets it to zero (the exit velocity on the last tick), and nothing
   the body held as the move began, such as a climb's rise, outlives the move.
+  Travel contact withholds from an exclusive step is owed
+  (`WorldTimedBodyMove.Owed`, set by `SettleTimedMove` after the contact
+  resolve) and proposed again with the next step, so a mantle whose arc meets
+  the edge it pulls over still arrives where its contact query proved it can
+  stand. A crossing maps the travel, arc, exit velocity and owed travel.
   [Authoring](../puck-world/references/documents-motion.md#timed-moves)
 - **A body at its skin is in contact.** Every solve asks at the skin plus
   `FixedContactPushMath.RestingBand`, and `Classify` reads walkable ground in
