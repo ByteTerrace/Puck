@@ -329,6 +329,7 @@ surface, including parameters, return values, and exceptions.
 | `IMeetSemilattice<TSelf>` / `MeetMask64` / `MeetQuantity64` / `MeetProduct<TFirst, TSecond>` | Combine restrictions so the result never grants more than either input, whether the restriction is a bit mask, a quantity, or a pair of both. |
 | `BinaryIntegerFunctions` / `UnsignedNumberFunctions` / `PrimeExtensions` | Supply generic bit and decimal-digit operations, integer roots and pairing, an add, a multiply and a power that report overflow (`TryAdd`, `TryMultiply`, `TryExponentiate`), a narrowing that refuses an out-of-range value (`TryNarrow`), exact 64-bit primality and 32-bit factorization, and [32-bit prime counting and rank selection](prime-exploration.md#selecting-one-prime). |
 | `SignedByteVectorFunctions` | Quantized signed 8-bit vector arithmetic normalized on radius 127: unit sphere admission, dot product, Q48.16 cosine similarity, unit normalization, and weighted combination. |
+| `ShiftAutomaton` | A finite automaton of up to 64 states packed so a transition is one table load and one shift; see [shift automata](#shift-automata). |
 
 The chooser above is the quickest way into these types. The API reference is
 the place to check a particular overload or failure condition.
@@ -409,6 +410,34 @@ repetition primitives. For 128-bit words, a block dividing 64 repeats within a
 64-bit half first, then that half is copied. This keeps wide division and
 multiplication out of mask construction and allows constant masks to fold into
 constant loads.
+
+### Shift automata
+
+`ShiftAutomaton.TryPack` takes a complete transition table (any state by any
+symbol, up to 64 states and 256 symbols) and gives every state a bit offset
+into a word. Each symbol's word holds, in the field starting at a state's
+offset, the offset of the state that symbol moves it to. A step is then
+`state = word[symbol] >> state`: the machine's shift masks its count to the
+word's width, so the low 5 bits (32-bit words) or 6 bits (64-bit words) of the
+running value always name the current state, and nothing else is read. The
+table load does not depend on the state, so a long run's loads issue ahead of
+its shifts.
+
+Fields laid side by side always satisfy every transition: up to 6 states in
+32-bit words and up to 10 in 64-bit words. Past that, neighbouring states'
+fields must overlap and agree on their shared bits, and a deterministic search
+looks for offsets that make every class of symbols consistent. Structured
+automata, where most transitions fall to a few states, pack well past the
+side-by-side limit: RFC 3629's nine-state UTF-8 validator packs into 32-bit
+words, the shape of [orlp's validator](https://orlp.net/blog/utf8-dfa/).
+Dense random automata of more than about 10 states usually find no packing,
+and `TryPack` then returns `false` for the caller to keep a plain table.
+
+`StepLanes` steps many automata sharing one table, one symbol each: the many
+small state machines of one world's entities. With AVX2 and 32-bit words it
+gathers and shifts eight lanes per instruction. The packing is a function of
+the table alone, so it is a derived cache: compute it from the table, never
+store it as truth.
 
 ### Combination and permutation ranks
 

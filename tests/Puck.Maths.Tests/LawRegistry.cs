@@ -868,6 +868,7 @@ internal static partial class LawRegistry {
         .. OrderStatisticsCases(),
         .. DecayedLineFitCases(),
         .. BitmapIndexCases(),
+        .. ShiftAutomatonCases(),
         .. RationalPolynomialCases(),
         .. SharedKernelCases(),
     ];

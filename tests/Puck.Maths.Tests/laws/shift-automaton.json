@@ -1,0 +1,55 @@
+[
+  {
+    "Id": "shift-automaton.step-vs-table",
+    "Tier": "Default",
+    "Members": [
+      { "Type": "Puck.Maths.ShiftAutomaton", "Name": "Accepts" },
+      { "Type": "Puck.Maths.ShiftAutomaton", "Name": "Classes" },
+      { "Type": "Puck.Maths.ShiftAutomaton", "Name": "Decode" },
+      { "Type": "Puck.Maths.ShiftAutomaton", "Name": "DefaultSearchBudget" },
+      { "Type": "Puck.Maths.ShiftAutomaton", "Name": "Encode" },
+      { "Type": "Puck.Maths.ShiftAutomaton", "Name": "MaxStates" },
+      { "Type": "Puck.Maths.ShiftAutomaton", "Name": "MaxSymbols" },
+      { "Type": "Puck.Maths.ShiftAutomaton", "Name": "Run" },
+      { "Type": "Puck.Maths.ShiftAutomaton", "Name": "Start" },
+      { "Type": "Puck.Maths.ShiftAutomaton", "Name": "States" },
+      { "Type": "Puck.Maths.ShiftAutomaton", "Name": "Step" },
+      { "Type": "Puck.Maths.ShiftAutomaton", "Name": "StepLanes" },
+      { "Type": "Puck.Maths.ShiftAutomaton", "Name": "Symbols" },
+      { "Type": "Puck.Maths.ShiftAutomaton", "Name": "TryPack" },
+      { "Type": "Puck.Maths.ShiftAutomaton", "Name": "WordBits" },
+      { "Type": "Puck.Maths.ShiftAutomaton", "Name": "Words" }
+    ],
+    "Legs": [
+      {
+        "Kind": "Classical",
+        "Flavor": "None",
+        "Subject": "ShiftAutomaton.TryPack over 400 seeded complete automata (300 of 1..10 states, 100 of 11..24 states) reading 1..40 symbols or all 256, with seeded accepting sets and start states: every packing of at most 10 states found, and every packing of at most 6 states in 32-bit words; then every state's Step by every symbol, Encode and Decode round trips, Accepts, 50 seeded Runs per automaton from Start, and StepLanes at every lane count 0..19 (the gathered vector path and its scalar tail); and the refusals of a bad start, a ragged table, an out-of-range transition or accepting bit, more than MaxStates states or MaxSymbols symbols, a symbol past Symbols in Run or StepLanes, unequal lane spans, and a zero search budget.",
+        "Against": "An independent walk of the same row-major transition table (plain array indexing, no ShiftAutomaton member) and the authored accepting mask, compared through Decode.",
+        "Shared": "",
+        "Citation": "Packing after the shift-based DFA of Per Vognsen and the 32-bit UTF-8 validator of orlp (https://orlp.net/blog/utf8-dfa/).",
+        "Absolute": ""
+      }
+    ]
+  },
+  {
+    "Id": "shift-automaton.utf8-vs-runtime",
+    "Tier": "Default",
+    "Members": [
+      { "Type": "Puck.Maths.ShiftAutomaton", "Name": "TryPack" },
+      { "Type": "Puck.Maths.ShiftAutomaton", "Name": "Run" },
+      { "Type": "Puck.Maths.ShiftAutomaton", "Name": "Accepts" }
+    ],
+    "Legs": [
+      {
+        "Kind": "Classical",
+        "Flavor": "None",
+        "Subject": "RFC 3629's well-formed UTF-8 as a nine-state, 256-symbol automaton packed by TryPack: its packing checked against its own table, then acceptance of every one- and two-byte string and every three-byte string led by E0..FF, and of 4000 seeded strings of random scalars from all four length classes with up to two random byte mutations each, run whole and resumed from a seeded split.",
+        "Against": "System.Text.Unicode.Utf8.IsValid, the runtime's own validator, which calls no Puck.Maths member.",
+        "Shared": "",
+        "Citation": "RFC 3629 section 4 (the well-formed byte sequences table).",
+        "Absolute": ""
+      }
+    ]
+  }
+]
