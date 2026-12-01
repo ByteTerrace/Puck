@@ -569,16 +569,16 @@ function scaleBy(k) = x => x * k
 
 let eleven = apply(x => x + 1, 10)     // a lambda
 let fifteen = apply(scaleBy(3), 5)     // a call of a function whose body is a lambda, over its arguments
+let positive = apply(abs, -5)          // a builtin passed by name
 ```
 
-The function passed is a lambda, a declared `function` named bare, a parameter or `let` that holds one, or a call of a
-function whose body is a lambda, which captures that call's arguments. A builtin (`floor`, `sin`) is passed wrapped in a
-lambda (`x => floor(x)`). Nothing is first-class at run time: every call inlines the function's body where it stands, in
-a document value and in a shade program alike, so the document is the one the pasted form compiles to
-(worlds/standard/wood.puck's `barkFace` takes `hollows`, which limbs.puck's `braidFlutes` makes). A function never
-reaches itself, however it is handed on: a call of one already expanding is refused by name (PUCK048). A function read
-as a value (stored, compared or printed) is PUCK042, and so is a function given to a declared function a rule or
-machine operand calls, since an operand splices declared functions only.
+Pass a lambda, a declared function or builtin by name, a binding that holds a
+function, or a call that returns a lambda over its arguments. The compiler
+inlines the call in document values, shade programs, rule operands and
+cartridge operands. Each destination applies its own rules to the expanded
+expression. A function can also fill a collection callback, as in
+`map([-2, 3], abs)`. A call that reaches its own declaration during
+expansion draws PUCK048. Storing, comparing or printing a function draws PUCK042.
 
 ### Folds over a list
 
@@ -1026,10 +1026,10 @@ each destination field. Duplicate declarations, missing or duplicate arguments, 
 bindings, integer overflow and non-finite numeric results produce diagnostics. Convenience compilation methods
 throw when lowering reports errors, so callers cannot accidentally publish partial output.
 
-One compilation admits at most four million source characters, one million elements per collection, 64 levels
-of source nesting or active evaluation, and four million work units across evaluation, expansion and output
-copies. Copied strings charge their length. These bounds are checked before bulk allocation; `PUCK047` asks the
-author to split excessive generated data. Both vocabulary emitters accept a cancellation token. Raw and
+`DocumentEvaluationBudget` bounds source size, collections, work and depth.
+Copied strings charge their length. `PUCK047` identifies the limit hit before
+the compiler continues the expansion or allocation. Both vocabulary emitters
+accept a cancellation token. Raw and
 interpolated string contents survive formatting unchanged, including indentation and blank lines. A source has one
 layout, printed by `PuckPrinter`: `PuckPrinter.IndentWidth` (two) spaces per level, every block body on its own lines,
 every array or object keeping the line breaks its author wrote, and a line that would pass `PuckPrinter.LineWidth` (120)

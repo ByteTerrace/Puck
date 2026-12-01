@@ -101,7 +101,7 @@ public static partial class WorldDocumentEmitter {
         ) {
             for (var index = 0; (index < authored.Elements.Count); ++index) {
                 scope.SourceMap?.Register(
-                    jsonPointer: DocumentJsonPointer.Child(index: offset + index, pointer: rowsPointer),
+                    jsonPointer: DocumentJsonPointer.Child(index: (offset + index), pointer: rowsPointer),
                     span: authored.Elements[index].Span
                 );
             }
@@ -213,7 +213,6 @@ public static partial class WorldDocumentEmitter {
                 continue;
             }
             foreach (var produced in ExpandOne(
-                depth: 0,
                 scope: active,
                 statement: stmt
             )) {
@@ -221,22 +220,7 @@ public static partial class WorldDocumentEmitter {
             }
         }
     }
-
-    // A template that invokes itself would otherwise expand forever; the depth ceiling turns that into a refusal
-    // naming the row, which is what an author needs to see.
-    private const int MaxExpansionDepth = 32;
-
-    private static IEnumerable<(StatementNode Statement, DocumentScope Scope)> ExpandOne(StatementNode statement, DocumentScope scope, int depth) {
-        if (depth > MaxExpansionDepth) {
-            scope.Diagnostics.ReportError(
-                code: PuckDiagnosticCodes.TemplateExpansionTooDeep,
-                message: $"a template or 'for' nested past {MaxExpansionDepth} levels — a template that invokes itself never finishes expanding",
-                span: statement.Span
-            );
-
-            yield break;
-        }
-
+    private static IEnumerable<(StatementNode Statement, DocumentScope Scope)> ExpandOne(StatementNode statement, DocumentScope scope) {
         switch (statement) {
             // The parser reported the statement it could not read where it read it; no section reports it again.
             case ErrorStatementNode:
@@ -246,7 +230,7 @@ public static partial class WorldDocumentEmitter {
 
             case ConditionalStatementNode branch:
                 foreach (var (produced, active) in DocumentLowering.ExpandConditionalStatements(branch: branch, scope: scope)) {
-                    foreach (var nested in ExpandOne(depth: (depth + 1), scope: active, statement: produced)) {
+                    foreach (var nested in ExpandOne(scope: active, statement: produced)) {
                         yield return nested;
                     }
                 }
@@ -259,7 +243,6 @@ public static partial class WorldDocumentEmitter {
                     scope: scope
                 )) {
                     foreach (var nested in ExpandOne(
-                        depth: (depth + 1),
                         scope: iteration,
                         statement: produced
                     )) {
@@ -276,7 +259,6 @@ public static partial class WorldDocumentEmitter {
                     scope: scope
                 )) {
                     foreach (var nested in ExpandOne(
-                        depth: (depth + 1),
                         scope: invocation,
                         statement: produced
                     )) {
@@ -342,6 +324,7 @@ public static partial class WorldDocumentEmitter {
             if (!rowObj.ContainsKey(propertyName: "prototypeId")) {
                 rowObj["prototypeId"] = prototypeNode.DeepClone();
                 var map = scope.SourceMap;
+
                 if (map?.OriginOf(jsonPointer: DocumentJsonPointer.Child(name: "prototype", pointer: scope.CurrentPointer)) is { } origin) {
                     map.Register(jsonPointer: DocumentJsonPointer.Child(name: "prototypeId", pointer: scope.CurrentPointer), origin: origin);
                 }
@@ -418,6 +401,7 @@ public static partial class WorldDocumentEmitter {
 
         return true;
     }
+
     // Set while a prototype row lowers, so a construct of the creation document it holds (a shape group) is read as one.
     private const string PrototypeRowKey = "WorldPrototypeRow";
 
@@ -429,6 +413,7 @@ public static partial class WorldDocumentEmitter {
 
         scope.Annotations[PrototypeRowKey] = true;
         JsonObject rowObj;
+
         try {
             rowObj = LowerBlockToObject(
                 block: row,

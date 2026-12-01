@@ -23,6 +23,7 @@ public sealed class DocumentEvaluationBudget {
     public const int WorkLimit = 64_000_000;
 
     private int m_depth;
+    private int m_evaluationDepth;
     private int m_work;
     // Each string node a vocabulary recorded as written beside a directory, keyed weakly by reference, so a record
     // follows the node through every copy this budget makes and never keeps a discarded node alive.
@@ -70,8 +71,8 @@ public sealed class DocumentEvaluationBudget {
     /// <param name="span">The expression that produced it.</param>
     /// <returns>The value to place, charged the same whichever way it came.</returns>
     public JsonNode? Take(JsonNode? value, bool owned, SourceSpan span) => (owned
-        ? Adopt(value: value, span: span)
-        : Copy(value: value, span: span)
+        ? Adopt(span: span, value: value)
+        : Copy(span: span, value: value)
     );
     /// <summary>Records the directory of the source whose literal produced a string node, so the record follows the
     /// node and every copy <see cref="Copy"/> makes of it, whatever expression carries it.</summary>
@@ -92,7 +93,6 @@ public sealed class DocumentEvaluationBudget {
 
         return ((value is not null) && (m_writtenBeside?.TryGetValue(key: value, value: out directory!) == true));
     }
-
     /// <summary>Takes a value the evaluation built itself into output, charging it exactly as <see cref="Copy"/>
     /// charges a borrowed one.</summary>
     /// <param name="value">A value no binding, cache or other container holds.</param>
@@ -215,10 +215,7 @@ public sealed class DocumentEvaluationBudget {
         }
     }
 
-    /// <summary>Charges one evaluation step (an expression, a statement, a loop or a syntax walk's node), refusing
-    /// wherever the thread's stack runs short, so a deep document is refused by name and never overflows the stack of
-    /// the process compiling it. A step spends no <see cref="DepthLimit"/>: what it evaluates nests no deeper than its
-    /// source and the non-recursive bodies inlined into it.</summary>
+    /// <summary>Charges one evaluation step and checks the compiling thread's stack.</summary>
     /// <param name="span">The evaluated source.</param>
     public void Step(SourceSpan span) {
         Spend(
@@ -232,22 +229,50 @@ public sealed class DocumentEvaluationBudget {
             );
         }
     }
-    /// <summary>Enters one template expansion: a <see cref="Step"/> that also spends one level of
-    /// <see cref="DepthLimit"/>, refusing past it within the binding being evaluated, so a template that expands itself
-    /// is refused by name.</summary>
+    /// <summary>Enters recursive evaluation with a bound independent of the runtime's stack probe.</summary>
+    /// <param name="span">The evaluated source.</param>
+    /// <returns>A scope that releases the level when disposed.</returns>
+    public DepthScope Enter(SourceSpan span) {
+        Step(span: span);
+        // Mono AOT probes the linear-memory C stack, which is separate from the Wasm execution stack.
+        // https://github.com/dotnet/runtime/blob/v11.0.0/docs/design/mono/wasm-aot.md#gc-support
+        if (m_evaluationDepth >= Puck.State.ExpressionSpelling.MaxNesting) {
+            throw new DocumentEvaluationException(
+                $"Evaluation nests at most {Puck.State.ExpressionSpelling.MaxNesting} levels deep; split the expression into bindings.",
+                span
+            );
+        }
+        ++m_evaluationDepth;
+        return new DepthScope(budget: this, evaluation: true);
+    }
+    /// <summary>Enters one expansion of a template, loop, or conditional.</summary>
     /// <param name="span">The expanding call.</param>
     /// <returns>A scope that releases the level when disposed.</returns>
-    public Expansion Expand(SourceSpan span) {
+    public DepthScope Expand(SourceSpan span) {
         Step(span: span);
         if (m_depth >= DepthLimit) {
             throw new DocumentEvaluationException(
-                $"Templates nest at most {DepthLimit} expansions deep; check for a template that expands itself.",
+                $"Templates, loops and conditionals nest at most {DepthLimit} expansions deep; check for a template that expands itself.",
                 span
             );
         }
         ++m_depth;
-        return new Expansion(budget: this);
+        return new DepthScope(budget: this, evaluation: false);
     }
+
+    /// <summary>One active evaluation or expansion level.</summary>
+    public readonly struct DepthScope : IDisposable {
+        private readonly DocumentEvaluationBudget m_budget;
+        private readonly bool m_evaluation;
+
+        internal DepthScope(DocumentEvaluationBudget budget, bool evaluation) => (m_budget, m_evaluation) = (budget, evaluation);
+
+        /// <summary>Leaves the active level.</summary>
+        public void Dispose() {
+            if (m_evaluation) { --m_budget.m_evaluationDepth; } else { --m_budget.m_depth; }
+        }
+    }
+
     /// <summary>Starts a binding's evaluation at depth zero, restoring the reader's depth when disposed. A binding is
     /// evaluated once, wherever it is first read, so its value and whether it compiles must not depend on how deep that
     /// read sits; a binding that reads itself is refused by name, and the stack by <see cref="Step"/>.</summary>
@@ -276,15 +301,6 @@ public sealed class DocumentEvaluationBudget {
         m_work += ((int)count);
     }
 
-    /// <summary>One active template expansion (<see cref="Expand"/>).</summary>
-    public readonly struct Expansion : IDisposable {
-        private readonly DocumentEvaluationBudget m_budget;
-
-        internal Expansion(DocumentEvaluationBudget budget) => m_budget = budget;
-
-        /// <summary>Leaves the expansion.</summary>
-        public void Dispose() => --m_budget.m_depth;
-    }
     /// <summary>A binding's evaluation begun by <see cref="Detach"/>.</summary>
     public readonly struct Detached : IDisposable {
         private readonly DocumentEvaluationBudget m_budget;
@@ -333,7 +349,6 @@ public sealed class DocumentEvaluationException : Exception {
         SourceAttributed = true,
         SourcePath = sourcePath,
     };
-
     /// <summary>Converts this exception into a <see cref="Diagnostic"/> preserving its source attribution.</summary>
     public Diagnostic ToDiagnostic() => (Diagnostic.Error(
         code: Code,

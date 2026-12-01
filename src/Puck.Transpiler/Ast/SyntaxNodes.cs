@@ -448,7 +448,10 @@ public sealed partial record CallExpressionNode(
     Length,
     Line,
     Column
-);
+) {
+    /// <summary>Whether the call invokes a builtin already resolved at the site that passed it.</summary>
+    public bool IsBuiltin { get; internal init; }
+}
 /// <summary>An argument to a call expression, optionally named.</summary>
 /// <param name="Name">The parameter name when explicitly named.</param>
 /// <param name="Value">The argument expression.</param>

@@ -5,6 +5,7 @@ using Puck.Assets.Documents;
 using Puck.SignedDistance;
 using Puck.Transpiler.Ast;
 using Puck.Transpiler.Diagnostics;
+using Puck.Transpiler.Formatting;
 using Puck.Transpiler.Lowering;
 using Puck.Transpiler.Rewriting;
 using Puck.World.Authoring;
@@ -37,7 +38,7 @@ internal sealed class WorldShadeLowering {
     private readonly Dictionary<string, JsonNode?> m_values = new(comparer: StringComparer.Ordinal);
     private readonly Dictionary<(string Name, SdfShadeType Type), string> m_typedParameters = [];
     private readonly Dictionary<(SdfShadePhase, string), SdfShadeExpression> m_outputs = [];
-    private readonly HashSet<ExpressionNode> m_resolving = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<ExpressionNode> m_resolving = new(comparer: ReferenceEqualityComparer.Instance);
     private readonly List<string> m_names = [];
 
     private int m_nextParameter;
@@ -56,7 +57,10 @@ internal sealed class WorldShadeLowering {
         public Dictionary<string, JsonNode> Programs { get; } = new(comparer: StringComparer.Ordinal);
         public Dictionary<string, string> Lowered { get; } = new(comparer: StringComparer.Ordinal);
         public Dictionary<TemplateNode, int> Templates { get; } = new(comparer: ReferenceEqualityComparer.Instance);
+        public Dictionary<ExpressionNode, int> Functions { get; } = new(comparer: ReferenceEqualityComparer.Instance);
+        public Dictionary<ExpressionNode, string[]> FreeNames { get; } = new(comparer: ReferenceEqualityComparer.Instance);
     }
+
     [SideTable(reason: "collects the shade programs one compilation lowers, keyed by its budget")]
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<DocumentEvaluationBudget, Compilation> Compilations = new();
 
@@ -73,7 +77,7 @@ internal sealed class WorldShadeLowering {
             return scope.Budget.Adopt(value: JsonValue.Create(value: written), span: expression.Span);
         }
         var compilation = Compilations.GetValue(key: scope.Budget, createValueCallback: static _ => new());
-        var cacheKey = CacheKeyOf(expression: expression, scope: scope, compilation: compilation);
+        var cacheKey = CacheKeyOf(compilation: compilation, expression: expression, scope: scope);
 
         if ((cacheKey is not null) && compilation.Lowered.TryGetValue(key: cacheKey, value: out var known)) {
             return scope.Budget.Adopt(value: JsonValue.Create(value: known), span: expression.Span);
@@ -86,7 +90,7 @@ internal sealed class WorldShadeLowering {
             // A list that composes no program (`shade []`, or only rows with no `shade`) adds nothing: no program is the
             // row's own, where an inline program with no outputs would replace the world's default.
             if (lowering.m_names.Count == 0) { return null; }
-            var name =((lowering.m_names.Count > 0) ? string.Join(separator: '+', values: lowering.m_names) : "inline");
+            var name = ((lowering.m_names.Count > 0) ? string.Join(separator: '+', values: lowering.m_names) : "inline");
             var program = SdfShadeProgram.Compile(definition: SdfShadeComposition.Definition(name: name, outputs: lowering.m_outputs, parameters: lowering.m_parameters));
             var key = ShadeReference.KeyOf(definition: program.Definition);
 
@@ -97,6 +101,9 @@ internal sealed class WorldShadeLowering {
             return scope.Budget.Adopt(value: JsonValue.Create(value: key), span: expression.Span);
         } catch (SdfShadeException error) {
             scope.Diagnostics.ReportError(code: error.Code, message: error.Message, span: expression.Span);
+            return null;
+        } catch (DocumentEvaluationException error) {
+            scope.Diagnostics.Report(diagnostic: error.ToDiagnostic());
             return null;
         } catch (OverflowException) {
             scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.ShadeCapacity, message: DiagnosticText.Compose(fix: "Simplify the program: use fewer or smaller structural loops, or fewer operations", problem: "The shade program is too large: its cost or its structural arithmetic overflowed"), span: expression.Span);
@@ -114,14 +121,17 @@ internal sealed class WorldShadeLowering {
     private static string? CacheKeyOf(ExpressionNode expression, DocumentScope scope, Compilation compilation) {
         var reported = scope.Diagnostics.Count;
         var text = new System.Text.StringBuilder();
+        var active = new HashSet<ExpressionNode>(comparer: ReferenceEqualityComparer.Instance);
 
         try {
-            return (Append(expression: expression, scope: scope) && (scope.Diagnostics.Count == reported)) ? text.ToString() : null;
+            return ((Append(expression: expression, scope: scope) && (scope.Diagnostics.Count == reported)) ? text.ToString() : null);
         } catch (DocumentEvaluationException) {
             return null;
         }
 
         bool Append(ExpressionNode expression, DocumentScope scope) {
+            using var evaluation = scope.Budget.Enter(span: expression.Span);
+
             switch (expression) {
                 case ArrayExpressionNode composed:
                     text.Append(value: '[');
@@ -131,24 +141,122 @@ internal sealed class WorldShadeLowering {
                     }
                     text.Append(value: ']');
                     return true;
-                case CallExpressionNode call when scope.Templates.TryGetValue(key: call.Name, value: out var template) && template.IsShade:
+                case CallExpressionNode call when (scope.Templates.TryGetValue(key: call.Name, value: out var template) && template.IsShade):
                     if (!compilation.Templates.TryGetValue(key: template, value: out var ordinal)) { compilation.Templates[template] = ordinal = compilation.Templates.Count; }
                     text.Append(value: 'T').Append(value: ordinal).Append(value: '(');
+                    AppendText(value: call.Name);
                     foreach (var argument in call.Arguments) {
-                        // A function argument (a relief's height) is code, not a value: such a call lowers on its own.
-                        if (DocumentLowering.IsCallable(expression: argument.Value, scope: scope)) { return false; }
-                        text.Append(value: argument.Name).Append(value: '=')
-                            .Append(value: (DocumentLowering.EvaluateValue(expr: argument.Value, scope: scope)?.ToJsonString() ?? "null")).Append(value: ';');
+                        text.Append(value: argument.Name).Append(value: '=');
+                        if (DocumentLowering.CallableOf(argument.Value, scope, ShadeBuiltin) is { } callable) {
+                            if (!AppendCallable(callable: callable)) { return false; }
+                        } else {
+                            AppendValue(value: DocumentLowering.EvaluateValue(argument.Value, scope));
+                        }
+                        text.Append(value: ';');
                     }
                     text.Append(value: ')');
                     return true;
                 case IdentifierExpressionNode id when scope.TryGetExpression(id.Name, out var bound, out var lexical):
                     return Append(expression: bound!, scope: lexical);
                 case IdentifierExpressionNode or MemberAccessExpressionNode or IndexExpressionNode:
-                    text.Append(value: '=').Append(value: (DocumentLowering.EvaluateValue(expression, scope)?.ToJsonString() ?? "null"));
+                    text.Append(value: '=');
+                    AppendValue(value: DocumentLowering.EvaluateValue(expression, scope));
                     return true;
                 default:
                     return false;
+            }
+        }
+
+        void AppendValue(JsonNode? value) => AppendText(value: (value?.ToJsonString() ?? "null"));
+
+        void AppendText(string value) => text.Append(value: value.Length).Append(value: ':').Append(value: value);
+
+        bool AppendCallable(DocumentCallable callable) {
+            if (callable.Builtin is { } builtin) {
+                text.Append(value: 'B');
+                AppendText(value: builtin);
+                return true;
+            }
+            if (!active.Add(item: callable.Declaration)) { return false; }
+            try {
+                if (!compilation.Functions.TryGetValue(key: callable.Declaration, value: out var ordinal)) {
+                    compilation.Functions[callable.Declaration] = ordinal = compilation.Functions.Count;
+                }
+                text.Append(value: 'F').Append(value: ordinal).Append(value: '(');
+                var lexical = (callable.Captures ? callable.Scope : callable.Scope.WithLocals(lambdaLocals: DocumentBindings<JsonNode?>.Empty));
+
+                if (!compilation.FreeNames.TryGetValue(key: callable.Declaration, value: out var names)) {
+                    var free = new HashSet<string>(comparer: StringComparer.Ordinal);
+
+                    CollectReads(callable.Body, callable.Parameters.Select(selector: static parameter => parameter.Name).ToHashSet(comparer: StringComparer.Ordinal), free);
+                    foreach (var parameter in callable.Parameters) {
+                        if (parameter.DefaultValue is { } value) { CollectReads(bound: [], free: free, node: value); }
+                    }
+                    compilation.FreeNames[callable.Declaration] = names = [.. free.Order(comparer: StringComparer.Ordinal)];
+                }
+                if (!names.All(predicate: name => AppendRead(name: name, scope: lexical))) { return false; }
+                text.Append(value: ')');
+                return true;
+            } finally {
+                active.Remove(item: callable.Declaration);
+            }
+        }
+
+        // The declaration fixes the code. Only names free in it can vary between closures.
+        void CollectReads(SyntaxNode node, HashSet<string> bound, HashSet<string> free) {
+            using var evaluation = scope.Budget.Enter(span: node.Span);
+            var name = node switch { IdentifierExpressionNode id => id.Name, CallExpressionNode call => call.Name, _ => null };
+
+            if (name is not null) {
+                var head = QualifiedName.Parse(text: name).Head;
+
+                if (!bound.Contains(item: head)) { free.Add(item: name); free.Add(item: head); }
+            }
+            foreach (var child in node.Children()) {
+                var binders = SyntaxScopes.Binds(child: child, node: node);
+                var inner = ((binders.Count == 0) ? bound : new HashSet<string>(collection: bound, comparer: StringComparer.Ordinal));
+
+                foreach (var binder in binders) { inner.Add(item: binder.Name); }
+                CollectReads(bound: inner, free: free, node: child);
+            }
+        }
+
+        bool AppendRead(string name, DocumentScope scope) {
+            if (scope.Locals.TryGetValue(key: name, value: out var value)) {
+                text.Append(value: 'V');
+                AppendValue(value: value);
+                return true;
+            }
+            if (!scope.TryGetExpression(expression: out var expression, lexical: out var lexical, name: name)) {
+                text.Append(value: '-');
+                return true;
+            }
+            if (DocumentLowering.CallableOf(new IdentifierExpressionNode(name), scope, ShadeBuiltin) is { } callable) {
+                return AppendCallable(callable: callable);
+            }
+            while (expression is DocumentBoundExpression argument) {
+                (expression, lexical) = (argument.Source, argument.Scope);
+            }
+            if ((expression is Runtime or Variable) || !active.Add(item: expression!)) { return false; }
+            try {
+                using var evaluation = lexical.Budget.Enter(span: expression!.Span);
+
+                if (expression is LiteralExpressionNode { Unit: null } literal) {
+                    text.Append(value: 'V');
+                    AppendValue(value: DocumentLowering.EvaluateValue(literal, lexical));
+                    return true;
+                }
+                if ((expression is IdentifierExpressionNode id) && (lexical.Locals.ContainsKey(key: id.Name) || lexical.Constants.ContainsKey(key: id.Name))) {
+                    return AppendRead(name: id.Name, scope: lexical);
+                }
+                text.Append(value: 'E');
+                AppendText(value: PuckPrinter.PrintExpression(expression: expression!));
+                var free = new HashSet<string>(comparer: StringComparer.Ordinal);
+
+                CollectReads(bound: [], free: free, node: expression!);
+                return free.Order(comparer: StringComparer.Ordinal).All(predicate: name => AppendRead(name: name, scope: lexical));
+            } finally {
+                active.Remove(item: expression!);
             }
         }
     }
@@ -159,12 +267,14 @@ internal sealed class WorldShadeLowering {
     // response (cel) joins a surface treatment (terrain) as one program. An absent element (a row with no `shade`) adds
     // nothing.
     private void Program(ExpressionNode expression, DocumentScope scope, bool optional = false) {
+        using var evaluation = scope.Budget.Enter(span: expression.Span);
+
         if (expression is ArrayExpressionNode composed) {
             var enclosing = m_inherited;
 
             foreach (var element in composed.Elements) {
                 m_inherited = SdfShadeComposition.SurfaceOutputs(outputs: m_outputs);
-                Program(expression: element, scope: scope, optional: true);
+                Program(expression: element, optional: true, scope: scope);
             }
             m_inherited = enclosing;
             return;
@@ -187,7 +297,7 @@ internal sealed class WorldShadeLowering {
             return;
         }
         if ((expression is IdentifierExpressionNode id) && scope.TryGetExpression(id.Name, out var bound, out var lexical)) {
-            Program(expression: bound!, scope: lexical, optional: optional); return;
+            Program(expression: bound!, optional: optional, scope: lexical); return;
         }
         if (expression is IdentifierExpressionNode or MemberAccessExpressionNode or IndexExpressionNode) {
             if (ProgramValue(value: DocumentLowering.EvaluateValue(expression, scope), optional: optional, scope: scope)) { return; }
@@ -195,9 +305,9 @@ internal sealed class WorldShadeLowering {
         throw NotAProgram(expression: expression);
     }
     private static SdfShadeException NotAProgram(ExpressionNode expression) => new(code: "PUCK126",
-        message: DiagnosticText.Compose(example: "'shade: terrain(...)' or 'shade { surface { ... } }'", fix: "Write a call to a shade template, a block of 'surface', 'light' and 'compose' phases, an admitted program, or a list of them", problem: $"This 'shade' is {ExpressionDescription.Of(expression: expression)}{Where(expression)}, which is none of the forms a shade takes"));
+        message: DiagnosticText.Compose(example: "'shade: terrain(...)' or 'shade { surface { ... } }'", fix: "Write a call to a shade template, a block of 'surface', 'light' and 'compose' phases, an admitted program, or a list of them", problem: $"This 'shade' is {ExpressionDescription.Of(expression: expression)}{Where(expression: expression)}, which is none of the forms a shade takes"));
     // Where an expression was written, for a refusal inside a template or function the use site does not show.
-    private static string Where(ExpressionNode expression) => ((expression.Span is { Line: > 0, Length: > 0 }) ?$" at line {expression.Span.Line.ToString(provider: CultureInfo.InvariantCulture)}, column {expression.Span.Column.ToString(provider: CultureInfo.InvariantCulture)}" : string.Empty);
+    private static string Where(ExpressionNode expression) => ((expression.Span is { Line: > 0, Length: > 0 }) ? $" at line {expression.Span.Line.ToString(provider: CultureInfo.InvariantCulture)}, column {expression.Span.Column.ToString(provider: CultureInfo.InvariantCulture)}" : string.Empty);
     // Composes a program held as a value: an admitted definition, the key of a program this compilation lowered, or a list of
     // such (a list a function parameter carried). Answers false for a value that is none of them.
     private bool ProgramValue(JsonNode? value, bool optional, DocumentScope scope) {
@@ -207,12 +317,12 @@ internal sealed class WorldShadeLowering {
 
                 foreach (var element in list) {
                     m_inherited = SdfShadeComposition.SurfaceOutputs(outputs: m_outputs);
-                    if (!ProgramValue(value: element, optional: true, scope: scope)) { return false; }
+                    if (!ProgramValue(optional: true, scope: scope, value: element)) { return false; }
                 }
                 m_inherited = enclosing;
                 return true;
             // A shade template's call evaluated as data, as a function's argument is, holds the template's name and nothing the shade reads.
-            case JsonObject { Count: > 0 } data when data.TryGetPropertyValue(propertyName: "$type", jsonNode: out var called):
+            case JsonObject { Count: > 0 } data when data.TryGetPropertyValue(jsonNode: out var called, propertyName: "$type"):
                 throw new SdfShadeException(code: "PUCK126", message: DiagnosticText.Compose(
                     fix: "Write the shade where the row is written, or make the helper a 'shade template' and call the template there; a function parameter carries no program",
                     problem: $"The shade template call '{called}(...)' reached a 'shade' as data, because it was passed through a function parameter, which evaluates its argument before a shade can read it"));
@@ -240,27 +350,36 @@ internal sealed class WorldShadeLowering {
     }
     private SdfShadeExpression? ReadComposed(string name, SdfShadePhase? phase) => SdfShadeComposition.Inherited(inherited: m_inherited, name: name, phase: phase);
     private ExpressionNode BindParameter(TemplateParameterNode parameter, ExpressionNode value, DocumentScope caller) {
+        try {
+            return BindParameterValue(caller: caller, parameter: parameter, value: value);
+        } catch (SdfShadeException error) {
+            throw new DocumentEvaluationException(message: error.Message, span: value.Span, code: error.Code);
+        }
+    }
+    private ExpressionNode BindParameterValue(TemplateParameterNode parameter, ExpressionNode value, DocumentScope caller) {
         // A function passed to a template (the height a relief differentiates) is bound as written, in the caller's scope.
-        if (DocumentLowering.IsCallable(expression: value, scope: caller)) { return new Bound(value, caller); }
+        if (DocumentLowering.IsCallable(builtinName: ShadeBuiltin, expression: value, scope: caller)) { return new Bound(Scope: caller, Source: value); }
         value = RequireStructural(expression: value, scope: caller);
         if (parameter.IsStructural) {
             // A structural argument read out of a record or a list (`pen.uneven`, `rows[2]`) enters as its value: inside
             // a phase a member access names a stamp member, never the caller's data.
-            return ((value is MemberAccessExpressionNode or IndexExpressionNode || ((value is IdentifierExpressionNode named) && named.Name.Contains(value: '.')))
-                ? Structural.Syntax(value: DocumentLowering.EvaluateValue(value, caller))
+            return (((value is MemberAccessExpressionNode or IndexExpressionNode) || ((value is IdentifierExpressionNode named) && named.Name.Contains(value: '.')))
+                ? PuckPrinter.ValueSyntax(value: DocumentLowering.EvaluateValue(value, caller))
                 : value);
         }
         var data = DocumentLowering.EvaluateValue(value, caller);
         var name = $"p{m_nextParameter++}";
+
         _ = Literal(data);
 
         m_values.Add(key: name, value: data);
         return new Runtime(Parameter: name);
     }
     private void Phase(StatementNode statement, DocumentScope scope) {
-        if (statement is LetNode let) { BindLet(let, scope); return; }
+        if (statement is LetNode let) { BindLet(let: let, scope: scope); return; }
         if ((statement is not BlockNode block) || !Enum.TryParse<SdfShadePhase>(block.Identifier, true, out var phase) || !Enum.IsDefined(value: phase)) {
-            throw new SdfShadeException(code: "PUCK126", message: DiagnosticText.Compose(fix: "Keep a shade template's body to 'surface', 'light', 'compose' and 'ink' blocks", problem: "A shade template holds a statement that is not one of those blocks"));
+            throw new DocumentEvaluationException(code: "PUCK126", span: statement.Span,
+                message: DiagnosticText.Compose(fix: "Keep a shade template's body to 'surface', 'light', 'compose' and 'ink' blocks", problem: "A shade template holds a statement that is not one of those blocks"));
         }
         var constants = scope.Constants.Derive();
         var local = scope.WithConstants(constants);
@@ -271,9 +390,16 @@ internal sealed class WorldShadeLowering {
         } finally { m_phase = null; }
     }
     private void Statement(StatementNode statement, DocumentScope scope, SdfShadePhase phase) {
+        try {
+            StatementCore(phase: phase, scope: scope, statement: statement);
+        } catch (SdfShadeException error) {
+            throw new DocumentEvaluationException(message: error.Message, span: statement.Span, code: error.Code);
+        }
+    }
+    private void StatementCore(StatementNode statement, DocumentScope scope, SdfShadePhase phase) {
         switch (statement) {
             case LetNode let:
-                BindLet(let, scope); break;
+                BindLet(let: let, scope: scope); break;
             case PropertyNode property:
                 m_outputs[(phase, property.Name)] = Expression(property.Value, scope, SdfShadeProgram.OutputType(phase, property.Name)); break;
             case ForStatementNode loop:
@@ -281,7 +407,7 @@ internal sealed class WorldShadeLowering {
                 foreach (var (item, iteration) in DocumentLowering.ExpandForStatements(bindLets: false, loop: loop, scope: scope)) { Statement(phase: phase, scope: iteration, statement: item); }
                 break;
             case ExpressionStatementNode { Expression: CallExpressionNode call }:
-                DocumentLowering.ExpandFunction(((SyntaxNode?)scope.Templates.GetValueOrDefault(key: call.Name) ?? call), call.Name, call.Span, scope, () => {
+                DocumentLowering.ExpandFunction((((SyntaxNode?)scope.Templates.GetValueOrDefault(key: call.Name)) ?? call), call.Name, call.Span, scope, () => {
                     DocumentLowering.ExpandTemplate(call, new JsonObject(), scope, (item, _, invocation) => Statement(phase: phase, scope: invocation, statement: item));
                     return true;
                 }, false);
@@ -290,38 +416,51 @@ internal sealed class WorldShadeLowering {
         }
     }
     private void BindLet(LetNode let, DocumentScope scope) {
-        var snapshot = scope.WithConstants(scope.Constants.Derive()).WithLocals(scope.Locals);
+        var snapshot = scope.WithConstants(scope.Constants.Derive()).WithLocals(lambdaLocals: scope.Locals);
         var bound = new Bound(let.Value, snapshot);
-        bound.Values.Add(0, Expression(let.Value, snapshot));
+
+        if (!DocumentLowering.IsCallable(let.Value, snapshot, ShadeBuiltin)) {
+            bound.Values.Add(key: 0, value: Expression(let.Value, snapshot));
+        }
         scope.Constants[let.Name] = bound;
     }
     private SdfShadeExpression Expression(ExpressionNode expression, DocumentScope scope, SdfShadeType? expected = null) {
-        scope.Budget.Step(span: expression.Span);
+        using var evaluation = scope.Budget.Enter(span: expression.Span);
 
+        try {
+            return ExpressionCore(expected: expected, expression: expression, scope: scope);
+        } catch (SdfShadeException error) {
+            throw new DocumentEvaluationException(error.Message, expression.Span, error.Code);
+        }
+    }
+    private SdfShadeExpression ExpressionCore(ExpressionNode expression, DocumentScope scope, SdfShadeType? expected) {
         switch (expression) {
             case Bound bound:
-                var expectedKey = expected ?? 0;
-                if ((expected is null || !SdfShadeOps.IsUInt(expected.Value)) && bound.Values.TryGetValue(0, out var inferred)) { return inferred; }
-                if (!bound.Values.TryGetValue(expectedKey, out var value)) {
+                var expectedKey = (expected ?? 0);
+                if (((expected is null) || !SdfShadeOps.IsUInt(type: expected.Value)) && bound.Values.TryGetValue(key: 0, value: out var inferred)) { return inferred; }
+                if (!bound.Values.TryGetValue(key: expectedKey, value: out var value)) {
                     value = DocumentLowering.ExpandAsBound(scope: bound.Scope, atBinding: bound.Expanding, expand: () => Expression(bound.Source, bound.Scope, expected));
-                    bound.Values.Add(expectedKey, value);
+                    bound.Values.Add(key: expectedKey, value: value);
                 }
                 return value;
+            case DocumentBoundExpression argument:
+                return Expression(argument.Source, argument.Scope, expected);
             case Runtime parameter:
                 var literal = Literal(m_values[parameter.Parameter], expected);
                 var key = (parameter.Parameter, literal.Type);
-                if (!m_typedParameters.TryGetValue(key, out var typedName)) {
+                if (!m_typedParameters.TryGetValue(key: key, value: out var typedName)) {
                     typedName = $"p{m_parameters.Count}";
-                    m_typedParameters.Add(key, typedName);
-                    m_parameters.Add(new(typedName, literal.Type, literal.Bits!));
+                    m_typedParameters.Add(key: key, value: typedName);
+                    m_parameters.Add(item: new(typedName, literal.Type, literal.Bits!));
                 }
                 return new("parameter", Name: typedName);
             case IdentifierExpressionNode id:
-                if (id.Name.Length > 2 && id.Name[^2] == '.' && "xyzw".IndexOf(id.Name[^1]) is var channel && channel >= 0) {
+                if ((id.Name.Length > 2) && (id.Name[^2] == '.') && ("xyzw".IndexOf(value: id.Name[^1]) is var channel) && (channel >= 0)) {
                     var parent = id.Name[..^2];
-                    var target = scope.TryGetExpression(parent, out var selected, out var selectedScope)
-                        ? Expression(selected!, selectedScope) : Read(parent);
-                    return new("component", [target], Name: channel.ToString(CultureInfo.InvariantCulture));
+                    var target = (scope.TryGetExpression(expression: out var selected, lexical: out var selectedScope, name: parent)
+                        ? Expression(selected!, selectedScope) : Read(parent));
+
+                    return new("component", [target], Name: channel.ToString(provider: CultureInfo.InvariantCulture));
                 }
                 if (scope.Locals.TryGetValue(key: id.Name, value: out var local)) { return Literal(expected: expected, node: local); }
                 if (scope.TryGetExpression(id.Name, out var declared, out var lexical)) {
@@ -333,7 +472,7 @@ internal sealed class WorldShadeLowering {
                 return Read(at: id, name: id.Name);
             case MemberAccessExpressionNode member:
                 if ((Qualified(node: member) is { } qualified) && SdfShadeOps.Inputs.Any(predicate: i => (i.Name == qualified))) { return Read(at: member, name: qualified); }
-                if ((member.Target is IndexExpressionNode or MemberAccessExpressionNode) && TryStructuralLiteral(expression: member, scope: scope, expected: expected, literal: out var record)) { return record; }
+                if ((member.Target is IndexExpressionNode or MemberAccessExpressionNode) && TryStructuralLiteral(expected: expected, expression: member, literal: out var record, scope: scope)) { return record; }
                 if ((member.Member.Length == 1) && ("xyzw".IndexOf(value: member.Member[0]) is var component) && (component >= 0)) {
                     return new("component", [Expression(member.Target, scope)], Name: component.ToString(provider: CultureInfo.InvariantCulture));
                 }
@@ -344,32 +483,34 @@ internal sealed class WorldShadeLowering {
                     throw new SdfShadeException(code: "PUCK127", message: DiagnosticText.Compose(example: "'lanes.slot[2]'", fix: "Index with a whole number from 0 to 3 that is known when the program is compiled", problem: "A shade lane selector is not a whole number from 0 to 3"));
                 }
                 return Read(name: $"{Qualified(node: index.Target)}{lane}");
-            case IndexExpressionNode structuralIndex when TryStructuralLiteral(expression: structuralIndex, scope: scope, expected: expected, literal: out var item):
+            case IndexExpressionNode structuralIndex when TryStructuralLiteral(expected: expected, expression: structuralIndex, literal: out var item, scope: scope):
                 return item;
             // A vector's component by a number the compiler knows: `v[0]` is `v.x`.
             case IndexExpressionNode vector:
                 var position = DocumentLowering.EvaluateValue(RequireStructural(expression: vector.Index, scope: scope), scope);
                 if (!int.TryParse(position?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var ordinal) || (ordinal is < 0 or > 3)) {
-                    throw new SdfShadeException(code: "PUCK127", message: DiagnosticText.Compose(example: "'v[1]' or 'v.y'", fix: "Index a vector with a whole number from 0 to 3 that is known when the program is compiled", problem: $"A shade vector is indexed by something other than 0, 1, 2 or 3{Where(vector)}"));
+                    throw new SdfShadeException(code: "PUCK127", message: DiagnosticText.Compose(example: "'v[1]' or 'v.y'", fix: "Index a vector with a whole number from 0 to 3 that is known when the program is compiled", problem: $"A shade vector is indexed by something other than 0, 1, 2 or 3{Where(expression: vector)}"));
                 }
-                return new("component", [Expression(vector.Target, scope)], Name: ordinal.ToString(CultureInfo.InvariantCulture));
+                return new("component", [Expression(vector.Target, scope)], Name: ordinal.ToString(provider: CultureInfo.InvariantCulture));
             // `let x = value in body`: the value is bound for the body alone, as a shade `let` binds it for a phase.
             case LetExpressionNode letIn:
                 if (scope.Locals.ContainsKey(key: letIn.Name)) {
-                    throw new SdfShadeException(code: "PUCK126", message: DiagnosticText.Compose(fix: $"Rename the 'let' or the parameter named '{letIn.Name}'", problem: $"The 'let {letIn.Name}'{Where(letIn)} has the name of a function parameter it would hide"));
+                    throw new SdfShadeException(code: "PUCK126", message: DiagnosticText.Compose(fix: $"Rename the 'let' or the parameter named '{letIn.Name}'", problem: $"The 'let {letIn.Name}'{Where(expression: letIn)} has the name of a function parameter it would hide"));
                 }
-                var held = new Bound(letIn.Value, scope.WithConstants(scope.Constants.Derive()).WithLocals(scope.Locals));
+                var held = new Bound(letIn.Value, scope.WithConstants(scope.Constants.Derive()).WithLocals(lambdaLocals: scope.Locals));
                 var inner = scope.Constants.Derive();
 
-                held.Values.Add(0, Expression(letIn.Value, held.Scope));
+                if (!DocumentLowering.IsCallable(letIn.Value, held.Scope, ShadeBuiltin)) {
+                    held.Values.Add(key: 0, value: Expression(letIn.Value, held.Scope));
+                }
                 inner[letIn.Name] = held;
                 return Expression(letIn.Body, scope.WithConstants(inner), expected);
-            case CallExpressionNode { Name: "reduce" } fold when ((fold.Arguments.Count == 3) && (fold.Arguments[2].Value is LambdaExpressionNode { Parameters.Count: 2 } step)):
-                return Reduce(fold: fold, step: step, scope: scope, expected: expected);
+            case CallExpressionNode { Name: "reduce" } fold when ((fold.Arguments.Count == 3) && (DocumentLowering.CallableOf(fold.Arguments[2].Value, scope, ShadeBuiltin) is { } step)):
+                return Reduce(expected: expected, fold: fold, scope: scope, step: step);
             case LiteralExpressionNode or ColorExpressionNode:
                 return Literal(DocumentLowering.EvaluateValue(expression, scope), expected);
             case ArrayExpressionNode array:
-                if (expected == SdfShadeType.UInt3) { return Literal(DocumentLowering.EvaluateValue(RequireStructural(array, scope), scope), expected); }
+                if (expected == SdfShadeType.UInt3) { return Literal(DocumentLowering.EvaluateValue(RequireStructural(expression: array, scope: scope), scope), expected); }
                 return new($"float{array.Elements.Count}", array.Elements.Select(selector: a => Expression(a, scope)).ToArray());
             case BinaryExpressionNode binary:
                 if (binary.Operator is ">" or ">=") {
@@ -379,7 +520,7 @@ internal sealed class WorldShadeLowering {
                     return new("select", [new("==", [Expression(binary.Left, scope), Expression(binary.Right, scope)]), Literal(JsonValue.Create(0)), Literal(JsonValue.Create(1))]);
                 }
                 if (!SdfShadeOps.Table.Any(predicate: o => (o.Name == binary.Operator))) { throw Unwritable(expression: binary); }
-                var operandType = expected is { } integer && SdfShadeOps.IsUInt(integer) ? expected : null;
+                var operandType = (((expected is { } integer) && SdfShadeOps.IsUInt(type: integer)) ? expected : null);
                 return new(binary.Operator, [Expression(binary.Left, scope, operandType), Expression(binary.Right, scope, operandType)]);
             case UnaryExpressionNode { Operator: "-" } unary:
                 return new("negate", [Expression(unary.Operand, scope)]);
@@ -387,17 +528,8 @@ internal sealed class WorldShadeLowering {
                 return new("select", [Expression(conditional.Condition, scope), Expression(conditional.WhenTrue, scope, expected), Expression(conditional.WhenFalse, scope, expected)]);
             // A declared function, or a function a template or function was given (`hollows(p)`): its body inlined with each
             // parameter bound to its argument, lowered lazily where it is read.
-            case CallExpressionNode call when (DocumentLowering.CallableNamed(name: call.Name, scope: scope) is { } callee):
-                var indices = DocumentLowering.BindFunctionArguments(call.Name, callee.Parameters, call.Arguments.Select(selector: a => a.Name).ToArray(), call.Span, scope);
-                if (indices is null) { return Literal(JsonValue.Create(0)); }
-                var bindings = callee.Scope.Constants.Derive();
-                for (var i = 0; (i < indices.Length); i++) {
-                    var argument = ((indices[i] >= 0) ? call.Arguments[indices[i]].Value : callee.Parameters[i].DefaultValue!);
-
-                    bindings[callee.Parameters[i].Name] = new Bound(argument, scope);
-                }
-                return DocumentLowering.ExpandFunction(callee.Declaration, call.Name, call.Span, scope,
-                    () => Expression(callee.Body, Within(callee: callee, constants: bindings), expected), Literal(JsonValue.Create(0)));
+            case CallExpressionNode { IsBuiltin: false } call when (DocumentLowering.CallableNamed(call.Name, scope, ShadeBuiltin) is { } callee):
+                return Apply(call: call, callee: callee, expected: expected, scope: scope);
             // The document language's `fraction` and `clamp`, which the table has no op for, lower to the ops that make them
             // (`x - floor(x)`, `min(max(x, lo), hi)`), so a function an author wrote by hand and the name are one program.
             case CallExpressionNode fraction when ((DocumentBuiltins.Canonical(name: fraction.Name) == "fraction") && (fraction.Arguments.Count == 1)):
@@ -426,14 +558,18 @@ internal sealed class WorldShadeLowering {
             case CallExpressionNode { Name: "logarithm", Arguments.Count: 2 } logarithm:
                 return new("/", [new("log2", [Expression(logarithm.Arguments[0].Value, scope)]), new("log2", [Expression(logarithm.Arguments[1].Value, scope)])]);
             case CallExpressionNode call:
-                return Operation(call: call, scope: scope, expected: expected);
+                return Operation(call: call, expected: expected, scope: scope);
             default: throw Unwritable(expression: expression);
         }
     }
+
     // The document language's names for what the table spells another way: the canonical name of each alias the table holds
     // (`sine` for `sin`, `squareRoot` for `sqrt`, from ExpressionVocabulary.Aliases) and the rule language's `minimum`
     // and `maximum` for `min` and `max`. A call by either spelling is one operation.
     private static readonly Dictionary<string, string> Spellings = Spelled();
+
+    private static string? ShadeBuiltin(string name) => (Spellings.GetValueOrDefault(key: name) ??
+        ((SdfShadeOps.Table.Any(predicate: operation => (operation.Name == name)) || (name is "gradient" or "uint" or "shape")) ? name : null));
     private static Dictionary<string, string> Spelled() {
         var spellings = new Dictionary<string, string>(comparer: StringComparer.Ordinal) { ["minimum"] = "min", ["maximum"] = "max" };
 
@@ -447,9 +583,9 @@ internal sealed class WorldShadeLowering {
 
         if (!SdfShadeOps.Table.Any(predicate: o => (o.Name == name))) { throw UnknownOperation(call: call, scope: scope); }
         return new(name, call.Arguments.Select(selector: (a, i) => Expression(a.Value, scope,
-            name == "hash" ? SdfShadeType.UInt3 :
-            ((((name is "lattice" or "latticeGradient" or "lines" or "cells" or "cellBorder" or "cellBorderGradient") && (i == 1)) || name == "xor") ? SdfShadeType.UInt :
-            name == "select" && i > 0 ? expected : null))).ToArray());
+            ((name == "hash") ? SdfShadeType.UInt3 :
+            ((((name is "lattice" or "latticeGradient" or "lines" or "cells" or "cellBorder" or "cellBorderGradient") && (i == 1)) || (name == "xor")) ? SdfShadeType.UInt :
+            (((name == "select") && (i > 0)) ? expected : null))))).ToArray());
     }
     // A call whose name is no shade operation: a value that hides a function of the name (a template parameter or a `let`
     // beside a top-level `function`), a document builtin that only computes at compile time, or a misspelling.
@@ -463,7 +599,7 @@ internal sealed class WorldShadeLowering {
                 _ => null,
             });
         }
-        if (DocumentLowering.ValueCalledAsFunction(call: call, scope: scope, valueIs: valueIs, where: Where(call)) is { } clash) {
+        if (DocumentLowering.ValueCalledAsFunction(call: call, scope: scope, valueIs: valueIs, where: Where(expression: call)) is { } clash) {
             return new(code: "PUCK126", message: clash);
         }
         var near = DocumentNearestNames.Suggestion(name: call.Name, candidates: SdfShadeOps.Table.Select(selector: o => o.Name).Concat(second: Spellings.Keys));
@@ -471,8 +607,8 @@ internal sealed class WorldShadeLowering {
         return new(code: "PUCK126", message: ((DocumentBuiltins.Names.Contains(item: call.Name) || (call.Name is "reduce" or "map" or "range"))
             ? DiagnosticText.Compose(
                 fix: "Use it only in a structural argument, such as a loop's range, or write the arithmetic with the shade operations",
-                problem: $"'{call.Name}'{Where(call)} is a document function that runs while the document compiles; a shade program has no operation of that name")
-            : $"{DiagnosticText.Compose(problem: $"A shade program has no operation or function named '{call.Name}'{Where(call)}")}{near}"));
+                problem: $"'{call.Name}'{Where(expression: call)} is a document function that runs while the document compiles; a shade program has no operation of that name")
+            : $"{DiagnosticText.Compose(problem: $"A shade program has no operation or function named '{call.Name}'{Where(expression: call)}")}{near}"));
     }
     // What a shade program has no word for, named: the construct as written, and the nearest spelling it admits.
     private static SdfShadeException Unwritable(ExpressionNode expression) {
@@ -489,47 +625,46 @@ internal sealed class WorldShadeLowering {
             _ => (ExpressionDescription.Of(expression: expression), "Rewrite it with the shade operations, names and numbers a shade program admits"),
         };
 
-        return new(code: "PUCK126", message: DiagnosticText.Compose(fix: fix, problem: $"A shade program has no word for {what}: '{ExpressionDescription.Quote(expression: expression)}'{Where((expression is UnaryExpressionNode { Span.Length: 0 } bare) ? bare.Operand : expression)}"));
+        return new(code: "PUCK126", message: DiagnosticText.Compose(fix: fix, problem: $"A shade program has no word for {what}: '{ExpressionDescription.Quote(expression: expression)}'{Where(expression: ((expression is UnaryExpressionNode { Span.Length: 0 } bare) ? bare.Operand : expression))}"));
     }
     // `gradient(point, q => height)`: the exact gradient of the height function at the point, which the shade compiler
     // differentiates (SdfShadeProgram's Differentiation). The function's parameter reads as the point it is
     // differentiated along; everything else it reads is held at its value there.
     private SdfShadeExpression Gradient(ExpressionNode point, ExpressionNode height, DocumentScope scope) {
-        var callee = (DocumentLowering.CallableOf(expression: height, scope: scope)
+        var callee = (DocumentLowering.CallableOf(builtinName: ShadeBuiltin, expression: height, scope: scope)
             ?? throw new SdfShadeException(code: "PUCK126", message: DiagnosticText.Compose(example: "'gradient(surface.position, q => shadeFbm(q * 4, uint(7)))'", fix: "Pass the height as a function of one point", problem: "A gradient's height is not a function of the point")));
 
-        if (callee.Parameters.Count != 1) {
+        if ((callee.Builtin is null) && (callee.Parameters.Count != 1)) {
             throw new SdfShadeException(code: "PUCK126", message: DiagnosticText.Compose(example: "'q => shadeFbm(q, seed)'", fix: "Write the height as a function of one point", problem: $"A gradient's height function takes {callee.Parameters.Count} parameters"));
         }
-        var constants = callee.Scope.Constants.With(name: callee.Parameters[0].Name, value: new Variable());
+        var call = new CallExpressionNode((callee.Builtin ?? "height"), [new ArgumentNode(null, new Variable())], height.Offset, height.Length, height.Line, height.Column);
 
-        return new("gradient", [Expression(point, scope), Expression(callee.Body, Within(callee: callee, constants: constants), SdfShadeType.Float)]);
+        return new("gradient", [Expression(point, scope), Apply(call: call, callee: callee, expected: SdfShadeType.Float, scope: scope)]);
     }
-    // The scope a function's body lowers in: its own scope with its parameters bound as `constants`. A lambda's keeps the
-    // locals it captured (the parameters of the document function that wrote it), which a scope of new constants alone
-    // would drop; a local reads ahead of a constant, so a parameter that shares a captured local's name is refused rather
-    // than silently reading the local.
-    private static DocumentScope Within(DocumentCallable callee, DocumentBindings<ExpressionNode> constants) {
-        if (!callee.Captures) { return callee.Scope.WithConstants(invocationConstants: constants); }
-        if (callee.Parameters.FirstOrDefault(predicate: parameter => callee.Scope.Locals.ContainsKey(key: parameter.Name)) is { } shadowed) {
-            throw new SdfShadeException(code: "PUCK126", message: DiagnosticText.Compose(fix: $"Rename the parameter '{shadowed.Name}'", problem: $"A shade function's parameter '{shadowed.Name}' has the name of a value it captures"));
-        }
-        return callee.Scope.WithConstants(invocationConstants: constants).WithLocals(lambdaLocals: callee.Scope.Locals);
+    private SdfShadeExpression Apply(CallExpressionNode call, DocumentCallable callee, DocumentScope scope, SdfShadeType? expected) {
+        if (callee.Builtin is not null) { return Expression(callee.BuiltinCall(call: call), scope, expected); }
+        return ((DocumentLowering.BindCall(call, callee, scope, static (argument, lexical) => new Bound(Scope: lexical, Source: argument)) is { } body)
+            ? DocumentLowering.InlineCall(call, callee, scope, () => Expression(callee.Body, body, expected), Literal(JsonValue.Create(0)))
+            : Literal(JsonValue.Create(0)));
     }
     // A compile-time reduce over a structural array unrolls into one expression: the running value is the shade
     // expression folded so far and each item enters as its value, so `reduce(range(0, octaves), ...)` lowers to the
     // program the hand-unrolled sum would (ergonomic is optimal).
-    private SdfShadeExpression Reduce(CallExpressionNode fold, LambdaExpressionNode step, DocumentScope scope, SdfShadeType? expected) {
-        var items = (DocumentLowering.EvaluateValue(RequireStructural(expression: fold.Arguments[0].Value, scope: scope), scope) as JsonArray)
-            ?? throw new SdfShadeException(code: "PUCK127", message: DiagnosticText.Compose(example: "'reduce(range(0, octaves), 0, (sum, i) => ...)'", fix: "Reduce over an array the compiler knows, such as a range of structural numbers", problem: "A shade 'reduce' runs over something that is not an array known when the program is compiled"));
+    private SdfShadeExpression Reduce(CallExpressionNode fold, DocumentCallable step, DocumentScope scope, SdfShadeType? expected) {
+        if ((step.Builtin is null) && (step.Parameters.Count != 2)) {
+            throw new SdfShadeException(code: "PUCK126", message: "A shade 'reduce' function takes the running value and the item.");
+        }
+        var items = ((DocumentLowering.EvaluateValue(RequireStructural(expression: fold.Arguments[0].Value, scope: scope), scope) as JsonArray)
+            ?? throw new SdfShadeException(code: "PUCK127", message: DiagnosticText.Compose(example: "'reduce(range(0, octaves), 0, (sum, i) => ...)'", fix: "Reduce over an array the compiler knows, such as a range of structural numbers", problem: "A shade 'reduce' runs over something that is not an array known when the program is compiled")));
         var running = Expression(fold.Arguments[1].Value, scope, expected);
-        var callee = DocumentLowering.CallableOf(expression: step, scope: scope)!;
 
         foreach (var value in items) {
             var held = new Bound(fold.Arguments[1].Value, scope);
-            held.Values.Add(0, running);
-            var constants = scope.Constants.With(first: step.Parameters[0], firstValue: held, second: step.Parameters[1], secondValue: Structural.Syntax(value: value));
-            running = Expression(step.Body, Within(callee: callee, constants: constants), expected);
+
+            held.Values.Add(key: 0, value: running);
+            var call = fold with { Name = (step.Builtin ?? "reduce step"), Arguments = [new(null, held), new(null, PuckPrinter.ValueSyntax(value: value))] };
+
+            running = Apply(call: call, callee: step, expected: expected, scope: scope);
         }
         return running;
     }
@@ -537,19 +672,18 @@ internal sealed class WorldShadeLowering {
     // answers false when the expression reads anything the program supplies at run time.
     private bool TryStructuralLiteral(ExpressionNode expression, DocumentScope scope, SdfShadeType? expected, out SdfShadeExpression literal) {
         literal = null!;
-        if (Qualified(node: expression) is { } name && SdfShadeOps.Inputs.Any(predicate: i => i.Name.StartsWith(value: name, comparisonType: StringComparison.Ordinal))) { return false; }
+        if ((Qualified(node: expression) is { } name) && SdfShadeOps.Inputs.Any(predicate: i => i.Name.StartsWith(comparisonType: StringComparison.Ordinal, value: name))) { return false; }
         JsonNode? value;
+
         try {
             // A name the program reads at run time evaluates to its own text, which an index would take a character of.
             if ((expression is IndexExpressionNode { Target: var indexed }) && (DocumentLowering.EvaluateValue(RequireStructural(expression: indexed, scope: scope), scope) is JsonValue { } text) && text.TryGetValue<string>(value: out _)) {
                 return false;
             }
             value = DocumentLowering.EvaluateValue(RequireStructural(expression: expression, scope: scope), scope);
-        }
-        catch (SdfShadeException) { return false; }
-        catch (DocumentEvaluationException) { return false; }
+        } catch (SdfShadeException) { return false; } catch (DocumentEvaluationException) { return false; }
         if (value is not (JsonValue or JsonArray)) { return false; }
-        literal = Literal(value, expected);
+        literal = Literal(expected: expected, node: value);
         return true;
     }
     private static string? Qualified(ExpressionNode node) => node switch {
@@ -602,7 +736,7 @@ internal sealed class WorldShadeLowering {
 
         return new("constant", Type: type, Bits: bits);
     }
-    private static ExpressionNode RequireStructural(ExpressionNode expression, DocumentScope scope) => new Structural(scope: scope, visiting: new(ReferenceEqualityComparer.Instance)).Apply(expression: expression);
+    private static ExpressionNode RequireStructural(ExpressionNode expression, DocumentScope scope) => new Structural(scope: scope, visiting: new(comparer: ReferenceEqualityComparer.Instance)).Apply(expression: expression);
 
     // Reuse the language's syntax traversal and value evaluator. A let retains its lexical source for structural
     // evaluation, while the shade expression keeps binary32 folding and runtime slots for presentation arithmetic.
@@ -612,9 +746,9 @@ internal sealed class WorldShadeLowering {
         protected override ExpressionNode RewriteExpression(ExpressionNode expression) {
             if (expression is Variable) { throw new SdfShadeException(code: "PUCK130", message: DiagnosticText.Compose(fix: "Use the height's point only in the height's arithmetic", problem: "A gradient's point is used where it would shape the program (a loop range, a shape descriptor or a lane selector)")); }
             if (expression is Runtime) { throw new SdfShadeException(code: "PUCK130", message: DiagnosticText.Compose(fix: "Mark the parameter 'structural' in the template's parameter list, so the compiler knows its value", problem: "A runtime parameter is used where it would shape the program (a loop range, a shape descriptor or a lane selector)")); }
-            if (expression is Bound bound) { return new Structural(scope: bound.Scope, visiting: visiting).Apply(expression: bound.Source); }
+            if (expression is DocumentBoundExpression bound) { return new Structural(scope: bound.Scope, visiting: visiting).Apply(expression: bound.Source); }
             if (expression is IdentifierExpressionNode id) {
-                if (scope.Locals.TryGetValue(key: id.Name, value: out var local)) { return Syntax(value: local); }
+                if (scope.Locals.TryGetValue(key: id.Name, value: out var local)) { return PuckPrinter.ValueSyntax(value: local); }
                 if (scope.TryGetExpression(id.Name, out var source, out var lexical)) {
                     if (!visiting.Add(item: source!)) { throw new SdfShadeException(code: "PUCK128", message: DiagnosticText.Compose(fix: "Define the binding from other values", problem: $"The structural binding '{id.Name}' reads itself")); }
                     try { return new Structural(scope: lexical, visiting: visiting).Apply(expression: source!); } finally { visiting.Remove(item: source!); }
@@ -623,13 +757,5 @@ internal sealed class WorldShadeLowering {
             return base.RewriteExpression(expression: expression);
         }
 
-        internal static ExpressionNode Syntax(JsonNode? value) => value switch {
-            JsonArray array => new ArrayExpressionNode(array.Select(selector: Syntax).ToArray()),
-            JsonObject record => new ObjectExpressionNode(record.Select(selector: p => new PropertyNode(p.Key, Syntax(value: p.Value))).ToArray()),
-            JsonValue scalar when scalar.TryGetValue<string>(value: out var text) => new LiteralExpressionNode(text),
-            JsonValue scalar when scalar.TryGetValue<bool>(value: out var boolean) => new LiteralExpressionNode(boolean),
-            null => new LiteralExpressionNode(null),
-            _ => new LiteralExpressionNode(decimal.Parse(value.ToString(), CultureInfo.InvariantCulture)),
-        };
     }
 }

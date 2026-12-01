@@ -150,15 +150,7 @@ public static partial class WorldDocumentEmitter {
                     }
                     break;
                 case ExpressionStatementNode { IsUse: false, Expression: CallExpressionNode call } when (scope.Templates.TryGetValue(key: call.Name, value: out var template) && !template.IsModule): {
-                        var stamped = new List<(StatementNode Statement, DocumentScope Scope)>();
-
-                        DocumentLowering.ExpandTemplate(
-                            call: call,
-                            scope: scope,
-                            sink: (body, _, invocation) => stamped.Add(item: (body, invocation)),
-                            target: new JsonObject()
-                        );
-                        foreach (var (body, invocation) in stamped) {
+                        foreach (var (body, invocation) in DocumentLowering.ExpandTemplateStatements(call, scope, initializeInvocation: null)) {
                             foreach (var nested in GroupMembers(scope: invocation, statements: [body])) {
                                 yield return nested;
                             }
@@ -183,7 +175,7 @@ public static partial class WorldDocumentEmitter {
         DocumentScope scope,
         RuleScopeContext? parentContext
     ) {
-        RefuseLateLocals(statements: statements, scope: scope, afterGate: headerWhen is not null);
+        RefuseLateLocals(afterGate: (headerWhen is not null), scope: scope, statements: statements);
         var locals = new List<JsonObject>();
         var gate = (parentContext?.Gate?.DeepClone() as JsonObject);
         var properties = new Dictionary<string, JsonNode?>(comparer: StringComparer.Ordinal);

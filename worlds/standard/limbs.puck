@@ -224,7 +224,8 @@ template guardRun(label, from, to, side, material, height = 0.75, radius = 0.07,
     shape Box $"{label}-post" {
       detail: true
       material: postMaterial
-      position: (((from + (flat * (postWidth * 0.6))) + [0, (((height - (radius * 0.5)) - sink) / 2), 0]) * [-1, 1, -1])
+      position: (((from + (flat * (postWidth * 0.6))) + [0, (((height - (radius * 0.5)) - sink) / 2), 0]) *
+        [-1, 1, -1])
       rotation: (turnAlong(flat) * [-1, 1, -1, 1])
       scale [(postWidth / 2), (((height - (radius * 0.5)) + sink) / 2), (postWidth / 2)]
       rounding: 0.014

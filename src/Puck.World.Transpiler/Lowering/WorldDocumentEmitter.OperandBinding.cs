@@ -39,7 +39,6 @@ public static partial class WorldDocumentEmitter {
             ? operand
             : PuckParser.RebuildOperand(atoms: [.. operand.Atoms.Select(selector: static atom => atom.Value), .. binder.InlinedAtoms], original: operand, syntax: folded));
     }
-
     // A rule template's parameter stands for its argument's expression (DocumentScope.BindArgument), which the document
     // evaluator reads as a value: a name it does not bind is text, so an argument naming the calling rule's local
     // (`holodeckSet(live: want)`) or a reserved binding (`holodeckShow(pool: $each, …)`) would read as the text `want`
@@ -73,7 +72,7 @@ public static partial class WorldDocumentEmitter {
     }
     // A rule template parameter's argument as rule syntax, with the scope it was written in.
     private static (OperandExpressionNode Argument, DocumentScope Lexical)? ArgumentOf(string name, DocumentScope scope) {
-        if (!scope.RuleBinders.Contains(item: name) || scope.Locals.ContainsKey(key: name) || !scope.TryGetExpression(name, out var expression, out var lexical) || (expression is null)) {
+        if (!scope.RuleBinders.Contains(item: name) || scope.Locals.ContainsKey(key: name) || !scope.TryGetExpression(expression: out var expression, lexical: out var lexical, name: name) || (expression is null)) {
             return null;
         }
         var argument = PuckParser.CreateOperand(expression: expression, form: DocumentValueForm.Expression);
@@ -88,57 +87,33 @@ public static partial class WorldDocumentEmitter {
         // The atoms an inlined function body or default brought, numbered after the operand's own.
         internal IReadOnlyList<InterpolatedStringNode> InlinedAtoms => m_inlinedAtoms;
 
-        // Splices each call of a value function (DocumentLowering.FunctionNamed) into the operand: its body with each
-        // parameter replaced by its argument's syntax (or its default's), so the rule program is the expression written
-        // out. Names the body reads that are not its parameters resolve where the call is, like any operand name.
+        // Keep ordinary rule syntax in its own tree. Project authored calls into the shared inliner and bring back
+        // their expanded syntax, numbering the interpolated atoms after those already in the operand.
         internal Syntax.SyntaxNode Inline(Syntax.SyntaxNode node, OperandExpressionNode operand) {
-            return (CallsFunction(node: node) ? Splice(current: node) : node);
-
-            Syntax.SyntaxNode Splice(Syntax.SyntaxNode current) => (((current is Syntax.SourceCall call) && (DocumentLowering.FunctionNamed(name: call.Name, scope: scope) is { } function))
-                ? Expand(call: call, function: function)
-                : Syntax.MapSourceChildren(map: Splice, node: current));
-            Syntax.SyntaxNode Expand(Syntax.SourceCall call, FunctionExpressionNode function) {
-                if (DocumentLowering.BindFunctionArguments(argumentNames: [.. call.Arguments.Select(selector: static argument => argument.Name)], name: call.Name, parameters: function.Parameters, scope: scope, span: operand.Span) is not { } bound) {
-                    return new Syntax.Literal(Value: 0m);
-                }
-                if (DocumentLowering.RefuseSplicingPassedFunction(function: function, name: call.Name, scope: scope, span: operand.Span)) {
-                    return new Syntax.Literal(Value: 0m);
-                }
-                return DocumentLowering.ExpandFunction(
-                    expand: () => {
-                        var arguments = new Dictionary<string, Syntax.SyntaxNode>(comparer: StringComparer.Ordinal);
-
-                        for (var at = 0; (at < bound.Length); at++) {
-                            arguments[function.Parameters[at].Name] = ((bound[at] >= 0)
-                                ? Splice(current: call.Arguments[bound[at]].Value)
-                                : Convert(expression: function.Parameters[at].DefaultValue!));
-                        }
-                        return Splice(current: Substitute(arguments: arguments, node: Convert(expression: function.Body)));
-                    },
-                    function: function,
-                    name: call.Name,
-                    refused: ((Syntax.SyntaxNode)new Syntax.Literal(Value: 0m)),
-                    scope: scope,
-                    span: operand.Span
-                );
+            if ((node is not Syntax.SourceLet) && ((node is not Syntax.SourceCall call) || !MayInline(call: call))) {
+                return Syntax.MapSourceChildren(map: child => Inline(node: child, operand: operand), node: node);
             }
-            // The compile-time expression as operand syntax, its atoms numbered after those already spliced in.
-            Syntax.SyntaxNode Convert(ExpressionNode expression) {
-                var converted = PuckParser.CreateOperand(expression: expression, form: DocumentValueForm.Expression);
+            var expression = PuckParser.OperandSource(node: node, operand: operand);
+            var inlined = DocumentLowering.InlineFunctions(expression: expression, scope: scope);
 
-                if (converted.Syntax is not { } tree) {
-                    Refuse(message: $"'{converted.Text}' {converted.SyntaxError}", span: operand.Span);
-                    return new Syntax.Literal(Value: 0m);
-                }
-                var offset = (operand.Atoms.Count + m_inlinedAtoms.Count);
+            if (ReferenceEquals(objA: inlined, objB: expression)) { return node; }
+            var converted = PuckParser.CreateOperand(expression: inlined, form: DocumentValueForm.Expression);
 
-                m_inlinedAtoms.AddRange(collection: converted.Atoms.Select(selector: static atom => atom.Value));
-                return Renumber(node: tree, offset: offset);
+            if (converted.Syntax is not { } tree) {
+                Refuse(message: $"'{converted.Text}' {converted.SyntaxError}", span: operand.Span);
+                return new Syntax.Literal(Value: 0m);
             }
+            var offset = (operand.Atoms.Count + m_inlinedAtoms.Count);
+
+            m_inlinedAtoms.AddRange(collection: converted.Atoms.Select(selector: static atom => atom.Value));
+            return Renumber(node: tree, offset: offset);
         }
 
-        private bool CallsFunction(Syntax.SyntaxNode node) => (((node is Syntax.SourceCall call) && (DocumentLowering.FunctionNamed(name: call.Name, scope: scope) is not null)) ||
-            Syntax.SourceChildren(node: node).Any(predicate: CallsFunction));
+        private bool MayInline(Syntax.SourceCall call) => ((!IsRuntimeName(name: call.Name) && scope.Constants.ContainsKey(key: call.Name) &&
+            DocumentLowering.IsCallable(new IdentifierExpressionNode(call.Name), scope)) ||
+            (ListFolds.Shaped(arguments: call.Arguments.Count, name: call.Name, secondIsLambda: true) &&
+                ((call.Arguments[1].Value is Syntax.SourceName or Syntax.SourceAccess or Syntax.SourceCall) ||
+                 ((call.Name == "first") && (call.Arguments.Count == 4) && (call.Arguments[2].Value is not Syntax.SourceLambda)))));
         // A parameter's every bare reading becomes its argument, grouped unless the argument is a primary, so an
         // argument's operators keep their own precedence; a lambda binder or a let of the same name shadows it.
         private static Syntax.SyntaxNode Substitute(Syntax.SyntaxNode node, IReadOnlyDictionary<string, Syntax.SyntaxNode> arguments) => node switch {
@@ -147,7 +122,10 @@ public static partial class WorldDocumentEmitter {
             // `row[expression]` would be, never as the retired `row[(expression)]`.
             Syntax.SourceIndex { Index: Syntax.SourceName { Quoted: false } key } index when arguments.TryGetValue(key: key.Name, value: out var keyArgument) =>
                 index with { Target = Substitute(arguments: arguments, node: index.Target), Index = ((keyArgument is Syntax.SourceGroup group) ? group.Value : keyArgument) },
-            Syntax.SourceLambda lambda when arguments.ContainsKey(key: lambda.Binder) => lambda with { Body = Substitute(arguments: Without(arguments: arguments, name: lambda.Binder), node: lambda.Body) },
+            Syntax.SourceLambda lambda => lambda with {
+                Body = Substitute(arguments: arguments
+                .Where(predicate: pair => ((pair.Key != lambda.Binder) && !lambda.AdditionalParameters.Contains(value: pair.Key))).ToDictionary(comparer: StringComparer.Ordinal), node: lambda.Body),
+            },
             Syntax.SourceLet let when arguments.ContainsKey(key: let.Name) => let with { Value = Substitute(arguments: arguments, node: let.Value), Body = Substitute(arguments: Without(arguments: arguments, name: let.Name), node: let.Body) },
             _ => Syntax.MapSourceChildren(map: child => Substitute(arguments: arguments, node: child), node: node),
         };
@@ -304,6 +282,7 @@ public static partial class WorldDocumentEmitter {
             }
             // The number WriteValue would write for the binding, read back from the same text.
             var text = (scalar.TryGetValue<string>(value: out var written) ? written : scalar.ToJsonString());
+
             return (scalar.TryGetValue<bool>(value: out var flag) ? (flag ? 1m : 0m)
                 : (decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) ? parsed : null));
         }
@@ -316,6 +295,7 @@ public static partial class WorldDocumentEmitter {
             }
             return (((left, right) is (Syntax.Literal, Syntax.Literal)) ? FoldKindFree(node: new Syntax.Binary(Left: left, Operator: operation, Right: right)) : null);
         }
+
         // The literal an operator over literals folds to in every numeric kind, or null where a kind decides it.
         private static Syntax.Literal? FoldKindFree(Syntax.SyntaxNode node) => ((
             Syntax.TryParse(error: out _, program: out var program, text: Syntax.PrintSyntax(atom: static _ => "0", syntax: node)) &&
@@ -401,12 +381,16 @@ public static partial class WorldDocumentEmitter {
                 case Syntax.SourceCall call:
                     WriteCall(call: call, operand: operand);
                     break;
-                case Syntax.SourceLambda lambda:
+                case Syntax.SourceLambda { AdditionalParameters.Count: 0 } lambda:
                     var previous = m_binder;
                     m_binder = lambda.Binder;
                     m_text.Append(value: lambda.Binder).Append(value: " -> ");
                     Write(lambda.Body, DocumentValueForm.Expression, operand);
                     m_binder = previous;
+                    break;
+                case Syntax.SourceLambda:
+                    Refuse(message: "A runtime rule fold takes one parameter for the cell.", span: operand.Span);
+                    m_text.Append(value: '0');
                     break;
                 // Expand leaves a list only where nothing folds it, and no rule value holds one.
                 case Syntax.SourceList or Syntax.SourceLet:
@@ -664,28 +648,11 @@ public static partial class WorldDocumentEmitter {
                 }
             }
         }
-        private ExpressionNode ToCompileTime(Syntax.SyntaxNode node, OperandExpressionNode operand) => node switch {
-            Syntax.SourceGroup group => ToCompileTime(node: group.Value, operand: operand),
-            Syntax.Literal literal => new LiteralExpressionNode(literal.Value, Offset: operand.Offset, Length: operand.Length, Line: operand.Line, Column: operand.Column),
-            Syntax.SourceName { Quoted: false, Name: "true" } => new LiteralExpressionNode(true),
-            Syntax.SourceName { Quoted: false, Name: "false" } => new LiteralExpressionNode(false),
-            Syntax.SourceName { Quoted: true } name => new LiteralExpressionNode(name.Name),
-            Syntax.SourceName name => new IdentifierExpressionNode(name.Name, Offset: operand.Offset, Length: operand.Length, Line: operand.Line, Column: operand.Column),
-            Syntax.SourceString text => new LiteralExpressionNode(text.Value),
-            Syntax.SourceAtom atom => AtomAt(index: atom.Index, operand: operand),
-            Syntax.SourceAccess access when ((QualifiedName.From(syntax: access)?.ToString() is { } qualified) && scope.TryReadBinding(qualified, out _)) => new IdentifierExpressionNode(qualified),
-            Syntax.SourceAccess access when (InstanceName(node: access) is { } instanceName) => new LiteralExpressionNode(instanceName),
-            Syntax.SourceAccess access => new IndexExpressionNode(ToCompileTime(node: access.Target, operand: operand), new LiteralExpressionNode(access.Member)),
-            Syntax.SourceIndex index => new IndexExpressionNode(ToCompileTime(node: index.Target, operand: operand), ToCompileTime(node: index.Index, operand: operand)),
-            Syntax.Unary unary => new UnaryExpressionNode(unary.Operator, ToCompileTime(node: unary.Operand, operand: operand)),
-            Syntax.Binary binary => new BinaryExpressionNode(ToCompileTime(node: binary.Left, operand: operand), binary.Operator, ToCompileTime(node: binary.Right, operand: operand)),
-            Syntax.Ternary ternary => new ConditionalExpressionNode(ToCompileTime(node: ternary.Condition, operand: operand), ToCompileTime(node: ternary.WhenTrue, operand: operand), ToCompileTime(node: ternary.WhenFalse, operand: operand)),
-            Syntax.SourceCall call => new CallExpressionNode(call.Name, [.. call.Arguments.Select(selector: argument => new ArgumentNode(argument.Name, ToCompileTime(node: argument.Value, operand: operand)))]),
-            Syntax.SourceList list => new ArrayExpressionNode([.. list.Items.Select(selector: item => ToCompileTime(node: item, operand: operand))]),
-            Syntax.SourceLambda lambda => new LambdaExpressionNode([lambda.Binder], ToCompileTime(node: lambda.Body, operand: operand)),
-            Syntax.SourceLet let => new LetExpressionNode(let.Name, ToCompileTime(node: let.Value, operand: operand), ToCompileTime(node: let.Body, operand: operand)),
-            _ => RefuseCompileTime(operand: operand),
-        };
+        private ExpressionNode ToCompileTime(Syntax.SyntaxNode node, OperandExpressionNode operand) => PuckParser.OperandSource(
+            operand, node, atomAt: index => AtomAt(index: index, operand: operand), readAccess: access =>
+                (((QualifiedName.From(syntax: access)?.ToString() is { } qualified) && scope.TryReadBinding(qualified, out _))
+                    ? new IdentifierExpressionNode(qualified)
+                    : ((InstanceName(node: access) is { } instance) ? new LiteralExpressionNode(instance) : null)), readValues: true);
         private LiteralExpressionNode RefuseCompileTime(OperandExpressionNode operand) {
             Refuse(message: DiagnosticText.Compose(fix: "Index with a literal or a 'let' constant, or use '[...]' with a runtime expression where a row is read", problem: "A compile-time access is indexed by something the compiler cannot evaluate"), span: operand.Span);
             return new LiteralExpressionNode(0m);

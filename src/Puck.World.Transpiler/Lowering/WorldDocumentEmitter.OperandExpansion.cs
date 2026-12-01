@@ -28,7 +28,7 @@ public static partial class WorldDocumentEmitter {
         private static bool FoldShaped(Syntax.SourceCall call) => ListFolds.Shaped(
             arguments: call.Arguments.Count,
             name: call.Name,
-            secondIsLambda: ((call.Arguments.Count > 1) && (call.Arguments[1].Value is Syntax.SourceLambda))
+            secondIsLambda: ((call.Arguments.Count > 1) && (call.Arguments[1].Value is Syntax.SourceLambda { AdditionalParameters.Count: 0 }))
         );
         // A fold of ListFolds' shape whose list the compiler knows, unrolled; null for any other call, which a rule's
         // own fold over a row's cells (`count(pile)`, `any(row, x -> x > 0)`) is.
@@ -50,8 +50,8 @@ public static partial class WorldDocumentEmitter {
                 return new Syntax.Literal(Value: 0m);
             }
             var first = (call.Name == "first");
-            var term = (Syntax.SourceLambda)arguments[1].Value;
-            var value = ((first && (arguments.Count == 4)) ? (arguments[2].Value as Syntax.SourceLambda) : null);
+            var term = ((Syntax.SourceLambda)arguments[1].Value);
+            var value = ((first && (arguments.Count == 4) && (arguments[2].Value is Syntax.SourceLambda { AdditionalParameters.Count: 0 } projection)) ? projection : null);
 
             if (first && (((arguments.Count == 4) && (value is null)) || (arguments[^1].Value is Syntax.SourceLambda))) {
                 Refuse(message: DiagnosticText.Compose(
@@ -95,6 +95,7 @@ public static partial class WorldDocumentEmitter {
             // spelling, which Fold never folds.
             FoldTerm Term(Syntax.SyntaxNode written) => new(Instructions: 1, Node: ((call.Name is "minimum" or "maximum") ? written : Fold(node: written, operand: operand)), Written: written);
         }
+
         private Dictionary<Syntax.SyntaxNode, string>? m_overflows;
 
         // The operand's folded tree, or a refused zero when a fold too long for any program reaches it.
@@ -116,6 +117,7 @@ public static partial class WorldDocumentEmitter {
             static bool Reaches(Syntax.SyntaxNode node, Syntax.SyntaxNode placeholder) => (ReferenceEquals(objA: node, objB: placeholder) ||
                 Syntax.SourceChildren(node: node).Any(predicate: child => Reaches(node: child, placeholder: placeholder)));
         }
+
         // The list a fold's first argument stands for, when the compiler knows it: a list written out, a binding holding
         // a list, a collection builtin's result (range, map, concat and the rest), or a read of a list through a
         // compile-time record. Anything else (a row, a runtime name) is null.
@@ -132,7 +134,6 @@ public static partial class WorldDocumentEmitter {
 
             return (known ? (DocumentLowering.LowerValue(ToCompileTime(node: node, operand: operand), scope) as JsonArray) : null);
         }
-
         // `let name = value in body`. A value the compiler knows binds as a fold's element does; any other value is
         // written in place of the name, which it may be only where the hand-written expression would hold it once,
         // or where it is a plain read, so the program never evaluates the value more often than the author did.
@@ -156,7 +157,7 @@ public static partial class WorldDocumentEmitter {
         // How many times the body reads the name where it is not shadowed.
         private static int Reads(string name, Syntax.SyntaxNode node) => node switch {
             Syntax.SourceName { Quoted: false } read => ((read.Name == name) ? 1 : 0),
-            Syntax.SourceLambda lambda when (lambda.Binder == name) => 0,
+            Syntax.SourceLambda lambda when ((lambda.Binder == name) || lambda.AdditionalParameters.Contains(value: name)) => 0,
             Syntax.SourceLet let when (let.Name == name) => Reads(name: name, node: let.Value),
             _ => Syntax.SourceChildren(node: node).Sum(selector: child => Reads(name: name, node: child)),
         };
@@ -188,7 +189,6 @@ public static partial class WorldDocumentEmitter {
             Syntax.SourceCall call => (DocumentBuiltins.Names.Contains(item: call.Name) && call.Arguments.All(predicate: argument => IsCompileTime(node: argument.Value))),
             _ => false,
         };
-
         // The body with the compile-time value in place of the name: a bare reading becomes ElementSyntax, a read
         // through a record or list the value holds reads at compile time as far as its keys are known, and an
         // interpolated string reading the name is lowered with the name bound. A lambda or let binding the same name
@@ -202,7 +202,7 @@ public static partial class WorldDocumentEmitter {
                     Spelled(read: ReadThrough(node: current)),
                 Syntax.SourceAtom atom when ReadsName(expression: AtomAt(index: atom.Index, operand: operand), name: name) =>
                     ElementSyntax(operand: operand, value: DocumentLowering.LowerValue(AtomAt(index: atom.Index, operand: operand), scope.WithLocal(name: name, value: value))),
-                Syntax.SourceLambda lambda when (lambda.Binder == name) => lambda,
+                Syntax.SourceLambda lambda when ((lambda.Binder == name) || lambda.AdditionalParameters.Contains(value: name)) => lambda,
                 Syntax.SourceLet let when (let.Name == name) => let with { Value = Rebind(current: let.Value) },
                 _ => Syntax.MapSourceChildren(map: Rebind, node: current),
             };
@@ -284,8 +284,8 @@ public static partial class WorldDocumentEmitter {
             }
         }
         // Whether an interpolated string's holes read the name.
-        private static bool ReadsName(SyntaxNode expression, string name) => ((expression is IdentifierExpressionNode identifier) && (identifier.Name == name)) ||
-            expression.Children().Any(predicate: child => ReadsName(expression: child, name: name));
+        private static bool ReadsName(SyntaxNode expression, string name) => (((expression is IdentifierExpressionNode identifier) && (identifier.Name == name)) ||
+            expression.Children().Any(predicate: child => ReadsName(expression: child, name: name)));
 
         // A part of a fold's chain: its syntax folded as Fold folds it (null once the chain outgrows every program),
         // the fewest postfix instructions it compiles to (one per operator and per term, since each emits at least
@@ -306,10 +306,10 @@ public static partial class WorldDocumentEmitter {
                 ? Overflow
                 : ((FoldBinary(left: leftNode, operation: symbol, right: rightNode) is { } folded)
                     ? new(Instructions: 1, Node: folded)
-                    : Step(instructions: (1 + left.Instructions + right.Instructions), node: new Syntax.Binary(Left: leftNode, Operator: symbol, Right: rightNode))));
+                    : Step(instructions: ((1 + left.Instructions) + right.Instructions), node: new Syntax.Binary(Left: leftNode, Operator: symbol, Right: rightNode))));
             public override FoldTerm Call(string name, FoldTerm left, FoldTerm right) => (((left.Node is not { } leftNode) || (right.Node is not { } rightNode))
                 ? Overflow
-                : Step(instructions: (1 + left.Instructions + right.Instructions), node: new Syntax.SourceCall(Arguments: [new Syntax.SourceArgument(Name: null, Value: leftNode), new Syntax.SourceArgument(Name: null, Value: rightNode)], Name: name)));
+                : Step(instructions: ((1 + left.Instructions) + right.Instructions), node: new Syntax.SourceCall(Arguments: [new Syntax.SourceArgument(Name: null, Value: leftNode), new Syntax.SourceArgument(Name: null, Value: rightNode)], Name: name)));
             public override FoldTerm Choice(FoldTerm condition, FoldTerm whenTrue, FoldTerm whenFalse) {
                 if ((condition.Node is not { } test) || (whenTrue.Node is not { } chosen) || (whenFalse.Node is not { } otherwise)) {
                     return Overflow;
@@ -320,7 +320,7 @@ public static partial class WorldDocumentEmitter {
                     Syntax.Literal => new(Instructions: 1, Node: folded),
                     _ when ReferenceEquals(objA: folded, objB: chosen) => whenTrue,
                     _ when ReferenceEquals(objA: folded, objB: otherwise) => whenFalse,
-                    _ => Step(instructions: (1 + condition.Instructions + whenTrue.Instructions + whenFalse.Instructions), node: folded),
+                    _ => Step(instructions: (((1 + condition.Instructions) + whenTrue.Instructions) + whenFalse.Instructions), node: folded),
                 };
             }
             public override bool IsTruth(FoldTerm term) => BooleanSyntax(node: (term.Written ?? term.Node)!);

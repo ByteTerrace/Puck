@@ -212,11 +212,11 @@ public static class CartridgeOperand {
     public static bool ReadsState(ExpressionNode expression, DocumentScope scope) {
         ArgumentNullException.ThrowIfNull(expression);
         ArgumentNullException.ThrowIfNull(scope);
-        scope.Budget.Step(span: expression.Span);
+        using var evaluation = scope.Budget.Enter(span: expression.Span);
 
         return expression switch {
             // A dotted name (`drill.left`) reads a member of its head, so the head decides.
-            IdentifierExpressionNode name => (QualifiedName.Parse(text: name.Name).Head is var head && !scope.Constants.ContainsKey(key: head) && !scope.Locals.ContainsKey(key: head)),
+            IdentifierExpressionNode name => ((QualifiedName.Parse(text: name.Name).Head is var head) && !scope.Constants.ContainsKey(key: head) && !scope.Locals.ContainsKey(key: head)),
             BinaryExpressionNode binary => (ReadsState(expression: binary.Left, scope: scope) || ReadsState(expression: binary.Right, scope: scope)),
             ConditionalExpressionNode conditional => (ReadsState(expression: conditional.Condition, scope: scope) || ReadsState(expression: conditional.WhenTrue, scope: scope) || ReadsState(expression: conditional.WhenFalse, scope: scope)),
             UnaryExpressionNode unary => ReadsState(expression: unary.Operand, scope: scope),
@@ -258,7 +258,7 @@ public static class CartridgeOperand {
 
         bool Runtime(ExpressionNode node) => ReadsState(expression: node, scope: scope);
         string Spell(ExpressionNode node) {
-            scope.Budget.Step(span: node.Span);
+            using var evaluation = scope.Budget.Enter(span: node.Span);
 
             if (!Runtime(node: node)) {
                 var lowered = FromLoweredValue(
@@ -397,9 +397,9 @@ public static class CartridgeOperand {
         // An operand that calls a value function or reads a compile-time record is read as the expression it spells, so
         // the call inlines and its compile-time parts evaluate (FromExpression); any other operand is the text as
         // written.
-        return ((operand.Syntax is { } syntax) && CallsFunction(node: syntax)
+        return (((operand.Syntax is { } syntax) && CallsFunction(node: syntax))
             ? FromExpression(
-                expression: PuckParser.ParseExpression(source: operand.Text),
+                expression: PuckParser.OperandSource(node: syntax, operand: operand),
                 reason: out reason,
                 scope: scope
             )
@@ -413,7 +413,9 @@ public static class CartridgeOperand {
         // A call of a value function, or a member read from a compile-time record (`adaptation.gain`), needs the
         // document's evaluation; a bare name the substitution in FromText resolves.
         bool CallsFunction(ExpressionSpelling.SyntaxNode node) => (node switch {
-            ExpressionSpelling.SourceCall call when (DocumentLowering.FunctionNamed(name: call.Name, scope: scope) is not null) => true,
+            ExpressionSpelling.SourceCall call when (scope.Constants.ContainsKey(key: call.Name) &&
+                DocumentLowering.IsCallable(new IdentifierExpressionNode(call.Name), scope)) => true,
+            ExpressionSpelling.SourceLet let when DocumentLowering.IsCallable(PuckParser.OperandSource(operand, let.Value), scope) => true,
             ExpressionSpelling.SourceName { Quoted: false } name when name.Name.Contains(value: '.') => Bound(name: QualifiedName.Parse(text: name.Name).Head),
             ExpressionSpelling.SourceAccess { Target: ExpressionSpelling.SourceName root } => Bound(name: root.Name),
             _ => false,
