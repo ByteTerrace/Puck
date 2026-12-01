@@ -133,4 +133,24 @@ public class PrinterCommentPositionTests {
 
             """);
     }
+    [Fact]
+    public void ANegatedConditionalKeepsOuterCommentsOnce() {
+        const string Source = """
+            schema: "puck.world.definition.v1"
+
+            host {
+              // belongs outside the branch
+              if not false {
+                title: "Test"
+              }
+            }
+
+            """;
+
+        var once = PuckFormat.Format(source: Source);
+        var twice = PuckFormat.Format(source: once);
+
+        Assert.Equal(expected: Source, actual: once);
+        Assert.Equal(expected: once, actual: twice);
+    }
 }

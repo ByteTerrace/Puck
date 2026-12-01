@@ -1032,6 +1032,7 @@ public static partial class PuckParser {
         var condition = ParseExpression(context: context);
 
         SkipWhiteSpace(context: context);
+        var openOffset = cursor.Offset;
         if (!TryConsume(c: '{', context: context)) {
             throw CreateException(context: context, message: "Expected '{' starting an 'if' body");
         }
@@ -1061,7 +1062,7 @@ public static partial class PuckParser {
             cursor.ResetPosition(position: savedPosition);
         }
 
-        return new ConditionalStatementNode(condition, then, otherwise, startOffset, (cursor.Offset - startOffset), line, col);
+        return new ConditionalStatementNode(condition, then, otherwise, startOffset, (cursor.Offset - startOffset), line, col) { BodyOpenOffset = openOffset };
     }
     // The statements of a compile-time body after its opening brace, through its closing one. `body` parses one statement
     // where the body stands somewhere other than a document block; null parses document statements.

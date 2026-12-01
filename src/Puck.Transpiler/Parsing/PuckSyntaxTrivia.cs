@@ -734,7 +734,9 @@ public static class PuckSyntaxTrivia {
                         });
                     }
                 case ConditionalStatementNode branch: {
-                        var open = FindNext(from: ContentEnd(node: branch.Condition), limit: ContentEnd(node: branch), target: '{');
+                        var open = (((branch.BodyOpenOffset >= branch.Offset) && (branch.BodyOpenOffset < m_source.Length) && (m_source[branch.BodyOpenOffset] == '{'))
+                            ? branch.BodyOpenOffset
+                            : FindNext(from: Math.Max(val1: branch.Offset, val2: ContentEnd(node: branch.Condition)), limit: ContentEnd(node: branch), target: '{'));
                         var close = MatchDelimiter(open: open);
 
                         var (then, inner) = (((open < 0) || (close < 0))

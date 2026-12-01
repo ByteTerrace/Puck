@@ -295,10 +295,13 @@ public static partial class PuckParser {
         SkipWhiteSpace(context: context);
         var cursor = context.Scanner.Cursor;
 
+        var startOffset = cursor.Offset;
+
         if (TryMatchKeyword(context: context, keyword: "not")) {
+            var (notLine, notCol) = GetLineAndColumn(buffer: context.Scanner.Buffer, offset: startOffset);
             var negated = ParseInfixExpression(context: context, minimum: InfixLevel(symbol: "not"));
 
-            return new UnaryExpressionNode(Operator: "not", Operand: negated);
+            return new UnaryExpressionNode(Operator: "not", Operand: negated, Offset: startOffset, Length: (cursor.Offset - startOffset), Line: notLine, Column: notCol);
         }
         if (cursor.Current == '+') {
             throw CreateException(context: context, message: "'+' is not a prefix operator; a value is written without a sign");
@@ -312,8 +315,6 @@ public static partial class PuckParser {
         if ((cursor.Current != '~') && (char.IsDigit(c: next) || (next == '.'))) {
             return ParsePostfixExpression(context: context);
         }
-
-        var startOffset = cursor.Offset;
 
         var (line, col) = GetLineAndColumn(buffer: context.Scanner.Buffer, offset: startOffset);
         var op = cursor.Current.ToString();

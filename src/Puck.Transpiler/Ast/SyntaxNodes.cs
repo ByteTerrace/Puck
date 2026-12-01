@@ -714,7 +714,11 @@ public sealed partial record ConditionalStatementNode(
     Length,
     Line,
     Column
-);
+) {
+    /// <summary>Gets the source offset of the <c>{</c> that opened <see cref="Then"/>, or <c>-1</c> when constructed
+    /// synthetically without source text.</summary>
+    public int BodyOpenOffset { get; init; } = -1;
+}
 /// <summary>An index read: <c>target[index]</c>. An array takes a whole-number index, an object takes a string
 /// key.</summary>
 /// <param name="Target">The indexed expression.</param>
