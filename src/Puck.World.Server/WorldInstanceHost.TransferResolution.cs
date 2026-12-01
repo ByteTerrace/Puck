@@ -673,7 +673,9 @@ public sealed partial class WorldInstanceHost {
     // already running) — ApplyTransfer reads it to decide whether an empty destination is worth reaping
     // when every member's join fails. `source` is read only by the Resolved case; every other lifetime
     // resolves from `transfer.Destination` alone.
-    private bool TryResolveDestination(in PendingTransfer transfer, WorldInstance source, out WorldInstance? resolved, out string resolvedName, out bool spawned, out string reason) {
+    // A prepared document is the admission drawn for the destination's stable name: a persistent destination starts
+    // from it rather than reading the file again, and every other lifetime, whose name is minted here, reads its own.
+    private bool TryResolveDestination(in PendingTransfer transfer, WorldInstance source, out WorldInstance? resolved, out string resolvedName, out bool spawned, out string reason, PreparedInstanceDocument? prepared = null) {
         var destination = transfer.Destination;
 
         switch (destination.Lifetime) {
@@ -703,6 +705,7 @@ public sealed partial class WorldInstanceHost {
                 return ResolveByStableName(
                     name: destination.Name!,
                     documentPath: destination.DocumentPath!,
+                    prepared: (string.Equals(a: prepared?.Name, b: destination.Name, comparisonType: StringComparison.Ordinal) ? prepared : null),
                     retain: true,
                     resolved: out resolved,
                     resolvedName: out resolvedName,
@@ -747,7 +750,23 @@ public sealed partial class WorldInstanceHost {
                 return false;
         }
     }
-    private bool TryResolveWorldPeerCall(in PendingTransfer transfer, WorldInstance source, out WorldPeerCall authority, out string resolvedName, out bool spawned, out string reason) {
+    // The revision of a document an instance here runs from, by its exact resolved path (in name order, so the answer is
+    // the same on every run): what loading that file again would compose. Null when none runs from it.
+    private WorldDefinition? RunningSourceOf(string resolvedPath) {
+        foreach (var name in Names) {
+            var instance = m_instances[name];
+
+            if (instance.TryResolveCanonicalSourcePath(resolved: out var sourcePath) && string.Equals(a: sourcePath, b: resolvedPath, comparisonType: PuckPaths.Comparison)) {
+                return instance.Server.SourceRevision.Definition;
+            }
+        }
+        return null;
+    }
+    // Resolves where a transfer goes. Answers false with pending set while the destination's document is still being
+    // admitted off the pump: the caller queues the transfer again for a later drain.
+    private bool TryResolveWorldPeerCall(in PendingTransfer transfer, WorldInstance source, out WorldPeerCall authority, out string resolvedName, out bool spawned, out bool pending, out string reason) {
+        pending = false;
+        PreparedInstanceDocument? prepared = null;
         if (m_closedTransferInventory is { } inventory) {
             resolvedName = (transfer.Destination.Name ?? string.Empty);
             spawned = false;
@@ -803,25 +822,36 @@ public sealed partial class WorldInstanceHost {
             }
 
 
-            var neighbours = new WorldFileNeighbourResolver(
-                baseDirectory: () => WorldDocumentPaths.DirectoryOf(documentPath: resolvedPath),
-                catalogFingerprint: m_catalogFingerprint,
-                catalog: m_machineCatalog
-            );
+            // What the document holds decides whether its world is remote, and stands for a remote one until the
+            // authority's own document arrives. A document an instance here already runs from is the revision that
+            // instance took (a joining client's boot world is the document it joins); any other is admitted off the
+            // pump, and the transfer waits in the queue until its admission answers.
+            var identity = (transfer.Destination.Name ?? (transfer.Destination.Site ?? "remote"));
+            WorldDefinition definition;
 
-            if (
-                WorldDefinitionLoader.TryLoadFile(
-                path: resolvedPath,
-                definition: out var definition,
-                reason: out var loadReason,
-                instanceIdentity: (transfer.Destination.Name ?? (transfer.Destination.Site ?? "remote")),
-                neighbours: neighbours,
-                catalogFingerprint: m_catalogFingerprint,
-                catalog: m_machineCatalog
-            ) &&
-                (definition is not null) &&
-                ((transfer.Destination.Authority ?? definition.Host.Authority) is { Length: > 0 } endpoint)
-            ) {
+            if (RunningSourceOf(resolvedPath: resolvedPath) is { } runningSource) {
+                definition = runningSource;
+            } else {
+                switch (m_admissions.Ask(admission: out var admitted, instanceIdentity: identity, path: resolvedPath, reason: out var admissionReason, shared: out var documentShared)) {
+                    case WorldDocumentAdmissionState.Pending:
+                        authority = default;
+                        resolvedName = string.Empty;
+                        spawned = false;
+                        pending = true;
+                        reason = admissionReason;
+                        return false;
+                    case WorldDocumentAdmissionState.Refused:
+                        authority = default;
+                        resolvedName = string.Empty;
+                        spawned = false;
+                        reason = admissionReason;
+                        return false;
+                }
+                definition = admitted!.Definition;
+                prepared = new PreparedInstanceDocument(Admission: admitted, Name: identity, Path: resolvedPath, Shared: documentShared);
+            }
+
+            if ((transfer.Destination.Authority ?? definition.Host.Authority) is { Length: > 0 } endpoint) {
                 resolvedName = (transfer.Destination.Name ?? (transfer.Destination.Site ?? endpoint));
 
                 try {
@@ -880,15 +910,6 @@ public sealed partial class WorldInstanceHost {
                     reason = exception.Message;
                     return false;
                 }
-            } else if (
-                (definition is null) &&
-                (loadReason.Length > 0)
-            ) {
-                authority = default;
-                resolvedName = string.Empty;
-                spawned = false;
-                reason = loadReason;
-                return false;
             }
         }
 
@@ -910,6 +931,7 @@ public sealed partial class WorldInstanceHost {
         }
 
         if (TryResolveDestination(
+            prepared: prepared,
             reason: out reason,
             resolved: out var local,
             resolvedName: out resolvedName,

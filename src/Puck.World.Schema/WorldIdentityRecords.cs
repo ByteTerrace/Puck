@@ -72,7 +72,7 @@ public static class WorldIdentityRecords {
     /// <exception cref="InvalidOperationException"><paramref name="section"/> carries anything else, or does not load
     /// as a store.</exception>
     public static void Validate(WorldStateSection? section) {
-        if (section is null) {
+        if ((section is null) || Admitted.TryGetValue(key: section, value: out _)) {
             return;
         }
         if ((section.World is { Count: > 0 }) || (section.Body is { Count: > 0 }) ||
@@ -85,7 +85,12 @@ public static class WorldIdentityRecords {
         if (!StateArena.TryCreate(arena: out _, catalog: catalog, options: null, reason: out var reason, section: section, time: in time)) {
             throw new InvalidOperationException(message: $"identity record payload refuses: {reason}");
         }
+        Admitted.AddOrUpdate(key: section, value: AdmittedMark);
     }
+    // A section is an immutable value, so one that loaded whole loads whole again: each instance is checked once (a
+    // body's records ride every continuation, and every restore of one reads them).
+    private static readonly Puck.Abstractions.CodeDerivedTable<WorldStateSection, object> Admitted = new();
+    private static readonly object AdmittedMark = new();
 
     // The pools and pair pools given, with the record, enum and vector-space declarations their fields name.
     private static WorldStateSection Declarations(IReadOnlyList<StatePool> pools, IReadOnlyList<StatePairPool> pairs, WorldStateSection? source) {

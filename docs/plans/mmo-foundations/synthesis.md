@@ -702,7 +702,7 @@ with a retry ceiling of eight ticks **[opened]**
     public const string GlobalScopeKey = "global";
 ```
 
-and (`src/Puck.World.Server/WorldInstanceHost.Transfers.cs:720-721`):
+and (`src/Puck.World.Server/WorldInstanceHost.Transfers.cs:730-731`):
 
 ```csharp
             if (!standing.Allowed) {

@@ -5,7 +5,10 @@ using Puck.World.Server;
 namespace Puck.World;
 
 public sealed partial class WorldInstanceHost {
-    private static WorldInDoubtTransferCheckpoint CaptureInDoubt(InDoubtTransfer pending) => new(
+    // A capture for an authority's crossing log, or for a checkpoint: what a restart reads back. A departure recorded
+    // where no log keeps it is folded and dropped (WorldServer.LogsCrossings), so it carries no destination document,
+    // whose serialization is the bulk of the capture and which only a recovery reads.
+    private static WorldInDoubtTransferCheckpoint CaptureInDoubt(InDoubtTransfer pending, bool keepsDefinition = true) => new(
         RestoreOnly: pending.RestoreOnly,
         RollbackOnly: pending.RollbackOnly,
         CommitConfirmed: pending.CommitConfirmed,
@@ -13,7 +16,7 @@ public sealed partial class WorldInstanceHost {
             pending.Transfer,
             pending.Landed
         ),
-        TargetDefinitionJson: (((pending.TargetAuthority?.Remote?.Definition ?? pending.RecoveryDefinition) is { } remoteDefinition)
+        TargetDefinitionJson: ((keepsDefinition && ((pending.TargetAuthority?.Remote?.Definition ?? pending.RecoveryDefinition) is { } remoteDefinition))
         ? WorldDefinitionSerialization.SerializeCompact(definition: remoteDefinition)
         : null),
         CommitMembers: [.. pending.CommitMembers],
@@ -75,7 +78,7 @@ public sealed partial class WorldInstanceHost {
         return source.Server.RecordCrossing(
             opened: out opened,
             reason: out reason,
-            record: new WorldCrossingRecord.Departure(Transfer: CaptureInDoubt(pending: departure))
+            record: new WorldCrossingRecord.Departure(Transfer: CaptureInDoubt(keepsDefinition: source.Server.LogsCrossings, pending: departure))
         );
     }
     // Written ahead of the acknowledgement for an arrival, and ahead of the restore for a cohort that stays: a restart

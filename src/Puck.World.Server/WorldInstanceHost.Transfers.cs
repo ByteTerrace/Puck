@@ -265,12 +265,20 @@ public sealed partial class WorldInstanceHost {
             spawned = parkedAllocation.Spawned;
         } else if (!TryResolveWorldPeerCall(
             authority: out targetAuthority,
+            pending: out var admitting,
             reason: out var destinationReason,
             resolvedName: out targetName,
             source: source,
             spawned: out spawned,
             transfer: in transfer
         )) {
+            // The destination's document is still being admitted off the pump: the transfer waits, as it is, for a
+            // later drain, exactly as it waits on a crossing record in flight.
+            if (admitting) {
+                source.DrainedTransfers.Undrain(transferId: transferId);
+                m_pendingTransfers.Enqueue(item: transfer);
+                return;
+            }
             if (m_narration.HasNarrationSink) {
                 m_narration.Narrate(
                     channel: "world.transfer",

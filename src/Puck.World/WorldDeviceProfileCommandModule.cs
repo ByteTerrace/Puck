@@ -34,7 +34,7 @@ internal sealed class WorldDeviceProfileCommandModule(WorldServer server, WorldD
                     return DeviceProfileForms.Refuse(args: in args);
                 }
 
-                var render = server.ReadView(context: context).Definition.Render;
+                var render = server.ReadView(context: context).Render;
                 var adapter = renderProbe?.DeviceIdentity?.AdapterName;
                 var request = args[0].ToString();
                 WorldDeviceProfile? profile;
