@@ -32,7 +32,8 @@ standard module the lab, the gallery and any author compose.
 
 1. **Make `main` green, then merge.** The Azure validation run on `lead/next` failed at "Compile and package .NET
    payloads", and every later job was skipped. The one compile error: `tests/Puck.World.Presentation.Tests/SessionLeverLawTests.cs`
-   calls `WorldRenderSettings.ResolveToon`, which the bake change that gave a world's frame settings one builder removed.
+   still calls a toon resolver on `WorldRenderSettings` that the bake change giving a world's frame settings one builder
+   removed.
    Fix it, triage the local suite's failures, re-run `gh workflow run azure.yml --ref lead/next -f deploy=false`, and
    merge once it and a bulk window are green.
 2. **Lighting reports and converges truthfully.** These reproduce on the RTX 4070, the RTX 2060 and the Steam Machine.
