@@ -15,10 +15,28 @@ namespace Puck.World.Client;
 /// <param name="Orientation">The predicted attitude.</param>
 /// <param name="Error">The distance, in metres, by which the latest continuation missed what an earlier prediction
 /// reached for its tick, or <see langword="null"/> until the authority has answered one.</param>
-public readonly record struct WorldPredictedBody(WorldAuthorityEndpoint Endpoint, int Index, ulong ContinuationTick, ulong Tick, FixedVector3 Position, FixedVector3 Velocity, FixedQuaternion Orientation, FixedQ4816? Error) {
+/// <param name="PreviousPosition">The predicted foot point one tick before <paramref name="Tick"/>, which a frame between
+/// two ticks interpolates from.</param>
+/// <param name="PreviousOrientation">The predicted attitude one tick before <paramref name="Tick"/>.</param>
+/// <param name="Correction">The latest correction a presentation of the prediction shows: what the seat's path had
+/// predicted for a tick, against what the path that replaced it predicts for the same tick.</param>
+public readonly record struct WorldPredictedBody(WorldAuthorityEndpoint Endpoint, int Index, ulong ContinuationTick, ulong Tick, FixedVector3 Position, FixedVector3 Velocity, FixedQuaternion Orientation, FixedQ4816? Error, FixedVector3 PreviousPosition, FixedQuaternion PreviousOrientation, WorldPredictionCorrection Correction) {
     /// <summary>Gets the authority ticks the prediction runs ahead of its continuation.</summary>
     public ulong Steps => (Tick - ContinuationTick);
 }
+
+/// <summary>One correction of a seat's predicted path as its presentation sees it: the pose the replaced path held for a
+/// tick, less the pose the path replacing it holds for that tick. A path the authority confirms is never replaced, so
+/// its presentation takes no correction.</summary>
+/// <param name="Serial">The correction's number among the seat's presented corrections, from 1; zero names none.</param>
+/// <param name="Position">The replaced path's foot point less the new path's, in metres.</param>
+/// <param name="Orientation">The world-space turn from the new path's attitude to the replaced path's
+/// (<c>old · conj(new)</c>).</param>
+/// <param name="Seconds">The window, in seconds, over which a presentation eases the correction out: the seat's lead, the
+/// time the divergence took to be answered.</param>
+/// <param name="Snaps">Whether the correction is wider than the world's <see cref="WorldMotionDefaults.MaxSmoothError"/>,
+/// so a presentation shows the new pose at once rather than easing toward it.</param>
+public readonly record struct WorldPredictionCorrection(long Serial, FixedVector3 Position, FixedQuaternion Orientation, float Seconds, bool Snaps);
 
 /// <summary>Predicts a remote seat's own body. Implemented where the authority's body step is reachable (the
 /// composition root), so a client predicts with the one step every authority runs and never a second.</summary>
@@ -49,7 +67,10 @@ public sealed class WorldSeatSentInput {
     /// (<see cref="WorldAuthorityClock.TickAt"/>).</param>
     /// <param name="Sequence">The highest event sequence the batch carries, or zero for a batch with none.</param>
     /// <param name="Submission">The batch as sent.</param>
-    public readonly record struct Sent(long Tick, uint Sequence, IntentSubmission Submission);
+    /// <param name="ClientTick">The seat clock, in ticks of the authority's rate, the batch was sent at: what a prediction
+    /// times the batch by, since the tick an answer names less this is the link's lead whatever the mapping of the two
+    /// clocks did meanwhile.</param>
+    public readonly record struct Sent(long Tick, uint Sequence, IntentSubmission Submission, ulong ClientTick);
 
     private readonly Sent[] m_sent = new Sent[Capacity];
     private int m_count;
@@ -105,7 +126,7 @@ public sealed class WorldSeatSentInput {
         foreach (ref readonly var input in submission.Input.Events.Span) {
             sequence = Math.Max(val1: sequence, val2: input.Sequence);
         }
-        m_sent[m_next] = new Sent(Sequence: sequence, Submission: submission, Tick: Clock.TickAt(clientTick: clientTick));
+        m_sent[m_next] = new Sent(ClientTick: clientTick, Sequence: sequence, Submission: submission, Tick: Clock.TickAt(clientTick: clientTick));
         m_next = ((m_next + 1) % Capacity);
         m_count = Math.Min(val1: (m_count + 1), val2: Capacity);
         m_recorded++;

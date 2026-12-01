@@ -67,6 +67,8 @@ public static class WorldPostBuildWiring {
 
         consoleRegistry.TextCommitted += services.GetRequiredService<WorldClient>().ObserveText;
         services.GetRequiredService<WorldClient>().UseInputRouter(router: services.GetRequiredService<InputRouter>());
+        // A remote seat's own body and its camera are presented where the seat predicts them.
+        services.GetRequiredService<WorldClient>().PresentPrediction(prediction: services.GetRequiredService<WorldSeatPrediction>());
 
         try {
             services.GetRequiredService<WorldServiceExtensions>().Initialize();

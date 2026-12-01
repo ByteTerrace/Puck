@@ -614,7 +614,7 @@ public sealed class WorldDocumentStateView : IWorldStateView {
         ) {
             WorldBootWork.Count(kind: WorldBootWork.ArenaBuilds);
             WorldBootWork.Count(kind: WorldBootWork.ArenaViewBuilds);
-            m_arena = new StateArena(catalog: document.StateCatalog, section: document.StateRaw, time: ArenaTime.Origin);
+            m_arena = WorldSlotLanes.Seeded(definition: document);
             m_observations.Clear();
         }
         m_shaped = document;

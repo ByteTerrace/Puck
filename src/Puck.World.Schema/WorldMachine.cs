@@ -48,6 +48,10 @@ namespace Puck.World;
 /// attended again. The tick decides it beside <paramref name="RunsWhen"/> (<c>Server.WorldTick.GateMachines</c>), from
 /// authority state alone, so a replay or a restored checkpoint derives the same ticks: the verdict is never stored.
 /// Omitted from the wire when null.</param>
+/// <param name="Remote">How a client presenting the world from another authority is shown the machine: run from its
+/// inputs (the default), sent its pictures, or not shown. A client that runs a machine holds its whole memory and every
+/// pad input to it, so a machine that keeps a secret in memory is authored as pictures or hidden. Omitted from the wire
+/// when it is the default.</param>
 public sealed record WorldMachine(
     [property: DocumentName(WorldNameKind.Machine, WorldNameRole.Declares)] string Name,
     [property: DocumentText("a machine provider id")] string Engine,
@@ -60,8 +64,21 @@ public sealed record WorldMachine(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool PreferFolderDefault = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldPlacementResponseCondition.StateCondition? RunsWhen = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldMachineContentSelector? ContentBy = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldMachineAttention? Attention = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldMachineAttention? Attention = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] WorldMachineRemote Remote = WorldMachineRemote.Inputs
 );
+/// <summary>How a client that presents a world from another authority is shown one of its machines
+/// (<see cref="WorldMachine.Remote"/>).</summary>
+[JsonConverter(typeof(StrictEnumConverter<WorldMachineRemote>))]
+public enum WorldMachineRemote : byte {
+    /// <summary>The client runs the machine from the authority's image and the inputs it is fed.</summary>
+    Inputs,
+    /// <summary>The client is sent the machine's pictures and sound; until that delivery is built, the screen shows its
+    /// fallback.</summary>
+    Pictures,
+    /// <summary>The client is shown nothing of the machine: the screen shows its fallback.</summary>
+    Hidden,
+}
 /// <summary>How far a machine's attention reaches (<see cref="WorldMachine.Attention"/>). A machine is attended on a
 /// tick while a participant holds a control application on a screen that shows it (someone is engaged with it or
 /// playing it), or while a body a human occupies or possesses stands within <paramref name="Within"/> of one of those screens and,

@@ -565,6 +565,7 @@ public sealed partial class WorldPersistence {
         if (Host.Machines is IWorldMachineCheckpointHost machineHost) {
             if (checkpoint.Machines is { } machineCheckpoint) {
                 machineHost.RestoreCheckpoint(checkpoint: machineCheckpoint);
+                Host.MachineTape.EndEpoch();
             } else if (Host.Machines.InstanceNames.Any()) {
                 throw new InvalidOperationException(message: "the checkpoint carries no machine section, and this host runs machines");
             }

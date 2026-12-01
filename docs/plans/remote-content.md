@@ -708,6 +708,66 @@ step and still drains its administrative work, so a late settlement is not
 stranded. It closes that world's sessions and resumes when a seat returns. A
 host that listens keeps stepping, since others may join it.
 
+### A remote seat presents its own prediction
+
+A seat's own body and its camera are drawn where the seat predicts them, so a
+player's input moves what they see at once, whoever runs the authority.
+
+**What is presented.** Every frame, the client asks the prediction
+(`WorldSeatPrediction`, through `IWorldSeatPrediction`) for each joined seat
+routed to an authority in another process, and draws that seat's body at the
+prediction, interpolated between its last two ticks as a delivered body is
+between its two poses (`WorldClient.PresentPredictedSeats`). Everything that
+follows the body reads the render pose, so the chase camera, the rig and the
+anchors follow the prediction with no second path. The prediction is cached
+per seat-clock tick, so the frame and the route driver read one answer. A seat
+whose body is not predicted (no continuation yet, a crossing in its steps, a
+body riding another) draws the delivered pose.
+
+**How a correction is reconciled.** A prediction's path stands while the
+authority's continuation agrees with it, so an agreed path never moves. A
+replaced path is a correction the player sees only where it holds another pose
+for the tick the seat last presented. The prediction hands that difference to
+the frame (`WorldPredictionCorrection`), and the frame eases it out with the
+render-error easer the delivered bodies use, added onto any offset still
+easing, over the seat's lead: the time the divergence took to be answered. A
+correction wider than the world's `motion.maxSmoothError` snaps. A switch
+between the predicted and the delivered pose eases the same way. A correction
+of a part the pose does not show (a carrier's clock, a register) is counted as
+a state correction and moves nothing on screen.
+
+**What a player sees is counted.** `world.prediction` and each benchmark
+chapter's `prediction` reading name the presented corrections, how many
+snapped, their mean and largest distance, and the distances by which the
+authority's continuation missed the pose the seat presented for its tick. They
+belong to the counter family the prediction already reports.
+
+**Timing is measured, not mapped.** A batch carries the seat-clock tick it was
+sent at, and the lead is the least of the recent answers' authority tick less
+that sent tick: the clocks' offset and the link's delay in one measured figure.
+A mapping of one clock onto the other is anchored at deliveries, so after the
+authority falls behind it times a send past the tick that answers it. An input
+sent now never lands at or before a tick the authority has already delivered.
+The answer names only a batch carrying events, so the event-less batches after
+it are taken as the lead schedules them, up to the next batch with events.
+
+**The invariant.** The presented body is the prediction's path at the
+presented tick plus an easing offset that only decays; the path moves only
+through a restore that names its cause, and every restore that moves the
+presented pose is counted. **What enforces it:** the render pose of a predicted
+seat is written in one place (`PresentPredictedSeats`), from the prediction and
+the seat's easer alone, and a correction reaches it only as a numbered
+`WorldPredictionCorrection`, which it eases once.
+
+**Where it stops.** A lift's car moves by a rule's write (`poseCell` along the
+lift's topology), which only the authority's rule host evaluates. The
+continuation carries the car's body exactly, its registers included, but the
+car's later motion is not the body step's, so a seat standing on a moving car
+is corrected by the car's travel over the lead and eases it out. Predicting it
+exactly needs the rules that move the car run on the client over the state they
+read, which the client is not disclosed. A seat riding another body is not
+predicted.
+
 ## Decision 6: the lease after a lost connection
 
 [The withdrawal chokepoint](disclosure/withdrawal-chokepoint.md) closes a
@@ -1067,6 +1127,40 @@ its picture needs.
    zero across a run in which a pad is pressed at a cabinet; a cartridge swap on
    the authority shows on the client's `screen.state`; a machine authored as
    not shown opens no subscription.
+   *Built, ahead of the order above:* the lead superseded the order and ran
+   steps 6 and 7 first, for the Steam Machine's client work. The
+   authority keeps a `WorldMachineTape` beside its machine host: it records the
+   tick's three calls into the machines (the gate verdicts in
+   `WorldTick.GateMachines`, a write binding's `WriteHardware`, and the
+   advance with its pads and timelines in `WorldTick.ResumeTick`) while any
+   stream watches, and seals one `WorldMachineRelay` step record per tick
+   with a digest of every machine's checkpoint every 150 ticks. A stream that
+   follows a traveler (`WorldTravelerProjection`) relays the records as
+   `WorldFederationResponse.Machines`, every authoritative tick whether or
+   not the snapshot was sampled, behind an image (`WorldMachineHost.CaptureReplica`:
+   the host checkpoint, each machine's configuration and its prepared assets).
+   The client's `WorldMachineReplica` builds a machine host from the image
+   (`WorldMachineHost.AdoptReplica`), replays each step through the same host
+   calls, compares digests, and publishes its presentation into the frame's
+   machine table under the remote authority's name, where the screen binder
+   already resolves a routed world's machine screens. An epoch ends where the
+   machines change outside a step (a link, a screen op, a machine operation, a
+   restore, an install), on a moved instance revision and on a tick the stream
+   did not relay; the next record is a new image. The authored member is
+   `machines[].remote` (`Inputs`, the default, `Pictures` or `Hidden`); the
+   last two withhold the machine and its screens from the relay until step 9
+   builds pictures. Three things differ from decision 2 and stay open: the
+   image carries the cartridge bytes inline rather than a pin the client
+   resolves through its store; every traveler stream relays, with no
+   per-viewer sight subscription yet, so the authority's own attention gating
+   bounds what runs; and a live coupled link is not captured as a unit, so an
+   image the host cannot capture (a linked pair mid-exchange) sends an
+   `Unavailable` record with the reason instead.
+   *Checked* on the loopback pair (`benchmark serve` of the gallery root and a
+   client joined with its bundle): the client's `world.nesting` resolved all 36
+   machine screens with no fault, and after 1212 ticks its counters read one
+   image adopted, 1038 steps replayed and zero digest differences. The pad
+   press, the cartridge swap and the windowed look were not run.
 7. **Windows.** Decision 3.
    *Check:* on the client `world.nesting` lists each painting's session with its
    destination; relays opened equal the distinct scenes, and the authority's
@@ -1074,6 +1168,10 @@ its picture needs.
    the same painting adds no composition on the authority, counted; revoking
    the traveller's sight of a screen ends its relay with a terminal cut,
    counted; a creation only the destination names is fetched through the relay.
+   *Not built yet.* The gallery root's level-3 paintings are mirrors whose
+   session is the gallery itself (the `selves` a routed face names in
+   `WorldInstanceHost.ScreenSessions`), so on a client the relay is the
+   authority's own world over the traveler's stream, not a second connection.
 8. **The lease.** Decision 6.
    *Check:* with the authority's listener stopped for less than the lease the
    client's mirror keeps its delivery, and for longer it is withdrawn; a

@@ -417,6 +417,19 @@ public sealed class FixedStepPump {
             m_burstCostTicks = 0UL;
             return false;
         }
+        // A burst is steps completed back to back. A host that collects each step an iteration after it began (the step
+        // executes beside the next frame) always owes the next step when it collects one, so the time still owed cannot
+        // tell a burst from a host keeping pace: a step completed a whole period of wall time after the one before it
+        // was taken in pace, and begins no burst's cost. Without that, cheap steps taken in pace add up to a period and
+        // the World sheds a step it had all the time in the world to run.
+        if (m_wallClock is { } clock) {
+            var now = clock.NowTicks;
+
+            if ((now - m_lastFinishTicks) >= stepTicks) {
+                m_burstCostTicks = 0UL;
+            }
+            m_lastFinishTicks = now;
+        }
         m_burstCostTicks += m_lastStepCostTicks;
         // A captured tick must get its frame before the host may spend or discard more due steps.
         if (m_simulation.AwaitsFrame) { return false; }
@@ -477,6 +490,8 @@ public sealed class FixedStepPump {
     // What the steps of the open burst cost, in engine ticks: the simulation thread's execution time where it reports
     // one, and this thread's time inside the simulation otherwise. Zero without a timeline.
     private ulong m_burstCostTicks;
+    // The wall clock, in engine ticks, at which the last step that left time owed completed.
+    private ulong m_lastFinishTicks;
     // What the step last completed cost, in the same unit.
     private ulong m_lastStepCostTicks;
 

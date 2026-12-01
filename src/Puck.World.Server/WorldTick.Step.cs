@@ -1064,6 +1064,8 @@ public sealed partial class WorldTick {
         public ulong PreviousEngineTicks;
         public ReadOnlyMemory<ScreenPadSnapshot> Pads;
         public bool RoutedMachines;
+        // Whether the tick's machine step is on the machine tape: it is recorded once, however many slices it resumes in.
+        public bool RecordedMachines;
         public bool Delivered;
         public WorldDocument.SnapshotOperation Snapshot;
     }
@@ -1191,6 +1193,10 @@ public sealed partial class WorldTick {
     private WaitReason? ResumeTick(WaitDeadline deadline) {
         if (!m_pendingTick.RoutedMachines) {
             using var work = HostFrameWork.Measure(HostFrameWorkPart.TickMachines);
+            if (!m_pendingTick.RecordedMachines) {
+                Host.MachineTape.Advance(pads: m_pendingTick.Pads.Span, stepTicks: m_pendingTick.Context.StepTicks);
+                m_pendingTick.RecordedMachines = true;
+            }
             if (Host.Machines.TryAdvance(m_pendingTick.Context.StepTicks, m_pendingTick.Pads, deadline) is { } pending) { return pending; }
             FinishMachineRouting();
             m_pendingTick.RoutedMachines = true;

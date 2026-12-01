@@ -242,6 +242,7 @@ public sealed partial class WorldServer {
             ? MachineAccessMode.Bus
             : MachineAccessMode.Patch
         );
+        MachineTape.Write(address: in address, generation: observation.State.Generation, instance: machine, mode: mode, value: binding.Encode(value: value));
         var result = m_machines.WriteHardware(
             machine,
             observation.State.Generation,
