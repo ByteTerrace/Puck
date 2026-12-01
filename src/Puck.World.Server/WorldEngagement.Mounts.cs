@@ -4,7 +4,8 @@ namespace Puck.World.Server;
 
 public sealed partial class WorldEngagement {
     /// <summary>Derives, for every live body, the body it rides this tick: the body its participant's control set
-    /// names while leaving its own body out, when that body's kit carries a rider (<see cref="WorldMount"/>). It reads
+    /// names while leaving its own body out, when that body's kit carries a rider (<see cref="WorldMount"/>), and the
+    /// chair it sits in, when its set names a tabletop it holds a posing chair at. It reads
     /// only the grant table's application sets and the population's kits, both of which a checkpoint holds, so an
     /// authority restored between two ticks derives what the live one held. The tick calls it before any body
     /// advances.</summary>
@@ -17,6 +18,10 @@ public sealed partial class WorldEngagement {
             m_population.SetMount(
                 mount: MountOf(index: index),
                 rider: index
+            );
+            m_population.SetChair(
+                body: index,
+                chair: (TryChairOf(index: index, chair: out var chair) ? chair : null)
             );
         }
     }

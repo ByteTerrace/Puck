@@ -151,14 +151,16 @@ internal sealed partial class PlayerCommandModule {
             return CommandResult.Error(output: $"[body.engage: target '{args[0].ToString()}' must be a screen index, body:<n> or placement:<id>]");
         }
 
-        if ((target.Kind == GrantSubjectKind.Body) && (RouteControl(
+        // A seat standing in another instance composes onto its target there, whatever the target is: the authority
+        // that holds the body applies its own reach and chair policy to the command.
+        if (RouteControl(
             args: in args,
             capture: capture,
             context: context,
             index: (((tokenCount >= 2) && args.TryInt(index: 1, value: out var routedIndex)) ? routedIndex : 0),
             target: target,
             verb: "body.engage"
-        ) is { } routedCompose)) {
+        ) is { } routedCompose) {
             return routedCompose;
         }
 
