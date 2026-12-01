@@ -278,22 +278,29 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
   `CrossingEdges`, `GradientPoints` and `CloseSheets`' line scans and face tests
   read signs through it; a value is computed only where its magnitude is used.
 - **Features are placed and shaded as features.** A vertex whose crossings'
-  planes all meet and turn by over 30 degrees is a feature: it lies on the
-  crease, inside its cell (a point past the cell folds the quads around it into
-  teeth along the edge). A convex crease up to half a cell past its cell is
-  handed to the neighbour that holds it (`SdfDualContouring.HandOff`), whose
-  vertex moves onto it; clamped instead, a diagonal or curved crease loses its
-  vertices in a row of notches. The cell that hands it over keeps its vertex on
-  its crossings' side of the crease (`BesideCrease`), or the quads it shares
-  with the crease vertex fold. Two cases stay unsolved and make a hard union of
-  two curved shapes contour its crease as teeth, one a cell (the Moth's
-  pauldron tiers): a concave crease is never handed off (`ConvexCrease`), and
-  a cell whose curved faces' planes miss their meeting point by more than
-  `FeatureResidual` (their sag across the cell does) is no feature, so the
-  crease alternates between vertices on it and beside it. Handing a concave
-  crease off as a convex one, and loosening the residual everywhere or for
-  crease cells only, each measured worse over the Moth's groups and left the
-  teeth ([open](../../../../docs/plans/open-items.md#bake-detail)). A feature takes its crossings' normals, each quad
+  planes all meet within `FeatureResidual` and turn by over 30 degrees is a
+  feature: it lies on the crease, inside its cell (a point past the cell folds
+  the quads around it into teeth along the edge). Where curved faces sag across
+  the cell and miss their linear meeting point, `SdfDualContouring.TryCurvedCrease`
+  partitions crossings turning between 30 and 120 degrees (rejecting opposite
+  walls of thin shells), fits a Frobenius-regularized quadratic Monge height
+  patch per face (`CurvedResidual`, `MaxSlopeResidual`, aided in curvature by
+  measured 1-ring neighbour crossings that pass a quadratic Hermite check while
+  excluding tap-straddling kink crossings via `OnKink`), intersects both
+  patches by Newton iteration, and slides up to 0.15 cells along the curve
+  tangent into `(0, 1)^3` when the closest curve point sits slightly outside. A
+  convex crease up to `FeatureReach` (half a cell) past its cell is handed to
+  the neighbour that holds it (`SdfDualContouring.HandOff`), whose vertex moves
+  onto it; clamped instead, a diagonal or curved crease loses its vertices in a
+  row of notches. The cell that hands it over keeps its vertex on its crossings'
+  side of the crease (`BesideCrease`, `BesideCurvedCrease`, `SdfContour.Beside`
+  `-1`), or the quads it shares with the crease vertex fold. A concave crease
+  reaches across an interior face only within `CrossedClear` (`WithinInside`)
+  so cells around one interior edge do not jump onto the same curve segment, and
+  otherwise stays inside `[0, 1]^3` on its own fitted face (`BesideCurvedCrease`,
+  `SdfContour.Beside` `+1`) without setting `feature`, so
+  `SdfSampledLattice.SelectDiagonals` turns against that face's normal and
+  splits the quad along the crease. A feature takes its crossings' normals, each quad
   splits along the diagonal that faces out as its lattice edge says (next
   bullet) and, where both do, the one that turns least from its non-crease
   corners' normals, chosen again after the final field correction moves
@@ -304,12 +311,15 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
   meets its neighboring bevel at only 31.4 degrees, so a 32-degree threshold
   blends that corner into a jagged band. Every vertex no crossing pins
   to the surface (`SdfContour.Solved`) is checked against the field before the
-  split and moved toward the surface where a rounding near the cell's size left
+  split (with `CreaseTolerance` scaled per vertex by `SdfSampledLattice.CellAt`
+  so partial adaptive refinement does not pull coarse crease vertices onto one
+  face) and moved toward the surface where a rounding near the cell's size left
   it proud. `SdfMeshPathBake.ContourProjection` bounds that movement before any
   incident triangle reverses its original facing; an incomplete move keeps its
-  original normal and feature flag. One the contour kept beside a sharp convex crease (`SdfContour.Beside`)
-  that lies inside the solid stays a crease vertex when moved, or its face's
-  normal shades the other face's quads beside the edge. A gradient shorter than
+  original normal and feature flag. One the contour kept beside a sharp convex
+  crease (`SdfContour.Beside` `-1`) that lies inside the solid stays a crease
+  vertex when moved, or its face's normal shades the other face's quads beside
+  the edge. A gradient shorter than
   a tenth of the field's typical slope straddles a crease and moves nothing
   (`SdfMeshPathBake.KinkGradient`): value over length is no distance there.
   Nor does one whose gradient turns away from the way its own triangles face
@@ -1179,7 +1189,11 @@ laws exercise that boundary.
   triangle; a collapse re-measures the samples about it against the triangles
   that stay (point to triangle in doubles, plus the interpolated normal's angle)
   and is refused when one has none within the level's bounds
-  (`CellShares` of the contour cell, `NormalDegrees`). Every crease and material
+  (`CellShares` of the contour cell, `NormalDegrees`; `FeatureDistances` waives
+  `NormalDegrees` only once the level's error spans both the nearest sharp turn
+  and a second distinct sharp crease label or corner, so an isolated curved
+  crease holds its normal bound while corners, bevels and thin walls waive once
+  spanned). Every crease and material
   edge vertex and edge midpoint is a line sample tracked to the feature edge it
   lies nearest, re-measured point to segment when a collapse moves that edge: the
   surface samples alone let a slide fill a notch in a face's outline (the notch's
@@ -1191,8 +1205,9 @@ laws exercise that boundary.
   crease or material edge, ending there), sliding (two copies: only along the
   crease between them; one copy on material edges: along them) and locked
   (three or more copies, an open or non-manifold edge, a fan that is not one
-  ring); a refusal also guards the link condition, a fold past `FlipCosine`, and a
-  face turning to the other side of its vertices' normals. A pass locks only the
+  ring); a refusal also guards the link condition, a fold past `FlipCosine`, a
+  new `SliverRatio` triangle, a face rolling away from a corner vertex's shading
+  normal, and a face turning to the other side of its vertices' normals. A pass locks only the
   places a collapse moved triangles onto, since those places' lists miss them;
   the passes take about half as many collapses each, about twelve a level. A
   third guard bounds each new triangle: its centroid and edge midpoints are

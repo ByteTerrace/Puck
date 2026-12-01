@@ -154,6 +154,7 @@ internal static class SdfDualContouring {
     private const int PlaneStride = 6;
     // Frobenius regularization and bounds for fitting a curved crease face as a quadratic Monge height patch.
     private const double CurvatureBias = 1.0e-4;
+    private const double CurvedResidual = 0.012;
     private const double MaxPatchCurvature = 0.5;
     private const double MaxSlopeResidual = 0.12;
 
@@ -979,10 +980,11 @@ internal static class SdfDualContouring {
                     }
                     feature = heldInside;
                     mergedBesides.Span[index] = besideCrease;
-                } else if (!hasTarget && targetInside && (besideCrease >= 0) && (reachPast <= grid.FeatureReach)) {
+                } else if (!hasTarget && targetInside && (besideCrease >= 0) && (reachPast <= CrossedClear)) {
                     feature = (bx, by, bz);
                 } else if ((inside is { } concaveInside) && (besideCrease > 0)) {
                     (x, y, z) = concaveInside;
+                    mergedBesides.Span[index] = besideCrease;
                 }
             }
             (x, y, z) = (feature ?? (x, y, z));
@@ -1670,7 +1672,7 @@ internal static class SdfDualContouring {
                 patchA: out var patchA,
                 patchB: out var patchB,
                 rms: false,
-                tolerance: FeatureResidual
+                tolerance: CurvedResidual
             )) {
                 if ((curvedPast <= 0.0) || (curvedPast <= FeatureResidual)) {
                     result = curved;
@@ -1686,23 +1688,15 @@ internal static class SdfDualContouring {
                     }
                     feature = true;
                     placed = true;
-                } else if (curvedConcave && (curvedPast <= grid.FeatureReach) && WithinInside(edges: edges, mask: mask, x: curved.X, y: curved.Y, z: curved.Z)) {
+                } else if (curvedConcave && (curvedPast <= CrossedClear) && WithinInside(edges: edges, mask: mask, x: curved.X, y: curved.Y, z: curved.Z)) {
                     result = curved;
                     feature = true;
                     placed = true;
-                } else if (curvedConcave) {
+                } else if (curvedConcave && (curvedPast <= grid.FeatureReach)) {
                     var scale = (((cellWorld.X + cellWorld.Y) + cellWorld.Z) / 3.0);
 
                     beside = 1;
                     result = BesideCurvedCrease(crease: curved, extent: cellWorld, held: cell.Inside(high: highClear, low: lowClear, planes: cellPlanes, x: sx, y: sy, z: sz), high: highClear, low: lowClear, mean: mean, ownFace: out ownFace, patchA: patchA, patchB: patchB, scale: scale);
-                    feature = true;
-                    placed = true;
-                } else if (curvedConvex) {
-                    var scale = (((cellWorld.X + cellWorld.Y) + cellWorld.Z) / 3.0);
-
-                    beside = -1;
-                    result = BesideCurvedCrease(crease: curved, extent: cellWorld, held: cell.Inside(high: highClear, low: lowClear, planes: cellPlanes, x: sx, y: sy, z: sz), high: highClear, low: lowClear, mean: mean, ownFace: out ownFace, patchA: patchA, patchB: patchB, scale: scale);
-                    feature = true;
                     placed = true;
                 }
             } else if ((grid.FeatureReach > 0.0) && cell.Solve(bias: FeatureBias, x: out var fx, y: out var fy, z: out var fz) &&
@@ -1721,11 +1715,6 @@ internal static class SdfDualContouring {
                         beyond = (fx, fy, fz);
                     }
                     placed = true;
-                } else if (feature && (past <= grid.FeatureReach) && WithinInside(edges: edges, mask: mask, x: fx, y: fy, z: fz)) {
-                    result = (fx, fy, fz);
-                    placed = true;
-                } else if (feature) {
-                    beside = (ConvexCrease(faceA: faceA, faceB: faceB, planes: cellPlanes, point: mean) ? ((sbyte)-1) : ((sbyte)1));
                 }
             }
             // A sharp feature whose faces' planes meet just past the cell (an edge the next cell holds but whose crossings
@@ -2189,9 +2178,9 @@ internal static class SdfDualContouring {
             var dotA = (((enx * saX) + (eny * saY)) + (enz * saZ));
             var dotB = (((enx * sbX) + (eny * sbY)) + (enz * sbZ));
 
-            if ((dotB < (turn - 0.03)) && (dotA >= 0.70) && (dotA > dotB)) {
+            if ((dotB < (turn - 0.03)) && (dotB >= -0.5) && (dotA >= 0.70) && (dotA > dotB)) {
                 (saX, saY, saZ, turn) = (enx, eny, enz, dotB);
-            } else if ((dotA < (turn - 0.03)) && (dotB >= 0.70) && (dotB > dotA)) {
+            } else if ((dotA < (turn - 0.03)) && (dotA >= -0.5) && (dotB >= 0.70) && (dotB > dotA)) {
                 (sbX, sbY, sbZ, turn) = (enx, eny, enz, dotA);
             }
         }
@@ -2199,7 +2188,7 @@ internal static class SdfDualContouring {
         ty = ((saZ * sbX) - (saX * sbZ));
         tz = ((saX * sbY) - (saY * sbX));
         tLenSq = (((tx * tx) + (ty * ty)) + (tz * tz));
-        if (tLenSq <= 1.0e-8) {
+        if ((tLenSq <= 1.0e-8) || (turn < -0.5)) {
             return false;
         }
         invTLen = (1.0 / Math.Sqrt(d: tLenSq));
@@ -2233,7 +2222,9 @@ internal static class SdfDualContouring {
         var seedNormA = (X: saX, Y: saY, Z: saZ);
         var seedNormB = (X: sbX, Y: sbY, Z: sbZ);
         var kinkFaceTolerance = (2.0 * tolerance);
-        const double KinkReach = 0.15;
+        var tapStep = Math.Max(val1: (scale / 64.0), val2: (1.0 / 8192.0));
+        var halfTurnCosine = Math.Sqrt(d: Math.Max(val1: 0.0, val2: (0.5 * (1.0 + turn))));
+        var kinkReach = Math.Clamp(value: (((2.0 * 1.7320508075688772 * tapStep * halfTurnCosine) / scale) + kinkFaceTolerance), min: 0.12, max: 0.20);
         var fitted = false;
 
         static bool OnKink(in MongePatch a, in MongePatch b, (double X, double Y, double Z) r, double onFace, double reach) {
@@ -2261,7 +2252,7 @@ internal static class SdfDualContouring {
                     var at = (PlaneStride * i);
                     var r = (X: ((crossings[(at + 3)] - meanWorld.X) / scale), Y: ((crossings[(at + 4)] - meanWorld.Y) / scale), Z: ((crossings[(at + 5)] - meanWorld.Z) / scale));
 
-                    if (!OnKink(a: in patchA, b: in patchB, onFace: kinkFaceTolerance, r: r, reach: KinkReach)) {
+                    if (!OnKink(a: in patchA, b: in patchB, onFace: kinkFaceTolerance, r: r, reach: kinkReach)) {
                         validKink = false;
                         break;
                     }
@@ -2278,7 +2269,7 @@ internal static class SdfDualContouring {
                         var at = (PlaneStride * i);
                         var r = (X: ((crossings[(at + 3)] - meanWorld.X) / scale), Y: ((crossings[(at + 4)] - meanWorld.Y) / scale), Z: ((crossings[(at + 5)] - meanWorld.Z) / scale));
 
-                        if (!OnKink(a: in patchA, b: in patchB, onFace: kinkFaceTolerance, r: r, reach: KinkReach)) {
+                        if (!OnKink(a: in patchA, b: in patchB, onFace: kinkFaceTolerance, r: r, reach: kinkReach)) {
                             coneSide[i] = side[i];
                         } else {
                             anyKeptZero = true;
@@ -2305,7 +2296,7 @@ internal static class SdfDualContouring {
             var r = (X: ((crossings[(at + 3)] - meanWorld.X) / scale), Y: ((crossings[(at + 4)] - meanWorld.Y) / scale), Z: ((crossings[(at + 5)] - meanWorld.Z) / scale));
 
             if (side[i] == 0) {
-                if (!OnKink(a: in patchA, b: in patchB, onFace: kinkFaceTolerance, r: r, reach: KinkReach)) {
+                if (!OnKink(a: in patchA, b: in patchB, onFace: kinkFaceTolerance, r: r, reach: kinkReach)) {
                     return false;
                 }
                 continue;
@@ -2853,7 +2844,8 @@ internal static class SdfDualContouring {
         var lenSqA = (((gFinalA.X * gFinalA.X) + (gFinalA.Y * gFinalA.Y)) + (gFinalA.Z * gFinalA.Z));
         var lenSqB = (((gFinalB.X * gFinalB.X) + (gFinalB.Y * gFinalB.Y)) + (gFinalB.Z * gFinalB.Z));
 
-        if ((dotG >= 0.0) && ((dotG * dotG) >= ((CreaseCosine * CreaseCosine) * (lenSqA * lenSqB)))) {
+        if (((dotG >= 0.0) && ((dotG * dotG) >= ((CreaseCosine * CreaseCosine) * (lenSqA * lenSqB)))) ||
+            ((dotG < 0.0) && ((dotG * dotG) > (0.25 * (lenSqA * lenSqB))))) {
             point = default;
             return false;
         }

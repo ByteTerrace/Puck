@@ -936,6 +936,22 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     public int RefinedCells { get; private set; }
     /// <summary>Gets the spacing the contour's finest cells have along each axis, in world units.</summary>
     public Vector3 ContourCell => (m_cell / m_factor);
+    /// <summary>Returns the narrowest spacing, in world units, of the contour cell that holds <paramref name="point"/>:
+    /// the coarse spacing where the cell was not measured fine, or the measured cell's stride times <see cref="ContourCell"/>.</summary>
+    public float CellAt(Vector3 point) {
+        var coarseMin = MathF.Min(x: m_cell.X, y: MathF.Min(x: m_cell.Y, y: m_cell.Z));
+
+        if (m_factor <= 1) { return coarseMin; }
+
+        var cx = Math.Clamp(value: ((int)MathF.Floor(x: ((point.X - m_origin.X) / m_cell.X))), min: 0, max: (m_samplesX - 2));
+        var cy = Math.Clamp(value: ((int)MathF.Floor(x: ((point.Y - m_origin.Y) / m_cell.Y))), min: 0, max: (m_samplesY - 2));
+        var cz = Math.Clamp(value: ((int)MathF.Floor(x: ((point.Z - m_origin.Z) / m_cell.Z))), min: 0, max: (m_samplesZ - 2));
+        var index = (cx + ((m_samplesX - 1) * (cy + ((m_samplesY - 1) * cz))));
+
+        if (!m_measured[index]) { return coarseMin; }
+
+        return ((coarseMin / m_factor) * Math.Max(val1: 1, val2: m_strides[index]));
+    }
 
     /// <summary>Copies which coarse cells <see cref="Refine"/> flagged, the cells that contour fine around them and the cells
     /// a thin sheet crosses, for a diagnostic to read after the lattice is gone.</summary>

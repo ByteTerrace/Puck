@@ -61,6 +61,7 @@ public sealed partial class SdfMeshPathBake {
             group.Final?.Dispose();
             group.Projection?.Dispose();
             group.Points.Resize(length: 0);
+            group.CreaseTolerances.Resize(length: 0);
             group.PointMaterials.Resize(length: 0);
         }
         using (EnterGate(site: BakeGate.Fail)) {

@@ -172,7 +172,6 @@ public sealed partial class SdfMeshPathBake {
         if (creases.Length > 0) {
             using var projection = new ContourProjection(contour: contour);
             var creaseCell = lattice.ContourCell;
-            var tolerance = (CreaseTolerance * MathF.Min(x: creaseCell.X, y: MathF.Min(x: creaseCell.Y, y: creaseCell.Z)));
             var slope = lattice.SurfaceSlope();
             var at = new Vector3[creases.Length];
 
@@ -183,7 +182,7 @@ public sealed partial class SdfMeshPathBake {
             var (creaseValues, creaseGradients) = LevelGradients(field: field, iso: IsoAt, points: at, spacing: SdfMeshBakeTaps.Spacing(cell: creaseCell));
 
             for (var index = 0; (index < creases.Length); index++) {
-                _ = ProjectCrease(contour: contour, gradient: new Vector3(x: creaseGradients[(3 * index)], y: creaseGradients[((3 * index) + 1)], z: creaseGradients[((3 * index) + 2)]), projection: projection, slope: slope, tolerance: tolerance, value: creaseValues[index], vertex: creases.Span[index]);
+                _ = ProjectCrease(contour: contour, gradient: new Vector3(x: creaseGradients[(3 * index)], y: creaseGradients[((3 * index) + 1)], z: creaseGradients[((3 * index) + 2)]), projection: projection, slope: slope, tolerance: (CreaseTolerance * lattice.CellAt(point: at[index])), value: creaseValues[index], vertex: creases.Span[index]);
             }
         }
 
