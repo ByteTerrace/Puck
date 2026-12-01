@@ -198,8 +198,7 @@ tile); views walks the lights per pixel after a flat per-tile cull; resolve's
 ([reconstruction](frame-budget.md#reconstruction)) and unread since. The
 [frame budget](frame-budget.md) holds the design and its steps. A fused views
 and filter pass measured slower (one heavy kernel lost occupancy across the
-program-specialized jobs); `agy/pixel-views` keeps it as prior art, not as a
-design to resume.
+program-specialized jobs), so it is not a design to resume.
 
 **The suit swap.** A body keeps every form its look's selectors can choose
 resident (`WorldCreationInstances.Forms.cs`), so a swap composes no program and

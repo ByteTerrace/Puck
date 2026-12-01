@@ -26,7 +26,10 @@ standard module the lab, the gallery and any author compose.
 - **The debug world.** Its quarantine is never lifted: it is retired by strangling it slowly, so work reachable only
   from a debug-world file (the single-seat tables among it) moves to a home that can be validated.
 - **Codex** returns when its quota does; the lanes wait for it rather than routing around it.
-- **The parked lane branches** `lane/restart-continuity` and `lane/pixel-shade` stay on origin.
+- **The shape stations' plain-words copy** (`partner/station-text`, one commit) never landed: the stations' group
+  titles, notes and console text in `worlds/debug/shapes.puck` and `shape-station.puck` still read as before
+  ("PRIMITIVES", "each primitive at a uniform scale"). The branch is 1,366 commits behind and will not apply; redo it
+  against the current files, taking its wording as the draft, then delete the branch.
 
 ## Next session, in order
 
