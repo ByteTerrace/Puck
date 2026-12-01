@@ -24,4 +24,12 @@ None yet.
 
 ## Landed
 
-None yet.
+- **Shade edit loop** (`jam-shade`): retired specialized shade units park in a bounded `ContentAddressedLruCache`
+  (`ParkedShadeCapacity = 32`) keyed by `SdfShadeKernels.Identity` (cleared on interpreter change and device loss),
+  so reverting a shade edit publishes the parked unit at once with no recompile; `SdfWorldTables.HostGlassRevision`
+  and `UpdateGlassMaterials` derive glass shade programs and identities per host glass draw's own materials in one
+  cached walk (never null) and feed `PrepareShade`'s change key; `SdfShadeHlsl` generates both tiers' `Constant`,
+  `Parameter`, `Input` and `Component` arms from one `SpecialOps` table and routes all stage hooks through
+  `sdfShadeHeader`, with `ShadeTierEquivalenceTests` extended to execute the real generated HLSL over every shade
+  admitted by `gallery-root.puck` and `tree.puck`. Builds, shader regeneration, and the tree-lab edit-and-revert and
+  pinned-exposure tier stills wait for the lead.
