@@ -186,7 +186,7 @@ constants with units (`cmPerMeter : float<cm/m>`)
 ([F# units of measure](https://learn.microsoft.com/en-us/dotnet/fsharp/language-reference/units-of-measure)).
 
 **The Puck failure it would have caught.** The commit that made station views
-scale once says: "A station terminal's view was scaled twice. `SdfCameraProgram.Place` scales an anchored
+scale once says: "A station terminal's view was scaled twice. The camera program's placement step scales an anchored
 offset by the anchor's composed scale, and shape-station.puck also multiplied
 centre and halfHeight by displayScale. The station camera now passes plinth
 units." The source comment now says the aim "and the half height are in the
@@ -344,8 +344,8 @@ on its merits.
 - *PUCK047 depth.* `DocumentEvaluationBudget.Enter` already receives the span
   of every nested evaluation. Keeping those spans on a small stack (it is at
   most 64 deep) lets the refusal list the chain, outermost first, as related
-  information: "template `a` at x.puck:10 → `for` at y.puck:22 → `let b` at
-  y.puck:3 → …". Recursion then shows as a repeated frame, which is the usual
+  information: template `a` (its file and line), then the `for` inside it, then
+  `let b`, and so on. Recursion then shows as a repeated frame, which is the usual
   cause.
 - *PUCK129 shade capacity.* The shade compiler counts instructions, live slots
   and phase work, but only the total is reported. Carrying each instruction's
