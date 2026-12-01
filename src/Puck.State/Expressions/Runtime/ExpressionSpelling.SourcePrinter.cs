@@ -14,9 +14,12 @@ public static partial class ExpressionSpelling {
         ArgumentNullException.ThrowIfNull(atom);
         var into = new StringBuilder();
 
-        Write(depth: 0, node: syntax);
+        PrintSource(atom: atom, into: into, syntax: syntax);
         return into.ToString();
+    }
 
+    private static void PrintSource(SyntaxNode syntax, Func<int, string> atom, StringBuilder into) {
+        Write(depth: 0, node: syntax);
         void Write(SyntaxNode node, int depth, int parentLevel = 0) {
             if (depth > MaxNesting) { throw new ArgumentException(message: "The source tree exceeds the nesting bound.", paramName: nameof(syntax)); }
             switch (node) {
@@ -29,22 +32,22 @@ public static partial class ExpressionSpelling {
                 case SourceGroup group:
                     into.Append(value: '('); Write(group.Value, (depth + 1)); into.Append(value: ')'); break;
                 case SourceIndex index:
-                    Write(index.Target, (depth + 1)); into.Append(value: '['); Write(index.Index, (depth + 1)); into.Append(value: ']'); break;
+                    Write(node: index.Target, depth: (depth + 1), parentLevel: PrimaryLevel); into.Append(value: '['); Write(index.Index, (depth + 1)); into.Append(value: ']'); break;
                 case SourceAccess access:
-                    Write(access.Target, (depth + 1)); into.Append(value: '.').Append(value: access.Member); break;
+                    Write(node: access.Target, depth: (depth + 1), parentLevel: PrimaryLevel); into.Append(value: '.').Append(value: access.Member); break;
                 case Unary unary:
-                    var groupedNot = unary.Operator == "not" && Level(symbol: "not") < parentLevel;
+                    var groupedNot = ((unary.Operator == "not") && (Level(symbol: "not") < parentLevel));
                     if (groupedNot) { into.Append(value: '('); }
                     into.Append(value: unary.Operator);
                     if (unary.Operator == "not") { into.Append(value: ' '); }
-                    Write(unary.Operand, (depth + 1), unary.Operator == "not" ? Level(symbol: "not") : PrimaryLevel);
+                    Write(unary.Operand, (depth + 1), ((unary.Operator == "not") ? Level(symbol: "not") : PrimaryLevel));
                     if (groupedNot) { into.Append(value: ')'); }
                     break;
                 case Binary binary:
                     var binding = Level(symbol: binary.Operator);
                     if (binding < parentLevel) { into.Append(value: '('); }
                     Write(binary.Left, (depth + 1), binding); into.Append(value: ' ').Append(value: binary.Operator).Append(value: ' ');
-                    Write(binary.Right, (depth + 1), binding + 1);
+                    Write(binary.Right, (depth + 1), (binding + 1));
                     if (binding < parentLevel) { into.Append(value: ')'); }
                     break;
                 case Ternary ternary:
@@ -64,7 +67,7 @@ public static partial class ExpressionSpelling {
                     }
                     into.Append(value: ')'); break;
                 case SourceLambda lambda:
-                    into.Append(value: lambda.Binder).Append(value: " -> "); Write(lambda.Body, (depth + 1)); break;
+                    lambda.PrintHead(into: into); Write(lambda.Body, (depth + 1)); break;
                 case SourceList list:
                     into.Append(value: '[');
                     for (var index = 0; (index < list.Items.Count); index++) {

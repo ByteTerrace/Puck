@@ -347,18 +347,12 @@ A `for` walks something that is not an array known at compile time.
 
 Fix: walk an array literal, a `let` that holds one, or the result of `range` or `map`.
 
-### PUCK045
-
-A template or `for` nests past the expansion limit. A template that calls itself looks like this from inside the
-expander.
-
-Fix: remove the self-call, or express the repetition with `for` or `map`.
-
 ### PUCK047
 
 Compilation work, source size, collection size or nesting depth exceeds a limit.
 
-Fix: split the source, the generated data or the nesting into smaller pieces.
+Fix: split the source, generated data or nesting into smaller pieces. If a
+template calls itself, express the repetition with `for` or `map`.
 
 ### PUCK048
 

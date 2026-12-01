@@ -143,22 +143,20 @@ A document's `schema:` field selects its vocabulary, never the filename.
   **PUCK044**.
   `range(start, end)` stops before its end: `range(1, 4)` is 1, 2 and 3, and `range(0, n)` holds n values.
 - **A function or template parameter may take a function**, which its body
-  calls as `f(x)`: a lambda, a declared `function` named bare, a name holding
+  calls as `f(x)`: a lambda, a declared function or builtin named bare, a name holding
   one, or a call of a function whose body is a lambda (a closure over that
   call's arguments: limbs.puck's `braidFlutes` makes wood.puck's `barkFace`
   `hollows`). One walk resolves them, `DocumentLowering.CallableNamed`/
   `CallableOf` (`IsCallable` evaluates nothing), and each call inlines the
-  body, in document values (`BodyScope`) and shade programs alike; a vocabulary's
+  body in document values, shade programs, rules and cartridges. A vocabulary's
   lazily bound argument derives from `DocumentBoundExpression` so the walk sees
   through it. `ExpandFunction` keys its recursion refusal by the declaration
-  node, so a function handed on under another name is still refused. A rule
-  operand calls declared functions only
+  node, so a function handed on under another name is still refused
   ([dsl reference](../../../docs/reference/dsl.md#passing-a-function)).
-- **Evaluation depth counts template expansions only.** `DocumentEvaluationBudget.Step`
-  charges an expression, statement or loop (work and the stack guard);
-  `Expand` (a template expansion, the module-export walk) also spends one of
-  `DepthLimit`'s levels. Inlined helpers spend none, so splitting maths into
-  functions never meets PUCK047.
+- **Expansion has one depth guard.** `DocumentEvaluationBudget.Expand`
+  counts active templates, loops and conditionals across vocabulary dispatch.
+  `Enter` counts nested expression evaluation, including lazy argument reads.
+  Both report PUCK047. The evaluation bound also applies on browser WebAssembly.
   Every `for` body binds its own `let`s (a shade program's loop excepted, whose `let`s are runtime values).
 - **A fold over a compile-time list unrolls, in a value or a rule.** `sum`, `count`, `any`, `all`, `minimum`,
   `maximum` (`name(list, x => term)`) and `first` (`first(list, x => cond, otherwise)`,

@@ -1,6 +1,7 @@
 using Parlot.Fluent;
 using Puck.State;
 using Puck.Transpiler.Ast;
+using Puck.Transpiler.Diagnostics;
 
 namespace Puck.Transpiler.Parsing;
 
@@ -9,12 +10,26 @@ namespace Puck.Transpiler.Parsing;
 // reads.
 public static partial class PuckParser {
     private static ExpressionNode ParseExpression(ParseContext context) {
-        if (TryParseLambda(context: context) is { } lambda) {
-            return lambda;
-        }
+        var puck = ((PuckParseContext)context);
 
-        return ParseConditionalExpression(context: context);
+        if (puck.ExpressionDepth >= ExpressionSpelling.MaxNesting) {
+            var offset = context.Scanner.Cursor.Offset;
+
+            var (line, column) = GetLineAndColumn(buffer: context.Scanner.Buffer, offset: offset);
+            throw ExpressionNestingLimit(column: column, line: line, offset: offset);
+        }
+        ++puck.ExpressionDepth;
+        try {
+            return (TryParseLambda(context: context) ?? ParseConditionalExpression(context));
+        } finally {
+            --puck.ExpressionDepth;
+        }
     }
+
+    internal static PuckParseException ExpressionNestingLimit(int offset, int line, int column) =>
+        new($"Expressions nest at most {ExpressionSpelling.MaxNesting} levels deep. Split the expression into bindings.", offset, line, column) {
+            Code = PuckDiagnosticCodes.EvaluationLimit,
+        };
 
     /// <summary>The level a conditional binds at: looser than every infix operator, as the rule language reads
     /// <c>condition ? whenTrue : whenFalse</c>.</summary>
@@ -53,7 +68,6 @@ public static partial class PuckParser {
 
         return new ConditionalExpressionNode(Condition: condition, WhenTrue: whenTrue, WhenFalse: whenFalse, Offset: condition.Offset, Length: (cursor.Offset - condition.Offset), Line: condition.Line, Column: condition.Column);
     }
-
     // `let name = value in body`, read where `let` is followed by a name and a lone `=`; anything else rewinds, so a
     // name `let` read elsewhere keeps its meaning. The body reaches as far right as an expression can.
     private static LetExpressionNode? TryParseLetExpression(ParseContext context) {
@@ -144,11 +158,11 @@ public static partial class PuckParser {
         var buffer = context.Scanner.Buffer;
         var offset = context.Scanner.Cursor.Offset;
 
-        if (buffer.AsSpan(offset).StartsWith("||", StringComparison.Ordinal)) {
-            throw CreateException(context, "'||' is retired; write 'or'");
+        if (buffer.AsSpan(start: offset).StartsWith(comparisonType: StringComparison.Ordinal, value: "||")) {
+            throw CreateException(context: context, message: "'||' is retired; write 'or'");
         }
-        if (buffer.AsSpan(offset).StartsWith("&&", StringComparison.Ordinal)) {
-            throw CreateException(context, "'&&' is retired; write 'and'");
+        if (buffer.AsSpan(start: offset).StartsWith(comparisonType: StringComparison.Ordinal, value: "&&")) {
+            throw CreateException(context: context, message: "'&&' is retired; write 'and'");
         }
 
         foreach (var row in ExpressionOperators.Infix) {
@@ -159,9 +173,10 @@ public static partial class PuckParser {
                 strA: buffer,
                 strB: row.Symbol
             ) == 0) {
-                var end = offset + row.Symbol.Length;
-                if (char.IsLetter(row.Symbol[0]) && end < buffer.Length &&
-                    (char.IsLetterOrDigit(buffer[end]) || buffer[end] == '_')) { continue; }
+                var end = (offset + row.Symbol.Length);
+
+                if (char.IsLetter(c: row.Symbol[0]) && (end < buffer.Length) &&
+                    (char.IsLetterOrDigit(c: buffer[end]) || (buffer[end] == '_'))) { continue; }
                 return row.Symbol;
             }
         }
@@ -282,6 +297,7 @@ public static partial class PuckParser {
 
         if (TryMatchKeyword(context: context, keyword: "not")) {
             var negated = ParseInfixExpression(context: context, minimum: InfixLevel(symbol: "not"));
+
             return new UnaryExpressionNode(Operator: "not", Operand: negated);
         }
         if (cursor.Current == '+') {

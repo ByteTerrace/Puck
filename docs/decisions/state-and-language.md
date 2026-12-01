@@ -525,14 +525,13 @@ holds the designs chosen under it.
 ### A function is passed and inlined
 
 A `function`'s or a template's parameter may be given a function, which the body
-calls as `f(x)`: a lambda, a declared `function` named bare, a parameter or `let`
+calls as `f(x)`: a lambda, a declared function or builtin named bare, a parameter or `let`
 holding one, or a call of a function whose body is a lambda, which captures that
 call's arguments. Every call inlines the function's body where it stands, in a
-document value and in a shade program alike, so a document never holds a
-function and the passed form compiles to the document the pasted one does.
+document value, shade program, rule operand or cartridge operand. The passed
+form compiles to the same result as the expanded expression.
 `DocumentLowering.CallableOf` is the one walk from a name or an expression to
-the function it stands for; the document path (`BodyScope`) and the shade path
-call through it.
+the function it stands for. `InlineCall` guards expansion by declaration.
 
 - *Options weighed.* (1) Function values that inline (chosen). (2) Lambdas only
   as collection builtins' arguments, so a function's data travels as a record or
@@ -551,21 +550,18 @@ call through it.
   inlined where called. (3) would put a second evaluator in the document and the
   GPU program; nothing needs one while every function a document passes is known
   at compile time.
-- *Limits.* A rule operand splices declared functions only. A builtin is passed
-  wrapped in a lambda (`x => floor(x)`). A `let` holding a lambda is callable
-  too: it is a binding of a function, as a parameter holding one is, and
-  `function` stays the declared form, the one with defaults.
+- *Limits.* Each destination admits its own operations. A passed builtin
+  follows the destination's rules for a direct call.
 - *Ruling.* Ergonomic is optimal, above.
 
-**Depth counts template expansions, never inlined helpers.**
-`DocumentEvaluationBudget.DepthLimit` bounds the template expansions active at
-once (`Expand`), since a template is the one construct that may expand itself.
-An expression, a statement, a loop and a function's or binding's evaluation is a
-`Step`, charged as work and guarded by the thread's stack only: each refuses a
-reach of itself by name, so its depth is its source's nesting and the
-non-recursive bodies inlined into it. Splitting maths into helper functions
-spends nothing; the gallery root compiles to the same bytes with wood.puck's
-flute helpers as with them flattened into `let`s.
+**Expansion and expression evaluation have depth limits.**
+`DocumentEvaluationBudget.Expand` counts active expansions of templates,
+loops and conditionals. `Enter` bounds nested expression evaluation, including
+inlined functions and lazy bindings. Mono AOT's probe checks the C stack in
+linear memory and the interpreter's stack. WebAssembly uses a separate
+execution stack, so the compiler also counts evaluation levels.
+[Mono stack probe](https://github.com/dotnet/runtime/blob/v11.0.0/src/mono/mono/metadata/icall.c#L1121-L1142),
+[WebAssembly AOT stack layout](https://github.com/dotnet/runtime/blob/v11.0.0/docs/design/mono/wasm-aot.md#gc-support).
 
 ### The authoring consensus
 

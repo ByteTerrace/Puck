@@ -61,7 +61,9 @@ function barkAge(p, curvature, youngCurvature, ageHeight) = (1 - smoothstep(0.4,
   smoothstep(0, max(ageHeight, 0.001), p.y) * min(ageHeight * 1000, 1)
 )
 // A furrow's width where the stem is `age` old, opened wider over the flare below `flareHeight` metres.
-function barkFurrow(furrow, age, p, flareHeight) = furrow * mix(0.45, 1.4, age) * (1 + 0.3 * (1 - smoothstep(0, max(flareHeight, 0.001), p.y)) * min(flareHeight * 1000, 1))
+function barkFurrow(furrow, age, p, flareHeight) = furrow *
+  mix(0.45, 1.4, age) *
+  (1 + 0.3 * (1 - smoothstep(0, max(flareHeight, 0.001), p.y)) * min(flareHeight * 1000, 1))
 // The bark's height in metres for its relief: ridges `depth` proud of their furrows where the bark is old.
 function barkHeight(p, frame, twist, size, seed, depth, furrow, age, flareHeight) = depth * age * barkRidges(
   barkGrain(p, frame, twist, size, seed),
@@ -84,10 +86,19 @@ function fluteBend(angle, t, wander) = wander * (0.6 * sin(2 * angle * 0.0174532
 ))
 function fluteBase(angle, t, wander) = angle - fluteBend(angle - fluteBend(angle, t, wander), t, wander)
 function fluteAlong(p, span) = saturate((p.y - span.x) / (span.y - span.x))
-function barkFlute(p, count, bearing, turn, span, reach, wander = 0) = smoothstep(-0.75, -0.92,
-  cos(count * (fluteBase(atan2(p.z, p.x) * 57.2957795 - bearing, fluteAlong(p, span), wander) - turn * fluteAlong(p, span)) * 0.0174532925)) *
-  (1 - smoothstep(0, 0.5, length([p.x, p.z]) - mix(reach.x, reach.y, fluteAlong(p, span)))) *
-  shadeStep(p.y, span.x, 0.2) * (1 - shadeStep(p.y, span.y, 0.2))
+function barkFlute(p, count, bearing, turn, span, reach, wander = 0) = smoothstep(
+  -0.75,
+  -0.92,
+  cos(
+    count *
+      (fluteBase(atan2(p.z, p.x) * 57.2957795 - bearing, fluteAlong(p, span), wander) - turn * fluteAlong(p, span)) *
+      0.0174532925
+  )
+) * (1 - smoothstep(0, 0.5, length([p.x, p.z]) - mix(reach.x, reach.y, fluteAlong(p, span)))) * shadeStep(
+  p.y,
+  span.x,
+  0.2
+) * (1 - shadeStep(p.y, span.y, 0.2))
 // The bark's colour, answering the form it grows on:
 // - ridges of the row's own colour in broad tones, split by furrows of `under`, deep and wide where the stem is old and
 //   opening over the flare, fading to smooth young bark on thin stems (barkAge);
@@ -114,18 +125,20 @@ shade template barkFace(under, crest, lichen, moss, seed, size, frame, furrow = 
     let ridges = min(barkRidges(q, seed, barkFurrow(furrow, age, p, flareHeight)), 1 - wrinkle)
     let ridge = mix(0.8, ridges, fade * mix(0.2, 1, age))
     let edge = max(0.06, 2 * surface.footprint / size.y)
-    let face = (toon ? shadeStep(ridge, 0.42, edge) : mix(1, smoothstep(0.08, 0.3, ridge), splits)) *
-      (1 - hollows(p))
+    let face = (toon ? shadeStep(ridge, 0.42, edge) : mix(1, smoothstep(0.08, 0.3, ridge), splits)) * (1 - hollows(p))
     let broad = lattice(q * [0.12, 0.3, 0.3] + 11, seed + uint(1))
     let tone = toon ? mix(0.9, 1.1, shadeStep(broad, 0.1, 0.05)) : mix(0.84, 1.16, 0.5 + 0.5 * broad)
     let up = max(surface.normal.y, 0)
     let streak = 1 - smoothstep(-0.2, 0.35, lattice(q * [0.05, 1.1, 1.1] + 13, seed + uint(5)))
     let damp = saturate(streak * 0.7 + max(-surface.normal.y, 0) * 0.6)
     let bleach = saturate(up * 0.6 + 0.4 * shadeStep(broad, 0.45, 0.2))
-    let plateColor = mix(material.albedo * tone, crest, (toon ? 0.35 : 0.45) * bleach) * (1 - (toon ? 0.18 : 0.3) * damp)
+    let plateColor = mix(material.albedo * tone, crest, (toon ? 0.35 : 0.45) * bleach) *
+      (1 - (toon ? 0.18 : 0.3) * damp)
     let colony = shadeStep(lattice(q * [0.08, 0.3, 0.3] + 41, seed + uint(4)), 1 - lichenCover, 0.15)
-    let freckle = shadeStep(lattice(q * [2.5, 6, 6] + 23, seed + uint(2)), 0.4, toon ? 0.02 : 0.15) * colony *
-      shadeFade(surface.footprint / size.y * 3) * shadeStep(ridge, 0.6, 0.1)
+    let freckle = shadeStep(lattice(q * [2.5, 6, 6] + 23, seed + uint(2)), 0.4, toon ? 0.02 : 0.15) *
+      colony *
+      shadeFade(surface.footprint / size.y * 3) *
+      shadeStep(ridge, 0.6, 0.1)
     let plateColor = mix(plateColor, lichen, 0.5 * freckle)
     let lush = saturate(0.5 + 0.5 * lattice(q * [0.15, 0.4, 0.4] + 5, seed + uint(3)))
     let low = 1 - smoothstep(0, max(mossHeight, 0.001), p.y)
@@ -170,7 +183,22 @@ function barkSurface(color, under, crest, lichen, moss, seed, size, frame, depth
       ink: ink,
       toon: toon
     ),
-    relief(q => barkHeight(q, frame, twist, size, seed, depth, furrow, barkAge(q, surface.curvature, youngCurvature, ageHeight), flareHeight), 1, steepest: 0.9, world: 0)
+    relief(
+      q => barkHeight(
+        q,
+        frame,
+        twist,
+        size,
+        seed,
+        depth,
+        furrow,
+        barkAge(q, surface.curvature, youngCurvature, ageHeight),
+        flareHeight
+      ),
+      1,
+      steepest: 0.9,
+      world: 0
+    )
   ]
 }
 

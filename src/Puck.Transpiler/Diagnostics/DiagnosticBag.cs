@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Globalization;
 using System.Text;
+using Puck.Transpiler.Lowering;
 
 namespace Puck.Transpiler.Diagnostics;
 
@@ -11,6 +12,7 @@ namespace Puck.Transpiler.Diagnostics;
 public sealed class DiagnosticBag : IReadOnlyList<Diagnostic> {
     private readonly List<Diagnostic> m_diagnostics = [];
     private readonly HashSet<Diagnostic> m_held = [];
+
     private string? m_activeSourcePath;
     private DiagnosticRelated? m_activeRelated;
 
@@ -39,6 +41,9 @@ public sealed class DiagnosticBag : IReadOnlyList<Diagnostic> {
             current.m_activeRelated = previousRelated;
         }
     }
+
+    internal DocumentEvaluationException Attribute(DocumentEvaluationException error) =>
+        error.WithSource(related: m_activeRelated, sourcePath: m_activeSourcePath);
 
     /// <summary>Gets the count of diagnostics in the bag.</summary>
     public int Count => m_diagnostics.Count;

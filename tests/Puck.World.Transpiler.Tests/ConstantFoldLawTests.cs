@@ -67,6 +67,40 @@ public class ConstantFoldLawTests {
         return (RuleCompiler.Compile(context: context, rule: definition.Rules![index]), context);
     }
     private static CompiledValueSource Source(CompiledRule rule) => ((IValueSourcedEffect)rule.Effects[0]).Source;
+
+    [InlineData("apply(x => x + 2, level)", "level + 2")]
+    [InlineData("apply(increment, level)", "level + 1")]
+    [InlineData("apply(shiftBy(count), level)", "level + count")]
+    [InlineData("apply(abs, level)", "abs(level)")]
+    [InlineData("apply(f: x => x + 2, x: level)", "level + 2")]
+    [InlineData("applyPair((x, y) => x + y, level, count)", "level + count")]
+    [InlineData("sum([-2, 3], abs) + level", "sum([-2, 3], item => abs(item)) + level")]
+    [InlineData("invokeAt(level, 1)", "level + 7")]
+    [Theory]
+    public void RuleOperandsInlinePassedFunctions(string call, string expanded) {
+        const string Functions = """
+            function apply(f, x) = f(x)
+            function applyPair(f, x, y) = f(x, y)
+            function increment(x) = x + 1
+            function shiftBy(amount) = x => x + amount
+            let width = 7
+            function addWidth(x) = x + width
+            function invokeAt(x, width) = addWidth(x)
+
+            """;
+
+        var (_, expected) = Compile(rules: $"rule fold {{ speed = {expanded} }}", state: (State + Functions));
+        var (_, actual) = Compile(rules: $"rule fold {{ speed = {call} }}", state: (State + Functions));
+
+        Assert.True(condition: JsonNode.DeepEquals(node1: expected, node2: actual));
+    }
+    [Fact]
+    public void CollectionCallbacksReadBuiltinNames() {
+        var result = WorldSources.LowerClean(body: "_value: map([-2, 3], abs)");
+
+        Assert.Equal("[2,3]", result["_value"]!.ToJsonString());
+    }
+
     private static void AssertSame(WorldDefinition left, WorldDefinition right) {
         var (a, aContext) = Lower(definition: left);
         var (b, bContext) = Lower(definition: right);
@@ -90,7 +124,7 @@ public class ConstantFoldLawTests {
     [InlineData("count = 2.5 * 2", "2.5 * 2", 4L)]
     // An Int quotient truncates; a Fixed one keeps its fraction.
     [InlineData("count = limit / 2", "5 / 2", 2L)]
-    [InlineData("speed = limit / 2", "5 / 2", (5L << 16) / 2L)]
+    [InlineData("speed = limit / 2", "5 / 2", ((5L << 16) / 2L))]
     [InlineData("count = limit * 2 - 1", "5 * 2 - 1", 9L)]
     public void APuckAndAJsonSpellingOfOneConstantLowerToOneLiteral(string effect, string expression, long raw) {
         var (definition, json) = Compile(rules: $$"""

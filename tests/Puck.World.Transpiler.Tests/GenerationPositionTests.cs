@@ -131,7 +131,7 @@ public class GenerationPositionTests {
                     loop(n: 1)
                 }
                 """),
-            filter: diagnostic => (diagnostic.Code == PuckDiagnosticCodes.TemplateExpansionTooDeep)
+            filter: diagnostic => (diagnostic.Code == PuckDiagnosticCodes.EvaluationLimit)
         );
     }
     [Fact]

@@ -26,6 +26,7 @@ public static class PuckSyntaxTrivia {
 
         // What the most recent `List` found on its container's opening-delimiter line, read right after that call.
         private string? m_opening;
+        private int m_expressionDepth;
 
         public Walk(string source) {
             m_source = source;
@@ -735,6 +736,7 @@ public static class PuckSyntaxTrivia {
                 case ConditionalStatementNode branch: {
                         var open = FindNext(from: ContentEnd(node: branch.Condition), limit: ContentEnd(node: branch), target: '{');
                         var close = MatchDelimiter(open: open);
+
                         var (then, inner) = (((open < 0) || (close < 0))
                             ? (((IReadOnlyList<StatementNode>)[.. branch.Then.Select(selector: VisitStatement)]), ((IReadOnlyList<TriviaPiece>)[]))
                             : List(bodyEnd: close, bodyStart: (open + 1), items: branch.Then, visit: VisitStatement));
@@ -993,6 +995,18 @@ public static class PuckSyntaxTrivia {
         );
 
         public ExpressionNode VisitExpression(ExpressionNode expression) {
+            if (m_expressionDepth >= Puck.State.ExpressionSpelling.MaxNesting) {
+                throw PuckParser.ExpressionNestingLimit(expression.Offset, expression.Line, expression.Column);
+            }
+            ++m_expressionDepth;
+            try {
+                return VisitExpressionCore(expression: expression);
+            } finally {
+                --m_expressionDepth;
+            }
+        }
+
+        private ExpressionNode VisitExpressionCore(ExpressionNode expression) {
             switch (expression) {
                 case ArrayExpressionNode array: {
                         var close = MatchDelimiter(open: array.Offset);
@@ -1087,7 +1101,6 @@ public static class PuckSyntaxTrivia {
                     }
             }
         }
-
         private bool SpansLines(SyntaxNode node) {
             var start = Math.Clamp(
                 max: m_source.Length,

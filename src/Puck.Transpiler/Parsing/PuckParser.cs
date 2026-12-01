@@ -215,7 +215,12 @@ public static partial class PuckParser {
             SchemaSpan = schemaSpan,
         };
 
-        return new CompilationResult<DocumentNode>(Diagnostics: diagnostics, Value: PuckSyntaxTrivia.Attach(document: doc, source: source));
+        try {
+            return new CompilationResult<DocumentNode>(Diagnostics: diagnostics, Value: PuckSyntaxTrivia.Attach(document: doc, source: source));
+        } catch (PuckParseException error) {
+            diagnostics.ReportError(code: error.Code, message: error.Reason, span: new SourceSpan(error.Offset, 1, error.Line, error.Column));
+            return new CompilationResult<DocumentNode>(Diagnostics: diagnostics, Value: null);
+        }
     }
     /// <summary>Parses the entire Puck source text into a <see cref="DocumentNode"/>.</summary>
     /// <param name="source">The source text of the Puck file.</param>
@@ -311,7 +316,7 @@ public static partial class PuckParser {
             SynchronizeToStatementBoundary(context: context);
             var len = Math.Max(val1: 1, val2: (cursor.Offset - startOffset));
 
-            return new ErrorStatementNode(internalMessage, startOffset, len, line, col);
+            return new ErrorStatementNode(Column: col, Length: len, Line: line, Message: internalMessage, Offset: startOffset);
         }
     }
     // `allow CODE "reason"` acknowledges one diagnostic over the statement that follows it. A property or block named
@@ -520,6 +525,7 @@ public static partial class PuckParser {
             // takes an annotation, so `let twice = x => x * 2` is a lambda, never a unit `x`.
             var unit = (colon ? TryReadUnitAnnotation(context: context) : null);
             var valueStart = context.Scanner.Cursor.Offset;
+
             var (valueLine, valueColumn) = GetLineAndColumn(buffer: context.Scanner.Buffer, offset: valueStart);
             var val = ParseExpression(context: context);
             var len = (context.Scanner.Cursor.Offset - startOffset);
@@ -834,11 +840,11 @@ public static partial class PuckParser {
             return ParseRuleBlock(col: col, context: context, diagnostics: diagnostics, line: line, startOffset: startOffset);
         }
 
-        if (TryMatchKeywordFollowedByName(admitted: (NameForms.Identifier | NameForms.Interpolated), context: context, keyword: "table")) {
+        if (TryMatchKeywordFollowedByName(admitted: NameForms.Identifier | NameForms.Interpolated, context: context, keyword: "table")) {
             return ParseStateTableDeclaration(col: col, context: context, diagnostics: diagnostics, line: line, startOffset: startOffset, vocabulary: vocabulary);
         }
 
-        if (TryMatchKeywordFollowedByName(admitted: (NameForms.Identifier | NameForms.Interpolated), context: context, keyword: "slot")) {
+        if (TryMatchKeywordFollowedByName(admitted: NameForms.Identifier | NameForms.Interpolated, context: context, keyword: "slot")) {
             return ParseStateSlotDeclaration(col: col, context: context, diagnostics: diagnostics, line: line, startOffset: startOffset, vocabulary: vocabulary);
         }
 
@@ -846,7 +852,7 @@ public static partial class PuckParser {
             return ParseStatePileDeclaration(col: col, context: context, diagnostics: diagnostics, line: line, startOffset: startOffset, vocabulary: vocabulary);
         }
 
-        if (TryMatchKeywordFollowedByName(admitted: (NameForms.Identifier | NameForms.Interpolated), context: context, keyword: "grid")) {
+        if (TryMatchKeywordFollowedByName(admitted: NameForms.Identifier | NameForms.Interpolated, context: context, keyword: "grid")) {
             return ParseStateGridDeclaration(col: col, context: context, diagnostics: diagnostics, line: line, startOffset: startOffset, vocabulary: vocabulary);
         }
 
@@ -1039,6 +1045,7 @@ public static partial class PuckParser {
             SkipWhiteSpace(context: context);
 
             var elseStart = cursor.Offset;
+
             var (elseLine, elseCol) = GetLineAndColumn(buffer: context.Scanner.Buffer, offset: elseStart);
 
             if (TryMatchKeyword(context: context, keyword: "if")) {
@@ -1296,7 +1303,7 @@ public static partial class PuckParser {
 
                 if (TryMatchKeyword(context: context, keyword: "with")) {
                     SkipWhiteSpace(context: context);
-                    var overrides = ParsePostfixExpression(context: context, allowWith: false);
+                    var overrides = ParsePostfixExpression(allowWith: false, context: context);
                     var withLength = ((overrides.Offset + overrides.Length) - expr.Offset);
 
                     expr = new WithExpressionNode(Base: expr, Overrides: overrides, Offset: expr.Offset, Length: withLength, Line: expr.Line, Column: expr.Column);
@@ -1656,6 +1663,7 @@ public static partial class PuckParser {
         while (!cursor.Eof && (cursor.Current != terminator)) {
             if ((bindings is not null) && (elements.Count == 0) && TryMatchStatementKeyword(context: context, keyword: "let")) {
                 var letStart = (cursor.Offset - "let".Length);
+
                 var (letLine, letCol) = GetLineAndColumn(buffer: context.Scanner.Buffer, offset: letStart);
 
                 SkipWhiteSpace(context: context);
@@ -2032,6 +2040,8 @@ public static partial class PuckParser {
     private sealed class PuckParseContext(Scanner scanner, IDocumentVocabulary? vocabulary, DiagnosticBag? diagnostics) : ParseContext(scanner) {
         public DiagnosticBag? Bag { get; } = diagnostics;
         public IDocumentVocabulary? Vocabulary { get; } = vocabulary;
+
+        public int ExpressionDepth { get; set; }
     }
 
     // An argument the vocabulary owns (a name, a cell key, a value expression) carries its parsed operand tree
@@ -2245,7 +2255,7 @@ public static partial class PuckParser {
     private static string ReasonOf(string buffer, PuckParseException fault) {
         var reason = fault.Reason;
 
-        if (!reason.StartsWith(value: "Expected ", comparisonType: StringComparison.Ordinal) || reason.Contains(value: "found", comparisonType: StringComparison.Ordinal) || reason.Contains(value: ", got ", comparisonType: StringComparison.Ordinal)) {
+        if (!reason.StartsWith(comparisonType: StringComparison.Ordinal, value: "Expected ") || reason.Contains(comparisonType: StringComparison.Ordinal, value: "found") || reason.Contains(comparisonType: StringComparison.Ordinal, value: ", got ")) {
             return reason;
         }
 

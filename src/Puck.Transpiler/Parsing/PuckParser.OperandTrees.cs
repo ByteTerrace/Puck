@@ -6,6 +6,42 @@ using Syntax = Puck.State.ExpressionSpelling;
 namespace Puck.Transpiler.Parsing;
 
 public static partial class PuckParser {
+    /// <summary>Projects unresolved operand syntax into the expression tree the function inliner reads.</summary>
+    /// <param name="operand">The source and interpolated atoms of the operand.</param>
+    /// <param name="node">The parsed subtree to project.</param>
+    /// <param name="atomAt">Resolves atoms added during operand rewriting when supplied.</param>
+    /// <param name="readAccess">Resolves vocabulary-specific member names when supplied.</param>
+    /// <param name="readValues">Whether quoted names and groups are being read as compile-time values.</param>
+    /// <returns>The corresponding expression, carrying the operand's location.</returns>
+    public static ExpressionNode OperandSource(OperandExpressionNode operand, Syntax.SyntaxNode node,
+        Func<int, InterpolatedStringNode>? atomAt = null, Func<Syntax.SourceAccess, ExpressionNode?>? readAccess = null, bool readValues = false) {
+        ExpressionNode Convert(Syntax.SyntaxNode current) => (current switch {
+            Syntax.SourceGroup group => Convert(current: group.Value) with { Parenthesized = !readValues },
+            Syntax.Literal literal => new LiteralExpressionNode(literal.Value),
+            Syntax.SourceName { Quoted: true } name when readValues => new LiteralExpressionNode(name.Name),
+            Syntax.SourceName { Quoted: true } name => new IdentifierExpressionNode($"`{name.Name}`"),
+            Syntax.SourceName { Name: "true" } => new LiteralExpressionNode(true),
+            Syntax.SourceName { Name: "false" } => new LiteralExpressionNode(false),
+            Syntax.SourceName { Name: "null" } => new LiteralExpressionNode(null),
+            Syntax.SourceName name => new IdentifierExpressionNode(name.Name),
+            Syntax.SourceString text => new LiteralExpressionNode(text.Value),
+            Syntax.SourceAtom atom => (atomAt?.Invoke(atom.Index) ?? operand.Atoms[atom.Index].Value),
+            Syntax.SourceAccess access => (readAccess?.Invoke(access) ?? (readValues
+                ? new IndexExpressionNode(Convert(current: access.Target), new LiteralExpressionNode(access.Member))
+                : new MemberAccessExpressionNode(Convert(current: access.Target), access.Member))),
+            Syntax.SourceIndex index => new IndexExpressionNode(Convert(current: index.Target), Convert(current: index.Index)),
+            Syntax.Unary unary => new UnaryExpressionNode(unary.Operator, Convert(current: unary.Operand)),
+            Syntax.Binary binary => new BinaryExpressionNode(Convert(current: binary.Left), binary.Operator, Convert(current: binary.Right)),
+            Syntax.Ternary choice => new ConditionalExpressionNode(Convert(current: choice.Condition), Convert(current: choice.WhenTrue), Convert(current: choice.WhenFalse)),
+            Syntax.SourceCall call => new CallExpressionNode(call.Name, [.. call.Arguments.Select(selector: argument => new ArgumentNode(argument.Name, Convert(current: argument.Value)))]),
+            Syntax.SourceList list => new ArrayExpressionNode([.. list.Items.Select(selector: Convert)]),
+            Syntax.SourceLambda lambda => new LambdaExpressionNode([lambda.Binder, .. lambda.AdditionalParameters], Convert(current: lambda.Body)),
+            Syntax.SourceLet let => new LetExpressionNode(let.Name, Convert(current: let.Value), Convert(current: let.Body)),
+            _ => throw new DocumentEvaluationException("This syntax is not an operand expression.", operand.Span),
+        }) with { Offset = operand.Offset, Length = operand.Length, Line = operand.Line, Column = operand.Column };
+
+        return Convert(current: node);
+    }
     // A block member is classified by its vocabulary at lowering time. Project the compile-time syntax into
     // operand syntax structurally; printing supplies diagnostics and formatting only, never binding semantics.
     /// <summary>Converts a compile-time expression tree into unresolved operand syntax without parsing text.</summary>
@@ -66,8 +102,10 @@ public static partial class PuckParser {
                     return new Syntax.Ternary(Convert(node: conditional.Condition), Convert(node: conditional.WhenTrue), Convert(node: conditional.WhenFalse));
                 case CallExpressionNode call:
                     return new Syntax.SourceCall(call.Name, [.. call.Arguments.Select(selector: argument => new Syntax.SourceArgument(Name: argument.Name, Value: Convert(node: argument.Value)))]);
-                case LambdaExpressionNode { Parameters.Count: 1 } lambda:
-                    return new Syntax.SourceLambda(Binder: lambda.Parameters[0], Body: Convert(node: lambda.Body));
+                case LambdaExpressionNode { Parameters.Count: > 0 } lambda:
+                    return new Syntax.SourceLambda(Binder: lambda.Parameters[0], Body: Convert(node: lambda.Body)) {
+                        AdditionalParameters = [.. lambda.Parameters.Skip(count: 1)],
+                    };
                 case ArrayExpressionNode list:
                     return new Syntax.SourceList(Items: [.. list.Elements.Select(selector: Convert)]);
                 case LetExpressionNode let: {

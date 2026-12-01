@@ -19,8 +19,10 @@ namespace Puck.Transpiler.Formatting;
 public static partial class PuckPrinter {
     /// <summary>Prints a lowered value as a standalone Puck literal.</summary>
     public static string PrintValue(JsonNode? value) => PrintExpression(expression: ValueSyntax(value: value));
-
-    private static ExpressionNode ValueSyntax(JsonNode? value) => value switch {
+    /// <summary>Represents a lowered value as a Puck literal tree.</summary>
+    /// <param name="value">The JSON value.</param>
+    /// <returns>The corresponding literal expression.</returns>
+    public static ExpressionNode ValueSyntax(JsonNode? value) => value switch {
         null => new LiteralExpressionNode(Value: null),
         JsonArray array => new ArrayExpressionNode(Elements: [.. array.Select(selector: ValueSyntax)]),
         JsonObject record => new ObjectExpressionNode(Properties: [.. record.Select(selector: pair =>
@@ -29,6 +31,7 @@ public static partial class PuckPrinter {
         JsonValue scalar when (scalar.GetValueKind() is JsonValueKind.True or JsonValueKind.False) => new LiteralExpressionNode(Value: scalar.GetValue<bool>()),
         _ => PuckParser.ParseExpression(source: value.ToJsonString()),
     };
+
     /// <summary>The spaces one indentation level costs. A <c>.puck</c> source has exactly one layout, so no caller,
     /// editor setting, or command-line option changes it.</summary>
     public const int IndentWidth = 2;

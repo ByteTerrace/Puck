@@ -8,6 +8,7 @@ public static partial class PuckLinter {
     // Return a conditional-arm division hazard while collecting names in the same walk.
     private static bool CollectOperandReferences(Syntax.SyntaxNode node, DocumentValueForm form, HashSet<string> references, string? binder = null, bool conditionalArm = false) {
         var hazard = false;
+
         switch (node) {
             case Syntax.SourceName { Quoted: false } name when ((form != DocumentValueForm.Key) && (name.Name != binder)):
                 references.Add(item: name.Name);
@@ -25,7 +26,7 @@ public static partial class PuckLinter {
             case Syntax.Binary binary:
                 var divisor = binary.Right;
                 while (divisor is Syntax.SourceGroup grouped) { divisor = grouped.Value; }
-                hazard |= conditionalArm && (binary.Operator is "/" or "%") && divisor is not Syntax.Literal { Value: not 0 };
+                hazard |= (conditionalArm && (binary.Operator is "/" or "%") && (divisor is not Syntax.Literal { Value: not 0 }));
                 hazard |= CollectOperandReferences(binary.Left, DocumentValueForm.Expression, references, binder, conditionalArm);
                 hazard |= CollectOperandReferences(binary.Right, DocumentValueForm.Expression, references, binder, conditionalArm);
                 break;
@@ -40,10 +41,17 @@ public static partial class PuckLinter {
                     hazard |= CollectOperandReferences(argument.Value, DocumentValueForm.Expression, references, binder, conditionalArm);
                 }
                 break;
-            case Syntax.SourceLambda lambda: hazard |= CollectOperandReferences(lambda.Body, DocumentValueForm.Expression, references, lambda.Binder, conditionalArm); break;
+            case Syntax.SourceLambda lambda: {
+                    var body = new HashSet<string>(comparer: StringComparer.Ordinal);
+
+                    hazard |= CollectOperandReferences(lambda.Body, DocumentValueForm.Expression, body, lambda.Binder, conditionalArm);
+                    body.ExceptWith(other: lambda.AdditionalParameters);
+                    references.UnionWith(other: body);
+                    break;
+                }
             case Syntax.SourceList list:
                 foreach (var item in list.Items) {
-                    hazard |= CollectOperandReferences(item, DocumentValueForm.Expression, references, binder, conditionalArm);
+                    hazard |= CollectOperandReferences(binder: binder, conditionalArm: conditionalArm, form: DocumentValueForm.Expression, node: item, references: references);
                 }
                 break;
             case Syntax.SourceLet let: {

@@ -20,6 +20,7 @@ public static class ModuleResolver {
 
         public IDocumentVocabulary? Vocabulary { get; } = vocabulary;
         public CancellationToken CancellationToken { get; } = cancellationToken;
+
         // The libraries this walk parsed rather than found held in the table.
         public int Parsed { get; private set; }
 
@@ -122,7 +123,7 @@ public static class ModuleResolver {
             Without(names: SyntaxScopes.Binds(child: child, node: parent).Select(selector: static binder => binder.Name));
         protected override Puck.State.ExpressionSpelling.SyntaxNode RewriteOperandSyntax(Puck.State.ExpressionSpelling.SyntaxNode node, DocumentValueForm form) {
             if (node is Puck.State.ExpressionSpelling.SourceLambda lambda) {
-                return lambda with { Body = Without(names: [lambda.Binder]).RewriteOperandSyntax(lambda.Body, DocumentValueForm.Expression) };
+                return lambda with { Body = Without(names: [lambda.Binder, .. lambda.AdditionalParameters]).RewriteOperandSyntax(lambda.Body, DocumentValueForm.Expression) };
             }
             if (node is Puck.State.ExpressionSpelling.SourceLet let) {
                 return let with {
@@ -349,7 +350,6 @@ public static class ModuleResolver {
             ],
         };
     }
-
     // Charges the loads CollectModules makes, each once: a library under one namespace (the chain of aliases it was
     // imported through) is one load however many routes reach it, as CollectModules loads it, so a library many
     // libraries share costs its declarations once and a graph's charge grows with the libraries it holds, never with the
@@ -422,6 +422,7 @@ public static class ModuleResolver {
         depths.Add(key: path, value: depth);
         return depth;
     }
+
     /// <summary>Returns the <c>let</c> and template declarations the libraries <paramref name="rootDoc"/> imports hand
     /// it, named as its compile names them: each under the aliases it was imported through, and carrying the path of
     /// the library that declares it.</summary>

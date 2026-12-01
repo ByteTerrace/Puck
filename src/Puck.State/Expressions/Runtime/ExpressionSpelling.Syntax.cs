@@ -40,7 +40,20 @@ public static partial class ExpressionSpelling {
     /// <summary>A family fold's bound member and body.</summary>
     /// <param name="Binder">The member name bound inside the body.</param>
     /// <param name="Body">The fold body.</param>
-    public sealed record SourceLambda(string Binder, SyntaxNode Body) : SourceNode;
+    public sealed record SourceLambda(string Binder, SyntaxNode Body) : SourceNode {
+        /// <summary>The remaining parameters of a function passed to an authored call.</summary>
+        public IReadOnlyList<string> AdditionalParameters { get; init; } = [];
+
+        internal void PrintHead(StringBuilder into) {
+            if (AdditionalParameters.Count == 0) {
+                into.Append(value: Binder).Append(value: " -> ");
+                return;
+            }
+            into.Append(value: '(').Append(value: Binder);
+            foreach (var name in AdditionalParameters) { into.Append(value: ", ").Append(value: name); }
+            into.Append(value: ") => ");
+        }
+    }
     /// <summary>A list written out, <c>[a, b, c]</c>: a compile-time value the source language folds away (a fold over
     /// a compile-time list unrolls into one term per element), never a runtime value.</summary>
     /// <param name="Items">The elements in written order.</param>
@@ -60,7 +73,8 @@ public static partial class ExpressionSpelling {
 
         internal override void Emit(List<Instruction> into, ProgramBuilder builder) =>
             throw new InvalidOperationException(message: "Source syntax must be resolved before instruction emission.");
-        internal override void PrintBare(StringBuilder into) => PrintSourceNode(into: into, node: this);
+        internal override void PrintBare(StringBuilder into) => PrintSource(syntax: this, into: into, atom: static _ =>
+            throw new InvalidOperationException(message: "An atom must be resolved by its source language before printing."));
     }
 
     /// <summary>Parses source operands without deciding whether names denote constants, rows, or fields.</summary>
@@ -104,7 +118,6 @@ public static partial class ExpressionSpelling {
             return false;
         }
     }
-
     /// <summary>Returns a source tree node's direct children in printed order: a call's argument values, an index's
     /// target then key, a let's value then body, a choice's condition then arms.</summary>
     /// <param name="node">The node.</param>
@@ -218,7 +231,6 @@ public static partial class ExpressionSpelling {
                 return node;
         }
     }
-
     /// <summary>Returns a source tree with each atom's index replaced by <paramref name="map"/>'s answer, the atoms
     /// visited in printed order.</summary>
     /// <param name="node">The tree.</param>
@@ -230,63 +242,6 @@ public static partial class ExpressionSpelling {
         ArgumentNullException.ThrowIfNull(map);
 
         return ((node is SourceAtom atom) ? (atom with { Index = map(arg: atom.Index) }) : MapSourceChildren(map: child => MapSourceAtoms(map: map, node: child), node: node));
-    }
-
-    private static void PrintSourceNode(SourceNode node, StringBuilder into) {
-        switch (node) {
-            case SourceGroup group:
-                into.Append(value: '(');
-                group.Value.Print(into: into, parentLevel: 0, rightOperand: false);
-                into.Append(value: ')');
-                break;
-            case SourceName name:
-                into.Append(value: PrintName(name: name));
-                break;
-            case SourceString text:
-                into.Append(value: '"').Append(value: text.Value.Replace(comparisonType: StringComparison.Ordinal, newValue: "\\\\", oldValue: "\\").Replace(comparisonType: StringComparison.Ordinal, newValue: "\\\"", oldValue: "\"")).Append(value: '"');
-                break;
-            case SourceIndex index:
-                index.Target.Print(into: into, parentLevel: PrimaryLevel, rightOperand: false);
-                into.Append(value: '[');
-                index.Index.Print(into: into, parentLevel: 0, rightOperand: false);
-                into.Append(value: ']');
-                break;
-            case SourceAccess access:
-                access.Target.Print(into: into, parentLevel: PrimaryLevel, rightOperand: false);
-                into.Append(value: '.').Append(value: access.Member);
-                break;
-            case SourceCall call:
-                into.Append(value: call.Name).Append(value: '(');
-                for (var i = 0; (i < call.Arguments.Count); i++) {
-                    if (i > 0) { into.Append(value: ", "); }
-                    var argument = call.Arguments[i];
-
-                    if (argument.Name is { } name) { into.Append(value: name).Append(value: ": "); }
-                    argument.Value.Print(into: into, parentLevel: 0, rightOperand: false);
-                }
-                into.Append(value: ')');
-                break;
-            case SourceLambda lambda:
-                into.Append(value: lambda.Binder).Append(value: " -> ");
-                lambda.Body.Print(into: into, parentLevel: 0, rightOperand: false);
-                break;
-            case SourceList list:
-                into.Append(value: '[');
-                for (var i = 0; (i < list.Items.Count); i++) {
-                    if (i > 0) { into.Append(value: ", "); }
-                    list.Items[i].Print(into: into, parentLevel: 0, rightOperand: false);
-                }
-                into.Append(value: ']');
-                break;
-            case SourceLet let:
-                into.Append(value: "let ").Append(value: let.Name).Append(value: " = ");
-                let.Value.Print(into: into, parentLevel: 0, rightOperand: false);
-                into.Append(value: " in ");
-                let.Body.Print(into: into, parentLevel: 0, rightOperand: false);
-                break;
-            default:
-                throw new InvalidOperationException(message: "An atom must be resolved by its source language before printing.");
-        }
     }
 
     private sealed partial class Parser {
@@ -326,7 +281,9 @@ public static partial class ExpressionSpelling {
                     var name = m_value;
                     var quoted = m_quoted;
                     Advance();
-                    if (!quoted && Accept(punctuation: "(")) {
+                    if (!quoted && IsBinderName(name: name) && (Accept(punctuation: "->") || Accept(punctuation: "=>"))) {
+                        node = new SourceLambda(Binder: name, Body: ParseExpression());
+                    } else if (!quoted && Accept(punctuation: "(")) {
                         node = ParseSourceCall(name: name);
                     } else if (!quoted && !name.StartsWith(value: '$') && name.Contains(value: '.')) {
                         var parts = name.Split('.');
@@ -343,6 +300,10 @@ public static partial class ExpressionSpelling {
                     }
                     break;
                 case Lexeme.Punctuation when (m_value == "("):
+                    if (TryParseParameterLambda() is { } lambda) {
+                        node = lambda;
+                        break;
+                    }
                     Advance();
                     node = new SourceGroup(Value: ParseExpression());
                     Expect(punctuation: ")");
@@ -387,6 +348,27 @@ public static partial class ExpressionSpelling {
                 }
             }
         }
+        private SourceLambda? TryParseParameterLambda() {
+            var saved = (m_position, m_kind, m_value, m_quoted, m_start, m_primed, m_sourceAtomIndex);
+            List<string>? parameters = null;
+
+            Advance();
+            do {
+                Prime();
+                if ((m_kind != Lexeme.Name) || m_quoted || !IsBinderName(name: m_value)) { break; }
+                (parameters ??= []).Add(item: m_value);
+                Advance();
+                if (Accept(punctuation: ")")) {
+                    if (Accept(punctuation: "=>")) {
+                        return new SourceLambda(Binder: parameters[0], Body: ParseExpression()) { AdditionalParameters = [.. parameters.Skip(count: 1)] };
+                    }
+                    break;
+                }
+            } while (Accept(punctuation: ","));
+
+            (m_position, m_kind, m_value, m_quoted, m_start, m_primed, m_sourceAtomIndex) = saved;
+            return null;
+        }
         // `let name = value in body`, read only where `let` is followed by a binder name and a lone `=`, so a row
         // named `let` still reads as a row everywhere else.
         private SourceLet? TryParseSourceLet() {
@@ -430,9 +412,6 @@ public static partial class ExpressionSpelling {
                     Advance();
                     if (Accept(punctuation: ":")) {
                         argumentName = candidate;
-                    } else if (Accept(punctuation: "->") || Accept(punctuation: "=>")) {
-                        arguments.Add(item: new SourceArgument(Name: null, Value: new SourceLambda(Binder: candidate, Body: ParseExpression())));
-                        continue;
                     } else {
                         (m_position, m_kind, m_value, m_quoted, m_start, m_primed, m_sourceAtomIndex) = saved;
                     }

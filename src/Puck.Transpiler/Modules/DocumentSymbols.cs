@@ -7,7 +7,6 @@ namespace Puck.Transpiler.Modules;
 
 /// <summary>An authored declaration or use of a compile-time name.</summary>
 public readonly record struct DocumentSymbolSite(string Path, SourceSpan Span, string Kind);
-
 /// <summary>Reads source locations from the compiler's declaration and lexical scope.</summary>
 public sealed class DocumentSymbols {
     private readonly DocumentNode m_document;
@@ -32,9 +31,8 @@ public sealed class DocumentSymbols {
     }
 
     private DocumentSymbolSite? Constant(string name) => (m_constants.TryGetValue(key: name, value: out var let)
-        ? new DocumentSymbolSite(Path: (let.DefinitionPath ?? m_path), Span: let.Span, Kind: (let.Value is FunctionExpressionNode ? "function" : "let"))
+        ? new DocumentSymbolSite(Path: (let.DefinitionPath ?? m_path), Span: let.Span, Kind: ((let.Value is FunctionExpressionNode) ? "function" : "let"))
         : null);
-
     private DocumentSymbolSite? Template(string name) => (m_scope.Templates.TryGetValue(key: name, value: out var template)
         ? new DocumentSymbolSite(Path: (template.DefinitionPath ?? m_path), Span: template.Span, Kind: "template")
         : null);
@@ -49,30 +47,33 @@ public sealed class DocumentSymbols {
                 TemplateNode template => template.DefinitionPath,
                 _ => null,
             } ?? m_path);
-            Walk(node: statement, source: source, enclosing: null);
+
+            Walk(enclosing: null, node: statement, source: source);
         }
 
         void Walk(SyntaxNode node, string source, SourceSpan? enclosing) {
-            var parent = (path.Count > 0 ? path[^1] : null);
+            var parent = ((path.Count > 0) ? path[^1] : null);
+
             path.Add(item: node);
             // Interpolation holes are parsed from their own text, so their offsets are relative to the hole.
             var span = (enclosing ?? node.Span);
+
             switch (node) {
                 case IdentifierExpressionNode identifier:
                     Read(name: identifier.Name, source: source, span: span);
                     break;
                 case CallExpressionNode call:
-                    Call(name: call.Name, source: source, span: span, statement: parent is ExpressionStatementNode);
+                    Call(name: call.Name, source: source, span: span, statement: (parent is ExpressionStatementNode));
                     break;
                 case OperandExpressionNode { Syntax: { } syntax, Form: not DocumentValueForm.Key }:
-                    WalkOperand(node: syntax, source: source, span: span, hidden: []);
+                    WalkOperand(hidden: [], node: syntax, source: source, span: span);
                     break;
                 case ExportNode export:
                     foreach (var name in export.Names) { Read(name: name, source: source, span: span); }
                     break;
             }
             foreach (var child in node.Children()) {
-                Walk(node: child, source: source, enclosing: (node is InterpolatedStringNode ? span : enclosing));
+                Walk(enclosing: ((node is InterpolatedStringNode) ? span : enclosing), node: child, source: source);
             }
             path.RemoveAt(index: (path.Count - 1));
         }
@@ -80,13 +81,15 @@ public sealed class DocumentSymbols {
         void WalkOperand(Operand.SyntaxNode node, string source, SourceSpan span, List<string> hidden) {
             switch (node) {
                 case Operand.SourceLambda lambda:
+                    hidden.AddRange(collection: lambda.AdditionalParameters);
                     Within(name: lambda.Binder, body: lambda.Body);
+                    hidden.RemoveRange((hidden.Count - lambda.AdditionalParameters.Count), lambda.AdditionalParameters.Count);
                     return;
                 case Operand.SourceLet let:
                     WalkOperand(node: let.Value, source: source, span: span, hidden: hidden);
                     Within(name: let.Name, body: let.Body);
                     return;
-                case Operand.SourceAccess when (QualifiedName.From(syntax: node) is { } access) && !hidden.Contains(item: access.Head):
+                case Operand.SourceAccess when ((QualifiedName.From(syntax: node) is { } access) && !hidden.Contains(item: access.Head)):
                     Read(name: access.ToString(), source: source, span: span);
                     return;
                 case Operand.SourceName { Quoted: false } name when !hidden.Contains(item: name.Name):
@@ -97,20 +100,21 @@ public sealed class DocumentSymbols {
                     break;
             }
             foreach (var child in Operand.SourceChildren(node: node)) {
-                WalkOperand(node: child, source: source, span: span, hidden: hidden);
+                WalkOperand(hidden: hidden, node: child, source: source, span: span);
             }
 
             void Within(string name, Operand.SyntaxNode body) {
                 hidden.Add(item: name);
-                WalkOperand(node: body, source: source, span: span, hidden: hidden);
+                WalkOperand(hidden: hidden, node: body, source: source, span: span);
                 hidden.RemoveAt(index: (hidden.Count - 1));
             }
         }
 
         void Read(string name, string source, SourceSpan span) {
             var head = QualifiedName.Parse(text: name).Head;
+
             if (SyntaxScopes.Resolve(name: name, path: path) is not null) { return; }
-            Emit(definition: Constant(name: name) ?? (SyntaxScopes.Resolve(name: head, path: path) is null ? Constant(name: head) : null), source: source, span: span);
+            Emit(definition: (Constant(name: name) ?? ((SyntaxScopes.Resolve(name: head, path: path) is null) ? Constant(name: head) : null)), source: source, span: span);
         }
 
         void Call(string name, string source, SourceSpan span, bool statement) {

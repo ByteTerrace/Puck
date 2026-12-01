@@ -191,19 +191,21 @@ public static partial class DocumentBuiltins {
     };
     /// <summary>The names of the builtins that take a lambda argument, in declaration order: the collection builtins
     /// whose signature spells one.</summary>
-    public static IReadOnlyList<string> LambdaTakers { get; } = [.. Collections.Where(predicate: static entry => entry.Value.Signature.Contains(value: "=>", comparisonType: StringComparison.Ordinal)).Select(selector: static entry => entry.Key)];
+    public static IReadOnlyList<string> LambdaTakers { get; } = [.. Collections.Where(predicate: static entry => entry.Value.Signature.Contains(comparisonType: StringComparison.Ordinal, value: "=>")).Select(selector: static entry => entry.Key)];
     /// <summary>The named numeric constants every value position reads at compile time, by name: <c>pi</c> is the
     /// ratio of a circle's circumference to its diameter, in double precision. A <c>let</c>, a parameter or a loop
     /// variable of the same name hides one.</summary>
     public static IReadOnlyDictionary<string, double> NamedConstants { get; } = new Dictionary<string, double>(comparer: StringComparer.Ordinal) {
         ["pi"] = Math.PI,
     };
+
     /// <summary>The abbreviations of the document language's own builtins, beside the shared ones of
     /// <see cref="ExpressionVocabulary.Aliases"/>: each is read as its canonical name before the call is evaluated.</summary>
     private static readonly Dictionary<string, string> OwnAliases = new(comparer: StringComparer.Ordinal) {
         ["frac"] = "fraction",
         ["fract"] = "fraction",
     };
+
     /// <summary>Every name reserved in value position: the document language's own builtins, every named function of
     /// the shared expression vocabulary, and the abbreviations either admits.</summary>
     public static IReadOnlySet<string> Names { get; } =
@@ -217,7 +219,6 @@ public static partial class DocumentBuiltins {
     /// <param name="name">The name as written.</param>
     /// <returns>The canonical spelling.</returns>
     public static string Canonical(string name) => (OwnAliases.TryGetValue(key: name, value: out var own) ? own : ExpressionVocabulary.Canonical(name: name));
-
     /// <summary>Returns the one spelling a refusal may name for a call written as an abbreviation of it: the first
     /// value-position name, in ordinal order, that begins with <paramref name="written"/>. It is a hint in a refusal's
     /// message, never an alias the lowering accepts.</summary>
@@ -317,6 +318,7 @@ public static partial class DocumentBuiltins {
 
         return arr;
     }
+
     /// <summary>The elements of a list a builtin reads, and how the builtin's result takes them: from a list the
     /// evaluation alone holds, an element moves, the list letting go of every element first; from a borrowed list,
     /// the result takes a copy. Either way the budget charges the element as it enters the result.</summary>
@@ -358,6 +360,7 @@ public static partial class DocumentBuiltins {
             value: this[index]
         );
     }
+
     // The list a builtin reads as its first argument, lent: its elements move from a list the evaluation alone holds.
     private static bool TryLend(ExpressionNode expr, DocumentScope scope, string? fieldKey, out Lent list) {
         if (DocumentLowering.Evaluate(expr: expr, fieldKey: fieldKey, owned: out var owned, scope: scope) is JsonArray read) {
@@ -376,9 +379,9 @@ public static partial class DocumentBuiltins {
             expected: 2,
             fieldKey: fieldKey,
             lambda: out var lambda,
+            owned: out var sourceOwned,
             scope: scope,
-            source: out var source,
-            owned: out var sourceOwned
+            source: out var source
         )) {
             return null;
         }
@@ -458,9 +461,9 @@ public static partial class DocumentBuiltins {
             expected: 2,
             fieldKey: fieldKey,
             lambda: out var lambda,
+            owned: out var sourceOwned,
             scope: scope,
-            source: out var source,
-            owned: out var sourceOwned
+            source: out var source
         )) {
             return null;
         }
@@ -501,9 +504,9 @@ public static partial class DocumentBuiltins {
             expected: 2,
             fieldKey: fieldKey,
             lambda: out var lambda,
+            owned: out var sourceOwned,
             scope: scope,
-            source: out var source,
-            owned: out var sourceOwned
+            source: out var source
         )) {
             return null;
         }
@@ -612,9 +615,9 @@ public static partial class DocumentBuiltins {
             expected: 2,
             fieldKey: fieldKey,
             lambda: out var lambda,
+            owned: out var sourceOwned,
             scope: scope,
-            source: out var source,
-            owned: out var sourceOwned
+            source: out var source
         )) {
             return null;
         }
@@ -685,7 +688,7 @@ public static partial class DocumentBuiltins {
         }
 
         // With end >= start the difference is at most 2^64 - 1, so it is exact as an unsigned number.
-        var span = unchecked((ulong)end - (ulong)start);
+        var span = unchecked((((ulong)end) - ((ulong)start)));
 
         if (span > long.MaxValue) {
             return Refuse(
@@ -695,7 +698,7 @@ public static partial class DocumentBuiltins {
             );
         }
 
-        var count = (long)span;
+        var count = ((long)span);
 
         scope.Budget.Collection(
             count: count,
@@ -769,6 +772,7 @@ public static partial class DocumentBuiltins {
 
         return accumulated;
     }
+
     internal static JsonNode? Refuse(DocumentScope scope, CallExpressionNode call, string message) {
         scope.Diagnostics.ReportError(
             code: PuckDiagnosticCodes.BuiltinRefused,
@@ -781,6 +785,7 @@ public static partial class DocumentBuiltins {
 
         return null;
     }
+
     // `sort(array)` and `sort(array, lambda)` — the lambda projects each item to the key it sorts by. The order is
     // STABLE and total: numbers before strings before everything else, so a mixed array has one answer rather than
     // depending on which comparison happened to run.
@@ -865,7 +870,7 @@ public static partial class DocumentBuiltins {
             return Refuse(call: call, message: $"{call.Name}'s first argument is a list", scope: scope);
         }
         var first = (call.Name == "first");
-        var term = (LambdaExpressionNode)args[1].Value;
+        var term = ((LambdaExpressionNode)args[1].Value);
         var value = ((first && (args.Count == 4)) ? (args[2].Value as LambdaExpressionNode) : null);
 
         if ((term.Parameters.Count > 2) || (value?.Parameters.Count is > 2) || (first && (args.Count == 4) && (value is null))) {
@@ -879,10 +884,10 @@ public static partial class DocumentBuiltins {
         for (var index = 0; (index < source.Count); index++) {
             var item = source[index];
             var position = JsonValue.Create(value: ((long)index));
-            var read = Apply(lambda: term, scope: scope, fieldKey: fieldKey, first: item, second: position);
+            var read = Apply(fieldKey: fieldKey, first: item, lambda: term, scope: scope, second: position);
 
             terms.Add(item: new(Node: (truth ? JsonValue.Create(value: (DocumentLowering.IsTruthy(node: read) ? 1L : 0L)) : read)));
-            values?.Add(item: new(Node: ((value is null) ? item : Apply(lambda: value, scope: scope, fieldKey: fieldKey, first: item, second: position))));
+            values?.Add(item: new(Node: ((value is null) ? item : Apply(fieldKey: fieldKey, first: item, lambda: value, scope: scope, second: position))));
         }
         var otherwise = (first ? new FoldValue(Node: DocumentLowering.EvaluateValue(expr: args[^1].Value, scope: scope, fieldKey: fieldKey)) : null);
 
@@ -891,6 +896,7 @@ public static partial class DocumentBuiltins {
         }
         return folded.Node;
     }
+
     // One value of a fold: a term's or a lambda's value as it was produced (borrowed), or a step's result. A null node
     // is a value, the null literal's.
     private sealed record FoldValue(JsonNode? Node);
@@ -901,7 +907,7 @@ public static partial class DocumentBuiltins {
         private CallExpressionNode? m_pair;
 
         public override FoldValue Number(decimal value) => new(Node: DocumentLowering.EvaluateValue(
-            expr: new LiteralExpressionNode(Value: (decimal.IsInteger(value: value) ? ((object)(long)value) : (double)value)),
+            expr: new LiteralExpressionNode(Value: (decimal.IsInteger(value: value) ? ((object)((long)value)) : (double)value)),
             fieldKey: fieldKey,
             scope: scope
         ));
@@ -932,6 +938,7 @@ public static partial class DocumentBuiltins {
         // The terms of a fold over truth values are already reduced to 1 or 0.
         public override bool IsTruth(FoldValue term) => true;
     }
+
     private static bool TryReadOperand(
         CallExpressionNode call,
         IReadOnlyList<ArgumentNode> args,
@@ -1015,6 +1022,28 @@ public static partial class DocumentBuiltins {
         result = null;
         owned = false;
 
+        var canonicalName = Canonical(name: call.Name);
+        var callback = canonicalName switch {
+            "map" or "flatMap" or "filter" or "groupBy" or "scan" or "indexOf" or "find" or
+                "any" or "all" or "count" or "sum" or "minimum" or "maximum" or "first" => (Index: 1, Min: 1, Max: 2),
+            "sort" => (Index: 1, Min: 1, Max: 1),
+            "reduce" => (Index: 2, Min: 2, Max: 2),
+            _ => (Index: -1, Min: 0, Max: 0),
+        };
+
+        if ((callback.Index >= 0) && (callback.Index < call.Arguments.Count)) {
+            ArgumentNode[]? changed = null;
+            var last = (((canonicalName == "first") && (call.Arguments.Count == 4)) ? 2 : callback.Index);
+
+            for (var index = callback.Index; (index <= last); index++) {
+                var argument = call.Arguments[index];
+
+                if ((argument.Value is LambdaExpressionNode) || (DocumentLowering.DocumentCallback(argument.Value, scope, callback.Min, callback.Max) is not { } lambda)) { continue; }
+                (changed ??= [.. call.Arguments])[index] = argument with { Value = lambda };
+            }
+            if (changed is not null) { call = call with { Arguments = changed }; }
+        }
+
         // A fold is told by its lambda, so a construct or a scalar of the same name (a gate's `all`, `minimum(a, b)`)
         // keeps its own meaning.
         if (ListFolds.Shaped(arguments: call.Arguments.Count, name: call.Name, secondIsLambda: ((call.Arguments.Count > 1) && (call.Arguments[1].Value is LambdaExpressionNode)))) {
@@ -1024,8 +1053,8 @@ public static partial class DocumentBuiltins {
         if (!Names.Contains(item: call.Name)) {
             return false;
         }
-        if (Canonical(name: call.Name) is var canonical && !string.Equals(a: canonical, b: call.Name, comparisonType: StringComparison.Ordinal)) {
-            call = (call with { Name = canonical });
+        if (!string.Equals(a: canonicalName, b: call.Name, comparisonType: StringComparison.Ordinal)) {
+            call = (call with { Name = canonicalName });
         }
 
         if (

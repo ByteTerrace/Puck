@@ -126,9 +126,6 @@ public static class PuckDiagnosticCodes {
     public const string Syntax = "PUCK001";
     /// <summary>A template defect (unknown template, arity mismatch).</summary>
     public const string Template = "PUCK020";
-    /// <summary>PUCK045: a template or <c>for</c> nested past the expansion ceiling — what a template that invokes
-    /// itself looks like from inside the expander.</summary>
-    public const string TemplateExpansionTooDeep = "PUCK045";
     /// <summary>A value whose physical dimension is not the field's (metres squared in a length, seconds in an angle),
     /// or a unit no suffix spells.</summary>
     public const string UnitNotAdmitted = "PUCK025";

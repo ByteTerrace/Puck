@@ -107,4 +107,24 @@ public sealed class ProductionCartridgeTests {
             node2: Lower(source: quoted)
         ));
     }
+    [InlineData("apply(x => x + 2, cursor)", "cursor + 2")]
+    [InlineData("apply(increment, cursor)", "cursor + 1")]
+    [InlineData("apply(shiftBy(cursor), cursor)", "cursor + cursor")]
+    [InlineData("apply(abs, cursor)", "abs(cursor)")]
+    [InlineData("apply(f: x => x + 2, x: cursor)", "cursor + 2")]
+    [InlineData("applyPair((x, y) => x + y, cursor, cursor)", "cursor + cursor")]
+    [Theory]
+    public void CartridgeOperandsInlinePassedFunctions(string call, string expanded) {
+        const string Functions = """
+            function apply(f, x) = f(x)
+            function applyPair(f, x, y) = f(x, y)
+            function increment(x) = x + 1
+            function shiftBy(amount) = x => x + amount
+
+            """;
+
+        Assert.True(condition: JsonNode.DeepEquals(
+            node1: Lower(source: (Functions + $"sprite \"cursor\" {{ x: {expanded} }}")),
+            node2: Lower(source: (Functions + $"sprite \"cursor\" {{ x: {call} }}"))));
+    }
 }
