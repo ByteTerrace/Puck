@@ -108,7 +108,17 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant {
 
         internal int ScheduleEpoch;
 
+        // A fresh latch's one entry, which every binding of the rule answers with: it never holds a bit (SetHeld,
+        // Restore and the journal never write a fresh latch), and the scheduler caches beside it are read only by an
+        // evaluator with scheduling on, which a fresh latch's judge never is. So a judge that sweeps a new key per
+        // candidate mints no entry.
+        internal BindingEntry? Shared;
+
         internal BindingEntry Binding(LatchKey binding) {
+            if (Shared is { } shared) {
+                return shared;
+            }
+
             ref var entry = ref CollectionsMarshal.GetValueRefOrAddDefault(dictionary: Bindings, exists: out _, key: binding);
             return (entry ??= new BindingEntry());
         }
@@ -273,6 +283,9 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant {
             } else {
                 state = new RuleState { Ordinal = m_stateList.Count };
                 m_stateList.Add(item: state);
+            }
+            if (Fresh) {
+                state.Shared = new BindingEntry();
             }
         }
 

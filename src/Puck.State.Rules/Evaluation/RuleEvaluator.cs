@@ -1023,8 +1023,10 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
         var existed = entry.Held.HasValue;
         var wasOpen = entry.Held == true;
         var scheduling = entry.Schedule;
-        // Scheduling never runs under a trace: a traced evaluation wants every binding and conjunct computed fresh.
-        var schedule = ((SchedulingEnabled && (trace is null))
+        // Scheduling never runs under a trace: a traced evaluation wants every binding and conjunct computed fresh. A
+        // fresh latch keeps no verdict to stand on (every binding reads as never judged, and shares one entry,
+        // RuleLatch.RuleState.Shared), so nothing is captured over one.
+        var schedule = ((SchedulingEnabled && (trace is null) && !latch.Fresh)
             ? Schedule(rule: rule, state: state)
             : null
         );
