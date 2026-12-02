@@ -17,16 +17,20 @@ public sealed class VulkanInstanceFactory : IVulkanInstanceFactory {
     // debug groups reach a GPU capture even in a default (validation-off) run. The messenger stays validation-only.
     private const string DebugUtilsExtension = "VK_EXT_debug_utils";
     // VK_EXT_swapchain_colorspace lets a surface report its HDR color spaces beside SRGB_NONLINEAR_KHR. Enabling it adds
-    // pairs to what a surface reports and changes nothing else, so it is enabled whenever the loader supports it; an SDR
-    // output still takes an SRGB_NONLINEAR_KHR pair.
+    // pairs to what a surface reports and changes nothing else, so it is enabled whenever the loader supports it and its
+    // required VK_KHR_surface is enabled (never on a headless instance); an SDR output still takes an SRGB_NONLINEAR_KHR
+    // pair.
     private const string SwapchainColorSpaceExtension = "VK_EXT_swapchain_colorspace";
+    private const string SurfaceExtension = "VK_KHR_surface";
 
     private static readonly string[] CommonExtensions = [
-        "VK_KHR_surface",
+        SurfaceExtension,
     ];
-    private static readonly string[] OptionalExtensions = [
-        DebugUtilsExtension,
-        SwapchainColorSpaceExtension,
+    // Each optional extension with the instance extensions the specification requires enabled beside it (its
+    // registry "depends"): one is enabled only when the loader supports it and every one it requires is already enabled.
+    private static readonly (string Name, string[] Requires)[] OptionalExtensions = [
+        (DebugUtilsExtension, []),
+        (SwapchainColorSpaceExtension, [SurfaceExtension]),
     ];
     private static readonly string[] ValidationLayers = [
         VulkanInstanceCreateChain.ValidationLayer,
@@ -48,12 +52,16 @@ public sealed class VulkanInstanceFactory : IVulkanInstanceFactory {
             _ => throw new PlatformNotSupportedException(message: $"Vulkan instance creation is not implemented for display kind '{displayKind}'.")
         };
 
+        var enabled = new List<string>(collection: surfaceExtensions);
+
+        foreach (var (name, requires) in OptionalExtensions) {
+            if (requires.All(predicate: enabled.Contains) && m_instanceApi.HasInstanceExtension(extensionName: name, layerName: null)) {
+                enabled.Add(item: name);
+            }
+        }
+
         return [
-            .. surfaceExtensions,
-            .. OptionalExtensions.Where(predicate: extension => m_instanceApi.HasInstanceExtension(
-                extensionName: extension,
-                layerName: null
-            )),
+            .. enabled,
             .. (((validation != GpuValidation.Off) && m_instanceApi.HasInstanceExtension(
                 extensionName: VulkanInstanceCreateChain.ValidationFeaturesExtension,
                 layerName: VulkanInstanceCreateChain.ValidationLayer

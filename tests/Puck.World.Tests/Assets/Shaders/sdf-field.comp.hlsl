@@ -10,8 +10,8 @@
 
 // Each case: the point, and the index of the results texel it writes (as bits).
 [[vk::binding(60, 3)]] StructuredBuffer<float4> fieldCases : register(t60, space3);
-// Each result: the distance mapCore returns, the material's bits, and the program's step scale; the results image is
-// FieldResultsWidth texels wide.
+// Each result: the distance mapCore returns, with every shape's step clamp already applied as the evaluator applies it,
+// and the material's bits; the results image is FieldResultsWidth texels wide.
 [[vk::binding(61, 3)]] [[vk::image_format("rgba32f")]] RWTexture2D<float4> fieldResults : register(u61, space3);
 
 static const uint FieldResultsWidth = 256u;
