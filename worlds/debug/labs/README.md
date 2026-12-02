@@ -632,3 +632,28 @@ studio floor under a held midday:
 
 Places: `hero` / `chance` facing all three tables, plus `windows`, `spread` and
 `fractions` (`debug.go <place>`).
+
+### Scatter
+
+[worlds/debug/labs/scatter.puck](scatter.puck) isolates ground-coupled
+procedural scatter, background streaming, shared shading/density masks, and
+solid hashed `jitter` colliders.
+
+- Shared terrain bands (`turfBand`, `rockBand`, `ridgeBand`) drive both
+  `terrainMaterial` surface shading on `scatter-ground` and placement density
+  in `scatter-rocks` and `scatter-tufts` through `terrainBandScatterDensity` /
+  `terrainBandMask` (`terrain.puck` and `scatter.puck` in `worlds/standard/`).
+- Field-coupled thinning paints `moisture` across the `terrain_grid` lattice
+  inside the concave `damp-bowl`, sampled directly by `field("moisture",
+  surface.position)` in `moistTuftProgram()`, beside concave curvature
+  weighting and distance-based progressive thinning (`thinFrom`..`thinTo`).
+- Streamed multi-variant collision and distant plateau streaming place
+  `scatter-rocks` (`rock-boulder`, `rock-slab`) with zero-bake `materialOffset`
+  across both the near hillside/cliff and `distant-plateau` (`> 120 m` from the
+  hero spawn), plus sparse `scatter_state` keyed overrides.
+- Hashed solid `jitter` (`jitter-stone`, `flavor: Blue`) places solid
+  stepping stones at `jitter-pad` backed by exact physics contact.
+
+Places: `hero`, `slope-band`, `moisture-valley`, `jitter-pad` and `far-plateau`
+(`debug.go <place>`); cameras: `scatter-overview`, `scatter-slope-band`,
+`scatter-moisture-valley` and `scatter-far-stream`.

@@ -1613,11 +1613,18 @@ does.
 
 Owner: the lead, with performance, rendering and world-authoring owners per
 step · high · Next: [the plan's next action](dense-landscapes.md#next-action),
-the repeated CPU dependency work its normal-paced trace names, then readback
-and physical memory attribution, then GPU instance buckets and the
-terrain-following forest belt's qualification at the bars. The plan owns the
-assessment, the workload and the order; the visibility, bake, memory, terrain
-and job-system plans own the mechanisms.
+migrating the forest belt onto on-demand procedural scatter, repeated CPU
+dependency work, readback and physical memory attribution, GPU instance buckets,
+and qualification at the bars. The plan owns the assessment, the workload and
+the order; the visibility, bake, memory, terrain and job-system plans own the
+mechanisms.
+
+- [partial] Procedural scatter (`WorldPlacementScatter`, `FixedSpatialProgram`,
+  shared `terrainBandMask` / `terrainBandScatterDensity`, `field(...)` sampling,
+  background physics/render cell streaming, progressive thinning, multi-variant
+  `materialOffset`, `stateTable` overrides, and solid hashed `jitter`) is
+  implemented and proven in [the scatter lab](../../worlds/debug/labs/scatter.puck);
+  the terrain-following forest belt still uses compiled-in `scatterPoints` rows.
 
 - [medium] The bounded clearing relief adds real mesh and query work: scale it
   only with measured detail and visibility handling. Pattern filtering uses a

@@ -156,4 +156,131 @@ public sealed class SpatialProgramLoweringTests {
             Assert.Equal(expected: ((double)expected2[i].Z), actual: Convert.ToDouble(value: pts2[i]![2]!.GetValue<object>(), provider: System.Globalization.CultureInfo.InvariantCulture));
         }
     }
+    [Fact]
+    public void LowersTerrainBandMaskAcrossShadeAndSpatialAndFoldsUnusedReadings() {
+        const string Source = """
+            schema: "puck.world.definition.v1"
+            documentId: "terrain-band-mask-folding"
+
+            import "terrain"
+            import "scatter"
+
+            let slopeBand = terrainBand("#7E776E", slope: [20, 90], slopeWidth: 8)
+            let ridgeBand = terrainBand("#AAA093", slope: [0, 42], curvature: [0.035, 2], curvatureWidth: 0.04)
+
+            shade template bandMaskPreview() {
+              surface {
+                let slopeAngle = acos(clamp(surface.normal.y, -1, 1)) * 57.29578
+                albedo = material.albedo * terrainBandMask(
+                  slopeBand,
+                  slopeAngle,
+                  surface.position.y,
+                  surface.curvature,
+                  surface.position,
+                  terrainBreakup,
+                  surface.footprint
+                )
+              }
+            }
+
+            prototypes {
+              prototype "ground" {
+                document {
+                  name: "ground"
+                  schema: "puck.creation.v2"
+                  palette [
+                    { color: "#687344", shade: bandMaskPreview() }
+                  ]
+                  shape Box "box" {
+                    material: 0
+                    scale [20, 1, 20]
+                  }
+                }
+              }
+              prototype "rock" {
+                document {
+                  name: "rock"
+                  schema: "puck.creation.v2"
+                  palette [ { color: "#7E776E" } ]
+                  shape Box "box" {
+                    material: 0
+                    scale [0.5, 0.5, 0.5]
+                  }
+                }
+              }
+            }
+
+            placements {
+              placement "ground" {
+                prototype: "ground"
+                position [0, 0, 0]
+                solid
+              }
+              placement "slope-rocks" {
+                prototype: "rock"
+                position [0, 0, 0]
+                groundScatter(
+                  bounds: scatterBounds([-10, -2, -10], [10, 4, 10]),
+                  minSpacing: 2,
+                  program: { density: terrainBandScatterDensity(slopeBand) }
+                )
+              }
+              placement "ridge-rocks" {
+                prototype: "rock"
+                position [0, 0, 0]
+                groundScatter(
+                  bounds: scatterBounds([-10, -2, -10], [10, 4, 10]),
+                  minSpacing: 2,
+                  program: { density: terrainBandScatterDensity(ridgeBand) }
+                )
+              }
+            }
+            """;
+
+        var compilation = WorldCompileSession.Shared.Compile(
+            cancellationToken: TestContext.Current.CancellationToken,
+            source: Source,
+            sourcePath: Puck.RepositoryPaths.Resolve(relativePath: "worlds/standard/terrain-band-mask-test.puck")
+        );
+
+        Assert.True(condition: compilation.Success, userMessage: compilation.Diagnostics.FormatReport(Source));
+
+        var shadeKey = compilation.Json!["prototypes"]![0]!["document"]!["palette"]![0]!["shade"]!.GetValue<string>();
+        var shadeJson = compilation.Json!["shades"]![shadeKey]!;
+        var compiledShade = SdfShadeProgram.Compile(definition: System.Text.Json.JsonSerializer.Deserialize(
+            jsonTypeInfo: Puck.World.Authoring.CreationJsonContext.Document.SdfShadeDefinition,
+            node: shadeJson
+        )!);
+        var shadeText = shadeJson.ToJsonString();
+
+        Assert.NotNull(@object: compiledShade);
+        Assert.DoesNotContain(actualString: shadeText, comparisonType: StringComparison.Ordinal, expectedSubstring: "surface.curvature");
+        Assert.DoesNotContain(actualString: shadeText, comparisonType: StringComparison.Ordinal, expectedSubstring: "2654435840");
+
+        var rows = Assert.IsType<JsonArray>(@object: compilation.Json!["placements"]!["rows"]);
+        var slopeProgramNode = rows[1]!["scatter"]!["program"]!;
+        var ridgeProgramNode = rows[2]!["scatter"]!["program"]!;
+        var slopeDef = System.Text.Json.JsonSerializer.Deserialize(
+            jsonTypeInfo: Puck.World.WorldJsonContext.Default.SdfSpatialProgramDefinition,
+            node: slopeProgramNode
+        )!;
+        var ridgeDef = System.Text.Json.JsonSerializer.Deserialize(
+            jsonTypeInfo: Puck.World.WorldJsonContext.Default.SdfSpatialProgramDefinition,
+            node: ridgeProgramNode
+        )!;
+
+        Assert.True(condition: FixedSpatialProgram.TryCompile(definition: slopeDef, program: out var compiledSlope, reason: out var slopeErr), userMessage: slopeErr);
+        Assert.True(condition: FixedSpatialProgram.TryCompile(definition: ridgeDef, program: out var compiledRidge, reason: out var ridgeErr), userMessage: ridgeErr);
+        Assert.True(condition: compiledSlope!.ReadsSurface);
+        Assert.False(condition: compiledSlope.ReadsCurvature);
+        Assert.True(condition: (compiledSlope.StepCount < 128), userMessage: $"Expected CSE to compact slope-only program, got {compiledSlope.StepCount} steps.");
+        Assert.True(condition: compiledRidge!.ReadsSurface);
+        Assert.True(condition: compiledRidge.ReadsCurvature);
+        Assert.True(condition: (compiledRidge.StepCount < 160), userMessage: $"Expected CSE to compact ridge program, got {compiledRidge.StepCount} steps.");
+
+        var slopeText = slopeProgramNode.ToJsonString();
+
+        Assert.Contains(actualString: slopeText, comparisonType: StringComparison.Ordinal, expectedSubstring: "2654435769");
+        Assert.DoesNotContain(actualString: slopeText, comparisonType: StringComparison.Ordinal, expectedSubstring: "2654435840");
+    }
 }

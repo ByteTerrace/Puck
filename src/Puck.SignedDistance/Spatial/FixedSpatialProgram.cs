@@ -151,7 +151,7 @@ public sealed class FixedSpatialProgram {
         int FieldIndex
     );
     [StructLayout(LayoutKind.Auto)]
-    private struct FixedVal {
+    private struct FixedVal : IEquatable<FixedVal> {
         public FixedQ4816 X;
         public FixedQ4816 Y;
         public FixedQ4816 Z;
@@ -161,6 +161,34 @@ public sealed class FixedSpatialProgram {
         public uint UZ;
         public byte Width;
         public bool IsUInt;
+
+        public readonly bool Equals(FixedVal other) => ((X.Value == other.X.Value) &&
+            (Y.Value == other.Y.Value) &&
+            (Z.Value == other.Z.Value) &&
+            (W.Value == other.W.Value) &&
+            (UX == other.UX) &&
+            (UY == other.UY) &&
+            (UZ == other.UZ) &&
+            (Width == other.Width) &&
+            (IsUInt == other.IsUInt));
+        public readonly override bool Equals(object? obj) => ((obj is FixedVal other) && Equals(other: other));
+        public readonly override int GetHashCode() {
+            var hash = new HashCode();
+
+            hash.Add(value: X.Value);
+            hash.Add(value: Y.Value);
+            hash.Add(value: Z.Value);
+            hash.Add(value: W.Value);
+            hash.Add(value: UX);
+            hash.Add(value: UY);
+            hash.Add(value: UZ);
+            hash.Add(value: Width);
+            hash.Add(value: IsUInt);
+            return hash.ToHashCode();
+        }
+
+        public static bool operator ==(FixedVal left, FixedVal right) => left.Equals(other: right);
+        public static bool operator !=(FixedVal left, FixedVal right) => !left.Equals(other: right);
 
         public static FixedVal Scalar(FixedQ4816 x) => new() { W = x, Width = 1, X = x, Y = x, Z = x };
         public static FixedVal FromUInt(uint u) => new() {
@@ -237,10 +265,12 @@ public sealed class FixedSpatialProgram {
     private sealed class CompileState(int maxSteps) {
         public int MaxSteps { get; } = maxSteps;
         public List<Instruction> Instructions { get; } = [];
+        public Dictionary<Instruction, int> ValueNumbers { get; } = [];
         public List<(string? Field, string Column)> Fields { get; } = [];
 
         public bool ReadsCurvature { get; set; }
         public bool ReadsSurface { get; set; }
+        public int VisitedNodes { get; set; }
     }
 
     /// <summary>Compiles an authored <see cref="SdfSpatialProgramDefinition"/> into a deterministic fixed-point tape.</summary>
@@ -465,8 +495,14 @@ public sealed class FixedSpatialProgram {
         var args = (node.Args ?? []);
 
         int Emit(Instruction inst) {
+            if (state.ValueNumbers.TryGetValue(key: inst, value: out var existing)) {
+                return existing;
+            }
+            var index = state.Instructions.Count;
+
             state.Instructions.Add(item: inst);
-            return (state.Instructions.Count - 1);
+            state.ValueNumbers.Add(key: inst, value: index);
+            return index;
         }
 
         bool CheckCount(int expected, out string error) {
@@ -498,7 +534,7 @@ public sealed class FixedSpatialProgram {
             return true;
         }
 
-        if (state.Instructions.Count >= state.MaxSteps) {
+        if (++state.VisitedNodes > (state.MaxSteps * 16)) {
             reason = $"Spatial program exceeds the {state.MaxSteps}-step limit.";
             return false;
         }

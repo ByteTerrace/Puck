@@ -317,6 +317,12 @@ internal sealed class WorldSpatialLowering {
                     if (DocumentBuiltins.NamedConstants.TryGetValue(key: id.Name, value: out var named)) {
                         return new SdfSpatialExpression(Op: "literal", Number: ((float)named));
                     }
+                    if (!ValidInputs.Contains(item: id.Name) &&
+                        (QualifiedName.Parse(text: id.Name) is { IsQualified: true, IsWellFormed: true } path) &&
+                        (scope.Locals.ContainsKey(key: path.Head) || scope.TryGetExpression(path.Head, out _, out _)) &&
+                        TryStructuralLiteral(expression: id, literal: out var dottedLit, scope: scope)) {
+                        return dottedLit;
+                    }
                     return ReadInput(name: id.Name, span: id.Span);
                 }
 
@@ -433,11 +439,8 @@ internal sealed class WorldSpatialLowering {
 
         switch (name) {
             case "uint" when (call.Arguments.Count == 1): {
-                    if (TryStructuralLiteral(expression: call.Arguments[0].Value, scope: scope, literal: out var lit) && (lit.Number is { } num)) {
-                        if ((num < 0f) || (num > uint.MaxValue) || (MathF.Truncate(x: num) != num)) {
-                            throw new DocumentEvaluationException(code: PuckDiagnosticCodes.InvalidValue, message: "Spatial 'uint' literal must be an unsigned 32-bit integer.", span: call.Span);
-                        }
-                        return new SdfSpatialExpression(Op: "uint", UInt: ((uint)num));
+                    if (TryStructuralUInt(expression: call.Arguments[0].Value, scope: scope, span: call.Span, value: out var exactUInt)) {
+                        return new SdfSpatialExpression(Op: "uint", UInt: exactUInt);
                     }
                     return new SdfSpatialExpression(Op: "uint", Args: [LowerExpression(expression: call.Arguments[0].Value, scope: scope)]);
                 }
@@ -650,6 +653,37 @@ internal sealed class WorldSpatialLowering {
 
         return spellings;
     }
+    private static bool TryStructuralUInt(ExpressionNode expression, DocumentScope scope, SourceSpan span, out uint value) {
+        value = 0u;
+        var diagnostics = scope.Diagnostics;
+        var mark = diagnostics.Count;
+        var refused = false;
+        JsonNode? node;
+
+        try {
+            node = DocumentLowering.EvaluateValue(expr: RequireStructural(expression: expression, scope: scope), fieldKey: null, scope: scope);
+            for (var index = mark; (index < diagnostics.Count); index++) {
+                refused |= (diagnostics[index].Severity == DiagnosticSeverity.Error);
+            }
+        } catch (DocumentEvaluationException) {
+            return false;
+        } finally {
+            diagnostics.TruncateTo(count: mark);
+        }
+
+        if (refused || (node is not JsonValue jv) || jv.TryGetValue<string>(value: out _) || jv.TryGetValue<bool>(value: out _)) {
+            return false;
+        }
+        if (!double.TryParse(jv.ToJsonString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var num) ||
+            !double.IsFinite(d: num) ||
+            (num < 0d) ||
+            (num > uint.MaxValue) ||
+            (Math.Truncate(d: num) != num)) {
+            throw new DocumentEvaluationException(code: PuckDiagnosticCodes.InvalidValue, message: "Spatial 'uint' literal must be an unsigned 32-bit integer.", span: span);
+        }
+        value = ((uint)num);
+        return true;
+    }
     private static ExpressionNode RequireStructural(ExpressionNode expression, DocumentScope scope) =>
         new Structural(scope: scope, visiting: new HashSet<ExpressionNode>(comparer: ReferenceEqualityComparer.Instance)).Apply(expression: expression);
 
@@ -672,6 +706,33 @@ internal sealed class WorldSpatialLowering {
                         return new Structural(scope: lexical, visiting: visiting).Apply(expression: source!);
                     } finally {
                         visiting.Remove(item: source!);
+                    }
+                }
+                if (!id.Name.StartsWith(value: '`') &&
+                    !id.Name.StartsWith(value: '$') &&
+                    (QualifiedName.Parse(text: id.Name) is { IsQualified: true, IsWellFormed: true } path)) {
+                    ExpressionNode? target = null;
+
+                    if (scope.Locals.TryGetValue(key: path.Head, value: out var headLocal)) {
+                        target = PuckPrinter.ValueSyntax(value: headLocal);
+                    } else if (scope.TryGetExpression(path.Head, out var headSource, out var headLexical)) {
+                        if (!visiting.Add(item: headSource!)) {
+                            throw new DocumentEvaluationException(code: PuckDiagnosticCodes.InvalidValue, message: $"The structural binding '{id.Name}' reads itself recursively.", span: id.Span);
+                        }
+                        try {
+                            target = new Structural(scope: headLexical, visiting: visiting).Apply(expression: headSource!);
+                        } finally {
+                            visiting.Remove(item: headSource!);
+                        }
+                    }
+                    if (target is not null) {
+                        if (target is not (IdentifierExpressionNode or MemberAccessExpressionNode or IndexExpressionNode or CallExpressionNode or LiteralExpressionNode or ColorExpressionNode or ArrayExpressionNode or ObjectExpressionNode)) {
+                            target = target with { Parenthesized = true };
+                        }
+                        foreach (var segment in path.Segments.Skip(count: 1)) {
+                            target = new MemberAccessExpressionNode(Target: target, Member: segment, Offset: id.Offset, Length: id.Length, Line: id.Line, Column: id.Column);
+                        }
+                        return target;
                     }
                 }
             }
