@@ -1,5 +1,5 @@
+using Puck.Maths;
 using System.Collections.ObjectModel;
-using System.Security.Cryptography;
 
 namespace Puck.SignedDistance;
 
@@ -29,10 +29,10 @@ public sealed partial class SdfShadeProgram {
     /// <summary>A provisional CPU admission bound. Step 5 measures the dispatch throughput and sets its margin.</summary>
     public const ulong MaxWork = (1UL << 32);
     /// <summary>The first header vector holding the program's identity: <see cref="IdentityVectors"/> vectors of its
-    /// SHA-256, which a specialized kernel compares to select the program's straight-line arm.</summary>
+    /// <see cref="IdentityKeyBuilder"/> key, which a specialized kernel compares to select the program's straight-line arm.</summary>
     public const int IdentityVector = (LayoutVector + 1);
-    /// <summary>The header vectors the identity occupies, eight words.</summary>
-    public const int IdentityVectors = 2;
+    /// <summary>The header vectors the identity occupies, four words.</summary>
+    public const int IdentityVectors = (IdentityKeyBuilder.SizeInBytes / 16);
     /// <summary>The header's vectors: a range for each phase, the constant and parameter ranges, then the identity.</summary>
     public const int HeaderVectors = (IdentityVector + IdentityVectors);
     /// <summary>The phases of a program (<see cref="SdfShadePhase"/>), each a header vector: the vector its instructions
@@ -58,16 +58,12 @@ public sealed partial class SdfShadeProgram {
         Outputs = Array.AsReadOnly(array: outputs); Costs = Array.AsReadOnly(array: costs); Straight = straight;
         Reads = reads; Demand = demand;
         // Words include the parameter types, never their data. The table's identity covers templates and helpers.
-        using var hash = IncrementalHash.CreateHash(hashAlgorithm: HashAlgorithmName.SHA256);
+        var identity = new IdentityKeyBuilder();
 
-        hash.AppendData(data: System.Text.Encoding.UTF8.GetBytes(s: SdfShadeOps.Fingerprint));
-        Span<byte> bytes = stackalloc byte[4];
-
-        foreach (var word in words) {
-            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(destination: bytes, value: word);
-            hash.AppendData(data: bytes);
-        }
-        m_identityBytes = hash.GetHashAndReset();
+        identity.Append(text: SdfShadeOps.Fingerprint);
+        identity.Append(words: words);
+        m_identityBytes = new byte[IdentityKeyBuilder.SizeInBytes];
+        identity.KeyTo(destination: m_identityBytes);
         Identity = Convert.ToHexStringLower(inArray: m_identityBytes);
         // The identity vectors are zero while hashing, then carry the complete identity for GPU dispatch.
         // Only this admission door can write them; they never include runtime parameter values.

@@ -478,7 +478,7 @@ public sealed partial class WorldColliderSet : IContactField {
         ) { PlacementFieldCount = placementFields };
     }
 
-    private static void FoldCollider(in FixedStaticCollider collider, ref Fnv1aHash hash) {
+    private static void FoldCollider(in FixedStaticCollider collider, ref ProbeHash hash) {
         hash.Add(value: ((byte)collider.Kind));
         collider.Center.AppendHash(hash: ref hash);
         collider.Extent.AppendHash(hash: ref hash);
@@ -1287,7 +1287,7 @@ public sealed partial class WorldColliderSet : IContactField {
     // This single-threaded refresh reuses its visitor and working fold for every attached row.
     private readonly Action<FixedCreationStampPrimitiveCopy> m_attachedVisitor;
 
-    private Fnv1aHash m_refreshHash;
+    private ProbeHash m_refreshHash;
     private FixedQ4816 m_refreshMargin;
     private int m_refreshRow;
 
@@ -1359,7 +1359,7 @@ public sealed partial class WorldColliderSet : IContactField {
     }
 
     private void RefreshAttachedRows(WorldPopulation population, WorldDefinition definition, ulong tick, ulong engineTick) {
-        m_refreshHash = Fnv1aHash.Create();
+        m_refreshHash = ProbeHash.Create();
         var arena = WorldStateReader.Arena(definition: definition);
         var time = new ArenaTime(tick, engineTick, definition.SimulationRateHz, definition.Dynamics);
 

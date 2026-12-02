@@ -249,12 +249,16 @@ void sdfShadeExecute(SdfShadeBinding binding, uint phase, SdfShadeStamp stamp, S
         text.Append(value: "default: break;\n}\nreturn carry;\n}\n");
         text.Append(value: "uint sdfShadeArm(uint2 slice) {\n");
         if (programs.Length != 0) {
-            text.Append(System.Globalization.CultureInfo.InvariantCulture, $"uint4 a = sdfShadeRead(slice, {SdfShadeProgram.IdentityVector}u), b = sdfShadeRead(slice, {(SdfShadeProgram.IdentityVector + 1)}u);\n");
+            for (var vector = 0; (vector < SdfShadeProgram.IdentityVectors); vector++) {
+                text.Append(System.Globalization.CultureInfo.InvariantCulture, $"uint4 id{vector} = sdfShadeRead(slice, {(SdfShadeProgram.IdentityVector + vector)}u);\n");
+            }
             for (var arm = 1; (arm <= programs.Length); arm++) {
                 var words = programs[arm - 1].Words.Slice(start: (SdfShadeProgram.IdentityVector * 4), length: (SdfShadeProgram.IdentityVectors * 4)).ToArray()
                     .Select(selector: static w => w.ToString(provider: System.Globalization.CultureInfo.InvariantCulture) + "u").ToArray();
+                var matches = Enumerable.Range(start: 0, count: SdfShadeProgram.IdentityVectors)
+                    .Select(selector: vector => $"all(id{vector} == uint4({string.Join(',', words[(vector * 4)..((vector + 1) * 4)])}))");
 
-                text.Append(System.Globalization.CultureInfo.InvariantCulture, $"if (all(a == uint4({string.Join(',', words[..4])})) && all(b == uint4({string.Join(',', words[4..])}))) return {arm}u;\n");
+                text.Append(System.Globalization.CultureInfo.InvariantCulture, $"if ({string.Join(separator: " && ", values: matches)}) return {arm}u;\n");
             }
         }
         text.Append(value: "return 0u;\n}\nuint4 sdfShadeHeader(SdfShadeBinding binding, uint phase) {\nswitch (binding.arm) {\n");

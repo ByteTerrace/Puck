@@ -561,7 +561,7 @@ key moved.
 
 ## State hashing
 
-`ComputeHash` folds the whole arena into one 64-bit FNV-1a value. It's how two
+`ComputeHash` folds the whole arena into one 64-bit `ProbeHash` value. It's how two
 hosts, or a replay and its recording, prove they hold the same state.
 
 The value is a combination of digests: each row folds into its own digest

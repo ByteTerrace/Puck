@@ -13,7 +13,7 @@ public sealed partial class WorldPersistence {
     // A computed identity for a serialized definition: every member except the command schedule.
     private static string ConfigurationShape(byte[] json) {
         using var document = JsonDocument.Parse(json);
-        using var stream = new Sha256Stream();
+        using var stream = new IdentityKeyStream();
 
         using (var writer = new Utf8JsonWriter(stream)) {
             writer.WriteStartObject();
@@ -22,7 +22,7 @@ public sealed partial class WorldPersistence {
             }
             writer.WriteEndObject();
         }
-        return Convert.ToHexStringLower(inArray: stream.TakeHash());
+        return Convert.ToHexStringLower(inArray: stream.Key());
     }
 
     /// <summary>Restores a replay's starting checkpoint into this authority, reinstalling the

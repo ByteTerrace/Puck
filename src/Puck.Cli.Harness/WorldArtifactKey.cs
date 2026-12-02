@@ -1,6 +1,5 @@
+using Puck.Maths;
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
-using System.Text;
 
 namespace Puck.Cli;
 
@@ -9,7 +8,7 @@ namespace Puck.Cli;
 /// reuses that build.
 /// <para>
 /// The key hashes what <see cref="CheckoutContent"/> reads over the <see cref="WorldArtifactClosure"/> roots only:
-/// git's object id for each root in <c>HEAD</c>, and the path, status and on-disk SHA-256 of every changed or untracked
+/// git's object id for each root in <c>HEAD</c>, and the path, status and on-disk identity key of every changed or untracked
 /// path under a root, excluding changed outputs owned by <c>ShaderDeclarations</c>: the build regenerates those
 /// from model inputs already in the closure. Files git ignores are not inputs; every item the World's build names outside <c>bin</c> and
 /// <c>obj</c> is tracked or untracked, never ignored. The key also carries the runtime identifier of the machine, the
@@ -23,7 +22,7 @@ namespace Puck.Cli;
 /// </summary>
 public static class WorldArtifactKey {
     // The schema name distinguishes the keying rule, so a build keyed under another rule cannot name these inputs.
-    private const string Schema = "puck.world-artifact-key.v2";
+    private const string Schema = "puck.world-artifact-key.v3";
 
     /// <summary>Computes the key of the checkout's current World sources.</summary>
     /// <param name="repositoryRoot">The checkout, which must be a git working tree with a <c>HEAD</c> commit.</param>
@@ -44,10 +43,10 @@ public static class WorldArtifactKey {
             return false;
         }
 
-        using var hash = IncrementalHash.CreateHash(hashAlgorithm: HashAlgorithmName.SHA256);
+        var hash = new IdentityKeyBuilder();
 
         void Append(string text) =>
-            hash.AppendData(data: Encoding.UTF8.GetBytes(s: $"{text}\0"));
+            hash.AppendFramed(text: text);
 
         Append(text: Schema);
         Append(text: RuntimeInformation.RuntimeIdentifier);
@@ -64,10 +63,11 @@ public static class WorldArtifactKey {
             .Select(declaration => declaration.Path).ToHashSet(StringComparer.Ordinal);
         foreach (var change in snapshot.Changes) {
             if (generated.Contains(change.Path)) { continue; }
-            Append(text: $"{change.Entry}\0{change.Content}");
+            Append(text: change.Entry);
+            Append(text: change.Content);
         }
 
-        key = Convert.ToHexStringLower(inArray: hash.GetHashAndReset()[..16]);
+        key = hash.Hex();
 
         return true;
     }

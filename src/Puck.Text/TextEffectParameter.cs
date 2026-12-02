@@ -7,7 +7,7 @@ namespace Puck.Text;
 /// binding system is determinism-clean because <see cref="Evaluate"/> is pure arithmetic over caller-supplied values.
 /// </summary>
 /// <param name="BaseValue">The literal base value (used directly when no variable is bound or a bound variable is absent).</param>
-/// <param name="VariableHash">The FNV-1a name hash of the bound content-time channel, or <c>0</c> for an unbound constant.</param>
+/// <param name="VariableHash">The <c>ProbeHash</c> name hash of the bound content-time channel, or <c>0</c> for an unbound constant.</param>
 /// <param name="BindingMode">How the bound variable folds onto <see cref="BaseValue"/>.</param>
 public readonly record struct TextEffectParameter(
     float BaseValue,

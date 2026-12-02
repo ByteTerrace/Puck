@@ -141,8 +141,12 @@ internal static partial class LawRegistry {
             id: "core.unsigned-integer-contracts"
         ),
         ClaimCase(
-            claim: CoreSurfaceClaims.Fnv1aSurface,
-            id: "core.fnv1a-published-vector"
+            claim: CoreSurfaceClaims.ProbeHashSurface,
+            id: "core.probe-hash-surface"
+        ),
+        ClaimCase(
+            claim: CoreSurfaceClaims.IdentityKeyBuilderSurface,
+            id: "core.identity-key-builder-surface"
         ),
         ClaimCase(
             claim: CoreSurfaceClaims.MonotonicPartitionerSurface,

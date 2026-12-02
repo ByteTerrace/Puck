@@ -597,8 +597,8 @@ These notes cover the details that affect results:
   `primeAt(i)` reads the first 256 primes, derived once. A next-prime or
   arbitrary n-th prime search belongs in a generator.
 - `hash(a, b, …)` is a 64-bit hash of its arguments in order, the same on every
-  machine: `hash(a, b)` folds both words into an FNV-1a digest (`Fnv1aHash`)
-  and finishes it with SplitMix64's mixer (`InvertibleBitMix.Mix64`), and a
+  machine: `hash(a, b)` folds both words into a `ProbeHash`, each word
+  through SplitMix64's mixer (`InvertibleBitMix.Mix64`), and a
   longer call is the chain `hash(hash(a, b), c, …)`, one instruction per word
   after the first. Distinct tuples can share a hash, so use it as a key where a
   rare collision is acceptable, such as a [tally](data-model.md#tally) key.

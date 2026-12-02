@@ -73,7 +73,7 @@ public sealed class WorldRigReads {
     /// the reads answer what they answered: the revision is a 64-bit digest of every bit it names.</summary>
     public ulong Revision {
         get {
-            var hash = Fnv1aHash.Create();
+            var hash = ProbeHash.Create();
 
             hash.Add(value: unchecked((uint)m_lease.Changed));
             foreach (var read in m_bodies) {

@@ -1,4 +1,6 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
+using Puck.Abstractions.Memory;
 using Puck.Physics;
 using Puck.SignedDistance;
 using Puck.World.Authoring;
@@ -169,8 +171,15 @@ public sealed class WorldCreationOccluders {
 
         Gathered = m_candidates.Count;
         // Past the table's capacity, the occluders whose spheres of reach come nearest the eye.
+        // Each candidate's gap is taken once, and the candidates sorted by it, so no comparison closes over the eye.
         if (m_candidates.Count > SdfOccluders.MaxOccluders) {
-            m_candidates.Sort(comparison: (left, right) => (Vector3.Distance(value1: eye, value2: left.Occluder.Center) - left.Occluder.Reach).CompareTo(value: (Vector3.Distance(value1: eye, value2: right.Occluder.Center) - right.Occluder.Reach)));
+            var candidates = CollectionsMarshal.AsSpan(list: m_candidates);
+            using var gaps = ScratchContext.OfThread.Rent<float>(length: candidates.Length);
+
+            for (var index = 0; (index < candidates.Length); index++) {
+                gaps.Span[index] = (Vector3.Distance(value1: eye, value2: candidates[index].Occluder.Center) - candidates[index].Occluder.Reach);
+            }
+            gaps.Span.Sort(items: candidates);
         }
 
         occluders.Clear();

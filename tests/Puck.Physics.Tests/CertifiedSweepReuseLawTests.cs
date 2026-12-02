@@ -41,7 +41,7 @@ public sealed class CertifiedSweepReuseLawTests(ITestOutputHelper output) {
             Center: V(x: 0, y: 0.5, z: 0), Endpoint: V(x: 0, y: 1.5, z: 0), HalfExtents: default,
             Rotation: FixedQuaternion.Identity, Radius: Q(value: 0.5))];
         var position = (wall ? V(x: 0, y: 1, z: -90) : V(x: 0, y: 0.02, z: 0));
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         for (var tick = 0; (tick < 256); tick++) {
             var previous = position;
@@ -79,7 +79,7 @@ public sealed class CertifiedSweepReuseLawTests(ITestOutputHelper output) {
     }
     private static FixedQ4816 Q(double value) => FixedQ4816.FromDouble(value: value);
     private static FixedVector3 V(double x, double y, double z) => new(X: Q(value: x), Y: Q(value: y), Z: Q(value: z));
-    private static void Add(ref Fnv1aHash hash, FixedVector3 vector) {
+    private static void Add(ref ProbeHash hash, FixedVector3 vector) {
         hash.Add(value: vector.X.Value);
         hash.Add(value: vector.Y.Value);
         hash.Add(value: vector.Z.Value);

@@ -55,7 +55,7 @@ public sealed partial class WorldTick {
         }
     }
 
-    internal void AppendRoutedInputHash(ref Fnv1aHash hash) {
+    internal void AppendRoutedInputHash(ref ProbeHash hash) {
         hash.Add(value: ((uint)m_routedInputs.Count));
         foreach (var route in m_routedInputs) {
             hash.Add(value: route.SourceBody); hash.Add(value: route.SourceGeneration); hash.Add(value: route.TargetBody); hash.Add(value: route.TargetGeneration);

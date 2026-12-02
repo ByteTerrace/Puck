@@ -32,7 +32,7 @@ public static partial class BenchmarkCommand {
                 return [];
             }
 
-            var seed = Puck.Maths.Fnv1aHash.Create();
+            var seed = Puck.Maths.ProbeHash.Create();
 
             seed.Add(value: Seed);
             seed.Add(value: side);

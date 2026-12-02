@@ -241,7 +241,7 @@ public sealed class WorldSolidField : IContactField {
             return 0UL;
         }
 
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         foreach (var word in program.FieldWords) {
             hash.Add(value: word);

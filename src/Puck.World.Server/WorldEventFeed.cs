@@ -240,7 +240,7 @@ public sealed class WorldEventFeed {
     /// region whose frame changed, and otherwise each changed body inside a region's bounds or leaving it.</summary>
     public int RegionBodyTests { get; private set; }
 
-    internal void AppendDiscoveryHash(ref Fnv1aHash hash) {
+    internal void AppendDiscoveryHash(ref ProbeHash hash) {
         hash.Add(value: ((byte)((m_collisionPolicy is null) ? 0 : 1)));
         if (m_collisionPolicy is { } policy) {
             hash.Add(value: policy.CandidateBudget);

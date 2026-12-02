@@ -131,7 +131,7 @@ the tick the model is off by.
 ## 3. Snapshots and host boundaries
 
 Both machines implement mid-frame `Snapshot`, `Restore`, and `Fork` through
-`Puck.Machines`: `StateWriter`, `StateReader`, `SnapshotSection`, the FNV-1a
+`Puck.Machines`: `StateWriter`, `StateReader`, `SnapshotSection`, the `ProbeHash`
 fingerprint, and `SnapshotImage`, behind `ISnapshotable` components. Component
 identity and discovery order remain machine-specific.
 

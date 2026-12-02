@@ -1141,12 +1141,12 @@ public sealed class FieldLattice {
     /// <summary>Folds every field's declared name and cell value into a running hash, in field-major/cell-major
     /// order.</summary>
     /// <param name="hash">The running hash.</param>
-    public void AppendStateHash(ref Fnv1aHash hash) {
+    public void AppendStateHash(ref ProbeHash hash) {
         hash.Add(value: ((uint)FieldCount));
         hash.Add(value: ((uint)CellCount));
 
         for (var field = 0; (field < FieldCount); field++) {
-            hash.Add(value: Fnv1aHash.Compute(values: m_names[field].AsSpan()));
+            hash.Add(value: ProbeHash.Compute(values: m_names[field].AsSpan()));
 
             for (var cell = 0; (cell < CellCount); cell++) {
                 hash.Add(value: m_values[field][cell].Value);

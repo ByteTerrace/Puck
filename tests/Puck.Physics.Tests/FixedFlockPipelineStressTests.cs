@@ -134,7 +134,7 @@ public sealed class FixedFlockPipelineStressTests {
 
             for (var step = 8; (step < (Steps + 8)); step++) { Step(step: step); }
             var elapsed = Stopwatch.GetElapsedTime(startingTimestamp: start);
-            var hash = Fnv1aHash.Create();
+            var hash = ProbeHash.Create();
 
             for (var index = 0; (index < Count); index++) {
                 hash.Add(value: points[index].Position.X.Value); hash.Add(value: points[index].Position.Y.Value); hash.Add(value: points[index].Position.Z.Value);
