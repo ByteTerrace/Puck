@@ -7,9 +7,9 @@ namespace Puck.World.Schema.Tests;
 /// <summary>Locks bounded spatial fingerprints to the actual compiled volume envelope and explicit input selection.</summary>
 public sealed class SpatialGuardLawTests {
     [Fact]
-    public void ASpatialOnlyGuardTracksTheSeedOfADealtScatterSlotInsideTheSameCensus() {
+    public void ASpatialOnlyGuardTracksTheSeedOfADealtNoiseSlotInsideTheSameCensus() {
         var template = Box("rack", 0) with {
-            Distribution = new WorldDistribution(new WorldDistributionRegion.Scatter(1, 8, 8, 4),
+            Distribution = new WorldDistribution(new WorldDistributionRegion.Noise(1, 8, 8, 2, 0.4f, 1),
                 new WorldSequence(Name: WorldSequence.None, Offset: 0, Step: 0)),
             Deal = new WorldPlacementDeal("cards"),
             Spatial = null,

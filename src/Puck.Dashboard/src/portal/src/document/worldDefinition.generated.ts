@@ -8199,7 +8199,7 @@ export type WorldDistribution = {
 /**
  * A closed spatial region vocabulary consumed by WorldDistribution.
  */
-export type WorldDistributionRegion = WorldDistributionRegionDisc | WorldDistributionRegionPoints | WorldDistributionRegionLattice | WorldDistributionRegionNoise | WorldDistributionRegionScatter | null;
+export type WorldDistributionRegion = WorldDistributionRegionDisc | WorldDistributionRegionPoints | WorldDistributionRegionLattice | WorldDistributionRegionNoise | null;
 
 /**
  * A planar disc centered on the consumer's origin.
@@ -8287,37 +8287,6 @@ export type WorldDistributionRegionPoints = {
    * The square half-extent on X and Z.
    */
   halfExtent: number;
-};
-
-/**
- * One jittered instance per Spacing-cell block over a placement-local grid, centered on the placement. The placement twin of Scatter: same integer PCG3D block jitter, same seed fold — every block materializes exactly the one jittered point (never a filled neighborhood), so the instance count is exact and seed-independent: ceil(Width/Spacing) x ceil(Depth/Spacing).
- */
-export type WorldDistributionRegionScatter = {
-  $type?: "scatter";
-  /**
-   * The local grid's cubic cell edge, world units.
-   */
-  cellSize: number;
-  /**
-   * Cells along the placement's local +X.
-   */
-  width: number;
-  /**
-   * Cells along the placement's local +Z.
-   */
-  depth: number;
-  /**
-   * The scatter block edge in cells (at least 2).
-   */
-  spacing: number;
-  /**
-   * The jitter inset in cells (at least 1; at most spacing/2 — a point never leaves its block, mirroring Radius's own bound).
-   */
-  radius?: number;
-  /**
-   * The hash seed, folded with the world seed.
-   */
-  seed?: number;
 };
 
 export type WorldEase = "Linear" | "Smooth" | "Step";
@@ -11844,7 +11813,7 @@ export type WorldPlacement = {
    */
   scale: DocumentScalar;
   /**
-   * The placement distribution, or null for a single copy. Static placements accept a Lattice, Noise, or Scatter region, each with a none fill — Lattice materializes a regular two-axis grid (PatternFor); Noise and Scatter materialize a deterministic hash-sampled instance set instead (SampledFixedOffsetsFor), the placement twin of the field lattice's own Noise/Scatter fills. Refused together with Attach.
+   * The placement distribution, or null for a single copy. Static placements accept a Lattice or Noise region, each with a none fill — Lattice materializes a regular two-axis grid (PatternFor); Noise materializes a deterministic hash-sampled instance set instead (SampledFixedOffsetsFor), the placement twin of the field lattice's own Noise fill. Refused together with Attach.
    */
   distribution?: WorldDistribution | null;
   /**

@@ -117,7 +117,7 @@ public static class WorldPlacementFrameCompilation {
     /// that slot's exact offset plus the same displacement.</summary>
     /// <param name="parent">The row's resolved parent row, or <see langword="null"/> for a root.</param>
     /// <param name="row">The row.</param>
-    /// <param name="worldSeed">The world's reroll seed (<c>generation.worldSeed</c>), which a noise or scatter region's
+    /// <param name="worldSeed">The world's reroll seed (<c>generation.worldSeed</c>), which a noise region's
     /// offsets read.</param>
     /// <param name="inheritScale">Whether the parent's scale multiplies the local offset and scale.</param>
     /// <returns>The local frame.</returns>
@@ -250,7 +250,7 @@ public static class WorldPlacementFrameCompilation {
     /// <see cref="TryValidate"/> remains the named refusal door.</summary>
     /// <param name="placements">The authored rows.</param>
     /// <param name="worldSeed">The world's reroll seed (<c>generation.worldSeed</c>), which a dealt child's slot offset
-    /// reads under a noise or scatter region.</param>
+    /// reads under a noise region.</param>
     /// <returns>The world frames.</returns>
     public static IReadOnlyDictionary<string, CompiledPlacementFrame> Compile(IReadOnlyList<WorldPlacement>? placements, ulong worldSeed) {
         if (placements is not { Count: > 0 }) { return Empty; }
