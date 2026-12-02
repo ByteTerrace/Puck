@@ -2098,6 +2098,18 @@ lie off the raw grid. An operand the enclosed dispatch cannot lift (`SdfFormula.
 table, a new operand spelling) leaves its formula no enclosed overload, so the walk takes the interval rule there;
 lifting a new operand spelling is a line in `EnclosureOf`.
 
+One formula is read in float on the device and in 2⁻¹⁶ m steps on the CPU, so
+write it for the coarser reader: a product of two lengths of a few centimetres
+keeps only a few dozen steps, and a square of one, or a difference of two such
+products, can round to a step or none. Scale the lengths to unit size first, and
+prefer a form whose sign survives rounding (`SdfFieldFormulas.SweepParameter`
+finds its bracket roots on the centreline scaled by `|u| + |w|`, as
+m ∓ √(m² − Q)). A precision loss there is silent: the device draws the true
+surface, while the CPU bake, `mesh preview` and the audit's oracle read another,
+so the audit flags a correct stored mesh across its whole extent and a `--cpu`
+bake of the same group audits clean against its own wrong field. A stored mesh
+whose every sample reads off while `--cpu` reads clean is this case first.
+
 `ShaderDeclarations` regenerates the field switch includes and operand readers
 under `Assets/Shaders/Sdf/isa/`, and `SdfIsaHlsl` stamps both the field and whole
 interfaces. Resolve merges in the catalogues and regenerate with the shader
