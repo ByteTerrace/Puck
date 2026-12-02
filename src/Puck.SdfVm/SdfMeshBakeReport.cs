@@ -183,7 +183,13 @@ internal static class SdfMeshBakeReport {
         public long IdleTakes;
         public long Loaded;
         public long Merged;
+        // The cells the final lattices of the landed groups measured at the fine spacing, each group's once, added where
+        // Merged is (PublishMesh): a function of what landed, so two bakes of one identity count alike.
         public long RefinedCells;
+        // The samples and taps of every lattice taken for dispatch, its retries and the lattices of groups later retired
+        // included, after the bounds skipped what they could: attempts, never output. The bounds stop walking once their
+        // walks' wall time passes what the skipped samples would have cost the GPU at its measured rate
+        // (SdfMeshPathBake.Classify), so under other load the same bake dispatches other counts.
         public long Samples;
         public long SampleHits;
         public long SampleMisses;
@@ -207,6 +213,7 @@ internal static class SdfMeshBakeReport {
         public long CopyWaits;
         public long Readmissions;
         public long Takes;
+        // Counted with Samples, and as load-dependent.
         public long Taps;
         public long WaitingGroups;
         public long WorkingGroups;
@@ -452,7 +459,7 @@ internal static class SdfMeshBakeReport {
         // The groups that finished with no mesh, each with why: a group the bake drops renders nothing.
         var empty = string.Join(separator: "; ", values: groups.Where(predicate: static group => (group.Mesh is null)).Select(selector: static group => $"{group.Selector}: {group.Outcome}"));
 
-        Say(line: (($"[sdf.mesh-bake] done residency={residency} residency-id={residencyId} groups={groups.Count} meshes={meshes} dispatches={accounts.Dispatches} samples={accounts.Samples} windows={accounts.Windows}/{accounts.WindowSamples}/masks-reused:{accounts.MasksReused} dispatch-gpu={(accounts.GpuMicroseconds / 1e6):0.000}s loads-declined={accounts.LoadsDeclined} discarded={accounts.Discarded} returned={accounts.Returned} taps={accounts.Taps} refined={accounts.RefinedCells} edges={accounts.CutEdges} softened={accounts.Softened} merged={accounts.Merged} loaded={accounts.Loaded} skinned={skinned} triangles={triangles} vertices={vertices} levelled={levelled}{levels} seconds={seconds:0.000}" + accounts.Describe(dispatches: dispatches)) + ((empty.Length > 0) ? $" empty=[{empty}]" : string.Empty)));
+        Say(line: (($"[sdf.mesh-bake] done residency={residency} residency-id={residencyId} groups={groups.Count} meshes={meshes} dispatches={accounts.Dispatches} samples-dispatched={accounts.Samples} windows={accounts.Windows}/{accounts.WindowSamples}/masks-reused:{accounts.MasksReused} dispatch-gpu={(accounts.GpuMicroseconds / 1e6):0.000}s loads-declined={accounts.LoadsDeclined} discarded={accounts.Discarded} returned={accounts.Returned} taps-dispatched={accounts.Taps} refined={accounts.RefinedCells} edges={accounts.CutEdges} softened={accounts.Softened} merged={accounts.Merged} loaded={accounts.Loaded} skinned={skinned} triangles={triangles} vertices={vertices} levelled={levelled}{levels} seconds={seconds:0.000}" + accounts.Describe(dispatches: dispatches)) + ((empty.Length > 0) ? $" empty=[{empty}]" : string.Empty)));
     }
     /// <summary>Writes the line for a stage that held one group's worker past <see cref="SlowStageSeconds"/>, so the
     /// bake's long poles can be found; a faster stage writes nothing.</summary>
@@ -547,15 +554,7 @@ internal static class SdfMeshBakeReport {
     /// <exception cref="ArgumentNullException"><paramref name="group"/> is <see langword="null"/>.</exception>
     public static void RungMissed(string residency, SdfMeshBakeGroup group, int drawn, string why) {
         ArgumentNullException.ThrowIfNull(argument: group);
-
-        var geometry = group.Geometry;
-        var reads = string.Join(separator: ",", values: new[] {
-            ((!group.Dynamic && geometry.ReadsSlots) ? "poses" : null),
-            (geometry.ReadsOperands ? "operands" : null),
-            (geometry.ReadsSampled ? "sampled" : null),
-        }.Where(predicate: static read => (read is not null)));
-
-        Say(line: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-bake] rung-missed residency={residency} group={group.Selector} {(group.Dynamic ? "dynamic" : "static")} shape={group.Shape:x32} geometry={group.Sealed.Hash:x32} reads={((reads.Length == 0) ? "none" : reads)} {why} asked={group.Tier} drawn={drawn} tiers={group.FinestTier}-{group.CoarsestTier}"));
+        Say(line: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-bake] rung-missed residency={residency} group={group.Selector} {(group.Dynamic ? "dynamic" : "static")} {group.Keys} reads={group.Reads} {why} asked={group.Tier} drawn={drawn} tiers={group.FinestTier}-{group.CoarsestTier}"));
     }
     /// <summary>Writes the line for a group that began baking because neither the library nor its store held its
     /// geometry (<see cref="SdfMeshCache.GroupsBaked"/>), naming why the bake asked for that tier, so a boot over a warm
@@ -566,10 +565,12 @@ internal static class SdfMeshBakeReport {
     /// the tier the group drew (<paramref name="drawn"/>), <c>fill</c> or <c>evict</c>.</param>
     /// <param name="drawn">The tier the group drew while this one bakes, or -1 for an arrival.</param>
     /// <param name="loadMissed">Whether the store named the geometry but its read failed.</param>
+    /// <param name="name">The host's name for the group's first instance (<see cref="ISdfPickMap.Name"/>: its placement
+    /// or body and its creation), or <see langword="null"/> for a group the host names nothing of.</param>
     /// <exception cref="ArgumentNullException"><paramref name="group"/> is <see langword="null"/>.</exception>
-    public static void BakeBegun(string residency, SdfMeshBakeGroup group, string why, int drawn, bool loadMissed) {
+    public static void BakeBegun(string residency, SdfMeshBakeGroup group, string why, int drawn, bool loadMissed, string? name) {
         ArgumentNullException.ThrowIfNull(argument: group);
-        Say(line: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-bake] bake-begun residency={residency} group={group.Selector} {(group.Dynamic ? "dynamic" : "static")} shape={group.Shape:x32} geometry={group.Sealed.Hash:x32} why={why} tier={group.Tier} drawn={drawn} tiers={group.FinestTier}-{group.CoarsestTier} floor={group.FloorTier}{(loadMissed ? " load-missed" : string.Empty)}"));
+        Say(line: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-bake] bake-begun residency={residency} group={group.Selector} {(group.IsWorld ? "world" : group.Dynamic ? "dynamic" : "static")} {(string.IsNullOrEmpty(value: name) ? "unnamed" : name)} {group.Keys} why={why} tier={group.Tier} drawn={drawn} tiers={group.FinestTier}-{group.CoarsestTier} floor={group.FloorTier}{(loadMissed ? " load-missed" : string.Empty)}"));
     }
     /// <summary>Writes the line for the tiers missed of a sampled field's reader geometry that its field then moved past
     /// (<see cref="SdfMeshCache.RungsMissedLive"/>): its earlier <c>rung-missed</c> lines name live geometry.</summary>

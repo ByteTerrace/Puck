@@ -48,7 +48,7 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
     private static readonly CommandForms WorldShadeForms = CommandForms.Of(verb: "world.shade", "[programs|layers]", "default <program|document>");
     private static readonly CommandForms WorldIndirectForms = CommandForms.Of(verb: "world.indirect", "[off|medium|high]");
     private static readonly CommandForms WorldExposureForms = CommandForms.Of(verb: "world.exposure", "[pin [<ev100>|off]]");
-    private static readonly CommandForms WorldResidencyForms = CommandForms.Of(verb: "world.residency", "[radius]");
+    private static readonly CommandForms WorldResidencyForms = CommandForms.Of(verb: "world.residency", "[radius]", "groups [filter]");
     private static readonly CommandForms WorldProbeForms = CommandForms.Of(verb: "world.probe", "<x> <y> <z> [<nx> <ny> <nz>]", "pick <x> <y> <z> [<nx> <ny> <nz>]");
     private static readonly CommandForms WorldSkyFieldScaleForms = WorldSessionLevers.SkyFieldScaleForms;
 
@@ -793,25 +793,31 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Unbindable,
             name: "world.residency",
-            description: $"Reads every residency held by the presentation's world package, including routed and session views: {WorldResidencyForms.Spelling} (metres, default 8). Each report names its diagnostic residency-id, independent of its display name. Echoes the latest bake's groups and when they landed (finished) and became resident (their words in the mesh region), counted from the bake's start, both for every group and for the groups whose planned box lies within the radius of the primary seat's camera (the occupied area), with when half and nine tenths of those landed and which landed last; its store loads and their span; the time its plan and restart took; the resident meshes' region bytes by level of detail; the store's reads, bytes and read and decode thread-seconds; the mesh region's held, used, written and owed bytes and the frames and seconds it owed words; the fixed cost: the tables' device-local and host-visible bytes and region host copies less the mesh region, beside the mesh region's own; the latest program's instances, words, builds and its emission and build milliseconds; and the irradiance volume's probe cache bytes. 'pending' marks a time not reached yet. Presentation only; reads change nothing.",
+            description: $"Reads every residency held by the presentation's world package, including routed and session views: {WorldResidencyForms.Spelling} (metres, default 8). Each report names its diagnostic residency-id, independent of its display name. Echoes the latest bake's groups and when they landed (finished) and became resident (their words in the mesh region), counted from the bake's start, both for every group and for the groups whose planned box lies within the radius of the primary seat's camera (the occupied area), with when half and nine tenths of those landed and which landed last; its store loads and their span; the time its plan and restart took; the resident meshes' region bytes by level of detail; the store's reads, bytes and read and decode thread-seconds; the mesh region's held, used, written and owed bytes and the frames and seconds it owed words; the fixed cost: the tables' device-local and host-visible bytes and region host copies less the mesh region, beside the mesh region's own; the latest program's instances, words, builds and its emission and build milliseconds; and the irradiance volume's probe cache bytes. 'pending' marks a time not reached yet. 'groups' lists instead each residency's bake groups in plan order, one line each: the group's id, its kind (world, dynamic slot, static or union with its instances), its first instance's placement or body and creation as authored, its shape= key (every tier and pose of the group shares it) and geometry= key (the stored mesh's, which the bake-begun log line and mesh audit print alike), its tier and rungs, materials, instruction count, the frame inputs it reads and the facts that split it (glass, shadowless, displaced, clamped, fitted). With a filter it lists only the groups the filter matches (the id in decimal, a prefix of either key in hexadecimal, or text in the placement or creation name), each followed by its instructions in program order, so two groups' listings diff to what splits them. Presentation only; reads change nothing.",
             forms: WorldResidencyForms,
             handler: (context, args) => {
                 var radius = 8f;
+                var groups = args.Is(index: 0, value: "groups");
 
-                if (args.Count == 1) {
+                if (groups) {
+                    if (args.Count > 2) { return WorldResidencyForms.Refuse(args: in args); }
+                } else if (args.Count == 1) {
                     if (!args.TryFloats(count: 1, start: 0, values: out var values) || !float.IsFinite(f: values[0]) || (values[0] < 0f)) {
-                        return WorldResidencyForms.Refuse();
+                        return WorldResidencyForms.Refuse(args: in args, got: args[0].ToString());
                     }
                     radius = values[0];
                 } else if (args.Count > 1) {
-                    return WorldResidencyForms.Refuse();
+                    return WorldResidencyForms.Refuse(args: in args);
                 }
                 if (renderProbe.Residency is not { } node) {
                     return new CommandResult(Output: "[world.residency: renderer not built yet]");
                 }
 
-                var reports = (renderProbe.Views?.DescribeResidencies(radius, node, renderProbe.Composition)
-                    ?? node.DescribeResidency(composition: renderProbe.Composition, radius: radius));
+                var filter = ((groups && (args.Count == 2)) ? args[1].ToString() : null);
+                IEnumerable<string> Describe(SdfWorldResidency residency) => (groups
+                    ? [residency.MeshPathBake.ListGroups(filter: filter).TrimEnd('\n')]
+                    : residency.DescribeResidency(radius: radius, composition: (ReferenceEquals(objA: residency, objB: node) ? renderProbe.Composition : null)));
+                var reports = (renderProbe.Views?.DescribeResidencies(describe: Describe) ?? [.. Describe(residency: node)]);
 
                 return new CommandResult(Output: $"[world.residency: {string.Join(separator: Environment.NewLine, values: reports)}]");
             }
