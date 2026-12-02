@@ -75,7 +75,7 @@ internal static class BenchmarkSummary {
                 var interval = (chapter["frames"]?["interval"] as JsonObject);
                 var disturbed = (chapter["disturbed"] as JsonArray ?? []).Count;
 
-                _ = text.Append(provider: CultureInfo.InvariantCulture, handler: $"| {chapter["name"]} | {chapter["arrival"]} | {chapter["frames"]?["iterations"]} | {Ms(node: interval?["p50"])} | {Ms(node: interval?["p95"])} | {Ms(node: interval?["p99"])} | {Ms(node: chapter["worst"]?["workMs"])} | {chapter["hitches"]?["count"]} | {((disturbed == 0) ? "no" : "YES")} |\n");
+                _ = text.Append(provider: CultureInfo.InvariantCulture, handler: $"| {chapter["name"]} | {chapter["arrival"]} | {chapter["frames"]?["iterations"]} | {Ms(node: interval?["p50"])} | {Ms(node: interval?["p95"])} | {Ms(node: interval?["p99"])} | {Ms(node: interval?["max"])} | {chapter["hitches"]?["count"]} | {((disturbed == 0) ? "no" : "YES")} |\n");
             }
             foreach (var chapter in (loop["chapters"] as JsonArray ?? []).OfType<JsonObject>()) {
                 Chapter(chapter: chapter, text: text);
