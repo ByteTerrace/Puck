@@ -46,13 +46,9 @@ public sealed class GpuPassPipelineCache {
         workSourceName: WorkSourceName
     );
 
-    /// <summary>Gets the most builds that create at once: one fewer than the machine's processors, from one to four, so
-    /// the thread that pumps frames keeps a processor while the driver translates kernels.</summary>
-    public static int BuildConcurrency { get; } = Math.Clamp(
-        max: 4,
-        min: 1,
-        value: (Environment.ProcessorCount - 1)
-    );
+    /// <summary>Gets the most builds that create at once (<see cref="ShaderCompileTurns.Translations"/>), so the thread that
+    /// pumps frames keeps a processor while the driver translates kernels, and the compile turns leave the rest.</summary>
+    public static int BuildConcurrency => ShaderCompileTurns.Translations;
     /// <summary>Gets the number of pipelines a new lease can join, built or building.</summary>
     public int SharedPipelines => m_entries.SharedEntries;
     /// <summary>Gets the shader modules, render passes and pipelines the cache has created, over its whole life.</summary>
