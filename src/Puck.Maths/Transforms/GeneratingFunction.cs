@@ -893,72 +893,32 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
             table.Clear();
             table[0] = 1UL;
 
-            var maxSumPerLane = ((drawCount < 64)
+            var reach = ((drawCount < 64)
                 ? stackalloc int[(drawCount + 1)]
                 : new int[(drawCount + 1)]);
 
-            maxSumPerLane.Fill(value: -1);
-            maxSumPerLane[0] = 0;
+            reach.Fill(value: -1);
+            reach[0] = 0;
 
             var currentMaxY = 0;
-            var binomBuffer = ((drawCount < 64)
+            var binomials = ((drawCount < 64)
                 ? stackalloc ulong[(drawCount + 1)]
                 : new ulong[(drawCount + 1)]);
 
             for (var g = 0; (g < groups.Length); ++g) {
-                var shifted = ((int)(groups[g].Value - minValue));
                 var multiplicity = groups[g].Multiplicity;
                 var yDeg = Math.Min(val1: multiplicity, val2: drawCount);
 
                 for (var j = 1; (j <= yDeg); ++j) {
-                    binomBuffer[j] = Combinatorics.Binomial(k: j, n: multiplicity);
+                    binomials[j] = Combinatorics.Binomial(k: j, n: multiplicity);
                 }
-
-                var nextMaxY = Math.Min(val1: drawCount, val2: (currentMaxY + yDeg));
-
-                for (var r = nextMaxY; (r >= 1); --r) {
-                    var jMin = Math.Max(val1: 1, val2: (r - currentMaxY));
-                    var jMax = Math.Min(val1: yDeg, val2: r);
-                    var dstOffset = (r * stride);
-                    var dstMax = maxSumPerLane[r];
-
-                    for (var j = jMin; (j <= jMax); ++j) {
-                        var srcLane = (r - j);
-                        var srcMax = maxSumPerLane[srcLane];
-
-                        if (srcMax < 0) { continue; }
-
-                        var srcOffset = (srcLane * stride);
-                        var shiftJ = (j * shifted);
-                        var coeff = binomBuffer[j];
-
-                        if (coeff == 1UL) {
-                            for (var s = 0; (s <= srcMax); ++s) {
-                                table[(dstOffset + s + shiftJ)] += table[(srcOffset + s)];
-                            }
-                        } else {
-                            for (var s = 0; (s <= srcMax); ++s) {
-                                var v = table[(srcOffset + s)];
-
-                                if (v != 0UL) {
-                                    table[(dstOffset + s + shiftJ)] += (v * coeff);
-                                }
-                            }
-                        }
-
-                        var candidateMax = (srcMax + shiftJ);
-
-                        if (candidateMax > dstMax) { dstMax = candidateMax; }
-                    }
-
-                    maxSumPerLane[r] = dstMax;
-                }
-
-                currentMaxY = nextMaxY;
+                currentMaxY = Math.Min(val1: drawCount, val2: (currentMaxY + yDeg));
+                BagDrawAccumulator.MultiplyGroup(binomials: binomials[..(yDeg + 1)], reach: reach, shift: ((int)(groups[g].Value - minValue)), table: table,
+                    topLane: currentMaxY, width: stride);
             }
 
             var laneStart = (drawCount * stride);
-            var sliceLength = (maxSumPerLane[drawCount] + 1);
+            var sliceLength = (reach[drawCount] + 1);
 
             if (sliceLength <= 0) {
                 return Zero;

@@ -28,6 +28,8 @@ public sealed class BagDrawAccumulator {
     // Lanes 0 through DrawCount, each m_width words: lane r, column e counts the r-item sub-bags whose values less
     // r * Minimum sum to e.
     private readonly ulong[] m_table;
+    // The last column each lane can hold a nonzero word in, -1 for an empty lane (MultiplyGroup).
+    private readonly int[] m_reach;
     // How many items of each value the bag holds, by value less Minimum.
     private readonly int[] m_counts;
     private readonly int m_range;
@@ -59,6 +61,9 @@ public sealed class BagDrawAccumulator {
         m_width = ((drawCount * m_range) + 1);
         m_table = new ulong[length];
         m_table[0] = 1UL;
+        m_reach = new int[(drawCount + 1)];
+        Array.Fill(array: m_reach, value: -1);
+        m_reach[0] = 0;
         m_counts = new int[(m_range + 1)];
     }
 
@@ -95,17 +100,8 @@ public sealed class BagDrawAccumulator {
     public void Add(long value) {
         var shift = Shift(value: value);
         var count = checked((Count + 1));
-        var table = m_table.AsSpan();
 
-        // Each lane takes the one below it before that lane changes, so the lanes are walked downward.
-        for (var lane = Math.Min(val1: DrawCount, val2: count); (lane >= 1); --lane) {
-            var source = table.Slice(start: ((lane - 1) * m_width), length: (((lane - 1) * m_range) + 1));
-            var destination = table.Slice(start: ((lane * m_width) + shift), length: source.Length);
-
-            for (var column = 0; (column < source.Length); ++column) {
-                destination[column] = unchecked((destination[column] + source[column]));
-            }
-        }
+        MultiplyGroup(binomials: [0UL, 1UL], reach: m_reach, shift: shift, table: m_table, topLane: Math.Min(val1: DrawCount, val2: count), width: m_width);
         if (m_counts[shift]++ == 0) {
             ++m_distinct;
         }
@@ -138,19 +134,7 @@ public sealed class BagDrawAccumulator {
             for (var item = 0; (item < multiplicity); ++item) { Add(value: value); }
             return;
         }
-        var table = m_table.AsSpan();
-
-        for (var lane = Math.Min(val1: DrawCount, val2: count); (lane >= 1); --lane) {
-            for (var j = 1; (j <= Math.Min(val1: terms, val2: lane)); ++j) {
-                var source = table.Slice(start: ((lane - j) * m_width), length: (((lane - j) * m_range) + 1));
-                var destination = table.Slice(start: ((lane * m_width) + (j * shift)), length: source.Length);
-                var coefficient = binomials[j];
-
-                for (var column = 0; (column < source.Length); ++column) {
-                    destination[column] = unchecked((destination[column] + (coefficient * source[column])));
-                }
-            }
-        }
+        MultiplyGroup(binomials: binomials, reach: m_reach, shift: shift, table: m_table, topLane: Math.Min(val1: DrawCount, val2: count), width: m_width);
         if (m_counts[shift] == 0) {
             ++m_distinct;
         }
@@ -169,9 +153,11 @@ public sealed class BagDrawAccumulator {
         }
         var table = m_table.AsSpan();
 
-        // Each lane subtracts the quotient already settled in the lane below it, so the lanes are walked upward.
+        // Each lane subtracts the quotient already settled in the lane below it, so the lanes are walked upward. A
+        // lane's reach stays where the products left it, an upper bound on its nonzero words once some are taken away.
         for (var lane = 1; (lane <= Math.Min(val1: DrawCount, val2: Count)); ++lane) {
-            var quotient = table.Slice(start: ((lane - 1) * m_width), length: (((lane - 1) * m_range) + 1));
+            if (m_reach[lane - 1] < 0) { continue; }
+            var quotient = table.Slice(start: ((lane - 1) * m_width), length: (m_reach[lane - 1] + 1));
             var destination = table.Slice(start: ((lane * m_width) + shift), length: quotient.Length);
 
             for (var column = 0; (column < quotient.Length); ++column) {
@@ -188,6 +174,8 @@ public sealed class BagDrawAccumulator {
         Array.Clear(array: m_table);
         Array.Clear(array: m_counts);
         m_table[0] = 1UL;
+        Array.Fill(array: m_reach, value: -1);
+        m_reach[0] = 0;
         m_distinct = 0;
         Count = 0;
     }
@@ -231,6 +219,33 @@ public sealed class BagDrawAccumulator {
         );
     }
 
+    // Multiplies a bag-draw table by (1 + y * x^shift)^m truncated past topLane: lane r takes C(m, j) times lane r - j,
+    // moved j * shift columns, for each j from 1 through binomials.Length - 1 (binomials[j] = C(m, j)). The lanes are
+    // walked downward, so each reads the lanes below it before they change. reach[r] is the last column lane r can hold
+    // a nonzero word in, -1 for an empty lane, and grows to cover what the product writes. Words wrap modulo 2^64, where
+    // the product is exact whenever the true counts fit. GeneratingFunction's sparse construction and every Add share it.
+    internal static void MultiplyGroup(Span<ulong> table, int width, Span<int> reach, int topLane, int shift, ReadOnlySpan<ulong> binomials) {
+        for (var lane = topLane; (lane >= 1); --lane) {
+            var reached = reach[lane];
+
+            for (var j = 1; (j <= Math.Min(val1: (binomials.Length - 1), val2: lane)); ++j) {
+                var below = reach[lane - j];
+
+                if (below < 0) { continue; }
+                var source = table.Slice(start: ((lane - j) * width), length: (below + 1));
+                var destination = table.Slice(start: ((lane * width) + (j * shift)), length: source.Length);
+                var coefficient = binomials[j];
+
+                if (coefficient == 1UL) {
+                    for (var column = 0; (column < source.Length); ++column) { destination[column] = unchecked((destination[column] + source[column])); }
+                } else {
+                    for (var column = 0; (column < source.Length); ++column) { destination[column] = unchecked((destination[column] + (coefficient * source[column]))); }
+                }
+                reached = Math.Max(val1: reached, val2: (below + (j * shift)));
+            }
+            reach[lane] = reached;
+        }
+    }
     private int Shift(long value) => (Holds(value: value)
         ? (int)(value - Minimum)
         : throw new ArgumentOutOfRangeException(paramName: nameof(value), message: $"The bag holds values from {Minimum} through {Maximum}; {value} is outside them."));
