@@ -160,6 +160,11 @@ display is an external 2560 by 1440 panel, not the Deck's own, so its readings
 are judged against no device bar until it runs the Deck's native configuration
 with its own device profile.
 
+The RTX 2060 partner's goal this session is a clean player install that runs
+both alone and joined to a remote host. Until it does, both partners take their
+baseline readings of `worlds/debug/gallery-root.puck` from a local Release
+build of the integration branch, labelled as developer builds.
+
 Hand a partner a pushed branch and a brief with the exact checks and
 conditions, and have it report before and after under the same conditions,
 with the clock, the render scale and the settled state recorded. A partner
