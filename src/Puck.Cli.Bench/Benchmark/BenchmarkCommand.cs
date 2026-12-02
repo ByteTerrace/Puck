@@ -103,10 +103,12 @@ public static partial class BenchmarkCommand {
             against a listening World on this machine with one seat and with four. With --route it plays that route on each
             backend, in process or against --remote, on --seats seats.
             Each World boots paused before its first tick, waits for the renderer with authority held, applies the device
-            profile, arms the route at the named tick and resumes, so every line of a fresh run lands on the same absolute tick
-            from the boot image. A client of a remote authority boots running, since a paused boot commits no transfer, waits
-            for its seat's body to be handed over and delivered, and its runs are attached. Nothing in a run pauses, settles or
-            waits. A windowed World opens at the device profile's frame bar unless --width and --height name a size.
+            profile, waits (windowed, at most ten minutes) for its settled stamp to read settled, arms the route at the named
+            tick and resumes, so every line of a fresh run lands on the same absolute tick from the boot image and the run
+            measures a settled world, not the boot's bake. A World still moving at that bound plays anyway, and its
+            settledAtStart names what stood. A client of a remote authority boots running, since a paused boot commits no
+            transfer, waits for its seat's body to be handed over and delivered, then settles the same way, and its runs are
+            attached. Nothing in a run pauses, settles or waits. A windowed World opens at the device profile's frame bar unless --width and --height name a size.
             report.json (puck.bench.v1) holds, for each run, every loop's chapters: arrival, end state hash, frame statistics
             (interval and work as mean, median, 95th, 99th and 99.9th percentile and maximum), the hitch list, the frame
             thread's parts, each GPU pass's mean and maximum, the change of the streaming and counter readings across the
@@ -321,7 +323,7 @@ public static partial class BenchmarkCommand {
             var backend = ((leg.Backend is { } chosen) ? WorldBackendTokens.Token(backend: chosen) : "headless");
 
             try {
-                using var budget = new SuiteBudget(TimeSpan.FromSeconds(seconds: (Allowance(timeout: parse.GetValue(options.Timeout)) * leg.Plays.Count)), token);
+                using var budget = new SuiteBudget((TimeSpan.FromSeconds(seconds: (Allowance(timeout: parse.GetValue(options.Timeout)) * leg.Plays.Count)) + SettleTimeout), token);
 
                 foreach (var outcome in PlayLeg(options: options, parse: parse, build: build, directory: Path.Combine(path1: directory, path2: $"{BenchmarkMetrics.Slug(name: leg.Name)}-{backend}"), leg: leg, shape: shape, world: world, prefix: prefix, budget: budget, print: print.Write)) {
                     if (outcome.Unrun is { } reason) {
@@ -518,6 +520,9 @@ public static partial class BenchmarkCommand {
             if (connect is not null) {
                 WaitForRemote(authority: authority, budget: budget, clientLog: Path.Combine(directory, "stderr.log"), live: live, print: print, seats: leg.Seats);
             }
+            if (shape == WorldShape.Windowed) {
+                WaitForSettled(budget: budget, live: live, print: print);
+            }
 
             var paused = (connect is null);
 
@@ -654,6 +659,36 @@ public static partial class BenchmarkCommand {
         }
 
         throw new InvalidOperationException($"the renderer was not ready within {ReadyTimeout.TotalMinutes:0} minutes: {last}");
+    }
+
+    // How long a windowed World may take to settle (bakes landed, lighting converged, the GPU clock at speed) before its
+    // route is armed, and the round each wait call takes.
+    private static readonly TimeSpan SettleTimeout = TimeSpan.FromMinutes(minutes: 10);
+    private const int SettleRoundSeconds = 30;
+
+    // Waits, with authority still held, until the World's settled stamp reads settled, so a run measures the world a
+    // player stands in rather than the boot's bake and streaming; a World still moving at the bound plays anyway, and its
+    // run's settledAtStart names what stood.
+    private static void WaitForSettled(SuiteBudget budget, SweepWorld live, Action<string> print) {
+        var clock = Stopwatch.StartNew();
+        var told = TimeSpan.Zero;
+        var stamp = Puck.Abstractions.Counting.MeasurementState.Unknown;
+
+        while ((clock.Elapsed < SettleTimeout) && !budget.Expired) {
+            _ = live.Run($"world.wait bakes {SettleRoundSeconds}", (SettleRoundSeconds + 10));
+            _ = live.Run($"world.wait residency {SettleRoundSeconds}", (SettleRoundSeconds + 10));
+            stamp = ParseSettledStamp(answer: live.Run("world.benchmark settled", 30));
+            if (string.Equals(a: stamp, b: Puck.Abstractions.Counting.MeasurementState.Settled, comparisonType: StringComparison.Ordinal)) {
+                print(string.Create(CultureInfo.InvariantCulture, $"{Verb}: settled after {clock.Elapsed.TotalSeconds:0} s; arming the route\n"));
+                return;
+            }
+            if ((clock.Elapsed - told) >= ProgressInterval) {
+                told = clock.Elapsed;
+                print($"{Verb}: settling: {stamp}\n");
+            }
+            _ = budget.Token.WaitHandle.WaitOne(PollInterval);
+        }
+        print(string.Create(CultureInfo.InvariantCulture, $"{Verb}: not settled after {clock.Elapsed.TotalSeconds:0} s ({stamp}); the run starts partial\n"));
     }
 
     // The window size arguments: the named size, or the device profile's frame bar.
