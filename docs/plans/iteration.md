@@ -358,11 +358,15 @@ built; its readings go ahead of further cuts to the bake's CPU stages.
      `CloseSheets`' second slit pass visits only the samples beside a
      first-pass closing, and the collapse's two tuple sorts and its per-try
      turn test read precomputed source-fan values, all with output unchanged.
-     The removed vertex's samples are already listed and measured first
-     (`Collapser.ListSources`), and `MeasureReverse` already shares its edge
+     The removed vertex's samples are already listed and measured first, in
+     one walk of the fan's sample chains (`Collapser.ListSources`), a kept
+     refusal is looked up once, and `MeasureReverse` already shares its edge
      witnesses across the neighbours tried (`m_reverseEdges`). The collapse
      runs on its caller alone, and its feature walk stops at the coarsest
-     level's error. While a bake worker is idle, a refined contour runs
+     level's error. Most tries are refused by the turn test over the place's
+     own fan (the fold and sliver test and the alignment floor, about
+     three in five), so the remaining cost is spread across preparing each
+     place's fan, the turn test and the measures rather than one hot loop. While a bake worker is idle, a refined contour runs
      its vertex placement, its merged pieces (`SdfDualContouring.Merge`), each
      settle round's facing tests and the diagonal choice in runs on other
      threads, each joined in a fixed order to the serial result. Owed: the
