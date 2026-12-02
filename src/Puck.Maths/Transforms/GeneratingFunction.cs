@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Globalization;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace Puck.Maths;
@@ -142,7 +143,7 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
         }
     }
 
-    private static GeneratingFunction FromTrimmedSpan(ReadOnlySpan<ulong> values, long offset) {
+    internal static GeneratingFunction FromTrimmedSpan(ReadOnlySpan<ulong> values, long offset) {
         var start = 0;
 
         while (
@@ -592,7 +593,7 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
 
         return FromSortedBagGroups(
             drawCount: drawCount,
-            groups: groups,
+            groups: CollectionsMarshal.AsSpan(list: groups),
             maxWork: maxWork,
             plan: plan,
             totalItems: values.Length
@@ -651,7 +652,7 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
 
         return FromSortedBagGroups(
             drawCount: drawCount,
-            groups: groups,
+            groups: CollectionsMarshal.AsSpan(list: groups),
             maxWork: maxWork,
             plan: plan,
             totalItems: totalItems
@@ -671,7 +672,16 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
 
         return ((work > long.MaxValue) ? long.MaxValue : (long)work);
     }
-    private static GeneratingFunction FromSortedBagGroups(List<(long Value, int Multiplicity)> groups, int totalItems, int drawCount, NumberTheoreticTransformPlan? plan, long maxWork) {
+    // The checks and closed-form answers a bag draw makes before it builds a table, over the ascending distinct-value
+    // groups of a bag of totalItems items with 0 < drawCount <= totalItems: refuses (OverflowException) every bag the
+    // construction refuses, answers the two closed forms (every item drawn, one distinct value), and otherwise lays out
+    // the Kronecker table the construction fills. FromSortedBagGroups and BagDrawAccumulator.Distribution both decide
+    // through it, so an incremental distribution refuses exactly the bags a rebuild refuses.
+    internal static GeneratingFunction? SettleBagDraw(ReadOnlySpan<(long Value, int Multiplicity)> groups, int totalItems, int drawCount, long maxWork,
+        out long minValue, out int stride, out int truncatedLength) {
+        minValue = 0L;
+        stride = 0;
+        truncatedLength = 0;
         // Every sub-product over a disjoint subset U of the bag has lane-j sum C(|U|, j) <= C(N, j). Proving
         // C(N, j) < Modulus for every j <= drawCount guarantees no intermediate or final coefficient ever wraps.
         for (var j = 0; (j <= drawCount); ++j) {
@@ -698,7 +708,7 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
             );
         }
 
-        if (groups.Count == 1) {
+        if (groups.Length == 1) {
             return Term(
                 exponent: checked((groups[0].Value * drawCount)),
                 weight: Combinatorics.Binomial(
@@ -711,11 +721,11 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
         // Shift all values by minValue so every shifted item is >= 0. In Kronecker encoding (y = z^stride, x = z),
         // any sum of <= drawCount distinct items from disjoint subsets lies in [0, maxSum] < stride, so no carry
         // ever crosses into lane j <= drawCount.
-        var minValue = groups[0].Value;
+        minValue = groups[0].Value;
         var remaining = drawCount;
         var maxShiftedSum = 0L;
 
-        for (var g = (groups.Count - 1); ((g >= 0) && (remaining > 0)); --g) {
+        for (var g = (groups.Length - 1); ((g >= 0) && (remaining > 0)); --g) {
             var take = Math.Min(
                 val1: remaining,
                 val2: groups[g].Multiplicity
@@ -729,22 +739,35 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
         var truncatedLengthLong = checked((((long)(drawCount + 1)) * strideLong));
 
         // The result spans one lane (the dense door); the scratch table spans every lane up to the draw count.
-        var stride = DenseLength(span: strideLong, what: "bag-draw");
+        stride = DenseLength(span: strideLong, what: "bag-draw");
 
         if (truncatedLengthLong > MaxBagKroneckerLength) {
             throw new OverflowException(message: $"The bag-draw Kronecker table length ({truncatedLengthLong}) exceeds {MaxBagKroneckerLength}.");
         }
 
-        var truncatedLength = ((int)truncatedLengthLong);
+        truncatedLength = ((int)truncatedLengthLong);
 
-        // When no explicit NTT plan is requested and the sparse bivariate factor update is below the NTT crossover,
-        // multiply each sparse (1 + y * x^shifted)^multiplicity factor directly in-place using a single pooled or
-        // stack-allocated table (zero intermediate allocations, exact in ulong since C(N, j) < Modulus < 2^62).
-        var sparseWork = (((long)groups.Count) * drawCount * stride);
+        var sparseWork = (((long)groups.Length) * drawCount * stride);
 
         if (sparseWork > maxWork) {
             throw new OverflowException(message: $"The bag draw needs {sparseWork} table updates, more than the {maxWork} allowed.");
         }
+        // The answer's least exponent, which the table's lane is offset by.
+        _ = checked((drawCount * minValue));
+
+        return null;
+    }
+    private static GeneratingFunction FromSortedBagGroups(ReadOnlySpan<(long Value, int Multiplicity)> groups, int totalItems, int drawCount, NumberTheoreticTransformPlan? plan, long maxWork) {
+        if (SettleBagDraw(drawCount: drawCount, groups: groups, maxWork: maxWork, minValue: out var minValue, stride: out var stride, totalItems: totalItems,
+            truncatedLength: out var truncatedLength) is { } closed) {
+            return closed;
+        }
+
+        // When no explicit NTT plan is requested and the sparse bivariate factor update is below the NTT crossover,
+        // multiply each sparse (1 + y * x^shifted)^multiplicity factor directly in-place using a single pooled or
+        // stack-allocated table (zero intermediate allocations, exact in ulong since C(N, j) < Modulus < 2^62).
+        var sparseWork = (((long)groups.Length) * drawCount * stride);
+
         if ((plan is null) && (sparseWork <= 131_072L)) {
             return FromSortedBagGroupsSparse(
                 drawCount: drawCount,
@@ -756,9 +779,9 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
         }
 
         // Build each group's leaf polynomial (1 + y * x^shifted)^multiplicity truncated to y^drawCount.
-        var factors = new (ulong[] Coefficients, int YDegree)[groups.Count];
+        var factors = new (ulong[] Coefficients, int YDegree)[groups.Length];
 
-        for (var g = 0; (g < groups.Count); ++g) {
+        for (var g = 0; (g < groups.Length); ++g) {
             var shifted = ((int)(groups[g].Value - minValue));
             var multiplicity = groups[g].Multiplicity;
             var yDeg = Math.Min(
@@ -855,7 +878,7 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
         );
     }
     private static GeneratingFunction FromSortedBagGroupsSparse(
-        List<(long Value, int Multiplicity)> groups,
+        ReadOnlySpan<(long Value, int Multiplicity)> groups,
         long minValue,
         int drawCount,
         int stride,
@@ -882,7 +905,7 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
                 ? stackalloc ulong[(drawCount + 1)]
                 : new ulong[(drawCount + 1)]);
 
-            for (var g = 0; (g < groups.Count); ++g) {
+            for (var g = 0; (g < groups.Length); ++g) {
                 var shifted = ((int)(groups[g].Value - minValue));
                 var multiplicity = groups[g].Multiplicity;
                 var yDeg = Math.Min(val1: multiplicity, val2: drawCount);
