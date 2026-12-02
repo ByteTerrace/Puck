@@ -730,7 +730,7 @@ internal static class SdfDualContouring {
             var placement = new VertexPlacement<TLattice>(anchors: anchors, besides: besides, cells: cells, features: features, grid: grid, normals: normals, owners: owners, partitions: partitions, patches: patches, planeEnds: planeEnds, planeStarts: planeStarts, positions: positions, run: run, solveds: solveds);
 
             try {
-                PoolFork.Run(body: placement, helpers: ((partitions > 1) && (helpersIdle ?? ThreadPoolIdle)()) ? -1 : 0, partitions: partitions);
+                PoolFork.Run(body: placement, helpers: ((partitions > 1) && (helpersIdle ?? PoolFork.Idle)()) ? -1 : 0, partitions: partitions);
                 for (var partition = 0; (partition < partitions); partition++) {
                     var shift = planeData.Length;
                     var (start, end) = placement.Vertices(partition: partition, vertices: vertices);
@@ -805,8 +805,6 @@ internal static class SdfDualContouring {
             }
         }
     }
-    // ExtractRefined's default helpersIdle: whether the runtime's thread pool has no work queued.
-    private static readonly Func<bool> ThreadPoolIdle = static () => !PoolFork.Saturated;
     // The point of a merged piece its fine vertices' crossings (`planes`: world space nx, ny, nz, wx, wy, wz each) meet at:
     // on both fitted quadratic patches for a two-face crease (TryCurvedCrease), or where every tangent plane passes within
     // MergedResidual of a fine cell root mean square, solved toward the piece's mean along the planes' common null space,

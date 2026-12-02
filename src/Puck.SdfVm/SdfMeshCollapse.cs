@@ -154,7 +154,7 @@ public static class SdfMeshCollapse {
 
         if ((clusterOf is not null) && (order is not null)) { mesh = Reordered(mesh: mesh, order: order.GetSpan()); }
 
-        var collapser = new Collapser(clusterOf: clusterOf, cosines: cosines, errors: errors, mesh: mesh, preserveFeatures: preserveFeatures, scope: scope) { HelpersIdle = (helpersIdle ?? ThreadPoolIdle) };
+        var collapser = new Collapser(clusterOf: clusterOf, cosines: cosines, errors: errors, mesh: mesh, preserveFeatures: preserveFeatures, scope: scope) { HelpersIdle = (helpersIdle ?? PoolFork.Idle) };
 
         try {
             return Collapsed(clusterCount: clusterCount, clusterOf: clusterOf, collapser: collapser, levelCount: levelCount, mesh: mesh, preserveFeatures: preserveFeatures);
@@ -163,8 +163,6 @@ public static class SdfMeshCollapse {
         }
     }
 
-    // Levels' default helpersIdle: whether the runtime's thread pool has no work queued.
-    private static readonly Func<bool> ThreadPoolIdle = static () => !PoolFork.Saturated;
 
     // Runs a collapser's levels and returns the mesh that carries those it kept: the mesh itself when none is kept.
     private static SdfMesh Collapsed(Collapser collapser, int clusterCount, OwnedBuffer<int>? clusterOf, int levelCount, SdfMesh mesh, bool preserveFeatures) {
@@ -440,7 +438,7 @@ public static class SdfMeshCollapse {
         private readonly double[] m_cosines;
         private int m_refusedThrough;
         // Whether a pass's next block speculates (Levels' helpersIdle); a worker of Speculate never asks.
-        public Func<bool> HelpersIdle { private get; init; } = ThreadPoolIdle;
+        public Func<bool> HelpersIdle { private get; init; } = PoolFork.Idle;
 
         // Midpoint searches are shared only while PrepareFrom's source fan is unchanged. A search may stop once its
         // witness cannot raise the current triangle's bound; Next resumes it when another target needs a tighter bound.

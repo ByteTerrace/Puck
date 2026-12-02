@@ -14,6 +14,10 @@ public static class PoolFork {
     /// most likely run on its caller alone, so work that only pays when other threads help (a speculation the caller
     /// then checks) is better run serially.</summary>
     public static bool Saturated => (ThreadPool.PendingWorkItemCount > 0);
+    /// <summary>Gets a test of whether the runtime's thread pool holds no work queued (<see cref="Saturated"/>'s
+    /// negation), the default a forking caller asks before letting other threads help, where no pool of its own says
+    /// better whether processors stand idle.</summary>
+    public static Func<bool> Idle { get; } = static () => !Saturated;
 
     /// <summary>Runs every partition of <paramref name="body"/> and returns once all have finished; the calling thread
     /// runs partitions too, and waits on an event, never spinning, for those other threads hold.</summary>
