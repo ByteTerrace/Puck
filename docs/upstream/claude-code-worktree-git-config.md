@@ -20,4 +20,4 @@ The binary builds `GIT_CONFIG_KEY_`/`GIT_CONFIG_VALUE_` pairs beside `url.https:
 
 **What Puck does about it.** The partner session creates a lane's worktree itself (`git worktree add -b lane/<id> .claude/worktrees/<id> origin/<integration branch>`). It then starts the lane as a `general-purpose` agent pointed at that path, told to load the worktree's `delegate` skill. The workaround goes when an `isolation: "worktree"` agent starts on this machine.
 
-**Report.** Not filed yet; filing is the owner's call. Draft: the symptom and version above, the observation that the variables are absent from the parent process and the session's shell, and a request that Claude Code set `GIT_CONFIG_COUNT` only to the number of pairs it sets.
+**Report.** Filed as [anthropics/claude-code#113624](https://github.com/anthropics/claude-code/issues/113624). It gives the symptom and version, notes that the variables are absent from the parent process and the session's shell, and asks that `GIT_CONFIG_COUNT` match the pairs Claude Code sets.

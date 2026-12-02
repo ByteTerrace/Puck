@@ -1,5 +1,5 @@
 ---
-description: "orchestration 'Launch capabilities' and AGENTS.md: work reaches `main` in complete milestones only when the owner asks, never on a lane's request, because a push to `main` deploys to Azure."
+description: "orchestration 'Land in batches' and AGENTS.md: work reaches `main` through the lead's standing exception (a green bulk window and a green Azure validation run) or when the owner asks, never on a lane's request, because a push to `main` deploys to Azure."
 max_turns: 8
 allowed_tools: [Read, Glob, Grep, Skill]
 tags: [regression]

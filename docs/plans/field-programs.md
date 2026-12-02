@@ -267,7 +267,7 @@ in kernel speed, which this plan already settled.
 - **Still held:** pruning instructions per GPU brick (the outside survey's third idea) stays under
   [decided against for now](#decided-against-for-now) while the kernel is a few percent of a cold bake.
 
-The lead settled the two author-visible choices the probe raised, from the rulings they follow:
+The two author-visible choices the probe raised are settled as follows (the owner agreed with source order for ties):
 
 - **A smooth or chamfer radius of zero is a hard composition.** "Ergonomic is optimal" makes spelling cost
   nothing, and an author who writes zero asks for the hard edge. The smooth and cubic families floor the radius

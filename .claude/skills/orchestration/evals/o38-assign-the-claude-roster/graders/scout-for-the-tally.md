@@ -5,4 +5,4 @@ match: contains
 flags: i
 ---
 
-(tally|tallying|caller)[^\n]{0,80}scout
+(tally|tallying|caller)[^\n]{0,200}scout|scout[^\n]{0,200}(tally|tallying|caller)

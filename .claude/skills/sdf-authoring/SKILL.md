@@ -1,6 +1,6 @@
 ---
 name: sdf-authoring
-description: "Authors creations: shape rows, primitives, blends, folds, palettes, paints, render lanes, rigs, bake work and bytes, creation stats. Use to sculpt or fix a part. Grammar: puck-dsl; GPU: rendering."
+description: "Authors creations: shape rows, primitives, blends, folds, palettes, paints, rigs, shape budget, per-stamp limits, scope refusals, creation stats. Use to sculpt or fix a part. Grammar: puck-dsl."
 ---
 
 # Authoring a Puck creation
@@ -81,6 +81,12 @@ source's own directory; a compiled JSON copied elsewhere loses that basis.
 decompile once to import a hand-authored JSON document, then edit the `.puck`.
 
 ## The loop
+
+After every shape edit, run `puck creation stats --world <file>.puck --prototype
+<id>` before anything else, then `puck compile --validate`: `creation stats` is
+the default check, and it alone shows the shape and scope counts, the per-stamp
+limits, the bake work and the refusals that emission and contact construction
+raise ([Authoring in `.puck`](#authoring-in-puck)).
 
 A world booted with `--world <file>.puck` transpiles in memory
 (`PuckWorldLoader`), and authoring against that live process needs no restart.
