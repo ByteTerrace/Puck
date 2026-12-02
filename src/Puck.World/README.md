@@ -440,7 +440,7 @@ pointer event before a seat sees it; stdin, `player.signal`, `body.*`, schedule
 rows and MCP are unaffected, and stderr opens with `[world.host] physical input
 devices are off`. It is an operator's per-run choice with no document member, and
 the default is `all`. Agents and `puck` verbs that boot a World pass it
-([the ruling](../../.claude/skills/puck-world/SKILL.md#an-agents-world-opens-no-physical-device)).
+([the ruling](../../.claude/skills/puck-world/references/running.md#an-agents-world-opens-no-physical-device)).
 A headless or offscreen boot opens no device either way.
 
 **Headless.** `--headless` (or the document's `host.presentation: none`) boots

@@ -250,7 +250,7 @@ standard's data (`worlds/standard/`), never into a world's own overlay for a sta
 - An agent's World passes `--devices none`: no pad opens and every OS event is
   dropped before a seat (`WorldWindowInputFilters.ConsumesEveryEvent`), while
   scripted input still drives it
-  ([the ruling](../puck-world/SKILL.md#an-agents-world-opens-no-physical-device)).
+  ([the ruling](../puck-world/references/running.md#an-agents-world-opens-no-physical-device)).
   Never inject real input to test.
 - **Keyboard lamps are painted from the document.** `WorldKeyLightDirector`
   (`Puck.World.Client`) builds each local seat's `LightLegendState` every fixed

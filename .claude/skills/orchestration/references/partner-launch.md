@@ -7,7 +7,7 @@ launch capabilities table.
 ## Antigravity lanes
 
 AGENTS.md sets Antigravity's place beside Claude's agents and Codex. Its models are
-[in SKILL.md](../SKILL.md#the-antigravity-models).
+[in the models reference](models.md#the-antigravity-models).
 
 - **Launch.** `agy -p "$(cat <brief>)" --model <slug> --effort <level> --settings
   '{"enableTerminalSandbox":false}' --output-format stream-json`, from a worktree the lead creates
@@ -77,7 +77,7 @@ AGENTS.md sets Antigravity's place beside Claude's agents and Codex. Its models 
 
 A Codex coding lane is native `codex exec`, never the companion's `task` helper, whose sandbox cannot
 write Git ([review-passes](../../review-passes/SKILL.md#before-launching) holds the companion's use for a
-review-and-fix pass). Its models are [in SKILL.md](../SKILL.md#codex-models).
+review-and-fix pass). Its models are [in the models reference](models.md#codex-models).
 
 - **Launch.** Build and copy the lane's CLI as
   [verification](../../verification/SKILL.md#run-verbs-from-your-own-cli-copy) describes and run
