@@ -850,7 +850,9 @@
       { "Type": "Puck.Maths.IdentityKeyBuilder", "Name": "Append" },
       { "Type": "Puck.Maths.IdentityKeyBuilder", "Name": "AppendFramed" },
       { "Type": "Puck.Maths.IdentityKeyBuilder", "Name": "Key" },
-      { "Type": "Puck.Maths.IdentityKeyBuilder", "Name": "KeyTo" }
+      { "Type": "Puck.Maths.IdentityKeyBuilder", "Name": "KeyTo" },
+      { "Type": "Puck.Maths.IByteSink", "Name": "Append" },
+      { "Type": "Puck.Maths.Utf8Chunks", "Name": "Append" }
     ],
     "Legs": [
       {
@@ -865,7 +867,7 @@
       {
         "Kind": "Structural",
         "Flavor": "None",
-        "Subject": "Streaming equals one call over every split of 700 bytes and over a stream; a short and a long text (past the stack buffer) key as their UTF-8 bytes, in one call or pieces; framed parts never run into their neighbours while plain appends concatenate; KeyTo writes the key's digits most significant byte first.",
+        "Subject": "Streaming equals one call over every split of 700 bytes and over a stream; a short and a long text (past the stack buffer) key as their UTF-8 bytes, in one call or pieces, and a StringBuilder of many small chunks keys as its joined text through Utf8Chunks; framed parts never run into their neighbours while plain appends concatenate; KeyTo writes the key's digits most significant byte first.",
         "Against": "",
         "Shared": "",
         "Citation": "",

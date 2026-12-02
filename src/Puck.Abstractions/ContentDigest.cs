@@ -1,3 +1,4 @@
+using Puck.Maths;
 using System.Buffers;
 using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
@@ -79,8 +80,8 @@ public static class ContentDigest {
             var encoder = Encoding.UTF8.GetEncoder();
 
             hash.AppendData(data: prefix);
-            AppendChunk(buffer: rented, chars: text, encoder: encoder, flush: false, hash: hash);
-            AppendChunk(buffer: rented, chars: default, encoder: encoder, flush: true, hash: hash);
+            Utf8Chunks.Append(sink: new Sha256Sink(Hash: hash), chars: text, encoder: encoder, buffer: rented, flush: false);
+            Utf8Chunks.Append(sink: new Sha256Sink(Hash: hash), chars: default, encoder: encoder, buffer: rented, flush: true);
             _ = hash.GetHashAndReset(destination: digest);
         } finally {
             ArrayPool<byte>.Shared.Return(array: rented);
@@ -116,11 +117,13 @@ public static class ContentDigest {
         var encoder = Encoding.UTF8.GetEncoder();
         Span<byte> buffer = stackalloc byte[StackBytes];
 
-        AppendChunk(buffer: buffer, chars: first.Span, encoder: encoder, flush: false, hash: hash);
+        var sink = new Sha256Sink(Hash: hash);
+
+        Utf8Chunks.Append(sink: sink, chars: first.Span, encoder: encoder, buffer: buffer, flush: false);
         do {
-            AppendChunk(buffer: buffer, chars: chunks.Current.Span, encoder: encoder, flush: false, hash: hash);
+            Utf8Chunks.Append(sink: sink, chars: chunks.Current.Span, encoder: encoder, buffer: buffer, flush: false);
         } while (chunks.MoveNext());
-        AppendChunk(buffer: buffer, chars: default, encoder: encoder, flush: true, hash: hash);
+        Utf8Chunks.Append(sink: sink, chars: default, encoder: encoder, buffer: buffer, flush: true);
         _ = hash.GetHashAndReset(destination: digest);
     }
     /// <summary>Gets the SHA-256 digest of text's UTF-8 bytes as a new array.</summary>
@@ -180,21 +183,8 @@ public static class ContentDigest {
         return Hex(digest: digest, upperCase: upperCase);
     }
 
-    private static void AppendChunk(Span<byte> buffer, ReadOnlySpan<char> chars, Encoder encoder, bool flush, IncrementalHash hash) {
-        bool completed;
-
-        do {
-            encoder.Convert(
-                bytes: buffer,
-                bytesUsed: out var bytesUsed,
-                chars: chars,
-                charsUsed: out var charsUsed,
-                completed: out completed,
-                flush: flush
-            );
-            hash.AppendData(data: buffer[..bytesUsed]);
-            chars = chars[charsUsed..];
-        } while (!completed);
+    private readonly record struct Sha256Sink(IncrementalHash Hash) : IByteSink {
+        public void Append(ReadOnlySpan<byte> content) => Hash.AppendData(data: content);
     }
     private static string Hex(ReadOnlySpan<byte> digest, bool upperCase) => (upperCase
         ? Convert.ToHexString(bytes: digest)

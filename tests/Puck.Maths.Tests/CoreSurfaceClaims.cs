@@ -776,6 +776,14 @@ internal static class CoreSurfaceClaims {
         Assert.Equal(expected: IdentityKeyBuilder.HexOf(content: encoded), actual: IdentityKeyBuilder.HexOfText(text: text));
         Assert.Equal(expected: IdentityKeyBuilder.HexOf(content: "aΩ"u8.ToArray()), actual: IdentityKeyBuilder.HexOfText(text: "aΩ"));
 
+        // A StringBuilder keys as its joined text, whatever chunks it holds and wherever they split a surrogate pair.
+        var chunked = new System.Text.StringBuilder(capacity: 3);
+
+        foreach (var unit in text) {
+            chunked.Append(value: unit);
+        }
+        Assert.Equal(expected: IdentityKeyBuilder.HexOfText(text: text), actual: IdentityKeyBuilder.HexOfText(text: chunked));
+
         // Framed parts do not run into their neighbours; plain appends do.
         var early = new IdentityKeyBuilder();
         var late = new IdentityKeyBuilder();

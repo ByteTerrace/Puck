@@ -24,7 +24,7 @@ namespace Puck.Maths;
 /// no array of the whole text is built.
 /// </para>
 /// </remarks>
-public sealed class IdentityKeyBuilder {
+public sealed class IdentityKeyBuilder : IByteSink {
     /// <summary>The length, in bytes, of a key.</summary>
     public const int SizeInBytes = 16;
     /// <summary>The length, in characters, of a key written as lowercase hexadecimal digits.</summary>
@@ -141,7 +141,7 @@ public sealed class IdentityKeyBuilder {
         var rented = ArrayPool<byte>.Shared.Rent(minimumLength: ChunkBytes);
 
         try {
-            Encode(buffer: rented, chars: text, encoder: Encoding.UTF8.GetEncoder(), flush: true);
+            Utf8Chunks.Append(sink: this, chars: text, encoder: Encoding.UTF8.GetEncoder(), buffer: rented, flush: true);
         } finally {
             ArrayPool<byte>.Shared.Return(array: rented);
         }
@@ -158,9 +158,9 @@ public sealed class IdentityKeyBuilder {
         Span<byte> buffer = stackalloc byte[StackBytes];
 
         foreach (var chunk in text.GetChunks()) {
-            Encode(buffer: buffer, chars: chunk.Span, encoder: encoder, flush: false);
+            Utf8Chunks.Append(sink: this, chars: chunk.Span, encoder: encoder, buffer: buffer, flush: false);
         }
-        Encode(buffer: buffer, chars: default, encoder: encoder, flush: true);
+        Utf8Chunks.Append(sink: this, chars: default, encoder: encoder, buffer: buffer, flush: true);
     }
     /// <summary>Appends a part's length, then its bytes, so no two different part lists key alike.</summary>
     /// <param name="content">The bytes of the part.</param>
@@ -173,22 +173,6 @@ public sealed class IdentityKeyBuilder {
     public void AppendFramed(ReadOnlySpan<char> text) {
         Append(value: ((long)text.Length));
         Append(text: text);
-    }
-    private void Encode(Span<byte> buffer, ReadOnlySpan<char> chars, Encoder encoder, bool flush) {
-        bool completed;
-
-        do {
-            encoder.Convert(
-                bytes: buffer,
-                bytesUsed: out var bytesUsed,
-                chars: chars,
-                charsUsed: out var charsUsed,
-                completed: out completed,
-                flush: flush
-            );
-            m_hash.Append(source: buffer[..bytesUsed]);
-            chars = chars[charsUsed..];
-        } while (!completed);
     }
     /// <summary>Gets the key of everything appended so far; later appends extend the same key.</summary>
     /// <returns>The key.</returns>
