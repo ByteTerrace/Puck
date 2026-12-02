@@ -219,6 +219,8 @@ public static partial class WorldDocumentEmitter {
             state["families"] = rows;
         }
 
+        Span<char> digits = stackalloc char[11];
+
         foreach (var family in ordered) {
             var row = new JsonObject {
                 ["name"] = JsonValue.Create(value: family.Name),
@@ -227,9 +229,15 @@ public static partial class WorldDocumentEmitter {
             var contiguous = true;
             var conventional = true;
 
+            // A conventional member is named the family's name followed by its index, compared without spelling it.
             for (var index = 0; (index < family.Size); index++) {
+                var member = family.MemberNames[index];
+
                 contiguous &= (family.Indices[index] == index);
-                conventional &= (family.MemberNames[index] == $"{family.Name}{family.Indices[index]}");
+                conventional &= (family.Indices[index].TryFormat(charsWritten: out var written, destination: digits, provider: System.Globalization.CultureInfo.InvariantCulture) &&
+                    (member.Length == (family.Name.Length + written)) &&
+                    member.StartsWith(value: family.Name, comparisonType: StringComparison.Ordinal) &&
+                    member.AsSpan(start: family.Name.Length).SequenceEqual(other: digits[..written]));
             }
 
             if (!contiguous) {

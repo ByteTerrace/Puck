@@ -265,15 +265,28 @@ public sealed class CellKeyTable {
 
         // An index past the table (a negative one, a captured piece's -1 square) is spelled on the stack: a read that
         // misses every tick allocates nothing.
+        return TryResolveSpelling(integer: index, key: out key);
+    }
+    /// <summary>Attempts to resolve the already-interned key whose name is an unsigned index's decimal spelling, without
+    /// minting one: <see cref="TryResolveIndex(long, out CellKey)"/> for an index a <see cref="long"/> holds, and the
+    /// spelling's lookup beyond it, as for a 64-bit identity.</summary>
+    /// <param name="index">The index.</param>
+    /// <param name="key">The existing key on success; otherwise the invalid default.</param>
+    /// <returns>Whether this table or its compiler symbol source already knows the index's name.</returns>
+    public bool TryResolveIndex(ulong index, out CellKey key) => ((index <= long.MaxValue)
+        ? TryResolveIndex(index: (long)index, key: out key)
+        : TryResolveSpelling(integer: index, key: out key));
+    // Resolves an integer's invariant decimal spelling, written on the stack: twenty characters hold every 64-bit value.
+    private bool TryResolveSpelling<T>(T integer, out CellKey key) where T : struct, ISpanFormattable {
         Span<char> spelling = stackalloc char[20];
 
-        _ = index.TryFormat(destination: spelling, charsWritten: out var written, provider: System.Globalization.CultureInfo.InvariantCulture);
+        _ = integer.TryFormat(charsWritten: out var written, destination: spelling, format: default, provider: System.Globalization.CultureInfo.InvariantCulture);
 
         return TryResolve(key: out key, name: spelling[..written]);
     }
     /// <summary>Attempts to read the integer a key's name spells in <see cref="CanonicalDecimal"/>, the spelling
     /// <see cref="IndexKeyCache"/> gives an index, without parsing it again: the inverse of
-    /// <see cref="TryResolveIndex"/>, which names this key for exactly the integer this answers.</summary>
+    /// <see cref="TryResolveIndex(long, out CellKey)"/>, which names this key for exactly the integer this answers.</summary>
     /// <param name="key">The key to read.</param>
     /// <param name="integer">The integer on success; otherwise zero.</param>
     /// <returns><see langword="true"/> when the key addresses this table and its name is an integer's canonical
