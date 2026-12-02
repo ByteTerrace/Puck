@@ -37,7 +37,7 @@ How the file stays usable:
 
 ## Hand-off
 
-The lead orchestrates on the integration branch `lead/next`, and every lane
+The lead orchestrates on the integration branch `lead/winter`, and every lane
 lands there. The next lead rewrites this section when it hands off. A new lead
 can act from this section and [Next](#next) alone.
 
@@ -46,8 +46,8 @@ can act from this section and [Next](#next) alone.
 **To continue where the last lead stopped**, in order:
 
 1. Read AGENTS.md, then load the orchestration skill. Fast-forward the main
-   checkout to `origin/lead/next` (the session-start provenance hook names a
-   mismatch), and work from a worktree on `lead/next`.
+   checkout to `origin/lead/winter` (the session-start provenance hook names a
+   mismatch), and work from a worktree on `lead/winter`.
 2. Check in on the work in flight, which the last lead left running:
    - **The consumer-class partner** ([the partners](#the-partners)) is on
      [Next](#next) item 15, the rules engine, writing code on its own branch
@@ -86,7 +86,7 @@ Antigravity), and orchestration holds the
 launches and [the main checkout](../../.claude/skills/orchestration/SKILL.md#the-main-checkout)'s
 fast-forward before each fan-out.
 
-**Where things stand.** `lead/next` is pushed with every finished lane merged.
+**Where things stand.** `lead/winter` is pushed with every finished lane merged.
 The gallery root, `worlds/debug/gallery-root.puck`, reads as follows. These
 readings are this hand-off's baseline, so the next lead has a starting point
 to measure against; one machine's readings belong in commits otherwise
@@ -149,8 +149,8 @@ shows whether it is connected):
 
 | Session | Machine | Use it for |
 |---|---|---|
-| `puck-mmo-rtx2060-remote` | the RTX 2060 machine | windowed runs and benchmarks against the RTX 2060's own bar (60 fps at 1920 by 1080), look reviews, code review, test and review of a pushed branch, and code of its own on its own branch ([partner machines](../../AGENTS.md#the-bars)) |
-| `puck-mmo-steam-deck-remote` | the Steam Machine (SteamOS, AMD RDNA 3 through RADV, Vulkan only) | first, bringing Puck's GPU path up on it; then runs and benchmarks on Vulkan, AMD and Linux beside the 2060 |
+| `puck-mmo-desktop-2060-remote` | the RTX 2060 machine | windowed runs and benchmarks against the RTX 2060's own bar (60 fps at 1920 by 1080), look reviews, code review, test and review of a pushed branch, and code of its own on its own branch ([partner machines](../../AGENTS.md#the-bars)) |
+| `puck-mmo-steam-machine-remote` | the Steam Machine (SteamOS, AMD RDNA 3 through RADV, Vulkan only) | first, bringing Puck's GPU path up on it; then runs and benchmarks on Vulkan, AMD and Linux beside the 2060 |
 
 The Steam Machine is the first machine to run Puck's GPU path on Linux, on AMD
 and on RADV, so the hurdles it meets come first
@@ -273,12 +273,12 @@ serves instead. A deploy recovers from whatever its predecessor left
    commands). Without new sets the `player` job holds its publish and names
    what to run.
 2. Start a validation run on the head:
-   `gh workflow run azure.yml --ref lead/next -f deploy=false`.
-3. When that run is green, push `lead/next` to `main` and
+   `gh workflow run azure.yml --ref lead/winter -f deploy=false`.
+3. When that run is green, push `lead/winter` to `main` and
    watch the release to its end. It should deploy, pass the public probe
    (`puck azure test-production` reads the worker's `/healthz` first, so a
    withheld readiness names its reason) and publish the player channel. A red
-   step is fixed on `lead/next` as ordinary work. The hosted dev store is
+   step is fixed on `lead/winter` as ordinary work. The hosted dev store is
    scratch and resets at this deploy.
 4. Tell the consumer-class partner session to install the release through the
    launcher from the player channel and to run its two legs at its device's

@@ -566,6 +566,13 @@ AGENTS.md sets Antigravity's place beside Claude's agents and Codex. Its models 
   reading its telemetry device id. The launch goes in a reviewed script file that takes the lane,
   worktree, model and effort as arguments, because the worktree guard cannot read a
   `"$(cat <brief>)"` argument statically.
+- **The owner's own session.** The lead can send a turn into the owner's open interactive Antigravity
+  conversation, which the owner keeps open to watch the work (the owner's ruling): find its id with
+  `agy conversations list` (status `active`), then run
+  `agy --conversation <id> --print-timeout <limit> -p "<message>"`. The `-p` goes last, because `-p`
+  takes the next argument as its prompt. The reply comes back on stdout. The session's own context
+  carries over, so it suits continuing work it already holds; it counts as a non-Claude lane on this
+  machine.
 - **Builds run outside the sandbox.** On Windows the terminal sandbox runs in every headless run,
   whatever `enableTerminalSandbox` says (auto mode turns it on), and inside it `dotnet` can neither
   write `obj/` nor read the user's NuGet.Config. A command an allow rule matches runs outside the
@@ -1062,8 +1069,8 @@ and what each is working on). Update both when the team changes.
 
 | Session | Machine | For |
 |---|---|---|
-| `puck-mmo-rtx2060-remote` | the RTX 2060 machine | stands in for a consumer: the clean player install, readings against the 2060's bar, a second judge of looks, and code on its own branch |
-| `puck-mmo-steam-deck-remote` | the Steam Machine (SteamOS, AMD, Vulkan only) | the Linux and RADV bring-up, then runs and benchmarks on that platform |
+| `puck-mmo-desktop-2060-remote` | the RTX 2060 machine | stands in for a consumer: the clean player install, readings against the 2060's bar, a second judge of looks, and code on its own branch |
+| `puck-mmo-steam-machine-remote` | the Steam Machine (SteamOS, AMD, Vulkan only) | the Linux and RADV bring-up, then runs and benchmarks on that platform |
 
 Keep messages short, with a self-contained first line:
 
