@@ -151,9 +151,9 @@ public sealed class IncrementalAggregateLawTests {
             Assert.True(condition: rebuilt.RoundedExpectedValue() == Evaluate(host: host, kind: CellKind.Int, program: expected), userMessage: $"bagOdds expectedInt disagreed at {where}");
             Assert.True(condition: ((long)MultisetFingerprint.Empty(seed: FingerprintSeed).AddRange(elements: values).Value) == Evaluate(host: host, kind: CellKind.Int, program: fingerprint), userMessage: $"fingerprint disagreed at {where}");
         }
-        // The incremental path carried most of the reads: changes outnumber rebuilds, and keys named by the change door
-        // and the open scopes, not walks of the row, found part of them (a mint or removal is reported as the whole row).
-        Assert.True(condition: (changed > 100) && (mirror.Changes > mirror.Rebuilds) && (mirror.Walks < changed), userMessage: $"{changed} reads changed in place, {mirror.Changes} changes, {mirror.Rebuilds} rebuilds, {mirror.Walks} walks");
+        // The incremental path carried most of the reads: changes outnumber rebuilds, and the keys the change door and
+        // the open scopes named, mints and removals among them, found nearly all of them without a walk of the row.
+        Assert.True(condition: (changed > 100) && (mirror.Changes > mirror.Rebuilds) && ((mirror.Walks * 10) < changed), userMessage: $"{changed} reads changed in place, {mirror.Changes} changes, {mirror.Rebuilds} rebuilds, {mirror.Walks} walks");
     }
 
     // 2^59: a member past 15 in magnitude overflows its scaled score (a fault), and a few large members of one sign

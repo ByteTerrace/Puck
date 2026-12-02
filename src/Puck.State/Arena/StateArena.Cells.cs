@@ -152,6 +152,9 @@ public sealed partial class StateArena {
         value = LiveNumberAt(key: key, rowOrdinal: rowOrdinal, slot: slot, time: in time);
         return true;
     }
+    // How many positions of a stored row the held-cell walk reaches: a member row's members, else its capacity.
+    private int HeldExtent(int rowOrdinal) => (((m_layout[rowOrdinal].Shape is RowShape.Keyed or RowShape.Ordered) && !m_catalog.IsPoolRow(rowOrdinal: rowOrdinal))
+        ? (int)m_memberCounts[rowOrdinal] : m_layout[rowOrdinal].CellCapacity);
     // The one held-cell walk: the next held slot of a row and the key it answers to.
     private bool TryNextSlot(int rowOrdinal, ref int cursor, out CellKey key, out int slot) {
         key = default;
@@ -161,8 +164,7 @@ public sealed partial class StateArena {
             return false;
         }
         ref readonly var layout = ref m_layout[rowOrdinal];
-        var extent = (((layout.Shape is RowShape.Keyed or RowShape.Ordered) && !m_catalog.IsPoolRow(rowOrdinal: rowOrdinal))
-            ? (int)m_memberCounts[rowOrdinal] : layout.CellCapacity);
+        var extent = HeldExtent(rowOrdinal: rowOrdinal);
         if (UsesLinks(layout: layout)) {
             if ((cursor < 0) || (cursor >= extent)) { cursor = extent; return false; }
             slot = CellSlotAt(layout: layout, position: cursor++);
@@ -199,11 +201,14 @@ public sealed partial class StateArena {
     /// <see cref="CollectOpenLaneOrdinals"/>.</summary>
     /// <param name="rows">The keyed rows' catalog ordinals.</param>
     /// <param name="keys">The list the touched keys are appended to.</param>
+    /// <param name="ignoreOrder">Whether the caller follows only the rows' numbers by key, not their order: a write to a
+    /// member's links or a row's ends names nothing then, since every key that joined or left wrote its own slot's
+    /// member key.</param>
     /// <returns><see langword="false"/> when the open scopes changed one of those rows in a way no key describes (its
-    /// order, a cursor, its reservation, a drawn mask), so every cell of them is taken as touched; what was appended
-    /// before the answer is then incomplete.</returns>
+    /// order unless <paramref name="ignoreOrder"/> holds, a cursor, its reservation, a drawn mask), so every cell of
+    /// them is taken as touched; what was appended before the answer is then incomplete.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="keys"/> is <see langword="null"/>.</exception>
-    public bool TryCollectOpenKeys(ReadOnlySpan<int> rows, List<CellKey> keys) {
+    public bool TryCollectOpenKeys(ReadOnlySpan<int> rows, List<CellKey> keys, bool ignoreOrder = false) {
         ArgumentNullException.ThrowIfNull(argument: keys);
         if (rows.IsEmpty) { return true; }
 
@@ -217,6 +222,7 @@ public sealed partial class StateArena {
             if ((owner < 0) || !rows.Contains(value: owner)) { continue; }
             // A member count moves with a member key, whose own entry names the key that joined or left.
             if (entry.Column == ArenaColumn.MemberCount) { continue; }
+            if (ignoreOrder && (entry.Column is (ArenaColumn.NextSlot or ArenaColumn.PreviousSlot or ArenaColumn.HeadSlot or ArenaColumn.TailSlot))) { continue; }
             if ((space != ArenaIndexSpace.Cell) || (m_layout[owner].Shape != RowShape.Keyed) ||
                 (entry.Column is (ArenaColumn.NextSlot or ArenaColumn.PreviousSlot))) { return false; }
             // A slot whose key was replaced or cleared held the recorded key before the write.

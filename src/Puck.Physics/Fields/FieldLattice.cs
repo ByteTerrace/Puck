@@ -1720,20 +1720,38 @@ public sealed class FieldLattice {
 
         return changed;
     }
-    /// <summary>Restores every cell from a checkpoint whose shape and values match this lattice.</summary>
+    /// <summary>Restores every cell from a checkpoint whose shape and values match this lattice. Only a field whose
+    /// values the checkpoint changes moves its <see cref="ValueRevision"/>, and a checkpoint equal to the lattice
+    /// changes nothing at all, its pending deltas included.</summary>
     /// <param name="checkpoint">The checkpoint.</param>
     public void Restore(Checkpoint checkpoint) {
         ValidateCheckpoint(checkpoint: checkpoint);
 
+        var changed = false;
+
         for (var field = 0; (field < FieldCount); field++) {
+            var values = m_values[field];
+            var raw = checkpoint.Raw[field];
+            var fieldChanged = false;
+
             for (var cell = 0; (cell < CellCount); cell++) {
-                m_values[field][cell] = FixedQ4816.FromRawBits(value: checkpoint.Raw[field][cell]);
+                var restored = FixedQ4816.FromRawBits(value: raw[cell]);
+
+                if (values[cell] != restored) {
+                    values[cell] = restored;
+                    fieldChanged = true;
+                }
+            }
+            if (fieldChanged) {
+                m_valueRevisions[field]++;
+                changed = true;
             }
         }
-
+        if (!changed) {
+            return;
+        }
         ClearDeltas();
         m_fullResync = true;
-        for (var field = 0; (field < m_valueRevisions.Length); field++) { m_valueRevisions[field]++; }
         m_revision++;
     }
     /// <summary>Steps the reactions once when <paramref name="tick"/> falls on the cadence; a no-op otherwise. The
