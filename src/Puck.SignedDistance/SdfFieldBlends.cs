@@ -442,6 +442,9 @@ public static partial class SdfFieldBlends {
     /// Composes derivative bounds as sqrt(La²+Lb²).</summary>
     [SdfFieldEntry(14)]
     private sealed class PipeSubtraction : Entry {
+        // IsSubtraction is the bound algebra's carving test (SdfBoundAlgebra.IsSubtraction), which the bead fails: it lays
+        // solid outside its subject by BlendGrowth, so this blend has a surface of its own. Winner is the material rule alone:
+        // the cutter paints the surface where it cuts, as in every subtraction. The two answer different questions.
         public override bool Hard => false;
         public override SdfSmoothKind Smoothing => SdfSmoothKind.None;
         public override SdfBlendHaloAction Halo => SdfBlendHaloAction.Pipe;
