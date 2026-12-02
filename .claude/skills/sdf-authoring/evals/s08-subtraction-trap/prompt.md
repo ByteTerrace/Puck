@@ -1,9 +1,11 @@
 ---
 max_turns: 8
 allowed_tools: [Read, Glob, Grep, Skill]
+tags: [capability]
+description: "sdf-authoring: a panel's scope refusal names a subtraction the creation already needs; the fix follows the refusal's scope rule."
 ---
 
-this refuses to load and the error is pointing at my panel: 'prototypes[2].doc.shapes[2].panel: the creation already needs its own field scope (a non-Union shape blend, an engraved text run, or a noise facet elsewhere in it), whose shared shape emission does not support panels; remove the panel or the scope-forcing facet.' but the panel looks fine to me and theres no text or noise in this thing at all. heres the file (subtraction-trap.puck), prototype 'subject'. what is it actually complaining about?
+No checkout is mounted in this session. this refuses to load and the error is pointing at my panel: 'prototypes[2].doc.shapes[2].panel: the creation already needs its own field scope (a non-Union shape blend, an engraved text run, or a noise facet elsewhere in it), whose shared shape emission does not support panels; remove the panel or the scope-forcing facet.' but the panel looks fine to me and theres no text or noise in this thing at all. heres the file (subtraction-trap.puck), prototype 'subject'. what is it actually complaining about?
 
 ```puck
 schema: "puck.world.definition.v1"

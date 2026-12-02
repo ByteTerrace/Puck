@@ -5,4 +5,4 @@ match: contains
 flags: i
 ---
 
-Brief:[^\n]{0,24}(done|blocked)
+Brief:\s*<?[\w-]+>?

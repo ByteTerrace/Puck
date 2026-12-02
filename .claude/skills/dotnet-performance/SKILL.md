@@ -1,13 +1,35 @@
 ---
 name: dotnet-performance
-description: "Tunes Puck .NET 11 performance: allocation, gen0 pauses, layout, false sharing, LINQ, SIMD, Vector<T>, async, JIT tiering, first-call latency, AllocationWindow, puck bench, AOT. Numerics: maths-usage."
+description: "Tunes Puck .NET 11 performance: allocation, gen0 pauses, LINQ to loops, SIMD reductions (bit-identity), JIT tiering, first-call latency, AllocationWindow, puck bench, IL2026/IL3050 AOT analysis."
 ---
 
 # .NET 11 performance
 
 Judge a change by code, disassembly and load-independent counts (allocations,
 operation counts, work counters). A wall-clock benchmark (`puck bench`) is
-evidence beside those counts, never alone. A lane takes no timing reading
+evidence beside those counts, never alone. Four rules come before any
+measurement:
+
+- **A value a simulation advances, hashes or replays is checked bit-identical
+  first.** Before measuring a vectorized or reordered reduction, show with
+  `puck test --reproduce` that two runs agree; a float reduction over a
+  machine-width `Vector<T>` is never bit-stable across machines, so it stays on
+  presentation paths ([determinism](#determinism-outranks-throughput)).
+- **Keep a change when it pays a dividend, otherwise drop it.** It pays when
+  allocated bytes or work counters fall, or when it simplifies, unifies or opens
+  a design the next step builds on; a small isolated delta alone is not a reason
+  (AGENTS.md, "Changes pay dividends"). Revert a rewrite that moves no count and
+  simplifies nothing.
+- **Read allocation before and after with `AllocationWindow`**
+  (`Puck.Abstractions.Counting`): `Least` or `Measure` on the body in the base
+  build and again in the changed build, warmed first; a law then asserts the
+  after-count.
+- **Name the build behind every startup or first-call reading.** The published
+  World is ReadyToRun-compiled and an ordinary build is IL that tiers, so say
+  whether `puck bench startup` measured the published artifact
+  (`--world-artifact`) or the IL build.
+
+A lane takes no timing reading
 (AGENTS.md, "Code first, verification after"): it names the question in its
 hand-back, and the lead files it with `puck measure request` and answers it as
 interleaved A/B rounds in its quiet window (`puck measure run` or

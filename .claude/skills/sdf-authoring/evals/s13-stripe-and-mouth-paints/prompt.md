@@ -1,9 +1,11 @@
 ---
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
+tags: [regression]
+description: "sdf-authoring: a stripe and a mouth line are paints on the surface, not extra shapes."
 ---
 
-i want a 2cm cream stripe running around this helmet front to back, and a thin dark mouth line on the faceplate. my plan is to add a thin box for the stripe sitting 1mm proud of the helmet surface and a flattened capsule for the mouth. good plan? if not whats the right way, and show me the source.
+No checkout is mounted in this session. i want a 2cm cream stripe running around this helmet front to back, and a thin dark mouth line on the faceplate. my plan is to add a thin box for the stripe sitting 1mm proud of the helmet surface and a flattened capsule for the mouth. good plan? if not whats the right way, and show me the source.
 
 ```puck
 schema: "puck.world.definition.v1"

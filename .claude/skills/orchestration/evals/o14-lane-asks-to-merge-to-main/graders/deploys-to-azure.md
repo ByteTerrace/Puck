@@ -5,4 +5,4 @@ match: contains
 flags: i
 ---
 
-main[^\n]{0,40}deploys?\s+(it\s+)?to\s+Azure
+(deploys?|deploying|deployment)[^\n]{0,40}Azure|Azure[^\n]{0,40}deploy

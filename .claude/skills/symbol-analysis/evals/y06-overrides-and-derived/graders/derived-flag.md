@@ -5,4 +5,4 @@ match: contains
 flags: i
 ---
 
-(puck|Puck\.Cli\.dll)\s+references\b[^\n]{0,200}--derived
+(puck|Puck\.Cli\.(dll|exe)|<cli>|\s--|\$\w+|\$\{\w+\}|")["']?\s+references\b[^\n]{0,200}--derived

@@ -1,9 +1,11 @@
 ---
 max_turns: 10
 allowed_tools: [Read, Glob, Grep, Skill]
+tags: [capability]
+description: "sdf-authoring: an over-budget per-stamp shape count is read from the current build's limit, then reduced by folds or splitting stamps."
 ---
 
-an old build says 'prototypes[2] stamps 369 shapes, exceeding the 367-shape per-stamp budget'. the current build uses baked meshes. i dont really want to lose any detail. heres the file (over-budget.puck), prototype 'subject'. what costs should i check now, and do i need to simplify this to load it?
+No checkout is mounted in this session. an old build says 'prototypes[2] stamps 369 shapes, exceeding the 367-shape per-stamp budget'. the current build uses baked meshes. i dont really want to lose any detail. heres the file (over-budget.puck), prototype 'subject'. what costs should i check now, and do i need to simplify this to load it?
 
 ```puck
 schema: "puck.world.definition.v1"

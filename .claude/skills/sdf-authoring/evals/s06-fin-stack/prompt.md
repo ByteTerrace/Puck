@@ -1,9 +1,11 @@
 ---
 max_turns: 10
 allowed_tools: [Read, Glob, Grep, Skill]
+tags: [capability]
+description: "sdf-authoring: a row of repeated fins is one authored fold or for-generated stack, adjustable from one parameter."
 ---
 
-this heatsink has twelve fin shapes that i placed by hand one at a time and its painful to adjust - every time i want to change the spacing i have to edit all twelve. heres the file (fin-stack.puck), prototype 'subject'. is there a way to make this less awful?
+No checkout is mounted in this session. this heatsink has twelve fin shapes that i placed by hand one at a time and its painful to adjust - every time i want to change the spacing i have to edit all twelve. heres the file (fin-stack.puck), prototype 'subject'. is there a way to make this less awful?
 
 ```puck
 schema: "puck.world.definition.v1"

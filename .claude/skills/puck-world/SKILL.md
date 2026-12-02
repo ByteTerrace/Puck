@@ -1,6 +1,6 @@
 ---
 name: puck-world
-description: "Maps Puck.World: .puck worlds, rules, grants, console verbs, extensions, the live MCP World. Use to run or verify a World change (stdin script, stale binary, headless run) or debug a refusal."
+description: "Maps Puck.World: .puck worlds, rules, grants, console verbs, seat camera feel, pointer sensitivity, extensions, provider projects, the live MCP World. Use to run or verify a World change."
 ---
 
 # Puck.World
@@ -14,6 +14,32 @@ counts and inventories here as snapshots and check them against the tree.
 Creation authoring (shapes, profiles, panels, folds, contact tuning) belongs to
 `sdf-authoring`; the `.puck` language core to `puck-dsl`; the renderer to
 `rendering`.
+
+## Subsystem index
+
+Start here: each row names the reference that holds a subsystem's contracts.
+
+| Working on | Read |
+|---|---|
+| Document schema, serialization, validators, profiles, capacity constants | [documents.md](references/documents.md) |
+| Binding layers, pages, chords, wheels, the binding bar, input modes and patterns | the [`input`](../input/SKILL.md) skill and its [bindings.md](../input/references/bindings.md) |
+| Tick order, mutation kinds, journal, undo and redo, rule sugar lowering | [mutations.md](references/mutations.md) |
+| Grants, principals, verdicts, budgets, refusals, `world.why` | [authority.md](references/authority.md) |
+| `SubmissionEnvelope`, the one queue, completions, echo routing | [ordered-domain.md](references/ordered-domain.md) |
+| HUD schema, overlay reservation, bindings, HUD verbs | [hud.md](references/hud.md) |
+| Camera rigs, seat control and seat camera feel, pointer sensitivity, layouts, `world.view.*` and `view.override` | [views.md](references/views.md) |
+| Boundaries, federation, handoff, crossing logs | [adjacency-and-federation.md](references/adjacency-and-federation.md) |
+| `body.engage`, control applications, sitting at a tabletop (board `engage`, `board(pointer, …)` and its seat reads, the board view), machines, a machine's `contentFolders` (shipped and local, which may be absent), `machine.swap`, a folder's local boot default (`folder.json`, `machine.default`, `preferFolderDefault`), the debug world's device row | [engagement.md](references/engagement.md) |
+| Join, leave, park, resume | [session-lifecycle.md](references/session-lifecycle.md) |
+| The replay tape, verify semantics, `world.history` | [replay.md](references/replay.md) |
+| Addon rows, mount transaction, channels, fuel | [addons.md](references/addons.md) |
+| Command modules, routing, output contract, screenshots | [console.md](references/console.md) |
+| Render validation, stamp capacity, rigid/carry/tether facets | [documents-render.md](references/documents-render.md) |
+| Navigation, the tabletop primitive, records and pools | [documents-state.md](references/documents-state.md) |
+| Boot-only sections (gravity, portals, simulation rate, references), `basis`/`imports` composition, the validator, serialization, the sculpting library | [documents-composition.md](references/documents-composition.md) |
+| How a body's look animates: creation drivers, swings, effectors and look followers, all read in `WorldCreationInstances.PackTransforms` (presentation only); the moth's turning, directional gait and stepping feet are authored there, never in client code | [documents-composition.md](references/documents-composition.md), [sdf-authoring rig](../sdf-authoring/references/rig.md#how-the-moth-moves) |
+| Extensions (`IPuckExtension`, `PuckExtensionSet`, installed `extensions/<name>/<name>.dll`), agent participants, the silo, MCP, provider projects, hosting, release | [hosting-and-release.md](references/hosting-and-release.md) |
+| `captures`, `schedule`, verdict rows, `puck test` | [schedules-and-tests.md](references/schedules-and-tests.md) |
 
 **Bare-metal hosting.** Puck's own freestanding runtime and platform host are
 the target; do not propose hosting stock .NET as a fallback. A missing contract
@@ -1136,30 +1162,6 @@ runners, record directories and `--validate-*` flags are banned.
 A smoke session is the by-hand recipe under [running it](#running-it) with a
 short script (`world.status`, `body.where 0`, `world.grants console`) and
 `--headless`.
-
-## Subsystem index
-
-| Working on | Read |
-|---|---|
-| Document schema, serialization, validators, profiles, capacity constants | [documents.md](references/documents.md) |
-| Binding layers, pages, chords, wheels, the binding bar, input modes and patterns | the [`input`](../input/SKILL.md) skill and its [bindings.md](../input/references/bindings.md) |
-| Tick order, mutation kinds, journal, undo and redo, rule sugar lowering | [mutations.md](references/mutations.md) |
-| Grants, principals, verdicts, budgets, refusals, `world.why` | [authority.md](references/authority.md) |
-| `SubmissionEnvelope`, the one queue, completions, echo routing | [ordered-domain.md](references/ordered-domain.md) |
-| HUD schema, overlay reservation, bindings, HUD verbs | [hud.md](references/hud.md) |
-| Camera rigs, seat control and seat camera feel, layouts, `world.view.*` and `view.override` | [views.md](references/views.md) |
-| Boundaries, federation, handoff, crossing logs | [adjacency-and-federation.md](references/adjacency-and-federation.md) |
-| `body.engage`, control applications, sitting at a tabletop (board `engage`, `board(pointer, …)` and its seat reads, the board view), machines, a machine's `contentFolders` (shipped and local, which may be absent), `machine.swap`, a folder's local boot default (`folder.json`, `machine.default`, `preferFolderDefault`), the debug world's device row | [engagement.md](references/engagement.md) |
-| Join, leave, park, resume | [session-lifecycle.md](references/session-lifecycle.md) |
-| The replay tape, verify semantics, `world.history` | [replay.md](references/replay.md) |
-| Addon rows, mount transaction, channels, fuel | [addons.md](references/addons.md) |
-| Command modules, routing, output contract, screenshots | [console.md](references/console.md) |
-| Render validation, stamp capacity, rigid/carry/tether facets | [documents-render.md](references/documents-render.md) |
-| Navigation, the tabletop primitive, records and pools | [documents-state.md](references/documents-state.md) |
-| Boot-only sections (gravity, portals, simulation rate, references), `basis`/`imports` composition, the validator, serialization, the sculpting library | [documents-composition.md](references/documents-composition.md) |
-| How a body's look animates: creation drivers, swings, effectors and look followers, all read in `WorldCreationInstances.PackTransforms` (presentation only); the moth's turning, directional gait and stepping feet are authored there, never in client code | [documents-composition.md](references/documents-composition.md), [sdf-authoring rig](../sdf-authoring/references/rig.md#how-the-moth-moves) |
-| Extensions (`IPuckExtension`, `PuckExtensionSet`, installed `extensions/<name>/<name>.dll`), agent participants, the silo, MCP, release | [hosting-and-release.md](references/hosting-and-release.md) |
-| `captures`, `schedule`, verdict rows, `puck test` | [schedules-and-tests.md](references/schedules-and-tests.md) |
 
 ## Limits worth knowing
 

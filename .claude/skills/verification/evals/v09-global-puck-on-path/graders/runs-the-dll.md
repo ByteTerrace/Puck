@@ -5,4 +5,4 @@ match: contains
 flags: i
 ---
 
-dotnet\s+\S*Puck\.Cli\.dll
+dotnet\s+\S*Puck\.Cli\.dll|\S*Puck\.Cli\.exe

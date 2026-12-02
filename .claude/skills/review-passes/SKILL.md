@@ -271,12 +271,11 @@ These are the reviewer's own rules, whichever family runs the pass.
   a proposal for that page.
 - Deliver the findings where the brief's tree part says
   ([lane work](../orchestration/references/lane-work.md#delegated-work) holds
-  which launches can write a file that outlives them). A pass that writes a
-  findings file without the Write tool uses PowerShell
-  `Set-Content -LiteralPath <path> -Value @'...'@` (a single-quoted here-string
-  expands nothing), and its hand-back repeats the findings in short without
-  replacing the file. A pass that cannot write such a file puts its findings
-  in full in its hand-back or final message.
+  which launches can write a file that outlives them). A pass writes a findings
+  file with its edit tool, never a shell write (AGENTS.md; `delegate` holds the
+  same rule), and its hand-back repeats the findings in full. A pass with no
+  edit tool writes no file: it puts its findings in full in its hand-back or
+  final message, and never reaches for PowerShell or another shell write.
 - A review-and-fix pass reports every finding with its severity and
   `file:line`, fixes what is local and clear in its own tree, and leaves the
   rest open in its end list, as its instructions block says.
