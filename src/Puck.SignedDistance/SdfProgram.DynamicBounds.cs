@@ -14,9 +14,7 @@ public sealed partial class SdfProgram {
         var instance = 0;
 
         for (var segment = 0; (segment < SkipSegmentCount); segment++) {
-            var word = (SegmentDirectoryWord() + ((DirectoryHeaderVectors + (BoundRecordVectors * segment)) * WordsPerVector));
-            var first = ((int)PackedWords[((word + WordsPerVector) + 2)]);
-            var end = ((int)PackedWords[((word + WordsPerVector) + 3)]);
+            var (first, end) = SegmentInstructions(segment: segment);
 
             while ((instance < m_instances.Length) && (m_instances[instance].End <= first)) { instance++; }
             var owner = (((instance < m_instances.Length) && (m_instances[instance].First <= first)) ? instance : -1);

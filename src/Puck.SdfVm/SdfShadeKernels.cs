@@ -43,9 +43,31 @@ public sealed class SdfShadeKernels {
         m_sourceRefusals = [.. Specialized.Select(selector: kernels.SourceRefusalOf)];
         Ready = (ready & AllReady);
         Interpreter = InterpreterOf(kernels: kernels);
-        Identity = IdentityKeyBuilder.HexOfText(
-            text: $"{Interpreter}\n{SdfShadeOps.Fingerprint}\n{string.Join(separator: '\n', values: m_programs.Select(static p => p.Identity))}");
+        Identity = IdentityOf(interpreter: Interpreter, programs: m_programs);
     }
+    private SdfShadeKernels(SdfShadeKernels from, SdfShadeProgram[] programs) {
+        m_programs = programs;
+        m_sources = from.m_sources;
+        m_sourceRefusals = from.m_sourceRefusals;
+        Ready = from.Ready;
+        Interpreter = from.Interpreter;
+        Identity = IdentityOf(interpreter: Interpreter, programs: m_programs);
+    }
+
+    /// <summary>Returns the same request for other programs: the same running kernels and readiness bits.</summary>
+    /// <param name="programs">The admitted programs; duplicates by identity are ignored.</param>
+    /// <returns>The request.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="programs"/> is <see langword="null"/>.</exception>
+    public SdfShadeKernels With(IEnumerable<SdfShadeProgram> programs) {
+        ArgumentNullException.ThrowIfNull(programs);
+
+        return new SdfShadeKernels(from: this, programs: SdfShadeHlsl.Canonical(programs: programs));
+    }
+    /// <summary>Gets a name for status lines: the author name of the one program, or how many programs the request holds.</summary>
+    public string Name => (m_programs.Length == 1) ? m_programs[0].Name : string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"{m_programs.Length} programs");
+
+    private static string IdentityOf(string interpreter, SdfShadeProgram[] programs) => IdentityKeyBuilder.HexOfText(
+        text: $"{interpreter}\n{SdfShadeOps.Fingerprint}\n{string.Join(separator: '\n', values: programs.Select(static p => p.Identity))}");
 
     /// <summary>Gets the identity a publication must still match: the program identities, the op semantics and the
     /// running kernels' identity (<see cref="Interpreter"/>). Parameter values and author names do not enter it.</summary>
@@ -108,14 +130,16 @@ public sealed class SdfShadeKernels {
     /// <param name="sources">The source of each kernel in <see cref="Specialized"/> order: the running interpreter's
     /// (<see cref="SdfKernelSet.SourceOf"/>), or a tree's (<see cref="SourcesOf"/>).</param>
     /// <param name="ready">The readiness bits (<see cref="ReadyOf"/>) of the kernels to plan; every one when omitted.</param>
-    /// <returns>One plan per canonical program and kernel planned, each program's in <see cref="Specialized"/> order.</returns>
+    /// <param name="set">Whether one unit a kernel holds every program, each an arm, rather than one unit a program.</param>
+    /// <returns>One plan per canonical program (one in all for a set) and kernel planned, each unit's in
+    /// <see cref="Specialized"/> order.</returns>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException"><paramref name="sources"/> does not hold one source per specialized
     /// kernel.</exception>
     /// <exception cref="ShaderClosureRefusedException">A kernel's closure reaches an include its source does not
     /// hold.</exception>
     /// <exception cref="InvalidOperationException">A kernel's closure does not reach the generated include.</exception>
-    public static IReadOnlyList<(SdfKernel Kernel, ShaderOutputPlan Plan)> Plan(IEnumerable<SdfShadeProgram> programs, ShaderCompiler compiler, ShaderTarget target, IReadOnlyList<SdfKernelSource> sources, uint ready = AllReady) {
+    public static IReadOnlyList<(SdfKernel Kernel, ShaderOutputPlan Plan)> Plan(IEnumerable<SdfShadeProgram> programs, ShaderCompiler compiler, ShaderTarget target, IReadOnlyList<SdfKernelSource> sources, uint ready = AllReady, bool set = false) {
         ArgumentNullException.ThrowIfNull(programs);
         ArgumentNullException.ThrowIfNull(compiler);
         ArgumentNullException.ThrowIfNull(sources);
@@ -124,9 +148,13 @@ public sealed class SdfShadeKernels {
             throw new ArgumentException(message: $"A specialization plans {Specialized.Count} kernels; {sources.Count} sources were given.", paramName: nameof(sources));
         }
 
-        // A compile unit owns exactly one program. Its closure and cache key cannot contain another program's bytes.
-        return [.. SdfShadeHlsl.Canonical(programs).SelectMany(program => {
-            var text = SdfShadeHlsl.Specialize(programs: [program]);
+        // A per-program unit owns exactly one program, so its closure and cache key hold no other program's bytes and an
+        // edit recompiles that program alone. A set unit holds every program as an arm.
+        var canonical = SdfShadeHlsl.Canonical(programs);
+        SdfShadeProgram[][] units = (set ? [canonical] : [.. canonical.Select(static program => new[] { program })]);
+
+        return [.. units.SelectMany(unit => {
+            var text = SdfShadeHlsl.Specialize(programs: unit);
             var hash = ShaderSourceClosure.HashOf(text: text);
             return Specialized.Select(selector: (kernel, index) => (kernel, index)).Where(predicate: pair => ((ReadyOf(kernel: pair.kernel) & ready) != 0u)).Select(selector: pair => {
                 var (kernel, index) = pair;
@@ -161,14 +189,22 @@ public sealed class SdfShadeKernels {
     /// one), so no specialization can describe it; or a closure does not reach the generated include.</exception>
     /// <exception cref="ShaderClosureRefusedException">A kernel's closure is refused.</exception>
     /// <exception cref="InvalidDataException">A kernel does not compile; the message names each error.</exception>
-    public Task<(SdfKernel Kernel, ReadOnlyMemory<byte> Bytecode)[]> CompileAsync(ShaderCompiler compiler, ShaderTarget target, CancellationToken cancellationToken = default) {
+    public Task<(SdfKernel Kernel, ReadOnlyMemory<byte> Bytecode)[]> CompileAsync(ShaderCompiler compiler, ShaderTarget target, CancellationToken cancellationToken = default) =>
+        CompileAsync(compiler: compiler, plans: PlanUnit(compiler: compiler, target: target), cancellationToken: cancellationToken);
+    /// <summary>Plans this request's kernels as one unit holding every one of its programs as an arm.</summary>
+    /// <param name="compiler">The compiler.</param>
+    /// <param name="target">The target the kernels compile to.</param>
+    /// <returns>One plan a kernel the request specializes, in <see cref="Specialized"/> order.</returns>
+    /// <exception cref="InvalidOperationException">A running kernel's source is unknown, or a closure does not reach the
+    /// generated include.</exception>
+    public IReadOnlyList<(SdfKernel Kernel, ShaderOutputPlan Plan)> PlanUnit(ShaderCompiler compiler, ShaderTarget target) {
         if (Array.IndexOf(array: m_sources, value: null) is var missing and >= 0) {
             throw new InvalidOperationException(message: ((m_sourceRefusals[missing] is { } refusal)
                 ? $"The running '{SdfKernelSet.StemOf(kernel: Specialized[missing])}' source was refused when its kernels loaded, so no specialization can describe it; shading stays interpreted: {refusal}"
                 : $"The running '{SdfKernelSet.StemOf(kernel: Specialized[missing])}' was installed without its source, so no specialization can describe it; shading stays interpreted."));
         }
 
-        return CompileAsync(compiler: compiler, plans: Plan(compiler: compiler, programs: m_programs, ready: Ready, sources: [.. m_sources.Select(selector: static source => source!)], target: target), cancellationToken: cancellationToken);
+        return Plan(compiler: compiler, programs: m_programs, ready: Ready, set: true, sources: [.. m_sources.Select(selector: static source => source!)], target: target);
     }
     /// <summary>Compiles planned kernels off the calling thread on the shared compile turns, the shorter recorded compile
     /// first.</summary>

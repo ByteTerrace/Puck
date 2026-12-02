@@ -206,7 +206,7 @@ public sealed class WorldDocumentStateView : IWorldStateView {
             : 0);
     }
     /// <inheritdoc/>
-    public bool TryRead(int ordinal, string? key, bool target, ulong tick, ulong engineTick, out WorldStateSample sample) {
+    public bool TryRead(int ordinal, ReadOnlySpan<char> key, bool target, ulong tick, ulong engineTick, out WorldStateSample sample) {
         var document = Shape();
         var rows = document.State;
 
@@ -265,8 +265,8 @@ public sealed class WorldDocumentStateView : IWorldStateView {
         var value = default(CellValue);
         var motion = WorldStateMotion.Still;
 
-        if (CellName.TryParse(candidate: (key ?? StateRow.SlotKey.Value), name: out var name, reason: out _) &&
-            m_arena.Keys.TryResolve(key: out var cell, name: name)) {
+        // Only a valid name is ever interned, so resolving the characters answers what parsing them first would.
+        if (m_arena.Keys.TryResolve(key: out var cell, name: (key.IsEmpty ? StateRow.SlotKey.Value : key))) {
             if (target) { m_arena.TryReadLive(key: cell, rowOrdinal: ordinal, time: in time, value: out value); } else { m_arena.TryReadEased(key: cell, rowOrdinal: ordinal, time: in time, value: out value); }
             var behavior = m_arena.LiveBehavior(key: cell, rowOrdinal: ordinal);
 

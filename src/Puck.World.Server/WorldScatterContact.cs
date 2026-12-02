@@ -78,10 +78,12 @@ internal sealed class WorldScatterContact {
         public int Identity(int index) => ((index < BaseCount) ? index : Identities[(index - BaseCount)]);
     }
 
+    // Reads an override as the presentation's mirror does (WorldStateMirror.TryReadInt): an integer cell under a key the
+    // arena already holds, so the authority and every view keep and drop the same instances.
     private sealed class StateReader(WorldScatterContact owner) : IWorldScatterState {
-        public bool TryRead(string row, string key, out long value) =>
-            WorldStateReader.TryReadWhole(arena: owner.m_arena, definition: owner.m_definition, engineTick: owner.m_engineTick, key: key, rowName: row,
-                tick: owner.m_tick, whole: out value);
+        public bool TryRead(string row, ReadOnlySpan<char> key, out long value) =>
+            Puck.State.StateReader.TryReadInteger(arena: (owner.m_arena ?? WorldStateReader.Arena(definition: owner.m_definition)), key: key, rowName: row,
+                time: ArenaTime.At(engineTick: owner.m_engineTick, tick: owner.m_tick), value: out value);
     }
 
     [ThreadStatic] private static Composed? ContactMemo;
@@ -231,12 +233,10 @@ internal sealed class WorldScatterContact {
         cells.Clear();
         foreach (var entry in m_entries) {
             if (holdable && !entry.Holdable) { continue; }
-            var stamp = m_store.Generator.Stamp(fields: m_fields, placement: entry.Placement);
-
             keys.Clear();
             m_store.Generator.CellsTouching(box: in bounds, destination: keys, placement: entry.Placement);
             foreach (var key in keys) {
-                var cell = CellOf(entry: entry, key: key, stamp: stamp);
+                var cell = CellOf(entry: entry, key: key, stamp: m_store.Generator.Stamp(fields: m_fields, key: key));
 
                 if ((cell.Colliders.Count > 0) && cell.Source.Bounds.Intersects(other: in bounds)) { cells.Add(item: cell); }
             }
@@ -384,14 +384,13 @@ internal sealed class WorldScatterContact {
         unvisited = FarDistance;
         foreach (var entry in m_entries) {
             var reach = (entry.CellSize * Half);
-            var stamp = m_store.Generator.Stamp(fields: m_fields, placement: entry.Placement);
             var extent = m_store.Generator.Extent(placement: entry.Placement);
 
             unvisited = FixedQ4816.Min(x: unvisited, y: FixedQ4816.Max(x: reach, y: extent.DistanceTo(other: in box)));
             keys.Clear();
             m_store.Generator.CellsTouching(box: box.Grow(margin: reach), destination: keys, placement: entry.Placement);
             foreach (var key in keys) {
-                var cell = CellOf(entry: entry, key: key, stamp: stamp);
+                var cell = CellOf(entry: entry, key: key, stamp: m_store.Generator.Stamp(fields: m_fields, key: key));
 
                 if (cell.Instances.Length > 0) { destination.Add(item: cell); }
             }

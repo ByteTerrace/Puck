@@ -1305,6 +1305,32 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
         slotCount = SlotsAt(index: poolIndex);
         return true;
     }
+    /// <summary>Describes a live registration's place in the packed transform buffer: the creation it rides, what roots it
+    /// (a placement row or a body, as <see cref="WorldPickTarget"/> names them), and the slots it reserves.</summary>
+    /// <param name="Creation">The creation the registration poses.</param>
+    /// <param name="Placement">The placement row that roots it, or <see langword="null"/> for a body-rooted registration.</param>
+    /// <param name="BodyIndex">The body that roots it, or <see langword="null"/> for a row-rooted registration.</param>
+    /// <param name="RootSlot">The absolute composed-buffer root slot.</param>
+    /// <param name="SlotCount">The slots it reserves from <paramref name="RootSlot"/>.</param>
+    /// <param name="ShapeSlots">Each authored shape's slot, relative to <paramref name="RootSlot"/>.</param>
+    public readonly record struct RegistrationSlots(WorldPrototype Creation, string? Placement, int? BodyIndex, int RootSlot, int SlotCount, IReadOnlyList<int> ShapeSlots);
+
+    /// <summary>Resolves a pool registration's slots by its pool index: a body's named creation, any other form a body
+    /// keeps, or an animated placement, each on slots of its own.</summary>
+    /// <param name="index">The pool index, below <see cref="RegistrationCount"/>.</param>
+    /// <param name="registration">The registration's slots, or default when unresolved.</param>
+    /// <returns><see langword="true"/> when the index holds a live registration and its pool range has packed.</returns>
+    public bool TryRegistrationSlots(int index, out RegistrationSlots registration) {
+        if ((m_packedSlotBase < 0) || (((uint)index) >= ((uint)m_poolCount)) || (m_pool[index] is not { } live)) {
+            registration = default;
+
+            return false;
+        }
+
+        registration = new RegistrationSlots(BodyIndex: live.BodyIndex, Creation: live.Creation, Placement: live.Row?.Id, RootSlot: (m_packedSlotBase + RootSlotOffset(index: index)), ShapeSlots: live.Motion.ShapeSlots, SlotCount: live.Slots);
+
+        return true;
+    }
     /// <summary>Resolves an entity's drawn root pose: its rigid copy's, or its registration's root as the last
     /// <see cref="PackTransforms"/> drew it (followers included), before the first pack its un-followed root.</summary>
     /// <param name="bodyIndex">The population entity index.</param>

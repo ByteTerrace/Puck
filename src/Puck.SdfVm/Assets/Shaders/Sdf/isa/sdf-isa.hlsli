@@ -167,6 +167,8 @@
 #define SDF_RIGID_LEAF_EXTENDED          0x40000000u
 #define SDF_RIGID_LEAF_SHAPE_MASK        0x3FFFFFFFu
 #define SDF_RIGID_LEAF_MAX_FOLD_RUN      8u
+#define SDF_RIGID_PLAN_HEAD_SHIFT        24u
+#define SDF_RIGID_PLAN_TAIL_MASK         0x00FFFFFFu
 
 // The sampled-region shape's packed dims.
 #define SDF_SAMPLED_REGION_DIM_MASK 0x000003FFu
