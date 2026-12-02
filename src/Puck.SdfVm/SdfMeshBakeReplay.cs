@@ -9,12 +9,12 @@ using Puck.SignedDistance.Baking;
 namespace Puck.SdfVm;
 
 /// <summary>
-/// Runs the mesh bake's gradient kernel again on a captured batch (<see cref="SdfMeshBakeCapture"/>) and compares its
-/// samples with the CPU's: the one-kernel harness that tells a kernel's own error from a compiler's. Every buffer the
-/// kernel reads is the captured one, bound where the bake interface (<see cref="SdfWorldInterfaces.MeshBakeLayout"/>)
-/// places it; every other member binds a zeroed buffer, a cleared 1×1 image or a nearest sampler, which the gradient
-/// kernel does not read except the glyph atlas a glyph's lattice samples (the capture's note says whether the World bound
-/// one), and no lattice the CPU answers holds a glyph.
+/// Runs the mesh bake's gradient and surface kernels again on a captured batch (<see cref="SdfMeshBakeCapture"/>) and
+/// compares their samples with the CPU's: the harness that tells a kernel's own error from a compiler's. Every buffer the
+/// kernels read is the captured one, bound where the bake interface (<see cref="SdfWorldInterfaces.MeshBakeLayout"/>)
+/// places it; every other member binds a zeroed buffer, a cleared 1×1 image or a nearest sampler, which the kernels do
+/// not read except the glyph atlas a glyph's lattice samples (the capture's note says whether the World bound one), and
+/// no lattice the CPU answers holds a glyph.
 /// </summary>
 public static class SdfMeshBakeReplay {
     // The bytes of each buffer a member the kernel does not read binds, and of the work counters, which the captured
@@ -23,22 +23,25 @@ public static class SdfMeshBakeReplay {
     // The poisoned tail after each buffer's bound range.
     private const ulong PoisonBytes = 1UL << 20;
 
-    /// <summary>Dispatches the gradient kernel once over the captured batch and reads back the samples it wrote.</summary>
+    /// <summary>Dispatches the gradient kernel and the surface kernel once each over the captured batch, as the bake
+    /// does, and reads back the samples they wrote.</summary>
     /// <param name="services">The device's services.</param>
     /// <param name="capture">The captured batch.</param>
     /// <param name="bytecode">The gradient kernel's bytecode for the device's backend, compiled against this build's
     /// bake interface.</param>
-    /// <param name="poison">The word every buffer the kernel reads is followed by, past the range bound to it, so a read
+    /// <param name="surface">The surface kernel's bytecode (<see cref="SdfKernel.MeshBakeSurface"/>), compiled likewise.</param>
+    /// <param name="poison">The word every buffer the kernels read is followed by, past the range bound to it, so a read
     /// past a binding's end reads it; <see langword="null"/> allocates each buffer at its bound size alone.</param>
-    /// <returns>The samples, in the capture's <see cref="SdfMeshBakeCapture.DeviceSamples"/> layout; a lattice the kernel
-    /// does not write (one without gradients) reads zero.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="services"/>, <paramref name="capture"/> or
-    /// <paramref name="bytecode"/> is <see langword="null"/>.</exception>
+    /// <returns>The samples, in the capture's <see cref="SdfMeshBakeCapture.DeviceSamples"/> layout; a lattice the kernels
+    /// do not write (one without gradients) reads zero.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="services"/>, <paramref name="capture"/>,
+    /// <paramref name="bytecode"/> or <paramref name="surface"/> is <see langword="null"/>.</exception>
     /// <exception cref="InvalidDataException">The capture lacks a section the dispatch reads.</exception>
-    public static byte[] Run(GpuDeviceServices services, SdfMeshBakeCapture capture, byte[] bytecode, uint? poison = null) {
+    public static byte[] Run(GpuDeviceServices services, SdfMeshBakeCapture capture, byte[] bytecode, byte[] surface, uint? poison = null) {
         ArgumentNullException.ThrowIfNull(argument: services);
         ArgumentNullException.ThrowIfNull(argument: capture);
         ArgumentNullException.ThrowIfNull(argument: bytecode);
+        ArgumentNullException.ThrowIfNull(argument: surface);
 
         var layout = SdfWorldInterfaces.MeshBakeLayout;
         var description = SdfWorldTables.PipelineLayouts.Specs[((int)SdfKernel.MeshBakeGradient)].Description;
@@ -98,6 +101,8 @@ public static class SdfMeshBakeReplay {
 
             using var module = services.ShaderModuleFactory.Create(bytecode: bytecode, stage: GpuShaderStage.Compute);
             using var pipeline = services.PipelineFactory.Create(computeShaderModule: module, description: description, name: Name(part: "gradient"));
+            using var surfaceModule = services.ShaderModuleFactory.Create(bytecode: surface, stage: GpuShaderStage.Compute);
+            using var surfacePipeline = services.PipelineFactory.Create(computeShaderModule: surfaceModule, description: description, name: Name(part: "surface"));
             using var commands = services.CommandPoolFactory.Create(name: Name(part: "commands"));
             var recorder = services.Recorder;
             var command = commands.CommandBufferHandle;
@@ -146,11 +151,14 @@ public static class SdfMeshBakeReplay {
             // The image is General for a storage binding and read as sampled there too, as the tables' fillers are.
             recorder.TransitionImageLayout(commandBufferHandle: command, destinationAccessMask: (GpuAccess.ShaderRead | GpuAccess.ShaderWrite), destinationStageMask: GpuStage.ComputeShader,
                 imageHandle: image.ImageHandle, newLayout: GpuImageLayout.General, oldLayout: GpuImageLayout.Undefined, sourceAccessMask: GpuAccess.None, sourceStageMask: GpuStage.TopOfPipe);
-            recorder.BindPipeline(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, pipelineHandle: pipeline.Handle);
-            foreach (var (group, set) in sets) {
-                recorder.BindDescriptorSet(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, descriptorSetHandle: set, group: group, pipelineLayoutHandle: pipeline.LayoutHandle);
+            // The two kernels write disjoint rows' words, as in the bake (SdfMeshBakeGpuWork), so no barrier parts them.
+            foreach (var kernel in (ReadOnlySpan<IGpuComputePipeline>)[pipeline, surfacePipeline]) {
+                recorder.BindPipeline(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, pipelineHandle: kernel.Handle);
+                foreach (var (group, set) in sets) {
+                    recorder.BindDescriptorSet(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, descriptorSetHandle: set, group: group, pipelineLayoutHandle: kernel.LayoutHandle);
+                }
+                recorder.Dispatch(commandBufferHandle: command, groupCountX: groups, groupCountY: 1, groupCountZ: 1);
             }
-            recorder.Dispatch(commandBufferHandle: command, groupCountX: groups, groupCountY: 1, groupCountZ: 1);
             GpuReadbackCopy.Record(recorder: recorder, commandBuffer: command, source: samples, sourceAccess: GpuAccess.ShaderWrite, sourceStage: GpuStage.ComputeShader, destination: readback, sizeBytes: sampleBytes);
             recorder.EndCommandBuffer(commandBufferHandle: command);
             services.QueueSubmitter.SubmitAndWait(commandBufferHandles: [command]);

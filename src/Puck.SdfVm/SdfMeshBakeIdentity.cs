@@ -79,8 +79,9 @@ public sealed class SdfMeshBakeIdentity {
     public int CodeRevision { get; }
     /// <summary>Gets the hash of the mask kernel's bytecode, or zero for a value alone.</summary>
     public UInt128 MaskKernel { get; }
-    /// <summary>Gets the hash of the two sampling kernels' bytecode (<see cref="SdfKernel.MeshBake"/>, then
-    /// <see cref="SdfKernel.MeshBakeGradient"/>), or zero for a value alone.</summary>
+    /// <summary>Gets the hash of the three sampling kernels' bytecode (<see cref="SdfKernel.MeshBake"/>,
+    /// <see cref="SdfKernel.MeshBakeGradient"/>, then <see cref="SdfKernel.MeshBakeSurface"/>), or zero for a value
+    /// alone.</summary>
     public UInt128 BakeKernel { get; }
     /// <summary>Gets the code's members with their hashes (<see cref="SdfMeshBakeClosure.Members"/>); none for a value
     /// alone.</summary>
@@ -127,6 +128,7 @@ public sealed class SdfMeshBakeIdentity {
 
         hash.Append(source: kernels[SdfKernel.MeshBake].Span);
         hash.Append(source: kernels[SdfKernel.MeshBakeGradient].Span);
+        hash.Append(source: kernels[SdfKernel.MeshBakeSurface].Span);
         return hash.GetCurrentHashAsUInt128();
     }
     /// <summary>Returns this identity as the running code derives it: itself while no update was applied since it was

@@ -385,7 +385,8 @@ public enum SdfMeshBakeTicket {
 /// lattice would give it), sampled in slabs of whole planes, values and materials; then the fine samples
 /// of the cells the final lattice cannot resolve (<see cref="SdfSampledLattice.Refine"/>), and then the surface rows a
 /// contour reads alone (<see cref="SdfSampledLattice.SurfaceRows"/>): each sign-changing edge's root, searched whole in
-/// the gradient kernel, and the gradients about it, one round trip for every row. The final samples contour on
+/// the surface kernel (<see cref="SdfKernel.MeshBakeSurface"/>), and the gradients about it, one round trip for every
+/// row. The final samples contour on
 /// the thread pool (<see cref="SdfSampledLattice"/>) and split at their creases (<see cref="SdfContour.SplitAtCreases"/>).
 /// A dynamic group bakes in its slot's frame: its box, lattices and points are in that frame, and the kernel reads every
 /// transform through the poses the group's geometry hashed (<see cref="SdfMeshGeometryBuilder.Poses"/>), never the frame
@@ -2839,7 +2840,7 @@ public sealed partial class SdfMeshPathBake {
         return checked(SampledPeakOf(final: final) + SdfSampledLattice.PlanBytes(samplesX: x, samplesY: y, samplesZ: z));
     }
     // The next chunk of a group's fine samples or surface rows, as many as a frame's share of field evaluations takes. A
-    // surface row's search runs whole in the gradient kernel (SdfSampledLattice.SurfaceRows), so the rows take one round
+    // surface row's search runs whole in the surface kernel (SdfSampledLattice.SurfaceRows), so the rows take one round
     // trip however many probes their searches take; a chunk is priced at SurfaceProbes probes a row. Gradient taps are
     // spaced by the contour's finest cell.
     private static SdfMeshBakeRequest FinalChunk(Group group, FinalLattice final) {
@@ -2883,7 +2884,7 @@ public sealed partial class SdfMeshPathBake {
             ScheduleContour(group: group, lattice: sampled);
         }
     }
-    // The rows the contour reads its surface at: each sign-changing edge's root, searched along the edge by the gradient
+    // The rows the contour reads its surface at: each sign-changing edge's root, searched along the edge by the surface
     // kernel, and the gradients of the samples about it. An off-edge normal projection of a linear estimate can instead
     // land on a different face of a corner, supplying the contour with the wrong plane.
     private static ReadOnlyMemory<Vector4> ChooseSurfaceRows(FinalLattice final) {
