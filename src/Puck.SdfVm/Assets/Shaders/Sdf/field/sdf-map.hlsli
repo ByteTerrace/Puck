@@ -278,13 +278,16 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
         // already been reduced to direct local poses. The authored instruction stream remains intact for every
         // segment and the CPU SdfFieldEvaluator, and answers a plan the walk cannot take (the gradient walk's, or a
         // dynamic one without the transform buffer), but the walk pays no opcode loop/switch/PHI lattice for common
-        // articulated geometry. One dynamic slot is shared by the run, so a multi-primitive bone loads once.
+        // articulated geometry. One dynamic slot is shared by the run, so a multi-primitive bone loads once. A plan's
+        // tail (plan.w, the segment's last instructions: scope pushes and pops) runs through the generic loop below
+        // with the plan's slot as the chain's, so a scope has one implementation.
+        uint genericFirst = segmentMeta.z;
 #ifndef SDF_FIELD_DUAL
         [branch]
         if ((segmentMeta.x & SDF_SEGMENT_RIGID_PLAN) != 0u) {
             if (!sdfProgramRange(rigidPlanOffset, segmentCount, 1u)) { return sdfIsaErrorHit(); }
             uint4 plan = sdfProgramWord(rigidPlanOffset + segment);
-            if (!sdfProgramRange(plan.x, plan.y, 3u)) { return sdfIsaErrorHit(); }
+            if (!sdfProgramRange(plan.x, plan.y, 3u) || (plan.w > (segmentMeta.w - segmentMeta.z))) { return sdfIsaErrorHit(); }
             bool planReady = true;
 
 #ifndef SDF_DYNAMIC_TRANSFORMS
@@ -365,13 +368,17 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
                     sdfComposeCandidate(result, candidate, SDF_INSTRUCTION_BLEND(shapeHeader), material, segmentInstance, rigidSlot, shapeData1.x, 0.0, trackMaterial);
                 }
 
-                continue;
+                if (plan.w == 0u) {
+                    continue;
+                }
+                genericFirst = (segmentMeta.w - plan.w);
+                currentSlot = rigidSlot;
             }
         }
 #endif
 
         [loop]
-        for (uint index = segmentMeta.z; index < min(segmentMeta.w, sdfProgramLayout.instructionCount); index++) {
+        for (uint index = genericFirst; index < min(segmentMeta.w, sdfProgramLayout.instructionCount); index++) {
 #ifndef SDF_FIELD_DUAL
             if (index == framePending) {
                 framePosition = localPosition;

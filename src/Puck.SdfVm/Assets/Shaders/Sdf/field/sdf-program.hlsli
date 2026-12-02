@@ -77,7 +77,8 @@ float3 sdfDynamicBoundCenter(float3 offset, uint slot) {
 //                           three uint4 per compiled leaf slot (pose, quaternion, tight sphere). Segment-header .z is its absolute uint4 offset. The host
 //                           collapses Reset/Translate/Rotate/uniform Scale/TransformDynamic/Shape chains into direct local poses; mapCore bypasses the
 //                           generic per-op switch for those segments, while the authored instruction range stays intact for every non-rigid
-//                           segment and the CPU SdfFieldEvaluator.
+//                           segment and the CPU SdfFieldEvaluator. A directory entry's .w counts the scope instructions ending its segment
+//                           (the plan's tail), which the generic switch runs after the leaves.
 //   [.. side tables, part programs ..] then, at materialOffset, the APPEARANCE section the field never reads
 //                           (SdfAppearance.Pack): materials, then their paints (sdfMaterialLoad, sdfApplyPaints).
 

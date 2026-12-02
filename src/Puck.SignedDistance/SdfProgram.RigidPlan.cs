@@ -9,17 +9,20 @@ public sealed partial class SdfProgram {
     // changing the public ISA. A compiled segment may contain any number of Reset-delimited rigid leaves and any
     // primitive/blend/material combination. Static Translate/Rotate/uniform Scale chains collapse into one local pose
     // (SdfChainPose); an optional TransformDynamic must precede that pose and be shared by the segment, which lets the
-    // shader load the animated bone once. A static chain may also carry one contiguous run of point folds
-    // (SymmetryPlane/Repeat/RepeatLimited), applied between the pose before it and the pose after it. Anything else that
-    // mutates distance scale (a non-uniform scale, a mirror), folds space, edits the field, or crosses a scope stays on
-    // the general VM.
+    // shader load the animated bone once. A chain may also carry one contiguous run of point folds
+    // (SymmetryPlane/Repeat/RepeatLimited), applied between the pose before it and the pose after it. A run of
+    // PushField/PopField after the segment's last leaf is its tail, which mapCore runs through the generic loop after
+    // the leaves. Anything else that mutates distance scale (a non-uniform scale, a mirror), folds space, edits the
+    // field, or opens or closes a scope before a leaf stays on the general VM.
     //
-    // The invariant: for every chain the plan admits, the leaf's answer is the generic walk's. The leaf's local point is
-    // Rotation⁻¹·(p - Position) / Scale, the composition of the chain's Translate, Rotate and uniform Scale point maps
-    // (SdfChainPose), and its candidate is f(local) times the product of the chain's Scale distance factors, taken in
-    // instruction order as the generic walk's distanceScale takes them. Equality holds in exact arithmetic; in float the
-    // composed pose rounds differently from the step-by-step walk, as the unscaled pose always has. One door enforces the
-    // admission: SdfFieldOps.RigidPlanOf names each op's action, and this walk refuses every action it cannot compose.
+    // The invariant: for every chain the plan admits, the leaf's answer is the generic walk's, composed into the running
+    // field in the generic walk's order. The leaf's local point is Rotation⁻¹·(p - Position) / Scale, the composition of
+    // the chain's Translate, Rotate and uniform Scale point maps (SdfChainPose), and its candidate is f(local) times the
+    // product of the chain's Scale distance factors, taken in instruction order as the generic walk's distanceScale takes
+    // them. Equality holds in exact arithmetic; in float the composed pose rounds differently from the step-by-step walk,
+    // as the unscaled pose always has. A tail is the generic code itself, reading the field the leaves left and the
+    // chain's slot. One door enforces the admission: SdfFieldOps.RigidPlanOf names each op's action, and this walk refuses
+    // every action it cannot compose.
     private RigidPlan CompileRigidPlan(List<BoundRecord> segments) {
         var segmentPlans = new RigidSegmentPlan[segments.Count];
         var leaves = new List<RigidLeafPlan>();
@@ -30,12 +33,14 @@ public sealed partial class SdfProgram {
             if (TryCompileRigidSegment(
                 segment: segments[segmentIndex],
                 leaves: leaves,
-                dynamicSlot: out var dynamicSlot
+                dynamicSlot: out var dynamicSlot,
+                tailCount: out var tailCount
             )) {
                 segmentPlans[segmentIndex] = new RigidSegmentPlan(
                     FirstLeaf: firstLeaf,
                     LeafCount: (leaves.Count - firstLeaf),
-                    DynamicSlot: dynamicSlot
+                    DynamicSlot: dynamicSlot,
+                    TailCount: tailCount
                 );
             } else if (leaves.Count != firstLeaf) {
                 leaves.RemoveRange(
@@ -51,7 +56,7 @@ public sealed partial class SdfProgram {
         );
     }
     // Packs one fixed directory entry per segment followed by three vectors per compiled leaf slot:
-    //   dir       = (absolute first-leaf vector, slot count, packed dynamic slot [PackTransformSlot], 0)
+    //   dir       = (absolute first-leaf vector, slot count, packed dynamic slot [PackTransformSlot], tail count)
     //   leaf      = (pose position.xyz, shapeInstruction | identityRotationBit | extendedBit), pose quaternion, tight sphere
     //   extension = (prefix position.xyz, first fold instruction | identityRotationBit), prefix quaternion,
     //               (fold count, prefix scale, pose scale, distance scale)
@@ -67,6 +72,7 @@ public sealed partial class SdfProgram {
             PackedWords[entryBase] = ((uint)(leafTableOffsetVectors + (3 * segmentPlan.FirstLeaf)));
             PackedWords[(entryBase + 1)] = ((uint)segmentPlan.LeafCount);
             PackedWords[(entryBase + 2)] = PackTransformSlot(slot: segmentPlan.DynamicSlot);
+            PackedWords[(entryBase + 3)] = ((uint)segmentPlan.TailCount);
         }
 
         for (var index = 0; (index < plan.Leaves.Count); index++) {
@@ -184,8 +190,13 @@ public sealed partial class SdfProgram {
 
         for (var index = segment.Instruction; (index < segment.End); index++) {
             var instruction = InstructionRows[index];
+            var action = SdfFieldOps.RigidPlanOf(value: instruction.Op);
 
-            switch (SdfFieldOps.RigidPlanOf(value: instruction.Op)) {
+            // Only scope ops follow the tail's first: the walk composes every leaf into the running field and cannot open
+            // or close a scope between two of them.
+            if ((tailFirst >= 0) && (action is not (SdfRigidPlanAction.PushField or SdfRigidPlanAction.PopField))) { return false; }
+
+            switch (action) {
                 case SdfRigidPlanAction.ResetPoint: {
                         chainDynamicSlot = NoDynamicTransformSlot;
                         pose = SdfChainPose.Identity;
@@ -198,24 +209,17 @@ public sealed partial class SdfProgram {
                         break;
                     }
                 case SdfRigidPlanAction.Fold: {
-                        // A fold is a piecewise isometry: the plan applies the run between the two poses. One run per
-                        // chain, on a static chain, fits the extension slot; a shape inside it stays generic, and so does
-                        // a non-unit scale inside it, which the run's rigid reader does not apply.
+                        // A fold is a piecewise isometry: the plan applies the run between the two poses. On a dynamic
+                        // chain the run starts from the slot's point, which the walk reads where the generic walk's root
+                        // TransformDynamic does (sdfWorldPointInSlot). One run per chain fits the extension slot; a shape
+                        // inside it stays generic, and so does a non-unit scale inside it, which the run's rigid reader
+                        // does not apply.
                         var runLength = ((foldFirst < 0)
                             ? 1
                             : ((index - foldFirst) + 1)
                         );
 
-                        if (
-                            (chainDynamicSlot != NoDynamicTransformSlot) ||
-                            shapeSinceFold ||
-                            scaledSinceFold ||
-                            (runLength > RigidLeafMaxFoldRun)
-                        ) {
-                            dynamicSlot = NoDynamicTransformSlot;
-
-                            return false;
-                        }
+                        if (shapeSinceFold || scaledSinceFold || (runLength > RigidLeafMaxFoldRun)) { return false; }
 
                         if (foldFirst < 0) {
                             prefix = pose;
@@ -236,17 +240,10 @@ public sealed partial class SdfProgram {
                         break;
                     }
                 case SdfRigidPlanAction.TransformDynamic: {
-                        // A prefix transform around a dynamic bone would require two static poses. It is legal VM input,
-                        // just not this compact leaf format, so leave that uncommon chain on the fallback.
-                        if (
-                            (foldCount > 0) ||
-                            (chainDynamicSlot != NoDynamicTransformSlot) ||
-                            !pose.IsIdentity
-                        ) {
-                            dynamicSlot = NoDynamicTransformSlot;
-
-                            return false;
-                        }
+                        // The walk reads the slot once per segment, at the world point, as the generic walk's root
+                        // TransformDynamic (the one right after the reset) does. A TransformDynamic after a pose or a fold
+                        // moves an already-moved point (sdfPointInSlot), which no leaf slot carries.
+                        if ((foldCount > 0) || (chainDynamicSlot != NoDynamicTransformSlot) || !pose.IsIdentity) { return false; }
 
                         chainDynamicSlot = ((int)instruction.Data0.X);
                         break;
@@ -255,27 +252,18 @@ public sealed partial class SdfProgram {
                         // Placement emission can retain an identity scale between rigid poses. It changes neither the
                         // query point nor distance scale, so the plan ignores it, inside a fold run too.
                         if (instruction.Data0 == Vector4.One) { break; }
-                        if (!pose.TryScale(data0: instruction.Data0)) {
-                            dynamicSlot = NoDynamicTransformSlot;
-
-                            return false;
-                        }
+                        if (!pose.TryScale(data0: instruction.Data0)) { return false; }
 
                         distanceScale *= instruction.Data0.W;
                         scaledSinceFold = (foldFirst >= 0);
                         break;
                     }
                 case SdfRigidPlanAction.ShapeBlend: {
-                        if (ShapeStepScaleAt(instructionIndex: index) != 1f) {
-                            dynamicSlot = NoDynamicTransformSlot;
-                            return false;
-                        }
+                        if (ShapeStepScaleAt(instructionIndex: index) != 1f) { return false; }
                         // Leaves retain their original shape header, as the generic walks read it.
                         if (int.MinValue == commonDynamicSlot) {
                             commonDynamicSlot = chainDynamicSlot;
                         } else if (commonDynamicSlot != chainDynamicSlot) {
-                            dynamicSlot = NoDynamicTransformSlot;
-
                             return false;
                         }
 
@@ -320,30 +308,45 @@ public sealed partial class SdfProgram {
 
                         break;
                     }
+                case SdfRigidPlanAction.PushField:
+                case SdfRigidPlanAction.PopField: {
+                        // A scope op after the segment's last leaf opens its tail, which mapCore runs through the generic
+                        // loop once the leaves have composed into the running field as the generic walk composes them.
+                        // The generic Push and Pop then read what they read in the generic walk: the field, the scope
+                        // stack, and (a morph pop's lane) the chain's slot. A scope op before a leaf stays generic.
+                        if (tailFirst < 0) {
+                            tailFirst = index;
+                            tailSlot = chainDynamicSlot;
+                        }
+
+                        break;
+                    }
                 case SdfRigidPlanAction.Refuse:
                 default: {
-                        dynamicSlot = NoDynamicTransformSlot;
-
                         return false;
                     }
             }
         }
 
-        if (leaves.Count == firstLeaf) {
-            dynamicSlot = NoDynamicTransformSlot;
-
-            return false;
-        }
+        // A segment of scope ops alone (an instance's leading PushField, which SegmentRanges splits off) has no leaf for
+        // the walk to compose and stays generic. mapCore hands a tail the walk's slot as its chain slot, so the tail's
+        // chain must ride the leaves' slot.
+        if ((leaves.Count == firstLeaf) || ((tailFirst >= 0) && (tailSlot != commonDynamicSlot))) { return false; }
 
         dynamicSlot = commonDynamicSlot;
+        tailCount = ((tailFirst < 0)
+            ? 0
+            : (segment.End - tailFirst)
+        );
 
         return true;
     }
 
     // A segment either maps to a contiguous rigid-leaf run or has LeafCount == 0 and stays on the generic interpreter.
     // DynamicSlot is shared by the run (NoDynamicTransformSlot when static); requiring one slot lets mapCore hoist the
-    // per-frame bone transform once for every coalesced primitive in that segment.
-    private readonly record struct RigidSegmentPlan(int FirstLeaf, int LeafCount, int DynamicSlot);
+    // per-frame bone transform once for every coalesced primitive in that segment. TailCount is the number of scope
+    // instructions ending the segment that the generic loop runs after the leaves (zero when the leaves end it).
+    private readonly record struct RigidSegmentPlan(int FirstLeaf, int LeafCount, int DynamicSlot, int TailCount);
     // A leaf slot: the pose after any fold run, the prefix before it, and the chain's distance factor. An extended leaf
     // is followed by an extension slot, the same record with IsExtension set.
     private readonly record struct RigidLeafPlan(int ShapeInstruction, SdfChainPose Pose, SdfChainPose Prefix, float DistanceScale, Vector3 BoundCenter,

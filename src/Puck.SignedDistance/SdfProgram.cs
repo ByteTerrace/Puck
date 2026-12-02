@@ -33,11 +33,13 @@ namespace Puck.SignedDistance;
 //                         directory uvec4 per segment, followed by three uvec4s per compiled leaf slot (pose, quaternion,
 //                         tight sphere). Rigid Reset/Translate/Rotate/uniform Scale/TransformDynamic/Shape chains are
 //                         collapsed host-side into a direct similarity + shape record; mapCore executes these without its
-//                         generic per-op loop/switch. A static chain may carry one contiguous run of point folds
+//                         generic per-op loop/switch. A chain may carry one contiguous run of point folds
 //                         (SymmetryPlane, Repeat, RepeatLimited). A leaf with a fold run or a non-unit scale is flagged
 //                         extended and the NEXT slot holds the pose before the folds (position + first fold instruction,
 //                         quaternion) and (fold count, that pose's scale, the leaf pose's scale, the distance factor); see
-//                         PackRigidPlan. A zero leaf count retains the full interpreter for that segment.
+//                         PackRigidPlan. A directory entry's .w counts the scope instructions ending the segment, which
+//                         mapCore's generic loop runs after the leaves. A zero leaf count retains the full interpreter for
+//                         that segment.
 //   [.. after rigid leaves ..) = the convex-polygon, sweep-curve and path side tables, then the part programs (each
 //                         located by an absolute offset its instruction or the instance header carries).
 //   [materialOffset ..) = the APPEARANCE section, after every table the field interpreter reads (FieldWords): the
