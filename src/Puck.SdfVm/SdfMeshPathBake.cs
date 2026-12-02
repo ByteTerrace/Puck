@@ -7,6 +7,7 @@ using Puck.Shaders;
 using Puck.SignedDistance;
 using Puck.SignedDistance.Baking;
 using Puck.Abstractions.Gpu;
+using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Memory;
 using Puck.Hosting.Jobs;
 using BakeGate = Puck.SdfVm.SdfMeshBakeReport.Gate;
@@ -3306,21 +3307,18 @@ public sealed partial class SdfMeshPathBake {
     private sealed class PieceLanding(SdfMeshChunks.Pieces pieces, int contoured) {
         private readonly Lock m_failureGate = new();
         private int m_left = pieces.Count;
-        private int m_failedPart = int.MaxValue;
-        private Exception? m_failure;
+        private PartitionFailure m_failure;
 
         public SdfMeshChunks.Pieces Pieces { get; } = pieces;
         public int Contoured { get; } = contoured;
 
         public void Fail(int part, Exception exception) {
-            lock (m_failureGate) {
-                if (part < m_failedPart) { (m_failedPart, m_failure) = (part, exception); }
-            }
+            lock (m_failureGate) { m_failure.Record(error: exception, partition: part); }
         }
         // Counts a piece levelled, or failed; true for the last, whose worker then sees every piece's slot and failure.
         public bool Finish() => (Interlocked.Decrement(location: ref m_left) == 0);
         public void Rethrow() {
-            if (m_failure is { } failure) { System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(source: failure); }
+            lock (m_failureGate) { m_failure.Rethrow(); }
         }
     }
 
