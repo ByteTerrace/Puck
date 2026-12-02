@@ -540,16 +540,16 @@ public sealed class SdfFieldGraph {
             (instance.RestPoseSkin ? 16u : 0u) | (instance.Fitted ? 32u : 0u) | ((instance.Displacement is not null) ? 64u : 0u) | ((instance.Box is not null) ? 128u : 0u) |
             ((instance.Glyphs is not null) ? 256u : 0u));
         words.Add(item: unchecked((uint)instance.Slot));
-        Add(words: words, value: instance.Center);
+        SdfStructuralKey.AddBits(value: instance.Center, words: words);
         words.Add(item: BitConverter.SingleToUInt32Bits(value: instance.Radius));
         words.Add(item: BitConverter.SingleToUInt32Bits(value: instance.Detail));
         if (instance.Box is { } box) {
-            Add(words: words, value: box.Low);
-            Add(words: words, value: box.High);
+            SdfStructuralKey.AddBits(value: box.Low, words: words);
+            SdfStructuralKey.AddBits(value: box.High, words: words);
         }
         if (instance.Glyphs is { } glyphs) {
-            Add(words: words, value: glyphs.Low);
-            Add(words: words, value: glyphs.High);
+            SdfStructuralKey.AddBits(value: glyphs.Low, words: words);
+            SdfStructuralKey.AddBits(value: glyphs.High, words: words);
             words.Add(item: BitConverter.SingleToUInt32Bits(value: glyphs.Detail));
         }
         ReadOnlySpan<IReadOnlyList<SdfInstancePart>> lists = [instance.Parts, instance.Operands];
@@ -558,8 +558,8 @@ public sealed class SdfFieldGraph {
             words.Add(item: ((uint)list.Count));
             foreach (var part in list) {
                 words.Add(item: unchecked((uint)part.Slot));
-                Add(words: words, value: part.Low);
-                Add(words: words, value: part.High);
+                SdfStructuralKey.AddBits(value: part.Low, words: words);
+                SdfStructuralKey.AddBits(value: part.High, words: words);
                 words.Add(item: BitConverter.SingleToUInt32Bits(value: part.Detail));
             }
         }
@@ -583,12 +583,6 @@ public sealed class SdfFieldGraph {
         words.Add(item: ((uint)instance.Part));
         words.Add(item: ((uint)(instance.Part >> 32)));
         return SdfStructuralKey.Of(immediate: 0u, kind: PlacementKind, operands: [content], type: 0u, words: CollectionsMarshal.AsSpan(list: words));
-    }
-
-    private static void Add(List<uint> words, Vector3 value) {
-        words.Add(item: BitConverter.SingleToUInt32Bits(value: value.X));
-        words.Add(item: BitConverter.SingleToUInt32Bits(value: value.Y));
-        words.Add(item: BitConverter.SingleToUInt32Bits(value: value.Z));
     }
 
     // The appearance with each emitter face naming its instance's scheduled index; the appearance itself when no
@@ -642,26 +636,23 @@ public sealed class SdfFieldGraph {
             words.AddRange(source: MemoryMarshal.Cast<SdfInstructionWords, uint>(span: new ReadOnlySpan<SdfInstructionWords>(reference: in instruction)));
             if (m_polygons.TryGetValue(key: row.Source, value: out var polygon)) {
                 foreach (var vertex in m_emission.ConvexPolygonProfiles[polygon].Vertices) {
-                    words.Add(item: BitConverter.SingleToUInt32Bits(value: vertex.X));
-                    words.Add(item: BitConverter.SingleToUInt32Bits(value: vertex.Y));
+                    SdfStructuralKey.AddBits(value: vertex, words: words);
                 }
             }
             if (m_curves.TryGetValue(key: row.Source, value: out var curve)) {
                 var held = m_emission.SweepCurves[curve];
 
-                Add(words: words, value: held.A);
-                Add(words: words, value: held.B);
-                Add(words: words, value: held.C);
+                SdfStructuralKey.AddBits(value: held.A, words: words);
+                SdfStructuralKey.AddBits(value: held.B, words: words);
+                SdfStructuralKey.AddBits(value: held.C, words: words);
                 words.Add(item: BitConverter.SingleToUInt32Bits(value: held.RadiusStart));
                 words.Add(item: BitConverter.SingleToUInt32Bits(value: held.RadiusEnd));
                 words.Add(item: BitConverter.SingleToUInt32Bits(value: held.Bulge));
             }
             if (m_paths.TryGetValue(key: row.Source, value: out var path)) {
                 foreach (var edge in m_emission.Paths[path].Edges) {
-                    words.Add(item: BitConverter.SingleToUInt32Bits(value: edge.A.X));
-                    words.Add(item: BitConverter.SingleToUInt32Bits(value: edge.A.Y));
-                    words.Add(item: BitConverter.SingleToUInt32Bits(value: edge.B.X));
-                    words.Add(item: BitConverter.SingleToUInt32Bits(value: edge.B.Y));
+                    SdfStructuralKey.AddBits(value: edge.A, words: words);
+                    SdfStructuralKey.AddBits(value: edge.B, words: words);
                     words.Add(item: BitConverter.SingleToUInt32Bits(value: edge.RadiusA));
                     words.Add(item: BitConverter.SingleToUInt32Bits(value: edge.RadiusB));
                 }
@@ -683,9 +674,9 @@ public sealed class SdfFieldGraph {
         public SdfSweepCurve[] Curves(int[] finalOf) =>
             Scheduled(entries: m_emission.SweepCurves, finalOf: finalOf, owner: static entry => entry.InstructionIndex, rehome: static (entry, index) => (entry with { InstructionIndex = index }));
         public SdfCompiledPath[] Paths(int[] finalOf) =>
-            Scheduled(entries: m_emission.Paths, finalOf: finalOf, owner: static entry => entry.InstructionIndex, rehome: static (entry, index) => ((entry.InstructionIndex == index) ? entry : (entry with { InstructionIndex = index })));
+            Scheduled(entries: m_emission.Paths, finalOf: finalOf, owner: static entry => entry.InstructionIndex, rehome: static (entry, index) => (entry with { InstructionIndex = index }));
         public SdfSampledBinding[] Sampled(int[] finalOf) =>
-            Scheduled(entries: m_emission.SampledBindings, finalOf: finalOf, owner: static entry => entry.InstructionIndex, rehome: static (entry, index) => ((entry.InstructionIndex == index) ? entry : (entry with { InstructionIndex = index })));
+            Scheduled(entries: m_emission.SampledBindings, finalOf: finalOf, owner: static entry => entry.InstructionIndex, rehome: static (entry, index) => (entry with { InstructionIndex = index }));
 
         private static Dictionary<int, int> Owners<T>(IReadOnlyList<T> entries, Func<T, int> owner) {
             var owners = new Dictionary<int, int>(capacity: entries.Count);

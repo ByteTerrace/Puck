@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.IO.Hashing;
+using System.Numerics;
 using System.Runtime.InteropServices;
 
 namespace Puck.SignedDistance;
@@ -47,6 +48,25 @@ public static class SdfStructuralKey {
         }
 
         return hash.GetCurrentHashAsUInt128();
+    }
+    /// <summary>Appends a vector's components to a key's payload words, each as its bits, so a key tells apart every
+    /// value a reader can tell apart (signed zeros and NaN payloads included).</summary>
+    /// <param name="words">The payload words.</param>
+    /// <param name="value">The vector.</param>
+    public static void AddBits(List<uint> words, Vector2 value) {
+        ArgumentNullException.ThrowIfNull(argument: words);
+        words.Add(item: BitConverter.SingleToUInt32Bits(value: value.X));
+        words.Add(item: BitConverter.SingleToUInt32Bits(value: value.Y));
+    }
+    /// <inheritdoc cref="AddBits(List{uint}, Vector2)"/>
+    public static void AddBits(List<uint> words, Vector3 value) {
+        AddBits(value: new Vector2(x: value.X, y: value.Y), words: words);
+        words.Add(item: BitConverter.SingleToUInt32Bits(value: value.Z));
+    }
+    /// <inheritdoc cref="AddBits(List{uint}, Vector2)"/>
+    public static void AddBits(List<uint> words, Vector4 value) {
+        AddBits(value: new Vector3(x: value.X, y: value.Y, z: value.Z), words: words);
+        words.Add(item: BitConverter.SingleToUInt32Bits(value: value.W));
     }
 }
 
