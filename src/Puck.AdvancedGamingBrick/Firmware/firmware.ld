@@ -1,6 +1,8 @@
-/* SPDX-License-Identifier: Apache-2.0 OR MIT */
+/* SPDX-License-Identifier: Apache-2.0 OR MIT
+ * Copyright (c) 2026 ByteTerrace
+ */
 OUTPUT_ARCH(arm)
-ENTRY(puck_reset)
+ENTRY(puck_vectors)
 SECTIONS
 {
     . = 0;
