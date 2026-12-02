@@ -143,9 +143,7 @@ public static partial class ArenaTransforms {
                 if (!arena.TryWriteBoardCells(cells: cells, reason: out var reason, rowOrdinal: rowOrdinal, value: value)) {
                     return Refuse(code: TransformRefusal.BoardCombineBoard, reason: reason, refusal: out refusal);
                 }
-                for (var word = 0; (word < words); word++) {
-                    covered[word] |= cells[word];
-                }
+                Puck.Maths.BitWords.Or(destination: covered, left: covered, right: cells);
             }
         }
         BitWords.Complement(members: topology.CellCount, words: covered);

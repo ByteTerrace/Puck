@@ -362,7 +362,7 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldInh
     public bool TryReadDelivered(string rowName, ulong tick, ulong engineTick, out CellValue value) {
         value = default;
         if (!m_synchronizedStateView.TryResolveRow(rowName: rowName, ordinal: out var ordinal) ||
-            !m_synchronizedStateView.TryRead(ordinal: ordinal, key: null, target: true, tick: tick, engineTick: engineTick, sample: out var sample) ||
+            !m_synchronizedStateView.TryRead(ordinal: ordinal, key: default, target: true, tick: tick, engineTick: engineTick, sample: out var sample) ||
             !sample.Value.HasValue) {
             return false;
         }
@@ -379,7 +379,7 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldInh
         public int RowLength(int ordinal) {
             lock (owner.m_followGate) { return owner.m_stateView.RowLength(ordinal: ordinal); }
         }
-        public bool TryRead(int ordinal, string? key, bool target, ulong tick, ulong engineTick, out WorldStateSample sample) {
+        public bool TryRead(int ordinal, ReadOnlySpan<char> key, bool target, ulong tick, ulong engineTick, out WorldStateSample sample) {
             lock (owner.m_followGate) { return owner.m_stateView.TryRead(engineTick: engineTick, key: key, ordinal: ordinal, sample: out sample, target: target, tick: tick); }
         }
         public bool ReadRow(int ordinal, bool target, ulong tick, ulong engineTick, Span<double> elements, out WorldStateMotion motion) {
