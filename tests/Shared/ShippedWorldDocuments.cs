@@ -1,6 +1,5 @@
 using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using Puck.World;
 using Puck.World.Transpiler;
 using Puck.World.Transpiler.Composition;
@@ -10,7 +9,7 @@ namespace Puck.Testing;
 /// <summary>A worlds directory's documents as the game resolves them (<see cref="WorldDocumentName"/>): one per
 /// document name, carried by the <c>.puck</c> source that emits it where one does and by its <c>.world.json</c> document
 /// otherwise, so a document file sitting beside the source of its name emitting that name is never one of them.</summary>
-internal static partial class ShippedWorldDocuments {
+internal static class ShippedWorldDocuments {
     // A test host resolves local documents as the game does: a document with a .puck source is that source.
     [System.Runtime.CompilerServices.ModuleInitializer]
     internal static void InstallDocumentSource() => WorldDefinitionFileSource.UseLocalDocuments(source: Puck.World.Transpiler.WorldCompileSession.Shared);
@@ -41,47 +40,40 @@ internal static partial class ShippedWorldDocuments {
             .Order(comparer: StringComparer.Ordinal)]
         : throw new InvalidDataException(message: reason)
     );
-    /// <summary>Determines whether <paramref name="path"/> names the quarantined legacy debug world or a test world
-    /// declared directly on top of it (<c>basis: "debug"</c>). Quarantined worlds must never be compiled or booted by
-    /// automated verification.</summary>
+    /// <summary>Determines whether <paramref name="path"/> names the quarantined legacy debug world or a world whose
+    /// basis chain reaches it. Quarantined worlds must never be compiled or booted by automated verification, so the
+    /// chain is read from each file's parsed <c>basis:</c> header and resolved as the composer resolves a name beside
+    /// its referrer, compiling nothing.</summary>
     /// <param name="path">The file path to inspect.</param>
     /// <returns><see langword="true"/> when the file is quarantined.</returns>
     public static bool IsQuarantined(string path) {
-        var normalized = path.Replace(
-            newChar: '/',
-            oldChar: '\\'
-        );
+        ArgumentException.ThrowIfNullOrWhiteSpace(argument: path);
 
-        if (
-            normalized.Equals(
-                comparisonType: StringComparison.OrdinalIgnoreCase,
-                value: "debug/debug.puck"
-            ) ||
-            normalized.Equals(
-                comparisonType: StringComparison.OrdinalIgnoreCase,
-                value: "debug/debug.world.json"
-            ) ||
-            normalized.EndsWith(
-                comparisonType: StringComparison.OrdinalIgnoreCase,
-                value: "/debug/debug.puck"
-            ) ||
-            normalized.EndsWith(
-                comparisonType: StringComparison.OrdinalIgnoreCase,
-                value: "/debug/debug.world.json"
-            )
-        ) {
-            return true;
+        var indices = new Dictionary<string, WorldDirectoryClaims>(comparer: StringComparer.OrdinalIgnoreCase);
+        var visited = new HashSet<string>(comparer: StringComparer.OrdinalIgnoreCase);
+
+        for (var current = Path.GetFullPath(path: path); ;) {
+            var normalized = current.Replace(
+                newChar: '/',
+                oldChar: Path.DirectorySeparatorChar
+            );
+
+            if (
+                normalized.EndsWith(comparisonType: StringComparison.OrdinalIgnoreCase, value: "/debug/debug.puck") ||
+                normalized.EndsWith(comparisonType: StringComparison.OrdinalIgnoreCase, value: "/debug/debug.world.json")
+            ) {
+                return true;
+            }
+            if (
+                !visited.Add(item: current) ||
+                (References(path: current).Basis is not { } basis) ||
+                (TryResolveImportedPath(indices: indices, reference: basis, referrer: current) is not { } next)
+            ) {
+                return false;
+            }
+
+            current = next;
         }
-
-        if (!File.Exists(path: path)) {
-            return false;
-        }
-
-        var text = File.ReadAllText(path: path);
-
-        return (WorldDocumentName.IsSourceFile(path: path)
-            ? DebugBasisSourcePattern().IsMatch(input: text)
-            : DebugBasisJsonPattern().IsMatch(input: text));
     }
     /// <summary>Walks syntactic <c>import</c> declarations starting from quarantined documents under
     /// <paramref name="directory"/> (and recursively through imported fragments) without compiling any quarantined file,
@@ -120,7 +112,7 @@ internal static partial class ShippedWorldDocuments {
         }
 
         while (queue.TryDequeue(result: out var current)) {
-            foreach (var reference in ExtractImports(path: current)) {
+            foreach (var reference in References(path: current).Imports) {
                 if (TryResolveImportedPath(
                     indices: indices,
                     reference: reference,
@@ -145,33 +137,33 @@ internal static partial class ShippedWorldDocuments {
         return targets;
     }
 
-    private static IEnumerable<string> ExtractImports(string path) {
+    // The basis and imports a file names: a source's from its parse (a source that does not parse names none, and its
+    // compile reports why), a document's from its JSON.
+    private static (string? Basis, IReadOnlyList<string> Imports) References(string path) {
         if (!File.Exists(path: path)) {
-            yield break;
+            return (null, []);
         }
-
         if (WorldDocumentName.IsSourceFile(path: path)) {
-            foreach (Match match in ImportDirectivePattern().Matches(input: File.ReadAllText(path: path))) {
-                yield return match.Groups[1].Value;
-            }
+            var parsed = Puck.Transpiler.Parsing.PuckParser.ParseDocumentWithDiagnostics(
+                source: File.ReadAllText(path: path),
+                vocabulary: Puck.World.Transpiler.Lowering.WorldDocumentVocabulary.Instance
+            ).Value;
 
-            yield break;
+            return ((parsed is null)
+                ? (null, [])
+                : (parsed.Basis, [.. parsed.Statements.OfType<Puck.Transpiler.Ast.ImportNode>().Select(selector: static import => import.Path)]));
         }
 
         using var document = JsonDocument.Parse(utf8Json: File.ReadAllBytes(path: path));
+        var root = document.RootElement;
+        var basis = ((root.TryGetProperty(propertyName: "basis", value: out var named) && (named.ValueKind == JsonValueKind.String))
+            ? named.GetString()
+            : null);
+        var imports = ((root.TryGetProperty(propertyName: "imports", value: out var list) && (list.ValueKind == JsonValueKind.Array))
+            ? list.EnumerateArray().Where(predicate: static item => (item.ValueKind == JsonValueKind.String)).Select(selector: static item => item.GetString()!).ToArray()
+            : []);
 
-        if (!document.RootElement.TryGetProperty(
-            propertyName: "imports",
-            value: out var imports
-        ) || (imports.ValueKind != JsonValueKind.Array)) {
-            yield break;
-        }
-
-        foreach (var item in imports.EnumerateArray()) {
-            if ((item.ValueKind == JsonValueKind.String) && (item.GetString() is { } name)) {
-                yield return name;
-            }
-        }
+        return (basis, imports);
     }
     private static string? TryResolveImportedPath(string referrer, string reference, Dictionary<string, WorldDirectoryClaims> indices) {
         if (!WorldDefinitionFileSource.TryResolveDocumentBeside(
@@ -207,18 +199,6 @@ internal static partial class ShippedWorldDocuments {
 
         return null;
     }
-    [GeneratedRegex(
-        options: RegexOptions.Multiline,
-        pattern: "^basis:\\s*\"(?:(?:\\.\\./)*(?:worlds/)?)?(?:debug/)?debug\""
-    )]
-    private static partial Regex DebugBasisSourcePattern();
-    [GeneratedRegex(pattern: "\"basis\"\\s*:\\s*\"(?:(?:\\.\\./)*(?:worlds/)?)?(?:debug/)?debug\"")]
-    private static partial Regex DebugBasisJsonPattern();
-    [GeneratedRegex(
-        options: RegexOptions.Multiline,
-        pattern: "^\\s*import\\s+\"([^\"]+)\""
-    )]
-    private static partial Regex ImportDirectivePattern();
 
     /// <summary>Returns the file that carries the document <paramref name="name"/> names beside
     /// <paramref name="referrer"/>, as the composer resolves it: the source that emits it where one does, its document

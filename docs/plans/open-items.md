@@ -48,27 +48,34 @@ can act from this section and [Next](#next) alone.
 1. Read AGENTS.md, then load the orchestration skill. Fast-forward the main
    checkout to `origin/lead/winter` (the session-start provenance hook names a
    mismatch), and work from a worktree on `lead/winter`.
-2. Check in on the work in flight, which the last lead left running:
-   - **The consumer-class partner** ([the partners](#the-partners)) is on
-     [Next](#next) item 15, the rules engine, writing code on its own branch
-     ([AGENTS.md](../../AGENTS.md#the-bars)). After it come the 26 lighting
-     laws (item 11).
-   - **The Linux bring-up partner** is on item 13's RADV spill question, one
-     step at a time with a report after each.
+2. Check in on the areas in flight. Each machine owns its areas through to
+   their done line:
+   - **Client/server play** (the Steam Machine partner,
+     [the partners](#the-partners)): [Next](#next) item 4, with the Linux and
+     RADV bring-up (item 13) beside it.
+   - **Memory and streaming** (the RTX 2060 partner): item 8.
+   - **On the lead machine:** the rules engine (item 15) and physics and
+     contact ([rigid bodies](#rigid-bodies-and-physics)) as Claude lanes; the
+     `.puck` language ([language and authoring](#language-and-authoring)) and
+     the shade edit loop ([edit to running](#edit-to-running-hot-reload-and-boot))
+     as Codex lanes; the avatar modules and state solvers (item 16) when a
+     lane frees.
    - Ask each partner for its state with `SendMessage`, and merge what they
-     have pushed.
+     have pushed. Codex lanes wait for Codex's quota to return rather than
+     routing its work elsewhere (the owner's call for this batch).
 3. Run the [verification debts](#verification-debts) that run now, in one
    windowed pass of the labs and the gallery root, and send each failure to a
    lane.
-4. Start [Next](#next) from the top as lane slots free. Use the
+4. Make `main` green ([failing tests to route](#failing-tests-to-route)), then
+   start [Next](#next) from the top as lane slots free. Use the
    [gallery benchmark](benchmark.md#what-the-lead-runs) to judge changes in
    motion.
-   One leg of item 13 is the lead's own: the RADV spill question's
-   cross-check on NVIDIA. Boot the Moth lab cold on Vulkan, hot-load the
-   gradient kernel built at `-O3`, capture with
-   `world.shaders.bake-capture <path> lattice -211`, and replay with
-   `puck mesh replay-bake <path> --kernel <the -O3 .spv> --repeat 3`. The
-   Linux bring-up partner's report has the exact DXC options.
+5. Delete the remote branch `partner/station-text`. Its one commit, the shape
+   stations' plain-words copy, never applied (it stood more than a thousand
+   commits behind); the stations' copy has since been redone on the current
+   files, so compare the branch's wording with
+   `worlds/debug/shapes.puck` and `worlds/debug/shape-station.puck`, carry over
+   any line still better, then delete it.
 
 **Focus.** The CPU, GPU and memory foundation and what the owner has placed
 within it: [AGENTS.md](../../AGENTS.md#change-is-the-default) holds the list
@@ -294,14 +301,30 @@ authority serves instead. A deploy recovers from whatever its predecessor left
 
 ### Failing tests to route
 
-- `tests/Puck.World.Transpiler.Tests`: pre-existing failures to triage on the
-  current integration branch, among them the construct-table, generated-name,
+Making `main` green comes first. Triage each failure by cause: update a test to
+the behaviour it now meets, and delete it only when the behaviour it pins is
+gone. Then run full-solution Release verification across the remaining
+projects, and push `main` once a bulk window and the Azure release pass.
+
+- `tests/Puck.World.Transpiler.Tests`: the construct-table, generated-name,
   clock-spelling, LSP basis, constant-fold and projection laws.
-- Pre-existing failures in `tests/Puck.World.Tests` and
-  `tests/Puck.SdfVm.Tests`: triage by cause; delete a test only when the
-  behaviour it pins is gone.
-- Run full-solution Release verification across the remaining projects after
-  those fixes, and push `main` once a bulk window and the Azure release pass.
+- `tests/Puck.World.Tests` and `tests/Puck.SdfVm.Tests`. Among the latter,
+  26 `SdfMeshIrradianceLawTests` failures at the last reading. They split into reflection breaks
+  (`WindowLow`'s arity, `Layout.Of`, `RefreshLighting`), a stale budget law
+  (the 8,192-probe arrival batch against 1–500), and the `Trace` helper
+  waiting on `!Settling`, which no longer waits on the history fill.
+- Projects that failed in the last per-project Release run:
+  - `Puck.Abstractions.Tests` and `Puck.Azure.Tests`, with run errors;
+  - `Puck.Analyzers.Tests`: `DoorAnalyzerTests.TheCompilerRefusesAReference…`,
+    whose fixture stopped compiling against `Puck.Maths` (rebuild or delete
+    the fixture);
+  - `Puck.Cli.Bench.Tests`;
+  - `Puck.Cli.Core.Tests`: the GPU lease starts a missing `agents-slim`
+    executable;
+  - `Puck.Cli.Format.Tests`: MSBuild cannot evaluate a scratch file;
+  - `Puck.Cli.Gate.Tests`;
+  - `Puck.Cli.Laws.Tests`, where that run stalled and was stopped, so every
+    project after it is unrun.
 
 ### Verification debts
 
@@ -563,6 +586,13 @@ one says so:
   each admitted to the same remote authority under its own identity, and the
   four views together hold the 4070's frame bar.
 
+**Before the list: make `main` green.** The failures in
+[failing tests to route](#failing-tests-to-route) are triaged by cause, and
+`main` is pushed once a bulk window and the Azure release pass. Lighting that
+reports and converges truthfully is item 11, the gallery's frame time items 7
+and 10, and the one native-capture gap left, the one-command showcase take, is
+in [media and capture](#media-and-capture).
+
 **First: what the owner saw walking the gallery root.** A defect the owner can
 see ranks at the top and has a lane on its cause. Most of these are an
 instance of an item below, so each fix also closes that item:
@@ -631,6 +661,10 @@ instance of an item below, so each fix also closes that item:
   Direct3D 12 bake put the measured defects above the floor seam. Compare the
   same seam with ambient occlusion, indirect light and temporal reconstruction
   toggled to locate the pass that produces the fringe.
+- **The architecture**: the climbing wall short of the ceiling, a strip left
+  over from an earlier layout, lifts standing off their walls, railings
+  that guard nothing, and the debug world's ship showing in the gallery. One authoring pass over the whole shell takes these. The
+  [gallery routes](benchmark.md#what-the-lead-runs) walk the building.
 
 **The owner's two new labs: a water feature and a dense forest** (the owner's
 request). Each one carries forward the work the debug world started, so that
@@ -2809,30 +2843,12 @@ the last sample's light.
 holds the fixed poses and the approaches already rejected; this packet holds
 the defects beside them.
 
-Known failures and live convergence defects across the RTX 4070, RTX 2060 and
-Steam Machine:
+The live convergence defects seen on all three machines (floor admission,
+false settled reports, sky change against a fresh boot, the stuck relight, the
+red smear and the light lab's stair-stepped sun shadows) are [Next](#next)
+item 11. The known failures the labs show on settled scenes, each judged in its
+lab:
 
-- **Floor admission never fires:** under a device budget below the fixed owners'
-  total, `forced-jobs` stays `0` and refusals climb (`sdf.gpu-work/probe` on
-  the 4070; `world shadows` on the 2060 and the Steam Machine).
-- **Floor law vs live path mismatch:** the irradiance law for the floor passed
-  while the live path failed; make the law drive the state the live World
-  reaches.
-- **False `settled` reports and black night:** `settled` is reported falsely
-  about 10 s after a sky change and throughout a refused budget on the 2060
-  and the Steam Machine; under refusal, the 2060 draws night pure black.
-- **Sky change vs fresh boot:** a sky change does not render as a fresh boot
-  does, leaving smeared rainbow streaks on the gallery's roof panels and a
-  daylight-bright, warm hall where a fresh boot shows dusk.
-- **Steam Machine low-budget recovery:** on the Steam Machine, the low-budget
-  shadow lattice does not recover when the budget returns.
-- **Stuck `moving-relight-behind`:** the gallery never settles at
-  `gallery.time 0.6`, reading `moving-relight-behind` with the day held on the
-  2060 and the Steam Machine.
-- **Top-floor gallery red smear:** a red lighting smear crosses the top-floor
-  wall between the portal frames at morning and evening sun.
-- **Light-lab sun-shadow edges:** the Steam Machine draws stair-stepped
-  sun-shadow edges in the light lab (`labs/light.puck`) at the default budget.
 - **Lamp shadows** (`labs/light.puck`, `debug.go light-occluders`). The
   pendant is lit, and `world.occluders` keeps all five occluders for the view,
   but no shadow from the lamp reads on the floor. The room is lit evenly,
@@ -4739,9 +4755,11 @@ Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
   firing every tick.
 - [medium] **Expose constraint solving and stream/sketch primitives in the rules
   and state language.** `Puck.Maths` already provides `BooleanSatisfiability`
-  and `BottomKSketch`; expose `BooleanSatisfiability` (alongside the first
-  puzzle-style table) and event-stream patterns / `BottomKSketch` for authored
-  `.puck` rules and state rows.
+  and `BottomKSketch`. Constraint solving is designed and exposed with the
+  first puzzle-style table; event-stream patterns and set sketches wait for a
+  live consumer.
+- [low] `puck registry --check` reported two unclassified document members at
+  its last reading, `navigation.areaTypes` and `navigation.profiles[].exclude`.
 - [medium] The syntax tree's walks are generated from one description of a
   node's children, and some walkers still stand outside it: the reference lint walks the lowered document twice (a
   typed registry walk and a member-name walk whose coverage conflicts), the
@@ -4801,11 +4819,6 @@ the wire, then the float duration fields' schema migration.
     so is a check that finds an automaton's resynchronizing state and the
     overlap it needs, so chunked runs (as the UTF-8 law does by hand) become a
     member rather than caller knowledge.
-- `BooleanSatisfiability` and `BottomKSketch` await state and rules exposure
-  ([language and authoring](#language-and-authoring)): expose
-  `BooleanSatisfiability` with the first puzzle-style table, and wire
-  event-stream patterns and `BottomKSketch` to a live consumer.
-
 - Eradicate duplicated mathematics (the owner's ruling), never trading away
   ergonomics or performance. What remains after the shared kernels
   ([maths-usage](../../.claude/skills/maths-usage/SKILL.md)):
@@ -5426,13 +5439,10 @@ that stops compiling.
 - [medium] The Windows CI test shards fail across more than one shard, which
   may hide real regressions among stale tests
   (`gh run view --log-failed` on the latest `main` run).
-- Remaining triage for making `main` green and pre-existing suite failures
-  (update to current behaviour or delete when the pinned behaviour is gone):
-  - Transpiler: `tests/Puck.World.Transpiler.Tests` failing laws
-    ([failing tests to route](#failing-tests-to-route)).
-  - Server and SDF: pre-existing failures in `tests/Puck.World.Tests` and
-    `tests/Puck.SdfVm.Tests`, plus full-solution verification before pushing
-    `main`.
+- Red at the last reading of each suite, beside the projects
+  [failing tests to route](#failing-tests-to-route) lists for making `main`
+  green; each is updated to the behaviour it now meets or deleted, and none is
+  confirmed on the current head:
   - Server: `WarmBoardReadsAndPathQueriesAllocateNothing`,
     `WorldFieldLatticeLawTests`, `BodySleepLawTests`,
     `AddonPrepareGateLawTests`, and Windows confinement errors.
@@ -5440,7 +5450,8 @@ that stops compiling.
     creation schema was typed.
   - Tooling: `McpInteropTests` placement counts,
     `RemoteMcpTests.StateVectorWrite_GrantedPrincipalSucceedsAndUngrantedIsRefused`
-    (a client timeout), `LanesCommandLawTests`, `FormatProjectionLawTests`
+    (a client timeout), `LanesCommandLawTests`, the `docs links` symbol
+    control, `FormatProjectionLawTests`
     (`worlds/` sources that differ from the printer), `ShippedSourceLintLawTests`
     (`worlds/standard/hydrology.puck` trips PUCK_LINT_003), the
     `SweepEvidenceLawTests` index.

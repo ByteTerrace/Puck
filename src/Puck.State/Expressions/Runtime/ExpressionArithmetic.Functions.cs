@@ -1044,29 +1044,32 @@ public static partial class ExpressionArithmetic {
             return false;
         }
 
-        System.Numerics.BigInteger bestNum;
-        System.Numerics.BigInteger bestDen;
-
+        // An exact fraction reduces in machine words (the divisor is positive, so no quotient overflows); only a
+        // tolerance, whose interval ends are products of the operands, needs wide arithmetic.
         if (toleranceNumerator == 0L) {
-            var num = new System.Numerics.BigInteger(value: numerator);
-            var den = new System.Numerics.BigInteger(value: denominator);
-            var divisor = System.Numerics.BigInteger.GreatestCommonDivisor(left: System.Numerics.BigInteger.Abs(value: num), right: den);
+            var divisor = numerator.GreatestCommonDivisor(other: denominator);
+            var reducedNum = (numerator / divisor);
+            var reducedDen = (denominator / divisor);
 
-            bestNum = (num / divisor);
-            bestDen = (den / divisor);
-        } else {
-            var num = new System.Numerics.BigInteger(value: numerator);
-            var den = new System.Numerics.BigInteger(value: denominator);
-            var tolNum = new System.Numerics.BigInteger(value: toleranceNumerator);
-            var tolDen = new System.Numerics.BigInteger(value: toleranceDenominator);
-            var commonDen = (den * tolDen);
-            var center = (num * tolDen);
-            var radius = (tolNum * den);
-            var low = RealQuadratic.Rational(numerator: (center - radius), denominator: commonDen);
-            var high = RealQuadratic.Rational(numerator: (center + radius), denominator: commonDen);
-
-            (bestNum, bestDen) = SimplestRational.InOpenInterval(low: low, high: high);
+            return (
+                (reducedNum >= -MaxPairComponent) &&
+                (reducedNum <= MaxPairComponent) &&
+                (reducedDen <= MaxPairComponent) &&
+                TryPair(pair: out pair, x: reducedNum, y: reducedDen)
+            );
         }
+
+        var num = new System.Numerics.BigInteger(value: numerator);
+        var den = new System.Numerics.BigInteger(value: denominator);
+        var tolNum = new System.Numerics.BigInteger(value: toleranceNumerator);
+        var tolDen = new System.Numerics.BigInteger(value: toleranceDenominator);
+        var commonDen = (den * tolDen);
+        var center = (num * tolDen);
+        var radius = (tolNum * den);
+        var (bestNum, bestDen) = SimplestRational.InOpenInterval(
+            high: RealQuadratic.Rational(numerator: (center + radius), denominator: commonDen),
+            low: RealQuadratic.Rational(numerator: (center - radius), denominator: commonDen)
+        );
 
         if (
             (bestNum < -MaxPairComponent) ||

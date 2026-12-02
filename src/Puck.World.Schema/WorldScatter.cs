@@ -66,10 +66,10 @@ public sealed class WorldScatterCell {
 public interface IWorldScatterState {
     /// <summary>Reads one instance's override.</summary>
     /// <param name="row">The keyed integer state row.</param>
-    /// <param name="id">The instance's <see cref="WorldScatterInstance.Id"/>, the row's key in invariant decimal.</param>
+    /// <param name="key">The instance's <see cref="WorldScatterInstance.Id"/> in invariant decimal, the row's key.</param>
     /// <param name="value">The override, when the row holds one.</param>
-    /// <returns><see langword="true"/> when the row holds an override for the instance.</returns>
-    bool TryRead(string row, ulong id, out long value);
+    /// <returns><see langword="true"/> when the row holds an integer under the key.</returns>
+    bool TryRead(string row, string key, out long value);
 }
 /// <summary>The field lattices a world's scatter programs read, by region: the authority's live lattices or a
 /// presentation's published copy. Sampling reads the lattices; the owner keeps them unchanged while any generation reads
@@ -418,7 +418,8 @@ public sealed class WorldScatterGenerator {
         var entry = EntryOf(placement: placement);
 
         variant = instance.Variant;
-        if ((entry.StateTable is not { } row) || (state is null) || !state.TryRead(id: instance.Id, row: row, value: out var value)) { return true; }
+        if ((entry.StateTable is not { } row) || (state is null) ||
+            !state.TryRead(key: instance.Id.ToString(provider: System.Globalization.CultureInfo.InvariantCulture), row: row, value: out var value)) { return true; }
         if (value < 0L) { return false; }
         if (value > 0L) { variant = (int)((value - 1L) % entry.Variants.Length); }
         return true;

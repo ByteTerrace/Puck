@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -80,9 +79,9 @@ internal sealed class WorldScatterContact {
     }
 
     private sealed class StateReader(WorldScatterContact owner) : IWorldScatterState {
-        public bool TryRead(string row, ulong id, out long value) =>
-            WorldStateReader.TryReadWhole(arena: owner.m_arena, definition: owner.m_definition, engineTick: owner.m_engineTick,
-                key: id.ToString(provider: CultureInfo.InvariantCulture), rowName: row, tick: owner.m_tick, whole: out value);
+        public bool TryRead(string row, string key, out long value) =>
+            WorldStateReader.TryReadWhole(arena: owner.m_arena, definition: owner.m_definition, engineTick: owner.m_engineTick, key: key, rowName: row,
+                tick: owner.m_tick, whole: out value);
     }
 
     [ThreadStatic] private static Composed? ContactMemo;
@@ -331,9 +330,10 @@ internal sealed class WorldScatterContact {
             Placement = entry.Placement, Source = source, StateStamp = entry.StateStamp,
         };
     }
-    // A negative identity no attached index takes, from the instance's id and the collider's ordinal within it.
+    // A negative identity no attached index takes, from the instance's id and the collider's ordinal within it: the
+    // ordinal-th word of a SplitMix64 stream seeded with the id.
     private static int Identity(ulong id, int ordinal) =>
-        (-1 - (int)(InvertibleBitMix.Mix64(value: (id + (((ulong)(uint)ordinal) * 0x9E3779B97F4A7C15UL))) & 0x7FFFFFFFUL));
+        (-1 - (int)(InvertibleBitMix.Mix64(value: unchecked(id + (((ulong)(uint)ordinal) * SplitMix64.GoldenGamma))) & 0x7FFFFFFFUL));
     private static Variant CompileVariant(CreationDocument document, float margin) {
         var fixedMargin = FixedQ4816.FromDouble(value: margin);
 

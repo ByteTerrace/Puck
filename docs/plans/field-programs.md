@@ -236,6 +236,52 @@ register-file spill on each architecture; lower occupancy only speeds up the
 bake if the kernel was latency-bound, which must be confirmed by a quiet-window
 measurement on both backends.
 
+### One canonical field graph
+
+A second research round ([the code survey](field-programs/research-graph.md), with an outside survey by an
+Antigravity lane) asked whether the field should become one typed, hash-consed expression graph, built through
+one door as authored shade programs already are (`SdfShadeProgram.Compiler.Make`), with every reading of the field
+derived from it. Both answered yes, and for the same reason: the graph pays first in **work an edit avoids**, not
+in kernel speed, which this plan already settled.
+
+- **The graph is the semantics, and the schedules are projections of it.** The packed tape `mapCore` interprets
+  stays, with its segments, resets, rigid, part and root-frame plans, as a generated schedule. So do the CPU
+  fixed-point, interval, affine and dual readers. Geometry identity and a particular execution schedule are
+  separate decisions.
+- **Bake identity and grouping follow the graph, not the spelling.** A CPU probe on the current code confirmed
+  that reordering an equivalent hard union changes its bake key. The checkpoint key also reads the whole packed
+  field and its step scale (`SdfMeshPathBake.Checkpoints.cs`), so an unrelated edit invalidates every group's
+  checkpoints. A group plan is derived from canonical subfields and their interactions, replacing emission order.
+  That closes the open "static bake grouping depends on spelling" item
+  ([open items](open-items.md#bake-proportional-to-change)).
+- **Authored field functions earn their bounds.** The interval and affine readings bound an authored function's
+  derivatives over a domain, which certifies an upper slope (safe stepping). A separate reach and lower-distance
+  proof covers skip spheres and culls. A jump, a raw hash or an unbounded operation gets an unknown proof, never
+  an author-asserted number used for stepping or culling. Lattice noise has a proof of its own, as the existing
+  relief does.
+- **Still held:** pruning instructions per GPU brick (the outside survey's third idea) stays under
+  [decided against for now](#decided-against-for-now) while the kernel is a few percent of a cold bake.
+
+The lead settled the two author-visible choices the probe raised, from the rulings they follow:
+
+- **A smooth or chamfer radius of zero is a hard composition.** "Ergonomic is optimal" makes spelling cost
+  nothing, and an author who writes zero asks for the hard edge. Today the smooth families floor the radius to a
+  positive minimum, and a zero chamfer gave a different fixed-point distance from a hard union in the probe. The
+  graph admits zero as the hard operator, with that operator's material and distance rules. This is a correction
+  under rule 4, and the keys it moves are re-derived.
+- **Material ties in a union keep source order.** Order is meaning wherever two operands' surfaces can tie: a
+  later shape painted onto an earlier one. The graph sorts union operands only where it proves no observable tie
+  (disjoint reach, or the same binding and every output equal), and keeps their order elsewhere.
+
+The build follows the code survey's order:
+1. The shared compiler with bake reuse and the group planner.
+2. Every analysis and reader consuming the one op semantics, taking the bake-shape lane's shared root search
+   when it lands.
+3. Authored field functions in a lab.
+
+It starts once the scatter rework, which folds spatial programs into the shade IR, has landed. Another family
+reviews the design beside the first build lane.
+
 ## Build order
 
 A step's number is its name, which other pages cite. Steps 1 to 3 are built:

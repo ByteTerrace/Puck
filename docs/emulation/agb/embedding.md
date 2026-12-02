@@ -67,8 +67,8 @@ limitations as `stub`. Nonzero replacement BIOS images are accepted, but
 their service completeness is the caller's responsibility.
 
 The [native firmware guide](../../../src/Puck.AdvancedGamingBrick/Firmware/README.md) owns implementation coverage,
-provenance and remaining compatibility limits. The clean-room ByteTerrace firmware
-is dual-licensed under Apache-2.0 or MIT, and its sources are embedded in the
+provenance and remaining compatibility limits. The firmware is ByteTerrace's own
+work, written from GBATEK and the ARM7TDMI architecture, and is dual-licensed under Apache-2.0 or MIT, and its sources are embedded in the
 runtime package; `AgbFirmwareCompiler` compiles them via LLVM into the
 `DerivedBytes` cache on a miss, while `world prepare` and player publishing
 prewarm the cache for toolchain-free consumers without a separate BIOS download.

@@ -73,29 +73,6 @@ internal static class OddsQueryHelper {
             fractionBitCount: 16,
             numerator: ((Int128)numerator)
         )));
-    public static long RoundExpectedFixed(GeneratingFunction distribution) {
-        if (distribution.TotalWeight == 0UL) {
-            return 0L;
-        }
-
-        var coefficients = distribution.Coefficients;
-        var offset = distribution.Offset;
-        var numerator = Int128.Zero;
-
-        for (var i = 0; (i < coefficients.Length); ++i) {
-            var weight = coefficients[i];
-
-            if (weight != 0UL) {
-                numerator += (((Int128)(offset + i)) * weight);
-            }
-        }
-
-        return ((long)FixedPointRounding.RoundRational(
-            denominator: distribution.TotalWeight,
-            fractionBitCount: 16,
-            numerator: numerator
-        ));
-    }
     public static long Evaluate(GeneratingFunction distribution, OddsQuery query, long target) => query switch {
         OddsQuery.Count => ((long)distribution.CountAt(exponent: target)),
         OddsQuery.AtLeast => ((long)distribution.CountAtLeast(minimum: target)),
@@ -104,22 +81,18 @@ internal static class OddsQueryHelper {
         OddsQuery.Probability => RoundProbabilityFixed(numerator: distribution.CountAt(exponent: target), denominator: distribution.TotalWeight),
         OddsQuery.ProbabilityAtLeast => RoundProbabilityFixed(numerator: distribution.CountAtLeast(minimum: target), denominator: distribution.TotalWeight),
         OddsQuery.ProbabilityAtMost => RoundProbabilityFixed(numerator: distribution.CountAtMost(maximum: target), denominator: distribution.TotalWeight),
-        OddsQuery.Expected => RoundExpectedFixed(distribution: distribution),
+        OddsQuery.Expected => distribution.RoundedExpectedValue(fractionBitCount: 16),
         OddsQuery.ExpectedInt => distribution.RoundedExpectedValue(),
         _ => 0L,
     };
 }
 
 /// <summary>An exact generating-function query (<see cref="RuleFacts.OddsPrefix"/>) compiled once over a declared
-/// numeric generator. Prefix sums and expectation are precomputed at compile time, so every runtime read is O(1)
-/// with zero heap allocation.</summary>
+/// numeric generator. The distribution's running weights and first moment are measured when the operand is built,
+/// so every runtime read is O(1) with zero heap allocation.</summary>
 public sealed class OddsOperand : RuleOperand {
     private readonly OperandAddress[] m_addresses;
-    private readonly ulong[] m_prefixSums;
-    private readonly long m_offset;
-    private readonly ulong m_totalWeight;
-    private readonly long m_expectedFixedRaw;
-    private readonly long m_expectedInt;
+    private readonly GeneratingFunction m_distribution;
 
     /// <summary>Initializes the operand from a precomputed generating function.</summary>
     public OddsOperand(GeneratingFunction distribution, OddsQuery query, long target, CompiledProgram? targetProgram = null)
@@ -139,21 +112,9 @@ public sealed class OddsOperand : RuleOperand {
             first: TargetFrom,
             use: AddressUse.Index
         );
-        m_offset = distribution.Offset;
-        m_totalWeight = distribution.TotalWeight;
-        m_expectedFixedRaw = OddsQueryHelper.RoundExpectedFixed(distribution: distribution);
-        m_expectedInt = distribution.RoundedExpectedValue();
-
-        var coefficients = distribution.Coefficients;
-        var prefix = new ulong[(coefficients.Length + 1)];
-        var running = 0UL;
-
-        for (var i = 0; (i < coefficients.Length); ++i) {
-            running += coefficients[i];
-            prefix[(i + 1)] = running;
-        }
-
-        m_prefixSums = prefix;
+        m_distribution = distribution;
+        // Measures the running weights and first moment now, so no read is the one that allocates them.
+        _ = distribution.RoundedExpectedValue();
     }
 
     /// <inheritdoc/>
@@ -188,91 +149,47 @@ public sealed class OddsOperand : RuleOperand {
             target = keys[0].Index;
         }
 
-        var raw = Query switch {
-            OddsQuery.Total => ((long)m_totalWeight),
-            OddsQuery.Expected => m_expectedFixedRaw,
-            OddsQuery.ExpectedInt => m_expectedInt,
-            OddsQuery.Count => ((long)CountAt(exponent: target)),
-            OddsQuery.AtLeast => ((long)CountAtLeast(minimum: target)),
-            OddsQuery.AtMost => ((long)CountAtMost(maximum: target)),
-            OddsQuery.Probability => OddsQueryHelper.RoundProbabilityFixed(numerator: CountAt(exponent: target), denominator: m_totalWeight),
-            OddsQuery.ProbabilityAtLeast => OddsQueryHelper.RoundProbabilityFixed(numerator: CountAtLeast(minimum: target), denominator: m_totalWeight),
-            OddsQuery.ProbabilityAtMost => OddsQueryHelper.RoundProbabilityFixed(numerator: CountAtMost(maximum: target), denominator: m_totalWeight),
-            _ => 0L,
-        };
-
         return Fact.Finite(
             kind: ValueKind,
-            value: raw
+            value: OddsQueryHelper.Evaluate(distribution: m_distribution, query: Query, target: target)
         );
-    }
-
-    private ulong CountAt(long exponent) {
-        var span = (m_prefixSums.Length - 1);
-
-        if ((span <= 0) || (exponent < m_offset)) {
-            return 0UL;
-        }
-
-        var delta = (exponent - m_offset);
-
-        if (delta >= span) {
-            return 0UL;
-        }
-
-        var index = ((int)delta);
-
-        return (m_prefixSums[(index + 1)] - m_prefixSums[index]);
-    }
-    private ulong CountAtMost(long maximum) {
-        var span = (m_prefixSums.Length - 1);
-
-        if ((span <= 0) || (maximum < m_offset)) {
-            return 0UL;
-        }
-
-        var delta = (maximum - m_offset);
-
-        if (delta >= span) {
-            return m_totalWeight;
-        }
-
-        return m_prefixSums[(((int)delta) + 1)];
-    }
-    private ulong CountAtLeast(long minimum) {
-        var span = (m_prefixSums.Length - 1);
-
-        if (span <= 0) {
-            return 0UL;
-        }
-        if (minimum <= m_offset) {
-            return m_totalWeight;
-        }
-
-        var delta = (minimum - m_offset);
-
-        if (delta >= span) {
-            return 0UL;
-        }
-
-        return (m_totalWeight - m_prefixSums[((int)delta)]);
     }
 }
 
 /// <summary>An exact without-replacement bag-draw query (<see cref="RuleFacts.BagOddsPrefix"/>) evaluated over the
-/// live integer cells of a keyed state row through <see cref="GeneratingFunction.FromBagDraw(ReadOnlySpan{long}, int, NumberTheoreticTransformPlan?)"/>.</summary>
+/// live integer cells of a keyed state row through <see cref="GeneratingFunction.FromBagDraw(ReadOnlySpan{long}, int, NumberTheoreticTransformPlan?, long)"/>.</summary>
+/// <remarks>The distribution is kept between reads, keyed by the arena and the row's
+/// <see cref="StateArena.RowGeneration"/> (which moves on every mutation of the row, a rewind included), and also by
+/// both clocks when the row declares a value-over-time trait, so a read rebuilds only when the bag it reads changed.
+/// A rebuild may make at most <see cref="RebuildWork"/> table updates, and a bag needing more reads as a fault, so the
+/// price of one read is the row's reads plus that bound, or the tighter bound the row's declared value range
+/// gives.</remarks>
 public sealed class BagOddsOperand : RuleOperand {
+    /// <summary>The most bivariate table updates one rebuild of the distribution may make
+    /// (<see cref="GeneratingFunction.BagDrawWork"/>).</summary>
+    public const long RebuildWork = (1L << 16);
+
     private const int StackCapacity = 256;
 
     private readonly OperandAddress[] m_addresses;
+    private readonly long? m_valueSpan;
+    private Memo? m_memo;
 
     /// <summary>Initializes the operand.</summary>
-    public BagOddsOperand(int rowOrdinal, int drawCount, OddsQuery query, long target, CompiledProgram? targetProgram = null)
+    /// <param name="rowOrdinal">The bag row's catalog ordinal.</param>
+    /// <param name="drawCount">The number of items drawn without replacement.</param>
+    /// <param name="query">The compiled query.</param>
+    /// <param name="target">The literal target value.</param>
+    /// <param name="targetProgram">The dynamic target program, or <see langword="null"/>.</param>
+    /// <param name="valueSpan">The bag row's declared greatest value less its least, or <see langword="null"/> when the
+    /// row declares no range; it tightens the price.</param>
+    public BagOddsOperand(int rowOrdinal, int drawCount, OddsQuery query, long target, CompiledProgram? targetProgram = null, long? valueSpan = null)
         : base(valueKind: OddsQueryHelper.ResultKind(query: query)) {
         DrawCount = drawCount;
         Query = query;
         RowOrdinal = rowOrdinal;
         Target = target;
+        m_valueSpan = valueSpan;
         TargetFrom = ((targetProgram is null)
             ? null
             : new CompiledCellRef(
@@ -313,8 +230,14 @@ public sealed class BagOddsOperand : RuleOperand {
         );
     }
     /// <inheritdoc/>
-    public override RuleWork Cost(IRuleCostContext context) =>
-        (((long)context.RowCapacity(rowOrdinal: RowOrdinal)) * RuleWork.Known(units: 4L));
+    public override RuleWork Cost(IRuleCostContext context) {
+        var capacity = context.RowCapacity(rowOrdinal: RowOrdinal);
+        var rebuild = ((m_valueSpan is { } span)
+            ? Math.Min(val1: RebuildWork, val2: GeneratingFunction.BagDrawWork(drawCount: DrawCount, groupCount: capacity, valueSpan: span))
+            : RebuildWork);
+
+        return (RuleWork.Known(units: capacity) + RuleWork.Known(units: rebuild));
+    }
     /// <inheritdoc/>
     public override Fact Read(ref EvaluationFrame frame, scoped ReadOnlySpan<ResolvedKey> keys) {
         var target = Target;
@@ -328,46 +251,52 @@ public sealed class BagOddsOperand : RuleOperand {
         }
 
         var arena = frame.Arena;
-        var count = arena.CellCount(rowOrdinal: RowOrdinal);
         var time = frame.Time;
+        var generation = arena.RowGeneration(rowOrdinal: RowOrdinal);
+        var memo = Volatile.Read(location: ref m_memo);
 
-        if (count <= StackCapacity) {
-            Span<long> values = stackalloc long[count];
-            var filled = ReadValues(arena: arena, destination: values, rowOrdinal: RowOrdinal, time: in time);
-
-            try {
-                var distribution = GeneratingFunction.FromBagDraw(
-                    drawCount: DrawCount,
-                    values: values[..filled]
-                );
-
-                return Fact.Finite(
-                    kind: ValueKind,
-                    value: OddsQueryHelper.Evaluate(distribution: distribution, query: Query, target: target)
-                );
-            } catch (OverflowException) {
-                return Fact.Faulted(kind: ValueKind);
-            }
+        if ((memo is null) || !memo.Holds(arena: arena, generation: generation, time: in time)) {
+            memo = new Memo(
+                Arena: arena,
+                Distribution: Build(arena: arena, time: in time),
+                EngineTick: time.EngineTick,
+                Generation: generation,
+                Tick: time.Tick,
+                Timed: arena.Layout[RowOrdinal].HasTraits
+            );
+            Volatile.Write(location: ref m_memo, value: memo);
         }
 
-        var rented = ArrayPool<long>.Shared.Rent(minimumLength: count);
+        return ((memo.Distribution is { } distribution)
+            ? Fact.Finite(kind: ValueKind, value: OddsQueryHelper.Evaluate(distribution: distribution, query: Query, target: target))
+            : Fact.Faulted(kind: ValueKind));
+    }
+
+    // The bag's distribution as the row holds it now, or null for a bag the field or the rebuild bound refuses.
+    private GeneratingFunction? Build(StateArena arena, in ArenaTime time) {
+        var count = arena.CellCount(rowOrdinal: RowOrdinal);
+        var rented = ((count <= StackCapacity) ? null : ArrayPool<long>.Shared.Rent(minimumLength: count));
+        var values = ((rented is null) ? stackalloc long[count] : rented.AsSpan(start: 0, length: count));
 
         try {
-            var filled = ReadValues(arena: arena, destination: rented.AsSpan(start: 0, length: count), rowOrdinal: RowOrdinal, time: in time);
-            var distribution = GeneratingFunction.FromBagDraw(
+            return GeneratingFunction.FromBagDraw(
                 drawCount: DrawCount,
-                values: rented.AsSpan(start: 0, length: filled)
-            );
-
-            return Fact.Finite(
-                kind: ValueKind,
-                value: OddsQueryHelper.Evaluate(distribution: distribution, query: Query, target: target)
+                maxWork: RebuildWork,
+                values: values[..ReadValues(arena: arena, destination: values, rowOrdinal: RowOrdinal, time: in time)]
             );
         } catch (OverflowException) {
-            return Fact.Faulted(kind: ValueKind);
+            return null;
         } finally {
-            ArrayPool<long>.Shared.Return(array: rented);
+            if (rented is not null) {
+                ArrayPool<long>.Shared.Return(array: rented);
+            }
         }
+    }
+
+    // One published answer: immutable, so concurrent readers see it whole or not at all.
+    private sealed record Memo(StateArena Arena, ulong Generation, ulong Tick, ulong EngineTick, bool Timed, GeneratingFunction? Distribution) {
+        public bool Holds(StateArena arena, ulong generation, in ArenaTime time) =>
+            (ReferenceEquals(objA: Arena, objB: arena) && (Generation == generation) && (!Timed || ((Tick == time.Tick) && (EngineTick == time.EngineTick))));
     }
 
     internal static int ReadValues(StateArena arena, int rowOrdinal, in ArenaTime time, Span<long> destination) {

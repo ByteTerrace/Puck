@@ -21,7 +21,9 @@ public sealed partial class SdfWorldPipelines {
     /// <param name="kernels">The on-demand kernels to build.</param>
     /// <param name="cancellationToken">Cancels this background wait, leaving the set's leases intact.</param>
     /// <returns>A task that completes once every pipeline is built; the wait holds no thread.</returns>
-    /// <remarks>Call on a package's background build after its residency is ready. Each kernel is the set's own: the
+    /// <remarks>Call on a package's background build once its residency holds tables
+    /// (<see cref="SdfWorldResidency.WaitTablesAsync"/>), so the pipelines translate beside the up-front set's. Each
+    /// kernel is the set's own: the
     /// deployed tree's, which is the host's own build and is reflected by nobody, as boot reflects none of the others,
     /// or one a committed reload installed, which <see cref="PrepareReload"/> reflected and held to the host's interface
     /// before it leased anything. So building one needs no shader toolchain. A reload that races activation also

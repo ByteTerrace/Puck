@@ -290,7 +290,7 @@ public sealed class WorldDocumentStateView : IWorldStateView {
     public ulong RowVersion(int ordinal) {
         _ = Shape();
         return ((((uint)ordinal) < ((uint)m_arena.Rows.Count))
-            ? InvertibleBitMix.Mix64(value: (m_arena.RowVersion(rowOrdinal: ordinal) + (m_sectionMoves * 0x9E3779B97F4A7C15UL)))
+            ? InvertibleBitMix.Mix64(value: unchecked(m_arena.RowVersion(rowOrdinal: ordinal) + (m_sectionMoves * SplitMix64.GoldenGamma)))
             : 0UL);
     }
     /// <inheritdoc/>

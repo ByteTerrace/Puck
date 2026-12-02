@@ -417,49 +417,23 @@ public sealed class SdfMeshGeometryBuilder(bool dynamic) {
             }
         }
 
-        var maxSteps = 0;
-        var stride = 0;
+        var recolor = new PositionalRecolorReach();
 
         for (var index = range.First; (index < range.End); index++) {
             var instruction = program.Instructions[index];
 
-            switch (instruction.Op) {
-                case SdfOp.ResetPoint:
-                    maxSteps = 0;
-                    stride = 0;
-                    break;
-                case SdfOp.CellJitter when (instruction.Material > 0u):
-                    maxSteps = checked((((int)instruction.Material) - 1));
-                    stride = 1;
-                    break;
-                case SdfOp.RepeatPolar when (instruction.Material > 0u): {
-                        var sectors = ((int)MathF.Round(x: instruction.Data0.Z));
+            recolor.Advance(instruction: in instruction);
+            if (instruction.Op == SdfOp.ShapeBlend) {
+                var material = ((int)instruction.Material);
+                var place = RegisterMaterial(material: material);
+                var variants = recolor.VariantsOf(shape: in instruction);
 
-                        maxSteps = Math.Max(val1: 0, val2: (sectors - 1));
-                        stride = checked((int)instruction.Material);
-                        break;
-                    }
-                case SdfOp.WallpaperFold when (instruction.Material > 0u): {
-                        var group = ((SdfWallpaperGroup)instruction.Shape);
+                for (var step = 1L; (step <= variants); step++) {
+                    var variantPlace = RegisterMaterial(material: checked((int)(material + (step * recolor.Stride))));
 
-                        maxSteps = ((group >= SdfWallpaperGroup.P3) ? 2 : 1);
-                        stride = checked((int)instruction.Material);
-                        break;
-                    }
-                case SdfOp.ShapeBlend: {
-                        var material = ((int)instruction.Material);
-                        var place = RegisterMaterial(material: material);
-
-                        if ((instruction.Material < ((uint)SdfProgramBuilder.ScreenMaterialId)) && (maxSteps > 0) && (stride > 0)) {
-                            for (var step = 1; (step <= maxSteps); step++) {
-                                var variantPlace = RegisterMaterial(material: checked((material + (step * stride))));
-
-                                Hash(fact: Fact.MaterialVariant, source: MemoryMarshal.AsBytes(span: new ReadOnlySpan<int>(reference: in variantPlace)));
-                            }
-                        }
-                        instruction = (instruction with { Material = ((uint)place) });
-                        break;
-                    }
+                    Hash(fact: Fact.MaterialVariant, source: MemoryMarshal.AsBytes(span: new ReadOnlySpan<int>(reference: in variantPlace)));
+                }
+                instruction = (instruction with { Material = ((uint)place) });
             }
             Append(
                 index: index,

@@ -33,32 +33,20 @@ public sealed record ArenaSearchChancePlan(int RowOrdinal, int AtDepth, int Cell
             return Volatile.Read(location: ref m_expectedCellNumerators)!;
         }
     }
-    /// <summary>Gets the minimum value each cell takes across positive-weight outcomes.</summary>
+    /// <summary>Gets the minimum value each cell takes across every outcome, a zero-weight one included, since a walk
+    /// that enumerates the outcomes applies and scores each of them.</summary>
     public ReadOnlySpan<long> MinCellValues {
         get {
             EnsureMoments();
             return m_minCellValues!;
         }
     }
-    /// <summary>Gets the maximum value each cell takes across positive-weight outcomes.</summary>
+    /// <summary>Gets the maximum value each cell takes across every outcome, a zero-weight one included.</summary>
     public ReadOnlySpan<long> MaxCellValues {
         get {
             EnsureMoments();
             return m_maxCellValues!;
         }
-    }
-
-    /// <summary>Builds a single-cell resolved chance plan from an exact <see cref="Puck.Maths.GeneratingFunction"/>.</summary>
-    public static ArenaSearchChancePlan FromGeneratingFunction(int rowOrdinal, int atDepth, Puck.Maths.GeneratingFunction distribution) {
-        var plan = SearchChancePlan.FromSum(row: "_", atDepth: atDepth, distribution: distribution);
-
-        return new ArenaSearchChancePlan(
-            AtDepth: atDepth,
-            CellCount: 1,
-            Outcomes: plan.Outcomes,
-            RowOrdinal: rowOrdinal,
-            Weights: plan.Weights
-        );
     }
 
     private void EnsureMoments() {
@@ -68,33 +56,24 @@ public sealed record ArenaSearchChancePlan(int RowOrdinal, int AtDepth, int Cell
         var numerators = new Int128[cells];
         var mins = new long[cells];
         var maxs = new long[cells];
-        var any = false;
         var total = 0UL;
+
+        mins.AsSpan().Fill(value: long.MaxValue);
+        maxs.AsSpan().Fill(value: long.MinValue);
 
         for (var i = 0; (i < Weights.Length); ++i) {
             var w = Weights[i];
-
-            if (w == 0UL) { continue; }
+            var baseIndex = (i * cells);
 
             total += w;
-
-            var baseIndex = (i * cells);
 
             for (var c = 0; (c < cells); ++c) {
                 var v = Outcomes[(baseIndex + c)];
 
                 numerators[c] += (((Int128)v) * w);
-
-                if (!any) {
-                    mins[c] = v;
-                    maxs[c] = v;
-                } else {
-                    if (v < mins[c]) { mins[c] = v; }
-                    if (v > maxs[c]) { maxs[c] = v; }
-                }
+                mins[c] = Math.Min(val1: mins[c], val2: v);
+                maxs[c] = Math.Max(val1: maxs[c], val2: v);
             }
-
-            any = true;
         }
 
         m_totalWeight = total;

@@ -63,7 +63,7 @@ public static class RuleFacts {
     /// <c>probAtLeast</c>, <c>probAtMost</c> (Fixed Q48.16, single-rounded).</summary>
     public const string OddsPrefix = "$odds:";
     /// <summary>The prefix; <c>$bagOdds:&lt;query&gt;:&lt;row&gt;:&lt;draws&gt;[:&lt;target&gt;]</c> reads an exact
-    /// without-replacement draw distribution computed through <see cref="Puck.Maths.GeneratingFunction.FromBagDraw(ReadOnlySpan{long}, int, Puck.Maths.NumberTheoreticTransformPlan?)"/>
+    /// without-replacement draw distribution computed through <see cref="Puck.Maths.GeneratingFunction.FromBagDraw(ReadOnlySpan{long}, int, Puck.Maths.NumberTheoreticTransformPlan?, long)"/>
     /// over a live keyed integer row's current elements. Supports the same queries as <see cref="OddsPrefix"/>.</summary>
     public const string BagOddsPrefix = "$bagOdds:";
     /// <summary>The prefix; <c>$fingerprint:&lt;row&gt;[:&lt;seed&gt;]</c> computes the exact Schwartz–Zippel

@@ -45,11 +45,49 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
     private readonly ulong[] m_coefficients;
     private readonly long m_offset;
     private readonly ulong m_totalWeight;
+    private Moments? m_moments;
+
+    /// <summary>The most coefficients one instance holds densely, from its least to its greatest exponent: 8 MiB of
+    /// weights. Every construction that would hold more (a uniform range, a weighted table, a sum, product or power)
+    /// refuses with <see cref="OverflowException"/> before it allocates, so a validator that builds an authored
+    /// distribution refuses an oversized one instead of exhausting memory.</summary>
+    public const int MaxDenseSpan = (1 << 20);
 
     private GeneratingFunction(ulong[] trimmed, long offset, ulong totalWeight) {
         m_coefficients = trimmed;
         m_offset = offset;
         m_totalWeight = totalWeight;
+    }
+
+    // The running weights (Prefix[i] is the weight of the first i coefficients, Prefix[^1] the total) and the first
+    // moment (sum of exponent * weight), built on the first query that needs them and published whole, so every
+    // cumulative count and expectation of one distribution reads them in O(1) however many readers share it.
+    private sealed class Moments(ulong[] prefix, Int128 first) {
+        public readonly ulong[] Prefix = prefix;
+        public readonly Int128 First = first;
+    }
+    private Moments Measured() {
+        if (Volatile.Read(location: ref m_moments) is { } measured) {
+            return measured;
+        }
+
+        var prefix = new ulong[(m_coefficients.Length + 1)];
+        var first = Int128.Zero;
+        var running = 0UL;
+
+        for (var i = 0; (i < m_coefficients.Length); ++i) {
+            var weight = m_coefficients[i];
+
+            running += weight;
+            prefix[(i + 1)] = running;
+            if (weight != 0UL) {
+                first += (((Int128)(m_offset + i)) * weight);
+            }
+        }
+
+        var built = new Moments(first: first, prefix: prefix);
+
+        return (Interlocked.CompareExchange(comparand: null, location1: ref m_moments, value: built) ?? built);
     }
 
     /// <summary>Gets the zero generating function, holding no nonzero terms.</summary>
@@ -175,6 +213,10 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
 
         return NumberTheoreticTransformPlan.Create(length: length);
     }
+    // The one door every dense coefficient array passes: the span as an array length, or a refusal past MaxDenseSpan.
+    private static int DenseLength(long span, string what) => ((span <= MaxDenseSpan)
+        ? ((int)span)
+        : throw new OverflowException(message: $"The {what} span ({span}) exceeds GeneratingFunction.MaxDenseSpan ({MaxDenseSpan})."));
     private static int RequiredNttLength(long outputSpan) {
         if ((outputSpan <= 0L) || (outputSpan > (1L << 30))) {
             throw new OverflowException(message: $"The required polynomial span ({outputSpan}) exceeds the representable NTT length.");
@@ -330,11 +372,7 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
         if (keepLength <= 0L) {
             return Zero;
         }
-        if (keepLength > int.MaxValue) {
-            throw new OverflowException(message: $"The product span ({keepLength}) exceeds the maximum array length.");
-        }
-
-        var keep = ((int)keepLength);
+        var keep = DenseLength(span: keepLength, what: "product");
         var leftSlice = left.m_coefficients.AsSpan(
             length: Math.Min(val1: left.m_coefficients.Length, val2: keep),
             start: 0
@@ -443,7 +481,7 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
     /// <param name="maximum">The inclusive highest outcome; must be at least <paramref name="minimum"/>.</param>
     /// <returns>The uniform generating function.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="maximum"/> is below <paramref name="minimum"/>.</exception>
-    /// <exception cref="OverflowException">The span exceeds the maximum array length.</exception>
+    /// <exception cref="OverflowException">The span exceeds <see cref="MaxDenseSpan"/>.</exception>
     public static GeneratingFunction Uniform(long minimum, long maximum) {
         if (maximum < minimum) {
             throw new ArgumentOutOfRangeException(
@@ -452,13 +490,7 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
             );
         }
 
-        var span = checked(((maximum - minimum) + 1L));
-
-        if (span > int.MaxValue) {
-            throw new OverflowException(message: $"The uniform span ({span}) exceeds the maximum array length.");
-        }
-
-        var length = ((int)span);
+        var length = DenseLength(span: checked(((maximum - minimum) + 1L)), what: "uniform");
         var coefficients = new ulong[length];
 
         Array.Fill(
@@ -475,7 +507,7 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
     /// <summary>Creates a generating function from weighted numeric outcomes, summing the weights of duplicate values.</summary>
     /// <param name="outcomes">The <c>(Value, Weight)</c> pairs.</param>
     /// <returns>The generating function.</returns>
-    /// <exception cref="OverflowException">The value span exceeds the maximum array length or the total weight reaches or exceeds <see cref="NumberTheoreticTransform.Modulus"/>.</exception>
+    /// <exception cref="OverflowException">The value span exceeds <see cref="MaxDenseSpan"/> or the total weight reaches or exceeds <see cref="NumberTheoreticTransform.Modulus"/>.</exception>
     public static GeneratingFunction FromWeighted(ReadOnlySpan<(long Value, ulong Weight)> outcomes) {
         var hasPositive = false;
         var minValue = long.MaxValue;
@@ -501,13 +533,7 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
             return Zero;
         }
 
-        var span = checked(((maxValue - minValue) + 1L));
-
-        if (span > int.MaxValue) {
-            throw new OverflowException(message: $"The weighted outcome span ({span}) exceeds the maximum array length.");
-        }
-
-        var coefficients = new ulong[((int)span)];
+        var coefficients = new ulong[DenseLength(span: checked(((maxValue - minValue) + 1L)), what: "weighted outcome")];
 
         foreach (var (value, weight) in outcomes) {
             if (weight == 0UL) {
@@ -531,8 +557,10 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
     /// <param name="plan">Optional prebuilt NTT plan; when supplied, its length must cover the root merge.</param>
     /// <returns>The exact generating function of the sum of the drawn elements, with total weight <c>C(values.Length, drawCount)</c>.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="drawCount"/> is negative.</exception>
-    /// <exception cref="OverflowException">The binomial total reaches or exceeds <see cref="NumberTheoreticTransform.Modulus"/>, or the bivariate Kronecker encoding exceeds <see cref="int.MaxValue"/>.</exception>
-    public static GeneratingFunction FromBagDraw(ReadOnlySpan<long> values, int drawCount, NumberTheoreticTransformPlan? plan = null) {
+    /// <param name="maxWork">The most bivariate table updates the construction may make (<see cref="BagDrawWork"/>);
+    /// a bag that needs more is refused before any table is built.</param>
+    /// <exception cref="OverflowException">The binomial total reaches or exceeds <see cref="NumberTheoreticTransform.Modulus"/>, the bivariate Kronecker encoding exceeds its capacity, or the work exceeds <paramref name="maxWork"/>.</exception>
+    public static GeneratingFunction FromBagDraw(ReadOnlySpan<long> values, int drawCount, NumberTheoreticTransformPlan? plan = null, long maxWork = long.MaxValue) {
         ArgumentOutOfRangeException.ThrowIfNegative(value: drawCount);
 
         if (drawCount == 0) {
@@ -565,6 +593,7 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
         return FromSortedBagGroups(
             drawCount: drawCount,
             groups: groups,
+            maxWork: maxWork,
             plan: plan,
             totalItems: values.Length
         );
@@ -577,8 +606,10 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
     /// <param name="plan">Optional prebuilt NTT plan; when supplied, its length must cover the root merge.</param>
     /// <returns>The exact generating function of the sum of the drawn items, with total weight <c>C(N, drawCount)</c>.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="drawCount"/> or any multiplicity is negative.</exception>
-    /// <exception cref="OverflowException">The total item count overflows, a binomial total reaches or exceeds <see cref="NumberTheoreticTransform.Modulus"/>, or the bivariate encoding exceeds capacity.</exception>
-    public static GeneratingFunction FromBagDraw(ReadOnlySpan<(long Value, int Multiplicity)> items, int drawCount, NumberTheoreticTransformPlan? plan = null) {
+    /// <param name="maxWork">The most bivariate table updates the construction may make (<see cref="BagDrawWork"/>);
+    /// a bag that needs more is refused before any table is built.</param>
+    /// <exception cref="OverflowException">The total item count overflows, a binomial total reaches or exceeds <see cref="NumberTheoreticTransform.Modulus"/>, the bivariate encoding exceeds capacity, or the work exceeds <paramref name="maxWork"/>.</exception>
+    public static GeneratingFunction FromBagDraw(ReadOnlySpan<(long Value, int Multiplicity)> items, int drawCount, NumberTheoreticTransformPlan? plan = null, long maxWork = long.MaxValue) {
         ArgumentOutOfRangeException.ThrowIfNegative(value: drawCount);
 
         var totalItems = 0;
@@ -621,11 +652,26 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
         return FromSortedBagGroups(
             drawCount: drawCount,
             groups: groups,
+            maxWork: maxWork,
             plan: plan,
             totalItems: totalItems
         );
     }
-    private static GeneratingFunction FromSortedBagGroups(List<(long Value, int Multiplicity)> groups, int totalItems, int drawCount, NumberTheoreticTransformPlan? plan) {
+    /// <summary>Returns the most bivariate table updates a bag draw makes: one per group, drawn lane and Kronecker
+    /// stride position, where the stride exceeds the largest sum of <paramref name="drawCount"/> values above the
+    /// least by one. Both the direct and the transform construction stay within it, so it prices the construction
+    /// truthfully.</summary>
+    /// <param name="groupCount">The number of distinct values in the bag.</param>
+    /// <param name="drawCount">How many items are drawn.</param>
+    /// <param name="valueSpan">The greatest value less the least, or an upper bound on it.</param>
+    /// <returns>The work bound, saturating at <see cref="long.MaxValue"/>.</returns>
+    public static long BagDrawWork(long groupCount, int drawCount, long valueSpan) {
+        var stride = (((Int128)drawCount) * valueSpan) + 1;
+        var work = (((Int128)groupCount) * drawCount * stride);
+
+        return ((work > long.MaxValue) ? long.MaxValue : (long)work);
+    }
+    private static GeneratingFunction FromSortedBagGroups(List<(long Value, int Multiplicity)> groups, int totalItems, int drawCount, NumberTheoreticTransformPlan? plan, long maxWork) {
         // Every sub-product over a disjoint subset U of the bag has lane-j sum C(|U|, j) <= C(N, j). Proving
         // C(N, j) < Modulus for every j <= drawCount guarantees no intermediate or final coefficient ever wraps.
         for (var j = 0; (j <= drawCount); ++j) {
@@ -682,11 +728,13 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
         var strideLong = checked((maxShiftedSum + 1L));
         var truncatedLengthLong = checked((((long)(drawCount + 1)) * strideLong));
 
-        if ((strideLong > MaxBagKroneckerLength) || (truncatedLengthLong > MaxBagKroneckerLength)) {
+        // The result spans one lane (the dense door); the scratch table spans every lane up to the draw count.
+        var stride = DenseLength(span: strideLong, what: "bag-draw");
+
+        if (truncatedLengthLong > MaxBagKroneckerLength) {
             throw new OverflowException(message: $"The bag-draw Kronecker table length ({truncatedLengthLong}) exceeds {MaxBagKroneckerLength}.");
         }
 
-        var stride = ((int)strideLong);
         var truncatedLength = ((int)truncatedLengthLong);
 
         // When no explicit NTT plan is requested and the sparse bivariate factor update is below the NTT crossover,
@@ -694,6 +742,9 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
         // stack-allocated table (zero intermediate allocations, exact in ulong since C(N, j) < Modulus < 2^62).
         var sparseWork = (((long)groups.Count) * drawCount * stride);
 
+        if (sparseWork > maxWork) {
+            throw new OverflowException(message: $"The bag draw needs {sparseWork} table updates, more than the {maxWork} allowed.");
+        }
         if ((plan is null) && (sparseWork <= 131_072L)) {
             return FromSortedBagGroupsSparse(
                 drawCount: drawCount,
@@ -906,7 +957,7 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
     /// <param name="right">The second generating function.</param>
     /// <returns>The coefficientwise sum.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="left"/> or <paramref name="right"/> is <see langword="null"/>.</exception>
-    /// <exception cref="OverflowException">The combined span exceeds the maximum array length or the combined total weight reaches or exceeds <see cref="NumberTheoreticTransform.Modulus"/>.</exception>
+    /// <exception cref="OverflowException">The combined span exceeds <see cref="MaxDenseSpan"/> or the combined total weight reaches or exceeds <see cref="NumberTheoreticTransform.Modulus"/>.</exception>
     public static GeneratingFunction Add(GeneratingFunction left, GeneratingFunction right) {
         ArgumentNullException.ThrowIfNull(argument: left);
         ArgumentNullException.ThrowIfNull(argument: right);
@@ -920,13 +971,7 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
 
         var min = Math.Min(val1: left.MinExponent, val2: right.MinExponent);
         var max = Math.Max(val1: left.MaxExponent, val2: right.MaxExponent);
-        var span = checked(((max - min) + 1L));
-
-        if (span > int.MaxValue) {
-            throw new OverflowException(message: $"The sum span ({span}) exceeds the maximum array length.");
-        }
-
-        var result = new ulong[((int)span)];
+        var result = new ulong[DenseLength(span: checked(((max - min) + 1L)), what: "sum")];
         var leftShift = ((int)(left.m_offset - min));
         var rightShift = ((int)(right.m_offset - min));
 
@@ -951,7 +996,7 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
     /// <returns>The exact product.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="left"/> or <paramref name="right"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException"><paramref name="plan"/> is too short for the product.</exception>
-    /// <exception cref="OverflowException">The product's total weight reaches or exceeds <see cref="NumberTheoreticTransform.Modulus"/> or its span overflows.</exception>
+    /// <exception cref="OverflowException">The product's total weight reaches or exceeds <see cref="NumberTheoreticTransform.Modulus"/> or its span exceeds <see cref="MaxDenseSpan"/>.</exception>
     public static GeneratingFunction Multiply(GeneratingFunction left, GeneratingFunction right, NumberTheoreticTransformPlan? plan = null) {
         ArgumentNullException.ThrowIfNull(argument: left);
         ArgumentNullException.ThrowIfNull(argument: right);
@@ -999,17 +1044,7 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
 
         var delta = (minimum - m_offset);
 
-        if (delta >= m_coefficients.Length) {
-            return 0UL;
-        }
-
-        var sum = 0UL;
-
-        for (var i = ((int)delta); (i < m_coefficients.Length); ++i) {
-            sum += m_coefficients[i];
-        }
-
-        return sum;
+        return ((delta >= m_coefficients.Length) ? 0UL : (m_totalWeight - Measured().Prefix[((int)delta)]));
     }
     /// <summary>Returns the exact sum of coefficients at or below <paramref name="maximum"/>.</summary>
     /// <param name="maximum">The inclusive upper bound on the outcome.</param>
@@ -1021,18 +1056,7 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
 
         var delta = (maximum - m_offset);
 
-        if (delta >= (m_coefficients.Length - 1)) {
-            return m_totalWeight;
-        }
-
-        var last = ((int)delta);
-        var sum = 0UL;
-
-        for (var i = 0; (i <= last); ++i) {
-            sum += m_coefficients[i];
-        }
-
-        return sum;
+        return ((delta >= (m_coefficients.Length - 1)) ? m_totalWeight : Measured().Prefix[(((int)delta) + 1)]);
     }
     /// <summary>Returns the exact sum of coefficients in the inclusive range <c>[minimum, maximum]</c>.</summary>
     /// <param name="minimum">The inclusive lower bound.</param>
@@ -1051,13 +1075,9 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
 
         var first = ((minimum <= m_offset) ? 0 : ((int)(minimum - m_offset)));
         var last = ((maximum >= maxExp) ? (m_coefficients.Length - 1) : ((int)(maximum - m_offset)));
-        var sum = 0UL;
+        var prefix = Measured().Prefix;
 
-        for (var i = first; (i <= last); ++i) {
-            sum += m_coefficients[i];
-        }
-
-        return sum;
+        return (prefix[(last + 1)] - prefix[first]);
     }
     /// <summary>Returns the exact expected value <c>(sum_k k * c_k) / TotalWeight</c> as a reduced <see cref="Rational"/>.</summary>
     /// <returns>The exact rational expectation.</returns>
@@ -1067,19 +1087,9 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
             throw new InvalidOperationException(message: "The zero generating function has no expected value.");
         }
 
-        var numerator = Int128.Zero;
-
-        for (var i = 0; (i < m_coefficients.Length); ++i) {
-            var weight = m_coefficients[i];
-
-            if (weight != 0UL) {
-                numerator += (((Int128)(m_offset + i)) * weight);
-            }
-        }
-
         return new(
             Denominator: new BigInteger(value: m_totalWeight),
-            Numerator: ((BigInteger)numerator)
+            Numerator: ((BigInteger)Measured().First)
         );
     }
     /// <summary>Raises this generating function to a non-negative integer power through NTT repeated squaring: one
@@ -1091,7 +1101,7 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
     /// <returns>The exact <paramref name="exponent"/>-th power.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="exponent"/> is negative.</exception>
     /// <exception cref="ArgumentException"><paramref name="plan"/> is too short for the power.</exception>
-    /// <exception cref="OverflowException">The resulting total weight reaches or exceeds <see cref="NumberTheoreticTransform.Modulus"/> or the span overflows.</exception>
+    /// <exception cref="OverflowException">The resulting total weight reaches or exceeds <see cref="NumberTheoreticTransform.Modulus"/> or the span exceeds <see cref="MaxDenseSpan"/>.</exception>
     public GeneratingFunction Pow(int exponent, NumberTheoreticTransformPlan? plan = null) {
         ArgumentOutOfRangeException.ThrowIfNegative(value: exponent);
 
@@ -1126,7 +1136,7 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
             );
         }
 
-        var outputSpan = checked(((((long)(m_coefficients.Length - 1)) * exponent) + 1L));
+        var outputSpan = DenseLength(span: checked(((((long)(m_coefficients.Length - 1)) * exponent) + 1L)), what: "power");
         var requiredLength = RequiredNttLength(outputSpan: outputSpan);
         var resolvedPlan = GetPlan(
             length: requiredLength,
@@ -1134,7 +1144,7 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
             plan: plan
         );
         var nttLength = resolvedPlan.Length;
-        var result = new ulong[((int)outputSpan)];
+        var result = new ulong[outputSpan];
         var montgomery = NumberTheoreticTransform.Ring;
 
         if (nttLength <= StackScratchCeiling) {
@@ -1294,30 +1304,18 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
             Numerator: new BigInteger(value: CountBetween(maximum: maximum, minimum: minimum))
         )
     );
-    /// <summary>Returns the exact expected value rounded once to the nearest integer, ties to even
-    /// (<see cref="FixedPointRounding.RoundRational"/>).</summary>
+    /// <summary>Returns the exact expected value rounded once to a fixed-point value with
+    /// <paramref name="fractionBitCount"/> fraction bits, ties to even (<see cref="FixedPointRounding.RoundRational"/>).</summary>
+    /// <param name="fractionBitCount">The fraction bits of the result: zero for the nearest integer, sixteen for a
+    /// Q48.16 raw value.</param>
     /// <returns>The rounded expected value, or <c>0</c> for <see cref="Zero"/>.</returns>
-    public long RoundedExpectedValue() {
-        if (m_totalWeight == 0UL) {
-            return 0L;
-        }
-
-        var numerator = Int128.Zero;
-
-        for (var i = 0; (i < m_coefficients.Length); ++i) {
-            var weight = m_coefficients[i];
-
-            if (weight != 0UL) {
-                numerator += (((Int128)(m_offset + i)) * weight);
-            }
-        }
-
-        return ((long)FixedPointRounding.RoundRational(
+    public long RoundedExpectedValue(int fractionBitCount = 0) => ((m_totalWeight == 0UL)
+        ? 0L
+        : ((long)FixedPointRounding.RoundRational(
             denominator: m_totalWeight,
-            fractionBitCount: 0,
-            numerator: numerator
-        ));
-    }
+            fractionBitCount: fractionBitCount,
+            numerator: Measured().First
+        )));
     /// <summary>Multiplies this generating function by <c>x^delta</c>, shifting every outcome by <paramref name="delta"/>
     /// without allocating.</summary>
     /// <param name="delta">The exponent shift.</param>

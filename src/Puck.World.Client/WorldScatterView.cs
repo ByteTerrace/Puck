@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Puck.Abstractions.Jobs;
@@ -68,10 +67,6 @@ public sealed class WorldScatterView {
         public WorldScatterFields? Fields;
 
         public void Run(int partition) => Cells[partition] = Store!.Get(fields: Fields!, key: Keys[partition], stamp: Stamps[partition]);
-    }
-    private sealed class MirrorState(WorldStateMirror mirror) : IWorldScatterState {
-        public bool TryRead(string row, ulong id, out long value) =>
-            mirror.TryReadInt(key: id.ToString(provider: CultureInfo.InvariantCulture), rowName: row, value: out value);
     }
 
     private readonly Dictionary<WorldScatterCellKey, Shown> m_shown = [];
@@ -337,7 +332,7 @@ public sealed class WorldScatterView {
         return false;
     }
     private bool LayOut(WorldScatterGenerator generator, WorldStateMirror? mirror, Func<string, ScatterTemplate?> resolveTemplate, long templateVersion) {
-        var state = ((mirror is null) ? null : new MirrorState(mirror: mirror));
+        var state = (IWorldScatterState?)mirror;
         var previous = m_copies.Count;
         var changed = false;
         var used = 0;

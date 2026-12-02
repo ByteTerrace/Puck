@@ -167,24 +167,24 @@ public sealed partial class SdfProgram {
         ArgumentOutOfRangeException.ThrowIfGreaterThan(value: end, other: InstructionRows.Length);
 
         var shapes = 0;
-        var maxSteps = 0L;
-        var stride = 0L;
+        var recolor = new PositionalRecolorReach();
 
         for (var index = first; (index < end); index++) {
             var instruction = InstructionRows[index];
 
-            AdvancePositionalRecolor(instruction: in instruction, maxSteps: ref maxSteps, stride: ref stride);
+            recolor.Advance(instruction: in instruction);
             if (instruction.Op != SdfOp.ShapeBlend) { continue; }
 
             var material = unchecked((int)instruction.Material);
 
             if (!HasOutlineClass(glass: glass, material: material)) { return false; }
-            if ((instruction.Material < ((uint)SdfProgramBuilder.ScreenMaterialId)) && (maxSteps > 0L) && (stride > 0L)) {
-                for (var step = 1L; (step <= maxSteps); step++) {
-                    var variant = (material + (step * stride));
 
-                    if ((variant > int.MaxValue) || !HasOutlineClass(glass: glass, material: ((int)variant))) { return false; }
-                }
+            var variants = recolor.VariantsOf(shape: in instruction);
+
+            for (var step = 1L; (step <= variants); step++) {
+                var variant = (material + (step * recolor.Stride));
+
+                if ((variant > int.MaxValue) || !HasOutlineClass(glass: glass, material: ((int)variant))) { return false; }
             }
             shapes++;
         }
@@ -193,34 +193,6 @@ public sealed partial class SdfProgram {
     }
     private bool HasOutlineClass(int material, bool glass) =>
         (glass ? m_outline.IsGlass(material: material) : m_outline.IsShadowless(material: material));
-    // Chain-local mirror of parityMaterialDelta reach: cleared on ResetPoint, overwritten on a non-zero recolor op,
-    // and left untouched by PushField/PopField or a zero-stride/zero-variant fold.
-    private static void AdvancePositionalRecolor(in SdfInstruction instruction, ref long maxSteps, ref long stride) {
-        switch (instruction.Op) {
-            case SdfOp.ResetPoint:
-                maxSteps = 0L;
-                stride = 0L;
-                break;
-            case SdfOp.CellJitter when (instruction.Material > 0u):
-                maxSteps = (((long)instruction.Material) - 1L);
-                stride = 1L;
-                break;
-            case SdfOp.RepeatPolar when (instruction.Material > 0u): {
-                    var sectors = ((int)MathF.Round(x: instruction.Data0.Z));
-
-                    maxSteps = Math.Max(val1: 0L, val2: (((long)sectors) - 1L));
-                    stride = instruction.Material;
-                    break;
-                }
-            case SdfOp.WallpaperFold when (instruction.Material > 0u): {
-                    var group = ((SdfWallpaperGroup)instruction.Shape);
-
-                    maxSteps = ((group >= SdfWallpaperGroup.P3) ? 2L : 1L);
-                    stride = instruction.Material;
-                    break;
-                }
-        }
-    }
     // Measures what the attached appearance asks of the instructions while the maker's claim stands, so a holder that
     // keeps the program for identity reads the answers without reading its storage.
     private void MeasureAppearance() {
@@ -233,25 +205,25 @@ public sealed partial class SdfProgram {
     private enum GlassCast { Any, Shadow, Color }
 
     private bool MeasureGlass(GlassCast cast = GlassCast.Any) {
-        var maxSteps = 0L;
-        var stride = 0L;
+        var recolor = new PositionalRecolorReach();
 
         for (var index = 0; (index < InstructionRows.Length); index++) {
             var instruction = InstructionRows[index];
 
-            AdvancePositionalRecolor(instruction: in instruction, maxSteps: ref maxSteps, stride: ref stride);
+            recolor.Advance(instruction: in instruction);
             if (instruction.Op != SdfOp.ShapeBlend) { continue; }
 
             var baseMaterial = unchecked((int)instruction.Material);
 
             if (MatchesGlass(cast: cast, material: baseMaterial)) { return true; }
-            if ((instruction.Material < ((uint)SdfProgramBuilder.ScreenMaterialId)) && (maxSteps > 0L) && (stride > 0L)) {
-                for (var step = 1L; (step <= maxSteps); step++) {
-                    var variant = (baseMaterial + (step * stride));
 
-                    if (variant >= m_outline.Materials) { break; }
-                    if (MatchesGlass(cast: cast, material: ((int)variant))) { return true; }
-                }
+            var variants = recolor.VariantsOf(shape: in instruction);
+
+            for (var step = 1L; (step <= variants); step++) {
+                var variant = (baseMaterial + (step * recolor.Stride));
+
+                if (variant >= m_outline.Materials) { break; }
+                if (MatchesGlass(cast: cast, material: ((int)variant))) { return true; }
             }
         }
 

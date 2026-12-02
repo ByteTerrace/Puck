@@ -11,7 +11,7 @@ licenses in [LICENSE](LICENSE).
 
 Address zero is the cold reset vector. Address `0x20` is the Puck fast-boot
 entry: it follows the same native initialization and register handoff, omitting
-only the visible wordmark and sound. Both entries retain the runtime SWI and
+only the visible wordmark, the sound and the MultiBoot receiver. Both entries retain the runtime SWI and
 IRQ handlers. The firmware does not compare a cartridge's logo with a publisher
 bitmap; branding is presentation, not cartridge admission or copy protection.
 
@@ -46,8 +46,12 @@ interface, not a package API.
 
 ## Provenance and compatibility scope
 
-The assembly entry vectors, exception/IRQ dispatch, and C service implementations
-are clean-room ByteTerrace code authored from the public contracts in
+Every file here is ByteTerrace's own work. The ARM-state entry point
+(`entrypoint.s`: the exception vectors, cold and fast boot, SoftReset, the
+MultiBoot hand-off, and the SWI and IRQ dispatchers) is written from GBATEK's
+description of the BIOS (its RAM usage table, SoftReset, and the SWI and IRQ
+conventions) and the ARM7TDMI exception model. The C services are written from
+the public contracts in
 [GBATEK](https://mgba-emu.github.io/gbatek/#biosfunctions), the independently
 documented [M4A song format](https://github.com/ipatix/m4a2s/blob/master/sappy%20(by%20Bregalad).txt),
 and player-management facts from the [GBA BIOS Reference](https://retrointernals.github.io/gba-bios-reference/).
@@ -60,9 +64,8 @@ the documented fixed-point range, with reciprocal reduction when `|u| > 1`.
 Sine and equal-tempered pitch tables are generated from their formulas, not
 extracted from ROM bytes.
 
-No third-party BIOS code, upstream boot artwork, retail-BIOS decompilations, GPL
-emibios code, or Nintendo firmware image is included. This is a source
-provenance statement, not a legal determination about every distribution.
+No third-party BIOS code, boot artwork, retail-BIOS decompilation or Nintendo
+firmware image is included.
 
 This replacement does not claim retail instruction timing or undocumented
 register/flag parity. The SoundArea PCM driver and native music sequencer are

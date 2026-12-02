@@ -415,8 +415,11 @@ public sealed partial class StateArena {
     }
     /// <summary>Returns the first engine tick after <paramref name="time"/>'s at which a live read of any cell of a row
     /// can answer differently with nothing written: each advancing cell's next change (<see cref="StateAdvance.TryNextChange"/>),
-    /// the least of them. A write moves the row's version, so a reader that captured the version and this tick may
-    /// stand until whichever comes first.</summary>
+    /// the least of them, or a timed window's next expiry (<see cref="StateWindow.NextExpiry"/>). A write moves the
+    /// row's version, so a reader that captured the version and this tick may stand until whichever comes first.</summary>
+    /// <remarks>A window expires on the simulation clock. Each simulation step spans at least one engine tick, so an
+    /// expiry <c>k</c> simulation ticks on lies at least <c>k</c> engine ticks on, and that is the tick answered: never
+    /// later than the change.</remarks>
     /// <param name="rowOrdinal">The row's catalog ordinal.</param>
     /// <param name="time">The clocks the row was read at.</param>
     /// <returns>The engine tick; <see cref="ulong.MaxValue"/> for a row whose live read never moves by itself; the next
@@ -429,8 +432,8 @@ public sealed partial class StateArena {
         var row = DocumentRow(rowOrdinal: rowOrdinal);
 
         if (row.EffectiveDomain is StateDomain.Window { Ticks: > 0L } window) {
-            return (StateWindow.HasLiveEntries(arena: this, rowOrdinal: rowOrdinal, time: in time, window: window)
-                ? (time.EngineTick + 1UL)
+            return ((StateWindow.NextExpiry(arena: this, rowOrdinal: rowOrdinal, time: in time, window: window) is { } expiry)
+                ? (time.EngineTick + Math.Max(val1: 1UL, val2: (ulong)Math.Max(val1: 0L, val2: (expiry - (long)time.Tick))))
                 : ulong.MaxValue);
         }
 
