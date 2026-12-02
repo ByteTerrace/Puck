@@ -236,7 +236,7 @@ All paths are under `src/` unless stated.
 | Irradiance volume words | `m_volume = new uint[(layout.TotalCount * SdfMeshIrradianceProbe.ProbeWords)];` (SdfMeshIrradiance.cs:656) | Layout size | Bounded by layout, per residency |
 | Composed-document store | `private static readonly CodeDerivedCache<ImageCacheKey, WorldComposedDocument> ComposedDocuments` (Puck.World.Schema/WorldDefinitionFileSource.Cache.cs) | Least recently used out past `MaxHeldImages` entries and `MaxHeldImageBytes` retained bytes; `ForgetComposedDocuments` has **no caller in `src/`** (only tests) | Bounded by the byte budget |
 | Material cut lists | `SdfMeshMaterialCut*.cs` has no `MemoryAccount`/`TryReserve`/`IAllocator` (grep, no matches) | None | Unbounded per bake |
-| Managed per-group bake working memory | open-items "Memory ownership" (SdfSampledLattice `Refine`, `CrossingPoints`, `GradientPoints`) **[unverified this lane]** | None | Unbounded |
+| Managed per-group bake working memory | open-items "Memory ownership" (SdfSampledLattice `Refine`, `SurfaceRows`) **[unverified this lane]** | None | Unbounded |
 | Device budget reading | none: grep for `QueryVideoMemoryInfo|memory_budget|MEMORY_BUDGET|IDXGIAdapter3|RegisterVideoMemoryBudgetChangeNotificationEvent` in `src/` finds only the name `ShaderPipelineMemoryBudget` | — | — |
 
 `host.memory` reads the account, the allocator, managed heap and process, then the `memory.*` sources as separate

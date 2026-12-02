@@ -243,10 +243,11 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
   under the slab at the coarse cell, drawn or lost by where the coarse samples
   fell. A sheet thinner than the coarse cell survives any refinement and none
   of the coarse contour.
-- **Crossings stay on their lattice edges.** Before measuring crossing normals,
-  `SdfSampledLattice.CrossingPoints` and `AnswerCrossings` bracket each zero along
-  its sign-changing edge through the bake's existing point batches. Both the
-  contour and its gradient requests use that root. Projecting a linear estimate
+- **Crossings stay on their lattice edges.** `SdfSampledLattice.SurfaceRows`
+  names every row the contour reads: the corner samples whose gradients it
+  reads, then each sign-changing edge, whose zero the gradient kernel brackets
+  along the edge, so the contour's crossing and its tangent plane come from
+  that root. Projecting a linear estimate
   along its nearest normal can land on another face of a corner, supplying the
   wrong tangent plane and serrating the rim. A transition ring's edge is
   searched too, bracketed by the signs its interpolated ends give the contour's
@@ -257,14 +258,33 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
   interpolated end says it does (a coarse cell's corners interpolate the two
   wedges of an XOR's pinch as one solid), and the search then ends against
   that end, off the surface: a crossing whose bracket still ends at an
-  interpolated value (`CrossingRoot.Bracketed`) and whose field there does not
-  read zero gives no plane (`Lattice.TryCrossingNormal`). Its measured
+  interpolated value (the search's flags lack `SdfEdgeRoot.BracketedFlag`) and
+  whose field there does not read zero gives no plane
+  (`Lattice.TryCrossingNormal`). Its measured
   gradient is the nearer face's, and a plane through the lattice point along it
   stands up to a fine cell off that face and keeps a merged piece's planes from
   meeting at its crease. Only samples displaced by `CloseSheets` keep their lattice
   interpolation: their intentional surface differs from the original field.
-  The search (`CrossingRoot`) is a safeguarded Newton iteration over dual
-  trials: a crossing round is a gradient points lattice, each trial one walk
+- **One search rule, two readers.** The search is defined once, as a formula
+  machine (`SdfFieldFormulas.EdgeRoot`, a single-precision state machine the
+  formula generator lowers like every other formula), and the catalogue
+  generator writes both readers from it: the host's (`SdfEdgeRoot`, whose
+  `Search` drives rows in lockstep through a probe delegate, as
+  `SdfMeshCpuField`, the field levels and the laws' stand-ins read it) and the
+  kernel's (`isa/sdf-edge-root.hlsli`, which `passes/sdf-mesh-bake-stage.hlsli`
+  runs for a surface lattice). A surface lattice is a gradient points lattice
+  whose mode word sets bit 2: its record's height word names where its edge
+  rows start in the point table (`SdfMeshBakeBatch.EdgeBase`), each row its
+  start sample's point plus an edge row (`SdfEdgeRoot.EdgeRow`), and a row
+  whose edge row is zero is a plain sample, answered by one probe. Each row
+  writes its value and `SdfEdgeRoot.AnswerWords` words (gradient, position,
+  flags), so every row's search, however many probes it takes, is one readback
+  round trip; the gradient corners come first, so a wave holds plain rows or
+  searched rows rather than both. Change the rule in the machine, never in a
+  reader: a hand edit to the generated include is overwritten, and
+  `puck shaders generate --check` refuses it.
+  The search is a safeguarded Newton iteration over dual
+  trials, each trial one walk
   of the field in forward mode, and a round measures one trial at Newton's
   estimate (the linear one first). It ends at a landing whose estimated error
   is under half an 8,192th of the edge: the step itself, or for a step under a
@@ -277,19 +297,25 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
   rounds it is cut in thirds, two trials a round, so no search passes eleven
   rounds. The trial whose Newton step is least carries the crossing's gradient
   where it lies within a 64th of the edge of the root, with its value carried to
-  the root by its slope, and `GradientPoints` measures only the crossings no
-  trial measured (closed edges, an end reading an exact zero). The
+  the root by its slope; any other search (an end reading an exact zero, a root
+  no trial lies near) takes one final probe at its root, and a closed edge is a
+  plain row at its linear crossing. The
   `ACrossingLandsWithinASixteenThousandthOfItsEdgeInAFewRounds` law holds the
   bound and the cost (a float field takes 1.5 to 2 trials a root; the CPU bake,
-  whose fixed-point taps fail the quadratic check, about 3.5). Each round is a
-  readback round trip of the group, and only the groups the memory account
-  admits hold a final lattice, so a group's rounds bound its latency: a search
-  must not trade fewer samples for more rounds than its worst root needs (a
-  one-trial secant search's worst roots took up to 37).
+  whose fixed-point taps fail the quadratic check, about 3.5), and
+  `SdfEdgeRootLawTests` the bracket, the round limit and the plain row. The
+  rounds now cost the kernel's loop, not readbacks: a row's probes run through
+  the gradient kernel's one `mapCore` call site, at most
+  `SdfEdgeRoot.MostProbes` times five walks (a probe whose walk keeps no
+  derivatives takes the four taps too), and a wave waits for its slowest row,
+  so a search must still not trade fewer samples for more rounds than its
+  worst root needs (a one-trial secant search's worst roots took up to 37).
+  The bake prices a surface row at `SdfMeshBakeRequest.SurfaceProbes` probes,
+  and the batch rate it measures absorbs the rest.
 - **Signs are read once.** `SdfSampledLattice.FineInside` keeps each fine
   sample's sign in a bit once read (`AnswerRefinement` clears them,
   `CloseSample` keeps a closed sample's), and the contour's corner masks,
-  `CrossingEdges`, `GradientPoints` and `CloseSheets`' line scans and face tests
+  `CrossingEdges`, `SurfaceRows` and `CloseSheets`' line scans and face tests
   read signs through it; a value is computed only where its magnitude is used.
 - **Features are placed and shaded as features.** A vertex whose crossings'
   planes all meet within `FeatureResidual` and turn by over 30 degrees is a
@@ -1565,7 +1591,7 @@ laws exercise that boundary.
   stages queued and on their way against what the workers drain in an
   admission's lead. Gradients are measured only at the
   samples `SdfDualContouring` reads a normal at
-  (`SdfSampledLattice.GradientPoints`): a cell's normal reads its own eight
+  (`SdfSampledLattice.SurfaceRows`): a cell's normal reads its own eight
   corners, so no other sample needs one.
 - **A mesh never depends on how its lattices are cut.** A slab keeps its final
   lattice's origin and names its first plane in the lattice's mode word, so its

@@ -82,6 +82,9 @@ public sealed class SdfMeshBakeClosure {
         "Puck.Abstractions.Waiting.WaitRecord",
         "Puck.Hosting.HostMemory",
         "Puck.Hosting.Jobs.MemoryAccount",
+        // A measured rate prices whether a lattice's bounds go on walking; sampling a block is always correct, so the rate
+        // moves only the work, never the mesh (SdfMeshPathBake.Classify).
+        "Puck.SdfVm.SdfGpuWorkRate",
         "Puck.SdfVm.SdfKernelInterfaces",
         "Puck.SdfVm.SdfMesh/Payload",
         "Puck.SdfVm.SdfMesh/Restorable",
