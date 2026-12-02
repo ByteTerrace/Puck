@@ -4233,6 +4233,11 @@
             "$ref": "#/$defs/WorldFormEffect",
             "description": "The surface effect its descendants play through a change in their scale.",
             "default": null
+          },
+          "scatter": {
+            "$ref": "#/$defs/WorldPlacementScatter",
+            "description": "On-demand procedural scatter configuration; streams visual copies and collision cells from seed.",
+            "default": null
           }
         },
         "required": [
@@ -19130,6 +19135,411 @@
       "additionalProperties": false,
       "title": "WorldPlacementShift"
     },
+    "WorldScatterDomainKind": {
+      "description": "Sampling geometry for an on-demand procedural WorldPlacementScatter.",
+      "enum": [
+        "Planar",
+        "Volumetric",
+        "Radial"
+      ],
+      "title": "WorldScatterDomainKind",
+      "x-enumDescriptions": {
+        "Planar": "2D progressive blue noise over the X/Z plane inside Bounds.",
+        "Volumetric": "3D progressive blue noise inside the X/Y/Z box of Bounds.",
+        "Radial": "3D progressive blue noise sampled across surface patches around a sphere of Radius."
+      }
+    },
+    "WorldScatterBounds": {
+      "description": "Axis-aligned local spatial bounds for a WorldPlacementScatter.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "min": {
+          "$ref": "#/$defs/DocumentVector3",
+          "description": "Inclusive minimum corner relative to the placement frame, in metres."
+        },
+        "max": {
+          "$ref": "#/$defs/DocumentVector3",
+          "description": "Exclusive maximum corner relative to the placement frame, in metres."
+        }
+      },
+      "required": [
+        "min",
+        "max"
+      ],
+      "additionalProperties": false,
+      "title": "WorldScatterBounds"
+    },
+    "SdfSpatialExpression": {
+      "description": "An expression node in an authored CPU/deterministic spatial program (for example a procedural placement density, scale, orientation, or material-variant mask).",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "op": {
+          "description": "The spatial operation name.",
+          "type": "string"
+        },
+        "args": {
+          "$ref": "#/$defs/SdfSpatialExpressionList",
+          "default": null
+        },
+        "name": {
+          "description": "Named input or component selector.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "number": {
+          "description": "Scalar floating-point literal compiled to fixed point.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
+        },
+        "uInt": {
+          "description": "Unsigned 32-bit integer literal.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "default": null
+        },
+        "vector": {
+          "$ref": "#/$defs/DoubleList",
+          "description": "Vector literal (2 to 4 components).",
+          "default": null
+        },
+        "fieldName": {
+          "description": "Optional field region topology name when reading a field lattice.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "columnName": {
+          "description": "Referenced field row name when reading a field lattice.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "additionalProperties": false,
+      "title": "SdfSpatialExpression"
+    },
+    "SdfSpatialExpressionList": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/SdfSpatialExpression"
+      }
+    },
+    "SdfSpatialExpressionNonNullable": {
+      "description": "An expression node in an authored CPU/deterministic spatial program (for example a procedural placement density, scale, orientation, or material-variant mask).",
+      "type": "object",
+      "properties": {
+        "op": {
+          "description": "The spatial operation name.",
+          "type": "string"
+        },
+        "args": {
+          "$ref": "#/$defs/SdfSpatialExpressionList",
+          "description": "Child operand expressions.",
+          "default": null
+        },
+        "name": {
+          "description": "Named input or component selector.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "number": {
+          "description": "Scalar floating-point literal compiled to fixed point.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
+        },
+        "uInt": {
+          "description": "Unsigned 32-bit integer literal.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "default": null
+        },
+        "vector": {
+          "$ref": "#/$defs/DoubleList",
+          "description": "Vector literal (2 to 4 components).",
+          "default": null
+        },
+        "fieldName": {
+          "description": "Optional field region topology name when reading a field lattice.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "columnName": {
+          "description": "Referenced field row name when reading a field lattice.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "additionalProperties": false,
+      "title": "SdfSpatialExpression"
+    },
+    "SdfSpatialOutput": {
+      "description": "One named output expression in an SdfSpatialProgramDefinition.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "name": {
+          "description": "Spatial program output name (density, scale, yaw, tilt, variant, materialOffset, or offset).",
+          "type": "string"
+        },
+        "value": {
+          "$ref": "#/$defs/SdfSpatialExpressionNonNullable",
+          "description": "The expression computing that output."
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ],
+      "additionalProperties": false,
+      "title": "SdfSpatialOutput"
+    },
+    "SdfSpatialProgramDefinition": {
+      "description": "A serialized deterministic spatial program definition, compiled by FixedSpatialProgram for pure fixed-point evaluation at placement, scatter, and query time.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "name": {
+          "description": "Authored spatial program label.",
+          "type": "string"
+        },
+        "outputs": {
+          "description": "Named output expressions.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SdfSpatialOutput"
+          }
+        },
+        "maxSteps": {
+          "description": "Instruction execution ceiling per sample evaluation.",
+          "type": "integer",
+          "default": 256
+        }
+      },
+      "required": [
+        "name",
+        "outputs"
+      ],
+      "additionalProperties": false,
+      "title": "SdfSpatialProgramDefinition"
+    },
+    "WorldScatterPrototypeVariant": {
+      "description": "One creation variant emitted by a WorldPlacementScatter.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "prototypeId": {
+          "description": "Declared creation prototype identifier.",
+          "type": "string"
+        },
+        "weight": {
+          "description": "Relative selection weight among declared variants.",
+          "type": "number",
+          "default": 1
+        },
+        "scaleMin": {
+          "description": "Minimum deterministic scale multiplier for this variant.",
+          "type": "number",
+          "default": 1
+        },
+        "scaleMax": {
+          "description": "Maximum deterministic scale multiplier for this variant.",
+          "type": "number",
+          "default": 1
+        },
+        "materialOffset": {
+          "description": "Base additive material palette offset applied to copies of this variant.",
+          "type": "integer",
+          "default": 0
+        }
+      },
+      "required": [
+        "prototypeId"
+      ],
+      "additionalProperties": false,
+      "title": "WorldScatterPrototypeVariant"
+    },
+    "WorldPlacementScatter": {
+      "description": "Configures deterministic on-demand procedural scatter per spatial cell, streaming visuals and physics from a seed without materializing placement rows at boot.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "minSpacing": {
+          "description": "Minimum center-to-center spacing at density 1.0, in metres.",
+          "type": "number"
+        },
+        "domain": {
+          "$ref": "#/$defs/WorldScatterDomainKind",
+          "description": "Sampling geometry (Planar, Volumetric, or Radial).",
+          "default": "Planar"
+        },
+        "bounds": {
+          "$ref": "#/$defs/WorldScatterBounds",
+          "description": "Spatial bounds in placement-local coordinates for Planar and Volumetric domains.",
+          "default": null
+        },
+        "radius": {
+          "description": "Sphere radius in metres for the Radial domain.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
+        },
+        "altitudeMin": {
+          "description": "Optional minimum altitude offset above/below Radius for Radial.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
+        },
+        "altitudeMax": {
+          "description": "Optional maximum altitude offset above/below Radius for Radial.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
+        },
+        "cellSize": {
+          "description": "Streaming and collision partition edge length in metres (must not change instance IDs or positions).",
+          "type": "number",
+          "default": 32
+        },
+        "seed": {
+          "description": "Scatter seed folded with the world seed and placement id.",
+          "type": "integer",
+          "default": 0
+        },
+        "program": {
+          "$ref": "#/$defs/SdfSpatialProgramDefinition",
+          "description": "Optional authored spatial program computing density, scale, yaw, tilt, variant, material offset, and local offset.",
+          "default": null
+        },
+        "variants": {
+          "description": "Optional prototype variants chosen deterministically per point; defaults to the placement\u0027s primary prototype.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/WorldScatterPrototypeVariant"
+          },
+          "default": null
+        },
+        "streamRadius": {
+          "description": "Distance from active viewer within which cells stream in on the client.",
+          "type": "number",
+          "default": 96
+        },
+        "thinFrom": {
+          "description": "Optional distance in metres where progressive-rank distance thinning begins.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
+        },
+        "thinTo": {
+          "description": "Optional distance in metres where density reaches zero (requires ThinFrom).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
+        },
+        "alignToSurface": {
+          "description": "Blend factor in [0, 1] aligning copy up axis with surface normal.",
+          "type": "number",
+          "default": 0
+        },
+        "randomYaw": {
+          "description": "Maximum random yaw range in degrees [0, 360].",
+          "type": "number",
+          "default": 360
+        },
+        "maxTiltDegrees": {
+          "description": "Maximum deterministic tilt from normal/up in degrees [0, 90].",
+          "type": "number",
+          "default": 0
+        },
+        "curvatureStep": {
+          "description": "Tap step in metres used when sampling CPU surface mean curvature.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
+        },
+        "stateTable": {
+          "description": "Optional keyed Int state row name storing sparse per-instance overrides (-1 harvested/removed, \u003E 0 variant override).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "maxPerCell": {
+          "description": "Hard ceiling on admitted instances per cell.",
+          "type": "integer",
+          "default": 256
+        }
+      },
+      "required": [
+        "minSpacing"
+      ],
+      "additionalProperties": false,
+      "title": "WorldPlacementScatter"
+    },
     "WorldSpeakerSourceNone": {
       "description": "No signal is bound \u2014 honest silence (the emitter holds its place; audio.emitters reads the state).",
       "properties": {
@@ -22069,6 +22479,11 @@
         "detailEffect": {
           "$ref": "#/$defs/WorldFormEffect",
           "description": "The surface effect its descendants play through a change in their scale.",
+          "default": null
+        },
+        "scatter": {
+          "$ref": "#/$defs/WorldPlacementScatter",
+          "description": "On-demand procedural scatter configuration; streams visual copies and collision cells from seed.",
           "default": null
         }
       },

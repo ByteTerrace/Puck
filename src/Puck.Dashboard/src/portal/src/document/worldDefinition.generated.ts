@@ -4137,6 +4137,113 @@ export type SdfShadeValue = {
 export type SdfSolidPrimitive = "Sphere" | "Box" | "Torus" | "Cylinder" | "Capsule" | "Ellipsoid" | "RoundCone" | "Plane" | "Cone" | "Prism" | "Superellipsoid" | "Sweep";
 
 /**
+ * An expression node in an authored CPU/deterministic spatial program (for example a procedural placement density, scale, orientation, or material-variant mask).
+ */
+export type SdfSpatialExpression = {
+  /**
+   * The spatial operation name.
+   */
+  op: string;
+  args?: SdfSpatialExpressionList | null;
+  /**
+   * Named input or component selector.
+   */
+  name?: string | null;
+  /**
+   * Scalar floating-point literal compiled to fixed point.
+   */
+  number?: number | null;
+  /**
+   * Unsigned 32-bit integer literal.
+   */
+  uInt?: number | null;
+  /**
+   * Vector literal (2 to 4 components).
+   */
+  vector?: DoubleList | null;
+  /**
+   * Optional field region topology name when reading a field lattice.
+   */
+  fieldName?: string | null;
+  /**
+   * Referenced field row name when reading a field lattice.
+   */
+  columnName?: string | null;
+};
+
+export type SdfSpatialExpressionList = (SdfSpatialExpression | null)[];
+
+/**
+ * An expression node in an authored CPU/deterministic spatial program (for example a procedural placement density, scale, orientation, or material-variant mask).
+ */
+export type SdfSpatialExpressionNonNullable = {
+  /**
+   * The spatial operation name.
+   */
+  op: string;
+  /**
+   * Child operand expressions.
+   */
+  args?: SdfSpatialExpressionList | null;
+  /**
+   * Named input or component selector.
+   */
+  name?: string | null;
+  /**
+   * Scalar floating-point literal compiled to fixed point.
+   */
+  number?: number | null;
+  /**
+   * Unsigned 32-bit integer literal.
+   */
+  uInt?: number | null;
+  /**
+   * Vector literal (2 to 4 components).
+   */
+  vector?: DoubleList | null;
+  /**
+   * Optional field region topology name when reading a field lattice.
+   */
+  fieldName?: string | null;
+  /**
+   * Referenced field row name when reading a field lattice.
+   */
+  columnName?: string | null;
+};
+
+/**
+ * One named output expression in an SdfSpatialProgramDefinition.
+ */
+export type SdfSpatialOutput = {
+  /**
+   * Spatial program output name (density, scale, yaw, tilt, variant, materialOffset, or offset).
+   */
+  name: string;
+  /**
+   * The expression computing that output.
+   */
+  value: SdfSpatialExpressionNonNullable;
+};
+
+/**
+ * A serialized deterministic spatial program definition, compiled by FixedSpatialProgram for pure fixed-point evaluation at placement, scatter, and query time.
+ */
+export type SdfSpatialProgramDefinition = {
+  /**
+   * Authored spatial program label.
+   */
+  name: string;
+  /**
+   * Named output expressions.
+   */
+  outputs: (SdfSpatialOutput | null)[];
+  /**
+   * Instruction execution ceiling per sample evaluation.
+   */
+  maxSteps?: number;
+};
+
+/**
  * The surface and glass shading sample rates and tap budgets: the square of render pixels one ambient-occlusion or shadow-penumbra evaluation serves, the taps each evaluation reads, the tightest filter radius a contact shadow hardens to, and the background samples a frosted glass interface blends across its blur circle.
  */
 export type SdfSurfaceQuality = {
@@ -11911,6 +12018,10 @@ export type WorldPlacement = {
    * The surface effect its descendants play through a change in their scale.
    */
   detailEffect?: WorldFormEffect | null;
+  /**
+   * On-demand procedural scatter configuration; streams visual copies and collision cells from seed.
+   */
+  scatter?: WorldPlacementScatter | null;
 };
 
 /**
@@ -12473,6 +12584,88 @@ export type WorldPlacementResponseConditionStateConditionNullable = {
 };
 
 export type WorldPlacementResponseList = (WorldPlacementResponse | null)[];
+
+/**
+ * Configures deterministic on-demand procedural scatter per spatial cell, streaming visuals and physics from a seed without materializing placement rows at boot.
+ */
+export type WorldPlacementScatter = {
+  /**
+   * Minimum center-to-center spacing at density 1.0, in metres.
+   */
+  minSpacing: number;
+  /**
+   * Sampling geometry (Planar, Volumetric, or Radial).
+   */
+  domain?: WorldScatterDomainKind;
+  /**
+   * Spatial bounds in placement-local coordinates for Planar and Volumetric domains.
+   */
+  bounds?: WorldScatterBounds | null;
+  /**
+   * Sphere radius in metres for the Radial domain.
+   */
+  radius?: number | null;
+  /**
+   * Optional minimum altitude offset above/below Radius for Radial.
+   */
+  altitudeMin?: number | null;
+  /**
+   * Optional maximum altitude offset above/below Radius for Radial.
+   */
+  altitudeMax?: number | null;
+  /**
+   * Streaming and collision partition edge length in metres (must not change instance IDs or positions).
+   */
+  cellSize?: number;
+  /**
+   * Scatter seed folded with the world seed and placement id.
+   */
+  seed?: number;
+  /**
+   * Optional authored spatial program computing density, scale, yaw, tilt, variant, material offset, and local offset.
+   */
+  program?: SdfSpatialProgramDefinition | null;
+  /**
+   * Optional prototype variants chosen deterministically per point; defaults to the placement's primary prototype.
+   */
+  variants?: (WorldScatterPrototypeVariant | null)[] | null;
+  /**
+   * Distance from active viewer within which cells stream in on the client.
+   */
+  streamRadius?: number;
+  /**
+   * Optional distance in metres where progressive-rank distance thinning begins.
+   */
+  thinFrom?: number | null;
+  /**
+   * Optional distance in metres where density reaches zero (requires ThinFrom).
+   */
+  thinTo?: number | null;
+  /**
+   * Blend factor in [0, 1] aligning copy up axis with surface normal.
+   */
+  alignToSurface?: number;
+  /**
+   * Maximum random yaw range in degrees [0, 360].
+   */
+  randomYaw?: number;
+  /**
+   * Maximum deterministic tilt from normal/up in degrees [0, 90].
+   */
+  maxTiltDegrees?: number;
+  /**
+   * Tap step in metres used when sampling CPU surface mean curvature.
+   */
+  curvatureStep?: number | null;
+  /**
+   * Optional keyed Int state row name storing sparse per-instance overrides (-1 harvested/removed, > 0 variant override).
+   */
+  stateTable?: string | null;
+  /**
+   * Hard ceiling on admitted instances per cell.
+   */
+  maxPerCell?: number;
+};
 
 /**
  * A placement's shift facet: the row's root moves by an offset read from state, in world axes, added to wherever the row stands (its resolved frame, or the body it rides): a thing a rule places (a field cast where its caster stood) or moves (a floor button sinking under a foot and rising back). Each member is a literal or a numeric state binding, never keys, so the authority reads the offset exactly from the arena at a tick and a presentation reads the cells its mirror presents, interpolated between ticks. Absent (null) members are zero.
@@ -15420,6 +15613,51 @@ export type WorldRule = {
    * The most bindings of one sweep that may fire, or null for every binding the sweep visits. Only an iterating rule (ForEach or PoolForEach) takes it. Once that many bindings have fired (or been refused) in a tick, the sweep stops: the bindings after it keep their latches and wait for a later tick, exactly as if the sweep had not reached them. The work sheet prices the rule's firings, and the writes they count against exclusive cells, at this number rather than at the iterated row's capacity, so a rule whose gate already admits only a few bindings at a time (a batch window over an ordinal, a key matching one cell) states what it runs and is priced by it.
    */
   maxFirings?: number | null;
+};
+
+/**
+ * Axis-aligned local spatial bounds for a WorldPlacementScatter.
+ */
+export type WorldScatterBounds = {
+  /**
+   * Inclusive minimum corner relative to the placement frame, in metres.
+   */
+  min: DocumentVector3;
+  /**
+   * Exclusive maximum corner relative to the placement frame, in metres.
+   */
+  max: DocumentVector3;
+};
+
+/**
+ * Sampling geometry for an on-demand procedural WorldPlacementScatter.
+ */
+export type WorldScatterDomainKind = "Planar" | "Volumetric" | "Radial";
+
+/**
+ * One creation variant emitted by a WorldPlacementScatter.
+ */
+export type WorldScatterPrototypeVariant = {
+  /**
+   * Declared creation prototype identifier.
+   */
+  prototypeId: string;
+  /**
+   * Relative selection weight among declared variants.
+   */
+  weight?: number;
+  /**
+   * Minimum deterministic scale multiplier for this variant.
+   */
+  scaleMin?: number;
+  /**
+   * Maximum deterministic scale multiplier for this variant.
+   */
+  scaleMax?: number;
+  /**
+   * Base additive material palette offset applied to copies of this variant.
+   */
+  materialOffset?: number;
 };
 
 export type WorldScheduleExpectation = "Submitted" | "Refused";

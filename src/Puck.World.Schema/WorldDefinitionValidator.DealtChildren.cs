@@ -89,6 +89,15 @@ public static partial class WorldDefinitionValidator {
                 }
             }
         }
+
+        if (placement.Scatter?.Variants is { Count: > 0 } variants) {
+            foreach (var variant in variants) {
+                if (!string.IsNullOrWhiteSpace(value: variant?.PrototypeId)) {
+                    ids.Add(item: variant.PrototypeId);
+                }
+            }
+        }
+
         return ids;
     }
     // The shape-level laws a solid row owes one creation it can show: the clauses

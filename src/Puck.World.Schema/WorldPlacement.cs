@@ -98,6 +98,7 @@ public sealed record WorldPrototype(
         try { key = CanonicalHash; } catch (Puck.Assets.Documents.DocumentValidationException) { return Compile(document: Document); }
         return SharedRigs.GetValue(derive: static document => Compile(document: document), key: key, state: Document);
     }
+
     /// <summary>Gets the creation as every render, collision, and anchor consumer reads it, never
     /// <see cref="Document"/>: normalized, with its shapes' swings and slides removed because
     /// <see cref="Rig"/> plays them (<see cref="CreationRig.Document"/>), so a loaded row and an upserted one animate
@@ -161,13 +162,14 @@ public sealed record WorldPrototype(
 
     // The digest of a row with its palette removed, once per row; null for a row the normalizer refuses.
     private static readonly Puck.Abstractions.CodeDerivedTable<WorldPrototype, byte[]?[]> UnshadedDigests = new();
+
     private static byte[]? UnshadedDigest(WorldPrototype row) => UnshadedDigests.GetValue(key: row, derive: static row => {
         try {
             return [System.Security.Cryptography.SHA256.HashData(source: JsonSerializer.SerializeToUtf8Bytes(
                 jsonTypeInfo: WorldJsonContext.Default.WorldPrototype,
                 value: (row with { Document = (CreationCanonicalizer.Normalize(document: row.Document) with { Palette = null }), HashRaw = null })
             ))];
-        } catch (Exception exception) when (exception is DocumentValidationException or InvalidOperationException) {
+        } catch (Exception exception) when ((exception is DocumentValidationException or InvalidOperationException)) {
             return [null];
         }
     })[0];
@@ -233,20 +235,18 @@ public sealed record WorldPlacementInhabit(
     /// facet's count could name a cell.</summary>
     [JsonIgnore]
     public WorldPlacementInhabitCount ResolvedCount => (Count ?? new WorldPlacementInhabitCount(Literal: 1));
-
     /// <summary>Gets whether a cell decides how many bodies the facet stands: a <see cref="Count"/> naming a cell, or a
     /// <see cref="Pool"/>. Such a facet starts every install with no body and follows its cells
     /// (<c>WorldPopulation.ReconcileInhabitCounts</c>); any other stands its literal count from the install on.</summary>
     [JsonIgnore]
     public bool FollowsCells => ((Count?.Row is not null) || (Pool is not null));
-
     /// <summary>Gets whether the facet stands at most one body, so <c>placement:&lt;id&gt;</c> names that body (or none):
     /// an authored literal of 1, or a cell reference whose <see cref="Distribution"/> disc declares one sample, which
     /// <c>WorldPopulation.ReconcileInhabitCounts</c> clamps the live count to. A pool body can use the second kind:
     /// its count cell switches it between standing and released.</summary>
     [JsonIgnore]
-    public bool StandsOneBody => (ResolvedCount is { Row: null, Literal: 1 }) ||
-        ((ResolvedCount.Row is not null) && ((Distribution?.Region as WorldDistributionRegion.Disc)?.SampleCount == 1));
+    public bool StandsOneBody => ((ResolvedCount is { Row: null, Literal: 1 }) ||
+        ((ResolvedCount.Row is not null) && ((Distribution?.Region as WorldDistributionRegion.Disc)?.SampleCount == 1)));
 
     /// <summary>The largest live count this facet could ever admit — the document-global dynamic-instance
     /// ceiling's own worst-case term for this row: the authored literal, or, for a cell reference whose live value
@@ -501,7 +501,7 @@ public sealed record WorldPlacementRegion(
         var rotation = FixedQuaternion.FromAxisAngle(angle: yawRadians, axis: FixedVector3.UnitY);
         var center = (origin + rotation.Rotate(vector: (FixedVector3.FromVector3(value: Center) * scale)));
 
-        return (HalfExtents is { } halfExtents)
+        return ((HalfExtents is { } halfExtents)
             ? FixedSpatialShape.OfBox(
                 center: center,
                 halfExtents: (FixedVector3.FromVector3(value: halfExtents) * scale),
@@ -510,14 +510,15 @@ public sealed record WorldPlacementRegion(
                     axis: FixedVector3.UnitY
                 )
             )
-            : FixedSpatialShape.OfSphere(center: center, radius: (FixedQ4816.FromDouble(value: Radius) * scale));
+            : FixedSpatialShape.OfSphere(center: center, radius: (FixedQ4816.FromDouble(value: Radius) * scale)));
     }
+
     /// <summary>Gets the region's volume in cubic world units, presentation-side: the order <c>body.place</c> lists
     /// nested regions in, smallest (innermost) first.</summary>
     [JsonIgnore]
-    public double Volume => (HalfExtents is { } halfExtents)
-        ? (8.0 * ((double)halfExtents.X) * ((double)halfExtents.Y) * ((double)halfExtents.Z))
-        : ((4.0 / 3.0) * Math.PI * ((double)Radius) * ((double)Radius) * ((double)Radius));
+    public double Volume => ((HalfExtents is { } halfExtents)
+        ? (((8.0 * ((double)halfExtents.X)) * ((double)halfExtents.Y)) * ((double)halfExtents.Z))
+        : (((((4.0 / 3.0) * Math.PI) * ((double)Radius)) * ((double)Radius)) * ((double)Radius)));
 }
 /// <summary>How a tabletop board binding treats an illegal move — the author's choice per table, engine-side and
 /// game-agnostic: the judge that computes <see cref="WorldPlacementBoard.Verdict"/> is authored per world, and this
@@ -668,7 +669,7 @@ public sealed record WorldPlacementAttach(
 
             return true;
         }
-        if ((Placement is { } placementId) && inhabitants.TryInhabitantBody(placementId: placementId, index: out index)) {
+        if ((Placement is { } placementId) && inhabitants.TryInhabitantBody(index: out index, placementId: placementId)) {
             return true;
         }
 
@@ -801,6 +802,7 @@ public interface IWorldInhabitants {
 /// <param name="PresentationFrame">The placement whose presentation includes this row, independent of its coordinates.</param>
 /// <param name="Shift">The placement's shift facet (see <see cref="WorldPlacementShift"/>): the row's root moves by an offset
 /// read from state, or <see langword="null"/> for a row that stays where it is placed. Omitted from the wire when null.</param>
+/// <param name="Scatter">On-demand procedural scatter configuration; streams visual copies and collision cells from seed.</param>
 public sealed record WorldPlacement(
     [property: DocumentName(WorldNameKind.Placement, WorldNameRole.Declares)] string Id,
     [property: DocumentName(WorldNameKind.Prototype, WorldNameRole.Names)] string PrototypeId,
@@ -832,7 +834,8 @@ public sealed record WorldPlacement(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldPlacementShift? Shift = null,
     [property: DocumentName(WorldNameKind.Placement, WorldNameRole.Names)]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PresentationFrame = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldFormEffect? DetailEffect = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldFormEffect? DetailEffect = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldPlacementScatter? Scatter = null
 ) {
     /// <summary>The body-reference token a rule's <c>placement:$each</c> binds to its <c>forEach</c> key; no placement
     /// may be named it.</summary>
@@ -848,11 +851,11 @@ public sealed record WorldPlacement(
     [JsonIgnore]
     public bool MovesRoot => ((Attach is not null) || (Turn is not null) || (Shift is not null));
     /// <summary>Gets whether the row has one static frame another row, a spawn point or a surface may compose over: no
-    /// expanding distribution (a deal template's region lays out its children and stays one frame), no mirror, and no
-    /// facet that moves the row off its compiled frame (<see cref="Attach"/>, <see cref="Inhabit"/>,
+    /// expanding distribution (a deal template's region lays out its children and stays one frame), no procedural scatter,
+    /// no mirror, and no facet that moves the row off its compiled frame (<see cref="Attach"/>, <see cref="Inhabit"/>,
     /// <see cref="Turn"/>, <see cref="Shift"/>).</summary>
     [JsonIgnore]
-    public bool HasStaticFrame => (((Distribution is null) || (Deal is not null)) && (Mirror is null) && (Attach is null) && (Inhabit is null) && (Turn is null) && (Shift is null));
+    public bool HasStaticFrame => (((Distribution is null) || (Deal is not null)) && (Scatter is null) && (Mirror is null) && (Attach is null) && (Inhabit is null) && (Turn is null) && (Shift is null));
 
     /// <summary>Validates a placement id against the channel spellings that name a placement: it may not carry
     /// <c>:</c>, which separates a reserved channel's arguments (<c>$region:&lt;placementId&gt;</c>,
@@ -897,6 +900,10 @@ public static partial class WorldPlacementStamp {
     /// <param name="placement">The placement row.</param>
     /// <param name="ceiling">The largest returned value.</param>
     public static long MaterializedCopyCeiling(WorldPlacement placement, long ceiling = long.MaxValue) {
+        if (placement.Scatter is not null) {
+            return 0L;
+        }
+
         var mirror = MirrorFor(placement: placement);
 
         return placement.Distribution?.Region switch {
