@@ -52,6 +52,8 @@ internal static class SlidingAggregateClaims {
 
             // Whole numbers keep a double sum exact, so the summary equals the plain fold regardless of grouping.
             if (Drive<SampleSummaryMonoid, double, SampleSummary>(capacity: capacity, seed: seed, draw: static source => (double)Draw(source: source), oracle: Summarize) is { } summary) { return $"summary, trial {trial}, capacity {capacity}: {summary}"; }
+            if (Drive<SampleSummaryMonoid<long>, long, SampleSummary<long>>(capacity: capacity, seed: seed, draw: Draw, oracle: SummarizeLong) is { } longSummary) { return $"long summary, trial {trial}, capacity {capacity}: {longSummary}"; }
+            if (DriveTimestamped(capacity: capacity, seed: seed) is { } timed) { return $"timestamped, trial {trial}, capacity {capacity}: {timed}"; }
         }
 
         return null;
@@ -144,6 +146,78 @@ internal static class SlidingAggregateClaims {
         }
 
         return new SampleSummary(Count: held.Count, Maximum: held.Max(), Minimum: held.Min(), Sum: held.Sum());
+    }
+    private static SampleSummary<long> SummarizeLong(IReadOnlyList<long> held) {
+        if (held.Count == 0) {
+            return SampleSummaryMonoid<long>.Empty;
+        }
+
+        return new SampleSummary<long>(Count: held.Count, Maximum: held.Max(), Minimum: held.Min(), Sum: held.Sum());
+    }
+    private readonly struct TestStore<T>(T[] items) : ISlidingAggregateStore<T> {
+        public int Capacity => items.Length;
+        public T Read(int index) => items[index];
+        public void Write(int index, T value) => items[index] = value;
+    }
+    private static string? DriveTimestamped(int capacity, int seed) {
+        var random = new Random(Seed: seed ^ 0x5A5A5A5A);
+        var items = new TimestampedAggregate<SampleSummary<long>>[capacity];
+        var store = new TestStore<TimestampedAggregate<SampleSummary<long>>>(items: items);
+        var front = 0;
+        var back = 0;
+        var backAgg = TimestampedMonoid<SampleSummaryMonoid<long>, long, SampleSummary<long>>.Empty;
+        var held = new List<(long Tick, long Value)>();
+        var tick = 0L;
+
+        for (var step = 0; (step < 120); step++) {
+            tick += random.Next(maxValue: 5);
+            if ((random.Next(maxValue: 100) < 70)) {
+                var val = random.NextInt64(minValue: -500L, maxValue: 500L);
+
+                SlidingAggregate.Push<TimestampedMonoid<SampleSummaryMonoid<long>, long, SampleSummary<long>>, (long, long), TimestampedAggregate<SampleSummary<long>>, TestStore<TimestampedAggregate<SampleSummary<long>>>>(
+                    back: ref back,
+                    backAggregate: ref backAgg,
+                    front: ref front,
+                    store: ref store,
+                    value: (tick, val)
+                );
+                if (held.Count == capacity) { held.RemoveAt(index: 0); }
+                held.Add(item: (tick, val));
+            } else {
+                var popped = SlidingAggregate.TryPop<TimestampedMonoid<SampleSummaryMonoid<long>, long, SampleSummary<long>>, (long, long), TimestampedAggregate<SampleSummary<long>>, TestStore<TimestampedAggregate<SampleSummary<long>>>>(
+                    back: ref back,
+                    backAggregate: ref backAgg,
+                    front: ref front,
+                    store: ref store
+                );
+                if (popped != (held.Count > 0)) { return $"step {step} TryPop mismatch"; }
+                if (popped) { held.RemoveAt(index: 0); }
+            }
+
+            // Probe multiple cutoff ticks (all live, partial front, partial back, all expired).
+            for (var probe = 0; (probe < 5); probe++) {
+                var cutoff = (tick - random.Next(minValue: -2, maxValue: 40));
+                var got = SlidingAggregate.AggregateSince<SampleSummaryMonoid<long>, long, SampleSummary<long>, TestStore<TimestampedAggregate<SampleSummary<long>>>>(
+                    back: back,
+                    backAggregate: backAgg,
+                    front: front,
+                    liveCount: out var liveCount,
+                    minTickInclusive: cutoff,
+                    store: ref store
+                );
+                var expectedValues = held.Where(predicate: entry => (entry.Tick >= cutoff)).ToList();
+
+                if (liveCount != expectedValues.Count) { return $"step {step} cutoff {cutoff}: liveCount {liveCount} != {expectedValues.Count}"; }
+                if (got.HasValue != (expectedValues.Count > 0)) { return $"step {step} cutoff {cutoff}: HasValue {got.HasValue} != {(expectedValues.Count > 0)}"; }
+                if (expectedValues.Count > 0) {
+                    if (got.OldestTick != expectedValues[0].Tick) { return $"step {step} cutoff {cutoff}: OldestTick {got.OldestTick} != {expectedValues[0].Tick}"; }
+                    var expectedSummary = SummarizeLong(held: expectedValues.Select(selector: static entry => entry.Value).ToList());
+                    if (got.Value != expectedSummary) { return $"step {step} cutoff {cutoff}: summary {got.Value} != {expectedSummary}"; }
+                }
+            }
+        }
+
+        return null;
     }
     private static Affine ComposeAffine(IReadOnlyList<int> held) {
         // Apply the maps in age order to a probe point and keep the map's coefficients by evaluating at 0 and 1: the oracle

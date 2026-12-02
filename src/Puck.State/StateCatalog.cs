@@ -137,7 +137,7 @@ public sealed class StateCatalog {
         // Ring slots and tally cells are addressed by index, and those addresses are compiler symbols, not retained
         // runtime names. Prebind them after sealing the declaration seed so iteration neither mints keys nor changes
         // the arena's resource ledger.
-        var indexSpan = rows.Where(predicate: static row => (!row.HostOwned && (row.EffectiveDomain is StateDomain.Ring or StateDomain.Tally)))
+        var indexSpan = rows.Where(predicate: static row => (!row.HostOwned && (row.EffectiveDomain is StateDomain.Ring or StateDomain.Tally or StateDomain.Window)))
             .Select(selector: static row => row.CellCeiling).DefaultIfEmpty().Max();
 
         m_indexKeys = new CellKey[indexSpan];
@@ -999,6 +999,9 @@ public sealed class StateCatalog {
             }
             if ((row.EffectiveDomain is StateDomain.Tally) && !StateTally.TryValidate(row: row, reason: out var tallyRefusal)) {
                 throw new InvalidOperationException(message: $"State row '{row.Name.Value}': {tallyRefusal}.");
+            }
+            if ((row.EffectiveDomain is StateDomain.Window) && !StateWindow.TryValidate(row: row, reason: out var windowRefusal)) {
+                throw new InvalidOperationException(message: $"State row '{row.Name.Value}': {windowRefusal}.");
             }
 
             rowEnums[index] = ResolveRowEnum(

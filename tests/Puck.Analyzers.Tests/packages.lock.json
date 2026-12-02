@@ -194,7 +194,17 @@
           "xunit.v3.runner.common": "[4.0.3]"
         }
       },
+      "ByteTerrace.Puck.Abstractions": {
+        "type": "Project",
+        "dependencies": {
+          "ByteTerrace.Puck.Confinement": "[0.1.0-alpha, )",
+          "ByteTerrace.Puck.Maths": "[0.1.0-alpha, )"
+        }
+      },
       "ByteTerrace.Puck.Confinement": {
+        "type": "Project"
+      },
+      "ByteTerrace.Puck.Maths": {
         "type": "Project"
       },
       "puck.analyzers": {

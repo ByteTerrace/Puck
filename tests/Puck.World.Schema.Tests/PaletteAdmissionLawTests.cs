@@ -263,7 +263,7 @@ public sealed class PaletteAdmissionLawTests {
         );
     }
     [Fact]
-    public void PaintsTakeAShapesAdmissionAColorAParentShapeAndAtMostEightToASlot() {
+    public void PaintsTakeAShapesAdmissionAColorAParentShapeAndAtMostMaxPalettePaintsToASlot() {
         var band = new PalettePaintDocument(Type: SdfSolidPrimitive.Plane, Color: "#EED3A6", Position: new System.Numerics.Vector3(x: 0f, y: -0.0125f, z: 0f), Stroke: 0.02f);
         var ring = new PalettePaintDocument(Type: SdfSolidPrimitive.Prism, Color: "#9D66C6", Scale: new System.Numerics.Vector3(x: 0.2f, y: 0.18f, z: 0.4f), Profile: new SdfPrismProfile(Kind: SdfPrismProfileKind.Ellipse), Stroke: 0.02f, Parent: "a");
         var line = new PalettePaintDocument(Type: SdfSolidPrimitive.Sweep, Color: "#754137", Curve: new ShapeCurveDocument(A: new System.Numerics.Vector3(x: 0f, y: 0f, z: 0f), B: new System.Numerics.Vector3(x: 0.02f, y: -0.01f, z: 0f), C: new System.Numerics.Vector3(x: 0.04f, y: 0f, z: 0f), RadiusStart: 0.003f, RadiusEnd: 0.003f));
@@ -271,7 +271,7 @@ public sealed class PaletteAdmissionLawTests {
 
         AssertAccepts(entry: entry);
         AssertAccepts(entry: entry with { Paints = [band, ring, line] });
-        AssertRefusesNaming(entry: entry with { Paints = [band with { Rotation = new System.Numerics.Quaternion(x: 0f, y: 0f, z: 0f, w: 0f) }] }, needle: "Invalid inset, weathering, paint or flow");
+        AssertRefusesNaming(entry: entry with { Paints = [band with { Rotation = new System.Numerics.Quaternion(w: 0f, x: 0f, y: 0f, z: 0f) }] }, needle: "Invalid inset, weathering, paint or flow");
         AssertRefusesNaming(entry: entry with { Paints = [band, band with { Stroke = -1f }] }, needle: "stroke must be finite and non-negative");
         AssertRefusesNaming(entry: entry with { Paints = [band with { Color = "cream" }] }, needle: "Layer colors");
         AssertRefusesNaming(entry: entry with { Paints = [ring with { Parent = "nowhere" }] }, needle: "parent 'nowhere' names no shape");
@@ -280,8 +280,12 @@ public sealed class PaletteAdmissionLawTests {
         AssertRefusesNaming(entry: entry with { Paints = [ring with { Profile = new SdfPrismProfile(Kind: SdfPrismProfileKind.Path) }] }, needle: "path profile");
         AssertRefusesNaming(entry: entry with { Paints = [line with { Curve = null }] }, needle: "a Sweep paint requires a curve");
         AssertRefusesNaming(entry: entry with { Paints = [ring with { Scale = new System.Numerics.Vector3(x: float.NaN, y: 1f, z: 1f) }] }, needle: "A scale must be finite");
-        AssertRefusesNaming(entry: entry with { Paints = [band with { Type = (SdfSolidPrimitive)99 }] }, needle: "is not a primitive");
-        AssertRefusesNaming(entry: entry with { Paints = [band, band, band, band, band, band, band, band, band] }, needle: "9 paints exceed the 8 a palette slot draws");
+        AssertRefusesNaming(entry: entry with { Paints = [band with { Type = ((SdfSolidPrimitive)99) }] }, needle: "is not a primitive");
+        AssertAccepts(entry: entry with { Paints = [.. Enumerable.Repeat(count: CreationDocument.MaxPalettePaints, element: band)] });
+        AssertRefusesNaming(
+            entry: entry with { Paints = [.. Enumerable.Repeat(count: (CreationDocument.MaxPalettePaints + 1), element: band)] },
+            needle: $"{(CreationDocument.MaxPalettePaints + 1)} paints exceed the {CreationDocument.MaxPalettePaints} a palette slot draws"
+        );
     }
     [Fact]
     public void WeatheringRequiresAuthoredRevealAndDepositSurfaces() {

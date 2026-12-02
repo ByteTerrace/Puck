@@ -21,9 +21,6 @@ public sealed partial class SdfFieldEvaluator {
     private static readonly FixedQ4816 Log2E = FixedQ4816.FromDouble(value: 1.4426950408889634);
     private static readonly FixedQ4816 Three = FixedQ4816.FromInteger(value: 3L);
     private static readonly FixedQ4816 Four = FixedQ4816.FromInteger(value: 4L);
-    private const uint R3Alpha1 = 3518319155u;
-    private const uint R3Alpha2 = 2882110345u;
-    private const uint R3Alpha3 = 2360945575u;
 
     // The render reading's folds: RepeatPolar, WallpaperFold, LogSphere and CellJitter. A fold with a material stride or
     // variant count also writes the delta a later shape's material takes (mapCore's parityMaterialDelta).
@@ -82,7 +79,8 @@ public sealed partial class SdfFieldEvaluator {
     // SDF_OP_WALLPAPER_FOLD: the in-plane point reduced to its lattice cell and folded by the group's in-cell isometry
     // (SdfWallpaperFold.Fold's statement, in fixed point); the cell key strides the material.
     private static FixedVector3 WallpaperFold(in CompiledInstruction instruction, FixedVector3 localPosition, ref int materialDelta) {
-        var group = (SdfWallpaperGroup)instruction.Shape;
+        var group = ((SdfWallpaperGroup)instruction.Shape);
+
         var (axisA, axisB) = (((instruction.Blend == ((uint)Puck.SignedDistance.SdfPlane.YZ)) ? 1 : 0), ((instruction.Blend == ((uint)Puck.SignedDistance.SdfPlane.XY)) ? 1 : 2));
         var point = new FixedVector2(X: localPosition[axisA], Y: localPosition[axisB]);
         var cell = new FixedVector2(X: instruction.Data0X, Y: instruction.Data0Y);
@@ -189,6 +187,7 @@ public sealed partial class SdfFieldEvaluator {
 
         if (group == SdfWallpaperGroup.P6) {
             var sector = FixedQ4816.Floor(value: (FixedQ4816.Atan2(x: r.X, y: r.Y) * (Three / FixedQ4816.Pi)));
+
             var (sin, cos) = FixedQ4816.SinCos(angle: -(sector * (FixedQ4816.Pi / Three)));
 
             return new FixedVector2(X: ((cos * r.X) - (sin * r.Y)), Y: ((sin * r.X) + (cos * r.Y)));
@@ -236,6 +235,7 @@ public sealed partial class SdfFieldEvaluator {
         var shell = FixedQ4816.Round(value: (logRadius * instruction.Data0Z));
         var shellScale = Exp(value: (shell * instruction.Data0X));
         var folded = (localPosition / shellScale);
+
         var (sin, cos) = FixedQ4816.SinCos(angle: (shell * instruction.Data0Y));
 
         distanceScale *= shellScale;
@@ -248,69 +248,38 @@ public sealed partial class SdfFieldEvaluator {
         var spacing = Vector(instruction: instruction);
         var inverseSpacing = Vector1(instruction: instruction);
         var cell = FixedVector3.Round(value: FixedVector3.Multiply(left: localPosition, right: inverseSpacing));
-        var cellX = unchecked((uint)(cell.X.Value >> FixedQ4816.FractionBitCount));
-        var cellY = unchecked((uint)(cell.Y.Value >> FixedQ4816.FractionBitCount));
-        var cellZ = unchecked((uint)(cell.Z.Value >> FixedQ4816.FractionBitCount));
-        var seed = instruction.Shape;
-        var (seedX, seedY, seedZ) = (seed, unchecked(seed * Pcg3dLatticeNoise.HashStreamA), unchecked(seed * Pcg3dLatticeNoise.HashStreamB));
-        var (keyX, keyY, keyZ) = ((cellX ^ seedX), (cellY ^ seedY), (cellZ ^ seedZ));
-        var h0 = Pcg3dLatticeNoise.Pcg3d(x: keyX, y: keyY, z: keyZ);
-        FixedVector3 r0;
+        var cellX = (cell.X.Value >> FixedQ4816.FractionBitCount);
+        var cellY = (cell.Y.Value >> FixedQ4816.FractionBitCount);
+        var cellZ = (cell.Z.Value >> FixedQ4816.FractionBitCount);
 
-        switch ((SdfNoiseFlavor)instruction.Blend) {
-            case SdfNoiseFlavor.Blue: {
-                    var (ux, uy, uz) = (unchecked(cellX + seedX), unchecked(cellY + seedY), unchecked(cellZ + seedZ));
+        SdfCellJitterMath.CellTransform(
+            cellX: cellX,
+            cellY: cellY,
+            cellZ: cellZ,
+            amount: instruction.Data0W,
+            seed: instruction.Shape,
+            tumble: instruction.Data1W,
+            materialVariants: instruction.Material,
+            flavor: ((SdfNoiseFlavor)instruction.Blend),
+            centerOffset: out var centerOffset,
+            rotation: out var rotation,
+            materialDelta: out var cellMaterialDelta
+        );
 
-                    r0 = new FixedVector3(
-                        X: Fraction(hash: unchecked(((ux * R3Alpha1) + (uy * R3Alpha2)) + (uz * R3Alpha3))),
-                        Y: Fraction(hash: unchecked(((ux * R3Alpha2) + (uy * R3Alpha3)) + (uz * R3Alpha1))),
-                        Z: Fraction(hash: unchecked(((ux * R3Alpha3) + (uy * R3Alpha1)) + (uz * R3Alpha2)))
-                    );
-                    break;
-                }
-            case SdfNoiseFlavor.Gaussian: {
-                    var g1 = Pcg3dLatticeNoise.Pcg3d(x: (keyX ^ Pcg3dLatticeNoise.HashStreamA), y: (keyY ^ Pcg3dLatticeNoise.HashStreamA), z: (keyZ ^ Pcg3dLatticeNoise.HashStreamA));
-                    var g2 = Pcg3dLatticeNoise.Pcg3d(x: (keyX ^ Pcg3dLatticeNoise.HashStreamB), y: (keyY ^ Pcg3dLatticeNoise.HashStreamB), z: (keyZ ^ Pcg3dLatticeNoise.HashStreamB));
-
-                    r0 = new FixedVector3(
-                        X: (((Fraction(hash: h0.X) + Fraction(hash: g1.X)) + Fraction(hash: g2.X)) / Three),
-                        Y: (((Fraction(hash: h0.Y) + Fraction(hash: g1.Y)) + Fraction(hash: g2.Y)) / Three),
-                        Z: (((Fraction(hash: h0.Z) + Fraction(hash: g1.Z)) + Fraction(hash: g2.Z)) / Three)
-                    );
-                    break;
-                }
-            default: {
-                    r0 = new FixedVector3(X: Fraction(hash: h0.X), Y: Fraction(hash: h0.Y), Z: Fraction(hash: h0.Z));
-                    break;
-                }
-        }
-
-        var folded = (localPosition - FixedVector3.Multiply(left: spacing, right: cell));
-        var half = new FixedVector3(X: Half, Y: Half, Z: Half);
-
-        folded -= ((r0 - half) * instruction.Data0W);
+        var folded = ((localPosition - FixedVector3.Multiply(left: spacing, right: cell)) - centerOffset);
 
         if (instruction.Data1W > FixedQ4816.Zero) {
-            var h1 = Pcg3dLatticeNoise.Pcg3d(x: (keyX ^ Pcg3dLatticeNoise.HashTumble), y: (keyY ^ Pcg3dLatticeNoise.HashTumble), z: (keyZ ^ Pcg3dLatticeNoise.HashTumble));
-            var zz = ((Two * Fraction(hash: h1.X)) - FixedQ4816.One);
-            var rr = FixedQ4816.Sqrt(value: FixedQ4816.Max(x: FixedQ4816.Zero, y: (FixedQ4816.One - (zz * zz))));
-            var (sinPhi, cosPhi) = FixedQ4816.SinCos(angle: (FixedQ4816.Tau * Fraction(hash: h1.Y)));
-            var (sinHalf, cosHalf) = FixedQ4816.SinCos(angle: (Half * ((Fraction(hash: h1.Z) * instruction.Data1W) * FixedQ4816.Pi)));
-            var rotation = new FixedQuaternion(X: ((rr * cosPhi) * sinHalf), Y: ((rr * sinPhi) * sinHalf), Z: (zz * sinHalf), W: cosHalf);
-
             folded = rotation.RotateInverse(vector: folded);
         }
+
         if (instruction.Material != 0) {
-            materialDelta = ((int)(h0.Z % ((uint)instruction.Material)));
+            materialDelta = cellMaterialDelta;
         }
 
         return folded;
     }
-    // A hash's value in [0, 1): its top sixteen bits as Q48.16 ticks, the kernel's (float)hash * 2^-32 on the grid.
-    private static FixedQ4816 Fraction(uint hash) => FixedQ4816.FromRawBits(value: ((long)(hash >> 16)));
     // e^value through the base-two kernel: 2^(value·log2 e), zero far below and the carrier's ceiling far above.
     private static FixedQ4816 Exp(FixedQ4816 value) => FixedQ4816.Exp2(value: (value * Log2E));
-
     // SDF_OP_LANE_ERODE under no dynamic slot: every lane reads zero. The erosion the next shape takes, in world units,
     // or null when the shape is skipped outright (t at or past one).
     private static FixedQ4816? LaneErodeAmount(in CompiledInstruction instruction, FixedVector3 localPosition) {

@@ -20,6 +20,19 @@ public enum GeneratorMode : byte {
     /// <summary>Each entry may be drawn at most once per pass; a set whose entries are all drawn clears its mask and
     /// draws again from the full set, deterministically, in the same emission — the shuffle bag.</summary>
     RestartOnExhaustion,
+
+    /// <summary>Draws follow the deterministic low-discrepancy additive recurrence (<see cref="Puck.Maths.LowDiscrepancy.R1"/>
+    /// in one dimension, <see cref="Puck.Maths.LowDiscrepancy.R2"/> in two dimensions), seeded from the site's seed and
+    /// indexed by its persisted <see cref="StateRow.DrawCursor"/> (one advance per draw, no drawn masks). By the
+    /// Three-Distance Theorem, every weighted outcome or subinterval of probability <c>p</c> is hit with bounded gaps,
+    /// eliminating long dry streaks while keeping exact marginal proportions.</summary>
+    LowDiscrepancy,
+
+    /// <summary>Draws follow the base-two Sobol digital <c>(0, m, 2)</c>-net (<see cref="Puck.Maths.DigitalNetSampler"/>)
+    /// re-indexed by <see cref="Puck.Maths.StratifiedShuffle"/> with a site-derived digital shift, indexed by the site's
+    /// persisted <see cref="StateRow.DrawCursor"/> (one advance per draw, no drawn masks). Every aligned dyadic block of
+    /// <c>2^m</c> draws places exactly one point in every dyadic stratum of measure <c>2^-m</c>.</summary>
+    Stratified,
 }
 /// <summary>One weighted alternative of a <see cref="GeneratorContext"/>: the token it emits, its relative
 /// weight, and the context the walk moves into after it is picked. The authored <see cref="Next"/> is what makes this
@@ -98,6 +111,15 @@ public enum GeneratorSource : byte {
     /// an exhausting mode through the site's one <see cref="StateRow.DrawnMasks"/> mask exactly as a weighted numeric
     /// source is; two advances per draw, plus the rare exact wide draw a weighted numeric source takes.</summary>
     SymmetryOrbit,
+
+    /// <summary>One two-dimensional point over the closed integer square
+    /// <c>[<see cref="StateGenerator.RangeMin"/>, <see cref="StateGenerator.RangeMax"/>]²</c>, packed as an
+    /// <see cref="CellKind.Int"/> <see cref="ExpressionOp.Pair"/> (read with <c>pairX</c> and <c>pairY</c>). Under
+    /// <see cref="GeneratorMode.WithReplacement"/> it draws two independent uniform coordinates; under
+    /// <see cref="GeneratorMode.LowDiscrepancy"/> it samples <see cref="Puck.Maths.LowDiscrepancy.R2"/>; under
+    /// <see cref="GeneratorMode.Stratified"/> it samples the two-dimensional <c>(0, m, 2)</c>-net via
+    /// <see cref="Puck.Maths.DigitalNetSampler.SamplePlane"/> and <see cref="Puck.Maths.StratifiedShuffle"/>.</summary>
+    UniformPlane,
 }
 /// <summary>One numeric outcome of a <see cref="GeneratorSource.WeightedNumeric"/> source: the raw value it
 /// writes and its relative weight — the numeric twin of <see cref="GeneratorAlternative"/>, minus
@@ -266,16 +288,27 @@ public sealed record StateGenerator(
     /// ignored.</summary>
     public const int DefaultBound = 1;
 
-    /// <summary>Determines whether a source of <paramref name="source"/> shape may exhaust — carry a
-    /// <see cref="GeneratorMode"/> other than <see cref="GeneratorMode.WithReplacement"/> and persist drawn masks
-    /// on its site.</summary>
+    /// <summary>Determines whether <paramref name="mode"/> consumes entries without replacement and therefore persists
+    /// drawn masks on its site.</summary>
+    /// <param name="mode">The generator mode.</param>
+    /// <returns><see langword="true"/> for <see cref="GeneratorMode.WithoutReplacement"/> and
+    /// <see cref="GeneratorMode.RestartOnExhaustion"/>.</returns>
+    public static bool IsExhausting(GeneratorMode mode) => (mode is GeneratorMode.WithoutReplacement or GeneratorMode.RestartOnExhaustion);
+    /// <summary>Determines whether <paramref name="mode"/> draws from an evenly spread low-discrepancy or stratified
+    /// sequence indexed by the site's cursor rather than a pseudorandom PCG stream.</summary>
+    /// <param name="mode">The generator mode.</param>
+    /// <returns><see langword="true"/> for <see cref="GeneratorMode.LowDiscrepancy"/> and
+    /// <see cref="GeneratorMode.Stratified"/>.</returns>
+    public static bool IsSpread(GeneratorMode mode) => (mode is GeneratorMode.LowDiscrepancy or GeneratorMode.Stratified);
+    /// <summary>Determines whether a source of <paramref name="source"/> shape may exhaust — carry an exhausting
+    /// <see cref="GeneratorMode"/> and persist drawn masks on its site.</summary>
     /// <param name="source">The source shape.</param>
     /// <returns><see langword="true"/> for the three alias-table shapes, <see cref="GeneratorSource.Markov"/>,
     /// <see cref="GeneratorSource.WeightedNumeric"/> and <see cref="GeneratorSource.SymmetryOrbit"/>.</returns>
     public static bool Exhausts(GeneratorSource source) => (source is GeneratorSource.Markov or GeneratorSource.WeightedNumeric or GeneratorSource.SymmetryOrbit);
     /// <summary>Returns how many drawn masks a site drawing from <paramref name="generator"/> persists: one per
     /// context for an exhausting Markov walk, one for an exhausting weighted numeric or symmetry orbit source, and
-    /// none for a source that never exhausts.</summary>
+    /// none for a source or mode that never exhausts.</summary>
     /// <param name="generator">The site's resolved source.</param>
     /// <returns>The mask count.</returns>
     public static int MaskCount(StateGenerator generator) {
@@ -283,7 +316,7 @@ public sealed record StateGenerator(
 
         if (
             !Exhausts(source: generator.Source) ||
-            (generator.Mode == GeneratorMode.WithReplacement)
+            !IsExhausting(mode: generator.Mode)
         ) {
             return 0;
         }

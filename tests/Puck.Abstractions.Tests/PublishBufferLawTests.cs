@@ -113,7 +113,7 @@ public sealed class PublishBufferLawTests {
         buffer.Publish(value: default);
         var slots = Columns(arena: Arena(buffer: buffer));
 
-        foreach (Array column in slots) {
+        foreach (var column in slots) {
             Assert.Equal(expected: 0L, actual: Pending(column: column));
         }
     }
@@ -346,7 +346,9 @@ public sealed class PublishBufferLawTests {
     private const System.Reflection.BindingFlags Private = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
 
     private static object Arena<T>(PublishBuffer<T> buffer) => typeof(PublishBuffer<T>).GetField(bindingAttr: Private, name: "m_arena")!.GetValue(obj: buffer)!;
-    private static Array Columns(object arena) => ((Array)arena.GetType().GetField(bindingAttr: Private, name: "m_slots")!.GetValue(obj: arena)!);
+    private static Array[] Columns(object arena) => [.. ((Array)arena.GetType().GetField(bindingAttr: Private, name: "m_columns")!.GetValue(obj: arena)!)
+        .Cast<object>()
+        .Select(selector: static column => (Array)column.GetType().GetFields(bindingAttr: Private).Single(predicate: static field => field.FieldType.IsArray).GetValue(obj: column)!)];
     private static long Pending(Array column) {
         var slot = column.GetValue(index: 0)!;
 

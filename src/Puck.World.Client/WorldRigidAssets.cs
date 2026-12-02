@@ -45,10 +45,18 @@ public sealed partial class WorldRigidAssets {
     private readonly List<(int Copy, SdfVolume Volume)> m_rootVolumes = [];
     private int[] m_rootVolumeSlots = [];
     private bool m_volumesDirty = true;
+
     private bool m_hasBodyVolumes;
     private long m_volumesRevision;
     private long m_poseRevision;
+
     private readonly List<SdfMeshInstance> m_copies = [];
+    private readonly WorldProceduralAssets m_procedural = new();
+
+    private int m_tailCount;
+    private long m_emittedTemplateVersion;
+    private Vector3 m_lastProceduralViewer;
+
     private readonly Dictionary<int, WorldPickTarget> m_targets = [];
     private readonly List<WorldCreationInstances.BodyStamp> m_bodies = [];
     private readonly HashSet<int> m_liveBodies = [];
@@ -64,7 +72,6 @@ public sealed partial class WorldRigidAssets {
         public int Epoch = -1;
 
         public int CarryEpoch;
-
         // The occupant the copy was last packed for and its stamp, which tell a new occupant of the body's population
         // slot from the one before (WorldRigidAssets.Transitions); null before the first pack.
         public WorldEntityAddress? Occupant;
@@ -196,6 +203,7 @@ public sealed partial class WorldRigidAssets {
         m_wakeAll = true;
         CopiesChanged();
         var hasBodyVolumes = false;
+
         foreach (var body in bodies) {
             if (IsRigid(creation: body.Creation, look: body.Look)) {
                 _ = m_bodyAt.TryAdd(key: body.BodyIndex, value: m_bodies.Count);
@@ -214,11 +222,41 @@ public sealed partial class WorldRigidAssets {
         m_bodySlotCount = m_slotCount;
         var copyCount = (m_bodies.Count + m_staticCopies.Count);
 
-        // The remnants come off the tail first, so no body or static copy is laid out on a remnant's row.
+        // The tail (remnants + streamed procedural copies) comes off first so no body or static copy sits on a tail row.
+        if (m_tailCount > 0) {
+            var keep = Math.Max(val1: 0, val2: (m_copies.Count - m_tailCount));
+
+            m_copies.RemoveRange(index: keep, count: (m_copies.Count - keep));
+            m_tailCount = 0;
+        }
         while ((m_copies.Count > 0) && m_remnants.Contains(item: m_copies[^1])) { m_copies.RemoveAt(index: (m_copies.Count - 1)); }
         while (m_copies.Count < copyCount) { m_copies.Add(item: new SdfMeshInstance(0, new object(), new DynamicTransform(Position: Vector3.Zero, Orientation: Quaternion.Identity), 1, IsDynamic: true)); }
         if (m_copies.Count > copyCount) { m_copies.RemoveRange(copyCount, (m_copies.Count - copyCount)); }
-        SeatRemnants();
+        SeatTail();
+    }
+
+    /// <summary>Gets whether background procedural scatter cells remain pending.</summary>
+    public bool HasPendingProceduralCells => m_procedural.HasPendingCells;
+
+    /// <summary>Advances streamed procedural scatter cells for <paramref name="viewerPosition"/> and seats updated copies.</summary>
+    public void UpdateProcedural(WorldDefinition definition, WorldStateMirror? mirror, Vector3 viewerPosition, bool synchronous = false) {
+        m_lastProceduralViewer = viewerPosition;
+
+        if (m_procedural.Update(
+            definition: definition,
+            mirror: mirror,
+            resolveTemplate: ResolveProceduralTemplate,
+            synchronous: synchronous,
+            templateVersion: m_emittedTemplateVersion,
+            viewerPosition: viewerPosition
+        )) {
+            SeatTail();
+        }
+    }
+    /// <summary>Queues newly needed procedural cells when the viewer camera moves without mutating active copies mid-frame.</summary>
+    public void NoteProceduralViewer(WorldDefinition definition, WorldStateMirror? mirror, Vector3 viewerPosition) {
+        m_lastProceduralViewer = viewerPosition;
+        m_procedural.NoteViewerPosition(definition: definition, mirror: mirror, viewerPosition: viewerPosition);
     }
     /// <summary>Emits each local template once. Body membership and styling do not affect this program.</summary>
     public void Emit(SdfProgramBuilder builder, WorldBakedColors colors, int slotBase, PackedFontAtlasCatalog? text, WorldPickMapBuilder picks, WorldShapeIsolation? isolation = null) {
@@ -254,7 +292,7 @@ public sealed partial class WorldRigidAssets {
             }
             picks.Instances(first, builder.InstanceCount, scratch.Target);
         }
-        EmitStaticAssets(builder: builder, colors: colors, picks: picks, isolation: isolation, text: text);
+        EmitStaticAssets(builder: builder, colors: colors, isolation: isolation, picks: picks, text: text);
     }
 
     // Keep the closure-bearing rebuild out of the retained-template path.
@@ -306,9 +344,11 @@ public sealed partial class WorldRigidAssets {
     private readonly List<int> m_changedBodies = [];
     private readonly WorldLeaseWatch m_stateWatch = new();
     private readonly List<int> m_changedCopies = [];
+
     private long m_copiesRevision;
     private IWorldStampSource? m_packedSource;
     private IReadOnlyList<WorldPortalStraddle.Door>? m_packedDoors;
+
     private int m_packedSlotBase = -1;
 
     /// <summary>Gets the indices into <see cref="Copies"/> of the body copies whose row the latest <see cref="Pack"/>
@@ -324,6 +364,7 @@ public sealed partial class WorldRigidAssets {
         m_copiesRevision++;
         m_changedCopies.Clear();
     }
+
     /// <summary>Gets the number of bodies the latest <see cref="Pack"/> read: every rigid body on a pack that owes them
     /// all, otherwise only those something woke.</summary>
     public int VisitCount { get; private set; }
@@ -363,7 +404,7 @@ public sealed partial class WorldRigidAssets {
                 m_rootVolumes.Clear();
                 m_volumesDirty = true;
             }
-            PackTemplates(transforms: transforms, slotBase: slotBase);
+            PackTemplates(slotBase: slotBase, transforms: transforms);
             m_awake.Clear();
             for (var index = 0; (index < m_bodies.Count); index++) {
                 anyMoved |= PackBody(deltaSeconds: deltaSeconds, doors: doors, index: index, slotBase: slotBase, source: source, volumes: true);
@@ -374,7 +415,7 @@ public sealed partial class WorldRigidAssets {
             // A body its pack keeps awake goes into the set again, so the visits are taken first.
             var count = m_awake.Drain(members: ref m_visits);
 
-            foreach (var index in m_visits.AsSpan(start: 0, length: count)) {
+            foreach (var index in m_visits.AsSpan(length: count, start: 0)) {
                 if (index < m_bodies.Count) {
                     anyMoved |= PackBody(deltaSeconds: deltaSeconds, doors: doors, index: index, slotBase: slotBase, source: source, volumes: false);
                 }
@@ -389,6 +430,7 @@ public sealed partial class WorldRigidAssets {
             m_poseRevision++;
         }
     }
+
     // Reads one body into its copy's row, rewritten in place. Returns whether the row changed. The root volumes are
     // gathered only on a pack that reads every body, since what they hold moves only with the roster or the isolation.
     private bool PackBody(int index, IWorldStampSource source, int slotBase, float deltaSeconds, IReadOnlyList<WorldPortalStraddle.Door> doors, bool volumes) {
@@ -464,6 +506,7 @@ public sealed partial class WorldRigidAssets {
 
         return changed;
     }
+
     /// <summary>Returns whether this live body is represented by a rigid copy.</summary>
     public bool ContainsBody(int body) => m_liveBodies.Contains(item: body);
     /// <summary>Resolves a rigid body's authored part in its current root pose.</summary>

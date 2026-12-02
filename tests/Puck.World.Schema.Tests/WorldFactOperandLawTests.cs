@@ -303,7 +303,7 @@ public sealed class RecordingWorldFacts : IStateReader, IWorldFacts {
     public Fact Read(BodyKinematicsOperand operand) => Unserved();
     public Fact Read(GroupMemberOperand operand) => Unserved();
     /// <inheritdoc/>
-    public Fact Read(WorldNetOperand operand) => Unserved();
+    public Fact Read(NetOperand operand) => Unserved();
     /// <inheritdoc/>
     public Fact Read(EngagedOperand operand) => Unserved();
     public Fact Read(BodyStateOperand operand) => Unserved();

@@ -39,6 +39,7 @@ internal sealed class FakeGpuDevice :
     IGpuTimestampFactory {
     private readonly bool m_countCalls;
     private readonly bool m_holdFences;
+    private readonly bool m_mappedBuffers;
 
     // The queue order of held fences' submissions, and the latest one a wait has completed: one queue completes its
     // submissions in order, so a wait completes every submission made before the one it waits on.
@@ -71,11 +72,14 @@ internal sealed class FakeGpuDevice :
     /// <param name="clock">The clock the device hands its background work (<see cref="IGpuDeviceContext.Time"/>), which a
     /// law steps by frames so the frames it drives decide when background work lands; <see langword="null"/> for the
     /// host's.</param>
-    public FakeGpuDevice(bool countCalls = false, bool holdFences = false, bool trackObjects = false, GpuObjectNaming? naming = null, TimeProvider? clock = null) {
+    /// <param name="mappedBuffers">Whether <see cref="IGpuBufferFactory.TryCreateMapped"/> returns a fake mapped
+    /// buffer rather than <see langword="null"/>.</param>
+    public FakeGpuDevice(bool countCalls = false, bool holdFences = false, bool trackObjects = false, GpuObjectNaming? naming = null, TimeProvider? clock = null, bool mappedBuffers = false) {
         Clock = (clock ?? TimeProvider.System);
         m_countCalls = countCalls;
         m_naming = (naming ?? GpuObjectNaming.Off);
         m_holdFences = holdFences;
+        m_mappedBuffers = mappedBuffers;
         m_trackObjects = trackObjects;
         Services = new GpuDeviceServices {
             Bindings = this,
@@ -312,6 +316,12 @@ internal sealed class FakeGpuDevice :
             m_pushed = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(source: data);
         }
         Hit(key: "IGpuRecorder.PushConstants");
+    }
+    void IGpuRecorder.PushIndex(nint commandBufferHandle, GpuBindPoint bindPoint, nint pipelineLayoutHandle, GpuShaderStage stageFlags, uint index) {
+        if (Draws is not null) {
+            m_pushed = index;
+        }
+        Hit(key: "IGpuRecorder.PushIndex");
     }
     void IGpuRecorder.BindVertexBuffer(nint commandBufferHandle, nint bufferHandle, ulong sizeBytes, uint strideBytes) => Hit(key: "IGpuRecorder.BindVertexBuffer");
     void IGpuRecorder.BindIndexBuffer(nint commandBufferHandle, nint bufferHandle, ulong offsetBytes, ulong sizeBytes, GpuIndexFormat format) => Hit(key: "IGpuRecorder.BindIndexBuffer");
@@ -708,11 +718,24 @@ internal sealed class FakeGpuDevice :
             )
         );
     }
-    // The fake backs no buffer a chunk at a time, so every region it serves takes an ordinary destination.
+    // The fake backs no buffer a chunk at a time unless opted in, so regions it serves normally take an ordinary destination.
     IGpuMappedBuffer? IGpuBufferFactory.TryCreateMapped(ulong reservedBytes, GpuBufferUsage usage, in GpuObjectName name) {
         Hit(key: "IGpuBufferFactory.TryCreateMapped");
+        if (!m_mappedBuffers) { return null; }
 
-        return null;
+        var created = new MappedBuffer(
+            creation: Track(kind: "mapped buffer"),
+            gpu: this,
+            sizeBytes: reservedBytes
+        );
+
+        m_naming.Name(
+            handle: created.BufferHandle,
+            kind: GpuObjectKind.Buffer,
+            name: in name
+        );
+
+        return created;
     }
     ulong IGpuBufferFactory.MappedChunkBytes {
         get {
@@ -984,6 +1007,18 @@ internal sealed class FakeGpuDevice :
             ? ((nint)(20 + ordinal))
             : 0))]);
 
+    private sealed class MappedBuffer(FakeGpuDevice gpu, Creation? creation, ulong sizeBytes) : IGpuMappedBuffer {
+        public nint BufferHandle => (gpu.DistinctBuffers ? (creation?.Handle ?? 3) : 3);
+        public ulong ChunkBytes => ((ulong)GpuBufferPages.MinimumPageBytes);
+        public ulong MappedBytes => 0UL;
+        public GpuBufferPages Pages { get; } = new(bytes: checked((long)Math.Max(sizeBytes, sizeof(uint))), writable: false);
+        public ulong SizeBytes => sizeBytes;
+        public ulong SpareBytes => 0UL;
+
+        public void Dispose() => creation?.Release();
+        public void Map(ulong offset, ulong bytes) { }
+        public GpuMappedRelease Unmap(ulong offset, ulong bytes) => GpuMappedRelease.None;
+    }
     private sealed class Resource(FakeGpuDevice gpu, Creation? creation = null, uint width = 1, uint height = 1, ulong sizeBytes = 0, IReadOnlyList<nint>? groupLayouts = null, nint imageHandle = 4, nint imageViewHandle = 5, GpuObjectName readbackName = default) :
         IGpuCommandPool,
         IGpuComputePipeline,

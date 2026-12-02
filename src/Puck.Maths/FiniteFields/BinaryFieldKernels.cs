@@ -414,6 +414,7 @@ public static class BinaryFieldKernels {
 
         return (power == indeterminate);
     }
+
     /// <summary>Determines whether the instruction set a region-scaling rung is built on is available on the current machine.</summary>
     /// <param name="tier">The rung to test.</param>
     /// <returns><see langword="true"/> when the rung may be executed; otherwise <see langword="false"/>.</returns>
@@ -435,6 +436,7 @@ public static class BinaryFieldKernels {
             BinaryFieldRegionTier.Scalar => true,
             _ => false,
         };
+
     /// <summary>Multiplies two reduced field elements.</summary>
     /// <typeparam name="T">The packed element carrier.</typeparam>
     /// <param name="left">The reduced left operand.</param>
@@ -501,6 +503,7 @@ public static class BinaryFieldKernels {
             tail: tail
         );
     }
+
     /// <summary>Scales a region of byte-wide field elements through the Galois-field affine transform at one vector width.</summary>
     /// <typeparam name="TLanes">The vector width.</typeparam>
     /// <typeparam name="TBytes">The byte vector at that width.</typeparam>
@@ -567,15 +570,16 @@ public static class BinaryFieldKernels {
             degree: degree,
             tail: tail
         );
-    }    /// <summary>Scales a region of packed field elements one element at a time.</summary>
-         /// <typeparam name="T">The packed element carrier.</typeparam>
-         /// <param name="destination">The region to write, whose length matches <paramref name="source"/>.</param>
-         /// <param name="source">The reduced region to scale.</param>
-         /// <param name="scalar">The reduced element to scale by.</param>
-         /// <param name="accumulate"><see langword="true"/> to add the scaled region into the destination; <see langword="false"/> to overwrite it.</param>
-         /// <param name="degree">The field's degree.</param>
-         /// <param name="tail">The modulus tail.</param>
-         /// <remarks>The reference rung. It queries no instruction-set support, runs at every carrier and degree, and is what every vector rung is compared against.</remarks>
+    }
+    /// <summary>Scales a region of packed field elements one element at a time.</summary>
+    /// <typeparam name="T">The packed element carrier.</typeparam>
+    /// <param name="destination">The region to write, whose length matches <paramref name="source"/>.</param>
+    /// <param name="source">The reduced region to scale.</param>
+    /// <param name="scalar">The reduced element to scale by.</param>
+    /// <param name="accumulate"><see langword="true"/> to add the scaled region into the destination; <see langword="false"/> to overwrite it.</param>
+    /// <param name="degree">The field's degree.</param>
+    /// <param name="tail">The modulus tail.</param>
+    /// <remarks>The reference rung. It queries no instruction-set support, runs at every carrier and degree, and is what every vector rung is compared against.</remarks>
     public static void MultiplyAccumulateRegionScalar<T>(Span<T> destination, ReadOnlySpan<T> source, T scalar, bool accumulate, int degree, T tail) where T : IBinaryInteger<T>, IUnsignedNumber<T> {
         var count = destination.Length;
 
@@ -800,20 +804,22 @@ public static class BinaryFieldKernels {
             degree: degree,
             tail: tail
         );
-    }    /// <summary>Reduces a two-limb product modulo <c>t^degree + tail</c>.</summary>
-         /// <typeparam name="T">The packed element carrier.</typeparam>
-         /// <param name="low">The product's low limb.</param>
-         /// <param name="high">The product's high limb.</param>
-         /// <param name="degree">The field's degree.</param>
-         /// <param name="tail">The modulus tail.</param>
-         /// <returns>The unique representative of the product's class whose degree is below <paramref name="degree"/>.</returns>
-         /// <remarks>
-         /// The iterated tail fold. Because <c>t^degree</c> is congruent to the tail, the part of the value at or above
-         /// <c>t^degree</c> can be multiplied by the tail and folded back down; the tail's degree is strictly below the
-         /// field's, so the folded part's degree strictly decreases and the loop always halts. Nothing is precomputed, so
-         /// there is no constant that could be derived differently on two paths, and the iteration count depends only on
-         /// the operand values rather than on which multiplication tier produced them.
-         /// </remarks>
+    }
+
+    /// <summary>Reduces a two-limb product modulo <c>t^degree + tail</c>.</summary>
+    /// <typeparam name="T">The packed element carrier.</typeparam>
+    /// <param name="low">The product's low limb.</param>
+    /// <param name="high">The product's high limb.</param>
+    /// <param name="degree">The field's degree.</param>
+    /// <param name="tail">The modulus tail.</param>
+    /// <returns>The unique representative of the product's class whose degree is below <paramref name="degree"/>.</returns>
+    /// <remarks>
+    /// The iterated tail fold. Because <c>t^degree</c> is congruent to the tail, the part of the value at or above
+    /// <c>t^degree</c> can be multiplied by the tail and folded back down; the tail's degree is strictly below the
+    /// field's, so the folded part's degree strictly decreases and the loop always halts. Nothing is precomputed, so
+    /// there is no constant that could be derived differently on two paths, and the iteration count depends only on
+    /// the operand values rather than on which multiplication tier produced them.
+    /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static T ReduceWide<T>(T low, T high, int degree, T tail) where T : IBinaryInteger<T>, IUnsignedNumber<T> {
         var width = CarrierBitCount<T>();
@@ -1123,9 +1129,9 @@ public static class BinaryFieldKernels {
         );
 
         return
-            TryMultiplyAccumulateRegionByteRung<VectorLanes512, Vector512<byte>>(accumulate: accumulate, degree: degree, destination: narrowDestination, scalar: narrowScalar, source: narrowSource, tail: narrowTail) ||
+            (TryMultiplyAccumulateRegionByteRung<VectorLanes512, Vector512<byte>>(accumulate: accumulate, degree: degree, destination: narrowDestination, scalar: narrowScalar, source: narrowSource, tail: narrowTail) ||
             TryMultiplyAccumulateRegionByteRung<VectorLanes256, Vector256<byte>>(accumulate: accumulate, degree: degree, destination: narrowDestination, scalar: narrowScalar, source: narrowSource, tail: narrowTail) ||
-            TryMultiplyAccumulateRegionByteRung<VectorLanes128, Vector128<byte>>(accumulate: accumulate, degree: degree, destination: narrowDestination, scalar: narrowScalar, source: narrowSource, tail: narrowTail);
+            TryMultiplyAccumulateRegionByteRung<VectorLanes128, Vector128<byte>>(accumulate: accumulate, degree: degree, destination: narrowDestination, scalar: narrowScalar, source: narrowSource, tail: narrowTail));
     }
     /// <summary>Runs one vector width's byte-wide rungs, the affine transform before the nibble split, when the region earns their setup.</summary>
     /// <typeparam name="TLanes">The vector width's lane operations.</typeparam>
@@ -1186,9 +1192,9 @@ public static class BinaryFieldKernels {
         );
 
         return
-            TryMultiplyAccumulateRegionWideRung<VectorLanes512, Vector512<byte>>(accumulate: accumulate, degree: degree, destination: wideDestination, scalar: wideScalar, source: wideSource, tail: wideTail) ||
+            (TryMultiplyAccumulateRegionWideRung<VectorLanes512, Vector512<byte>>(accumulate: accumulate, degree: degree, destination: wideDestination, scalar: wideScalar, source: wideSource, tail: wideTail) ||
             TryMultiplyAccumulateRegionWideRung<VectorLanes256, Vector256<byte>>(accumulate: accumulate, degree: degree, destination: wideDestination, scalar: wideScalar, source: wideSource, tail: wideTail) ||
-            TryMultiplyAccumulateRegionWideRung<VectorLanes128, Vector128<byte>>(accumulate: accumulate, degree: degree, destination: wideDestination, scalar: wideScalar, source: wideSource, tail: wideTail);
+            TryMultiplyAccumulateRegionWideRung<VectorLanes128, Vector128<byte>>(accumulate: accumulate, degree: degree, destination: wideDestination, scalar: wideScalar, source: wideSource, tail: wideTail));
     }
     /// <summary>Runs one vector width's sixteen-bit affine rung when the region earns its four matrices.</summary>
     /// <typeparam name="TLanes">The vector width's lane operations.</typeparam>
@@ -1225,7 +1231,7 @@ public static class BinaryFieldKernels {
     /// <returns>The rung; <see cref="BinaryFieldRegionTier"/> numbers each width's split rung before its affine rung, narrowest width first.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static BinaryFieldRegionTier RegionTier(bool affine, int byteCount) =>
-        (BinaryFieldRegionTier)((2 * BitOperations.Log2(value: ((uint)byteCount) / 16u)) + (affine ? 2 : 1));
+        ((BinaryFieldRegionTier)((2 * BitOperations.Log2(value: (((uint)byteCount) / 16u))) + (affine ? 2 : 1)));
     /// <summary>Builds the four bit matrices that the Galois-field affine transform applies to scale a sixteen-bit field element.</summary>
     /// <param name="scalar">The reduced element to scale by.</param>
     /// <param name="degree">The field's degree, which is at most sixteen.</param>

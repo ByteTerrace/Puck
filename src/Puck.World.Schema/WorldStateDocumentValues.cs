@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization.Metadata;
 using Puck.Assets.Documents;
 using Puck.Maths;
 
@@ -38,6 +39,7 @@ public sealed class WorldLiveValues(Func<ArenaTime> clock, Lock? gate = null) {
     // hands back the same copies. Sound because a document value never changes once built (records with init members,
     // immutable holders, lists no composition mutates in place).
     internal Dictionary<object, object> Bound { get; private set; } = new(comparer: ReferenceEqualityComparer.Instance);
+
     // The memo the next bind fills while it reads Bound, empty: the two trade places at each bind, so a delivery
     // binds into storage the bind before last grew rather than a new table.
     private Dictionary<object, object> Spare { get; set; } = new(comparer: ReferenceEqualityComparer.Instance);
@@ -47,7 +49,6 @@ public sealed class WorldLiveValues(Func<ArenaTime> clock, Lock? gate = null) {
         Spare.Clear();
         return Spare;
     }
-
     // Makes the memo a bind filled the one later binds read, and empties the one it replaces for the bind after.
     internal void Adopt(Dictionary<object, object> kept) {
         var replaced = Bound;
@@ -82,7 +83,8 @@ public static class WorldStateDocumentValues {
     [SideTable("The live binder records the authored object it copied without changing its serialized value.")]
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, object> BindingSources = new();
 
-    internal static object SourceOfBinding(object value) => BindingSources.TryGetValue(value, out var source) ? source : value;
+    internal static object SourceOfBinding(object value) => (BindingSources.TryGetValue(key: value, value: out var source) ? source : value);
+
     // The rows each definition's document values name, collected once per definition. A rewrite can drop a reference
     // (a flattening) but never add one, so a set collected earlier is never missing a row the definition names.
     private static readonly WorldDocumentDerivedTable<HashSet<string>> ReferencedRowSets = new();
@@ -113,8 +115,8 @@ public static class WorldStateDocumentValues {
 
         if (live.Bound.TryGetValue(key: definition, value: out var earlier)) {
             // A definition bound before (one delivered again) answers with the projection it became, allocating nothing.
-            if (!ReferenceEquals(objA: earlier, objB: definition) || (shareUnchanged && !WorldStateReader.TryBoundArena(definition: definition, arena: out _))) {
-                return (WorldDefinition)earlier;
+            if (!ReferenceEquals(objA: earlier, objB: definition) || (shareUnchanged && !WorldStateReader.TryBoundArena(arena: out _, definition: definition))) {
+                return ((WorldDefinition)earlier);
             }
 
             // This owner's own projection, bound again: every value in it is already bound, so it needs only a new
@@ -150,7 +152,7 @@ public static class WorldStateDocumentValues {
         }
 
         var owned = (ReferenceEquals(objA: bound, objB: definition)
-            ? ((shareUnchanged && !WorldStateReader.TryBoundArena(definition: definition, arena: out _)) ? definition : (definition with { }))
+            ? ((shareUnchanged && !WorldStateReader.TryBoundArena(arena: out _, definition: definition)) ? definition : (definition with { }))
             : bound);
 
         if (!ReferenceEquals(objA: owned, objB: definition)) {
@@ -185,7 +187,7 @@ public static class WorldStateDocumentValues {
 
             if ((memo is not null) && ReferenceEquals(objA: memo.Arena, objB: arena)) {
                 ordinal = memo.Ordinal;
-            } else if (arena.Catalog.TryResolve(lane: StateLane.Document, name: row, handle: out var handle)) {
+            } else if (arena.Catalog.TryResolve(handle: out var handle, lane: StateLane.Document, name: row)) {
                 ordinal = handle.Ordinal;
             }
             if (ordinal < 0) {
@@ -202,7 +204,7 @@ public static class WorldStateDocumentValues {
 
             string? text = null;
 
-            if (arena.Keys.TryResolve(name: name, key: out var key) && arena.TryReadLive(rowOrdinal: ordinal, key: key, time: in time, value: out var value)) {
+            if (arena.Keys.TryResolve(key: out var key, name: name) && arena.TryReadLive(key: key, rowOrdinal: ordinal, time: in time, value: out var value)) {
                 text = value.Kind switch {
                     CellKind.Text => value.AsText,
                     CellKind.Fixed or CellKind.Bool or CellKind.Int => NumberText(kind: value.Kind, raw: value.Raw),
@@ -218,11 +220,12 @@ public static class WorldStateDocumentValues {
 
         private sealed record Memo(StateArena Arena, int Ordinal, ulong Generation, ulong Tick, string? Text);
     }
+
     // The text a numeric cell offers a value bound to it, the spelling a document carries literally, whether the value
     // is resolved once or read live: a decimal for int and fixed, true or false for bool.
     private static string NumberText(CellKind kind, long raw) => kind switch {
         CellKind.Fixed => FixedQ4816.FromRawBits(value: raw).ToString(),
-        CellKind.Bool => (raw != 0L) ? "true" : "false",
+        CellKind.Bool => ((raw != 0L) ? "true" : "false"),
         _ => raw.ToString(provider: System.Globalization.CultureInfo.InvariantCulture),
     };
     // The diagnostic path is formatted only for a refusal.
@@ -238,6 +241,7 @@ public static class WorldStateDocumentValues {
     private sealed class Binder(WorldLiveValues live) : IWorldDocumentRewriter {
         public Dictionary<object, object> Kept { get; } = live.EmptySpare();
         public string Reason { get; private set; } = string.Empty;
+
         public bool Stopped { get; private set; }
 
         public object? Reuse(object value) {
@@ -245,27 +249,29 @@ public static class WorldStateDocumentValues {
                 return null;
             }
 
-            Keep(value: value, rewritten: bound);
+            Keep(rewritten: bound, value: value);
 
             return bound;
         }
         public bool Enters(object value, WorldDocumentSite site) => (value is not WorldStateSection);
         public void Left(object value, object rewritten) {
             if (!rewritten.GetType().IsValueType) {
-                Keep(value: value, rewritten: rewritten);
-                if (!ReferenceEquals(value, rewritten)) {
-                    BindingSources.AddOrUpdate(rewritten, SourceOfBinding(value));
+                Keep(rewritten: rewritten, value: value);
+                if (!ReferenceEquals(objA: value, objB: rewritten)) {
+                    BindingSources.AddOrUpdate(key: rewritten, value: SourceOfBinding(value: value));
                 }
             }
         }
+
         // A value and what it became both answer the next bind: the source when it is delivered or composed again, the
         // copy when the projection itself is bound again.
         private void Keep(object value, object rewritten) {
             Kept[value] = rewritten;
             Kept[rewritten] = rewritten;
         }
+
         public object Replace(object value, WorldDocumentSite site) {
-            var holder = (IDocumentStateValue)value;
+            var holder = ((IDocumentStateValue)value);
 
             if (
                 (holder.Reference is not { } reference) ||
@@ -274,7 +280,7 @@ public static class WorldStateDocumentValues {
                 return value;
             }
             if (live.Bound.TryGetValue(key: value, value: out var bound)) {
-                Keep(value: value, rewritten: bound);
+                Keep(rewritten: bound, value: value);
 
                 return bound;
             }
@@ -285,7 +291,7 @@ public static class WorldStateDocumentValues {
             if (
                 (StateBinding.Parse(token: reference) is not (var row, var key, _)) ||
                 (live.Arena is not { } arena) ||
-                !arena.Catalog.TryResolve(lane: StateLane.Document, name: row, handle: out _) ||
+                !arena.Catalog.TryResolve(handle: out _, lane: StateLane.Document, name: row) ||
                 !CellName.TryParse(candidate: (key ?? StateRow.SlotKey.Value), name: out name, reason: out nameReason)
             ) {
                 Reason = Refusal(message: $"names no live document row ({nameReason})", reference: reference, root: "definition", site: site);
@@ -298,7 +304,7 @@ public static class WorldStateDocumentValues {
 
             var rebound = holder.Bound(binder: live, read: new LiveValue(live: live, name: name, row: row).Read);
 
-            Keep(value: value, rewritten: rebound);
+            Keep(rewritten: rebound, value: value);
 
             return rebound;
         }
@@ -311,13 +317,13 @@ public static class WorldStateDocumentValues {
         public bool Stopped { get; private set; }
 
         public object Replace(object value, WorldDocumentSite site) {
-            var holder = (IDocumentStateValue)value;
+            var holder = ((IDocumentStateValue)value);
 
             if (holder.Reference is not { } reference) {
                 return value;
             }
             if (StateBinding.Parse(token: reference) is not (var row, var key, _)) {
-                return (soughtRow is null) ? Refuse(message: "must be state.<row>[.<key>]", reference: reference, site: site, value: value) : value;
+                return ((soughtRow is null) ? Refuse(message: "must be state.<row>[.<key>]", reference: reference, site: site, value: value) : value);
             }
             if (
                 (soughtRow is not null) &&
@@ -325,7 +331,7 @@ public static class WorldStateDocumentValues {
             ) {
                 return value;
             }
-            if (ResolveHolder(arena: arena, definition: definition, deferDrawSites: deferDrawSites, detach: detach, holder: holder, key: key, resolved: out var resolved, row: row, time: time) is { } message) {
+            if (ResolveHolder(arena: arena, deferDrawSites: deferDrawSites, definition: definition, detach: detach, holder: holder, key: key, resolved: out var resolved, row: row, time: time) is { } message) {
                 return Refuse(message: message, reference: reference, site: site, value: value);
             }
             if (!ReferenceEquals(objA: resolved, objB: holder)) {
@@ -370,6 +376,7 @@ public static class WorldStateDocumentValues {
             return false;
         }
     }
+
     // Reads the cell a reference names, against a document's state cells or the live arena when one is given, and
     // resolves the holder against it: the one reading behind every resolution and the bound-write check. Returns the
     // refusal's message, or null with the resolved copy, or the holder itself for a draw site the loader's first parse
@@ -416,10 +423,11 @@ public static class WorldStateDocumentValues {
             return "names a cell that holds no value";
         }
 
-        return holder.TryResolved(detach: detach, reason: out var parseReason, resolved: out resolved, text: text)
+        return (holder.TryResolved(detach: detach, reason: out var parseReason, resolved: out resolved, text: text)
             ? null
-            : $"must hold {holder.ExpectedValue}: {parseReason}";
+            : $"must hold {holder.ExpectedValue}: {parseReason}");
     }
+
     // Reports whether a reference is present (any reference, or one naming a sought row), or collects every
     // referenced row's name, touching nothing; a search stops at its first hit, a collection never stops early.
     private sealed class Finder(string? soughtRow, ISet<string>? collected) : IWorldDocumentVisitor {
@@ -493,9 +501,11 @@ public static class WorldStateDocumentValues {
             definition: definition
         );
     }
+
     // A definition that names the same references as another (a state-only replacement, a holding projection, a
     // resolution or a binding of it) carries the set already collected for the other.
     internal static void CarryReferencedRows(WorldDefinition source, WorldDefinition target) => _ = ReferencedRowSets.Carry(source: source, target: target);
+
     /// <summary>Adds the name of every state row a retained document-value reference in <paramref name="graph"/>
     /// — one section or value holder of a definition — names to <paramref name="rows"/>, in one walk.</summary>
     /// <param name="graph">The sub-graph to walk.</param>
@@ -509,21 +519,26 @@ public static class WorldStateDocumentValues {
             visitor: new Finder(collected: rows, soughtRow: null)
         );
     }
-    /// <summary>Reports whether <paramref name="graph"/> retains any document-value reference at all. A graph object's
-    /// answer is walked once per instance and kept for its lifetime: a document graph is immutable, and a rewrite that
-    /// drops or resolves a reference is a new instance. A boxed value is walked each time, since every box is new.</summary>
+    /// <summary>Reports whether <paramref name="graph"/> retains any document-value reference at all. An immutable
+    /// document object's answer is walked once per instance and kept for its lifetime, since a rewrite that drops or
+    /// resolves a reference produces a new instance. Value types, mutable collections, and non-model reference types are
+    /// walked each time so caller mutations or non-document object graphs never serve stale cached verdicts.</summary>
     /// <param name="graph">The object graph to walk — a definition, or an egress document composed over one.</param>
     /// <returns><see langword="true"/> when at least one bound value is present.</returns>
     public static bool HasReference(object graph) {
         ArgumentNullException.ThrowIfNull(argument: graph);
 
-        if (graph.GetType().IsValueType) { return Find(graph: graph, soughtRow: null); }
+        if (!IsCacheableDocumentObject(type: graph.GetType())) { return Find(graph: graph, soughtRow: null); }
         return ReferenceEquals(objA: ReferenceVerdicts.GetValue(key: graph, derive: static held => (Find(graph: held, soughtRow: null) ? Referenced : Literal)), objB: Referenced);
     }
+
+    private static bool IsCacheableDocumentObject(Type type) =>
+        (!type.IsValueType && (WorldModelShape.Of(type: type) is { Kind: (JsonTypeInfoKind.Object or JsonTypeInfoKind.None) }));
 
     private static readonly Puck.Abstractions.CodeDerivedTable<object, object> ReferenceVerdicts = new();
     private static readonly object Referenced = new();
     private static readonly object Literal = new();
+
     /// <summary>Reports whether <paramref name="graph"/> — one section or value holder of
     /// <paramref name="definition"/> — carries a document-value reference naming <paramref name="rowName"/>.</summary>
     /// <param name="definition">The document the references resolve against.</param>
@@ -621,9 +636,11 @@ public static class WorldStateDocumentValues {
         }
         return true;
     }
+
     // One holder a bound-write check reads: the holder, the key its reference names, its reference as authored and the
     // document path a refusal names it by.
     private readonly record struct BoundHolder(IDocumentStateValue Holder, string? Key, string Reference, string Path);
+
     // Each definition's holders by the row their reference names, collected by one walk the first time a write into a
     // bound row asks, so a write's check reads the holders of the row it wrote and walks nothing else. The walk is the
     // check's own (BoundCollector): it never enters the state section or a dealt child.
@@ -639,6 +656,7 @@ public static class WorldStateDocumentValues {
         foreach (var (row, list) in collector.Rows) { holders.Add(key: row, value: [.. list]); }
         return holders;
     }
+
     /// <summary>Reports whether <paramref name="rowName"/> names an entity other units refer to: a creation's id or a
     /// look's name bound to the row, so that writing it renames the entity rather than moves a value, and every unit
     /// naming the entity is reached. A reference to an entity (a look's creation, an assignment's rows, a binding
@@ -659,8 +677,8 @@ public static class WorldStateDocumentValues {
         return false;
 
         static bool Names(DocumentIdentifier? identifier, string rowName) =>
-            (identifier?.Reference is { } reference) && (StateBinding.Parse(token: reference) is (var row, _, _)) &&
-            string.Equals(a: row, b: rowName, comparisonType: StringComparison.Ordinal);
+            ((identifier?.Reference is { } reference) && (StateBinding.Parse(token: reference) is (var row, _, _)) &&
+            string.Equals(a: row, b: rowName, comparisonType: StringComparison.Ordinal));
     }
     /// <summary>Returns a candidate whose every document value is resolved against the candidate's own state cells:
     /// what a row write that introduces a bound value composes, so validation and every derived rebuild read a
@@ -680,11 +698,12 @@ public static class WorldStateDocumentValues {
             soughtRow: null
         );
     }
+
     private static bool TryResolveCandidate(WorldDefinition definition, string? soughtRow, out WorldDefinition refreshed, out string reason) {
         if (!TryRewrite(
             graph: definition,
             reason: out reason,
-            resolver: new Resolver(arena: null, definition: definition, deferDrawSites: false, detach: false, root: "definition", soughtRow: soughtRow, time: null),
+            resolver: new Resolver(arena: null, deferDrawSites: false, definition: definition, detach: false, root: "definition", soughtRow: soughtRow, time: null),
             rewritten: out refreshed
         )) {
             return false;
@@ -694,6 +713,7 @@ public static class WorldStateDocumentValues {
 
         return true;
     }
+
     /// <summary>Returns <paramref name="definition"/> with every shade program use resolved against its shades table
     /// (<see cref="WorldShadeTable.TryResolve{T}"/>) and every document value resolved against its own state cells.</summary>
     /// <param name="definition">The document to resolve.</param>
@@ -709,7 +729,7 @@ public static class WorldStateDocumentValues {
     public static bool TryResolve(WorldDefinition definition, out WorldDefinition resolved, out string reason, bool deferDrawSites = false) {
         ArgumentNullException.ThrowIfNull(argument: definition);
 
-        if (!WorldShadeTable.TryResolve(source: definition, graph: definition, resolved: out var shaded, reason: out reason)) {
+        if (!WorldShadeTable.TryResolve(graph: definition, reason: out reason, resolved: out var shaded, source: definition)) {
             resolved = definition;
 
             return false;
@@ -717,7 +737,7 @@ public static class WorldStateDocumentValues {
         if (!TryRewrite(
             graph: shaded,
             reason: out reason,
-            resolver: new Resolver(arena: null, definition: shaded, deferDrawSites: deferDrawSites, detach: false, root: "definition", soughtRow: null, time: null),
+            resolver: new Resolver(arena: null, deferDrawSites: deferDrawSites, definition: shaded, detach: false, root: "definition", soughtRow: null, time: null),
             rewritten: out resolved
         )) {
             return false;
@@ -749,7 +769,7 @@ public static class WorldStateDocumentValues {
         ArgumentNullException.ThrowIfNull(argument: graph);
         ArgumentNullException.ThrowIfNull(argument: source);
 
-        if (!WorldShadeTable.TryResolve(source: source, graph: graph, resolved: out var shaded, reason: out reason)) {
+        if (!WorldShadeTable.TryResolve(graph: graph, reason: out reason, resolved: out var shaded, source: source)) {
             resolved = graph;
 
             return false;
@@ -758,7 +778,7 @@ public static class WorldStateDocumentValues {
         return TryRewrite(
             graph: shaded,
             reason: out reason,
-            resolver: new Resolver(arena: null, definition: source, deferDrawSites: false, detach: false, root: "document", soughtRow: null, time: null),
+            resolver: new Resolver(arena: null, deferDrawSites: false, definition: source, detach: false, root: "document", soughtRow: null, time: null),
             rewritten: out resolved
         );
     }

@@ -37,6 +37,10 @@ internal static partial class LawRegistry {
             claim: Subjects.PcgPreimageAndSeeking,
             id: "sampling.pcg-preimage-and-seeking"
         ),
+        ClaimCase(
+            claim: Subjects.LatticeNoiseAndProgressiveBlueNoise,
+            id: "sampling.lattice-noise-and-progressive-blue-noise"
+        ),
 
     ];
 }

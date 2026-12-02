@@ -423,6 +423,52 @@
                 ],
                 "additionalProperties": false,
                 "title": "StateDomainTally"
+              },
+              {
+                "description": "A sliding-window aggregate over SlidingAggregate: rules push values with push row = value, empty the window with row = 0, and read its aggregate as a cell in constant amortised time per push. When Ticks is positive, entries older than Ticks simulation ticks expire automatically on both reads and pushes. All working state lives in indexed arena cells (StateWindow), so undo, hashing, checkpoints and replay cover it identically to ordinary state.",
+                "properties": {
+                  "$type": {
+                    "const": "window"
+                  },
+                  "capacity": {
+                    "description": "The most entries the window holds at once, from 1 to MaxCapacity.",
+                    "type": "integer"
+                  },
+                  "monoid": {
+                    "description": "Which associative summary (WindowMonoid) the window maintains.",
+                    "enum": [
+                      "Sum",
+                      "Min",
+                      "Max",
+                      "MinMax",
+                      "Summary"
+                    ],
+                    "title": "WindowMonoid",
+                    "x-enumDescriptions": {
+                      "Sum": "Running sum (SumMonoid\u00601).",
+                      "Min": "Running minimum (MinMonoid\u00601).",
+                      "Max": "Running maximum (MaxMonoid\u00601).",
+                      "MinMax": "Running minimum and maximum together (MinMaxMonoid\u00601).",
+                      "Summary": "Running count, sum, minimum, maximum and mean (SampleSummaryMonoid\u00601)."
+                    }
+                  },
+                  "ticks": {
+                    "description": "Optional tick-span length: when positive, only entries pushed within the last Ticks simulation ticks contribute to the aggregate; zero for an entry-count window.",
+                    "type": "integer",
+                    "default": 0
+                  },
+                  "empty": {
+                    "description": "The value read for min/max/primary aggregate while the window holds no live entries (default zero; count, sum and mean always read zero when empty).",
+                    "type": "integer",
+                    "default": 0
+                  }
+                },
+                "required": [
+                  "capacity",
+                  "monoid"
+                ],
+                "additionalProperties": false,
+                "title": "StateDomainWindow"
               }
             ]
           },
