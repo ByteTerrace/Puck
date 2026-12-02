@@ -21,12 +21,22 @@ public sealed record EvalGraderVerdict(string Name, bool? Passed, double Weight,
 /// <param name="Arm">The grader's <c>arm</c> key (<c>with-only</c> or <c>both</c>), or <see langword="null"/> when unset.</param>
 /// <param name="Tool">The tool a <c>tool_used</c> grader counts, or <see langword="null"/>.</param>
 /// <param name="Text">The rubric, pattern or tool condition the grader checks, for a reader.</param>
-public sealed record EvalGraderDefinition(string Name, string Type, double Weight, string? Arm, string? Tool, string Text) {
+/// <param name="Max">The maximum tool call count a <c>tool_used</c> grader allows, or <see langword="null"/> when unset.</param>
+public sealed record EvalGraderDefinition(string Name, string Type, double Weight, string? Arm, string? Tool, string Text, int? Max = null) {
+    /// <summary>Indicates whether a grader with the given keys measures whether the <c>Skill</c> tool fired rather than
+    /// what the reply says.</summary>
+    /// <param name="type">The grader type.</param>
+    /// <param name="tool">The tool name, or <see langword="null"/>.</param>
+    /// <param name="arm">The grader's <c>arm</c> key, or <see langword="null"/>.</param>
+    /// <returns><see langword="true"/> for a <c>tool_used</c> grader on <c>Skill</c> that is not marked
+    /// <c>arm: both</c>.</returns>
+    public static bool IsSkillActivation(string? type, string? tool, string? arm) =>
+        ((arm != "both") && (type == "tool_used") && (tool == "Skill"));
     /// <summary>Gets whether the grader measures whether the skill fired rather than what the reply says: a
     /// <c>tool_used</c> grader on <c>Skill</c> or one marked <c>arm: with-only</c>, unless it is marked <c>arm: both</c>.
     /// Under <c>--ablation none</c> the runner scores these, so a with-arm from that mode and one from a two-arm run
     /// differ by them alone; the comparable score leaves them out of both.</summary>
-    public bool IsActivation => ((Arm != "both") && ((Arm == "with-only") || ((Type == "tool_used") && (Tool == "Skill"))));
+    public bool IsActivation => ((Arm != "both") && ((Arm == "with-only") || IsSkillActivation(arm: Arm, tool: Tool, type: Type)));
 }
 
 /// <summary>One agent run of one case in one arm.</summary>
@@ -36,8 +46,10 @@ public sealed record EvalGraderDefinition(string Name, string Type, double Weigh
 /// <param name="TracePath">The transcript path the runner recorded, or <see langword="null"/>.</param>
 /// <param name="SkippedPaidGraders">Whether the cost ceiling skipped the run's judge graders.</param>
 /// <param name="Aborted">Whether a mock aborted the run.</param>
+/// <param name="CostUsd">The run's total list-price cost estimate, in US dollars, judge included.</param>
+/// <param name="JudgeCostUsd">The judge portion of <paramref name="CostUsd"/>, in US dollars.</param>
 /// <param name="Graders">Each grader's verdict.</param>
-public sealed record EvalRun(int Index, int Turns, string? Error, string? TracePath, bool SkippedPaidGraders, bool Aborted, IReadOnlyList<EvalGraderVerdict> Graders);
+public sealed record EvalRun(int Index, int Turns, string? Error, string? TracePath, bool SkippedPaidGraders, bool Aborted, double CostUsd, double JudgeCostUsd, IReadOnlyList<EvalGraderVerdict> Graders);
 
 /// <summary>One case of a suite result.</summary>
 /// <param name="Name">The case name.</param>
@@ -62,9 +74,10 @@ public sealed record EvalCase(string Name, int MaxTurns, IReadOnlyList<string> T
 /// <param name="Judge">The judge model, as the run named it.</param>
 /// <param name="ClaudeVersion">The Claude Code version that ran the suite.</param>
 /// <param name="Partial">Whether the suite stopped before every run started.</param>
+/// <param name="Preload">Whether the suite ran with <c>--preload</c>, read from the adjacent <see cref="ManifestName"/>.</param>
 /// <param name="CostUsd">The run's list-price cost estimate, in US dollars.</param>
 /// <param name="Cases">The cases.</param>
-public sealed record EvalSuite(string Path, string Ablation, string Model, string Judge, string ClaudeVersion, bool Partial, double CostUsd, IReadOnlyList<EvalCase> Cases) {
+public sealed record EvalSuite(string Path, string Ablation, string Model, string Judge, string ClaudeVersion, bool Partial, bool Preload, double CostUsd, IReadOnlyList<EvalCase> Cases) {
     /// <summary>The name of the manifest <c>puck evals run</c> writes beside each result document.</summary>
     public const string ManifestName = "run.json";
 
@@ -93,7 +106,7 @@ public sealed record EvalSuite(string Path, string Ablation, string Model, strin
         }
         var suite = (root.TryGetProperty(propertyName: "suite", value: out var suiteElement) ? suiteElement : default);
         var suiteRoot = ((suite.ValueKind == JsonValueKind.Object) ? Text(element: suite, name: "root") : string.Empty);
-        var manifestTags = ManifestTags(path: System.IO.Path.Combine(path1: (System.IO.Path.GetDirectoryName(path: System.IO.Path.GetFullPath(path: path)) ?? "."), path2: ManifestName));
+        var (manifestTags, preload) = ReadManifest(path: System.IO.Path.Combine(path1: (System.IO.Path.GetDirectoryName(path: System.IO.Path.GetFullPath(path: path)) ?? "."), path2: ManifestName));
         var cases = new List<EvalCase>();
 
         foreach (var caseElement in Array(element: root, name: "cases")) {
@@ -102,6 +115,7 @@ public sealed record EvalSuite(string Path, string Ablation, string Model, strin
                 var config = (grader.TryGetProperty(propertyName: "config", value: out var value) ? value : default);
                 var configured = (config.ValueKind == JsonValueKind.Object);
                 var tool = (configured ? Text(element: config, name: "tool") : string.Empty);
+                int? max = ((configured && config.TryGetProperty(propertyName: "max", value: out var maxElement) && (maxElement.ValueKind == JsonValueKind.Number)) ? maxElement.GetInt32() : null);
                 var text = Text(element: grader, name: "graderMarkdown");
 
                 if ((text.Length == 0) && configured) {
@@ -114,6 +128,7 @@ public sealed record EvalSuite(string Path, string Ablation, string Model, strin
                 if ((arm.Length == 0) && configured) { arm = Text(element: config, name: "arm"); }
                 return new EvalGraderDefinition(
                     Arm: ((arm.Length == 0) ? null : arm),
+                    Max: max,
                     Name: Text(element: grader, name: "name"),
                     Text: text.Trim(),
                     Tool: ((tool.Length == 0) ? null : tool),
@@ -129,6 +144,7 @@ public sealed record EvalSuite(string Path, string Ablation, string Model, strin
 
                     arms[arm.Name] = [.. runs.Select(selector: static (run, index) => new EvalRun(
                         Aborted: (run.TryGetProperty(propertyName: "aborted", value: out var aborted) && (aborted.ValueKind == JsonValueKind.Object)),
+                        CostUsd: Number(element: run, name: "costUsd", fallback: 0),
                         Error: (Text(element: run, name: "error") is { Length: > 0 } error ? error : null),
                         Graders: [.. Array(element: run, name: "graders").Select(selector: static grader => new EvalGraderVerdict(
                             Evidence: Text(element: grader, name: "evidence"),
@@ -144,6 +160,7 @@ public sealed record EvalSuite(string Path, string Ablation, string Model, strin
                             WithOnly: Flag(element: grader, name: "withOnly")
                         ))],
                         Index: (index + 1),
+                        JudgeCostUsd: Number(element: run, name: "judgeCostUsd", fallback: 0),
                         SkippedPaidGraders: Flag(element: run, name: "skippedPaidGraders"),
                         TracePath: (Text(element: run, name: "tracePath") is { Length: > 0 } trace ? trace : null),
                         Turns: (int)Number(element: run, name: "turns", fallback: 0)
@@ -168,13 +185,14 @@ public sealed record EvalSuite(string Path, string Ablation, string Model, strin
             Judge: ((suite.ValueKind == JsonValueKind.Object) ? Text(element: suite, name: "judgeModel") : string.Empty),
             Model: ((suite.ValueKind == JsonValueKind.Object) ? Text(element: suite, name: "modelOverride") : string.Empty),
             Partial: Flag(element: root, name: "partial"),
-            Path: path
+            Path: path,
+            Preload: preload
         );
     }
-    private static Dictionary<string, IReadOnlyList<string>> ManifestTags(string path) {
+    private static (Dictionary<string, IReadOnlyList<string>> Tags, bool Preload) ReadManifest(string path) {
         var tags = new Dictionary<string, IReadOnlyList<string>>(comparer: StringComparer.Ordinal);
 
-        if (!File.Exists(path: path)) { return tags; }
+        if (!File.Exists(path: path)) { return (tags, false); }
         using var document = JsonDocument.Parse(json: File.ReadAllText(path: path));
 
         if (document.RootElement.TryGetProperty(propertyName: "cases", value: out var cases) && (cases.ValueKind == JsonValueKind.Object)) {
@@ -182,9 +200,9 @@ public sealed record EvalSuite(string Path, string Ablation, string Model, strin
                 tags[entry.Name] = [.. Array(element: entry.Value, name: "tags").Select(selector: static tag => tag.GetString() ?? string.Empty)];
             }
         }
-        return tags;
+        return (tags, Flag(element: document.RootElement, name: "preload"));
     }
     /// <summary>Describes how the suite ran, for a report line.</summary>
     /// <returns>The ablation, model, judge and runner version.</returns>
-    public string Describe() => string.Create(provider: CultureInfo.InvariantCulture, handler: $"ablation {Ablation}, model {Model}, judge {Judge}, claude {ClaudeVersion}, ${CostUsd:0.00}{(Partial ? ", PARTIAL" : string.Empty)}");
+    public string Describe() => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{(Preload ? "preload, " : string.Empty)}ablation {Ablation}, model {Model}, judge {Judge}, claude {ClaudeVersion}, ${CostUsd:0.00}{(Partial ? ", PARTIAL" : string.Empty)}");
 }

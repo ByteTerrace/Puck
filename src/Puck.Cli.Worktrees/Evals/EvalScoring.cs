@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 
 namespace Puck.Cli.Evals;
 
@@ -8,6 +9,15 @@ namespace Puck.Cli.Evals;
 /// <param name="Run">The run's one-based index in its arm.</param>
 /// <param name="Reason">Why it is infrastructure evidence rather than a verdict on the teaching.</param>
 public sealed record EvalExclusion(string Case, string Arm, int Run, string Reason);
+
+/// <summary>One arm's cost across a set of cases.</summary>
+/// <param name="CostUsd">Total list-price cost of the arm's runs, in US dollars, judge included.</param>
+/// <param name="JudgeCostUsd">Judge portion of <paramref name="CostUsd"/>, in US dollars.</param>
+/// <param name="Runs">Number of runs summed, including runs left out of the score.</param>
+public sealed record EvalArmCost(double CostUsd, double JudgeCostUsd, int Runs) {
+    /// <summary>Gets the mean cost per run, or 0 when no run was summed.</summary>
+    public double PerRun => ((Runs == 0) ? 0 : (CostUsd / Runs));
+}
 
 /// <summary>One case's comparable score in one arm.</summary>
 /// <param name="Vector">Each included run's score, in run order.</param>
@@ -49,17 +59,79 @@ public static class EvalScoring {
         if (run.SkippedPaidGraders) { return "the cost ceiling skipped its judge graders"; }
         return (run.Graders.Any(predicate: verdict => Counts(evalCase: evalCase, verdict: verdict)) ? null : "no comparable grader executed");
     }
+    /// <summary>Sums an arm's cost across <paramref name="cases"/>, including runs left out of the score.</summary>
+    /// <param name="cases">The cases to sum.</param>
+    /// <param name="arm">The arm, <c>with</c> or <c>without</c>.</param>
+    /// <returns>The summed total cost, judge cost and run count.</returns>
+    public static EvalArmCost Cost(IEnumerable<EvalCase> cases, string arm) {
+        var total = 0.0;
+        var judge = 0.0;
+        var count = 0;
+
+        foreach (var evalCase in cases) {
+            if (!evalCase.Arms.TryGetValue(key: arm, value: out var runs)) { continue; }
+            foreach (var run in runs) {
+                total += run.CostUsd;
+                judge += run.JudgeCostUsd;
+                count++;
+            }
+        }
+        return new EvalArmCost(CostUsd: total, JudgeCostUsd: judge, Runs: count);
+    }
+    /// <summary>Reports whether <paramref name="run"/> invoked the <c>Skill</c> tool: from the case's <c>tool_used</c>
+    /// grader on <c>Skill</c> when one ran, else from the run's copied or recorded transcript when readable.</summary>
+    /// <param name="evalCase">The case.</param>
+    /// <param name="run">The run.</param>
+    /// <param name="tracesDirectory">The copied <c>traces/</c> directory beside the result, or <see langword="null"/>.</param>
+    /// <param name="arm">The arm name, used to locate a copied transcript.</param>
+    /// <returns><see langword="true"/> when the run called <c>Skill</c>, <see langword="false"/> when it did not, or
+    /// <see langword="null"/> when neither a grader verdict nor a trace is available.</returns>
+    public static bool? CalledSkill(EvalCase evalCase, EvalRun run, string? tracesDirectory = null, string? arm = null) {
+        foreach (var definition in evalCase.Graders) {
+            if ((definition.Type != "tool_used") || (definition.Tool != "Skill")) { continue; }
+            var verdict = run.Graders.FirstOrDefault(predicate: item => (item.Name == definition.Name));
+
+            if (verdict?.Passed is { } passed) { return ((definition.Max == 0) ? !passed : passed); }
+        }
+        var copied = (((tracesDirectory is not null) && (arm is not null)) ? Path.Combine(path1: tracesDirectory, path2: evalCase.Name, path3: $"{arm}-{run.Index}.jsonl") : null);
+        var trace = (((copied is not null) && File.Exists(path: copied)) ? copied : (((run.TracePath is not null) && File.Exists(path: run.TracePath)) ? run.TracePath : null));
+
+        if (trace is null) { return null; }
+        try {
+            foreach (var line in File.ReadLines(path: trace)) {
+                if (!line.Contains(value: "\"Skill\"", comparisonType: StringComparison.Ordinal)) { continue; }
+                using var document = JsonDocument.Parse(json: line);
+                var root = document.RootElement;
+
+                if (!root.TryGetProperty(propertyName: "type", value: out var type) || (type.GetString() != "assistant")) { continue; }
+                if (!root.TryGetProperty(propertyName: "message", value: out var message) || !message.TryGetProperty(propertyName: "content", value: out var content) || (content.ValueKind != JsonValueKind.Array)) { continue; }
+                foreach (var block in content.EnumerateArray()) {
+                    if ((block.ValueKind == JsonValueKind.Object)
+                        && block.TryGetProperty(propertyName: "type", value: out var blockType) && (blockType.GetString() == "tool_use")
+                        && block.TryGetProperty(propertyName: "name", value: out var name) && (name.GetString() == "Skill")) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException) {
+            return null;
+        }
+    }
     /// <summary>Scores one case's arm.</summary>
     /// <param name="evalCase">The case.</param>
     /// <param name="arm">The arm, <c>with</c> or <c>without</c>.</param>
+    /// <param name="include">Optional run filter; runs for which it returns <see langword="false"/> are omitted rather
+    /// than recorded as exclusions.</param>
     /// <returns>The score, with an empty vector when the arm has no included run or did not run.</returns>
-    public static EvalArmScore Score(EvalCase evalCase, string arm) {
+    public static EvalArmScore Score(EvalCase evalCase, string arm, Func<EvalRun, bool>? include = null) {
         var vector = new List<double>();
         var excluded = new List<EvalExclusion>();
         var perfect = 0;
         var share = 0.0;
 
         foreach (var run in (evalCase.Arms.TryGetValue(key: arm, value: out var runs) ? runs : [])) {
+            if ((include is not null) && !include(arg: run)) { continue; }
             if (ExclusionReason(evalCase: evalCase, run: run) is { } reason) {
                 excluded.Add(item: new EvalExclusion(Arm: arm, Case: evalCase.Name, Reason: reason, Run: run.Index));
                 continue;
@@ -74,8 +146,9 @@ public static class EvalScoring {
         }
         return new EvalArmScore(Excluded: excluded, GraderShare: share, Perfect: perfect, Vector: vector);
     }
-    /// <summary>Judges whether the difference between two arms' scores is real: the means differ by more than one
-    /// grader's share of a run's score, and the run vectors do not overlap.</summary>
+    /// <summary>Judges whether the difference between two arms' scores is real: the run vectors do not overlap, and
+    /// either the case carries one comparable grader (so non-overlapping vectors are 0 against 1 across every run) or
+    /// the means differ by more than one grader's share of a run's score.</summary>
     /// <param name="a">The first score.</param>
     /// <param name="b">The second score.</param>
     /// <returns><see langword="true"/> for a real difference; <see langword="false"/> when either side has no included
@@ -83,7 +156,8 @@ public static class EvalScoring {
     public static bool IsReal(EvalArmScore a, EvalArmScore b) {
         if ((a.Mean is not { } meanA) || (b.Mean is not { } meanB)) { return false; }
         var separated = ((a.Vector.Max() < b.Vector.Min()) || (b.Vector.Max() < a.Vector.Min()));
+        var singleGrader = ((a.GraderShare >= 1.0) && (b.GraderShare >= 1.0));
 
-        return (separated && (Math.Abs(value: (meanB - meanA)) > Math.Max(val1: a.GraderShare, val2: b.GraderShare)));
+        return (separated && (singleGrader || (Math.Abs(value: (meanB - meanA)) > Math.Max(val1: a.GraderShare, val2: b.GraderShare))));
     }
 }
