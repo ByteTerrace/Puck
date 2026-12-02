@@ -20,7 +20,8 @@ public interface IWorldStateView {
     /// <summary>Reads one cell of a resolved row.</summary>
     /// <param name="ordinal">The row's state catalog ordinal, from <see cref="TryResolveRow"/> against the installed
     /// layout.</param>
-    /// <param name="key">The cell key, or <see langword="null"/> for the row's slot cell.</param>
+    /// <param name="key">The cell key's characters, resolved among the keys the view already holds and read during the
+    /// call only; empty (a <see langword="null"/> string included) for the row's slot cell.</param>
     /// <param name="target">Whether to read the stored truth rather than the eased follower of a cell carrying an
     /// easing trait.</param>
     /// <param name="tick">The simulation tick the read answers as of.</param>
@@ -29,7 +30,7 @@ public interface IWorldStateView {
     /// <param name="sample">The cell's value, its row's envelope, and whether its value is still moving over time.</param>
     /// <returns><see langword="true"/> when the row resolves; the sample's value holds no case when the row declares
     /// no cell under <paramref name="key"/>.</returns>
-    bool TryRead(int ordinal, string? key, bool target, ulong tick, ulong engineTick, out WorldStateSample sample);
+    bool TryRead(int ordinal, ReadOnlySpan<char> key, bool target, ulong tick, ulong engineTick, out WorldStateSample sample);
     /// <summary>Returns how many elements a resolved keyed row presents when it is read whole
     /// (<c>Puck.World.WorldBoundRow</c>): cell <c>i</c> is read under the decimal key <c>i</c>.</summary>
     /// <param name="ordinal">The row's state catalog ordinal.</param>

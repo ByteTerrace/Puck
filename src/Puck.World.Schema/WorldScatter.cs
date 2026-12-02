@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using Puck.Abstractions;
 using Puck.Abstractions.Counting;
+using Puck.Abstractions.Memory;
 using Puck.Assets;
 using Puck.Maths;
 using Puck.Physics.Fields;
@@ -59,17 +60,19 @@ public sealed class WorldScatterCell {
     /// <summary>Gets the union of the instances' bounds; empty for an empty cell.</summary>
     public FixedAabb Bounds { get; }
     /// <summary>Gets the bytes the cell holds, the weight residency charges it.</summary>
-    public long Bytes => (64L + (((long)Instances.Length) * Marshal.SizeOf<WorldScatterInstance>()));
+    public long Bytes => (64L + (((long)Instances.Length) * System.Runtime.CompilerServices.Unsafe.SizeOf<WorldScatterInstance>()));
 }
 /// <summary>Reads the per-instance overrides a scatter placement's <see cref="WorldPlacementScatter.StateTable"/> holds:
 /// <c>-1</c> removes an instance and a positive value picks variant <c>value - 1</c>.</summary>
 public interface IWorldScatterState {
-    /// <summary>Reads one instance's override.</summary>
+    /// <summary>Reads one instance's override, resolving the key among the keys the state already holds, so a read mints
+    /// no key and allocates nothing.</summary>
     /// <param name="row">The keyed integer state row.</param>
-    /// <param name="key">The instance's <see cref="WorldScatterInstance.Id"/> in invariant decimal, the row's key.</param>
+    /// <param name="key">The instance's <see cref="WorldScatterInstance.Id"/> in invariant decimal, the row's key; the
+    /// characters are read during the call only.</param>
     /// <param name="value">The override, when the row holds one.</param>
     /// <returns><see langword="true"/> when the row holds an integer under the key.</returns>
-    bool TryRead(string row, string key, out long value);
+    bool TryRead(string row, ReadOnlySpan<char> key, out long value);
 }
 /// <summary>The field lattices a world's scatter programs read, by region: the authority's live lattices or a
 /// presentation's published copy. Sampling reads the lattices; the owner keeps them unchanged while any generation reads
@@ -265,7 +268,6 @@ public sealed class WorldScatterGenerator {
     private static readonly FixedQ4816 UnboundedScaleCap = FixedQ4816.FromInteger(value: 16L);
     [ThreadStatic] private static List<ProgressiveBlueNoiseSample2D>? Samples2D;
     [ThreadStatic] private static List<ProgressiveBlueNoiseSample3D>? Samples3D;
-    [ThreadStatic] private static List<WorldScatterInstance>? Kept;
 
     private readonly Entry?[] m_entries;
     private readonly int[] m_placements;
@@ -357,6 +359,23 @@ public sealed class WorldScatterGenerator {
 
         return (TryLocalCell(entry: entry, key: key, box: out var local) ? ToWorld(entry: entry, local: in local) : FixedAabb.Empty);
     }
+    /// <summary>Returns the cell of a placement's grid a world point lies in, inside the domain or not, and the world box
+    /// of the whole cell: what a reader that streams around a point quantizes the point to, so it streams anew only when
+    /// the point crosses into another cell.</summary>
+    /// <param name="placement">The placement's index.</param>
+    /// <param name="point">The world point.</param>
+    /// <param name="box">The world box holding the whole cell, unclipped by the domain.</param>
+    /// <returns>The cell.</returns>
+    public WorldScatterCellKey CellAt(int placement, in FixedVector3 point, out FixedAabb box) {
+        var entry = EntryOf(placement: placement);
+        var local = entry.Frame.ToLocal(point: point);
+        var size = entry.CellSize.Value;
+        var key = new WorldScatterCellKey(Placement: placement, X: (int)local.X.Value.FloorDivide(divisor: size),
+            Y: (entry.Planar ? 0 : (int)local.Y.Value.FloorDivide(divisor: size)), Z: (int)local.Z.Value.FloorDivide(divisor: size));
+
+        box = ToWorld(entry: entry, local: LocalCell(entry: entry, key: key));
+        return key;
+    }
     /// <summary>Lists every cell of a placement whose instances can reach a world box.</summary>
     /// <param name="placement">The placement's index.</param>
     /// <param name="box">The world box.</param>
@@ -406,9 +425,8 @@ public sealed class WorldScatterGenerator {
             if (density.Upper <= FixedQ4816.Zero) { return new WorldScatterCell(instances: [], key: key, stamp: stamp); }
             maxRank = density.Upper;
         }
-        var kept = (Kept ??= []);
+        using var kept = ScratchContext.OfThread.List<WorldScatterInstance>();
 
-        kept.Clear();
         if (entry.Planar) {
             var samples = (Samples2D ??= []);
 
@@ -436,13 +454,16 @@ public sealed class WorldScatterGenerator {
                 if (TryBuild(entry: entry, fields: reader, id: sample.CanonicalId, instance: out var built, local: candidate, rank: sample.Rank)) { kept.Add(item: built); }
             }
         }
-        kept.Sort(comparison: static (a, b) => {
-            var rank = a.Rank.CompareTo(other: b.Rank);
+        kept.Span.Sort(comparer: default(RankThenId));
 
-            return ((rank != 0) ? rank : a.Id.CompareTo(value: b.Id));
-        });
-        if (kept.Count > entry.Scatter.MaxPerCell) { kept.RemoveRange(count: (kept.Count - entry.Scatter.MaxPerCell), index: entry.Scatter.MaxPerCell); }
-        return new WorldScatterCell(instances: [.. kept], key: key, stamp: stamp);
+        var count = Math.Min(val1: kept.Count, val2: entry.Scatter.MaxPerCell);
+
+        return new WorldScatterCell(instances: kept.Span[..count].ToArray(), key: key, stamp: stamp);
+    }
+    // Orders instances by rank, ties by identity: a total order over distinct identities, so every run keeps the same
+    // instances when a cell holds more than its cap.
+    private readonly struct RankThenId : IComparer<WorldScatterInstance> {
+        public int Compare(WorldScatterInstance x, WorldScatterInstance y) => ((x.Rank.CompareTo(other: y.Rank) is var rank and not 0) ? rank : x.Id.CompareTo(value: y.Id));
     }
     /// <summary>Applies a placement's state override to one instance.</summary>
     /// <param name="placement">The placement's index.</param>
@@ -454,8 +475,13 @@ public sealed class WorldScatterGenerator {
         var entry = EntryOf(placement: placement);
 
         variant = instance.Variant;
-        if ((entry.StateTable is not { } row) || (state is null) ||
-            !state.TryRead(key: instance.Id.ToString(provider: System.Globalization.CultureInfo.InvariantCulture), row: row, value: out var value)) { return true; }
+        if ((entry.StateTable is not { } row) || (state is null)) { return true; }
+
+        // The row's key is the id's decimal spelling, which the state resolves from its characters without a string.
+        Span<char> key = stackalloc char[20];
+
+        _ = instance.Id.TryFormat(charsWritten: out var written, destination: key, provider: System.Globalization.CultureInfo.InvariantCulture);
+        if (!state.TryRead(key: key[..written], row: row, value: out var value)) { return true; }
         if (value < 0L) { return false; }
         if (value > 0L) { variant = (int)((value - 1L) % entry.Variants.Length); }
         return true;
@@ -470,12 +496,9 @@ public sealed class WorldScatterGenerator {
         center: entry.Frame.ToLocal(point: world.Center), halfExtent: (world.Extent / entry.Frame.FixedScale), rotation: entry.Frame.FixedRotation.Conjugate());
     // The cell's local sampling box clipped to the domain; false outside it, or for a radial cell the shell misses.
     private static bool TryLocalCell(Entry entry, WorldScatterCellKey key, out FixedAabb box) {
-        var size = (Int128)entry.CellSize.Value;
-        FixedQ4816 At(long cell) => FixedQ4816.FromRawBits(value: FixedSaturate.ToInt64(value: (size * cell)));
-        var min = new FixedVector3(X: At(cell: key.X), Y: (entry.Planar ? entry.Domain.Minimum.Y : At(cell: key.Y)), Z: At(cell: key.Z));
-        var max = new FixedVector3(X: At(cell: (key.X + 1L)), Y: (entry.Planar ? entry.Domain.Maximum.Y : At(cell: (key.Y + 1L))), Z: At(cell: (key.Z + 1L)));
+        var whole = LocalCell(entry: entry, key: key);
 
-        box = new FixedAabb(Maximum: FixedVector3.Min(left: max, right: entry.Domain.Maximum), Minimum: FixedVector3.Max(left: min, right: entry.Domain.Minimum));
+        box = new FixedAabb(Maximum: FixedVector3.Min(left: whole.Maximum, right: entry.Domain.Maximum), Minimum: FixedVector3.Max(left: whole.Minimum, right: entry.Domain.Minimum));
         if ((entry.Planar && (key.Y != 0)) || (box.Maximum.X <= box.Minimum.X) || (box.Maximum.Z <= box.Minimum.Z) || (!entry.Planar && (box.Maximum.Y <= box.Minimum.Y))) { return false; }
         if (!entry.Radial) { return true; }
         // The distances from the frame's origin the box spans, against the shell [inner, outer).
@@ -483,6 +506,16 @@ public sealed class WorldScatterGenerator {
         var farthest = FixedVector3.Max(left: FixedVector3.Abs(value: box.Minimum), right: FixedVector3.Abs(value: box.Maximum)).Length;
 
         return ((nearest < entry.Outer) && (farthest >= entry.Inner));
+    }
+    // A cell's whole local box, unclipped by the domain; a planar cell spans the domain's height.
+    private static FixedAabb LocalCell(Entry entry, WorldScatterCellKey key) {
+        var size = (Int128)entry.CellSize.Value;
+        FixedQ4816 At(long cell) => FixedQ4816.FromRawBits(value: FixedSaturate.ToInt64(value: (size * cell)));
+
+        return new FixedAabb(
+            Maximum: new FixedVector3(X: At(cell: (key.X + 1L)), Y: (entry.Planar ? entry.Domain.Maximum.Y : At(cell: (key.Y + 1L))), Z: At(cell: (key.Z + 1L))),
+            Minimum: new FixedVector3(X: At(cell: key.X), Y: (entry.Planar ? entry.Domain.Minimum.Y : At(cell: key.Y)), Z: At(cell: key.Z))
+        );
     }
     // The one stamp of a cell inside the domain, which Stamp and Generate both answer.
     private static ulong StampOf(Entry entry, WorldScatterFields fields, in FixedAabb local) =>

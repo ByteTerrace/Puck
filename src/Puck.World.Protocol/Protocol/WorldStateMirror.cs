@@ -569,19 +569,20 @@ public sealed partial class WorldStateMirror : IWorkCounterSource, IWorldClockSo
     public ulong RowVersion(string rowName) =>
         ((!string.IsNullOrEmpty(value: rowName) && m_view.TryResolveRow(ordinal: out var ordinal, rowName: rowName)) ? m_view.RowVersion(ordinal: ordinal) : 0UL);
     /// <inheritdoc/>
-    bool IWorldScatterState.TryRead(string row, string key, out long value) => TryReadInt(key: key, rowName: row, value: out value);
-    /// <summary>Reads an integer cell value by state row name and sparse cell key directly from the underlying state view.</summary>
+    bool IWorldScatterState.TryRead(string row, ReadOnlySpan<char> key, out long value) => TryReadInt(key: key, rowName: row, value: out value);
+    /// <summary>Reads an integer cell value by state row name and sparse cell key directly from the underlying state view,
+    /// resolving the key from its characters among the keys the view already holds.</summary>
     /// <param name="rowName">Declared keyed state row name.</param>
-    /// <param name="key">Sparse cell key.</param>
+    /// <param name="key">Sparse cell key, read during the call only; an empty key reads nothing.</param>
     /// <param name="value">Read integer value when present.</param>
     /// <returns><see langword="true"/> when the row and key exist and hold an integer cell.</returns>
-    public bool TryReadInt(string rowName, string key, out long value) {
+    public bool TryReadInt(string rowName, ReadOnlySpan<char> key, out long value) {
         var tick = Volatile.Read(location: ref m_tick);
         var engineTick = Volatile.Read(location: ref m_engineTick);
 
         if (
             string.IsNullOrEmpty(value: rowName) ||
-            string.IsNullOrEmpty(value: key) ||
+            key.IsEmpty ||
             !m_view.TryResolveRow(ordinal: out var ordinal, rowName: rowName) ||
             !m_view.TryRead(engineTick: engineTick, key: key, ordinal: ordinal, sample: out var sample, target: false, tick: tick) ||
             !sample.Value.HasValue ||

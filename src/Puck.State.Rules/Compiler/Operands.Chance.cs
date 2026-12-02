@@ -252,7 +252,7 @@ public sealed class BagOddsOperand : RuleOperand {
             target = keys[0].Index;
         }
 
-        return ((m_bag.Read(arena: frame.Arena, time: frame.Time) is { } distribution)
+        return ((m_bag.Read(arena: frame.Arena, scratch: frame.Reader.Scratch, time: frame.Time) is { } distribution)
             ? Fact.Finite(kind: ValueKind, value: OddsQueryHelper.Evaluate(distribution: distribution, query: Query, target: target))
             : Fact.Faulted(kind: ValueKind));
     }
@@ -368,7 +368,7 @@ public sealed class FingerprintOperand : RuleOperand {
     /// <inheritdoc/>
     public override Fact Read(ref EvaluationFrame frame, scoped ReadOnlySpan<ResolvedKey> keys) => Fact.Finite(
         kind: CellKind.Int,
-        value: ((long)m_fingerprint.Read(arena: frame.Arena, time: frame.Time))
+        value: ((long)m_fingerprint.Read(arena: frame.Arena, scratch: frame.Reader.Scratch, time: frame.Time))
     );
 
     private sealed class FingerprintFold(MultisetFingerprint empty) : IArenaRowAnswer<ulong> {

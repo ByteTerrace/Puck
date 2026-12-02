@@ -48,10 +48,13 @@ public sealed class ArenaRowAggregate<TFold, TResult> where TFold : class, IAren
     /// <summary>Returns the aggregate's answer over the row's live numbers.</summary>
     /// <param name="arena">The arena.</param>
     /// <param name="time">The clocks live numbers are read at.</param>
+    /// <param name="scratch">The calling thread's scratch, which lends a read that meets another thread's sync its
+    /// buffer.</param>
     /// <returns>The answer.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="arena"/> is <see langword="null"/>.</exception>
-    public TResult Read(StateArena arena, in ArenaTime time) {
+    /// <exception cref="ArgumentNullException"><paramref name="arena"/> or <paramref name="scratch"/> is <see langword="null"/>.</exception>
+    public TResult Read(StateArena arena, in ArenaTime time, Puck.Abstractions.Memory.ScratchContext scratch) {
         ArgumentNullException.ThrowIfNull(argument: arena);
+        ArgumentNullException.ThrowIfNull(argument: scratch);
         var row = Mirror.RowOrdinal;
         var generation = arena.RowGeneration(rowOrdinal: row);
 
@@ -61,7 +64,7 @@ public sealed class ArenaRowAggregate<TFold, TResult> where TFold : class, IAren
         if (!m_gate.TryEnter()) {
             var own = m_create();
 
-            ArenaRowMirror.Fill(arena: arena, fold: own, rowOrdinal: row, time: in time);
+            ArenaRowMirror.Fill(arena: arena, fold: own, rowOrdinal: row, scratch: scratch, time: in time);
             return own.Answer();
         }
         try {

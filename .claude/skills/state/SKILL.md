@@ -414,8 +414,8 @@ its scope validation is in `WorldDefinitionValidator.BodyGates.cs`. No body gate
   compiles, decompiles and recompiles every shipped `.puck` source.
 - The rules lab (`worlds/debug/labs/rules.puck`) composes ordering, a capped
   sweep, a fixpoint group, the standard's timers and a drive hold; its `test`
-  blocks are its verdicts, and as a benchmark route each chapter's `run.json`
-  keeps the measured rule sheet. A benchmark chapter's `arrival` judges only
+  blocks are its verdicts, and as a benchmark route the run's `run.json`
+  keeps each chapter's measured rule sheet. A benchmark chapter's `arrival` judges only
   pose gates, so a route of state expectations reads "arrived" whatever they say:
   the verdict is `puck test`'s.
 - Counted work per chapter: `puck benchmark --headless` reads the `state.rules`,

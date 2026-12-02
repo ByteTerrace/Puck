@@ -343,9 +343,10 @@ and judged by state alone:
 Its `test` blocks are the verdicts (`puck test worlds/debug/labs/rules.puck --reproduce`,
 which replays every tick with the rule schedules off and compares), and a route:
 `puck benchmark --headless --world worlds/debug/labs/rules.puck --route worlds/debug/labs/rules.puck`
-plays them in one World, and each chapter's `run.json` keeps the measured rule
-sheet (`world.budget.rules --spent`), so the firings each subject took are read
-there.
+plays them in one World, and the run's `run.json` (written to its output
+directory) keeps each chapter's measured rule sheet (`world.budget.rules --spent`)
+as raw answers at the chapter's start and end, so the firings each subject took
+are read there.
 
 ### Surface
 

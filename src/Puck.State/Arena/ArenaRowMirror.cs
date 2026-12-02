@@ -266,29 +266,18 @@ public sealed class ArenaRowMirror {
     /// <param name="rowOrdinal">The row's catalog ordinal.</param>
     /// <param name="time">The clocks live numbers are read at.</param>
     /// <param name="fold">The fold.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="arena"/> or <paramref name="fold"/> is <see langword="null"/>.</exception>
-    public static void Fill(StateArena arena, int rowOrdinal, in ArenaTime time, IArenaRowFold fold) {
+    /// <param name="scratch">The calling thread's scratch, which lends the numbers' buffer for the call.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="arena"/>, <paramref name="fold"/> or
+    /// <paramref name="scratch"/> is <see langword="null"/>.</exception>
+    public static void Fill(StateArena arena, int rowOrdinal, in ArenaTime time, IArenaRowFold fold, Puck.Abstractions.Memory.ScratchContext scratch) {
         ArgumentNullException.ThrowIfNull(argument: arena);
         ArgumentNullException.ThrowIfNull(argument: fold);
-        var values = System.Buffers.ArrayPool<long>.Shared.Rent(minimumLength: Math.Max(val1: 1, val2: arena.CellCount(rowOrdinal: rowOrdinal)));
-        var count = 0;
+        ArgumentNullException.ThrowIfNull(argument: scratch);
+        using var values = scratch.List<long>(capacity: arena.CellCount(rowOrdinal: rowOrdinal));
         var cursor = 0;
 
-        try {
-            while (arena.TryNextLiveNumber(cursor: ref cursor, key: out _, rowOrdinal: rowOrdinal, time: in time, value: out var value)) {
-                if (count == values.Length) {
-                    var wider = System.Buffers.ArrayPool<long>.Shared.Rent(minimumLength: (count * 2));
-
-                    values.AsSpan(start: 0, length: count).CopyTo(destination: wider);
-                    System.Buffers.ArrayPool<long>.Shared.Return(array: values);
-                    values = wider;
-                }
-                values[count++] = value;
-            }
-            fold.Rebuild(values: values.AsSpan(start: 0, length: count));
-        } finally {
-            System.Buffers.ArrayPool<long>.Shared.Return(array: values);
-        }
+        while (arena.TryNextLiveNumber(cursor: ref cursor, key: out _, rowOrdinal: rowOrdinal, time: in time, value: out var value)) { values.Add(item: value); }
+        fold.Rebuild(values: values.Span);
     }
     private void RebuildFromCopy(IArenaRowFold fold) {
         var count = 0;

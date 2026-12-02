@@ -77,6 +77,10 @@ public sealed class WorldScatterView {
     private readonly List<WorldScatterCell> m_retain = [];
     private readonly List<Vector3> m_viewers = [];
     private readonly List<Vector3> m_laidOutViewers = [];
+    // Each placement's cell under each view (placement-major), with the cell's whole world box, as of this update and as
+    // of the last stream: the wanted cells are a function of these cells alone.
+    private readonly List<(WorldScatterCellKey Cell, FixedAabb Box)> m_viewerCells = [];
+    private readonly List<WorldScatterCellKey> m_streamedCells = [];
     private readonly List<SdfMeshInstance> m_pool = [];
     private readonly List<SdfMeshInstance> m_copies = [];
     private readonly Generation m_generation = new();
@@ -87,6 +91,11 @@ public sealed class WorldScatterView {
     private WorldScatterFields m_fields = WorldScatterFields.None;
     private DeliveredLattice[] m_lattices = [];
     private ulong[] m_overrideVersions = [];
+    // Each placement's stream radius, and the radius a drawn cell is kept within, in fixed point, by placement.
+    private FixedQ4816[] m_streamRadii = [];
+    private FixedQ4816[] m_keepRadii = [];
+    // Whether the next update streams whatever the views' cells: the definition or a placement's stamp moved.
+    private bool m_streamStale = true;
     private ScatterTemplate?[] m_templates = [];
     private bool m_thins;
     private JobPool? m_forkPool;
@@ -134,7 +143,8 @@ public sealed class WorldScatterView {
         }
         var generator = store.Generator;
 
-        SyncFields(mirror: mirror);
+        // Restored values move the stamps of the cells whose footprints read them, which only a stream pass compares.
+        m_streamStale |= SyncFields(mirror: mirror);
         if (m_viewers.Count == 0) { m_viewers.Add(item: fallbackViewer); }
         cellsMoved |= Stream(generator: generator, store: store);
         cellsMoved |= OpenGeneration(jobs: jobs, store: store);
@@ -164,6 +174,8 @@ public sealed class WorldScatterView {
         m_definition = definition;
         m_shown.Clear();
         m_wanted.Clear();
+        m_streamedCells.Clear();
+        m_streamStale = true;
         m_laidOutTemplates = -1L;
         m_laidOutViewers.Clear();
         m_missing = false;
@@ -186,17 +198,22 @@ public sealed class WorldScatterView {
         }
         m_fields = new WorldScatterFields(regions: lattices);
         m_overrideVersions = new ulong[definition.Placements.Count];
+        m_streamRadii = new FixedQ4816[definition.Placements.Count];
+        m_keepRadii = new FixedQ4816[definition.Placements.Count];
         m_thins = false;
         foreach (var placement in generator.Placements) {
             var scatter = generator.Placement(placement: placement).Scatter!;
 
+            m_streamRadii[placement] = FixedQ4816.FromDouble(value: scatter.StreamRadius);
+            m_keepRadii[placement] = FixedQ4816.FromDouble(value: (scatter.StreamRadius + scatter.CellSize));
             m_thins |= ((scatter.ThinFrom is { } from) && (scatter.ThinTo is { } to) && (to > from));
         }
     }
-    // Restores every lattice one of whose delivered rows moved since it was last restored, which moves the stamps of
-    // only the cells whose footprints read a value that changed. Runs only while no generation reads the lattices.
-    private void SyncFields(WorldStateMirror? mirror) {
-        if (mirror is null) { return; }
+    // Restores every lattice one of whose delivered rows moved since it was last restored; true when any did. Runs only
+    // while no generation reads the lattices.
+    private bool SyncFields(WorldStateMirror? mirror) {
+        if (mirror is null) { return false; }
+        var moved = false;
 
         foreach (var delivered in m_lattices) {
             var lattice = delivered.Lattice;
@@ -219,29 +236,48 @@ public sealed class WorldScatterView {
             }
             if (!restore) { continue; }
             lattice.Restore(checkpoint: delivered.Checkpoint);
+            moved = true;
         }
+        return moved;
     }
-    // Chooses the cells within each placement's stream radius of any view, keeps a drawn cell until it is a cell beyond,
-    // and takes each wanted cell at its current stamp from the store when it is resident there; the rest are queued for the
-    // next generation. True when the drawn cells changed.
+    // Chooses the cells within each placement's stream radius of the cell under any view, keeps a drawn cell until it is a
+    // cell beyond, and takes each wanted cell at its current stamp from the store when it is resident there; the rest are
+    // queued for the next generation. The wanted cells depend on the views' cells alone, never where in a cell a view
+    // stands, so a view that moves inside its cell, or stands still, streams nothing: the pass runs only when a view
+    // crosses into another cell, a stamp or the definition moved, or a wanted cell is still missing (queued, or landed by
+    // the generation just joined). True when the drawn cells changed.
     private bool Stream(WorldScatterGenerator generator, WorldScatterStore store) {
+        m_viewerCells.Clear();
+        foreach (var placement in generator.Placements) {
+            foreach (var viewer in m_viewers) {
+                var cell = generator.CellAt(box: out var box, placement: placement, point: FixedVector3.FromVector3(value: viewer));
+
+                m_viewerCells.Add(item: (cell, box));
+            }
+        }
+
+        var crossed = (m_viewerCells.Count != m_streamedCells.Count);
+
+        for (var index = 0; (!crossed && (index < m_viewerCells.Count)); index++) { crossed = (m_viewerCells[index].Cell != m_streamedCells[index]); }
+        if (!crossed && !m_streamStale && !m_missing) { return false; }
+        m_streamStale = false;
+
         var moved = false;
 
-        m_wanted.Clear();
         m_generation.Keys.Clear();
         m_generation.Stamps.Clear();
         m_missing = false;
-        foreach (var placement in generator.Placements) {
-            var scatter = generator.Placement(placement: placement).Scatter!;
-            var radius = FixedQ4816.FromDouble(value: scatter.StreamRadius);
+        if (crossed) {
+            m_wanted.Clear();
+            m_streamedCells.Clear();
+            foreach (var (cell, box) in m_viewerCells) {
+                var radius = m_streamRadii[cell.Placement];
 
-            foreach (var viewer in m_viewers) {
-                var at = FixedVector3.FromVector3(value: viewer);
-
+                m_streamedCells.Add(item: cell);
                 m_touching.Clear();
-                generator.CellsTouching(box: FixedAabb.Around(center: at, radius: radius), destination: m_touching, placement: placement);
+                generator.CellsTouching(box: box.Grow(margin: radius), destination: m_touching, placement: cell.Placement);
                 foreach (var key in m_touching) {
-                    if (generator.CellBox(key: key).DistanceTo(point: at) <= radius) { _ = m_wanted.Add(item: key); }
+                    if (generator.CellBox(key: key).DistanceTo(other: in box) <= radius) { _ = m_wanted.Add(item: key); }
                 }
             }
         }
@@ -263,12 +299,11 @@ public sealed class WorldScatterView {
         m_evict.Clear();
         foreach (var (key, shown) in m_shown) {
             if (m_wanted.Contains(item: key)) { continue; }
-            var scatter = generator.Placement(placement: key.Placement).Scatter!;
-            var keep = FixedQ4816.FromDouble(value: (scatter.StreamRadius + scatter.CellSize));
+            var keep = m_keepRadii[key.Placement];
             var box = generator.CellBox(key: key);
             var near = false;
 
-            foreach (var viewer in m_viewers) { near |= (box.DistanceTo(point: FixedVector3.FromVector3(value: viewer)) <= keep); }
+            foreach (var (cell, viewed) in m_viewerCells) { near |= ((cell.Placement == key.Placement) && (box.DistanceTo(other: in viewed) <= keep)); }
             if (!near) { m_evict.Add(item: key); }
         }
         foreach (var key in m_evict) { _ = m_shown.Remove(key: key); }
@@ -418,9 +453,13 @@ public sealed class WorldScatterView {
     // Whether progressive thinning keeps an instance: kept within thinFrom of the nearest view, dropped beyond thinTo, and
     // between them kept while its rank is below the share of the band still ahead of it.
     private bool KeptByThinning(Vector3 position, FixedQ4816 rank, float thinFrom, float thinTo) {
-        var nearest = float.MaxValue;
+        // The root is monotonic, so the root of the least squared distance is the least distance: one root an instance.
+        var nearestSquared = float.MaxValue;
 
-        foreach (var viewer in m_viewers) { nearest = Math.Min(val1: nearest, val2: Vector3.Distance(value1: viewer, value2: position)); }
+        foreach (var viewer in m_viewers) { nearestSquared = Math.Min(val1: nearestSquared, val2: Vector3.DistanceSquared(value1: viewer, value2: position)); }
+
+        var nearest = MathF.Sqrt(x: nearestSquared);
+
         if (nearest <= thinFrom) { return true; }
         if (nearest >= thinTo) { return false; }
         return ((float)(double)rank < (1f - ((nearest - thinFrom) / (thinTo - thinFrom))));
