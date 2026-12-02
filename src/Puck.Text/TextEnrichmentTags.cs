@@ -380,7 +380,7 @@ public static class TextEnrichmentTags {
 
         parameter = new TextEffectParameter(
             BaseValue: baseValue,
-            VariableHash: Fnv1aHash.Compute(values: variableName),
+            VariableHash: ProbeHash.Compute(values: variableName),
             BindingMode: mode
         );
 

@@ -73,7 +73,7 @@ public sealed class WorldProjectionDigest {
         var document = (projection with { Provenance = (projection.Provenance with { Revision = 0, Check = null }), Observations = null, Spaces = null, Timeline = null });
 
         if ((m_document is null) || (document != m_document)) {
-            m_documentHash = Fnv1aHash.Compute(values: WorldProjection.SerializeCompact(projection: document));
+            m_documentHash = ProbeHash.Compute(values: WorldProjection.SerializeCompact(projection: document));
             m_document = document;
         }
 
@@ -81,10 +81,10 @@ public sealed class WorldProjectionDigest {
             Document: Hex(value: m_documentHash),
             Observations: Hex(value: Fold(rows: projection.Observations)),
             Spaces: Hex(value: ((projection.Spaces is { } spaces)
-                ? Fnv1aHash.Compute(values: CanonicalJsonDocument.SerializeCompact(spaces.ToArray(), WorldJsonContext.Default.For<StateSpace[]>()))
+                ? ProbeHash.Compute(values: CanonicalJsonDocument.SerializeCompact(spaces.ToArray(), WorldJsonContext.Default.For<StateSpace[]>()))
                 : 0UL)),
             Timeline: Hex(value: ((projection.Timeline is { } timeline)
-                ? Fnv1aHash.Compute(values: CanonicalJsonDocument.SerializeCompact(timeline, WorldJsonContext.Default.WorldTimelineSection))
+                ? ProbeHash.Compute(values: CanonicalJsonDocument.SerializeCompact(timeline, WorldJsonContext.Default.WorldTimelineSection))
                 : 0UL))
         );
     }
@@ -94,7 +94,7 @@ public sealed class WorldProjectionDigest {
         var count = (rows?.Count ?? 0);
         var hashes = new ulong[count];
         var previous = m_rows;
-        var fold = Fnv1aHash.Create();
+        var fold = ProbeHash.Create();
 
         fold.Add(value: ((ulong)count));
         for (var index = 0; (index < count); index++) {
@@ -102,7 +102,7 @@ public sealed class WorldProjectionDigest {
 
             hashes[index] = (((previous is not null) && (index < previous.Count) && ReferenceEquals(objA: previous[index], objB: row))
                 ? m_rowHashes[index]
-                : Fnv1aHash.Compute(values: CanonicalJsonDocument.SerializeCompact(row, WorldJsonContext.Default.For<WorldObservedRow>())));
+                : ProbeHash.Compute(values: CanonicalJsonDocument.SerializeCompact(row, WorldJsonContext.Default.For<WorldObservedRow>())));
             fold.Add(value: hashes[index]);
         }
         m_rows = rows;

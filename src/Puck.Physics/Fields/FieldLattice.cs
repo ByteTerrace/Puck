@@ -8,6 +8,15 @@ using Puck.State;
 
 namespace Puck.Physics.Fields;
 
+/// <summary>A box of a <see cref="FieldLattice"/>'s cells, inclusive on every axis (<see cref="FieldLattice.TryCellRange"/>).</summary>
+/// <param name="X0">The first x index.</param>
+/// <param name="X1">The last x index.</param>
+/// <param name="Y0">The first layer index.</param>
+/// <param name="Y1">The last layer index.</param>
+/// <param name="Z0">The first depth index.</param>
+/// <param name="Z1">The last depth index.</param>
+public readonly record struct FieldCellRange(int X0, int X1, int Y0, int Y1, int Z0, int Z1);
+
 /// <summary>The body-position and state-row seam a <see cref="FieldLattice.Step"/> reaches through — implemented
 /// once by the owning host so a step reaches body state through a plain interface call rather than allocating fresh
 /// delegates every tick. Every method receives the stepping tick explicitly since the interface itself carries none.</summary>
@@ -1132,12 +1141,12 @@ public sealed class FieldLattice {
     /// <summary>Folds every field's declared name and cell value into a running hash, in field-major/cell-major
     /// order.</summary>
     /// <param name="hash">The running hash.</param>
-    public void AppendStateHash(ref Fnv1aHash hash) {
+    public void AppendStateHash(ref ProbeHash hash) {
         hash.Add(value: ((uint)FieldCount));
         hash.Add(value: ((uint)CellCount));
 
         for (var field = 0; (field < FieldCount); field++) {
-            hash.Add(value: Fnv1aHash.Compute(values: m_names[field].AsSpan()));
+            hash.Add(value: ProbeHash.Compute(values: m_names[field].AsSpan()));
 
             for (var cell = 0; (cell < CellCount); cell++) {
                 hash.Add(value: m_values[field][cell].Value);
@@ -2049,8 +2058,45 @@ public sealed class FieldLattice {
     /// <returns>An interval holding every sample in <paramref name="box"/>; the entire line for an empty box or an
     /// unknown field.</returns>
     public FixedInterval Bounds(int field, in FixedAabb box) {
-        if ((((uint)field) >= ((uint)m_values.Length)) || box.IsEmpty || (m_width <= 0) || (m_depth <= 0) || (m_layers <= 0) || (m_cellSize <= FixedQ4816.Zero)) {
+        if ((((uint)field) >= ((uint)m_values.Length)) || box.IsEmpty || !HasCells) {
             return FixedInterval.Entire;
+        }
+        if (!TryCellRange(box: in box, outside: out var outside, range: out var range)) {
+            return FixedInterval.FromPoint(value: FixedQ4816.Zero);
+        }
+        var values = m_values[field];
+        var least = values[CellIndex(x: range.X0, y: range.Y0, z: range.Z0)];
+        var most = least;
+
+        for (var y = range.Y0; (y <= range.Y1); y++) {
+            for (var z = range.Z0; (z <= range.Z1); z++) {
+                for (var x = range.X0; (x <= range.X1); x++) {
+                    var value = values[CellIndex(x: x, y: y, z: z)];
+
+                    least = FixedQ4816.Min(x: least, y: value);
+                    most = FixedQ4816.Max(x: most, y: value);
+                }
+            }
+        }
+        if (outside) {
+            least = FixedQ4816.Min(x: least, y: FixedQ4816.Zero);
+            most = FixedQ4816.Max(x: most, y: FixedQ4816.Zero);
+        }
+        return new FixedInterval(lower: least, upper: most);
+    }
+    /// <summary>Returns the cells a bilinear sample anywhere in a world box can weigh
+    /// (<see cref="TrySampleBilinear(int, in FixedVector3, out FixedQ4816)"/>): every sample in the box reads only these
+    /// cells, so two lattices of one layout whose values agree on them answer every such sample alike.</summary>
+    /// <param name="box">The world box.</param>
+    /// <param name="range">The cells, inclusive on every axis; meaningful only on success.</param>
+    /// <param name="outside">Whether part of the box lies outside the footprint, where a sample answers zero.</param>
+    /// <returns><see langword="false"/> when no sample in the box weighs a cell: the box is empty, misses the footprint,
+    /// or the lattice holds no cell.</returns>
+    public bool TryCellRange(in FixedAabb box, out FieldCellRange range, out bool outside) {
+        range = default;
+        outside = false;
+        if (box.IsEmpty || !HasCells) {
+            return false;
         }
         var cellRaw = m_cellSize.Value;
         var spanX = (((Int128)cellRaw) * m_width);
@@ -2059,10 +2105,10 @@ public sealed class FieldLattice {
         var highX = (((Int128)box.Maximum.X.Value) - m_origin.X.Value);
         var lowZ = (((Int128)box.Minimum.Z.Value) - m_origin.Z.Value);
         var highZ = (((Int128)box.Maximum.Z.Value) - m_origin.Z.Value);
-        var outside = ((lowX < Int128.Zero) || (lowZ < Int128.Zero) || (highX > spanX) || (highZ > spanZ));
+        outside = ((lowX < Int128.Zero) || (lowZ < Int128.Zero) || (highX > spanX) || (highZ > spanZ));
 
         if ((highX < Int128.Zero) || (highZ < Int128.Zero) || (lowX > spanX) || (lowZ > spanZ)) {
-            return FixedInterval.FromPoint(value: FixedQ4816.Zero);
+            return false;
         }
         // The cell a clamped coordinate's sample weighs first, as TrySampleBilinear computes it, and the one after it.
         int Cell(Int128 local, int count) {
@@ -2082,26 +2128,26 @@ public sealed class FieldLattice {
         var z1 = Math.Min(val1: (m_depth - 1), val2: (Cell(local: highZ, count: m_depth) + 1));
         var y0 = Layer(y: box.Minimum.Y.Value);
         var y1 = Layer(y: box.Maximum.Y.Value);
-        var values = m_values[field];
-        var least = values[CellIndex(x: x0, y: y0, z: z0)];
-        var most = least;
 
-        for (var y = y0; (y <= y1); y++) {
-            for (var z = z0; (z <= z1); z++) {
-                for (var x = x0; (x <= x1); x++) {
-                    var value = values[CellIndex(x: x, y: y, z: z)];
-
-                    least = FixedQ4816.Min(x: least, y: value);
-                    most = FixedQ4816.Max(x: most, y: value);
-                }
-            }
-        }
-        if (outside) {
-            least = FixedQ4816.Min(x: least, y: FixedQ4816.Zero);
-            most = FixedQ4816.Max(x: most, y: FixedQ4816.Zero);
-        }
-        return new FixedInterval(lower: least, upper: most);
+        range = new FieldCellRange(X0: x0, X1: x1, Y0: y0, Y1: y1, Z0: z0, Z1: z1);
+        return true;
     }
+    /// <summary>Returns one row of a field's values: the cells of one layer and depth index across the lattice's width,
+    /// in x order, as <see cref="TryCellRange"/> numbers them.</summary>
+    /// <param name="field">The declared field ordinal.</param>
+    /// <param name="layer">The layer index.</param>
+    /// <param name="z">The depth index.</param>
+    /// <returns>The values, read-only and live: a later write shows through.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="field"/>, <paramref name="layer"/> or
+    /// <paramref name="z"/> is outside the lattice.</exception>
+    public ReadOnlySpan<FixedQ4816> Row(int field, int layer, int z) {
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(value: (uint)field, other: (uint)m_values.Length, paramName: nameof(field));
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(value: (uint)layer, other: (uint)m_layers, paramName: nameof(layer));
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(value: (uint)z, other: (uint)m_depth, paramName: nameof(z));
+        return m_values[field].AsSpan(start: CellIndex(x: 0, y: layer, z: z), length: m_width);
+    }
+
+    private bool HasCells => ((m_width > 0) && (m_depth > 0) && (m_layers > 0) && (m_cellSize > FixedQ4816.Zero));
     /// <summary>Bilinearly samples a field column in pure Q48.16 fixed point at <paramref name="worldPosition"/> (clamping Y onto declared layers).</summary>
     public bool TrySampleBilinear(int field, in FixedVector3 worldPosition, out FixedQ4816 value) {
         var layer = 0;

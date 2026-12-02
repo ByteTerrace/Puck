@@ -642,7 +642,7 @@ public sealed class WorldCompanionCustody {
     /// <summary>Folds this authority's custody into a state hash: the count of folded records, then each one in
     /// order.</summary>
     /// <param name="hash">The running hash.</param>
-    public void AppendStateHash(ref Fnv1aHash hash) {
+    public void AppendStateHash(ref ProbeHash hash) {
         hash.Add(value: ((uint)m_history.Count));
         foreach (var record in m_history) {
             hash.Add(values: WorldAuthorityCheckpointCodec.EncodeCrossingRecord(record: record));

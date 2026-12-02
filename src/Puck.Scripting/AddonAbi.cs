@@ -201,7 +201,7 @@ public static class AddonAbi {
         public const int ReadStateText = 6;
         /// <summary>Observe/screen: A address, B 1..8 bytes, C zero. Returns packed bytes and native frame.</summary>
         public const int MachineRead = 7;
-        /// <summary>Observe/screen: A address, B 1..262144 bytes, C zero. Returns FNV-1a-64 and native frame.</summary>
+        /// <summary>Observe/screen: A address, B 1..262144 bytes, C zero. Returns the 64-bit <c>ProbeHash</c> and native frame.</summary>
         public const int MachineHash = 8;
         /// <summary>Control/screen: A=0 capture, 1 restore, 2 release; B=C=0. One bounded checkpoint per mount.</summary>
         public const int MachineSnapshot = 9;

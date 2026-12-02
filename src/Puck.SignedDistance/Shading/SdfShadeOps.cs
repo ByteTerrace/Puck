@@ -1,4 +1,4 @@
-using Puck.Abstractions;
+using Puck.Maths;
 using System.Text;
 
 namespace Puck.SignedDistance;
@@ -199,7 +199,7 @@ public static class SdfShadeOps {
         }
         // The field helpers include the generated shared formulas, which this assembly lowers from its own definitions.
         text.Append(value: SdfFieldShapes.GenerateFormulasHlsl()).Append(value: SdfFieldBlends.GenerateFormulasHlsl());
-        return ContentDigest.HexOfText(text: text);
+        return IdentityKeyBuilder.HexOfText(text: text);
     }
     private const SdfShadeEvaluators Gpu = SdfShadeEvaluators.Presentation;
 

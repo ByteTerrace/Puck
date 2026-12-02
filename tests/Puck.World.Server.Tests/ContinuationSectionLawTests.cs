@@ -216,14 +216,14 @@ public sealed class ContinuationSectionLawTests {
         var entry = population.Capture().Entries.Single(predicate: static row => (row.Index == 0));
 
         ulong Fold(WorldPopulationEntryCheckpoint image) {
-            var hash = Fnv1aHash.Create();
+            var hash = ProbeHash.Create();
 
             WorldAuthorityCheckpointCodec.AppendPopulationEntries(capacity: population.Capacity, entries: [image], hash: ref hash);
             return hash.Value;
         }
 
         var steady = Fold(image: entry);
-        var live = Fnv1aHash.Create();
+        var live = ProbeHash.Create();
 
         population.AppendContinuationHash(hash: ref live);
         Assert.Equal(expected: live.Value, actual: steady);

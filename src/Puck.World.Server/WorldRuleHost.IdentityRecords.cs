@@ -132,7 +132,7 @@ public sealed partial class WorldRuleHost {
     // The award id of one committed stage: this world's authority, the tick and the stage's place among the tick's
     // commits, and the identity — a function of the run, never of the wall clock.
     private CellName AwardId(WorldIdentity identity, ulong tick, int ordinal) {
-        var hash = Puck.Maths.Fnv1aHash.Create();
+        var hash = Puck.Maths.ProbeHash.Create();
 
         hash.Add(value: Host.AuthorityIdentity);
         hash.Add(value: identity.Id);

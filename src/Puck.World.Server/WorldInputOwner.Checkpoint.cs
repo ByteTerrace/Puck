@@ -125,7 +125,7 @@ public sealed partial class WorldInputOwner {
     /// the sources' fixed registrations as the digest the constructor folded; the retained rings and tables (the last
     /// switch and the switch ring, holds, history, crossings, claims), which only an event, an expiry, a switch, a
     /// consumption or a restore changes, fold once per such write as one digest.</remarks>
-    public void AppendStateHash(ref Fnv1aHash hash, bool recompute = false) {
+    public void AppendStateHash(ref ProbeHash hash, bool recompute = false) {
         hash.Add(value: Revision); hash.Add(value: Epoch); hash.Add(value: Mapping.Id);
         Image.AppendStateHash(hash: ref hash);
         hash.Add(value: Calibration.Value); hash.Add(value: RefusedBatches); hash.Add(value: m_sequence); hash.Add(value: m_eventId);
@@ -164,7 +164,7 @@ public sealed partial class WorldInputOwner {
     // The sources' registrations, fixed from the constructor on (a restore refuses a different registry), folded once
     // there into m_sourceRegistryDigest.
     private static ulong SourceRegistryDigest(WorldInputSourceState[] sources) {
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         hash.Add(value: ((uint)sources.Length));
         foreach (var source in sources) {
@@ -175,7 +175,7 @@ public sealed partial class WorldInputOwner {
     }
 
     private ulong RetainedDigest() {
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         AddSwitch(ref hash, LastSwitch);
         hash.Add(value: ((uint)m_switchCount));
@@ -200,10 +200,10 @@ public sealed partial class WorldInputOwner {
         return hash.Value;
     }
 
-    private static void AddInterval(ref Fnv1aHash hash, WorldInputInterval interval) {
+    private static void AddInterval(ref ProbeHash hash, WorldInputInterval interval) {
         interval.AppendStateHash(hash: ref hash);
     }
-    private static void AddSwitch(ref Fnv1aHash hash, WorldInputSwitch boundary) {
+    private static void AddSwitch(ref ProbeHash hash, WorldInputSwitch boundary) {
         boundary.Interval.AppendStateHash(hash: ref hash);
         hash.Add(value: boundary.Epoch); hash.Add(value: boundary.From); hash.Add(value: boundary.To);
         hash.Add(value: ((uint)boundary.ConsumedActivations.Length));
@@ -215,7 +215,7 @@ public sealed partial class WorldInputOwner {
             hash.Add(value: decision.HoldPress); hash.Add(value: decision.HeldSince.Value);
         }
     }
-    private static void AddRecord(ref Fnv1aHash hash, WorldInputRecord record) {
+    private static void AddRecord(ref ProbeHash hash, WorldInputRecord record) {
         hash.Add(value: record.Id); hash.Add(value: record.Epoch); hash.Add(value: record.Event.Channel); hash.Add(value: ((byte)record.Event.Kind));
         hash.Add(value: record.Event.RawValue); hash.Add(value: record.Event.CaptureTick); hash.Add(value: record.Event.Offset.Value);
         hash.Add(value: record.Event.Sequence); hash.Add(value: record.Event.Activation); AddInterval(hash: ref hash, interval: record.Capture);

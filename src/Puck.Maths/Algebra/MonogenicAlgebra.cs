@@ -31,7 +31,7 @@ namespace Puck.Maths;
 /// tails are equal; an <see cref="Element"/> or <see cref="Projective"/> is its coordinate vector alone, carrying no
 /// modulus, so two of them agree exactly when their coordinates agree — which is what the reinterpretation contract
 /// above already lets a receiver assume. A default value on either side equals only another default. Hashing folds with
-/// <see cref="Fnv1aHash"/> rather than <see cref="System.HashCode"/>, whose seed is randomized per process, so a digest
+/// <see cref="ProbeHash"/> rather than <see cref="System.HashCode"/>, whose seed is randomized per process, so a digest
 /// is the same value on every run and every machine wherever the carrier's own hash is.</para>
 /// <para>
 /// Over the house scalar <see cref="FixedQ4816"/> the fused one-rounding discipline is unconditional: for any monic tail
@@ -181,7 +181,7 @@ public readonly struct MonogenicAlgebra<TScalar> : IEquatable<MonogenicAlgebra<T
             ((obj is Element other) && Equals(other: other));
         /// <summary>Returns a hash code over the coordinate vector.</summary>
         /// <returns>A hash code consistent with <see cref="Equals(Element)"/>.</returns>
-        /// <remarks>An <see cref="Fnv1aHash"/> fold over the carrier's own hash codes — pure integer arithmetic with
+        /// <remarks>An <see cref="ProbeHash"/> fold over the carrier's own hash codes — pure integer arithmetic with
         /// no per-process seed, unlike <see cref="System.HashCode"/>.</remarks>
         public override int GetHashCode() =>
             VectorHash(vector: m_coordinates);
@@ -266,7 +266,7 @@ public readonly struct MonogenicAlgebra<TScalar> : IEquatable<MonogenicAlgebra<T
             ((obj is Projective other) && Equals(other: other));
         /// <summary>Returns a hash code over the coordinate vector.</summary>
         /// <returns>A hash code consistent with <see cref="Equals(Projective)"/>.</returns>
-        /// <remarks>An <see cref="Fnv1aHash"/> fold over the carrier's own hash codes — pure integer arithmetic with
+        /// <remarks>An <see cref="ProbeHash"/> fold over the carrier's own hash codes — pure integer arithmetic with
         /// no per-process seed, unlike <see cref="System.HashCode"/>.</remarks>
         public override int GetHashCode() =>
             VectorHash(vector: m_coordinates);
@@ -1585,11 +1585,11 @@ public readonly struct MonogenicAlgebra<TScalar> : IEquatable<MonogenicAlgebra<T
 
         return expectedDimension;
     }
-    // The hash matching VectorsEqual: an Fnv1aHash fold of the length and the carrier's own hash codes. Pure integer
+    // The hash matching VectorsEqual: an ProbeHash fold of the length and the carrier's own hash codes. Pure integer
     // arithmetic and no per-process seed, so the digest is stable across runs and machines wherever the carrier's hash
     // is; a null vector folds to the empty digest, which no length-bearing vector can produce.
     private static int VectorHash(TScalar[]? vector) {
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         if (vector is not null) {
             hash.Add(value: ((uint)vector.Length));
@@ -1860,7 +1860,7 @@ public readonly struct MonogenicAlgebra<TScalar> : IEquatable<MonogenicAlgebra<T
     }
     /// <summary>Returns a hash code over the modulus tail.</summary>
     /// <returns>A hash code consistent with <see cref="Equals(MonogenicAlgebra{TScalar})"/>.</returns>
-    /// <remarks>An <see cref="Fnv1aHash"/> fold over the carrier's own hash codes — pure integer arithmetic with no
+    /// <remarks>An <see cref="ProbeHash"/> fold over the carrier's own hash codes — pure integer arithmetic with no
     /// per-process seed, unlike <see cref="System.HashCode"/>.</remarks>
     public override int GetHashCode() =>
         VectorHash(vector: m_modulus);

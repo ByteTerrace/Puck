@@ -1,6 +1,6 @@
 ---
 name: maths-usage
-description: "Picks Puck.Maths primitives and determinism rules: FixedQ4816, FixedVector3, Pcg32XshRr, AliasTable, Fnv1aHash, floor division, Morton/bit interleave, state hashing, rounding. Laws: maths-laws."
+description: "Picks Puck.Maths primitives and determinism rules: FixedQ4816, FixedVector3, Pcg32XshRr, AliasTable, ProbeHash, IdentityKeyBuilder, floor division, Morton, hash choice, rounding. Laws: maths-laws."
 ---
 
 # Puck.Maths: choose, obey, verify
@@ -57,8 +57,9 @@ carrier can diverge in rounding, overflow or floor and ceiling convention.
 | A product over a divisor (`x·y/z`), a projection's segment parameter (`clamp(dot(p, s)/dot(s, s), 0, 1)`), or the nearer of two offsets | `FusedArithmetic.MultiplyDivide`; `FixedVector2.SegmentParameter` / `FixedVector3.SegmentParameter` (or `FusedArithmetic.ClampedUnitQuotient` over sums already formed); `FixedVector3.CompareLengthTo`. Each rounds once or not at all | `(x * y) / z`, `Dot(p, s) / Dot(s, s)`, `a.LengthSquared < b.LengthSquared`: each rounds a product of lengths to `2⁻¹⁶`, which at centimetre sizes keeps a few bits and puts a millimetre of noise in a field |
 | A sphere or cone test | `FixedVector3.IsWithin` (exact `\|d\|² ≤ r²`), `IsWithinCone` (apex inside, normalized forward) | `LengthSquared > r * r` (rounded twice), a cone that rejects its apex |
 | Spread points, or stratification that must be a theorem | `LowDiscrepancy` (R1, R2), `DigitalNetSampler` | Plain random scatter |
-| A per-tick state hash for a replay probe | `Fnv1aHash` (`Resume` continues a stored digest) | `string.GetHashCode` or `HashCode.Combine` (randomly seeded per process); a private FNV constant and fold |
-| A change key whose equality stands for "unchanged" (a lighting key, a wake version, a rig read revision) | A 64-bit `Fnv1aHash` digest of every input bit (`AddBits` for a presentation float, vector, quaternion or matrix), or a revision counter where one exists | `HashCode`, a 32-bit per-process digest that collides silently; `HashCode` is for in-memory hash tables only |
+| A per-tick state hash for a replay probe, a determinism check or a 64-bit checksum | `ProbeHash` (`Create` then `Add` of integers and spans, `Compute` one-shot over a span, `Resume` continues a stored digest) | `string.GetHashCode` or `HashCode.Combine` (randomly seeded per process); a private FNV constant and fold, which `HASH002` refuses |
+| A persisted identity, cache or content key (a file name, a store key, a world-artifact key, a cache entry's checksum) | `IdentityKeyBuilder` (XXH3, 128 bits): `Append` the parts streaming, `AppendFramed` where two part lists must never key alike, `Hex`; `IdentityKeyBuilder.HexOf` over a span or a stream, `HexOfText` over text | `SHA256` for a key no adversary chooses, which `HASH001` refuses; a private 64-bit digest that persists |
+| A change key whose equality stands for "unchanged" (a lighting key, a wake version, a rig read revision) | Compare a revision or stamp the producer already keeps (a `GpuRegion.ContentRevision`) before hashing anything; else a 64-bit `ProbeHash` digest of every input bit (`AddBits` for a presentation float, vector, quaternion or matrix) | `HashCode`, a 32-bit per-process digest that collides silently; `HashCode` is for in-memory hash tables only; re-hashing bytes a revision already vouches for |
 | An order-independent digest of a multiset that elements join and leave (a board fingerprint, a scene's static draws, an intern ledger) | `MultisetDigest` beside `InvertibleBitMix`: `Add`, `Remove`, `Union`; a composite element is folded to one word first | A hand sum of hashes, an XOR fold (pairs cancel), a sum of 32-bit `HashCode` values |
 | An object's reference identity as a word a digest folds (in-memory change keys only) | `ReferenceSerial.Of` (`Puck.Abstractions`) | `RuntimeHelpers.GetHashCode`, 32 bits and shared by distinct objects |
 | Hex cells, tile or chunk order, rings | `HexagonalCoordinate`, `HilbertCurve`, `LayerSequence` | Hand-rolled axial math |
@@ -84,6 +85,20 @@ carrier can diverge in rounding, overflow or floor and ceiling convention.
 fixed FFT and DCT) and the `Research/` wing are in the wing READMEs' "At a
 glance" tables. [references/complete-reference.md](references/complete-reference.md)
 maps each question to its wing and README section.
+
+## Hash by purpose
+
+One rule picks the hash; the analyzer `HashPurposeAnalyzer` (`HASH001`, `HASH002`) refuses the two drifts it retired.
+
+| Purpose | Hash | Spelling |
+|---|---|---|
+| Trust and adversarial input: attestation, signatures, the private-draw HMAC, release integrity, a content pin another machine compares | SHA-256 or HMAC | `ContentDigest` and the trust projects; a site outside them is listed with its reason in `HashPurposeAllowlist` |
+| A persisted identity, cache or content key | XXH3-128 | `IdentityKeyBuilder`, streamed with `Append`; `Hex` is 32 digits |
+| A deterministic probe, replay hash or 64-bit checksum | XXH3-64 | `ProbeHash` (integers fold through `InvertibleBitMix`, spans through XXH3; the order of folds is part of the value, and a char span folds as little-endian bytes) |
+| A change check | A revision or stamp the producer keeps, compared before anything is hashed | `GpuRegion.ContentRevision`; a view's occluder-record signature is recomputed only when the occluder region's revision or the view's mask moves |
+| An order-free aggregate; an in-memory table | `MultisetDigest`; `HashCode` | `MultisetDigest.Add`/`Remove`; `HashCode` never persists and never keys a comparison |
+
+A key that persists changes its format tag when its inputs or hash change, so a store derives again on a miss and no migration code exists. A recorded hash a probe pins (a replay digest, a machine's frame hash) is re-recorded when its fold changes; `ProbeHash` values differ from the retired FNV values everywhere.
 
 ## Contracts that bite
 

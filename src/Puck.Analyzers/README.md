@@ -35,6 +35,15 @@ address from configuration and defaults to loopback. Only the deployment sites
 in `AnyAddressBindAllowlist`, each named by assembly, file and member with its
 reason, may name the any-address.
 
+HASH001 refuses a SHA-256 computed outside the sites `HashPurposeAllowlist` names
+(`SHA256.HashData`, `SHA256.Create` and `IncrementalHash.CreateHash` over
+`HashAlgorithmName.SHA256`; an HMAC and a signature's algorithm name are trust uses and pass, and a
+test assembly is not inspected). A persisted identity, cache or content key is an
+`IdentityKeyBuilder` key and a probe or replay hash a `ProbeHash`
+([hash by purpose](../../.claude/skills/maths-usage/SKILL.md#hash-by-purpose)). HASH002
+refuses a private FNV accumulator: the 64-bit FNV offset basis or prime, the
+32-bit offset basis, or a type named `Fnv1a…`.
+
 GPU001 refuses a test class that reaches the host's GPU without
 `[Trait("Category", "Gpu")]`, the trait a test run beside a GPU leg leaves out
 with `--filter-not-trait Category=Gpu` and that runs the class in its suite's
@@ -128,6 +137,24 @@ zero timeout polls and passes; a task's `Result` or `GetResult` passes inside a
 branch whose condition tests the same expression's completion. To list a
 project's sites without failing it, build it with `-p:PuckWaitRule=true
 -p:TreatWarningsAsErrors=false -p:CodeAnalysisTreatWarningsAsErrors=false`.
+
+HOT001 and HOT002 report allocations a runtime path makes on every call or every
+pass of a loop, where the code's shape alone proves it. They hold a project
+whose `PuckHotPathRule` is `true`, which `Directory.Build.props` sets for every
+project under `src` except the tools (`Puck.Cli*`, `Puck.Mcp*`, the cartridge
+forges and Post batteries), and never a test assembly. HOT001 reports a lambda
+passed to `List<T>.Sort`, `Array.Sort` or `MemoryExtensions.Sort` that captures
+a local, a parameter or `this`. A sort by precomputed keys
+(`keys.Sort(items)`) or a struct `IComparer<T>` through `Span.Sort` takes its
+place. HOT002 reports a string that is new on every pass of a loop body and is
+used only as a lookup key or as one side of a string comparison. Such a string
+is the `ToString` of a floating-point number, a decimal or a `Guid`, or an
+interpolation formatted through the default handler whose text cannot be
+empty. A spelling the runtime may cache (a small integer, a bool, an enum's
+name, a field returned by `ToString`) never reports. Neither does a string under
+a branch of the body, a `throw` or a `catch`, in an async method, or one that is
+kept, written or returned. Listing a project's sites without failing it takes
+the same flags as WAIT001 with `-p:PuckHotPathRule=true`.
 
 CACHE001 refuses a field or auto-property whose type holds a raw
 `ConditionalWeakTable`, anywhere in its type arguments, outside
