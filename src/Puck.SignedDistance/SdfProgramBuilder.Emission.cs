@@ -136,8 +136,8 @@ public sealed partial class SdfProgramBuilder {
     }
 
     private void RequireEmissionBoundary() {
-        if ((m_openInstanceFirst >= 0) || (m_fieldScopes is { Count: > 0 })) {
-            throw new InvalidOperationException(message: "A retained emission must begin and end between instances and field scopes.");
+        if ((m_openInstanceFirst >= 0) || (m_fieldScopes is { Count: > 0 }) || (m_bakeUnionMembers >= 0)) {
+            throw new InvalidOperationException(message: "A retained emission must begin and end between instances, field scopes and bake unions.");
         }
     }
 }

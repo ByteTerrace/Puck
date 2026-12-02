@@ -979,9 +979,9 @@ each engine piece is proven in the lab before the exhibit uses it.
     lacking them substitutes her. The fix is in the module, not in each world:
     her per-body presentation state moves to body registers the module carries,
     the dynamics and curve rows her rig reads travel with it under its hash,
-    and the pose-easing rules follow whichever answer the owner chooses on
-    [whether an avatar module carries rules](#owner-decisions) (the plan's
-    module holds no rules today).
+    and her pose easing becomes presentation programs the module carries
+    ([an avatar module carries presentation programs, never world
+    rules](../decisions/play.md#a-player-an-avatar-and-the-suits-it-wears)).
 17. [medium] **Arithmetic in the right place:** affine bounds in `RuleBounds`
     where repeated reads of one value correlate, and units of measure on live
     state slots and rule parameters, erased before the tick loop.
@@ -1236,11 +1236,6 @@ Open calls, each with its sides:
   cards even from the dealer; and how the standard's layer move feels (a
   transition area out of combat, or a countdown in place with a rising
   cooldown).
-- **Whether an avatar module carries rules** ([Next](#next) item 16):
-  keep avatar modules declarative (body registers, forms, dynamics and curves
-  only, as the plan writes today) so worlds never admit foreign rule graphs, or
-  let an avatar module carry pose-easing rules under the world's admission
-  envelope.
 - The ideas [awaiting review](#awaiting-the-owners-review).
 
 ## Work packets
@@ -2318,8 +2313,6 @@ Remaining detailed findings and smaller cuts in this area:
   - a static group's detail follows the whole group's size, so authors split
     one object into prototypes to keep detail (`devices.puck`, `desktop.puck`,
     `gallery/gallery.puck`);
-  - a warped shape bakes alone and forces the next shape alone, so shape order
-    changes grouping (`WorldPlacementStamper`);
   - every text run bakes as its own group;
   - one non-union blend makes the whole creation one scope, refusing panels,
     trims and cells on every shape;

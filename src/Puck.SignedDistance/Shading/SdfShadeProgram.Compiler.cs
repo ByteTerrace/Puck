@@ -4,10 +4,10 @@ using System.Globalization;
 namespace Puck.SignedDistance;
 
 public sealed partial class SdfShadeProgram {
-    private sealed record Node(SdfShadeOp Op, SdfShadeType Type, Node[] Args, uint[] Bits, uint Immediate, string Key, SdfPaintShape? Shape = null);
+    private sealed record Node(SdfShadeOp Op, SdfShadeType Type, Node[] Args, uint[] Bits, uint Immediate, UInt128 Key, SdfPaintShape? Shape = null);
     private sealed partial class Compiler(SdfShadeDefinition source) {
-        private readonly Dictionary<string, Node> m_nodes = new(comparer: StringComparer.Ordinal);
-        private readonly Dictionary<string, SdfShadeShape> m_shapeDefinitions = new(comparer: StringComparer.Ordinal);
+        private readonly SdfInterner<Node> m_nodes = new();
+        private readonly Dictionary<UInt128, SdfShadeShape> m_shapeDefinitions = [];
         private readonly Dictionary<SdfShadeExpression, Node>[] m_expressionCache = Enumerable.Range(count: PhaseCount, start: 0)
             .Select(selector: _ => new Dictionary<SdfShadeExpression, Node>(comparer: ReferenceEqualityComparer.Instance)).ToArray();
         private readonly Dictionary<(SdfShadePhase Phase, string Name), Node> m_values = [];
@@ -59,7 +59,7 @@ public sealed partial class SdfShadeProgram {
 
             for (var phase = 0; (phase < PhaseCount); phase++) {
                 var instructions = new List<SdfShadeInstruction>();
-                var registers = new Dictionary<string, SdfShadeOperand>(comparer: StringComparer.Ordinal);
+                var registers = new Dictionary<UInt128, SdfShadeOperand>();
 
                 foreach (var output in outputs.Where(predicate: o => (((int)o.Phase) == phase))) {
                     bindings.Add(item: new(output.Phase, output.Name, Emit(node: output.Value)));
@@ -259,11 +259,11 @@ public sealed partial class SdfShadeProgram {
                     Visit(arg);
                 }
             }
-            var anonymous = new Dictionary<Node, string>(ReferenceEqualityComparer.Instance);
-            string Anonymous(Node node) {
+            var anonymous = new Dictionary<Node, UInt128>(ReferenceEqualityComparer.Instance);
+            UInt128 Anonymous(Node node) {
                 if (anonymous.TryGetValue(node, out var found)) { return found; }
                 var args = node.Args.Select(Anonymous).ToArray();
-                if (SdfShadeOps.Get(node.Op).Commutative) { Array.Sort(args, StringComparer.Ordinal); }
+                if (SdfShadeOps.Get(node.Op).Commutative) { Array.Sort(args); }
                 return anonymous[node] = Key(node.Op, node.Type, node.Op == SdfShadeOp.Parameter ? 0u : node.Immediate, node.Bits, args);
             }
             var order = live.Select(slot => {
@@ -273,16 +273,16 @@ public sealed partial class SdfShadeProgram {
                     if (!cone.Add(reached) || !users.TryGetValue(reached, out var parents)) { continue; }
                     foreach (var parent in parents) { pending.Push(parent); }
                 }
-                var cache = new Dictionary<Node, string>(ReferenceEqualityComparer.Instance);
-                string Describe(Node node) {
+                var cache = new Dictionary<Node, UInt128>(ReferenceEqualityComparer.Instance);
+                UInt128 Describe(Node node) {
                     if (!cone.Contains(node)) { return Anonymous(node); }
                     if (cache.TryGetValue(node, out var found)) { return found; }
                     var args = node.Args.Select(Describe).ToArray();
-                    if (SdfShadeOps.Get(node.Op).Commutative) { Array.Sort(args, StringComparer.Ordinal); }
+                    if (SdfShadeOps.Get(node.Op).Commutative) { Array.Sort(args); }
                     var immediate = node.Op == SdfShadeOp.Parameter ? (node.Immediate == slot ? 1u : 0u) : node.Immediate;
                     return cache[node] = Key(node.Op, node.Type, immediate, node.Bits, args);
                 }
-                return (Slot: slot, Context: string.Join(';', outputs.Select(o => $"{(int)o.Phase}:{o.Name}:{Describe(o.Value)}")),
+                return (Slot: slot, Context: string.Join(';', outputs.Select(o => $"{(int)o.Phase}:{o.Name}:{Describe(o.Value):X32}")),
                     Data: string.Join(',', source.Parameters[(int)slot].Bits.Select(b => b.ToString("X8", CultureInfo.InvariantCulture))));
             }).OrderBy(p => p.Context, StringComparer.Ordinal).ThenBy(p => p.Data, StringComparer.Ordinal)
                 .Select((p, i) => (p.Slot, Index: (uint)i)).ToDictionary(p => p.Slot, p => p.Index);
@@ -290,34 +290,23 @@ public sealed partial class SdfShadeProgram {
             Node Rewrite(Node node) {
                 if (rewritten.TryGetValue(node, out var found)) { return found; }
                 var args = node.Args.Select(Rewrite).ToArray();
-                if (SdfShadeOps.Get(node.Op).Commutative && string.CompareOrdinal(args[0].Key, args[1].Key) > 0) { (args[0], args[1]) = (args[1], args[0]); }
-                var key = Key(node.Op, node.Type, node.Op == SdfShadeOp.Parameter ? order[node.Immediate] : node.Immediate, node.Bits, args.Select(a => a.Key));
+                if (SdfShadeOps.Get(node.Op).Commutative && (args[0].Key > args[1].Key)) { (args[0], args[1]) = (args[1], args[0]); }
+                var key = Key(node.Op, node.Type, node.Op == SdfShadeOp.Parameter ? order[node.Immediate] : node.Immediate, node.Bits, KeysOf(args));
                 if (m_shapeDefinitions.TryGetValue(node.Key, out var shape)) { m_shapeDefinitions[key] = shape; }
-                return rewritten[node] = node with { Args = args, Key = key };
+                return rewritten[node] = m_nodes.Intern(key, (Node: node, Args: args), static (interned, made) => made.Node with { Args = made.Args, Key = interned });
             }
             for (var i = 0; i < outputs.Count; i++) { var output = outputs[i]; outputs[i] = (output.Phase, output.Name, Rewrite(output.Value)); }
         }
 
-        // The node key: SHA-256 of "op:type:immediate:BITS,…(arg;…)" with each bit word as eight uppercase hex digits.
-        // Arguments are child keys, so a key's length is bounded by its arity, never by the subgraph below it.
-        private static string Key(SdfShadeOp op, SdfShadeType type, uint immediate, IEnumerable<uint> bits, IEnumerable<string> args) {
-            var content = KeyText ??= new System.Text.StringBuilder(capacity: 256);
-            content.Clear().Append((int)op).Append(':').Append((int)type).Append(':').Append(immediate).Append(':');
-            var first = true;
-            foreach (var word in bits) {
-                if (!first) { content.Append(','); }
-                content.Append(CultureInfo.InvariantCulture, $"{word:X8}"); first = false;
-            }
-            content.Append('(');
-            first = true;
-            foreach (var arg in args) {
-                if (!first) { content.Append(';'); }
-                content.Append(arg); first = false;
-            }
-            content.Append(')');
-            return Puck.Abstractions.ContentDigest.HexOfText(content);
+        // The node key: the structural key every SDF compiler graph interns by (SdfStructuralKey).
+        private static UInt128 Key(SdfShadeOp op, SdfShadeType type, uint immediate, uint[] bits, UInt128[] args) =>
+            SdfStructuralKey.Of(immediate: immediate, kind: ((uint)op), operands: args, type: ((uint)type), words: bits);
+        private static UInt128[] KeysOf(Node[] args) {
+            var keys = ((args.Length == 0) ? [] : new UInt128[args.Length]);
+
+            for (var index = 0; (index < args.Length); index++) { keys[index] = args[index].Key; }
+            return keys;
         }
-        [ThreadStatic] private static System.Text.StringBuilder? KeyText;
 
         // Bounded named registers, with deterministic rematerialization instead of a GPU spill array. Canonical
         // values remain immutable: an evicted value is recomputed from its pure dependencies. The final stream,
@@ -503,7 +492,7 @@ public sealed partial class SdfShadeProgram {
         // construction is that operand, and equal nodes share one instance by key.
         private Node Make(SdfShadeOp op, SdfShadeType type, Node[] args, uint immediate = 0, uint[]? bits = null, SdfPaintShape? shape = null) {
             bits ??= [];
-            if (SdfShadeOps.Get(op: op).Commutative && (string.CompareOrdinal(strA: args[0].Key, strB: args[1].Key) > 0)) { (args[0], args[1]) = (args[1], args[0]); }
+            if (SdfShadeOps.Get(op: op).Commutative && (args[0].Key > args[1].Key)) { (args[0], args[1]) = (args[1], args[0]); }
             if ((op == SdfShadeOp.Select) && (args[0].Op == SdfShadeOp.Constant)) {
                 return ((BitConverter.UInt32BitsToSingle(value: args[0].Bits[0]) == 0f) ? args[2] : args[1]);
             }
@@ -516,10 +505,9 @@ public sealed partial class SdfShadeProgram {
             if (Fold(op, type, args, immediate, out var folded)) {
                 op = SdfShadeOp.Constant; bits = folded; args = []; immediate = 0;
             }
-            var key = Key(op, type, immediate, bits, args.Select(a => a.Key));
+            var key = Key(op, type, immediate, bits, KeysOf(args));
 
-            if (!m_nodes.TryGetValue(key: key, value: out var node)) { node = new(op, type, args, bits, immediate, key, shape); m_nodes.Add(key: key, value: node); }
-            return node;
+            return m_nodes.Intern(key, (Op: op, Type: type, Args: args, Bits: bits, Immediate: immediate, Shape: shape), static (interned, made) => new(made.Op, made.Type, made.Args, made.Bits, made.Immediate, interned, made.Shape));
         }
         // Makes an ordinary op typed from its operands.
         private Node Make(SdfShadeOp op, params Node[] args) => Make(op, TypeOf(op, args.Select(selector: static a => a.Type).ToArray()), args);

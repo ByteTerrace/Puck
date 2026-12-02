@@ -4,7 +4,6 @@ using System.Runtime.InteropServices;
 
 using Puck.Abstractions;
 using Puck.Abstractions.Memory;
-using Puck.SignedDistance;
 using Puck.SignedDistance.Baking;
 using BakeGate = Puck.SdfVm.SdfMeshBakeReport.Gate;
 using BakeStage = Puck.SdfVm.SdfMeshBakeReport.Stage;
@@ -12,12 +11,9 @@ using BakeStage = Puck.SdfVm.SdfMeshBakeReport.Stage;
 namespace Puck.SdfVm;
 
 public sealed partial class SdfMeshPathBake {
-    private sealed record PackedField(UInt128 Hash);
-    private static readonly Puck.Abstractions.CodeDerivedTable<SdfProgram, PackedField> PackedFields = new();
-
     // The key a group's stage checkpoints (its contour and simplified meshes) are kept under: its sealed geometry, tier
     // included, with the numeric palette and poses (GroupInput). The drawn product can use the group's canonical geometry.
-    private static SdfMeshGeometry CheckpointInput(Group group, SdfProgram program) => GroupInput(group, program, geometry: group.Sealed.Hash);
+    private static SdfMeshGeometry CheckpointInput(Group group) => GroupInput(group, geometry: group.Sealed.Hash);
 
     // What a group's samples depend on beside each lattice's own row: its shape (SdfMeshBakeGroup.Shape, its geometry
     // before the tier and the operands' poses join it) and what GroupInput adds, whose pose rows hold every slot pose the
@@ -25,21 +21,21 @@ public sealed partial class SdfMeshPathBake {
     // the kernel through those rows (an operand's pose snapped to the tier's cell) or the lattice's row (its spacing, a
     // glyph's cell), so a detail tier takes its floor's coarse search and final slabs from the store when they sample
     // alike, and no sample set of another field is ever taken.
-    private static SdfMeshGeometry SampleFieldInput(Group group, SdfProgram program) => GroupInput(group, program, geometry: group.Shape);
+    private static SdfMeshGeometry SampleFieldInput(Group group) => GroupInput(group, geometry: group.Shape);
 
-    // A group's geometry hash with what the bake reads beside it: the program's packed field and step scale, the
-    // group's numeric palette and the pose rows its lattices read.
-    private static SdfMeshGeometry GroupInput(Group group, SdfProgram program, UInt128 geometry) {
+    // A group's geometry hash with what the bake reads beside it: the group's numeric palette and the pose rows its
+    // lattices read, from the first slot they hold. The closure is the group's own. The geometry (SdfMeshGeometryBuilder)
+    // keys every row, side-table value, bound, pose role and per-shape Lipschitz clamp the group's walk reads; the walk
+    // reads no other instance (the lattice's instance mask) and no program-wide value (the program's step scale clamps a
+    // march, never a bake sample). So an edit keys again only the groups that read what it changed, and one canonical
+    // field (SdfFieldGraph) keys alike in every program that schedules it, wherever it stands there.
+    private static SdfMeshGeometry GroupInput(Group group, UInt128 geometry) {
         var hash = new XxHash128();
-        var packed = PackedFields.GetValue(program, static field =>
-            new PackedField(XxHash128.HashToUInt128(MemoryMarshal.AsBytes(field.FieldWords))));
-        Span<byte> header = stackalloc byte[48];
+        Span<byte> header = stackalloc byte[28];
         BinaryPrimitives.WriteUInt128LittleEndian(header, geometry);
-        BinaryPrimitives.WriteUInt128LittleEndian(header[16..], packed.Hash);
-        BinaryPrimitives.WriteInt32LittleEndian(header[32..], group.MaterialOrder.Length);
-        BinaryPrimitives.WriteInt32LittleEndian(header[36..], group.PoseRows.Length);
-        BinaryPrimitives.WriteInt32LittleEndian(header[40..], group.PoseFirst);
-        BinaryPrimitives.WriteSingleLittleEndian(header[44..], program.StepScale);
+        BinaryPrimitives.WriteInt32LittleEndian(header[16..], group.MaterialOrder.Length);
+        BinaryPrimitives.WriteInt32LittleEndian(header[20..], group.PoseRows.Length);
+        BinaryPrimitives.WriteInt32LittleEndian(header[24..], group.PoseFirst);
         hash.Append(header);
         hash.Append(MemoryMarshal.AsBytes(group.MaterialOrder.AsSpan()));
         hash.Append(MemoryMarshal.AsBytes(group.PoseRows.AsSpan()));
@@ -54,9 +50,8 @@ public sealed partial class SdfMeshPathBake {
     internal sealed record SampleKeys(SdfMeshStore Store, UInt128 Sampling, UInt128 Geometry, int PoseFirst, int PoseRowCount);
 
     /// <summary>Everything a group's checkpoints are kept and found under, taken from one program: the bake identity whose
-    /// stage keys name its contour and simplified meshes, the count of the field the keys hash (<c>m_field</c>;
-    /// <c>GroupInput</c> reads the program's packed field), the geometry key those meshes are kept under and the keys its
-    /// sample sets are kept under. Immutable and replaced whole (<c>KeyCheckpoints</c>), so a worker reading a group's keys
+    /// stage keys name its contour and simplified meshes, the count of the program the keys were taken under
+    /// (<c>m_field</c>), the geometry key those meshes are kept under and the keys its sample sets are kept under. Immutable and replaced whole (<c>KeyCheckpoints</c>), so a worker reading a group's keys
     /// off the gate reads one consistent set, never a field from one and a geometry key from another. It names the field by
     /// its count rather than holding the program, since every group of a bake holds a set and a program's tables run to
     /// tens of megabytes.</summary>
@@ -66,13 +61,11 @@ public sealed partial class SdfMeshPathBake {
     // keys a group as it begins; a group a new program keeps mid-bake (Place) is keyed again under that program, so its
     // later stages and lattices are kept where a later bake of that program finds them.
     private void KeyCheckpoints(Group group, SdfMeshStore store) {
-        var program = m_program!;
-
         group.Checkpoints = new CheckpointKeys(
-            Geometry: CheckpointInput(group, program),
+            Geometry: CheckpointInput(group),
             Field: m_field,
             Identity: Identity,
-            Samples: new SampleKeys(Store: store, Sampling: Identity.Sampling, Geometry: SampleFieldInput(group, program).Hash, PoseFirst: group.PoseFirst, PoseRowCount: group.PoseRows.Length)
+            Samples: new SampleKeys(Store: store, Sampling: Identity.Sampling, Geometry: SampleFieldInput(group).Hash, PoseFirst: group.PoseFirst, PoseRowCount: group.PoseRows.Length)
         );
     }
 
@@ -86,8 +79,11 @@ public sealed partial class SdfMeshPathBake {
         BinaryPrimitives.WriteUInt128LittleEndian(destination: geometry, value: keys.Geometry);
         hash.Append(geometry);
         Span<byte> row = stackalloc byte[SdfMeshBakeBlock.LatticeBytes];
-        // Use the same packer that writes the dispatch. Offsets into a batch are rebased to the start of this request.
-        SdfMeshBakeBlock.WriteLattice(row, in request, first: 0, poseBase: 0, poseFirst: keys.PoseFirst, poseRowCount: keys.PoseRowCount);
+        // The same packer that writes the dispatch: offsets into a batch are rebased to the start of this request, and a
+        // static run's selector, which names its first instance by its place in the program, is written as the run's first
+        // place, since the geometry keys the run's instances themselves.
+        var placeless = (((request.Selector < 0) && (request.Selector != SdfMeshBakeGroup.WorldSelector)) ? (request with { Selector = -1 }) : request);
+        SdfMeshBakeBlock.WriteLattice(row, in placeless, first: 0, poseBase: 0, poseFirst: keys.PoseFirst, poseRowCount: keys.PoseRowCount);
         hash.Append(row);
         hash.Append(MemoryMarshal.AsBytes(request.TableRows.Span));
         return hash.GetCurrentHashAsUInt128();

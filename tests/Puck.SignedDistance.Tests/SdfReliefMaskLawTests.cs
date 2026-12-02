@@ -191,7 +191,7 @@ public sealed class SdfReliefMaskLawTests {
         var relief = Array.FindIndex(array: instructions, match: static instruction => (instruction.Op == SdfOp.NoiseDisplace));
 
         // The relief alone in an instance, its rows outside it.
-        var exception = Assert.ThrowsAny<ArgumentException>(testCode: () => SdfProgram.Of(appearance: program.Appearance, instances: [new SdfInstanceRange(Center: Vector3.Zero, End: (relief + 1), First: relief, IsDynamic: false, Radius: SdfBoundAlgebra.Unbounded, Slot: 0)], instructions: instructions));
+        var exception = Assert.ThrowsAny<ArgumentException>(testCode: () => SdfProgram.Of(field: SdfFieldGraph.Admit(appearance: program.Appearance, emission: new SdfFieldEmission(Instructions: instructions) { Instances = [new SdfInstanceRange(Center: Vector3.Zero, End: (relief + 1), First: relief, IsDynamic: false, Radius: SdfBoundAlgebra.Unbounded, Slot: 0)] })));
 
         Assert.Contains(expectedSubstring: "instruction owner", actualString: exception.Message);
     }

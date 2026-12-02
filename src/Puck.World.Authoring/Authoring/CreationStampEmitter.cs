@@ -1123,7 +1123,7 @@ public static partial class CreationStampEmitter {
         var smoothUnion = false;
 
         for (var index = 0; (index < shapes.Count); index++) {
-            var blend = SdfFieldBlends.SmoothFamilyOf(value: (shapes[index].Blend ?? SdfBlendOp.Union));
+            var blend = SdfFieldBlends.SmoothFamilyOf(value: shapes[index].ComposedBlend);
 
             shapeNoise |= (shapes[index].Displace is { Noise: true });
             smoothUnion |= (blend == SdfBlendOp.SmoothUnion);

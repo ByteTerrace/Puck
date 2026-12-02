@@ -192,7 +192,9 @@ Two rules decide whether facets are available at all:
 2. **The creation-wide scope.** If a creation has a `noise` facet, an engraved
    text run, **or any shape blend outside `Union` and the smooth unions**, the whole
    static creation emits inside one scope, and `panel`, `trims`, and `cells`
-   are refused on **every** shape in it, whatever the placement kind.
+   are refused on **every** shape in it, whatever the placement kind. A blend
+   with `smooth: 0` counts as its hard operator, so a zero chamfer, groove or
+   pipe union is a `Union` here.
 
 The second rule surprises people: one `Subtraction` anywhere costs panels,
 trims, and cellular relief everywhere, and so does a groove or a pipe. Keep the
