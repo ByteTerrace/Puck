@@ -13,6 +13,16 @@ public sealed partial class SdfProgram {
     // and warp rate into one scalar) and the cull bounds derived from the same lanes, and the shader propagates it
     // through every blend. SdfProgramBuilder refuses the same values one layer earlier, naming the caller's argument.
     // Each operation's own domains are the lane contract's (RequireLaneContract), which runs after this sweep.
+    // An instance range lies in its stream: 0 <= First <= End <= count. The field graph's admission keys each range's rows
+    // before this constructor runs, so both doors refuse a range outside the stream through this one rule.
+    internal static void RequireInstanceInStream(SdfInstanceRange instance, int count, string paramName) {
+        if ((instance.First < 0) || (instance.End > count) || (instance.First > instance.End)) {
+            throw new ArgumentOutOfRangeException(
+                paramName: paramName,
+                message: $"An instance range must satisfy 0 <= First <= End <= {count}; got [{instance.First}, {instance.End})."
+            );
+        }
+    }
     private static void RequireFiniteOperands(SdfInstruction instruction, int index, string paramName) {
         // Most instructions contain only finite float lanes. Check them without constructing or walking
         // a temporary lane span; the scalar path below retains the packed-integer exemptions and exact diagnostic.
@@ -462,16 +472,7 @@ public sealed partial class SdfProgram {
         }
 
         foreach (var instance in m_instances) {
-            if (
-                (instance.First < 0) ||
-                (instance.End > InstructionRows.Length) ||
-                (instance.First > instance.End)
-            ) {
-                throw new ArgumentOutOfRangeException(
-                    paramName: instancesParamName,
-                    message: $"An instance range must satisfy 0 <= First <= End <= {InstructionRows.Length}; got [{instance.First}, {instance.End})."
-                );
-            }
+            RequireInstanceInStream(count: InstructionRows.Length, instance: instance, paramName: instancesParamName);
             if (
                 !VectorFunctions.IsFinite(vector: instance.Center) ||
                 (!float.IsFinite(f: instance.Radius) && !SdfBoundAlgebra.IsUnbounded(bound: instance.Radius)) ||
