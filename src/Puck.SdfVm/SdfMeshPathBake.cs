@@ -2869,7 +2869,7 @@ public sealed partial class SdfMeshPathBake {
         var started = SdfMeshBakeReport.StageStart.Now();
 
         try {
-            contour = lattice.Contour(products: group.ContourProducts);
+            contour = lattice.Contour(helpersIdle: WorkersIdle, products: group.ContourProducts);
         } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException)) {
             SdfMeshBakeReport.Refused(refusal: exception.Message, selector: group.Selector);
         }

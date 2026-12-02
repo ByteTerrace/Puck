@@ -117,7 +117,14 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
   `SdfDualContouring.ExtractRefined` consume that same coarse-cell/fine-cell order.
   Fine signs cannot change between that preparation and contouring. Coarse
   vertices remain interleaved in their original order; appending all fine
-  vertices afterward changes the payload.
+  vertices afterward changes the payload. `ExtractRefined` numbers every
+  vertex in that order first, serially (`OwnerOf` numbers blocks as it meets
+  them), then places them in runs of cells (`VertexPlacement`), on other
+  threads only while `helpersIdle` says so (`SdfMeshPathBake.WorkersIdle` in
+  the bake): each run writes only its own vertices' slots and keeps its tangent
+  planes and handoffs in lists of its own, joined in run order, so the surface
+  is the serial one whichever thread placed which run. `Place` reads the
+  lattice only, never `FineInside`'s sign cache, whose writes are not atomic.
   Adjacent fine cells in an X row reuse their common face's four sign bits. The
   row reads its first face, then one new face per cell, after `CloseSheets` has
   fixed every sign; it retains the original cell and edge enumeration order.

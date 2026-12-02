@@ -3220,10 +3220,13 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     /// <returns>The surface; empty when no lattice edge changes sign.</returns>
     /// <param name="products">The transient planes' owner, or null for a managed contour. Every plane is a counted
     /// memory slice, and remains readable only while this scope stands.</param>
-    public SdfContour Contour(RentedScope? products = null) {
+    /// <param name="helpersIdle">Whether other threads would place the refined contour's vertices beside the caller now,
+    /// or <see langword="null"/> to ask whether the runtime's thread pool has work queued; the surface is the same
+    /// whatever it answers.</param>
+    public SdfContour Contour(RentedScope? products = null, Func<bool>? helpersIdle = null) {
         PrepareCrossings();
         var surface = ((m_factor > 1)
-            ? SdfDualContouring.ExtractRefined(products: products, grid: new Lattice(owner: this))
+            ? SdfDualContouring.ExtractRefined(helpersIdle: helpersIdle, products: products, grid: new Lattice(owner: this))
             : SdfDualContouring.Extract(products: products, grid: new Lattice(owner: this)));
         var materials = RentedScope.Allocate<int>(products, surface.QuadCount);
 
