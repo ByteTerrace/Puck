@@ -9,8 +9,8 @@ namespace Puck.Cli.Testing;
 /// other's output and never restore a writer another capture installed.
 /// </summary>
 internal static class ConsoleCapture {
-    private static readonly AsyncLocal<TextWriter?> CurrentError = new();
-    private static readonly AsyncLocal<TextWriter?> CurrentOut = new();
+    private static readonly AsyncLocal<CaptureSlot?> CurrentError = new();
+    private static readonly AsyncLocal<CaptureSlot?> CurrentOut = new();
     private static readonly Lock InstallLock = new();
 
     private static bool Installed;
@@ -76,11 +76,21 @@ internal static class ConsoleCapture {
         );
         var previousOut = CurrentOut.Value;
         var previousError = CurrentError.Value;
+        var outSlot = new CaptureSlot(writer: synchronizedOutput);
+        var errorSlot = (ReferenceEquals(
+            objA: synchronizedOutput,
+            objB: synchronizedError
+        )
+            ? outSlot
+            : new CaptureSlot(writer: synchronizedError)
+        );
 
-        CurrentOut.Value = synchronizedOutput;
-        CurrentError.Value = synchronizedError;
+        CurrentOut.Value = outSlot;
+        CurrentError.Value = errorSlot;
 
         return new Scope(
+            ErrorSlot: errorSlot,
+            OutSlot: outSlot,
             PreviousError: previousError,
             PreviousOut: previousOut
         );
@@ -103,16 +113,23 @@ internal static class ConsoleCapture {
         }
     }
 
-    private readonly record struct Scope(TextWriter? PreviousOut, TextWriter? PreviousError) : IDisposable {
+    private sealed class CaptureSlot(TextWriter writer) {
+        public volatile TextWriter? Writer = writer;
+    }
+    private readonly record struct Scope(CaptureSlot? PreviousOut, CaptureSlot? PreviousError, CaptureSlot OutSlot, CaptureSlot ErrorSlot) : IDisposable {
         public void Dispose() {
+            // Clear the slot before restoring so any worker thread spawned inside Run falls back instead of writing to a
+            // disposed StringWriter after this scope exits.
+            OutSlot.Writer = null;
+            ErrorSlot.Writer = null;
             CurrentOut.Value = PreviousOut;
             CurrentError.Value = PreviousError;
         }
     }
-    private sealed class Router(AsyncLocal<TextWriter?> current, TextWriter fallback) : TextWriter {
+    private sealed class Router(AsyncLocal<CaptureSlot?> current, TextWriter fallback) : TextWriter {
         public override Encoding Encoding => Target.Encoding;
 
-        private TextWriter Target => (current.Value ?? fallback);
+        private TextWriter Target => (current.Value?.Writer ?? fallback);
 
         public override void Flush() => Target.Flush();
         public override void Write(char value) => Target.Write(value: value);

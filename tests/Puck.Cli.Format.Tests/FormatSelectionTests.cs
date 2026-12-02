@@ -88,7 +88,7 @@ public sealed class FormatSelectionTests : IDisposable {
 
         Assert.Equal(
             expected: 1,
-            actual: SemanticPhases.Run(
+            actual: ConsoleCapture.Run(run: () => SemanticPhases.Run(
                 check: true,
                 closures: closures,
                 configuration: "Release",
@@ -96,11 +96,11 @@ public sealed class FormatSelectionTests : IDisposable {
                 nullPattern: false,
                 rootArgument: m_directory.RootPath,
                 targets: targets
-            )
+            )).ExitCode
         );
         Assert.Equal(
             expected: 1,
-            actual: SemanticPhases.Run(
+            actual: ConsoleCapture.Run(run: () => SemanticPhases.Run(
                 check: true,
                 closures: closures,
                 configuration: "Release",
@@ -108,7 +108,7 @@ public sealed class FormatSelectionTests : IDisposable {
                 nullPattern: true,
                 rootArgument: m_directory.RootPath,
                 targets: targets
-            )
+            )).ExitCode
         );
     }
     [InlineData("src/Puck.Cli/Format/FormatCommand.cs", true)]

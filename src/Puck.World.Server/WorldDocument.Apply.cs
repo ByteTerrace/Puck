@@ -375,7 +375,7 @@ public sealed partial class WorldDocument {
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
 
         try {
-            accepted = ApplyRebuildCore(request, principal, connectionId, correlationId, expectedContentHash, preparationFailure, admission, reload, requestBytes);
+            accepted = ApplyRebuildCore(admission: admission, connectionId: connectionId, correlationId: correlationId, expectedContentHash: expectedContentHash, preparationFailure: preparationFailure, principal: principal, reload: reload, request: request, requestBytes: requestBytes);
             // Where an installed rebuild's time went off the tick (the delta's reconstruction, the candidate's
             // admission) and on it (the install), beside the console's own line for the source's compile.
             if (accepted && Host.Output.HasNarrationSink) {
@@ -384,7 +384,7 @@ public sealed partial class WorldDocument {
             }
             return accepted;
         } finally {
-            if (!accepted && reads != Host.DrawKeys.Reads) { Host.DrawKeys.AdvanceGeneration(); }
+            if (!accepted && (reads != Host.DrawKeys.Reads)) { Host.DrawKeys.AdvanceGeneration(); }
         }
     }
 
@@ -434,9 +434,9 @@ public sealed partial class WorldDocument {
         string contentHash;
         IReadOnlyList<string> conflicts = [];
         byte[]? journalPatch = null;
-        var prepared = ((reload is not null) && ReferenceEquals(objA: reload.Revision, objB: m_revision.Definition) && ReferenceEquals(objA: reload.Live, objB: priorDefinition))
+        var prepared = (((reload is not null) && ReferenceEquals(objA: reload.Revision, objB: m_revision.Definition) && ReferenceEquals(objA: reload.Live, objB: priorDefinition))
             ? reload
-            : null;
+            : null);
 
         if (request.Kind == WorldRebuildKind.Reset) {
             candidate = m_base;
@@ -501,7 +501,7 @@ public sealed partial class WorldDocument {
                     RejectRebuild(connectionId: connectionId, correlationId: correlationId, reason: mergeReason, verb: verb);
                     return false;
                 }
-                candidate = merged;
+                candidate = RestorePreferFolderDefaultMachines(candidate: merged, next: next);
             } catch (InvalidDataException exception) {
                 RejectRebuild(connectionId: connectionId, correlationId: correlationId, reason: exception.Message, verb: verb);
                 return false;
@@ -511,10 +511,10 @@ public sealed partial class WorldDocument {
         next ??= candidate;
 
         var keepAuthority = ((request.Kind == WorldRebuildKind.Reload) && priorDefinition.Grants.SequenceEqual(second: candidate.Grants) &&
-            (ReferenceEquals(objA: priorDefinition.Admission, objB: candidate.Admission) || System.Text.Json.JsonSerializer.Serialize(priorDefinition.Admission,
+            (ReferenceEquals(objA: priorDefinition.Admission, objB: candidate.Admission) || (System.Text.Json.JsonSerializer.Serialize(priorDefinition.Admission,
                 WorldJsonContext.Default.Options.GetTypeInfo(type: typeof(IReadOnlyList<WorldAdmissionEntry>))) ==
             System.Text.Json.JsonSerializer.Serialize(candidate.Admission,
-                WorldJsonContext.Default.Options.GetTypeInfo(type: typeof(IReadOnlyList<WorldAdmissionEntry>)))));
+                WorldJsonContext.Default.Options.GetTypeInfo(type: typeof(IReadOnlyList<WorldAdmissionEntry>))))));
 
         Host.RebuildTap?.Invoke(
             arg1: request,
@@ -546,7 +546,7 @@ public sealed partial class WorldDocument {
         if (
             (request.Kind == WorldRebuildKind.Load) &&
             !request.Force &&
-            (m_journal.Count(static entry => entry.Unsaved) is var unsaved and > 0)
+            (m_journal.Count(predicate: static entry => entry.Unsaved) is var unsaved and > 0)
         ) {
             var denial = $"{unsaved} unsaved mutation(s) would be discarded — world.save first, world.reset to discard them without loading a new document, or world.load {request.Origin} force to discard them and load anyway";
 
@@ -580,18 +580,19 @@ public sealed partial class WorldDocument {
         var changedMembers = ((request.Kind == WorldRebuildKind.Reload) ? DescribeChanged(changed: WorldDocumentInputs.Changed(after: candidate, before: priorDefinition)) : string.Empty);
 
         if ((request.Kind == WorldRebuildKind.Reload) && keepAuthority) {
-            var kind =((prepared is not null) ? prepared.Kind : ReloadInstallKindOf(candidate: candidate, live: priorDefinition, rows: out _));
+            var kind = ((prepared is not null) ? prepared.Kind : ReloadInstallKindOf(candidate: candidate, live: priorDefinition, rows: out _));
 
             if (kind != WorldInstallKind.Full) {
                 return ApplyReloadEdit(
+                    admission: admission,
                     candidate: candidate,
                     changed: changedMembers,
                     conflicts: conflicts,
                     connectionId: connectionId,
                     contentHash: contentHash,
                     correlationId: correlationId,
-                    kind: kind,
                     journalPatch: journalPatch,
+                    kind: kind,
                     next: next!,
                     prepared: prepared,
                     principal: principal,
@@ -605,25 +606,26 @@ public sealed partial class WorldDocument {
         // Cross-document claims were proved before enqueue. Apply-time validation runs from Step, so it repeats only
         // document-local checks and never reaches transport from the tick path, and a prepared admission of this exact
         // candidate already holds them.
-        if (candidate.AuthoredState.Any(r => r.Draw?.PrivateStream == true) || priorDefinition.StateRaw?.DrawInstallCount > 0) {
+        if (candidate.AuthoredState.Any(predicate: r => (r.Draw?.PrivateStream == true)) || (priorDefinition.StateRaw?.DrawInstallCount > 0)) {
             var previous = Host.MaterializeArena();
-            var fileLoad = request.Origin is WorldRebuildOrigin.File && (request.Kind == WorldRebuildKind.Reload || WorldDefinitionLoader.IsFileAdmission(candidate));
+            var fileLoad = ((request.Origin is WorldRebuildOrigin.File) && ((request.Kind == WorldRebuildKind.Reload) || WorldDefinitionLoader.IsFileAdmission(definition: candidate)));
+
             if (fileLoad) {
                 Host.DrawKeys.AdvanceGeneration();
                 previous = null;
             } else if (request.Kind == WorldRebuildKind.Reset) {
                 Host.DrawKeys.AdvanceGeneration();
-                previous = WorldPrivateDrawKeys.WithLast(new WorldDefinition(), previous.StateRaw?.DrawInstallCount ?? 0);
+                previous = WorldPrivateDrawKeys.WithLast(definition: new WorldDefinition(), last: (previous.StateRaw?.DrawInstallCount ?? 0));
             }
             if (!WorldDrawBootResolver.TryResolve(candidate, Host.InstanceIdentity, out candidate, out var drawReason, Host.DrawKeys, previous) ||
                 !WorldStateDocumentValues.TryResolve(candidate, out candidate, out drawReason)) {
-                RejectRebuild(verb, drawReason, connectionId, correlationId);
+                RejectRebuild(connectionId: connectionId, correlationId: correlationId, reason: drawReason, verb: verb);
                 return false;
             }
         }
-        var admitted = ((admission is not null) && admission.AppliesTo(definition: candidate, machines: Host.Machines.ValidationCatalog))
+        var admitted = (((admission is not null) && admission.AppliesTo(definition: candidate, machines: Host.Machines.ValidationCatalog))
             ? admission
-            : null;
+            : null);
         var compilation = admitted?.Compilation;
         var validationReason = string.Empty;
 
@@ -678,8 +680,14 @@ public sealed partial class WorldDocument {
         }
 
         // A reload rebuilds the products whose inputs its candidate changed, by the rule a mutation's install follows;
-        // a load or a reset replaces the document whole, which changes every part.
+        // a load or a reset replaces the document whole, which changes every part. A reload also re-prepares any
+        // machine with preferFolderDefault so changes to folder settings take effect even when non-machine rows drove
+        // the reload.
         var products = PlanProducts(candidate: candidate, previous: priorDefinition, whole: (request.Kind != WorldRebuildKind.Reload));
+
+        if ((request.Kind == WorldRebuildKind.Reload) && products.Machines.IsEmpty && candidate.Machines.Any(predicate: static machine => machine.PreferFolderDefault)) {
+            products = products with { Machines = WorldDocumentInputs.Of(WorldDocumentInput.Machines) };
+        }
         // A reload re-seeds the state rows its source changed and keeps every other row's live values, as a
         // mutation's install does: the live arena itself when no row changed, otherwise a replacement born with
         // the changed rows that loads the rest. A load or a reset, and a reload that changes the section beside
@@ -692,7 +700,7 @@ public sealed partial class WorldDocument {
         StateArena? rebuildArena;
 
         if (reloadEdit is not { } stateEdit) {
-            _ = TryPrepareWholeArena(candidate: candidate, arena: out rebuildArena, reason: out arenaReason, settled: out installed);
+            _ = TryPrepareWholeArena(arena: out rebuildArena, candidate: candidate, reason: out arenaReason, settled: out installed);
         } else if (Host.KeepsArena(candidate: stateEdit.Candidate)) {
             installed = stateEdit.Candidate;
             rebuildArena = Host.Arena;
@@ -766,7 +774,7 @@ public sealed partial class WorldDocument {
             // Installed as of this point: a later live commit resolves against the candidate's own directory too.
             Host.PipelineSources = rebuildPipelineSources;
         } else {
-            history = AcceptReload(request, principal, next, contentHash, journalPatch, WorldPrivateDrawKeys.Positions(m_definition));
+            history = AcceptReload(request, principal, next, contentHash, journalPatch, WorldPrivateDrawKeys.Positions(definition: m_definition));
             Host.PipelineSources = rebuildPipelineSources;
         }
         // After the candidate's own grants installed and the peers' were re-minted: an addon's capability disclosure
@@ -792,6 +800,7 @@ public sealed partial class WorldDocument {
 
         return true;
     }
+
     // The non-consuming primer for one sink. It PEEKS every body's continuity hint instead of consuming it, so a
     // primer never steals the hint an attached sink is still due in the next EmitSnapshot broadcast (see
     // docs/architecture/worlds.md's "Observation and display" section). It is built into the primer carrier, never the
@@ -818,6 +827,7 @@ public sealed partial class WorldDocument {
 
     private WorldSnapshot BuildSnapshotCore(ulong tick, ulong stepTicks, SnapshotCarrier carrier, bool cells = true) {
         var capacity = Host.Population.Capacity;
+
         carrier.Reserve(capacity: capacity, stateSlots: Host.Population.ActionStateLane.Definitions.Count);
         return FinishSnapshot(tick, stepTicks, carrier, WriteSnapshotRows(Host.Population, carrier, end: capacity, first: 0, offset: 0), cells);
     }
@@ -830,11 +840,13 @@ public sealed partial class WorldDocument {
 
     internal WaitOutcome TryBuildTickSnapshot(ulong tick, ulong stepTicks, ref SnapshotOperation operation, WaitDeadline deadline, out WorldSnapshot snapshot) {
         var capacity = Host.Population.Capacity;
+
         if (operation.Partitions == 0) {
             m_tickCarrier.Reserve(capacity: capacity, stateSlots: Host.Population.ActionStateLane.Definitions.Count);
             var partitions = Puck.Hosting.Jobs.PartitionRuns.Count(count: capacity, run: SnapshotPartitionRows);
+
             if ((partitions > 1) && (Host.Jobs is { Serial: false }) &&
-                ((operation.Count = CountSnapshotPartitions(capacity, partitions)) >= SnapshotForkRows)) {
+                ((operation.Count = CountSnapshotPartitions(capacity: capacity, partitions: partitions)) >= SnapshotForkRows)) {
                 m_snapshotRows ??= new SnapshotRows(document: this);
                 m_snapshotRows.Population = Host.Population;
                 operation.Partitions = partitions;
@@ -843,7 +855,7 @@ public sealed partial class WorldDocument {
             }
         }
         if ((operation.Partitions > 0) &&
-            (Host.Jobs!.Fork(Puck.Hosting.Jobs.JobClass.Tick, operation.Partitions, m_snapshotRows!, ref operation.Fork, deadline) == WaitOutcome.DeadlinePassed)) {
+            (Host.Jobs!.Fork(body: m_snapshotRows!, deadline: deadline, fork: ref operation.Fork, jobClass: Puck.Hosting.Jobs.JobClass.Tick, partitions: operation.Partitions) == WaitOutcome.DeadlinePassed)) {
             snapshot = default;
             return WaitOutcome.DeadlinePassed;
         }
@@ -941,7 +953,7 @@ public sealed partial class WorldDocument {
             var (start, end) = Puck.Hosting.Jobs.PartitionRuns.Of(count: capacity, partition: partition, run: SnapshotPartitionRows);
 
             for (var index = start; (index < end); index++) {
-                if (SnapshotBody(population, index) is not null) {
+                if (SnapshotBody(index: index, population: population) is not null) {
                     count++;
                 }
             }
@@ -966,7 +978,7 @@ public sealed partial class WorldDocument {
         var state = carrier.State;
 
         for (var index = first; (index < end); index++) {
-            if (SnapshotBody(population, index) is not { } body) {
+            if (SnapshotBody(index: index, population: population) is not { } body) {
                 continue;
             }
 
@@ -1027,7 +1039,6 @@ public sealed partial class WorldDocument {
                 offset: document.m_snapshotOffsets[partition]);
         }
     }
-
     // The storage a built snapshot lends its subscribers until the next snapshot built into the same carrier: its
     // entries, the action-state register file their State slices, and its cell writes. The tick broadcast and the
     // per-sink primer each own one, so building a primer, which a delivery may do between the tick's snapshot being
@@ -1042,6 +1053,7 @@ public sealed partial class WorldDocument {
         // Whether this carrier's snapshots take each body's one-shot continuity hint (the tick broadcast) or only peek
         // at it (a primer), and so whether they carry only the cells written since the last tick or every cell.
         public bool ConsumesContinuity { get; } = consumesContinuity;
+
         public EntitySnapshot[] Entries => m_storage.Entries;
         public long[] State => m_storage.State;
 
@@ -1061,10 +1073,9 @@ public sealed partial class WorldDocument {
 
             return cells.AsMemory(length: count, start: 0);
         }
-
         public bool Lends(ReadOnlyMemory<EntitySnapshot> entries) =>
-            System.Runtime.InteropServices.MemoryMarshal.TryGetArray(memory: entries, segment: out var segment) &&
-            ReferenceEquals(objA: segment.Array, objB: m_storage.Entries);
+            (System.Runtime.InteropServices.MemoryMarshal.TryGetArray(memory: entries, segment: out var segment) &&
+            ReferenceEquals(objA: segment.Array, objB: m_storage.Entries));
         public WorldSnapshotStorage Surrender() {
             var surrendered = m_storage;
 
@@ -1104,6 +1115,7 @@ public sealed partial class WorldDocument {
             CorrelationId: correlationId
         ));
     }
+
     // Swap the live definition and rebuild the derived state that compiled from it. Sim-affecting sections (kits,
     // assignment, motion, producer, seat kit, spawns) recompile the population's fixed tables and live bodies; the
     // scene/screens rebuild on the client through the delivered definition, and cameras/render/population defaults are
@@ -1114,16 +1126,16 @@ public sealed partial class WorldDocument {
 
         // The nesting limit has no authority-side consumer beyond delivery. The mutation composed over the
         // installed, already-bound definition and kept the same arena and executable programs.
-        if ((rebuildKind is null) && (continuity == WorldArenaContinuity.Edit) && ReferenceEquals(arena, Host.Arena) &&
-            (products.Changed == WorldDocumentInputs.Of(WorldDocumentInput.ViewNesting)) && Host.TryKeepRuleReceipt(definition)) {
+        if ((rebuildKind is null) && (continuity == WorldArenaContinuity.Edit) && ReferenceEquals(objA: arena, objB: Host.Arena) &&
+            (products.Changed == WorldDocumentInputs.Of(WorldDocumentInput.ViewNesting)) && Host.TryKeepRuleReceipt(definition: definition)) {
             authority.Install();
             WorldBootWork.Count(kind: WorldBootWork.FullInstalls);
-            AdoptDefinition(definition);
+            AdoptDefinition(definition: definition);
             MarkDefinitionDeliveryPending();
             return;
         }
 
-        Host.Input.PreparePossessionReconfigure(definition);
+        Host.Input.PreparePossessionReconfigure(definition: definition);
         authority.Install();
         var previousActionState = (rebuildKind.HasValue ? Host.Population.ActionStateLane.Definitions : null);
 
@@ -1175,7 +1187,6 @@ public sealed partial class WorldDocument {
         Host.Population.SyncBodyCells(definition: definition);
         if (products.ReconfiguresInput) { Host.Input.Reconfigure(definition: definition); }
     }
-
     // Rebuilds the population's compiled tables and live bodies against a definition, then reconciles the inhabited
     // placements and their cell-driven counts the rebuild re-seeded.
     private void RebuildPopulation(WorldDefinition definition) {
@@ -1230,7 +1241,7 @@ public sealed partial class WorldDocument {
         } else {
             Host.AdoptPreparedArena(arena: arena, continuity: WorldArenaContinuity.Edit, definition: definition);
         }
-        Host.ContinueValueDisclosure(previous, m_definition);
+        Host.ContinueValueDisclosure(after: m_definition, before: previous);
         m_pendingStateDelivery = true;
 
         ReconcileStateConsumers(
@@ -1350,7 +1361,6 @@ public sealed partial class WorldDocument {
 
         return true;
     }
-
     private bool TryValidateMutationCandidate(WorldDefinition candidate, WorldDefinition current, WorldMutation mutation, out string reason, out WorldDefinitionAdmission? admission, bool retainCompilation = true) {
         admission = null;
 
@@ -1360,11 +1370,10 @@ public sealed partial class WorldDocument {
 
         // Only the units the change reaches are judged (WorldDefinitionValidator.Partitions), so a unit the mutation
         // does not name, hidden or not, cannot refuse it.
-        return retainCompilation
+        return (retainCompilation
             ? WorldDefinitionValidator.TryAdmitChange(before: current, after: candidate, machines: Host.Machines.ValidationCatalog, admission: out admission, reason: out reason)
-            : WorldDefinitionValidator.TryValidateChange(before: current, after: candidate, compilation: out _, reason: out reason);
+            : WorldDefinitionValidator.TryValidateChange(before: current, after: candidate, compilation: out _, reason: out reason));
     }
-
     // A state mutation can only have changed the rows it names, so validation covers those rows and the rows keyed
     // over them, with nothing compiled.
     private bool TryValidateStateMutation(WorldDefinition candidate, WorldMutation mutation, out string reason) {
@@ -1484,7 +1493,6 @@ public sealed partial class WorldDocument {
                 );
         }
     }
-
     // Adopts the field an install staged, bumping the revision when the field moved so the status read-back tracks it.
     // A swap into an analytic world clears the field.
     private void SwapSolids(WorldSolidField? solids) {
@@ -1496,7 +1504,6 @@ public sealed partial class WorldDocument {
             m_solidRevision++;
         }
     }
-
     // Applies one screen op SYNCHRONOUSLY (see WorldScreenOp's own remarks for why: never buffered, so a following
     // Command.Engage in the same batch observes the effect). Authority FIRST — Control over the targeted screen(s),
     // the SAME grant subject ScreenCommandModule's pre-inversion client-side precheck used, now checked
@@ -2034,11 +2041,11 @@ public sealed partial class WorldDocument {
                 break;
             case WorldCommand.StageRegisters stage: {
                     // The operator form is decided here from the stamped principal, never from the sender's flag alone.
-                    var refusal = (stage.Operator && !Host.GrantTable.IsOperator(principal: stage.Principal))
+                    var refusal = ((stage.Operator && !Host.GrantTable.IsOperator(principal: stage.Principal))
                         ? $"{stage.Principal.Describe()} is not an operator"
                         : ((stage.Tick != Host.NextInputTick)
                             ? $"tick {stage.Tick} is not next tick {Host.NextInputTick}"
-                            : null);
+                            : null));
 
                     if ((refusal is null) && !body.TryStageRegisters(
                         tick: stage.Tick,
@@ -2171,6 +2178,7 @@ public sealed partial class WorldDocument {
             );
         }
     }
+
     // Pre-sizes the per-tick addon contention tracking against a plan's own MountedCount (or, at boot/AttachAddons,
     // the runtime's already-committed count) — called BEFORE the addon plan's own Commit, so the caller can adopt
     // the new arrays by reference in the same breath as the plan itself publishes, with no allocation at that
@@ -2194,6 +2202,7 @@ public sealed partial class WorldDocument {
         principal = new Principal[capacity];
         collided = new bool[capacity];
     }
+
     // The tape's one mutation ingress: a submission (local, a forwarded traveller's, an admitted peer's) and a federated
     // import's adoption, each captured with the actor that stamped it (WorldServer.MutationTap). The outcome is threaded
     // through the buffered op itself, so only a taped mutation reports one: a guest's decoded act and a rule's generate
@@ -2250,4 +2259,48 @@ public sealed partial class WorldDocument {
             SourceAddonInstanceId: sourceAddonInstanceId
         ));
     }
+    internal static WorldDefinition RestorePreferFolderDefaultMachines(WorldDefinition candidate, WorldDefinition next) {
+        if ((next.Machines.Count == 0) || !next.Machines.Any(predicate: static machine => machine.PreferFolderDefault)) {
+            return candidate;
+        }
+
+        List<WorldMachine>? updated = null;
+        var machines = candidate.Machines;
+
+        for (var i = 0; (i < machines.Count); i++) {
+            var current = machines[i];
+            var authored = next.Machines.FirstOrDefault(predicate: row => (row.PreferFolderDefault && string.Equals(a: row.Name, b: current.Name, comparisonType: StringComparison.Ordinal)));
+
+            if ((authored is null) || MachineRowsEqual(left: current, right: authored)) {
+                continue;
+            }
+
+            updated ??= [.. machines];
+            updated[i] = authored;
+        }
+
+        return ((updated is null) ? candidate : (candidate with { MachinesRaw = updated }));
+    }
+
+    private static bool MachineRowsEqual(WorldMachine left, WorldMachine right) =>
+        (ReferenceEquals(objA: left, objB: right) || (
+            string.Equals(a: left.Name, b: right.Name, comparisonType: StringComparison.Ordinal) &&
+            string.Equals(a: left.Engine, b: right.Engine, comparisonType: StringComparison.Ordinal) &&
+            System.Text.Json.JsonElement.DeepEquals(element1: left.Configuration, element2: right.Configuration) &&
+            (left.Running == right.Running) &&
+            NullableSequenceEqual(left: left.Memory, right: right.Memory) &&
+            Equals(objA: left.Cable, objB: right.Cable) &&
+            NullableSequenceEqual(left: left.ContentFolders, right: right.ContentFolders) &&
+            (left.PreferFolderDefault == right.PreferFolderDefault) &&
+            Equals(objA: left.RunsWhen, objB: right.RunsWhen) &&
+            Equals(objA: left.ContentBy, objB: right.ContentBy) &&
+            Equals(objA: left.Attention, objB: right.Attention) &&
+            (left.Remote == right.Remote)
+        ));
+    private static bool NullableSequenceEqual<T>(IReadOnlyList<T>? left, IReadOnlyList<T>? right) =>
+        (ReferenceEquals(objA: left, objB: right) || (
+            (left is not null) &&
+            (right is not null) &&
+            left.SequenceEqual(second: right)
+        ));
 }

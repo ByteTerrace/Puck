@@ -23,7 +23,7 @@ public sealed partial class WorldDocument {
     /// part.</param>
     /// <returns>The plan.</returns>
     internal WorldProductPlan PlanProducts(WorldDefinition previous, WorldDefinition candidate, bool whole = false) {
-        var changed = (whole ? WorldDocumentInputs.All : WorldDocumentInputs.Changed(before: previous, after: candidate));
+        var changed = (whole ? WorldDocumentInputs.All : WorldDocumentInputs.Changed(after: candidate, before: previous));
         var solids = changed.Intersect(other: SolidInputsOf(definition: previous));
 
         return new WorldProductPlan(
@@ -44,7 +44,7 @@ public sealed partial class WorldDocument {
     // What the envelope's last fit read, as long as the measurers that fit consulted are the ones registered now: a
     // measurer registered since reads parts the fit never saw, so the next install fits again.
     private WorldDocumentInputs EnvelopeInputs =>
-        ((m_envelopeInputs is { } fitted) && (m_envelopeRevision == Host.Envelope.Revision)) ? fitted : WorldDocumentInputs.All;
+        (((m_envelopeInputs is { } fitted) && (m_envelopeRevision == Host.Envelope.Revision)) ? fitted : WorldDocumentInputs.All);
 
     // The solid field's inputs: what deciding whether the document needs a field reads, and what the field held was
     // built from. Derived from the field the document holds, so every door that adopts a field (a mutation, a reload,
@@ -53,12 +53,11 @@ public sealed partial class WorldDocument {
         if (m_solidInputs is { } held) { return held; }
         _ = WorldDocumentReads.Record(build: () => RequiresSolidField(definition: definition), inputs: out var requirement);
 
-        var inputs = (requirement | (m_solids?.BuiltFrom ?? WorldDocumentInputs.None));
+        var inputs = requirement | (m_solids?.BuiltFrom ?? WorldDocumentInputs.None);
 
         m_solidInputs = inputs;
         return inputs;
     }
-
     // The one door a solid field is adopted through, so its inputs are derived again from the field it holds.
     private void SetSolids(WorldSolidField? solids) {
         m_solids = solids;
@@ -83,7 +82,6 @@ public sealed partial class WorldDocument {
         }
         return TryBuildSolids(definition: candidate, reason: out reason, solids: out solids);
     }
-
     // Runs the render envelope's fit over a candidate, recording what it read; the inputs are adopted only when the
     // candidate installs.
     private bool TryFitEnvelope(WorldDefinition candidate, out WorldDocumentInputs inputs, out string reason) {
@@ -97,7 +95,6 @@ public sealed partial class WorldDocument {
         }
         return fits;
     }
-
     // Prepares the addon host against a candidate, recording what it read.
     private static bool TryPrepareAddons(IWorldAddonHost addons, WorldDefinition? current, WorldDefinition candidate, out IWorldAddonPreparedPlan? plan, out WorldDocumentInputs inputs, out string? reason) {
         var recording = WorldDocumentReads.Begin();
@@ -108,18 +105,16 @@ public sealed partial class WorldDocument {
             inputs = recording.End();
         }
     }
-
     // Prepares the machine host against a candidate, recording what it read.
-    private bool TryPrepareMachines(WorldDefinition? current, WorldDefinition candidate, out IWorldMachinePreparedPlan? plan, out WorldDocumentInputs inputs, out string? reason, WorldDefinitionAdmission? admission) {
+    private bool TryPrepareMachines(WorldDefinition? current, WorldDefinition candidate, out IWorldMachinePreparedPlan? plan, out WorldDocumentInputs inputs, out string? reason, WorldDefinitionAdmission? admission, bool reload = false) {
         var recording = WorldDocumentReads.Begin();
 
         try {
-            return Host.Machines.TryPrepare(admission: admission, candidate: candidate, current: current, plan: out plan, reason: out reason);
+            return Host.Machines.TryPrepare(admission: admission, candidate: candidate, current: current, plan: out plan, reason: out reason, reload: reload);
         } finally {
             inputs = recording.End();
         }
     }
-
     // Adopts what an installed candidate's product builds read. A product the install kept keeps its inputs.
     private void AdoptProductInputs(WorldDocumentInputs? envelope, WorldDocumentInputs? addons, WorldDocumentInputs? machines) {
         if (envelope is { } fitted) {
@@ -191,7 +186,6 @@ internal readonly record struct WorldProductPlan(
         Solids = WorldDocumentInputs.None,
         SolidsReachPopulation = false,
     });
-
     /// <summary>Returns the products the plan rebuilds and what moved each, then those it keeps.</summary>
     /// <param name="population">Whether the population rebuilt.</param>
     /// <returns>The description.</returns>
@@ -203,11 +197,8 @@ internal readonly record struct WorldProductPlan(
         Add(name: "solids", parts: Solids);
         Add(name: "addons", parts: Addons);
         Add(name: "machines", parts: Machines);
-        if (population) { rebuilt.Add(item: (Population.IsEmpty ? "population (new solid field)" : $"population ({Population})")); }
-        else { kept.Add(item: "population"); }
-        if (!Input.IsEmpty) { rebuilt.Add(item: $"input ({Input})"); }
-        else if (population) { rebuilt.Add(item: "input (rebuilt population)"); }
-        else { kept.Add(item: "input"); }
+        if (population) { rebuilt.Add(item: (Population.IsEmpty ? "population (new solid field)" : $"population ({Population})")); } else { kept.Add(item: "population"); }
+        if (!Input.IsEmpty) { rebuilt.Add(item: $"input ({Input})"); } else if (population) { rebuilt.Add(item: "input (rebuilt population)"); } else { kept.Add(item: "input"); }
         return $"rebuilt {((rebuilt.Count == 0) ? "nothing" : string.Join(separator: ", ", values: rebuilt))}; kept {((kept.Count == 0) ? "nothing" : string.Join(separator: ", ", values: kept))}";
 
         void Add(string name, WorldDocumentInputs parts) {
