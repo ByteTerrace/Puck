@@ -1358,12 +1358,12 @@ public static class CreationStampLattice {
     );
     /// <summary>Visits pattern copies in A-major, then B-major order, followed immediately by each reflected copy.
     /// When <paramref name="sampledOffsets"/> is supplied (a resolved <see cref="CreationStampSampling"/>
-    /// Noise/Scatter offset set), those offsets replace the regular pattern grid entirely — <paramref name="pattern"/>
+    /// Noise offset set), those offsets replace the regular pattern grid entirely — <paramref name="pattern"/>
     /// is ignored — while mirroring composes identically either way.</summary>
     /// <param name="origin">The placement origin.</param>
     /// <param name="rotation">The placement rotation; a unit quaternion.</param>
     /// <param name="pattern">The pattern declaration, or <see langword="null"/> for one copy.</param>
-    /// <param name="sampledOffsets">Precomputed placement-local offsets from a hash-sampled Noise/Scatter region, or
+    /// <param name="sampledOffsets">Precomputed placement-local offsets from a hash-sampled Noise region, or
     /// <see langword="null"/> to use <paramref name="pattern"/>.</param>
     /// <param name="mirror">The authored local reflection plane, or <see langword="null"/>.</param>
     /// <param name="visitor">Receives each materialized instance.</param>
@@ -1384,14 +1384,14 @@ public static class CreationStampLattice {
     }
     /// <summary>Visits pattern copies in A-major, then B-major order, followed immediately by each reflected copy,
     /// through a struct visitor, so the walk allocates nothing. When <paramref name="sampledOffsets"/> is supplied (a
-    /// resolved <see cref="CreationStampSampling"/> Noise/Scatter offset set), those offsets replace the regular
+    /// resolved <see cref="CreationStampSampling"/> Noise offset set), those offsets replace the regular
     /// pattern grid entirely — <paramref name="pattern"/> is ignored — while mirroring composes identically either
     /// way.</summary>
     /// <typeparam name="TVisitor">The visitor's type.</typeparam>
     /// <param name="origin">The placement origin.</param>
     /// <param name="rotation">The placement rotation; a unit quaternion.</param>
     /// <param name="pattern">The pattern declaration, or <see langword="null"/> for one copy.</param>
-    /// <param name="sampledOffsets">Precomputed placement-local offsets from a hash-sampled Noise/Scatter region, or
+    /// <param name="sampledOffsets">Precomputed placement-local offsets from a hash-sampled Noise region, or
     /// <see langword="null"/> to use <paramref name="pattern"/>.</param>
     /// <param name="mirror">The authored local reflection plane, or <see langword="null"/>.</param>
     /// <param name="visitor">Receives each materialized instance.</param>
@@ -1472,7 +1472,7 @@ public static class CreationStampLattice {
     /// <param name="origin">The placement origin.</param>
     /// <param name="rotation">The placement rotation.</param>
     /// <param name="pattern">The pattern declaration, or <see langword="null"/> for one copy.</param>
-    /// <param name="sampledOffsets">Precomputed placement-local offsets from a hash-sampled Noise/Scatter region
+    /// <param name="sampledOffsets">Precomputed placement-local offsets from a hash-sampled Noise region
     /// (see <see cref="ForEachFixedInstance(FixedVector3, FixedQuaternion, CreationStampPattern?, IReadOnlyList{FixedVector3}?, CreationStampPlane?, Action{FixedCreationStampInstance})"/>), or <see langword="null"/> to use <paramref name="pattern"/>.</param>
     /// <param name="mirror">The authored local reflection plane, or <see langword="null"/>.</param>
     /// <param name="visitor">Receives each materialized instance.</param>
@@ -1499,7 +1499,7 @@ public static class CreationStampLattice {
     /// <param name="origin">The placement origin.</param>
     /// <param name="rotation">The placement rotation.</param>
     /// <param name="pattern">The pattern declaration, or <see langword="null"/> for one copy.</param>
-    /// <param name="sampledOffsets">Precomputed placement-local offsets from a hash-sampled Noise/Scatter region
+    /// <param name="sampledOffsets">Precomputed placement-local offsets from a hash-sampled Noise region
     /// (see <see cref="ForEachFixedInstance{TVisitor}"/>), or <see langword="null"/> to use <paramref name="pattern"/>.</param>
     /// <param name="mirror">The authored local reflection plane, or <see langword="null"/>.</param>
     /// <param name="visitor">Receives each materialized instance.</param>
@@ -1526,7 +1526,7 @@ public static class CreationStampLattice {
     }
     /// <summary>Returns the number of materialized render instances.</summary>
     /// <param name="pattern">The pattern declaration, or <see langword="null"/>.</param>
-    /// <param name="sampledCount">The resolved Noise/Scatter offset count, or <see langword="null"/> to count
+    /// <param name="sampledCount">The resolved Noise offset count, or <see langword="null"/> to count
     /// <paramref name="pattern"/>'s grid instead.</param>
     /// <param name="mirror">The authored local reflection plane, or <see langword="null"/>.</param>
     public static int InstanceCount(CreationStampPattern? pattern, int? sampledCount, CreationStampPlane? mirror) {
@@ -1540,7 +1540,7 @@ public static class CreationStampLattice {
     }
     /// <summary>Returns the materialized pattern-and-mirror copy count, saturated at <paramref name="ceiling"/>.</summary>
     /// <param name="pattern">The pattern declaration, or <see langword="null"/>.</param>
-    /// <param name="sampledCount">The resolved Noise/Scatter offset count, or <see langword="null"/> to count
+    /// <param name="sampledCount">The resolved Noise offset count, or <see langword="null"/> to count
     /// <paramref name="pattern"/>'s grid instead.</param>
     /// <param name="mirror">The authored local reflection plane, or <see langword="null"/>.</param>
     /// <param name="ceiling">The largest returned value.</param>

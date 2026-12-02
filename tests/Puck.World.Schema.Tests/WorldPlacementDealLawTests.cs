@@ -1,6 +1,5 @@
 using System.Numerics;
 using Puck.Assets.Documents;
-using Puck.Maths;
 using Xunit;
 
 namespace Puck.World.Schema.Tests;
@@ -165,61 +164,14 @@ public sealed class WorldPlacementDealLawTests {
             actual: offsets[5].ToVector3()
         );
     }
-    /// <summary>A scatter's dealt offsets are the sampled offsets a static scatter of the same row materializes,
-    /// element for element, and its instance count is the seed-independent block count.</summary>
-    [Fact]
-    public void AScatterDealsTheSameOffsetsAStaticScatterMaterializes() {
-        var template = Template(region: new WorldDistributionRegion.Scatter(
-            CellSize: 1.6f,
-            Depth: 16,
-            Radius: 1,
-            Seed: 7u,
-            Spacing: 4,
-            Width: 16
-        ));
-        var dealt = WorldPlacementDeal.Offsets(
-            template: template,
-            worldSeed: 11UL
-        );
-        var sampled = WorldPlacementStamp.SampledFixedOffsetsFor(
-            placement: template,
-            worldSeed: 11UL
-        );
-
-        Assert.NotNull(@object: sampled);
-        Assert.Equal(
-            expected: 16,
-            actual: dealt.Length
-        );
-        Assert.Equal(
-            expected: 16,
-            actual: WorldPlacementDeal.InstanceCount(
-                template: template,
-                worldSeed: 11UL
-            )
-        );
-        Assert.Equal<FixedVector3>(
-            actual: dealt,
-            expected: sampled!
-        );
-        Assert.NotEqual<FixedVector3>(
-            expected: WorldPlacementDeal.Offsets(
-                template: template,
-                worldSeed: 12UL
-            ),
-            actual: dealt
-        );
-    }
     /// <summary>The count a deal reads is the length of the offsets it deals, for every region that deals a fixed count,
-    /// including a scatter whose grid is not a whole number of blocks and a lattice whose counts clamp up to one.</summary>
+    /// including a lattice whose counts clamp up to one.</summary>
     [Fact]
     public void TheInstanceCountIsTheLengthOfTheOffsets() {
         var step = new DocumentVector3(value: Vector3.UnitX);
         WorldDistributionRegion[] regions = [
             new WorldDistributionRegion.Lattice(StepA: step, CountA: 3, StepB: step, CountB: 4),
             new WorldDistributionRegion.Lattice(StepA: step, CountA: 0, StepB: step, CountB: -2),
-            new WorldDistributionRegion.Scatter(CellSize: 1.6f, Depth: 10, Radius: 1, Seed: 3u, Spacing: 4, Width: 11),
-            new WorldDistributionRegion.Scatter(CellSize: 1.6f, Depth: 0, Radius: 1, Seed: 3u, Spacing: 1, Width: 5),
             new WorldDistributionRegion.Noise(CellSize: 1f, Depth: 9, Frequency: 2, Octaves: 2, Seed: 5u, Threshold: 0.4f, Width: 7),
             new WorldDistributionRegion.Disc(Radius: 2f),
         ];

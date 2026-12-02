@@ -48,10 +48,13 @@ public sealed class RestScene {
     private readonly Dictionary<int, RestBody> m_rigidTemplates = [];
 
     private readonly IReadOnlyList<SdfMeshInstance> m_copies;
+    // Every pool registration's slots: a body's named creation and the other forms it keeps, and each animated placement.
+    private readonly IReadOnlyList<WorldCreationInstances.RegistrationSlots> m_registrations;
 
-    private RestScene(SdfProgram program, IReadOnlyList<DynamicTransform> transforms, IReadOnlyList<RestBody> bodies, ISdfPickMap? picks, IReadOnlyList<SdfMeshInstance> copies) {
+    private RestScene(SdfProgram program, IReadOnlyList<DynamicTransform> transforms, IReadOnlyList<RestBody> bodies, ISdfPickMap? picks, IReadOnlyList<SdfMeshInstance> copies, IReadOnlyList<WorldCreationInstances.RegistrationSlots> registrations) {
         m_picks = picks;
         m_copies = copies;
+        m_registrations = registrations;
         Program = program;
         Transforms = transforms;
         Bodies = bodies;
@@ -104,7 +107,7 @@ public sealed class RestScene {
             }
         }
 
-        return ((transforms is null) ? this : new RestScene(bodies: Bodies, copies: m_copies, picks: m_picks, program: Program, transforms: transforms));
+        return ((transforms is null) ? this : new RestScene(bodies: Bodies, copies: m_copies, picks: m_picks, program: Program, registrations: m_registrations, transforms: transforms));
     }
 
     /// <summary>Composes a world's rest scene.</summary>
@@ -182,7 +185,13 @@ public sealed class RestScene {
             bodies.Add(item: new RestBody(BodyIndex: entry.Index, Creation: creation, Origin: entry.Position, RootSlot: root, Scale: look.Scale, SlotCount: slots) { ShapeSlots = new CreationMotionPlan(rig: creation.Rig.Follow(partDynamics: look.Motion.PartDynamics)).ShapeSlots });
         }
 
-        return new RestScene(bodies: bodies, picks: picks, program: dresser.Program!, transforms: dresser.Transforms, copies: captured!.MeshInstances);
+        var registrations = new List<WorldCreationInstances.RegistrationSlots>(capacity: pool.RegistrationCount);
+
+        for (var index = 0; (index < pool.RegistrationCount); index++) {
+            if (pool.TryRegistrationSlots(index: index, registration: out var registration)) { registrations.Add(item: registration); }
+        }
+
+        return new RestScene(bodies: bodies, picks: picks, program: dresser.Program!, transforms: dresser.Transforms, copies: captured!.MeshInstances, registrations: registrations);
     }
     /// <summary>Plans the scene's bake groups as a World's first frame plans them.</summary>
     /// <param name="farDistance">The far distance the world renders to (<see cref="WorldRenderFarDistance.Resolve"/>).</param>
@@ -212,21 +221,26 @@ public sealed class RestScene {
     /// <param name="group">The bake group.</param>
     /// <returns>The prototype, or null for anonymous world geometry.</returns>
     public string? Prototype(SdfMeshBakeGroup group) => Owner(group)?.Creation.Id.Value ?? Pick(group.FirstInstance)?.Prototype;
-    /// <summary>Returns a group's label: its slot and the body and shape the slot carries, its first instance, or the world
-    /// segments.</summary>
+    /// <summary>Returns a group's label: its slot and the creation, body or placement and shape the slot carries, its first
+    /// instance, or the world segments.</summary>
     /// <param name="group">The group.</param>
     /// <param name="owner">The body that carries it, or <see langword="null"/>.</param>
     /// <returns>The label.</returns>
     public string Label(SdfMeshBakeGroup group, RestBody? owner) {
         if (group.IsWorld) { return "world segments"; }
         if (!group.Dynamic) { return $"instance {-(group.Selector + 1)}{((group.Instances > 1) ? $"+{(group.Instances - 1)}" : string.Empty)}{Placed(instance: -(group.Selector + 1))}"; }
-        if (owner is null) { return $"slot {group.Slot}{Placed(group.FirstInstance)}"; }
+
+        var registration = ((owner is null) ? RegistrationAt(slot: group.Slot) : null);
+
+        if ((owner is null) && (registration is null)) { return $"slot {group.Slot}{Placed(group.FirstInstance)}"; }
 
         var first = ((group.FirstInstance >= 0) ? Program.Instances[group.FirstInstance].First : 0);
         var end = ((group.FirstInstance >= 0) ? Program.Instances[group.FirstInstance].End : Program.Instructions.Count);
         var shape = Enumerable.Range(first, (end - first)).FirstOrDefault(index => (Program.Instructions[index].Op == SdfOp.ShapeBlend), -1);
+        var creation = (owner?.Creation ?? registration!.Value.Creation);
+        var rooted = ((owner is not null) ? $"body {owner.BodyIndex}" : ((registration!.Value.Placement is { } placement) ? $"placement {placement}" : $"body {registration.Value.BodyIndex}"));
 
-        return $"slot {group.Slot} {owner.Creation.Id} body {owner.BodyIndex} {((shape >= 0) ? ShapeName(group, shape) : "root")}";
+        return $"slot {group.Slot} {creation.Id} {rooted} {((shape >= 0) ? ShapeName(group, shape) : "root")}";
     }
     /// <summary>Returns the name of the creation shape a shape instruction draws: the shape whose pool slot its chain's
     /// dynamic transform reads, or the instruction's index where its chain reads none.</summary>
@@ -248,15 +262,33 @@ public sealed class RestScene {
 
             var slot = ((int)instructions[index].Data0.X);
 
+            // The creation a slot belongs to: its body's (or rigid copy's), else the pool registration that reserves it
+            // (a form a body keeps beside the one it wears, or an animated placement).
             var rigid = m_rigidTemplates.TryGetValue(slot, out var body);
 
             body ??= BodyOf(slot);
-            if (body is null) { return $"slot {slot}"; }
-            var shapes = (body.Creation.EngineDocument.Shapes ?? []);
-            var root = (rigid ? slot : body.RootSlot);
+
+            WorldPrototype creation;
+            IReadOnlyList<int> shapeSlots;
+            int root;
+            float scale;
+
+            if (body is not null) {
+                creation = body.Creation;
+                root = (rigid ? slot : body.RootSlot);
+                scale = body.Scale;
+                shapeSlots = body.ShapeSlots;
+            } else if (RegistrationAt(slot: slot) is { } registration) {
+                creation = registration.Creation;
+                root = registration.RootSlot;
+                scale = ((root < Transforms.Count) ? Transforms[root].Scale : 1f);
+                shapeSlots = registration.ShapeSlots;
+            } else { return $"slot {slot}"; }
+
+            var shapes = (creation.EngineDocument.Shapes ?? []);
             var matches = Enumerable.Range(0, shapes.Count).Where(shape =>
-                (((root + body.ShapeSlots[shape]) == slot) &&
-                (Vector3.DistanceSquared((shapes[shape].Position.Value * ((rigid || (shapes[shape].Domain is { Count: > 0 })) ? 1f : body.Scale)), position) < 0.000001f))).ToArray();
+                (((root + shapeSlots[shape]) == slot) &&
+                (Vector3.DistanceSquared((shapes[shape].Position.Value * ((rigid || (shapes[shape].Domain is { Count: > 0 })) ? 1f : scale)), position) < 0.000001f))).ToArray();
 
             return ((matches.Length > 0) ? string.Join("/", matches.Select(shape => (shapes[shape].Name?.Value ?? $"shape {shape}"))) : $"slot {slot}");
         }
@@ -287,6 +319,13 @@ public sealed class RestScene {
         });
     private WorldPickTarget? Pick(int instance) => (instance < 0 ? null :
         m_picks?.Resolve(identity: SdfVisibility.IdentityOf(kind: SdfVisibilityKind.Sdf, source: ((uint)(instance + 1)))) as WorldPickTarget);
+    private WorldCreationInstances.RegistrationSlots? RegistrationAt(int slot) {
+        foreach (var registration in m_registrations) {
+            if ((slot >= registration.RootSlot) && (slot < (registration.RootSlot + registration.SlotCount))) { return registration; }
+        }
+
+        return null;
+    }
     private RestBody? BodyOf(int slot) => Bodies.FirstOrDefault(predicate: body => ((slot >= body.RootSlot) && (slot < (body.RootSlot + body.SlotCount))));
 
     // Keeps the program and transforms of the frame it last dressed.

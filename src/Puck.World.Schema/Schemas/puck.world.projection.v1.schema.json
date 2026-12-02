@@ -4102,7 +4102,7 @@
           },
           "distribution": {
             "$ref": "#/$defs/WorldDistribution",
-            "description": "The placement distribution, or null for a single copy. Static placements accept a Lattice, Noise, or Scatter region, each with a none fill \u2014 Lattice materializes a regular two-axis grid (PatternFor); Noise and Scatter materialize a deterministic hash-sampled instance set instead (SampledFixedOffsetsFor), the placement twin of the field lattice\u0027s own Noise/Scatter fills. Refused together with Attach.",
+            "description": "The placement distribution, or null for a single copy. Static placements accept a Lattice or Noise region, each with a none fill \u2014 Lattice materializes a regular two-axis grid (PatternFor); Noise materializes a deterministic hash-sampled instance set instead (SampledFixedOffsetsFor), the placement twin of the field lattice\u0027s own Noise fill. Refused together with Attach.",
             "default": null
           },
           "mirror": {
@@ -15525,48 +15525,6 @@
       "additionalProperties": false,
       "title": "WorldDistributionRegionNoise"
     },
-    "WorldDistributionRegionScatter": {
-      "description": "One jittered instance per Spacing-cell block over a placement-local grid, centered on the placement. The placement twin of Scatter: same integer PCG3D block jitter, same seed fold \u2014 every block materializes exactly the one jittered point (never a filled neighborhood), so the instance count is exact and seed-independent: ceil(Width/Spacing) x ceil(Depth/Spacing).",
-      "properties": {
-        "$type": {
-          "const": "scatter"
-        },
-        "cellSize": {
-          "description": "The local grid\u0027s cubic cell edge, world units.",
-          "type": "number"
-        },
-        "width": {
-          "description": "Cells along the placement\u0027s local \u002BX.",
-          "type": "integer"
-        },
-        "depth": {
-          "description": "Cells along the placement\u0027s local \u002BZ.",
-          "type": "integer"
-        },
-        "spacing": {
-          "description": "The scatter block edge in cells (at least 2).",
-          "type": "integer"
-        },
-        "radius": {
-          "description": "The jitter inset in cells (at least 1; at most spacing/2 \u2014 a point never leaves its block, mirroring Radius\u0027s own bound).",
-          "type": "integer",
-          "default": 1
-        },
-        "seed": {
-          "description": "The hash seed, folded with the world seed.",
-          "type": "integer",
-          "default": 0
-        }
-      },
-      "required": [
-        "cellSize",
-        "width",
-        "depth",
-        "spacing"
-      ],
-      "additionalProperties": false,
-      "title": "WorldDistributionRegionScatter"
-    },
     "WorldDistributionRegion": {
       "description": "A closed spatial region vocabulary consumed by WorldDistribution.",
       "type": "object",
@@ -15585,9 +15543,6 @@
         },
         {
           "$ref": "#/$defs/WorldDistributionRegionNoise"
-        },
-        {
-          "$ref": "#/$defs/WorldDistributionRegionScatter"
         }
       ],
       "title": "WorldDistributionRegion"
@@ -22314,7 +22269,7 @@
         },
         "distribution": {
           "$ref": "#/$defs/WorldDistribution",
-          "description": "The placement distribution, or null for a single copy. Static placements accept a Lattice, Noise, or Scatter region, each with a none fill \u2014 Lattice materializes a regular two-axis grid (PatternFor); Noise and Scatter materialize a deterministic hash-sampled instance set instead (SampledFixedOffsetsFor), the placement twin of the field lattice\u0027s own Noise/Scatter fills. Refused together with Attach.",
+          "description": "The placement distribution, or null for a single copy. Static placements accept a Lattice or Noise region, each with a none fill \u2014 Lattice materializes a regular two-axis grid (PatternFor); Noise materializes a deterministic hash-sampled instance set instead (SampledFixedOffsetsFor), the placement twin of the field lattice\u0027s own Noise fill. Refused together with Attach.",
           "default": null
         },
         "mirror": {

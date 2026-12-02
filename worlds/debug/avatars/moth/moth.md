@@ -171,9 +171,9 @@ the off-suit pilot ([body.md](body.md)) wears it at the same scale. The mouth an
 blink frame (`blinkPose`) live in the creation and scale by the same
 `headScale`. Her face sits forward at the hood's rim, in the key light, with the
 skin's wrap and warm fill raised so it reads lit inside the hood. The face is
-the character's charm, after sheet 03: a small soft nose (a gentle bridge in the
-face's group and a rounded tip with two wings in a group of their own, so it
-bakes on a lattice its own size rather than the face's 13 mm cells), almond eyes
+the character's charm, after sheet 03: a small soft nose (a gentle bridge, a
+rounded tip with two wings and the nostrils, all in the face's group, each
+refining only its own box toward its own detail), almond eyes
 in softly rounded sockets, swept brows and a painted smile. Her black hair is a
 scalp cut to a soft hairline and four tapering locks smoothly joined to it: a
 thick fringe swept from the parting on her left across her forehead to her right

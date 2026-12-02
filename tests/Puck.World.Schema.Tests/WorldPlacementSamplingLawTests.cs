@@ -6,7 +6,7 @@ using Puck.Assets.Documents;
 namespace Puck.World.Schema.Tests;
 
 /// <summary>
-/// THE LAW: a placement's Noise/Scatter distribution resolves the same instance offsets from the same document and
+/// THE LAW: a placement's Noise distribution resolves the same instance offsets from the same document and
 /// world seed, on every construction — bit-for-bit, Q48.16 throughout — and a rerolled seed moves the pattern. The
 /// placement twin of <c>Puck.Physics.Tests.FieldLatticeLawTests</c>'s field-fill laws.
 /// </summary>
@@ -98,71 +98,7 @@ public sealed class WorldPlacementSamplingLawTests {
         );
     }
     [Fact]
-    public void AScatterDistributionEmitsExactlyOneInstancePerBlockAndMovesWithTheWorldSeed() {
-        // Radius 1 against spacing 5 leaves a 3-cell jitter inset per axis (spacing - 2*radius), wide enough that a
-        // rerolled seed is expected to move at least one point; spacing 3 (inset 1) would be degenerate.
-        var placement = Placement(region: new WorldDistributionRegion.Scatter(
-            CellSize: 1f,
-            Depth: 10,
-            Radius: 1,
-            Seed: 3u,
-            Spacing: 5,
-            Width: 10
-        ));
-
-        var a = WorldPlacementStamp.SampledFixedOffsetsFor(
-            placement: placement,
-            worldSeed: 1UL
-        )!;
-        var b = WorldPlacementStamp.SampledFixedOffsetsFor(
-            placement: placement,
-            worldSeed: 1UL
-        )!;
-        var rerolled = WorldPlacementStamp.SampledFixedOffsetsFor(
-            placement: placement,
-            worldSeed: 2UL
-        )!;
-
-        // ceil(10/5) x ceil(10/5) blocks, one instance each -- exact, not a worst case.
-        Assert.Equal(
-            actual: a.Count,
-            expected: (2 * 2)
-        );
-
-        for (var index = 0; (index < a.Count); index++) {
-            Assert.Equal(
-                actual: b[index],
-                expected: a[index]
-            );
-        }
-
-        // The block count is seed-independent; only the jittered positions move.
-        Assert.Equal(
-            actual: a.Count,
-            expected: rerolled.Count
-        );
-
-        var moved = false;
-
-        for (var index = 0; (index < a.Count); index++) {
-            if (a[index] != rerolled[index]) {
-                moved = true;
-
-                break;
-            }
-        }
-
-        Assert.True(condition: moved);
-    }
-    [Fact]
-    public void TheScatterCeilingIsExactAndTheNoiseCeilingIsWorstCase() {
-        var scatter = Placement(region: new WorldDistributionRegion.Scatter(
-            CellSize: 1f,
-            Width: 10,
-            Depth: 10,
-            Spacing: 3,
-            Radius: 1
-        ));
+    public void TheNoiseCeilingIsWorstCase() {
         var noise = Placement(region: new WorldDistributionRegion.Noise(
             CellSize: 1f,
             Width: 16,
@@ -172,10 +108,6 @@ public sealed class WorldPlacementSamplingLawTests {
             Threshold: 0.4f
         ));
 
-        Assert.Equal(
-            actual: WorldPlacementStamp.MaterializedCopyCeiling(placement: scatter),
-            expected: 16L
-        );
         Assert.Equal(
             actual: WorldPlacementStamp.MaterializedCopyCeiling(placement: noise),
             expected: (16L * 16L)

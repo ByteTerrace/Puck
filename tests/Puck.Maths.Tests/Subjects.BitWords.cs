@@ -204,6 +204,112 @@ internal static partial class Subjects {
         return null;
     }
 
+    // Seeded word spans of every length from zero to eleven words (both sides of the four- and two-word vector widths and
+    // their scalar tails) combined into a separate destination and in place over either operand, read as a BitSpan too,
+    // against a bit-by-bit combination of the raw words that calls no BitWords member.
+    public static string? BitWordsCombineBitOracle() {
+        var random = new Random(Seed: 20261202);
+
+        static bool Raw(ReadOnlySpan<ulong> words, int index) => ((index >= 0) && (index < (words.Length * 64)) && (((words[index / 64] >> (index % 64)) & 1UL) != 0UL));
+        static ulong Seeded(Random random, int density) {
+            var bits = ((ulong)random.NextInt64() ^ ((ulong)random.Next() << 40));
+
+            return density switch { 0 => (bits & (bits >> 9) & (bits >> 17)), 1 => bits, _ => (bits | (bits << 5)) };
+        }
+
+        for (var length = 0; (length <= 11); length++) {
+            foreach (var density in (int[])[0, 1, 2]) {
+                var left = new ulong[length];
+                var right = new ulong[(length + 1)];
+
+                for (var word = 0; (word < length); word++) { left[word] = Seeded(random: random, density: density); }
+                for (var word = 0; (word < right.Length); word++) { right[word] = Seeded(random: random, density: (2 - density)); }
+                foreach (var operation in (int[])[0, 1, 2, 3]) {
+                    static bool Expected(int operation, bool l, bool r) => operation switch { 0 => (l & r), 1 => (l | r), 2 => (l & !r), _ => (l ^ r) };
+                    void Apply(ReadOnlySpan<ulong> l, ReadOnlySpan<ulong> r, Span<ulong> destination) {
+                        switch (operation) {
+                            case 0: BitWords.And(destination: destination, left: l, right: r); break;
+                            case 1: BitWords.Or(destination: destination, left: l, right: r); break;
+                            case 2: BitWords.AndNot(destination: destination, left: l, right: r); break;
+                            default: BitWords.Xor(destination: destination, left: l, right: r); break;
+                        }
+                    }
+
+                    var separate = new ulong[length];
+                    var overLeft = (ulong[])left.Clone();
+                    var overRight = (ulong[])right.Clone();
+                    var asSet = (ulong[])left.Clone();
+                    var set = new BitSpan(words: asSet);
+
+                    Apply(destination: separate, l: left, r: right);
+                    Apply(destination: overLeft, l: overLeft, r: right);
+                    Apply(destination: overRight.AsSpan(start: 0, length: length), l: left, r: overRight);
+                    switch (operation) {
+                        case 0: set.IntersectWith(other: right); break;
+                        case 1: set.UnionWith(other: right); break;
+                        case 2: set.ExceptWith(other: right); break;
+                        default: set.SymmetricExceptWith(other: right); break;
+                    }
+                    for (var bit = 0; (bit < (length * 64)); bit++) {
+                        var expected = Expected(operation: operation, l: Raw(words: left, index: bit), r: Raw(words: right, index: bit));
+
+                        if ((Raw(words: separate, index: bit) != expected) || (Raw(words: overLeft, index: bit) != expected) ||
+                            (Raw(words: overRight, index: bit) != expected) || (set.Contains(index: bit) != expected)) {
+                            return $"operation {operation} over {length} words, density {density}: bit {bit} reads unlike {expected}";
+                        }
+                    }
+                    if (overRight[^1] != right[^1]) { return $"operation {operation} over {length} words wrote past its destination"; }
+                }
+
+                var overlap = false;
+                var count = 0;
+
+                for (var bit = 0; (bit < (length * 64)); bit++) {
+                    overlap |= (Raw(words: left, index: bit) && Raw(words: right, index: bit));
+                    count += (Raw(words: left, index: bit) ? 1 : 0);
+                }
+                if ((BitWords.Intersects(left: left, right: right) != overlap) || (BitWords.Intersects(left: right, right: left) != overlap)) {
+                    return $"{length} words, density {density}: Intersects reads {!overlap}";
+                }
+
+                var view = new BitSpan(words: (ulong[])left.Clone());
+                var visited = 0;
+                var previous = -1;
+
+                if ((view.Capacity != (length * 64)) || (view.Count() != count)) { return $"{length} words: BitSpan capacity {view.Capacity} or count {view.Count()} misread"; }
+                foreach (var member in view) {
+                    if ((member <= previous) || !Raw(words: left, index: member) || (view.NextMember(from: (previous + 1)) != member)) {
+                        return $"{length} words: BitSpan visits {member} after {previous} unlike the raw words";
+                    }
+                    previous = member;
+                    visited++;
+                }
+                if ((visited != count) || (view.NextMember(from: (previous + 1)) != -1)) { return $"{length} words: BitSpan visits {visited} members, expected {count}"; }
+                if (length > 0) {
+                    view.Add(index: ((length * 64) - 1));
+                    view.Remove(index: 0);
+                    if (!view.Contains(index: ((length * 64) - 1)) || view.Contains(index: 0) || view.Overlaps(other: new ulong[length])) { return $"{length} words: BitSpan add, remove or overlap misread"; }
+                    view.Clear();
+                    if (view.Count() != 0) { return $"{length} words: a cleared BitSpan holds members"; }
+                }
+            }
+        }
+        foreach (var refused in (Action[])[
+            () => BitWords.And(destination: new ulong[3], left: new ulong[2], right: new ulong[3]),
+            () => BitWords.Or(destination: new ulong[3], left: new ulong[3], right: new ulong[2]),
+            () => BitWords.AndNot(destination: new ulong[9], left: new ulong[8], right: new ulong[9]),
+            () => BitWords.Xor(destination: new ulong[5], left: new ulong[5], right: new ulong[4]),
+        ]) {
+            try {
+                refused();
+
+                return "an operand shorter than the destination was accepted";
+            } catch (ArgumentException) { }
+        }
+
+        return null;
+    }
+
     private static string? BitWordsAgree(ulong high, ulong low) {
         var mask = new UInt128(upper: high, lower: low);
         ReadOnlySpan<ulong> words = [low, high];

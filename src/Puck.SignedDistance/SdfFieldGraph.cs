@@ -1,5 +1,8 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
+using Puck.Abstractions.Collections;
+using Puck.Abstractions.Memory;
+using Puck.Maths;
 
 namespace Puck.SignedDistance;
 
@@ -72,7 +75,10 @@ public sealed class SdfFieldGraph {
     // names a skin member or a field by place.
     private const SdfFieldResource Bindings = (SdfFieldResource.DynamicSlot | SdfFieldResource.SlotLanes | SdfFieldResource.SampledHandle);
 
-    private sealed record Node(UInt128 Key, uint Kind);
+    // What the interner holds for each distinct segment and instance key: the graph counts its nodes and keeps none.
+    private static readonly object SegmentNode = new();
+    private static readonly object InstanceNode = new();
+
     private record struct Row(SdfInstruction Instruction, int Source, UInt128 Key);
     // What a bake-union member is for its order: whether it composes as a hard union, its one material (-1 for several
     // or none), whether a row reads a binding or recolours, and whether its shapes all cast no shadow.
@@ -141,22 +147,29 @@ public sealed class SdfFieldGraph {
         ArgumentNullException.ThrowIfNull(argument: emission);
         ArgumentNullException.ThrowIfNull(argument: appearance);
 
+        // Every working table lives in the calling thread's scratch and dies with this call; what the graph keeps (its
+        // instructions, instances, instance keys and side tables) is copied out into arrays it owns.
+        var scratch = ScratchContext.OfThread;
         var source = emission.Instructions;
         var count = source.Count;
-        var sampledOrdinals = new Dictionary<SdfSampledField, int>(comparer: ReferenceEqualityComparer.Instance);
-        var tables = new SideTables(emission: emission, sampledOrdinals: sampledOrdinals);
-        var instances = new List<SdfInstanceRange>(collection: emission.Instances);
+        using var owners = scratch.Rent<int>(length: (4 * count));
+        var tables = new SideTables(emission: emission, owners: owners.Span);
+        using var instanceList = scratch.List<SdfInstanceRange>(capacity: emission.Instances.Count);
+
+        foreach (var instance in emission.Instances) { instanceList.Add(item: instance); }
+
+        var instances = instanceList.Span;
         // A stream whose ranges the constructor would refuse is scheduled as emitted, so it refuses with its own words.
         var canonical = RangesAreWellFormed(count: count, instances: instances);
-        var rows = new List<Row>(capacity: count);
+        using var rowList = scratch.List<Row>(capacity: count);
         var hardened = 0;
         var elided = 0;
 
         for (var index = 0; (index < count); index++) {
             var instruction = source[index];
 
-            if (canonical && Elides(instruction: instruction, at: index, rows: rows, source: source, rowsElided: out var masks)) {
-                rows.RemoveRange(index: (rows.Count - masks), count: masks);
+            if (canonical && Elides(instruction: instruction, at: index, rows: rowList.Span, source: source, rowsElided: out var masks)) {
+                rowList.Truncate(count: (rowList.Count - masks));
                 elided += (1 + masks);
                 continue;
             }
@@ -164,93 +177,101 @@ public sealed class SdfFieldGraph {
                 instruction = hard;
                 hardened++;
             }
-            rows.Add(item: new Row(Instruction: instruction, Key: default, Source: index));
+            rowList.Add(item: new Row(Instruction: instruction, Key: default, Source: index));
         }
+
+        // The rows are complete: nothing grows the list from here on, so one span serves every pass.
+        var rows = rowList.Span;
+
         if (elided > 0) {
-            var kept = new int[(count + 1)];
+            using var keptLease = scratch.Rent<int>(length: (count + 1));
+            var kept = keptLease.Span;
             var at = 0;
 
             for (var index = 0; (index <= count); index++) {
-                while ((at < rows.Count) && (rows[at].Source < index)) { at++; }
+                while ((at < rows.Length) && (rows[at].Source < index)) { at++; }
                 kept[index] = at;
             }
-            for (var index = 0; (index < instances.Count); index++) {
+            for (var index = 0; (index < instances.Length); index++) {
                 instances[index] = (instances[index] with { First = kept[instances[index].First], End = kept[instances[index].End] });
             }
         }
 
-        var words = new List<uint>();
+        using var words = scratch.List<uint>();
 
-        for (var index = 0; (index < rows.Count); index++) {
+        for (var index = 0; (index < rows.Length); index++) {
             rows[index] = (rows[index] with { Key = tables.KeyOf(row: rows[index], words: words) });
         }
 
-        var nodes = new SdfInterner<Node>();
+        var nodes = new SdfInterner<object>();
         var segmentsMoved = 0;
         var instancesMoved = 0;
-        var instanceMap = new int[instances.Count];
+        using var instanceMapLease = scratch.Rent<int>(length: instances.Length);
+        var instanceMap = instanceMapLease.Span;
 
         for (var index = 0; (index < instanceMap.Length); index++) { instanceMap[index] = index; }
         if (canonical) {
             var regionStart = 0;
 
-            for (var index = 0; (index <= instances.Count); index++) {
-                var gapEnd = ((index < instances.Count) ? instances[index].First : rows.Count);
+            for (var index = 0; (index <= instances.Length); index++) {
+                var gapEnd = ((index < instances.Length) ? instances[index].First : rows.Length);
 
                 segmentsMoved += OrderSegments(end: gapEnd, first: regionStart, nodes: nodes, rows: rows);
-                if (index < instances.Count) {
+                if (index < instances.Length) {
                     segmentsMoved += OrderSegments(end: instances[index].End, first: instances[index].First, nodes: nodes, rows: rows);
                     regionStart = instances[index].End;
                 }
             }
         }
 
-        var instanceKeys = new UInt128[instances.Count];
+        var instanceKeys = new UInt128[instances.Length];
 
-        for (var index = 0; (index < instances.Count); index++) {
+        for (var index = 0; (index < instances.Length); index++) {
             instanceKeys[index] = InstanceContentKey(instance: instances[index], nodes: nodes, rows: rows, words: words);
         }
         if (canonical) {
-            for (var first = 0; (first < instances.Count);) {
+            for (var first = 0; (first < instances.Length);) {
                 var end = (first + 1);
 
-                while ((end < instances.Count) && instances[end].BakesWithPrevious && !instances[first].IsDynamic) { end++; }
+                while ((end < instances.Length) && instances[end].BakesWithPrevious && !instances[first].IsDynamic) { end++; }
                 instancesMoved += OrderMembers(appearance: appearance, end: end, first: first, instanceKeys: instanceKeys, instanceMap: instanceMap, instances: instances, rows: rows);
                 first = end;
             }
         }
 
-        var finalOf = new int[count];
-        var instructions = new SdfInstruction[rows.Count];
-        var rowKeys = new UInt128[(rows.Count + instances.Count)];
+        using var finalOfLease = scratch.Rent<int>(length: count);
+        using var rowKeysLease = scratch.Rent<UInt128>(length: (rows.Length + instances.Length));
+        var finalOf = finalOfLease.Span;
+        var rowKeys = rowKeysLease.Span;
+        var instructions = new SdfInstruction[rows.Length];
 
-        Array.Fill(array: finalOf, value: -1);
-        for (var index = 0; (index < rows.Count); index++) {
+        finalOf.Fill(value: -1);
+        for (var index = 0; (index < rows.Length); index++) {
             instructions[index] = rows[index].Instruction;
             rowKeys[index] = rows[index].Key;
             finalOf[rows[index].Source] = index;
         }
-        for (var index = 0; (index < instances.Count); index++) {
-            rowKeys[(rows.Count + index)] = PlacementKey(content: instanceKeys[index], instance: instances[index], words: words);
+        for (var index = 0; (index < instances.Length); index++) {
+            rowKeys[(rows.Length + index)] = PlacementKey(content: instanceKeys[index], instance: instances[index], words: words);
         }
 
         words.Clear();
-        words.Add(item: ((uint)rows.Count));
-        words.Add(item: ((uint)instances.Count));
+        words.Add(item: ((uint)rows.Length));
+        words.Add(item: ((uint)instances.Length));
         words.Add(item: ((uint)emission.ReservedPathWords));
         words.Add(item: ((uint)emission.GlyphAtlas));
         words.Add(item: ((uint)(emission.GlyphAtlas >> 32)));
         words.Add(item: BitConverter.SingleToUInt32Bits(value: emission.GlyphStroke));
 
-        var root = SdfStructuralKey.Of(immediate: 0u, kind: RootKind, operands: rowKeys, type: 0u, words: CollectionsMarshal.AsSpan(list: words));
+        var root = SdfStructuralKey.Of(immediate: 0u, kind: RootKind, operands: rowKeys, type: 0u, words: words.Span);
 
         return new SdfFieldGraph(
             appearance: Remapped(appearance: appearance, instanceMap: instanceMap),
-            counts: new SdfFieldGraphCounts(Elided: elided, Hardened: hardened, InstancesMoved: instancesMoved, Nodes: nodes.Count, Rows: rows.Count, SegmentsMoved: segmentsMoved, Shared: nodes.Shared),
+            counts: new SdfFieldGraphCounts(Elided: elided, Hardened: hardened, InstancesMoved: instancesMoved, Nodes: nodes.Count, Rows: rows.Length, SegmentsMoved: segmentsMoved, Shared: nodes.Shared),
             curves: tables.Curves(finalOf: finalOf),
             emission: emission,
             instanceKeys: instanceKeys,
-            instances: [.. instances],
+            instances: instances.ToArray(),
             instructions: instructions,
             paths: tables.Paths(finalOf: finalOf),
             polygons: tables.Polygons(finalOf: finalOf),
@@ -260,7 +281,7 @@ public sealed class SdfFieldGraph {
     }
 
     // Whether every instance range lies in the stream, in order and without overlap, as the canonical rewrites assume.
-    private static bool RangesAreWellFormed(int count, List<SdfInstanceRange> instances) {
+    private static bool RangesAreWellFormed(int count, ReadOnlySpan<SdfInstanceRange> instances) {
         var previousEnd = 0;
 
         foreach (var instance in instances) {
@@ -273,7 +294,7 @@ public sealed class SdfFieldGraph {
     // Whether a row is an exact identity the schedule leaves out: a zero dilation, or a relief of zero amplitude, each of
     // which adds exactly zero to the running distance. A relief's mask rows stand directly before it and are read by it
     // alone, so they go with it; a relief whose rows are not all there stays for the constructor to refuse.
-    private static bool Elides(SdfInstruction instruction, int at, List<Row> rows, IReadOnlyList<SdfInstruction> source, out int rowsElided) {
+    private static bool Elides(SdfInstruction instruction, int at, ReadOnlySpan<Row> rows, IReadOnlyList<SdfInstruction> source, out int rowsElided) {
         rowsElided = 0;
         switch (instruction.Op) {
             case SdfOp.Dilate: return (instruction.Data0.X == 0f);
@@ -281,7 +302,7 @@ public sealed class SdfFieldGraph {
             case SdfOp.CellDisplace: return (instruction.Data0.Y == 0f);
             case SdfOp.NoiseDisplace: {
                 if (instruction.Data0.Y != 0f) { return false; }
-                var masks = ((int)Math.Min(val1: instruction.Material, val2: ((uint)rows.Count)));
+                var masks = ((int)Math.Min(val1: instruction.Material, val2: ((uint)rows.Length)));
 
                 if (masks != instruction.Material) { return false; }
                 for (var row = 1; (row <= masks); row++) {
@@ -312,36 +333,47 @@ public sealed class SdfFieldGraph {
     // consecutive segments each composing as a hard union of one material, the same for every segment of the run, is
     // sorted. Such segments commute: the distance is their minimum, and no point can tie two of them to a material, a
     // slot or a field that differs. The stretch's rows before its first reset point stay first.
-    private static int OrderSegments(List<Row> rows, int first, int end, SdfInterner<Node> nodes) {
-        var starts = new List<int>();
+    private static int OrderSegments(Span<Row> rows, int first, int end, SdfInterner<object> nodes) {
+        var scratch = ScratchContext.OfThread;
+        var length = (end - first);
+
+        if (length < 2) { return 0; }
+
+        using var startsLease = scratch.Rent<int>(length: length);
+        var starts = startsLease.Span;
+        var startCount = 0;
         var depth = 0;
 
         for (var at = first; (at < end); at++) {
             switch (rows[at].Instruction.Op) {
                 case SdfOp.PushField: depth++; break;
                 case SdfOp.PopField: depth--; break;
-                case SdfOp.ResetPoint when (depth == 0): starts.Add(item: at); break;
+                case SdfOp.ResetPoint when (depth == 0): starts[startCount++] = at; break;
             }
         }
-        if (starts.Count < 2) { return 0; }
+        if (startCount < 2) { return 0; }
 
-        var segments = new (int First, int End, int Material, UInt128 Key)[starts.Count];
-        var keys = new List<UInt128>();
+        using var segmentsLease = scratch.Rent<(int First, int End, int Material, UInt128 Key)>(length: startCount);
+        using var keysLease = scratch.Rent<UInt128>(length: length);
+        var segments = segmentsLease.Span;
+        var keys = keysLease.Span;
 
         for (var index = 0; (index < segments.Length); index++) {
-            var segmentEnd = (((index + 1) < starts.Count) ? starts[(index + 1)] : end);
+            var segmentStart = starts[index];
+            var segmentEnd = (((index + 1) < startCount) ? starts[(index + 1)] : end);
+            var segmentKeys = keys[..(segmentEnd - segmentStart)];
 
-            keys.Clear();
-            for (var at = starts[index]; (at < segmentEnd); at++) { keys.Add(item: rows[at].Key); }
+            for (var at = segmentStart; (at < segmentEnd); at++) { segmentKeys[(at - segmentStart)] = rows[at].Key; }
 
-            var key = SdfStructuralKey.Of(immediate: 0u, kind: SegmentKind, operands: CollectionsMarshal.AsSpan(list: keys), type: 0u, words: []);
+            var key = SdfStructuralKey.Of(immediate: 0u, kind: SegmentKind, operands: segmentKeys, type: 0u, words: []);
 
-            _ = nodes.Intern(key: key, make: static (interned, _) => new Node(Key: interned, Kind: SegmentKind), state: 0);
-            segments[index] = (starts[index], segmentEnd, UnionMaterial(first: starts[index], end: segmentEnd, rows: rows), key);
+            _ = nodes.Intern(key: key, make: static (_, _) => SegmentNode, state: 0);
+            segments[index] = (segmentStart, segmentEnd, UnionMaterial(first: segmentStart, end: segmentEnd, rows: rows), key);
         }
 
         var moved = 0;
-        var scratch = new List<Row>();
+        using var orderLease = scratch.Rent<(UInt128 Item, int Index)>(length: segments.Length);
+        using var heldLease = scratch.Rent<Row>(length: length);
 
         for (var run = 0; (run < segments.Length);) {
             var runEnd = (run + 1);
@@ -350,22 +382,20 @@ public sealed class SdfFieldGraph {
                 while ((runEnd < segments.Length) && (segments[runEnd].Material == segments[run].Material)) { runEnd++; }
             }
             if ((runEnd - run) > 1) {
-                var order = new int[(runEnd - run)];
+                var order = orderLease.Span[..(runEnd - run)];
+                var held = heldLease.Span;
+                var heldCount = 0;
 
-                for (var index = 0; (index < order.Length); index++) { order[index] = (run + index); }
-                Array.Sort(array: order, comparison: (left, right) => {
-                    var byKey = segments[left].Key.CompareTo(value: segments[right].Key);
-
-                    return ((byKey != 0) ? byKey : left.CompareTo(value: right));
-                });
-                scratch.Clear();
+                for (var index = 0; (index < order.Length); index++) { order[index] = (segments[(run + index)].Key, (run + index)); }
+                order.Sort(comparer: default(ItemThenIndexOrder<UInt128>));
                 for (var index = 0; (index < order.Length); index++) {
-                    var segment = segments[order[index]];
+                    var segment = segments[order[index].Index];
 
-                    if (order[index] != (run + index)) { moved++; }
-                    for (var at = segment.First; (at < segment.End); at++) { scratch.Add(item: rows[at]); }
+                    if (order[index].Index != (run + index)) { moved++; }
+                    rows[segment.First..segment.End].CopyTo(destination: held[heldCount..]);
+                    heldCount += (segment.End - segment.First);
                 }
-                for (var index = 0; (index < scratch.Count); index++) { rows[(segments[run].First + index)] = scratch[index]; }
+                held[..heldCount].CopyTo(destination: rows[segments[run].First..]);
             }
             run = runEnd;
         }
@@ -374,7 +404,7 @@ public sealed class SdfFieldGraph {
 
     // The one material of a segment that composes as a hard union and reads no binding: a reset point, then point ops
     // that recolour nothing and union shapes all of that material. -1 for any other segment.
-    private static int UnionMaterial(List<Row> rows, int first, int end) {
+    private static int UnionMaterial(ReadOnlySpan<Row> rows, int first, int end) {
         var material = -1;
 
         for (var at = first; (at < end); at++) {
@@ -398,12 +428,14 @@ public sealed class SdfFieldGraph {
     // Orders a bake union's members by key where they commute (the type's summary), keeping each place's own facts at the
     // place. A union of one member, a dynamic one, one whose members do not all compose as hard unions, or whose shapes
     // are glass or differ in casting a shadow, which the bake's grouping reads, keeps its order.
-    private static int OrderMembers(List<Row> rows, List<SdfInstanceRange> instances, UInt128[] instanceKeys, int[] instanceMap, int first, int end, SdfAppearance appearance) {
+    private static int OrderMembers(Span<Row> rows, Span<SdfInstanceRange> instances, UInt128[] instanceKeys, Span<int> instanceMap, int first, int end, SdfAppearance appearance) {
         var count = (end - first);
 
         if ((count < 2) || (count > MostOrderedMembers)) { return 0; }
 
-        var members = new Member[count];
+        var scratch = ScratchContext.OfThread;
+        using var membersLease = scratch.Rent<Member>(length: count);
+        var members = membersLease.Span;
 
         for (var index = 0; (index < count); index++) {
             var instance = instances[(first + index)];
@@ -416,7 +448,13 @@ public sealed class SdfFieldGraph {
             if (!members[index].Composes || (members[index].Shadowless != members[0].Shadowless)) { return 0; }
         }
 
-        var commutes = new bool[count, count];
+        // Row m of `before` holds the earlier members m does not commute with, and row m of `after` the later ones: the
+        // order those pairs fix, one bit a pair.
+        var words = BitWords.WordsFor(members: count);
+        using var beforeLease = scratch.Rent<ulong>(length: (count * words));
+        using var afterLease = scratch.Rent<ulong>(length: (count * words));
+        var before = beforeLease.Span;
+        var after = afterLease.Span;
 
         for (var left = 0; (left < count); left++) {
             for (var right = (left + 1); (right < count); right++) {
@@ -425,32 +463,39 @@ public sealed class SdfFieldGraph {
                 var commute = (((a.Material >= 0) && (a.Material == b.Material) && !a.Bound && !b.Bound) ||
                     Disjoint(left: instances[(first + left)], right: instances[(first + right)]));
 
-                commutes[left, right] = commute;
-                commutes[right, left] = commute;
+                if (commute) { continue; }
+                BitWords.Add(index: left, words: before.Slice(start: (right * words), length: words));
+                BitWords.Add(index: right, words: after.Slice(start: (left * words), length: words));
             }
         }
 
         // The least linearization, by key, of the order the members' non-commuting pairs fix: each step places the least
-        // member every earlier member it does not commute with already precedes.
-        var blockers = new int[count];
-        var placed = new bool[count];
-        var order = new int[count];
+        // ready member, one not yet placed that no unplaced earlier member blocks. Placing a member can ready only the later
+        // members it blocked, so the ready set is kept by mask rather than recounted.
+        using var unplacedLease = scratch.Rent<ulong>(length: words);
+        using var readyLease = scratch.Rent<ulong>(length: words);
+        using var orderLease = scratch.Rent<int>(length: count);
+        var unplaced = unplacedLease.Span;
+        var ready = readyLease.Span;
+        var order = orderLease.Span;
 
-        for (var right = 0; (right < count); right++) {
-            for (var left = 0; (left < right); left++) {
-                if (!commutes[left, right]) { blockers[right]++; }
-            }
+        BitWords.AddRun(count: count, start: 0, words: unplaced);
+        for (var member = 0; (member < count); member++) {
+            if (!BitWords.Intersects(left: before.Slice(start: (member * words), length: words), right: unplaced)) { BitWords.Add(index: member, words: ready); }
         }
         for (var step = 0; (step < count); step++) {
             var best = -1;
 
-            for (var candidate = 0; (candidate < count); candidate++) {
-                if (!placed[candidate] && (blockers[candidate] == 0) && ((best < 0) || (instanceKeys[(first + candidate)] < instanceKeys[(first + best)]))) { best = candidate; }
+            foreach (var candidate in BitWords.Members(words: ready)) {
+                if ((best < 0) || (instanceKeys[(first + candidate)] < instanceKeys[(first + best)])) { best = candidate; }
             }
             order[step] = best;
-            placed[best] = true;
-            for (var later = (best + 1); (later < count); later++) {
-                if (!placed[later] && !commutes[best, later]) { blockers[later]--; }
+            BitWords.Remove(index: best, words: unplaced);
+            BitWords.Remove(index: best, words: ready);
+            foreach (var later in BitWords.Members(words: after.Slice(start: (best * words), length: words))) {
+                if (BitWords.Contains(index: later, words: unplaced) && !BitWords.Intersects(left: before.Slice(start: (later * words), length: words), right: unplaced)) {
+                    BitWords.Add(index: later, words: ready);
+                }
             }
         }
 
@@ -461,21 +506,29 @@ public sealed class SdfFieldGraph {
         }
         if (moved == 0) { return 0; }
 
-        var block = new List<Row>(capacity: (instances[(end - 1)].End - instances[first].First));
-        var ranges = new SdfInstanceRange[count];
-        var keys = new UInt128[count];
         var start = instances[first].First;
+        using var blockLease = scratch.Rent<Row>(length: (instances[(end - 1)].End - start));
+        using var rangesLease = scratch.Rent<SdfInstanceRange>(length: count);
+        using var keysLease = scratch.Rent<UInt128>(length: count);
+        using var placeOfLease = scratch.Rent<int>(length: count);
+        var block = blockLease.Span;
+        var ranges = rangesLease.Span;
+        var keys = keysLease.Span;
+        var placeOf = placeOfLease.Span;
+        var filled = 0;
 
         for (var place = 0; (place < count); place++) {
             var held = instances[(first + order[place])];
             var at = instances[(first + place)];
             var length = (held.End - held.First);
 
-            ranges[place] = (held with { BakesWithPrevious = at.BakesWithPrevious, End = (start + block.Count + length), First = (start + block.Count), JoinsPreviousObject = at.JoinsPreviousObject, Part = at.Part });
+            ranges[place] = (held with { BakesWithPrevious = at.BakesWithPrevious, End = (start + filled + length), First = (start + filled), JoinsPreviousObject = at.JoinsPreviousObject, Part = at.Part });
             keys[place] = instanceKeys[(first + order[place])];
-            for (var row = held.First; (row < held.End); row++) { block.Add(item: rows[row]); }
+            placeOf[order[place]] = place;
+            rows[held.First..held.End].CopyTo(destination: block[filled..]);
+            filled += length;
         }
-        for (var index = 0; (index < block.Count); index++) { rows[(start + index)] = block[index]; }
+        block[..filled].CopyTo(destination: rows[start..]);
         for (var place = 0; (place < count); place++) {
             instances[(first + place)] = ranges[place];
             instanceKeys[(first + place)] = keys[place];
@@ -483,7 +536,7 @@ public sealed class SdfFieldGraph {
         for (var index = 0; (index < instanceMap.Length); index++) {
             var held = (instanceMap[index] - first);
 
-            if ((held >= 0) && (held < count)) { instanceMap[index] = (first + Array.IndexOf(array: order, value: held)); }
+            if ((held >= 0) && (held < count)) { instanceMap[index] = (first + placeOf[held]); }
         }
         return moved;
     }
@@ -491,7 +544,7 @@ public sealed class SdfFieldGraph {
     // What a bake-union member is for its order. It composes as a hard union when it opens with a reset point and every
     // depth-zero row is a point op, a union shape or a scope that pops as a union: then it adds min(running, its field) to
     // the field, whatever stands before it. A row inside a scope composes only into the scope.
-    private static Member MemberOf(List<Row> rows, SdfInstanceRange instance, SdfAppearance appearance) {
+    private static Member MemberOf(ReadOnlySpan<Row> rows, SdfInstanceRange instance, SdfAppearance appearance) {
         var material = -2;
         var bound = false;
         var shadowless = true;
@@ -529,12 +582,20 @@ public sealed class SdfFieldGraph {
         return new Member(Bound: bound, Composes: true, Material: material, Shadowless: shadowless);
     }
 
-    // Whether two static instances' bound spheres are disjoint, so no point of either's surface lies on the other's.
-    private static bool Disjoint(in SdfInstanceRange left, in SdfInstanceRange right) =>
-        float.IsFinite(f: left.Radius) && float.IsFinite(f: right.Radius) && (Vector3.Distance(value1: left.Center, value2: right.Center) > (left.Radius + right.Radius));
+    // Whether two static instances' bound spheres are disjoint, so no point of either's surface lies on the other's: the
+    // squared distance against the squared radius sum, which takes no root. The square of a float sum is exact in double,
+    // so the comparison is exact against the squared distance; a negative sum (which no distance can fail to exceed) is
+    // disjoint outright.
+    private static bool Disjoint(in SdfInstanceRange left, in SdfInstanceRange right) {
+        if (!float.IsFinite(f: left.Radius) || !float.IsFinite(f: right.Radius)) { return false; }
+
+        var reach = (left.Radius + right.Radius);
+
+        return ((reach < 0f) || (Vector3.DistanceSquared(value1: left.Center, value2: right.Center) > (((double)reach) * reach)));
+    }
 
     // The key of an instance's content: every fact of its range but its place, and its rows' keys.
-    private static UInt128 InstanceContentKey(SdfInstanceRange instance, List<Row> rows, List<uint> words, SdfInterner<Node> nodes) {
+    private static UInt128 InstanceContentKey(SdfInstanceRange instance, ReadOnlySpan<Row> rows, ScratchList<uint> words, SdfInterner<object> nodes) {
         words.Clear();
         words.Add(item: (instance.IsDynamic ? 1u : 0u) | (instance.Active ? 2u : 0u) | (instance.BakesSeparately ? 4u : 0u) | (instance.BoundInSlotFrame ? 8u : 0u) |
             (instance.RestPoseSkin ? 16u : 0u) | (instance.Fitted ? 32u : 0u) | ((instance.Displacement is not null) ? 64u : 0u) | ((instance.Box is not null) ? 128u : 0u) |
@@ -564,30 +625,31 @@ public sealed class SdfFieldGraph {
             }
         }
 
-        var keys = new UInt128[(instance.End - instance.First)];
+        using var keysLease = ScratchContext.OfThread.Rent<UInt128>(length: (instance.End - instance.First));
+        var keys = keysLease.Span;
 
         for (var index = 0; (index < keys.Length); index++) { keys[index] = rows[(instance.First + index)].Key; }
 
-        var key = SdfStructuralKey.Of(immediate: 0u, kind: InstanceKind, operands: keys, type: 0u, words: CollectionsMarshal.AsSpan(list: words));
+        var key = SdfStructuralKey.Of(immediate: 0u, kind: InstanceKind, operands: keys, type: 0u, words: words.Span);
 
-        _ = nodes.Intern(key: key, make: static (interned, _) => new Node(Key: interned, Kind: InstanceKind), state: 0);
+        _ = nodes.Intern(key: key, make: static (_, _) => InstanceNode, state: 0);
         return key;
     }
 
     // The key of an instance at its place: its content's key with its range and its place-keyed facts.
-    private static UInt128 PlacementKey(UInt128 content, SdfInstanceRange instance, List<uint> words) {
+    private static UInt128 PlacementKey(UInt128 content, SdfInstanceRange instance, ScratchList<uint> words) {
         words.Clear();
         words.Add(item: ((uint)instance.First));
         words.Add(item: ((uint)instance.End));
         words.Add(item: (instance.BakesWithPrevious ? 1u : 0u) | (instance.JoinsPreviousObject ? 2u : 0u));
         words.Add(item: ((uint)instance.Part));
         words.Add(item: ((uint)(instance.Part >> 32)));
-        return SdfStructuralKey.Of(immediate: 0u, kind: PlacementKind, operands: [content], type: 0u, words: CollectionsMarshal.AsSpan(list: words));
+        return SdfStructuralKey.Of(immediate: 0u, kind: PlacementKind, operands: [content], type: 0u, words: words.Span);
     }
 
     // The appearance with each emitter face naming its instance's scheduled index; the appearance itself when no
     // instance moved.
-    private static SdfAppearance Remapped(SdfAppearance appearance, int[] instanceMap) {
+    private static SdfAppearance Remapped(SdfAppearance appearance, ReadOnlySpan<int> instanceMap) {
         var moved = false;
 
         foreach (var face in appearance.EmitterFaces) {
@@ -610,37 +672,41 @@ public sealed class SdfFieldGraph {
 
     // The emission's side tables by the row that owns each entry: what a row's key reads in place of the index its program
     // packs the entry at, and each table rebuilt over the scheduled rows in their order.
-    private sealed class SideTables {
+    // Each table's owners are an array by source row holding one more than the entry's index, zero for a row that owns
+    // none; the first entry naming a row owns it.
+    private ref struct SideTables {
         private readonly SdfFieldEmission m_emission;
-        private readonly Dictionary<SdfSampledField, int> m_sampledOrdinals;
-        private readonly Dictionary<int, int> m_polygons;
-        private readonly Dictionary<int, int> m_curves;
-        private readonly Dictionary<int, int> m_paths;
-        private readonly Dictionary<int, int> m_sampled;
+        private readonly Span<int> m_polygons;
+        private readonly Span<int> m_curves;
+        private readonly Span<int> m_paths;
+        private readonly Span<int> m_sampled;
+        private Dictionary<SdfSampledField, int>? m_sampledOrdinals;
 
-        public SideTables(SdfFieldEmission emission, Dictionary<SdfSampledField, int> sampledOrdinals) {
+        // owners: four zeroed tables of one entry a source row, which the four side tables' owners are written into.
+        public SideTables(SdfFieldEmission emission, Span<int> owners) {
+            var rows = (owners.Length / 4);
+
             m_emission = emission;
-            m_sampledOrdinals = sampledOrdinals;
-            m_polygons = Owners(entries: emission.ConvexPolygonProfiles, owner: static entry => entry.InstructionIndex);
-            m_curves = Owners(entries: emission.SweepCurves, owner: static entry => entry.InstructionIndex);
-            m_paths = Owners(entries: emission.Paths, owner: static entry => entry.InstructionIndex);
-            m_sampled = Owners(entries: emission.SampledBindings, owner: static entry => entry.InstructionIndex);
+            m_polygons = Owners(entries: emission.ConvexPolygonProfiles, owner: static entry => entry.InstructionIndex, table: owners[..rows]);
+            m_curves = Owners(entries: emission.SweepCurves, owner: static entry => entry.InstructionIndex, table: owners.Slice(start: rows, length: rows));
+            m_paths = Owners(entries: emission.Paths, owner: static entry => entry.InstructionIndex, table: owners.Slice(start: (2 * rows), length: rows));
+            m_sampled = Owners(entries: emission.SampledBindings, owner: static entry => entry.InstructionIndex, table: owners.Slice(start: (3 * rows), length: rows));
         }
 
         // A row's key: its every lane with the side-table values it reads, and a sampled field by the order this
         // emission first names it in, which names it by place.
-        public UInt128 KeyOf(Row row, List<uint> words) {
+        public UInt128 KeyOf(Row row, ScratchList<uint> words) {
             var instruction = new SdfInstructionWords(instruction: row.Instruction);
 
             words.Clear();
-            words.AddRange(source: MemoryMarshal.Cast<SdfInstructionWords, uint>(span: new ReadOnlySpan<SdfInstructionWords>(reference: in instruction)));
-            if (m_polygons.TryGetValue(key: row.Source, value: out var polygon)) {
-                foreach (var vertex in m_emission.ConvexPolygonProfiles[polygon].Vertices) {
+            words.AddRange(items: MemoryMarshal.Cast<SdfInstructionWords, uint>(span: new ReadOnlySpan<SdfInstructionWords>(reference: in instruction)));
+            if (m_polygons[row.Source] is var polygon and > 0) {
+                foreach (var vertex in m_emission.ConvexPolygonProfiles[(polygon - 1)].Vertices) {
                     SdfStructuralKey.AddBits(value: vertex, words: words);
                 }
             }
-            if (m_curves.TryGetValue(key: row.Source, value: out var curve)) {
-                var held = m_emission.SweepCurves[curve];
+            if (m_curves[row.Source] is var curve and > 0) {
+                var held = m_emission.SweepCurves[(curve - 1)];
 
                 SdfStructuralKey.AddBits(value: held.A, words: words);
                 SdfStructuralKey.AddBits(value: held.B, words: words);
@@ -649,58 +715,68 @@ public sealed class SdfFieldGraph {
                 words.Add(item: BitConverter.SingleToUInt32Bits(value: held.RadiusEnd));
                 words.Add(item: BitConverter.SingleToUInt32Bits(value: held.Bulge));
             }
-            if (m_paths.TryGetValue(key: row.Source, value: out var path)) {
-                foreach (var edge in m_emission.Paths[path].Edges) {
+            if (m_paths[row.Source] is var path and > 0) {
+                foreach (var edge in m_emission.Paths[(path - 1)].Edges) {
                     SdfStructuralKey.AddBits(value: edge.A, words: words);
                     SdfStructuralKey.AddBits(value: edge.B, words: words);
                     words.Add(item: BitConverter.SingleToUInt32Bits(value: edge.RadiusA));
                     words.Add(item: BitConverter.SingleToUInt32Bits(value: edge.RadiusB));
                 }
             }
-            if (m_sampled.TryGetValue(key: row.Source, value: out var sampled)) {
-                var field = m_emission.SampledBindings[sampled].Field;
+            if (m_sampled[row.Source] is var sampled and > 0) {
+                var field = m_emission.SampledBindings[(sampled - 1)].Field;
+                var ordinals = (m_sampledOrdinals ??= new Dictionary<SdfSampledField, int>(comparer: ReferenceEqualityComparer.Instance));
 
-                if (!m_sampledOrdinals.TryGetValue(key: field, value: out var ordinal)) {
-                    ordinal = m_sampledOrdinals.Count;
-                    m_sampledOrdinals.Add(key: field, value: ordinal);
+                if (!ordinals.TryGetValue(key: field, value: out var ordinal)) {
+                    ordinal = ordinals.Count;
+                    ordinals.Add(key: field, value: ordinal);
                 }
                 words.Add(item: ((uint)ordinal));
             }
-            return SdfStructuralKey.Of(immediate: 0u, kind: RowKind, operands: [], type: 0u, words: CollectionsMarshal.AsSpan(list: words));
+            return SdfStructuralKey.Of(immediate: 0u, kind: RowKind, operands: [], type: 0u, words: words.Span);
         }
 
-        public (int InstructionIndex, Vector2[] Vertices)[] Polygons(int[] finalOf) =>
+        public readonly (int InstructionIndex, Vector2[] Vertices)[] Polygons(ReadOnlySpan<int> finalOf) =>
             Scheduled(entries: m_emission.ConvexPolygonProfiles, finalOf: finalOf, owner: static entry => entry.InstructionIndex, rehome: static (entry, index) => (index, entry.Vertices));
-        public SdfSweepCurve[] Curves(int[] finalOf) =>
+        public readonly SdfSweepCurve[] Curves(ReadOnlySpan<int> finalOf) =>
             Scheduled(entries: m_emission.SweepCurves, finalOf: finalOf, owner: static entry => entry.InstructionIndex, rehome: static (entry, index) => (entry with { InstructionIndex = index }));
-        public SdfCompiledPath[] Paths(int[] finalOf) =>
+        public readonly SdfCompiledPath[] Paths(ReadOnlySpan<int> finalOf) =>
             Scheduled(entries: m_emission.Paths, finalOf: finalOf, owner: static entry => entry.InstructionIndex, rehome: static (entry, index) => (entry with { InstructionIndex = index }));
-        public SdfSampledBinding[] Sampled(int[] finalOf) =>
+        public readonly SdfSampledBinding[] Sampled(ReadOnlySpan<int> finalOf) =>
             Scheduled(entries: m_emission.SampledBindings, finalOf: finalOf, owner: static entry => entry.InstructionIndex, rehome: static (entry, index) => (entry with { InstructionIndex = index }));
 
-        private static Dictionary<int, int> Owners<T>(IReadOnlyList<T> entries, Func<T, int> owner) {
-            var owners = new Dictionary<int, int>(capacity: entries.Count);
+        private static Span<int> Owners<T>(IReadOnlyList<T> entries, Func<T, int> owner, Span<int> table) {
+            for (var index = 0; (index < entries.Count); index++) {
+                var row = owner(arg: entries[index]);
 
-            for (var index = 0; (index < entries.Count); index++) { _ = owners.TryAdd(key: owner(arg: entries[index]), value: index); }
-            return owners;
+                if ((((uint)row) < ((uint)table.Length)) && (table[row] == 0)) { table[row] = (index + 1); }
+            }
+            return table;
         }
 
-        // A table over the scheduled rows: each entry at its row's scheduled index, in that order. An entry naming no row
-        // keeps its index, so the constructor refuses it with its own words.
-        private static T[] Scheduled<T>(IReadOnlyList<T> entries, int[] finalOf, Func<T, int> owner, Func<T, int, T> rehome) {
-            var scheduled = new (int Index, int Order, T Entry)[entries.Count];
+        // A table over the scheduled rows: each entry at its row's scheduled index, entries of one row in emission order.
+        // An entry naming no row keeps its index, so the constructor refuses it with its own words.
+        private static T[] Scheduled<T>(IReadOnlyList<T> entries, ReadOnlySpan<int> finalOf, Func<T, int> owner, Func<T, int, T> rehome) {
+            if (entries.Count == 0) { return []; }
 
-            for (var index = 0; (index < entries.Count); index++) {
+            using var orderLease = ScratchContext.OfThread.Rent<(int Item, int Index)>(length: entries.Count);
+            var order = orderLease.Span;
+
+            for (var index = 0; (index < order.Length); index++) {
                 var at = owner(arg: entries[index]);
-                var final = ((((uint)at) < ((uint)finalOf.Length)) && (finalOf[at] >= 0)) ? finalOf[at] : at;
 
-                scheduled[index] = (final, index, ((final == at) ? entries[index] : rehome(arg1: entries[index], arg2: final)));
+                order[index] = ((((((uint)at) < ((uint)finalOf.Length)) && (finalOf[at] >= 0)) ? finalOf[at] : at), index);
             }
-            Array.Sort(array: scheduled, comparison: static (left, right) => ((left.Index != right.Index) ? left.Index.CompareTo(value: right.Index) : left.Order.CompareTo(value: right.Order)));
+            order.Sort(comparer: default(ItemThenIndexOrder<int>));
 
-            var table = new T[scheduled.Length];
+            var table = new T[order.Length];
 
-            for (var index = 0; (index < table.Length); index++) { table[index] = scheduled[index].Entry; }
+            for (var index = 0; (index < table.Length); index++) {
+                var (final, held) = order[index];
+                var entry = entries[held];
+
+                table[index] = ((final == owner(arg: entry)) ? entry : rehome(arg1: entry, arg2: final));
+            }
             return table;
         }
     }

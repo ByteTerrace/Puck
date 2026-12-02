@@ -178,8 +178,11 @@ Code the post makes worth revisiting is filed in the
   Windows' starvation boost of a few seconds. `CollectorWatch` splits each
   pause (`managed=[... collector:[suspend, work ...]]` on the bake's done
   line). `HostThreadClass.Background` is the lowest class a managed thread
-  takes, and tool child processes run below normal
-  (`ChildProcess.RunAsync`'s `priority`).
+  takes. A build's shader tools run below normal (`ChildProcess.RunAsync`'s
+  `priority`), and a runtime compile a frame waits on runs at normal, capped
+  at `ShaderCompileTurns.Compiles` so it never holds every core
+  (`ShaderProcessRunner`): below normal, a cold boot's background threads
+  starved it to a fraction of a core.
 - **A runtime or SDK change moves the baseline.** Startup, gen0 pauses,
   delegate and comparer allocations and several waits shift with the runtime
   alone. Rebuild the base commit on the new SDK before comparing, and read

@@ -40,6 +40,7 @@ corrected in the same change.
 | Exact discrete chance odds (`odds`, `bagOdds`), display fractions (`simplestFraction`, `simplestRatio`), and Schwartz–Zippel multiset fingerprints (`fingerprint`, `fingerprintAdd`/`Remove`/`Union`) | `StateGeneratorDistribution` (Puck.State), `OddsOperand`/`BagOddsOperand`/`FingerprintOperand` (`Operands.Chance.cs`), `ExpressionOp.SimplestFraction`/`SimplestRatio`/`FingerprintAdd`/`Remove`/`Union` (`ExpressionArithmetic.Functions.cs`), backed by `GeneratingFunction`, `SimplestRational` and `MultisetFingerprint` in `Puck.Maths` | [odds.puck](../../../worlds/debug/labs/odds.puck), [chance.puck](../../../worlds/debug/labs/chance.puck) |
 | Store, read and write cells; nest savepoints; take a change back | `StateArena` with `ArenaJournal`: `StateArena.Commit`, `StateArena.Rewind` | [arena](../../../docs/reference/state/arena.md#journal-scopes) |
 | Prove a row unchanged, or invalidate a cache derived from it | `StateArena.RowVersion` (content) versus `RowGeneration` (any mutation); `RowStructureVersion` proves the same cells in the same order whatever their values; `StateArena.RowContent` when a row changed and changed back must read as unmoved | [row versions](../../../docs/reference/state/arena.md#row-versions-and-generations) |
+| Keep a product, sum or distribution over a row's numbers in work proportional to what changed | `ArenaRowMirror` (the change door, the open scopes and pending keys, else a walk; rebuilds on a new arena or a traited row) handing an `IArenaRowFold` only removals and additions; `ArenaRowAggregate` publishes the answer for lock-free reads. `bagOdds` keeps a `BagDrawAccumulator`, `fingerprint` a `MultisetFingerprint` | [keep an aggregate](../../../docs/reference/state/arena.md#keep-an-aggregate-over-a-row-by-its-changes) |
 | The canonical bytes of one stored cell, to digest or compare what a reader is shown without exporting the row | `StateArena.WriteCell` over `TryNextCellSlot`; `WriteBehavior` for a trait | [the bytes of one cell](../../../docs/reference/state/arena.md#the-bytes-of-one-cell) |
 | State kept outside the arena behind a write door: a version that moves on write, a digest cached by version and content, the slots that were written | `Versioned<T>`, `VersionedArray<T>`, `VersionedRecord<T>` (a section implements `IVersionedSection`); `SlotBinding` and `SlotNotes`, whose publish is the one writer of the shared `IndexVersions`; `Derived<TResult>` for an answer computed from holders | [the body state door](../../../docs/plans/body-state-door.md#the-design) |
 | Hash the state; compose the world's hash | `StateArena.ComputeHash` (row digests cached by version; `RecomputeHash`, `CheckDigests`), composed by `WorldStateHashComposition` | [state hashing](../../../docs/reference/state/arena.md#state-hashing) |
@@ -413,8 +414,8 @@ its scope validation is in `WorldDefinitionValidator.BodyGates.cs`. No body gate
   compiles, decompiles and recompiles every shipped `.puck` source.
 - The rules lab (`worlds/debug/labs/rules.puck`) composes ordering, a capped
   sweep, a fixpoint group, the standard's timers and a drive hold; its `test`
-  blocks are its verdicts, and as a benchmark route each chapter's `run.json`
-  keeps the measured rule sheet. A benchmark chapter's `arrival` judges only
+  blocks are its verdicts, and as a benchmark route the run's `run.json`
+  keeps each chapter's measured rule sheet. A benchmark chapter's `arrival` judges only
   pose gates, so a route of state expectations reads "arrived" whatever they say:
   the verdict is `puck test`'s.
 - Counted work per chapter: `puck benchmark --headless` reads the `state.rules`,
