@@ -1,9 +1,11 @@
 ---
 max_turns: 10
 allowed_tools: [Read, Glob, Grep, Skill]
+tags: [capability]
+description: "sdf-authoring: reshaping a blocky pauldron with blends, folds and rounding instead of more stacked boxes."
 ---
 
-this left-shoulder pauldron i blocked out is three stacked boxes on the character's left side (`-X`) with a slight forward offset (`-Z`), and it reads exactly like three stacked boxes. i want it to look like a real curved armor plate - a shell that swells over the left shoulder and tapers down toward the arm, with a front-facing ridge and proper broken edges. heres the file (blocky-pauldron.puck), prototype id is 'subject'. can you sculpt it properly? give me the edited source.
+No checkout is mounted in this session. this left-shoulder pauldron i blocked out is three stacked boxes on the character's left side (`-X`) with a slight forward offset (`-Z`), and it reads exactly like three stacked boxes. i want it to look like a real curved armor plate - a shell that swells over the left shoulder and tapers down toward the arm, with a front-facing ridge and proper broken edges. heres the file (blocky-pauldron.puck), prototype id is 'subject'. can you sculpt it properly? give me the edited source.
 
 ```puck
 schema: "puck.world.definition.v1"

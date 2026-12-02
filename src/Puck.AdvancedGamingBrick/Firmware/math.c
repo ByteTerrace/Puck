@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 OR MIT
  * Copyright (c) 2026 ByteTerrace
- * Fixed-width integer algorithms. The trigonometric approximation coefficients
- * are compatibility data documented by the MIT Cult-of-GBA implementation.
+ * Fixed-width integer algorithms for the public GBATEK math services.
  * No original-ROM table or instruction bytes are included.
  */
 #include "puck.h"
@@ -54,13 +53,22 @@ static s32 product_shift(s32 left, s32 right, u32 shift) {
     return (s32)((u32)left * (u32)right) >> shift;
 }
 
+/* Degree-11 Chebyshev odd series for atan(u) scaled by 2^17 / pi:
+ * atan(u) = 2 * sum_{k=0..5} (-1)^k * (sqrt(2)-1)^(2k+1)/(2k+1) * T_{2k+1}(u),
+ * with reciprocal reduction atan(u) = pi/2 - atan(1/u) when |u| > 1. */
 s32 puck_atan(s32 tangent) {
-    static const u16 coefficients[] = { 0x390, 0x91C, 0xFB6, 0x16AA, 0x2081, 0x3651, 0xA2F9 };
-    s32 square = (s32)(0u - (u32)product_shift(tangent, tangent, 14));
-    s32 polynomial = 0xA9;
-    for (u32 index = 0; index < 7; ++index)
-        polynomial = (s32)((u32)product_shift(polynomial, square, 14) + coefficients[index]);
-    return product_shift(polynomial, tangent, 16);
+    static const u16 chebyshev[] = { 0x0877u, 0x12DCu, 0x1F7Eu, 0x3633u, 0xA2F8u };
+    u32 negative = tangent < 0;
+    u32 magnitude = negative ? (0u - (u32)tangent) : (u32)tangent;
+    u32 reciprocal = magnitude > 0x4000u;
+    if (reciprocal) magnitude = puck_udiv(1u << 28, magnitude);
+    u32 square = (magnitude * magnitude) >> 14;
+    u32 polynomial = 0x01DEu;
+    for (u32 index = 0; index < 5u; ++index)
+        polynomial = chebyshev[index] - ((polynomial * square) >> 14);
+    u32 angle = ((polynomial * magnitude) + 0x8000u) >> 16;
+    if (reciprocal) angle = 0x4000u - angle;
+    return negative ? (s32)(0u - angle) : (s32)angle;
 }
 
 u32 puck_atan2(s32 x, s32 y) {

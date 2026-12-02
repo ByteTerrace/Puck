@@ -61,8 +61,8 @@ It bundles original Puck firmware and also accepts external images.
 `AgbBiosProfile` identifies known retail and replacement images for
 diagnostics. Accuracy and co-simulation runs require the expected retail profile
 unless the caller explicitly permits a replacement BIOS. Retail BIOS images remain
-user-supplied and are never committed; the separately MIT-licensed Puck firmware
-is an explicit package resource.
+user-supplied and are never committed; the Puck firmware, ByteTerrace's own work
+and separately dual-licensed under Apache-2.0 or MIT, is an explicit package resource.
 
 The [Puck firmware guide](../../../src/Puck.AdvancedGamingBrick/Firmware/README.md)
 owns source provenance and compatibility limits. Neither its bundled identity

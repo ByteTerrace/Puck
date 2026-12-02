@@ -2,9 +2,11 @@ namespace Puck.SdfVm;
 
 // The material ids a mesh's triangles name: the material order of the group whose bake numbered them
 // (SdfMeshBakeGroup.MaterialOrder), and whether every triangle names one of its places
-// (SdfMeshGeometryBuilder.MaterialsClosed), which no triangle of a group holding a world segment or a stride-carrying warp
-// does. A draw adds its material word to each triangle's id (sdfMeshMaterialOf, and every CPU reader of a draw's
-// materials), so a mesh numbered in one order draws a group of another by one offset where every place moved alike.
+// (SdfMeshGeometryBuilder.MaterialsClosed), which no triangle of a group holding a world segment or an unhandled
+// stride-carrying warp does (instances' polar repeats, wallpaper folds and cell jitters close their reachable
+// variant materials into Order). A draw adds its material word to each triangle's id (sdfMeshMaterialOf, and
+// every CPU reader of a draw's materials), so a mesh numbered in one order draws a group of another by one
+// offset where every place moved alike.
 internal readonly record struct SdfMeshNumbering(int[] Order, bool Closed) {
     // The offset a draw of a mesh numbered so adds to its triangles' ids to name another order's materials place for place:
     // zero where the orders are the same array or hold the same ids, the one difference every place moved by where all moved
@@ -22,7 +24,6 @@ internal readonly record struct SdfMeshNumbering(int[] Order, bool Closed) {
         return shift;
     }
 }
-
 // The same place-based material mapping serves live variants and the store's canonical palette.
 internal static class SdfMeshMaterials {
     // The renumbering a decode applies to the triangle ids it writes, from the entry's canonical ids to the taking group's,
@@ -51,10 +52,11 @@ internal static class SdfMeshMaterials {
         private readonly HashSet<uint>? m_targets;
 
         public Remap(int[] from, int[] to, bool detectCollision = false) {
-            m_ids = new(from.Length);
-            for (var place = 0; place < from.Length; place++) {
+            m_ids = new(capacity: from.Length);
+            for (var place = 0; (place < from.Length); place++) {
                 var id = unchecked((uint)from[place]);
-                m_ids.TryAdd(id, place < to.Length ? unchecked((uint)to[place]) : id);
+
+                m_ids.TryAdd(key: id, value: ((place < to.Length) ? unchecked((uint)to[place]) : id));
             }
             if (detectCollision) {
                 m_targets = new HashSet<uint>(capacity: to.Length);
@@ -62,13 +64,13 @@ internal static class SdfMeshMaterials {
             }
         }
 
-        public uint Renumber(uint id) => m_ids.GetValueOrDefault(id, id);
+        public uint Renumber(uint id) => m_ids.GetValueOrDefault(defaultValue: id, key: id);
+
         public bool Collided { get; private set; }
 
         public void Apply(Span<uint> ids) {
             foreach (ref var id in ids) {
-                if (m_ids.TryGetValue(id, out var mapped)) { id = mapped; }
-                else if (m_targets!.Contains(id)) { Collided = true; }
+                if (m_ids.TryGetValue(key: id, value: out var mapped)) { id = mapped; } else if (m_targets!.Contains(item: id)) { Collided = true; }
             }
         }
     }

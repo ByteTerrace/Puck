@@ -14,7 +14,9 @@ public sealed partial class WorldPopulation {
     // pass each slot last sampled in, so a body the pass skipped samples before it advances. Derived each tick from the
     // regions and state; never simulation state.
     private FixedQ4816[] m_regionResistance = [];
+
     private ulong m_fieldInputPass;
+
     private ulong[] m_fieldInputPasses = [];
     // The producer fault last narrated for each body slot, so each transition is narrated once. Diagnostic only.
     private readonly Puck.Abstractions.ReasonLatch<int> m_producerFaults = new();
@@ -284,9 +286,9 @@ public sealed partial class WorldPopulation {
             if (distanceToWaypoint > arrivalSquared) {
                 state.Status = NavigationStatus.Active;
                 return new BodySensorTarget(
+                    DistanceSquared: distanceToWaypoint,
                     Index: targetIndex,
-                    Position: waypoint,
-                    DistanceSquared: distanceToWaypoint
+                    Position: waypoint
                 );
             }
             state.Waypoint++;
@@ -304,6 +306,7 @@ public sealed partial class WorldPopulation {
             Position: goal
         );
     }
+
     // The most goal-field steps one read follows past cells the body already stands within arrival distance of: a
     // junction between two domains is a step at one place, and arrival distance is about a cell, so a read takes one or
     // two.
@@ -365,7 +368,7 @@ public sealed partial class WorldPopulation {
 
             if ((distanceToWaypoint > arrivalSquared) || (step == (GoalFieldLookahead - 1))) {
                 state.Status = NavigationStatus.Active;
-                return new BodySensorTarget(Index: targetIndex, Position: waypoint, DistanceSquared: distanceToWaypoint);
+                return new BodySensorTarget(DistanceSquared: distanceToWaypoint, Index: targetIndex, Position: waypoint);
             }
             domain = nextDomain;
             cell = nextCell;
@@ -384,7 +387,7 @@ public sealed partial class WorldPopulation {
     private void PrepareGoalField(Entry entry, CompiledBodyProducer producer, in FixedVector3 self) {
         entry.PreparedGoalField = null;
         entry.PreparedGoal = (-1, -1, null);
-        if (!TryRequestGoalField(entry: entry, producer: producer, self: in self, ahead: false, from: out var from)) {
+        if (!TryRequestGoalField(ahead: false, entry: entry, from: out var from, producer: producer, self: in self)) {
             return;
         }
         entry.PreparedGoalFrom = from;
@@ -415,6 +418,7 @@ public sealed partial class WorldPopulation {
         from = (domain, cell);
         return true;
     }
+
     // The bodies whose goal field this tick's plan requested (PrepareGoalField), resolved once all have asked.
     private readonly List<Entry> m_goalReads = [];
 
@@ -431,7 +435,7 @@ public sealed partial class WorldPopulation {
     // Requests ahead the goal field a body not due to steer this tick will read when it is, once a goal, so its
     // derivation runs off the step between now and that read.
     private void PrefetchGoalField(Entry entry, CompiledBodyProducer producer, in FixedVector3 self) =>
-        _ = TryRequestGoalField(entry: entry, producer: producer, self: in self, ahead: true, from: out _);
+        _ = TryRequestGoalField(ahead: true, entry: entry, from: out _, producer: producer, self: in self);
     // The walkable cell a position stands on in a domain's network: the domain's own cell first, else the nearest of its
     // network's.
     private bool TryLocateInNetwork(int network, in FixedVector3 position, out int domain, out int cell) {
@@ -557,6 +561,7 @@ public sealed partial class WorldPopulation {
         var offset = (index - LocalSeatCount);
 
         var producer = SeedProducer(kit: m_kits[KitIndex(index: index)]);
+
         var (phase, weaveUnit, activityUnit, altitudeUnit) = PeerVariation(index: index);
         var hue = WorldColor.SequenceHue(
             index: index,
@@ -680,6 +685,7 @@ public sealed partial class WorldPopulation {
         }
         return entry.ProducerLookup;
     }
+
     /// <summary>Returns why body <paramref name="index"/>'s producer stands down, the read a rule's
     /// <c>$producer:</c> channel answers.</summary>
     /// <param name="index">The 0-based body index.</param>
@@ -701,7 +707,7 @@ public sealed partial class WorldPopulation {
         ThrowIfPartitioned();
         if ((((uint)index) >= ((uint)Capacity)) || !m_entries[index].Active) { return false; }
         ref var state = ref m_entries[index].ProducerState.StandDown;
-        var next = (standDown ? (state | reason) : (state & ~reason));
+        var next = (standDown ? state | reason : state & ~reason);
 
         if (next != state) {
             state = next;
@@ -713,6 +719,7 @@ public sealed partial class WorldPopulation {
         }
         return true;
     }
+
     /// <summary>Makes <paramref name="possessed"/> the bodies that stand down for
     /// <see cref="BodyProducerStandDown.Possessed"/>: each gains the reason, and every body that held it and is not
     /// listed loses it. Called once a tick by <see cref="WorldEngagement.FoldTick"/>, which derives the list from the
@@ -741,8 +748,10 @@ public sealed partial class WorldPopulation {
             }
         }
     }
+
     // The bodies the tick's possession list names (SyncPossession), by slot.
     private readonly Puck.Abstractions.Collections.MarkedIndexSet m_possessedNow = new();
+
     // Run the named producer before motion. Live and Idle name no producer, and a producer that stands down runs as
     // none does. It writes only this body's own entry, so a partition may stage it. Answers whether a producer ran, so
     // the producer runs a population counts are runs, never the inert intent staged for a body that names none.
@@ -906,12 +915,13 @@ public sealed partial class WorldPopulation {
         regionResistance.CopyTo(destination: m_regionResistance);
         m_fieldInputPass++;
         foreach (var index in m_awakeBodies) {
-            if (m_entries[index].Body is { Asleep: false } body) { SampleBodyFieldInputs(index: index, body: body); }
+            if (m_entries[index].Body is { Asleep: false } body) { SampleBodyFieldInputs(body: body, index: index); }
         }
     }
+
     // Samples a body this pass skipped (an idle sleeper that woke) before it stages or advances.
     private void EnsureFieldInputs(int index, WorldBody body) {
-        if ((m_fieldInputPass != 0UL) && (m_fieldInputPasses[index] != m_fieldInputPass)) { SampleBodyFieldInputs(index: index, body: body); }
+        if ((m_fieldInputPass != 0UL) && (m_fieldInputPasses[index] != m_fieldInputPass)) { SampleBodyFieldInputs(body: body, index: index); }
     }
     private void SampleBodyFieldInputs(int index, WorldBody body) {
         Puck.Physics.Fields.FixedFieldSurface? surface = null;
@@ -932,6 +942,7 @@ public sealed partial class WorldPopulation {
         body.SetMediumSurface(surface: surface);
         body.SetTravelResistance(resistance: resistance);
     }
+
     /// <summary>Advances every active seat body by one exact simulation tick: a producer-sourced seat gets this tick's
     /// producer image staged first (the same deterministic path as a peer), then the body integrates its submitted
     /// intent per the merge rule. Runs after <see cref="AdvanceSimulated"/> in the server step, so the
@@ -946,14 +957,15 @@ public sealed partial class WorldPopulation {
                 if (!body.TryBeginOrdinaryAdvance(stepStartEngineTick: stepStartEngineTick)) {
                     continue;
                 }
-                var localTicks = body.MotionStepTicks(stepTicks);
+                var localTicks = body.MotionStepTicks(elapsed: stepTicks);
+
                 if (localTicks == 0) {
                     continue;
                 }
-                using (Puck.Hosting.HostFrameWork.Measure(Puck.Hosting.HostFrameWorkPart.TickProducers)) {
+                using (Puck.Hosting.HostFrameWork.Measure(part: Puck.Hosting.HostFrameWorkPart.TickProducers)) {
                     _ = StageProducer(body: body, entry: entry, index: slot, stepTicks: localTicks, work: m_serialWork);
                 }
-                using (Puck.Hosting.HostFrameWork.Measure(Puck.Hosting.HostFrameWorkPart.TickAdmission)) {
+                using (Puck.Hosting.HostFrameWork.Measure(part: Puck.Hosting.HostFrameWorkPart.TickAdmission)) {
                     body.AdmitProducerObservation(entityIndex: slot, tick: tick);
                 }
 
@@ -1003,8 +1015,8 @@ public sealed partial class WorldPopulation {
         foreach (var target in m_gravityTargets) {
             var body = m_entries[target.EntityIndex].Body!;
             FixedVector3? previous;
-            if (body.Asleep) { previous = body.IdleSleepGravity; }
-            else if (!m_sleepGravity.TryGetValue(key: target.EntityIndex, value: out previous)) { continue; }
+
+            if (body.Asleep) { previous = body.IdleSleepGravity; } else if (!m_sleepGravity.TryGetValue(key: target.EntityIndex, value: out previous)) { continue; }
 
             if (body.SolvedGravity != previous) {
                 body.WakeUp();
@@ -1087,7 +1099,7 @@ public sealed partial class WorldPopulation {
         AdvanceSeats(stepStartEngineTick: stepStartEngineTick, stepTicks: stepTicks, tick: tick);
         ResolveTethers();
         UpdateCarriedBodies();
-        using (Puck.Hosting.HostFrameWork.Measure(Puck.Hosting.HostFrameWorkPart.TickContact)) { ResolveDynamicContacts(); }
+        using (Puck.Hosting.HostFrameWork.Measure(part: Puck.Hosting.HostFrameWorkPart.TickContact)) { ResolveDynamicContacts(); }
         // The solve may move a rigid carrier. Reconcile its held pose after the contact step as well.
         UpdateCarriedBodies();
         FollowMounts();
@@ -1117,7 +1129,7 @@ public sealed partial class WorldPopulation {
         SimulatedBodyVisits = 0;
         m_rigidTickStepTicks = stepTicks;
 
-        MovePlacementSpaces(definition);
+        MovePlacementSpaces(definition: definition);
         // Orbits place their riders first, so a solid, an area or a tide source attached to a rider reads it where this
         // step puts it.
         if (m_orbitField is { Count: > 0 } orbits) { orbits.Advance(definition: definition, engineTick: stepStartEngineTick, population: this, stepTicks: stepTicks, tick: tick); }
@@ -1157,6 +1169,7 @@ public sealed partial class WorldPopulation {
         PlanKitStep(contactFieldVersion: contactFieldVersion, jobs: jobs, stepBodies: stepBodies, stepStartEngineTick: stepStartEngineTick, stepTicks: stepTicks);
         RunKitPartitions(contactFieldVersion: contactFieldVersion, jobs: jobs, tick: tick);
     }
+
     // What a non-seat body does this tick under its autonomy cadence: whether its producer runs and over how many
     // engine ticks, and whether it moves and over how many.
     private readonly record struct AutonomyStep(bool SteeringDue, ulong SteeringTicks, ulong SteeringPeriod, ulong MotionPeriod, bool Moves, ulong MotionTicks);
@@ -1172,13 +1185,13 @@ public sealed partial class WorldPopulation {
         if (player.TryDeferSleepingAdvance(contactFieldVersion: contactFieldVersion)) {
             return false;
         }
-        if (!player.TryBeginOrdinaryAdvance(stepStartEngineTick)) {
+        if (!player.TryBeginOrdinaryAdvance(stepStartEngineTick: stepStartEngineTick)) {
             // Deferred local time from the previous authority interval cannot enter the next motion batch.
             entry.AutonomyState.MotionElapsedTicks = 0;
             entry.AutonomyState.SteeringElapsedTicks = 0;
             return false;
         }
-        stepTicks = player.MotionStepTicks(stepTicks);
+        stepTicks = player.MotionStepTicks(elapsed: stepTicks);
         if (stepTicks == 0) { return false; }
         EnsureFieldInputs(body: player, index: index);
 
@@ -1229,8 +1242,8 @@ public sealed partial class WorldPopulation {
                     steeringPeriod = farSteering;
                 }
                 if (bound && (isFar != boundFar)) {
-                    Retier(period: motionPeriod, boundPeriod: ref autonomy.MotionPeriodTicks, remaining: ref autonomy.MotionRemainingTicks);
-                    Retier(period: steeringPeriod, boundPeriod: ref autonomy.SteeringPeriodTicks, remaining: ref autonomy.SteeringRemainingTicks);
+                    Retier(boundPeriod: ref autonomy.MotionPeriodTicks, period: motionPeriod, remaining: ref autonomy.MotionRemainingTicks);
+                    Retier(boundPeriod: ref autonomy.SteeringPeriodTicks, period: steeringPeriod, remaining: ref autonomy.SteeringRemainingTicks);
                 }
             }
         }
@@ -1275,7 +1288,7 @@ public sealed partial class WorldPopulation {
         } else if (motionPeriod != 0UL) {
             work.Autonomy = work.Autonomy with { MotionUpdates = (work.Autonomy.MotionUpdates + 1) };
         }
-        step = new AutonomyStep(SteeringDue: steeringDue, SteeringTicks: steeringTicks, SteeringPeriod: steeringPeriod, MotionPeriod: motionPeriod, Moves: moves, MotionTicks: motionTicks);
+        step = new AutonomyStep(MotionPeriod: motionPeriod, MotionTicks: motionTicks, Moves: moves, SteeringDue: steeringDue, SteeringPeriod: steeringPeriod, SteeringTicks: steeringTicks);
         return true;
     }
     // Keeps a batched body's staged steering for the motion steps between its steering refreshes.
@@ -1298,6 +1311,7 @@ public sealed partial class WorldPopulation {
             work.Autonomy = work.Autonomy with { SteeringUpdates = (work.Autonomy.SteeringUpdates + 1) };
         }
     }
+
     /// <summary>Overrides an already-active seat's own pose and velocity — the mapped-arrival half of a portal
     /// transfer (see <c>Puck.World.WorldPlacementPortal.Arrival</c>): called by <c>Puck.World.WorldInstanceHost</c>
     /// after the destination's own ordinary <see cref="ActivateSeat"/> join already embodied the traveler fresh

@@ -137,6 +137,7 @@ public static partial class CreationStampEmitter {
                 y: MinimumTransformExtent
             )
         );
+
     // A stamp's frame for ShapeEmission: every chain starts at the stamp's prefix, a relief samples the shape's stamped
     // rigid frame in world units, and a panel's or trim's palette slot resolves through the caller's palette or delegate.
     private readonly struct StampShapeFrame(StampFrame frame, Func<ShapeDocument, int>? materialFor, int[]? paletteIds) : IShapeEmissionFrame {
@@ -150,6 +151,7 @@ public static partial class CreationStampEmitter {
             : materialFor!(arg: (shape with { Material = paletteSlot })));
         public void EmitterFace(SdfProgramBuilder builder, ShapeDocument shape, int material) => StampEmitterFace(builder: builder, frame: frame, material: material, shape: shape);
     }
+
     // A static stamp's emitter face: the box's front face (+Z in its own frame, the author's front) carried into world
     // space by the shape's pose and the stamp's. A stamp riding a transform slot, or a mirrored one, declares none: its
     // face's world pose is not fixed when the program is built.
@@ -157,10 +159,10 @@ public static partial class CreationStampEmitter {
         if ((frame.DynamicSlot is not null) || (frame.ReflectionAlignment is not null)) {
             return;
         }
-        var scale = (float)frame.Scale;
-        var turn = Quaternion.Normalize(value: (frame.Rotation.ToQuaternion() * Quaternion.Normalize(value: (Quaternion)shape.Rotation)));
-        var half = (Vector3)shape.Scale;
-        var center = (frame.Origin.ToVector3() + Vector3.Transform(value: (((Vector3)shape.Position + Vector3.Transform(value: new Vector3(x: 0f, y: 0f, z: MathF.Abs(x: half.Z)), rotation: Quaternion.Normalize(value: (Quaternion)shape.Rotation))) * scale), rotation: frame.Rotation.ToQuaternion()));
+        var scale = ((float)frame.Scale);
+        var turn = Quaternion.Normalize(value: (frame.Rotation.ToQuaternion() * Quaternion.Normalize(value: ((Quaternion)shape.Rotation))));
+        var half = ((Vector3)shape.Scale);
+        var center = (frame.Origin.ToVector3() + Vector3.Transform(value: ((((Vector3)shape.Position) + Vector3.Transform(value: new Vector3(x: 0f, y: 0f, z: MathF.Abs(x: half.Z)), rotation: Quaternion.Normalize(value: ((Quaternion)shape.Rotation)))) * scale), rotation: frame.Rotation.ToQuaternion()));
 
         _ = builder.EmitterFace(
             halfHeight: (MathF.Abs(x: half.Y) * scale),
@@ -440,13 +442,15 @@ public static partial class CreationStampEmitter {
     /// <param name="materialFor">Resolves each shape's material id.</param>
     /// <param name="contactMargin">An optional per-shape signed contact margin. Null emits the raw render stream;
     /// a nonzero value scopes each primitive so dilation applies before its authored blend.</param>
+    /// <param name="omitFieldBackedJitter">True to omit shapes whose jitter is evaluated separately by
+    /// <c>SdfJitterContactField</c>.</param>
     /// <remarks>This is the collision-field sibling of <see cref="Emit"/>: the same stamp prefix and mirror alignment,
     /// with every domain fold expanded to its rigid copies, twist and bend through the shared point chain, and the render-only facets (panels, trims, other warps, per-shape
     /// relief, text, detail shapes, sweeps) left out. The creation's noise relief is the caller's to emit inside its
     /// scope, through the fixed-point <c>EmitNoise</c>. A mirrored shape's orientation is composed from its two reflection
     /// planes as a fixed quaternion; it never visits <see cref="Matrix4x4"/>,
     /// <see cref="Quaternion.CreateFromRotationMatrix"/>, or a floating-point normalize.</remarks>
-    public static void EmitFixed(SdfProgramBuilder builder, CreationDocument document, FixedCreationStampTransform transform, Func<ShapeDocument, int> materialFor, float? contactMargin = null) {
+    public static void EmitFixed(SdfProgramBuilder builder, CreationDocument document, FixedCreationStampTransform transform, Func<ShapeDocument, int> materialFor, float? contactMargin = null, bool omitFieldBackedJitter = false) {
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(materialFor);
@@ -455,7 +459,7 @@ public static partial class CreationStampEmitter {
         var shapes = (document.Shapes ?? []);
 
         // A group composes in its own scope here as it draws (GroupRuns), so a carve in a group carves only that group.
-        foreach (var (scoped, members) in GroupRuns(shapes: shapes, blendOf: shape => ContactBlend(document: document, shape: shape), includes: index => EmitsContact(shape: shapes[index]))) {
+        foreach (var (scoped, members) in GroupRuns(shapes: shapes, blendOf: shape => ContactBlend(document: document, shape: shape), includes: index => (EmitsContact(shape: shapes[index]) && (!omitFieldBackedJitter || !ShapeDomainOps.HasFieldBackedJitter(domain: shapes[index].Domain, subject: shapes[index].Position))))) {
             if (scoped) { _ = builder.PushField(compose: SdfBlendOp.Union); }
             foreach (var index in members) {
                 EmitFixedShape(builder: builder, contactMargin: contactMargin, document: document, frame: frame, materialFor: materialFor, shape: shapes[index]);
@@ -463,6 +467,7 @@ public static partial class CreationStampEmitter {
             if (scoped) { _ = builder.PopField(); }
         }
     }
+
     private static void EmitFixedShape(SdfProgramBuilder builder, CreationDocument document, in StampFrame frame, Func<ShapeDocument, int> materialFor, float? contactMargin, ShapeDocument shape) {
         {
             if (!ShapeDomainOps.TryExpand(
@@ -535,6 +540,7 @@ public static partial class CreationStampEmitter {
             }
         }
     }
+
     /// <summary>Emits a creation's noise-relief facet against the field accumulated so far — one
     /// <see cref="SdfOp.NoiseDisplace"/> sampled in the creation's own frame, so every stamped copy
     /// carries identical relief and the pattern rides the stamp's rotation and scale.</summary>
@@ -583,6 +589,7 @@ public static partial class CreationStampEmitter {
             masks: ReliefMasks(noise: noise)
         );
     }
+
     /// <summary>Returns a relief's masks compiled from its document: each band snapped to the band's grids
     /// (<see cref="SdfReliefBand"/>), each region lowered through its primitive's native arm at the region's pose in the
     /// creation's frame (<see cref="SdfReliefRegion.Lower"/>). The one door from a document's masks to the program's: the
@@ -677,7 +684,6 @@ public static partial class CreationStampEmitter {
 
         ShapeEmission.Emit(builder: builder, frame: in frame, inScope: false, material: material, shape: document.Shapes![shapeIndex], shapes: document.Shapes);
     }
-
     /// <summary>Emits every authored text run under the same stamp transform as <see cref="Emit"/>.</summary>
     /// <param name="builder">The target program builder.</param>
     /// <param name="document">The creation document.</param>
@@ -1117,7 +1123,8 @@ public static partial class CreationStampEmitter {
         var smoothUnion = false;
 
         for (var index = 0; (index < shapes.Count); index++) {
-            var blend = SdfFieldBlends.SmoothFamilyOf(value: (shapes[index].Blend ?? SdfBlendOp.Union));
+            var blend = SdfFieldBlends.SmoothFamilyOf(value: shapes[index].ComposedBlend);
+
             shapeNoise |= (shapes[index].Displace is { Noise: true });
             smoothUnion |= (blend == SdfBlendOp.SmoothUnion);
 
@@ -1211,6 +1218,8 @@ public static partial class CreationStampEmitter {
     /// <param name="document">The creation document.</param>
     /// <param name="transform">The stamp transform.</param>
     /// <param name="visitor">Receives world-axis bounds for each primitive.</param>
+    /// <param name="omitFieldBackedJitter">True to omit shapes whose jitter is evaluated separately by
+    /// <c>SdfJitterContactField</c>.</param>
     /// <remarks>
     /// <para>Every value here reaches SIMULATION STATE — a collider position decides where a body stops — so the whole
     /// body is integer arithmetic. Authored floats enter through <see cref="FixedVector3.FromVector3"/> and
@@ -1219,7 +1228,7 @@ public static partial class CreationStampEmitter {
     /// no meaning to a consumer that places geometry rather than transforming a point. A chain with no rigid-copy
     /// expansion throws, naming the op — the world validator refuses such a document before this runs.</para>
     /// </remarks>
-    public static void VisitFixedPrimitiveCopies(CreationDocument document, FixedCreationStampTransform transform, Action<FixedCreationStampPrimitiveCopy> visitor) {
+    public static void VisitFixedPrimitiveCopies(CreationDocument document, FixedCreationStampTransform transform, Action<FixedCreationStampPrimitiveCopy> visitor, bool omitFieldBackedJitter = false) {
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(visitor);
 
@@ -1234,7 +1243,7 @@ public static partial class CreationStampEmitter {
         for (var shapeIndex = 0; (shapeIndex < shapes.Count); shapeIndex++) {
             var shape = shapes[shapeIndex];
 
-            if (!EmitsContact(shape: shape)) {
+            if (!EmitsContact(shape: shape) || (omitFieldBackedJitter && ShapeDomainOps.HasFieldBackedJitter(domain: shape.Domain, subject: shape.Position))) {
                 continue;
             }
 

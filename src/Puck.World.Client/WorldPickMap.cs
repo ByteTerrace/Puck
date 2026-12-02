@@ -18,6 +18,9 @@ public sealed record WorldPickTarget(string? Placement, int? BodyIndex) {
     /// <summary>Gets a static placement's deterministic lattice occurrence ordinal, or null when the identity names
     /// the row or body as a whole.</summary>
     public int? Occurrence { get; init; }
+    /// <summary>Gets a streamed scatter instance's id (<see cref="WorldScatterInstance.Id"/>), the key its placement's
+    /// <see cref="WorldPlacementScatter.StateTable"/> reads it under in invariant decimal, or null for anything else.</summary>
+    public ulong? Scatter { get; init; }
     /// <summary>Gets the transform slots reserved by this live stamp registration, or zero for a static placement.</summary>
     public int CreationSlots { get; init; }
 }

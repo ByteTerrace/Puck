@@ -51,7 +51,7 @@ public enum WorldStateConversion : byte {
 /// interlocked.
 /// </para>
 /// </summary>
-public sealed partial class WorldStateMirror : IWorkCounterSource, IWorldClockSource {
+public sealed partial class WorldStateMirror : IWorkCounterSource, IWorldClockSource, IWorldScatterState {
     /// <summary>The stable counter-source name.</summary>
     public const string SourceName = "presentation.mirror";
 
@@ -477,6 +477,7 @@ public sealed partial class WorldStateMirror : IWorkCounterSource, IWorldClockSo
         ? m_slots[slot].Changed
         : 0
     );
+
     /// <summary>The number of latest slot changes <see cref="TryChangedSince"/> can name.</summary>
     public const int ChangeLogLength = 1024;
 
@@ -502,7 +503,7 @@ public sealed partial class WorldStateMirror : IWorkCounterSource, IWorldClockSo
         }
 
         for (var at = (revision + 1); (at <= m_revision); at++) {
-            changed.Add(item: m_changeLog[(at & (ChangeLogLength - 1))]);
+            changed.Add(item: m_changeLog[at & (ChangeLogLength - 1)]);
         }
 
         return true;
@@ -562,6 +563,37 @@ public sealed partial class WorldStateMirror : IWorkCounterSource, IWorldClockSo
 
         return (value is not null);
     }
+    /// <summary>Returns a state row's version (<see cref="IWorldStateView.RowVersion"/>), by name.</summary>
+    /// <param name="rowName">The declared state row's name.</param>
+    /// <returns>The version; zero when the installed layout declares no such row.</returns>
+    public ulong RowVersion(string rowName) =>
+        ((!string.IsNullOrEmpty(value: rowName) && m_view.TryResolveRow(ordinal: out var ordinal, rowName: rowName)) ? m_view.RowVersion(ordinal: ordinal) : 0UL);
+    /// <inheritdoc/>
+    bool IWorldScatterState.TryRead(string row, string key, out long value) => TryReadInt(key: key, rowName: row, value: out value);
+    /// <summary>Reads an integer cell value by state row name and sparse cell key directly from the underlying state view.</summary>
+    /// <param name="rowName">Declared keyed state row name.</param>
+    /// <param name="key">Sparse cell key.</param>
+    /// <param name="value">Read integer value when present.</param>
+    /// <returns><see langword="true"/> when the row and key exist and hold an integer cell.</returns>
+    public bool TryReadInt(string rowName, string key, out long value) {
+        var tick = Volatile.Read(location: ref m_tick);
+        var engineTick = Volatile.Read(location: ref m_engineTick);
+
+        if (
+            string.IsNullOrEmpty(value: rowName) ||
+            string.IsNullOrEmpty(value: key) ||
+            !m_view.TryResolveRow(ordinal: out var ordinal, rowName: rowName) ||
+            !m_view.TryRead(engineTick: engineTick, key: key, ordinal: ordinal, sample: out var sample, target: false, tick: tick) ||
+            !sample.Value.HasValue ||
+            (sample.Value.Kind != CellKind.Int)
+        ) {
+            value = 0L;
+            return false;
+        }
+
+        value = sample.Value.AsInt;
+        return true;
+    }
     /// <summary>Reads a slot's current color.</summary>
     /// <param name="slot">The slot's index, or -1, which reads nothing.</param>
     /// <param name="value">The color, or <see cref="Vector4.Zero"/> when the cell holds none.</param>
@@ -598,7 +630,7 @@ public sealed partial class WorldStateMirror : IWorkCounterSource, IWorldClockSo
 
     private bool TryClockPhase(WorldClock clock, out double phase, bool delivered) {
         if (clock.View is { } view) {
-            phase = ((ViewPoint is { } point) ? WorldClocks.Phase(view: view, point: point) : 0d);
+            phase = ((ViewPoint is { } point) ? WorldClocks.Phase(point: point, view: view) : 0d);
 
             return ViewPoint.HasValue;
         }
@@ -716,6 +748,7 @@ public sealed partial class WorldStateMirror : IWorkCounterSource, IWorldClockSo
             scalar: in value
         );
     }
+
     // A keyed scalar or angle at its clock's phase: the two keys about the phase, each resolved (a key holding keys of
     // its own reads them at their own clock's phase), blended at the eased fraction. A track whose clock reads no phase
     // is the fallback.
@@ -746,6 +779,7 @@ public sealed partial class WorldStateMirror : IWorkCounterSource, IWorldClockSo
         ? Keyed(angle: angle, delivered: delivered, fallback: fallback, keys: nested)
         : (value.Literal ?? fallback)
     );
+
     /// <summary>Resolves a bindable color: its literal, its registered binding's current color, or its keys at their
     /// clock's presented phase, blended in linear light.</summary>
     /// <param name="color">The authored color.</param>
@@ -1250,7 +1284,7 @@ public sealed partial class WorldStateMirror : IWorkCounterSource, IWorldClockSo
         ReadSlot(slot: slot);
         // Each change moves the revision by exactly one, so the revision itself addresses the log.
         if (m_revision != revision) {
-            m_changeLog[(m_revision & (ChangeLogLength - 1))] = slot;
+            m_changeLog[m_revision & (ChangeLogLength - 1)] = slot;
         }
     }
     private void ReadSlot(int slot) {

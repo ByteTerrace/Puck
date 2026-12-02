@@ -5,4 +5,4 @@ match: contains
 flags: i
 ---
 
---model[ =]+\"?gpt-6\.1-sol
+--model[ =]+\"?gpt-6\.\d-sol

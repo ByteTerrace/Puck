@@ -84,7 +84,6 @@ public static partial class WorldPlacementStamp {
     private static readonly WorldPlacementsSection EmptySection = new();
     private static readonly CodeDerivedTable<WorldPlacement, StampEntry> Stamps = new();
     private static readonly CodeDerivedTable<WorldPlacementsSection, ContextEntry> Contexts = new();
-    private static readonly FixedQ4816 SurfaceNormalBackoff = FixedQ4816.FromDouble(value: 0.02);
 
     private static bool SameInputs(GroundInput[] a, GroundInput[] b) {
         if (a.Length != b.Length) { return false; }
@@ -119,6 +118,18 @@ public static partial class WorldPlacementStamp {
         var revision = CodeRevision.Current;
         var context = ContextFor(definition, worldSeed ?? definition.Generation?.WorldSeed ?? 0UL, revision);
         lock (context.Gate) { return context.StampOf(placement, frameOverride); }
+    }
+    /// <summary>Returns the ground a row's surface policy projects onto: the contact field of its targets at their
+    /// resolved stamps, compiled once per set of target stamps and shared with the row's own surface projection.</summary>
+    /// <param name="definition">The world definition holding the row.</param>
+    /// <param name="placement">The row whose <see cref="WorldPlacement.Surface"/> names the targets.</param>
+    /// <returns>The ground field, or <see langword="null"/> when the row has no valid surface policy.</returns>
+    public static SdfFieldEvaluator? GroundOf(WorldDefinition definition, WorldPlacement placement) {
+        ArgumentNullException.ThrowIfNull(argument: definition);
+        ArgumentNullException.ThrowIfNull(argument: placement);
+        var context = ContextFor(definition, definition.Generation?.WorldSeed ?? 0UL, CodeRevision.Current);
+
+        lock (context.Gate) { return context.GroundOf(row: placement); }
     }
     /// <summary>The indexed canonical frame provider. Only requested projected single roots are resolved; a
     /// distribution, reflection or deal template retains its authored group frame.</summary>

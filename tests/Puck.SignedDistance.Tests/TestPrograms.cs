@@ -17,14 +17,15 @@ internal static class TestPrograms {
     /// <param name="sampledBindings">The sampled instructions' fields, or none.</param>
     /// <returns>The program.</returns>
     public static SdfProgram Of(IReadOnlyList<SdfInstruction> instructions, IReadOnlyList<SdfMaterial> materials, IReadOnlyList<SdfInstanceRange>? instances = null, IReadOnlyList<SdfScreenSurface>? screenSurfaces = null, IReadOnlyList<(int InstructionIndex, Vector2[] Vertices)>? convexPolygonProfiles = null, IReadOnlyList<SdfSweepCurve>? sweepCurves = null, IReadOnlyList<SdfCompiledPath>? paths = null, int reservedPathWords = 0, IReadOnlyList<SdfSampledBinding>? sampledBindings = null) =>
-        SdfProgram.Of(
+        SdfProgram.Of(field: SdfFieldGraph.Admit(
             appearance: new SdfAppearance(materials: materials, screenSurfaces: screenSurfaces),
-            convexPolygonProfiles: convexPolygonProfiles,
-            instances: instances,
-            instructions: instructions,
-            paths: paths,
-            reservedPathWords: reservedPathWords,
-            sampledBindings: sampledBindings,
-            sweepCurves: sweepCurves
-        );
+            emission: new SdfFieldEmission(Instructions: instructions) {
+                ConvexPolygonProfiles = (convexPolygonProfiles ?? []),
+                Instances = (instances ?? []),
+                Paths = (paths ?? []),
+                ReservedPathWords = reservedPathWords,
+                SampledBindings = (sampledBindings ?? []),
+                SweepCurves = (sweepCurves ?? []),
+            }
+        ));
 }

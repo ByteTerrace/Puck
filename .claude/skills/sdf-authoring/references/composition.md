@@ -9,7 +9,13 @@ the same nonzero `group` to carry their authored blends and radii. Groups
 also affect ordering and scope ownership; inspect both emission paths.
 
 `shapes[].smooth` carries the radius for every family that takes one,
-clamped to [0, 0.5].
+clamped to [0, 0.5]. A radius of 0 is the hard operator: the field graph admits
+a zero smooth, cubic, chamfer, groove or pipe blend as its `Union`, `Intersection`
+or `Subtraction` (`SdfFieldBlends.ZeroRadiusFormOf`), and every emitter decision
+taken from a shape's blend (the creation-wide scope, a glass scope, a group's
+bound) reads it the same way (`ShapeDocument.ComposedBlend`), so `smooth: 0`
+draws, keys and bakes exactly as the hard blend does: a `ChamferUnion` at zero
+does not scope the creation.
 
 | Blend | Formula | Radius lane |
 |---|---|---|

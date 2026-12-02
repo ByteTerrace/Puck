@@ -24,8 +24,10 @@ current tree before relying on one.
 
 ## Start the CLI from a clean checkout
 
-Run `dotnet <lane>-cli/Puck.Cli.dll <verb> <arguments>` from the repository
-root, through your own copy of the checkout's CLI build
+Run `src/Puck.Cli/bin/Release/net11.0/Puck.Cli.exe <verb> <arguments>` from the
+repository root, or the same verb through your own copy of the checkout's CLI
+build, naming that copy's `Puck.Cli.exe` (or `dotnet <copy>/Puck.Cli.dll`) by its
+literal path, never through a variable
 ([verification](../verification/SKILL.md#run-verbs-from-your-own-cli-copy)
 says how and why). `dotnet run` on the project locks its build output, so it is
 not a substitute for the copy.
@@ -55,14 +57,15 @@ worktree root and retry. `declarations` needs neither a restore nor a build.
   member, not only the containing type (`AllocatorExtensions` has no references
   while its `Alloc` method has many).
 - Rename safety: a text count undercounts, because a `using Alias = ...;`
-  hides the type's name at its uses. Take the `references` list, then build the
-  affected projects after the rename; the compiler is the full check.
+  hides the type's name at its uses. Take the `references` list for the rename.
+- **Build the affected projects after a rename or a delete.** The compiler is
+  the full check, and `references` cannot see a file no project compiles.
 - `references` cannot see files no project compiles (the quarantined
   `experimental/` trees, file-based apps). "Zero references" means zero compiled
   references: pair a deletion decision with `puck search -M 0 -l <name>`.
 - `declarations` parses syntax without a build and can see those files, but it
   matches names and cannot prove semantic usage. A missing path is an error
-  (exit 2), never an empty inventory.
+  (exit 2), never an empty inventory: report the error, never an empty result.
 - A partial workspace load is not a clean answer. Use `--allow-partial` only
   when explicitly accepting and reporting incomplete evidence.
 - Inspect ambiguity and resolved-definition output before acting on a short

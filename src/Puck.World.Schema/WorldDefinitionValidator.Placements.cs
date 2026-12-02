@@ -57,7 +57,7 @@ public static partial class WorldDefinitionValidator {
     // Placement resolves its row and, when ShapeId is present, that the id
     // names a real shape in the referenced placement's creation document, the same rule
     // Puck.World.Authoring.CreationCameraDocument enforces.
-    private static void ValidateAnchor(WorldAnchor anchor, IReadOnlyList<WorldPlacement> placements, ISet<string> placementIds,IReadOnlyList<WorldPrototype> creations, int populationCapacity, string path, List<string> errors) {
+    private static void ValidateAnchor(WorldAnchor anchor, IReadOnlyList<WorldPlacement> placements, ISet<string> placementIds, IReadOnlyList<WorldPrototype> creations, int populationCapacity, string path, List<string> errors) {
         switch (anchor) {
             case null:
                 errors.Add(item: $"{path} is required.");
@@ -980,12 +980,14 @@ public static partial class WorldDefinitionValidator {
                 // drawn on any primitive; a door is narrower. Its orientation is checked against its counterpart's at
                 // transfer time (WorldFrameIsometry.PreservesWorldUp), where the counterpart's document resolves.
                 if (TryFindRow(key: placement.ShownPrototypeId, map: creationsById, row: out var shown) &&
-                    (shown.Document.Behavior?.Faces?.FirstOrDefault(face => face.Name == source.Face) is { } portalFace)) {
+                    (shown.Document.Behavior?.Faces?.FirstOrDefault(predicate: face => (face.Name == source.Face)) is { } portalFace)) {
                     var shape = WorldFaceCatalog.FindShape(document: shown.EngineDocument, id: portalFace.ShapeId);
+
                     if (shape is null) {
                         errors.Add(item: $"{facePath}.portal names face '{source.Face}', which declares no concrete shape (shapeId {(portalFace.ShapeId?.ToString(provider: CultureInfo.InvariantCulture) ?? "null")}) — a door needs a surface to open, so it has no aperture mapping.");
                     } else if (WorldFaceApertures.For(primitive: shape.Type) is null) {
                         var shapeType = shape.Type;
+
                         errors.Add(item: $"{facePath}.portal names face '{source.Face}', whose shape is a {shapeType} — only Box maps onto a walkable aperture today; a curved or unbounded face has no aperture mapping.");
                     }
                 }
@@ -1419,7 +1421,7 @@ public static partial class WorldDefinitionValidator {
         var prototypeIds = DeclaredNames(creations, static row => row.Id?.Value);
         var dynamicsNames = DeclaredNames(definition.Dynamics, static row => row.Name);
 
-        foreach (var index in RowOrdinals(looks.Count, rows)) {
+        foreach (var index in RowOrdinals(count: looks.Count, selected: rows)) {
             var look = looks[index];
             var path = $"looks[{index}]";
 
@@ -1678,7 +1680,7 @@ public static partial class WorldDefinitionValidator {
     // the anchor-union gate (a WorldAnchor.Placement resolves against it).
     private static void ValidatePlacements(WorldDefinition definition, IReadOnlyList<int>? rows, List<string> errors) {
         var placements = definition.Placements;
-        var scope = DeclaredPlacementScope(definition);
+        var scope = DeclaredPlacementScope(definition: definition);
         var authoring = definition.Authoring;
         var creationsById = FirstRowsByName(rows: definition.Creations, name: static row => row.Id?.Value);
         var kitsByName = FirstRowsByName(rows: definition.Kits, name: static row => row.Name);
@@ -1692,7 +1694,7 @@ public static partial class WorldDefinitionValidator {
             errors.Add(item: $"placements: solid rows name {passRegisters} distinct pass registers; at most {WorldSolid.MaxPassRegisters} may let bodies through.");
         }
 
-        foreach (var index in RowOrdinals(placements.Count, rows)) {
+        foreach (var index in RowOrdinals(count: placements.Count, selected: rows)) {
             var placement = placements[index];
             var path = $"placements[{index}]";
 
@@ -1789,6 +1791,18 @@ public static partial class WorldDefinitionValidator {
                 path: path,
                 placement: placement
             );
+
+            if (placement.Scatter is { } scatter) {
+                ValidatePlacementScatter(
+                    definition: definition,
+                    errors: errors,
+                    path: $"{path}.scatter",
+                    placement: placement,
+                    placementPath: path,
+                    prototypeIds: scope.PrototypeIds,
+                    scatter: scatter
+                );
+            }
 
             if (placement.Distribution is { } distribution) {
                 ValidateDistribution(
@@ -1910,7 +1924,7 @@ public static partial class WorldDefinitionValidator {
             // placement's own id, so no separate uniqueness check is owed — the id duplication check above already
             // covers it.
             if (placement.Region is { } region) {
-                ValidateRegion(region: region, path: $"{path}.region", errors: errors);
+                ValidateRegion(errors: errors, path: $"{path}.region", region: region);
             }
 
             // The GRIP facet overrides the world's default climb policy for this row's compiled surface(s) (see
@@ -2012,8 +2026,8 @@ public static partial class WorldDefinitionValidator {
             // row's one static frame and collide through the row's solid facet, so it needs both.
             if (placement.Net is { } net) {
                 net.Validate(errors: errors, path: $"{path}.net");
-                if (net.LocalTimeRate is { } rate && (rate.Keys is not null || !rate.IsAuthorable(definition))) {
-                    errors.Add($"{path}.net.localTimeRate must be a finite number or a fixed or integer state cell.");
+                if ((net.LocalTimeRate is { } rate) && ((rate.Keys is not null) || !rate.IsAuthorable(definition: definition))) {
+                    errors.Add(item: $"{path}.net.localTimeRate must be a finite number or a fixed or integer state cell.");
                 }
                 if ((net.Opening is { } opening) && ((opening.By.Keys is not null) || !opening.By.IsAuthorable(definition: definition))) {
                     errors.Add(item: $"{path}.net.opening.by {opening.By} must be a finite number or state.<row>[.<key>] naming a Fixed or Int cell; the authority reads it exactly, so it takes no keys.");
@@ -2073,57 +2087,59 @@ public static partial class WorldDefinitionValidator {
             }
         }
     }
-
     // Reservations depend on the placement set. They use declarations and counts without validating sibling rows.
     private static HashSet<string> ValidatePlacementReservations(WorldDefinition definition, List<string> errors) {
         var placements = definition.Placements;
         var ids = new HashSet<string>(comparer: StringComparer.Ordinal);
         var topologies = new HashSet<string>(comparer: StringComparer.Ordinal);
         var occupiedSlots = new HashSet<(string Parent, int Slot)>();
-        var byId = WorldPlacementIndex.ById(placements);
+        var byId = WorldPlacementIndex.ById(placements: placements);
         var childCounts = new Dictionary<string, int>(comparer: StringComparer.Ordinal);
-        var analytic = !WorldContactSelection.RequiresField(definition.Collision);
+        var analytic = !WorldContactSelection.RequiresField(collision: definition.Collision);
         var colliders = 0L;
-        const long Limit = WorldPlacementPolicy.MaxSolidPlacementColliders + 1L;
+        const long Limit = (WorldPlacementPolicy.MaxSolidPlacementColliders + 1L);
         var creationCounts = new Dictionary<string, long>(comparer: StringComparer.Ordinal);
         var creations = FirstRowsByName(rows: definition.Creations, name: static row => row.Id?.Value);
 
         if (analytic) {
             foreach (var child in placements) {
-                if ((child is { Id: not null, Parent: { } parent }) && byId.TryGetValue(parent, out var template) &&
+                if ((child is { Id: not null, Parent: { } parent }) && byId.TryGetValue(key: parent, value: out var template) &&
                     WorldPlacementDeal.IsChild(parent: template, placement: child)) {
-                    childCounts[parent] = childCounts.GetValueOrDefault(parent) + 1;
+                    childCounts[parent] = (childCounts.GetValueOrDefault(key: parent) + 1);
                 }
             }
         }
-        for (var index = 0; index < placements.Count; index++) {
+        for (var index = 0; (index < placements.Count); index++) {
             if (placements[index] is not { } placement) { continue; }
             var path = $"placements[{index}]";
+
             RequireUniqueName(value: placement.Id, seen: ids, path: path, field: "id", errors: errors);
-            if (placement.Board is { Topology: { Length: > 0 } topology } && !topologies.Add(topology)) {
+            if ((placement.Board is { Topology: { Length: > 0 } topology }) && !topologies.Add(item: topology)) {
                 errors.Add(item: $"{path}.board.topology '{topology}' is already carried by another placement.");
             }
-            var parent = placement.Parent is { } parentId ? byId.GetValueOrDefault(parentId) : null;
+            var parent = ((placement.Parent is { } parentId) ? byId.GetValueOrDefault(key: parentId) : null);
             var dealt = WorldPlacementDeal.IsChild(parent: parent, placement: placement);
-            if (dealt && placement.DealSlot is { } slot && !occupiedSlots.Add((parent!.Id, slot))) {
+
+            if (dealt && (placement.DealSlot is { } slot) && !occupiedSlots.Add(item: (parent!.Id, slot))) {
                 errors.Add(item: $"{path}.dealSlot {slot} is already occupied under parent '{parent.Id}'.");
             }
-            if (!analytic || placement.Solid is null || colliders == Limit ||
-                (dealt && parent!.Deal!.Preserve is not ({ Prototype: true } or { Facets: true }))) { continue; }
+            if (!analytic || (placement.Solid is null) || (colliders == Limit) ||
+                (dealt && (parent!.Deal!.Preserve is not ({ Prototype: true } or { Facets: true })))) { continue; }
 
             var shapeColliders = 0L;
 
-            foreach (var variant in SolidVariantIds(placement)) {
-                if (!creationCounts.TryGetValue(variant, out var count)) {
-                    count = creations.TryGetValue(variant, out var creation)
+            foreach (var variant in SolidVariantIds(placement: placement)) {
+                if (!creationCounts.TryGetValue(key: variant, value: out var count)) {
+                    count = (creations.TryGetValue(key: variant, value: out var creation)
                         ? RefuseSolidVariantShapes(creation: creation, errors: null, path: path, variantId: variant)
-                        : 0;
-                    creationCounts.Add(variant, count);
+                        : 0);
+                    creationCounts.Add(key: variant, value: count);
                 }
-                shapeColliders = Math.Max(shapeColliders, count);
+                shapeColliders = Math.Max(val1: shapeColliders, val2: count);
             }
             var copies = ReservedPlacementCopies(ceiling: Limit, childCounts: childCounts, placement: placement);
-            colliders = Math.Min(Limit, colliders + CreationStampLattice.MultiplySaturated(ceiling: Limit, left: copies, right: shapeColliders));
+
+            colliders = Math.Min(val1: Limit, val2: (colliders + CreationStampLattice.MultiplySaturated(ceiling: Limit, left: copies, right: shapeColliders)));
             if (colliders == Limit) {
                 errors.Add(item: $"{path}.solid expands the document past the {WorldPlacementPolicy.MaxSolidPlacementColliders}-collider analytic-placement ceiling; reduce lattice counts, mirror copies, or creation shapes.");
             }
@@ -2133,7 +2149,6 @@ public static partial class WorldDefinitionValidator {
         }
         return ids;
     }
-
     // The deal facet (see WorldPlacementDeal): the dealt row and the variant row must be declared keyed rows, the
     // region must materialize a fixed instance count at least the dealt row's capacity, every prototype a child could
     // show must be a declared static creation, and the template carries none of the facets a child cannot copy.
@@ -2341,12 +2356,12 @@ public static partial class WorldDefinitionValidator {
             }
             if (select.Otherwise is { } otherwise) {
                 RequireDeclared(
-                    value: otherwise,
                     declaredSet: rowNames,
-                    path: $"{path}.otherwise",
+                    errors: errors,
                     field: "",
+                    path: $"{path}.otherwise",
                     rowNoun: rowNoun,
-                    errors: errors
+                    value: otherwise
                 );
             }
         } else if (select.Otherwise is not null) {
@@ -2602,6 +2617,188 @@ public static partial class WorldDefinitionValidator {
                 errors.Add(item: $"{path}.passes[{index}] names register '{name}', a {kind}; a pass reads a Counter.");
             } else if (passes.Take(count: index).Contains(value: name, comparer: StringComparer.Ordinal)) {
                 errors.Add(item: $"{path}.passes[{index}] names register '{name}' twice.");
+            }
+        }
+    }
+    private static void ValidatePlacementScatter(
+        WorldDefinition definition,
+        WorldPlacement placement,
+        WorldPlacementScatter scatter,
+        ISet<string> prototypeIds,
+        string path,
+        string placementPath,
+        List<string> errors
+    ) {
+        if (
+            (placement.Distribution is not null) ||
+            (placement.Deal is not null) ||
+            (placement.Inhabit is not null) ||
+            (placement.Attach is not null) ||
+            (placement.Turn is not null) ||
+            (placement.Shift is not null) ||
+            (placement.Mirror is not null) ||
+            (placement.Net is not null) ||
+            (placement.Respond is { Count: > 0 }) ||
+            (placement.Board is not null) ||
+            (placement.Pointer is not null)
+        ) {
+            errors.Add(item: $"{placementPath}.scatter cannot combine with distribution, deal, inhabit, attach, turn, shift, mirror, net, respond, board, or pointer facets.");
+        }
+
+        if (!float.IsFinite(f: scatter.MinSpacing) || (scatter.MinSpacing <= 0f)) {
+            errors.Add(item: $"{path}.minSpacing must be finite and positive (was {scatter.MinSpacing}).");
+        }
+        if (!float.IsFinite(f: scatter.CellSize) || (scatter.CellSize <= 0f)) {
+            errors.Add(item: $"{path}.cellSize must be finite and positive (was {scatter.CellSize}).");
+        }
+        if (!float.IsFinite(f: scatter.StreamRadius) || (scatter.StreamRadius <= 0f)) {
+            errors.Add(item: $"{path}.streamRadius must be finite and positive (was {scatter.StreamRadius}).");
+        }
+        if ((scatter.CurvatureStep is { } curvatureStep) && (!float.IsFinite(f: curvatureStep) || (curvatureStep <= 0f))) {
+            errors.Add(item: $"{path}.curvatureStep must be finite and positive (was {curvatureStep}).");
+        }
+        if ((scatter.MaxPerCell < 1) || (scatter.MaxPerCell > 4096)) {
+            errors.Add(item: $"{path}.maxPerCell must be in 1..4096 (was {scatter.MaxPerCell}).");
+        }
+        if (!float.IsFinite(f: scatter.AlignToSurface) || (scatter.AlignToSurface < 0f) || (scatter.AlignToSurface > 1f)) {
+            errors.Add(item: $"{path}.alignToSurface must be finite and in [0, 1] (was {scatter.AlignToSurface}).");
+        }
+        if (!float.IsFinite(f: scatter.RandomYaw) || (scatter.RandomYaw < 0f) || (scatter.RandomYaw > 360f)) {
+            errors.Add(item: $"{path}.randomYaw must be finite and in [0, 360] (was {scatter.RandomYaw}).");
+        }
+        if (!float.IsFinite(f: scatter.MaxTiltDegrees) || (scatter.MaxTiltDegrees < 0f) || (scatter.MaxTiltDegrees > 90f)) {
+            errors.Add(item: $"{path}.maxTiltDegrees must be finite and in [0, 90] (was {scatter.MaxTiltDegrees}).");
+        }
+
+        if ((scatter.ThinFrom is not null) != (scatter.ThinTo is not null)) {
+            errors.Add(item: $"{path}: thinFrom and thinTo must be authored together.");
+        } else if ((scatter.ThinFrom is { } thinFrom) && (scatter.ThinTo is { } thinTo)) {
+            if (!float.IsFinite(f: thinFrom) || !float.IsFinite(f: thinTo) || (thinFrom < 0f) || (thinTo <= thinFrom)) {
+                errors.Add(item: $"{path}: thinFrom ({thinFrom}) and thinTo ({thinTo}) must be finite with 0 <= thinFrom < thinTo.");
+            }
+        }
+
+        switch (scatter.Domain) {
+            case WorldScatterDomainKind.Planar:
+                if (scatter.Bounds is not { } planarBounds) {
+                    errors.Add(item: $"{path}.bounds is required for Planar domain.");
+                } else if (
+                    !VectorFunctions.IsFinite(vector: planarBounds.Min) ||
+                    !VectorFunctions.IsFinite(vector: planarBounds.Max) ||
+                    (planarBounds.Min.X >= planarBounds.Max.X) ||
+                    (planarBounds.Min.Z >= planarBounds.Max.Z) ||
+                    (planarBounds.Min.Y > planarBounds.Max.Y)
+                ) {
+                    errors.Add(item: $"{path}.bounds must be finite with min.x < max.x, min.z < max.z, and min.y <= max.y.");
+                }
+                break;
+
+            case WorldScatterDomainKind.Volumetric:
+                if (scatter.Bounds is not { } volBounds) {
+                    errors.Add(item: $"{path}.bounds is required for Volumetric domain.");
+                } else if (
+                    !VectorFunctions.IsFinite(vector: volBounds.Min) ||
+                    !VectorFunctions.IsFinite(vector: volBounds.Max) ||
+                    (volBounds.Min.X >= volBounds.Max.X) ||
+                    (volBounds.Min.Y >= volBounds.Max.Y) ||
+                    (volBounds.Min.Z >= volBounds.Max.Z)
+                ) {
+                    errors.Add(item: $"{path}.bounds must be finite with min < max on all three axes for Volumetric domain.");
+                }
+                break;
+
+            case WorldScatterDomainKind.Radial:
+                if ((scatter.Radius is not { } radius) || !float.IsFinite(f: radius) || (radius <= 0f)) {
+                    errors.Add(item: $"{path}.radius must be finite and positive for Radial domain.");
+                }
+                if ((scatter.AltitudeMin is { } altMin) && !float.IsFinite(f: altMin)) {
+                    errors.Add(item: $"{path}.altitudeMin must be finite.");
+                }
+                if ((scatter.AltitudeMax is { } altMax) && !float.IsFinite(f: altMax)) {
+                    errors.Add(item: $"{path}.altitudeMax must be finite.");
+                }
+                if ((scatter.AltitudeMin is { } lo) && (scatter.AltitudeMax is { } hi) && (lo > hi)) {
+                    errors.Add(item: $"{path}: altitudeMin ({lo}) cannot exceed altitudeMax ({hi}).");
+                }
+                break;
+
+            default:
+                errors.Add(item: $"{path}.domain '{scatter.Domain}' is invalid.");
+                break;
+        }
+
+        if (scatter.Variants is { } variants) {
+            if (variants.Count == 0) {
+                errors.Add(item: $"{path}.variants must be non-empty when present.");
+            }
+            for (var index = 0; (index < variants.Count); index++) {
+                var variant = variants[index];
+                var variantPath = $"{path}.variants[{index}]";
+
+                if (variant is null) {
+                    errors.Add(item: $"{variantPath} is required.");
+                    continue;
+                }
+                RequireDeclared(
+                    value: variant.PrototypeId,
+                    declaredSet: prototypeIds,
+                    path: variantPath,
+                    field: "prototypeId",
+                    rowNoun: "creation",
+                    errors: errors
+                );
+                if (!float.IsFinite(f: variant.Weight) || (variant.Weight <= 0f)) {
+                    errors.Add(item: $"{variantPath}.weight must be finite and positive (was {variant.Weight}).");
+                }
+                if (!float.IsFinite(f: variant.ScaleMin) || !float.IsFinite(f: variant.ScaleMax) || (variant.ScaleMin <= 0f) || (variant.ScaleMax < variant.ScaleMin)) {
+                    errors.Add(item: $"{variantPath}: scaleMin ({variant.ScaleMin}) and scaleMax ({variant.ScaleMax}) must be finite with 0 < scaleMin <= scaleMax.");
+                }
+                if (variant.MaterialOffset < 0) {
+                    errors.Add(item: $"{variantPath}.materialOffset must be nonnegative (was {variant.MaterialOffset}).");
+                }
+            }
+        }
+
+        if (scatter.Program is { } programDefinition) {
+            SdfSpatialProgram? compiledProgram = null;
+
+            try {
+                compiledProgram = SdfSpatialProgram.Of(definition: programDefinition);
+            } catch (SdfShadeException programError) {
+                errors.Add(item: $"{path}.program: {programError.Message}");
+            }
+            if (compiledProgram is not null) {
+                var regions = definition.FieldRegions;
+
+                foreach (var (regionName, columnName) in compiledProgram.Fields.Select(selector: SdfSpatialProgram.SplitField)) {
+                    var found = false;
+
+                    foreach (var region in regions) {
+                        if ((regionName is not null) && !string.Equals(a: region.Name, b: regionName, comparisonType: StringComparison.Ordinal)) {
+                            continue;
+                        }
+                        if (region.Fields.Any(predicate: row => string.Equals(a: row.Name, b: columnName, comparisonType: StringComparison.Ordinal))) {
+                            found = true;
+                            break;
+                        }
+                    }
+
+                    if (!found) {
+                        var fieldDesc = (string.IsNullOrEmpty(value: regionName) ? columnName : $"{regionName}.{columnName}");
+
+                        errors.Add(item: $"{path}.program references field '{fieldDesc}', which no declared physical field lattice row defines.");
+                    }
+                }
+            }
+        }
+
+        if (scatter.StateTable is { Length: > 0 } stateTable) {
+            var stateRow = (definition.State ?? []).FirstOrDefault(predicate: row => ((row is not null) && string.Equals(a: row.Name.Value, b: stateTable, comparisonType: StringComparison.Ordinal)));
+
+            if (stateRow is null) {
+                errors.Add(item: $"{path}.stateTable '{stateTable}' names no declared state.world row.");
+            } else if ((stateRow.Kind != CellKind.Int) || (stateRow.EffectiveDomain is not (StateDomain.Keys or StateDomain.KeysOf))) {
+                errors.Add(item: $"{path}.stateTable '{stateTable}' must be a keyed Int state row (kind: Int, domain: keys or keysOf).");
             }
         }
     }

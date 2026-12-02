@@ -252,7 +252,7 @@ public static partial class SdfFieldOps {
         public override SdfChainLipschitzAction ChainLipschitz => SdfChainLipschitzAction.Scale;
         public override SdfSkipSphereAction SkipSphere => SdfSkipSphereAction.Scale;
         public override SdfDistanceGainAction DistanceGain => SdfDistanceGainAction.Scale;
-        public override SdfRigidPlanAction RigidPlan => SdfRigidPlanAction.IdentityScale;
+        public override SdfRigidPlanAction RigidPlan => SdfRigidPlanAction.Scale;
         public override SdfScopeClampAction ScopeClamp => SdfScopeClampAction.Ignore;
         public override SdfWarpBoundAction WarpBound => SdfWarpBoundAction.Ignore;
         public override SdfScopeReachAction ScopeReach => SdfScopeReachAction.None;
@@ -1269,7 +1269,7 @@ public static partial class SdfFieldOps {
         public override SdfChainLipschitzAction ChainLipschitz => SdfChainLipschitzAction.Ignore;
         public override SdfSkipSphereAction SkipSphere => SdfSkipSphereAction.ScopeBoundary;
         public override SdfDistanceGainAction DistanceGain => SdfDistanceGainAction.PushField;
-        public override SdfRigidPlanAction RigidPlan => SdfRigidPlanAction.Refuse;
+        public override SdfRigidPlanAction RigidPlan => SdfRigidPlanAction.PushField;
         public override SdfScopeClampAction ScopeClamp => SdfScopeClampAction.PushField;
         public override SdfWarpBoundAction WarpBound => SdfWarpBoundAction.Ignore;
         public override SdfScopeReachAction ScopeReach => SdfScopeReachAction.None;
@@ -1355,7 +1355,7 @@ public static partial class SdfFieldOps {
         public override SdfChainLipschitzAction ChainLipschitz => SdfChainLipschitzAction.Ignore;
         public override SdfSkipSphereAction SkipSphere => SdfSkipSphereAction.ScopeBoundary;
         public override SdfDistanceGainAction DistanceGain => SdfDistanceGainAction.PopField;
-        public override SdfRigidPlanAction RigidPlan => SdfRigidPlanAction.Refuse;
+        public override SdfRigidPlanAction RigidPlan => SdfRigidPlanAction.PopField;
         public override SdfScopeClampAction ScopeClamp => SdfScopeClampAction.PopField;
         public override SdfWarpBoundAction WarpBound => SdfWarpBoundAction.Ignore;
         public override SdfScopeReachAction ScopeReach => SdfScopeReachAction.None;

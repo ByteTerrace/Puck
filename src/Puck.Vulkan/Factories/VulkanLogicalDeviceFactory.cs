@@ -294,9 +294,12 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
         nint physicalDeviceHandle,
         IReadOnlyList<bool> support,
         bool reportsAddresses,
-        GpuOptionalCapabilities optional
+        GpuOptionalCapabilities optional,
+        bool presents
     ) {
-        var extensions = new List<string> { SwapchainExtension };
+        // VK_KHR_swapchain requires VK_KHR_surface on the instance, and the present-timing pair requires the swapchain,
+        // so a headless instance's device enables none of them.
+        var extensions = (presents ? new List<string> { SwapchainExtension } : []);
         var featureStructureTypes = new List<uint>();
 
         if (!m_physicalDeviceApi.IsExtensionFeatureSupported(
@@ -390,10 +393,10 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
         }
         featureStructureTypes.Add(item: StructureTypePhysicalDeviceTimelineSemaphoreFeatures);
 
-        var presentTiming = SupportsPresentTiming(
+        var presentTiming = (presents && SupportsPresentTiming(
             instance: instance,
             physicalDeviceHandle: physicalDeviceHandle
-        );
+        ));
 
         if (presentTiming) {
             extensions.AddRange(collection: PresentTimingExtensions);
@@ -599,6 +602,7 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
             instance: instance.Commands,
             physicalDeviceHandle: physicalDevice.Handle,
             optional: capabilities.Optional,
+            presents: instance.EnabledExtensions.Contains(value: VulkanInstanceFactory.SurfaceExtension),
             reportsAddresses: (instance.AddressBindings is not null),
             support: support
         );

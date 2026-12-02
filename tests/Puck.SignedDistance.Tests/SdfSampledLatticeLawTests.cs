@@ -11,27 +11,28 @@ namespace Puck.SignedDistance.Tests;
 /// </summary>
 public sealed class SdfSampledLatticeLawTests {
     private const float Cell = 0.015f;
-    private const int Samples = 33;
     private const int Factor = 3;
+    private const int Samples = 33;
+
     private static readonly Vector3 Origin = new(value: -0.24f);
     private static readonly Vector3 Normal = Vector3.Normalize(value: new Vector3(x: 0.3f, y: 1f, z: 0.2f));
 
     // A tilted disc 6 mm thick and 18 cm across: thinner than the 15 mm lattice cell, so its inside samples are sparse.
     private static float Field(Vector3 point) {
-        var slab = (MathF.Abs(Vector3.Dot(vector1: point, vector2: Normal)) - 0.003f);
+        var slab = (MathF.Abs(x: Vector3.Dot(vector1: point, vector2: Normal)) - 0.003f);
         var sphere = (point.Length() - 0.18f);
 
-        return MathF.Max(slab, sphere);
+        return MathF.Max(x: slab, y: sphere);
     }
     // A box 10 cm a side whose faces lie off the lattice's planes, turned about y by `turn` radians.
     private static float Box(Vector3 point, float turn) {
         var turned = Vector3.Transform(value: point, rotation: Quaternion.CreateFromAxisAngle(angle: turn, axis: Vector3.UnitY));
         var q = (Vector3.Abs(value: (turned - new Vector3(x: 0.004f, y: 0.007f, z: -0.003f))) - new Vector3(value: 0.05f));
 
-        return (Vector3.Max(value1: q, value2: Vector3.Zero).Length() + MathF.Min(MathF.Max(q.X, MathF.Max(q.Y, q.Z)), 0f));
+        return (Vector3.Max(value1: q, value2: Vector3.Zero).Length() + MathF.Min(x: MathF.Max(x: q.X, y: MathF.Max(x: q.Y, y: q.Z)), y: 0f));
     }
     // The turned box with a sphere carved from one corner: concave creases where the carve meets the faces.
-    private static float Carved(Vector3 point) => MathF.Max(Box(point: point, turn: 0.3f), -(Vector3.Distance(value1: point, value2: new Vector3(value: 0.03f)) - 0.05f));
+    private static float Carved(Vector3 point) => MathF.Max(x: Box(point: point, turn: 0.3f), y: -(Vector3.Distance(value1: point, value2: new Vector3(value: 0.03f)) - 0.05f));
     // A round of the lattice's points as positions, copied out before the lattice's next round rewrites its block.
     private static Vector3[] Xyz(ReadOnlyMemory<Vector4> points) => [.. points.ToArray().Select(selector: static point => new Vector3(x: point.X, y: point.Y, z: point.Z))];
     private static Vector3 Position(SdfContour contour, int vertex) =>
@@ -89,7 +90,7 @@ public sealed class SdfSampledLatticeLawTests {
         var lattice = new SdfSampledLattice(cell: new Vector3(value: Cell), materials: materials, origin: Origin, samplesX: Samples, samplesY: Samples, samplesZ: Samples, values: values);
 
         if (refine) {
-            var fine = Xyz(lattice.Refine(factor: Factor, regions: regions));
+            var fine = Xyz(points: lattice.Refine(factor: Factor, regions: regions));
 
             Assert.NotEmpty(collection: fine);
             lattice.AnswerRefinement(first: 0, materials: [.. fine.Select(selector: point => (material?.Invoke(arg: point) ?? 0))], values: [.. fine.Select(selector: field)]);
@@ -130,7 +131,6 @@ public sealed class SdfSampledLatticeLawTests {
         Assert.NotEmpty(collection: uses);
         Assert.All(collection: uses, action: static use => Assert.Equal(expected: 2, actual: use.Value));
     }
-
     [Fact]
     public void RefinedMeshLiesWithinHalfALatticeCellOfTheField() {
         var contour = Bake(refine: true);
@@ -138,10 +138,9 @@ public sealed class SdfSampledLatticeLawTests {
         for (var vertex = 0; (vertex < contour.VertexCount); vertex++) {
             var point = new Vector3(x: contour.Positions.Span[(3 * vertex)], y: contour.Positions.Span[((3 * vertex) + 1)], z: contour.Positions.Span[((3 * vertex) + 2)]);
 
-            Assert.True(condition: (MathF.Abs(Field(point: point)) <= (0.5f * Cell)), userMessage: $"vertex {vertex} at {point} lies {Field(point: point)} from the field");
+            Assert.True(condition: (MathF.Abs(x: Field(point: point)) <= (0.5f * Cell)), userMessage: $"vertex {vertex} at {point} lies {Field(point: point)} from the field");
         }
     }
-
     // A box with its edges along the lattice's axes and one turned off them: every vertex lies on the box, its edges
     // included. A turned box's corners are left out: a corner cell's planes come from crossings whose gradients the
     // corner's radial field tilts.
@@ -155,14 +154,13 @@ public sealed class SdfSampledLatticeLawTests {
         for (var vertex = 0; (vertex < contour.VertexCount); vertex++) {
             var point = Position(contour: contour, vertex: vertex);
             var local = Vector3.Abs(value: (Vector3.Transform(value: point, rotation: Quaternion.CreateFromAxisAngle(angle: turn, axis: Vector3.UnitY)) - new Vector3(x: 0.004f, y: 0.007f, z: -0.003f)));
-            var corner = ((turn != 0f) && (MathF.Min(local.X, MathF.Min(local.Y, local.Z)) > (0.05f - Cell)));
+            var corner = ((turn != 0f) && (MathF.Min(x: local.X, y: MathF.Min(x: local.Y, y: local.Z)) > (0.05f - Cell)));
 
-            worst = (corner ? worst : MathF.Max(worst, MathF.Abs(Box(point: point, turn: turn))));
+            worst = (corner ? worst : MathF.Max(x: worst, y: MathF.Abs(x: Box(point: point, turn: turn))));
         }
 
         Assert.True(condition: (worst <= (0.05f * Cell)), userMessage: $"a vertex lies {worst} from the box, {(worst / Cell)} cells");
     }
-
     [Fact]
     public void CarvedBoxFacesOut() {
         var contour = Bake(field: Carved, refine: false);
@@ -184,7 +182,7 @@ public sealed class SdfSampledLatticeLawTests {
             var d2 = Vector3.Dot(vector1: Vector3.Cross(vector1: (c - a), vector2: (d - a)), vector2: outward);
 
             if ((d1 < 0f) || (d2 < 0f)) {
-                detail += $"quad {quad} axis={contour.QuadAxes.Span[quad]} d1={d1} d2={d2} outward={outward} a={a}(f={contour.Features.Span[ia]},b={contour.Beside.Span[ia]},n={NormalOf(contour, ia)}) b={b}(f={contour.Features.Span[ib]},b={contour.Beside.Span[ib]},n={NormalOf(contour, ib)}) c={c}(f={contour.Features.Span[ic]},b={contour.Beside.Span[ic]},n={NormalOf(contour, ic)}) d={d}(f={contour.Features.Span[id]},b={contour.Beside.Span[id]},n={NormalOf(contour, id)}); ";
+                detail += $"quad {quad} axis={contour.QuadAxes.Span[quad]} d1={d1} d2={d2} outward={outward} a={a}(f={contour.Features.Span[ia]},b={contour.Beside.Span[ia]},n={NormalOf(contour: contour, vertex: ia)}) b={b}(f={contour.Features.Span[ib]},b={contour.Beside.Span[ib]},n={NormalOf(contour: contour, vertex: ib)}) c={c}(f={contour.Features.Span[ic]},b={contour.Beside.Span[ic]},n={NormalOf(contour: contour, vertex: ic)}) d={d}(f={contour.Features.Span[id]},b={contour.Beside.Span[id]},n={NormalOf(contour: contour, vertex: id)}); ";
             }
             inward += ((d1 < 0f) ? 1 : 0);
             inward += ((d2 < 0f) ? 1 : 0);
@@ -192,7 +190,6 @@ public sealed class SdfSampledLatticeLawTests {
 
         Assert.True(condition: (inward == 0), userMessage: $"inward={inward}: {detail}");
     }
-
     [Fact]
     public void CurvedUnionCreaseKeepsItsVerticesOnIt() {
         static float Superellipsoid(Vector3 point, Vector3 center, float degrees, Vector3 scale, float exponent) {
@@ -200,7 +197,7 @@ public sealed class SdfSampledLatticeLawTests {
             var q = (Vector3.Abs(value: local) / scale);
             var r = MathF.Pow(x: ((MathF.Pow(x: q.X, y: exponent) + MathF.Pow(x: q.Y, y: exponent)) + MathF.Pow(x: q.Z, y: exponent)), y: (1f / exponent));
 
-            if (r <= 1e-6f) { return -MathF.Min(scale.X, MathF.Min(scale.Y, scale.Z)); }
+            if (r <= 1e-6f) { return -MathF.Min(x: scale.X, y: MathF.Min(x: scale.Y, y: scale.Z)); }
 
             var gx = (MathF.Pow(x: q.X, y: (exponent - 1f)) / scale.X);
             var gy = (MathF.Pow(x: q.Y, y: (exponent - 1f)) / scale.Y);
@@ -210,9 +207,10 @@ public sealed class SdfSampledLatticeLawTests {
             return (((r - 1f) * MathF.Pow(x: r, y: (exponent - 1f))) / grad);
         }
         var shift = new Vector3(x: 0.248f, y: 1.48f, z: 0f);
+
         float Cap(Vector3 point) => Superellipsoid(center: (new Vector3(x: 0.238f, y: 1.505f, z: 0f) - shift), degrees: 12f, exponent: 2.05f, point: point, scale: new Vector3(x: 0.104f, y: 0.064f, z: 0.108f));
         float Mid(Vector3 point) => Superellipsoid(center: (new Vector3(x: 0.258f, y: 1.452f, z: 0f) - shift), degrees: 18f, exponent: 2.15f, point: point, scale: new Vector3(x: 0.108f, y: 0.054f, z: 0.112f));
-        float Union(Vector3 point) => MathF.Min(Cap(point: point), Mid(point: point));
+        float Union(Vector3 point) => MathF.Min(x: Cap(point: point), y: Mid(point: point));
 
         const float FineCell = 0.004f;
         const int FineSamples = 70;
@@ -240,47 +238,45 @@ public sealed class SdfSampledLatticeLawTests {
 
             foreach (var (u, v, w) in new[] { (ia, ib, ic), (ia, ic, id) }) {
                 if ((u == v) || (v == w) || (u == w)) { continue; }
-                var (pu, pv, pw) = (Position(contour, u), Position(contour, v), Position(contour, w));
+                var (pu, pv, pw) = (Position(contour: contour, vertex: u), Position(contour: contour, vertex: v), Position(contour: contour, vertex: w));
                 var triCenter = (((pu + pv) + pw) / 3f);
-                var dc = Cap(triCenter);
-                var dm = Mid(triCenter);
+                var dc = Cap(point: triCenter);
+                var dm = Mid(point: triCenter);
 
                 if ((dc > (0.15f * FineCell)) && (dm > (0.15f * FineCell))) {
                     spanning++;
                     if (spanning <= 5) {
-                        sampleInfo += $"span tri ({pu + shift}, {pv + shift}, {pw + shift}) dc={dc} dm={dm} f=({contour.Features.Span[u]},{contour.Features.Span[v]},{contour.Features.Span[w]}) b=({contour.Beside.Span[u]},{contour.Beside.Span[v]},{contour.Beside.Span[w]}); ";
+                        sampleInfo += $"span tri ({(pu + shift)}, {(pv + shift)}, {(pw + shift)}) dc={dc} dm={dm} f=({contour.Features.Span[u]},{contour.Features.Span[v]},{contour.Features.Span[w]}) b=({contour.Beside.Span[u]},{contour.Beside.Span[v]},{contour.Beside.Span[w]}); ";
                     }
                 }
             }
         }
         for (var v = 0; (v < contour.VertexCount); v++) {
-            var p = Position(contour, v);
+            var p = Position(contour: contour, vertex: v);
 
-            if (contour.Features.Span[v] && (contour.Beside.Span[v] == 0) && ((MathF.Abs(Cap(p)) > (0.02f * FineCell)) || (MathF.Abs(Mid(p)) > (0.02f * FineCell)))) {
+            if (contour.Features.Span[v] && (contour.Beside.Span[v] == 0) && ((MathF.Abs(x: Cap(point: p)) > (0.02f * FineCell)) || (MathF.Abs(x: Mid(point: p)) > (0.02f * FineCell)))) {
                 offCrease++;
                 if (offCrease <= 8) {
-                    sampleInfo += $"off v={v} at={p + shift} cap={Cap(p) / FineCell:F3}c mid={Mid(p) / FineCell:F3}c solved={contour.Solved.Span[v]}; ";
+                    sampleInfo += $"off v={v} at={(p + shift)} cap={(Cap(point: p) / FineCell):F3}c mid={(Mid(point: p) / FineCell):F3}c solved={contour.Solved.Span[v]}; ";
                 }
             }
         }
 
         Assert.True(condition: ((spanning == 0) && (offCrease == 0)), userMessage: $"spanning={spanning} offCrease={offCrease}: {sampleInfo}");
     }
-
     [Fact]
     public void RefinementKeepsTheDiscWholeWhereTheLatticeAloneBreaksIt() {
         Assert.True(condition: (Pieces(contour: Bake(refine: false)) > 1));
         Assert.Equal(expected: 1, actual: Pieces(contour: Bake(refine: true)));
     }
-
     // A turned slab with a block standing on it: a concave crease where the block meets the slab's top, running across
     // the lattice's cells. Every vertex within a cell of the crease lies on it, where the mean-point bias once drew it
     // off by a tenth of a cell from cell to cell, a sawtooth along the crease.
     [Fact]
     public void AConcaveCreaseKeepsItsVerticesOnIt() {
-        static float Slab(Vector3 point) => MathF.Abs(point.Y + 0.1f) - 0.03f;
+        static float Slab(Vector3 point) => (MathF.Abs(x: (point.Y + 0.1f)) - 0.03f);
         static float Block(Vector3 point) => Box(point: (point + new Vector3(x: 0f, y: 0.0f, z: 0f)), turn: 0.3f);
-        static float Field(Vector3 point) => MathF.Max(MathF.Min(Slab(point: point), Block(point: point)), (point.Length() - 0.2f));
+        static float Field(Vector3 point) => MathF.Max(x: MathF.Min(x: Slab(point: point), y: Block(point: point)), y: (point.Length() - 0.2f));
 
         var contour = Bake(field: Field, refine: false);
         var worst = 0f;
@@ -289,7 +285,7 @@ public sealed class SdfSampledLatticeLawTests {
             var point = Position(contour: contour, vertex: vertex);
 
             // The crease: on the slab's top face (y = -0.07) and the block's side, away from the block's corners.
-            if ((MathF.Abs(point.Y + 0.07f) > Cell) || (MathF.Abs(Block(point: new Vector3(x: point.X, y: 0f, z: point.Z))) > Cell) || (point.Length() > 0.15f)) {
+            if ((MathF.Abs(x: (point.Y + 0.07f)) > Cell) || (MathF.Abs(x: Block(point: new Vector3(x: point.X, y: 0f, z: point.Z))) > Cell) || (point.Length() > 0.15f)) {
                 continue;
             }
 
@@ -298,28 +294,29 @@ public sealed class SdfSampledLatticeLawTests {
             if ((local.X > (0.05f - Cell)) && (local.Z > (0.05f - Cell))) {
                 continue;
             }
-            worst = MathF.Max(worst, MathF.Abs(Field(point: point)));
+            worst = MathF.Max(x: worst, y: MathF.Abs(x: Field(point: point)));
         }
 
         Assert.True(condition: (worst <= (0.02f * Cell)), userMessage: $"a crease vertex lies {worst} from the field, {(worst / Cell)} cells");
     }
-
     // A turned box splits at its edges: each face's quads shade with the face's own normal up to the edge, where its
     // vertex normals had blended the two faces across a band a cell wide. A sphere, which has no crease, keeps every vertex.
     [Fact]
     public void SplittingAtCreasesShadesEachFaceOfABoxAsItselfAndLeavesASphereWhole() {
         var contour = Bake(field: point => Box(point: point, turn: 0.3f), refine: false);
         var split = contour.SplitAtCreases();
+
         var (blended, area) = Bent(contour: contour);
         var (bent, _) = Bent(contour: split);
 
         Assert.True(condition: (split.VertexCount > contour.VertexCount));
-        Assert.True(condition: ((bent < (0.03f * area)) && (bent < (0.5f * blended))), userMessage: $"{bent / area:P2} of the box shades more than 10 degrees off its faces, {blended / area:P2} before the split");
+        Assert.True(condition: ((bent < (0.03f * area)) && (bent < (0.5f * blended))), userMessage: $"{(bent / area):P2} of the box shades more than 10 degrees off its faces, {(blended / area):P2} before the split");
 
         var sphere = Bake(field: static point => (point.Length() - 0.15f), refine: false);
 
         Assert.Equal(expected: sphere.VertexCount, actual: sphere.SplitAtCreases().VertexCount);
     }
+
     // The area of the turned box's triangles, two cells or more from its corners, whose vertices' normals shade more than
     // ten degrees off the face they lie on, and the area of them all.
     private static (float Bent, float Area) Bent(SdfContour contour) {
@@ -329,16 +326,16 @@ public sealed class SdfSampledLatticeLawTests {
 
         foreach (var (a, b, c) in Triangles(contour: contour)) {
             var centre = (((Position(contour: contour, vertex: a) + Position(contour: contour, vertex: b)) + Position(contour: contour, vertex: c)) / 3f);
-            var local = (Vector3.Transform(value: centre, rotation: rotation) - new Vector3(x: 0.004f, y: 0.007f, z: -0.003f));
+            var local = (Vector3.Transform(rotation: rotation, value: centre) - new Vector3(x: 0.004f, y: 0.007f, z: -0.003f));
             var face = Vector3.Abs(value: local);
 
             if ((face.X > (0.05f - (2f * Cell))) && (face.Y > (0.05f - (2f * Cell))) && (face.Z > (0.05f - (2f * Cell)))) {
                 continue;
             }
 
-            var truth = ((face.X >= MathF.Max(face.Y, face.Z))
-                ? new Vector3(x: MathF.Sign(local.X), y: 0f, z: 0f)
-                : ((face.Y >= face.Z) ? new Vector3(x: 0f, y: MathF.Sign(local.Y), z: 0f) : new Vector3(x: 0f, y: 0f, z: MathF.Sign(local.Z))));
+            var truth = ((face.X >= MathF.Max(x: face.Y, y: face.Z))
+                ? new Vector3(x: MathF.Sign(x: local.X), y: 0f, z: 0f)
+                : ((face.Y >= face.Z) ? new Vector3(x: 0f, y: MathF.Sign(x: local.Y), z: 0f) : new Vector3(x: 0f, y: 0f, z: MathF.Sign(x: local.Z))));
             var normal = Vector3.Transform(value: Vector3.Normalize(value: ((NormalOf(contour: contour, vertex: a) + NormalOf(contour: contour, vertex: b)) + NormalOf(contour: contour, vertex: c))), rotation: rotation);
             var size = (0.5f * Vector3.Cross(vector1: (Position(contour: contour, vertex: b) - Position(contour: contour, vertex: a)), vector2: (Position(contour: contour, vertex: c) - Position(contour: contour, vertex: a))).Length());
 
@@ -348,6 +345,7 @@ public sealed class SdfSampledLatticeLawTests {
 
         return (bent, area);
     }
+
     // A turned box of two materials, split across the middle: the cells the seam crosses refine and the cells around them
     // merge their fine vertices, and the box's edges stay sharp through both, where a merged vertex at its fine vertices'
     // mean once cut a notch into every edge it crossed.
@@ -368,20 +366,19 @@ public sealed class SdfSampledLatticeLawTests {
 
         var lattice = new SdfSampledLattice(cell: new Vector3(value: Cell), materials: materials, origin: Origin, samplesX: Samples, samplesY: Samples, samplesZ: Samples, values: values);
 
-        Assert.Empty(collection: Xyz(lattice.Refine(factor: Factor)));
+        Assert.Empty(collection: Xyz(points: lattice.Refine(factor: Factor)));
     }
-
     // Two boxes whose faces touch (a stair's treads, a board on its table) are one solid: the union's field falls to the
     // surface at the seam between them and rises no further, so no cell refines there. Pulled two fine cells apart, the
     // gap between them is one the fine lattice draws, and its cells refine.
     [InlineData(0f, false)]
-    [InlineData((2f * Cell) / Factor, true)]
+    [InlineData(((2f * Cell) / Factor), true)]
     [Theory]
     public void TouchingSolidsRefineNoCellWhereAGapTheFineCellsDrawDoes(float gap, bool refines) {
         static float Slab(Vector3 point, float low, float high) {
             var q = (Vector3.Abs(value: (point - new Vector3(x: (0.5f * (low + high)), y: 0.007f, z: -0.003f))) - new Vector3(x: (0.5f * (high - low)), y: 0.05f, z: 0.05f));
 
-            return (Vector3.Max(value1: q, value2: Vector3.Zero).Length() + MathF.Min(MathF.Max(q.X, MathF.Max(q.Y, q.Z)), 0f));
+            return (Vector3.Max(value1: q, value2: Vector3.Zero).Length() + MathF.Min(x: MathF.Max(x: q.X, y: MathF.Max(x: q.Y, y: q.Z)), y: 0f));
         }
         var count = ((Samples * Samples) * Samples);
         var values = new float[count];
@@ -389,14 +386,13 @@ public sealed class SdfSampledLatticeLawTests {
         for (var index = 0; (index < count); index++) {
             var point = (Origin + (new Vector3(x: (index % Samples), y: ((index / Samples) % Samples), z: (index / (Samples * Samples))) * Cell));
 
-            values[index] = MathF.Min(Slab(point: point, low: -0.0929f, high: 0.0071f), Slab(point: point, low: (0.0071f + gap), high: (0.1071f + gap)));
+            values[index] = MathF.Min(x: Slab(high: 0.0071f, low: -0.0929f, point: point), y: Slab(high: (0.1071f + gap), low: (0.0071f + gap), point: point));
         }
 
         var lattice = new SdfSampledLattice(cell: new Vector3(value: Cell), materials: new int[count], origin: Origin, samplesX: Samples, samplesY: Samples, samplesZ: Samples, values: values);
 
-        Assert.Equal(expected: refines, actual: (Xyz(lattice.Refine(factor: Factor)).Length > 0));
+        Assert.Equal(expected: refines, actual: (Xyz(points: lattice.Refine(factor: Factor)).Length > 0));
     }
-
     // A tilted disc thinner than the fine cell, which the fine samples alone catch in places and step over in others,
     // contours as one closed two-manifold, and no vertex strays from the disc by more than a fine cell. A field that
     // reads at a fifth of the distance (a scoped or flared shape's bound) contours the same, since the lattice measures
@@ -405,7 +401,7 @@ public sealed class SdfSampledLatticeLawTests {
     [InlineData(0.2f)]
     [Theory]
     public void ASheetThinnerThanTheFineCellContoursWhole(float scale) {
-        static float Sheet(Vector3 point) => MathF.Max((MathF.Abs(Vector3.Dot(vector1: point, vector2: Normal)) - 0.0008f), (point.Length() - 0.18f));
+        static float Sheet(Vector3 point) => MathF.Max(x: (MathF.Abs(x: Vector3.Dot(vector1: point, vector2: Normal)) - 0.0008f), y: (point.Length() - 0.18f));
 
         var contour = Bake(field: point => (scale * Sheet(point: point)), material: null, refine: true, regions: []);
         var uses = new Dictionary<(int, int), int>();
@@ -421,10 +417,9 @@ public sealed class SdfSampledLatticeLawTests {
         Assert.Equal(expected: 1, actual: Pieces(contour: contour));
         Assert.All(collection: uses, action: static use => Assert.Equal(expected: 2, actual: use.Value));
         for (var vertex = 0; (vertex < contour.VertexCount); vertex++) {
-            Assert.True(condition: (MathF.Abs(Sheet(point: Position(contour: contour, vertex: vertex))) <= (Cell / Factor)), userMessage: $"vertex {vertex} lies {Sheet(point: Position(contour: contour, vertex: vertex))} from the sheet");
+            Assert.True(condition: (MathF.Abs(x: Sheet(point: Position(contour: contour, vertex: vertex))) <= (Cell / Factor)), userMessage: $"vertex {vertex} lies {Sheet(point: Position(contour: contour, vertex: vertex))} from the sheet");
         }
     }
-
     // A plate thinner than the spacing lying between two sample rows changes no edge's sign, and SheetsBetween names both
     // rows' samples over the plate along the axis across it alone: the lines along the plate hold a constant field, a
     // field that reads at a fifth of the distance names the same samples, and the lines a cell beyond the plate's rim,
@@ -459,7 +454,6 @@ public sealed class SdfSampledLatticeLawTests {
 
         Assert.Throws<ArgumentException>(testCode: () => SdfSampledLattice.SheetsBetween(cell: cell, dims: dims, values: plate.AsSpan(start: 1)));
     }
-
     // A region refines the surface it holds though no sample asks it to: a sphere refines where a region names it. Its
     // radius turns faster than the lattice's cell contours smooth (RoundCell under Cell), since a region refines a cell no
     // finer than its turn needs.
@@ -479,10 +473,9 @@ public sealed class SdfSampledLatticeLawTests {
         var refined = Lattice();
 
         _ = plain.Refine(factor: Factor);
-        Assert.NotEmpty(collection: Xyz(refined.Refine(factor: Factor, regions: [new SdfLatticeRegion(High: new Vector3(value: 0.2f), Low: new Vector3(x: 0.05f, y: -0.2f, z: -0.2f))])));
+        Assert.NotEmpty(collection: Xyz(points: refined.Refine(factor: Factor, regions: [new SdfLatticeRegion(High: new Vector3(value: 0.2f), Low: new Vector3(x: 0.05f, y: -0.2f, z: -0.2f))])));
         Assert.True(condition: (refined.MeasuredCells > (plain.MeasuredCells + 50)), userMessage: $"{refined.MeasuredCells} cells measured with the region, {plain.MeasuredCells} without");
     }
-
     // A refinement over the fine-sample budget splits each cell into fewer fine cells rather than none, and refuses only
     // when even two a side are over it. Every cell of a lattice whose samples alternate sign half a cell from the surface
     // is measured: at 32 cells a side, eight a cell would measure 257³ samples, past the budget, and four 129³, within it.
@@ -503,11 +496,11 @@ public sealed class SdfSampledLatticeLawTests {
         static SdfLatticeRegion[] Whole(int samples) => [new SdfLatticeRegion(High: (Origin + new Vector3(value: (samples * Cell))), Low: Origin)];
 
         var fits = OnTheSurface(samples: Samples);
-        var fine = Xyz(fits.Refine(factor: 8, regions: Whole(samples: Samples)));
+        var fine = Xyz(points: fits.Refine(factor: 8, regions: Whole(samples: Samples)));
 
         Assert.Equal(expected: 4, actual: fits.Refinement);
-        Assert.Equal(expected: ((129 * 129 * 129) - (Samples * Samples * Samples)), actual: fine.Length);
-        Assert.Empty(collection: Xyz(OnTheSurface(samples: 90).Refine(factor: 3, regions: Whole(samples: 90))));
+        Assert.Equal(expected: (((129 * 129) * 129) - ((Samples * Samples) * Samples)), actual: fine.Length);
+        Assert.Empty(collection: Xyz(points: OnTheSurface(samples: 90).Refine(factor: 3, regions: Whole(samples: 90))));
     }
     // A speck apart from the surface, as a sheet thinning to a knife edge leaves, is dropped; a surface that small on its
     // own is the whole part and stays.
@@ -515,7 +508,7 @@ public sealed class SdfSampledLatticeLawTests {
     public void ASpeckApartFromTheSurfaceIsDroppedAndASmallSurfaceAloneStays() {
         static float Speck(Vector3 point) => ((point - new Vector3(x: 0.17f, y: 0.17f, z: 0.17f)).Length() - (0.8f * Cell));
 
-        var withSpeck = Bake(field: static point => MathF.Min((point.Length() - 0.12f), Speck(point: point)), refine: false);
+        var withSpeck = Bake(field: static point => MathF.Min(x: (point.Length() - 0.12f), y: Speck(point: point)), refine: false);
         var alone = Bake(field: Speck, refine: false);
 
         Assert.Equal(expected: 1, actual: Pieces(contour: withSpeck));
@@ -524,7 +517,6 @@ public sealed class SdfSampledLatticeLawTests {
 
     private static Vector3 NormalOf(SdfContour contour, int vertex) =>
         new(x: contour.Normals.Span[(3 * vertex)], y: contour.Normals.Span[((3 * vertex) + 1)], z: contour.Normals.Span[((3 * vertex) + 2)]);
-
     // The connected pieces of a contour's triangles.
     private static int Pieces(SdfContour contour) {
         var parent = Enumerable.Range(start: 0, count: contour.VertexCount).ToArray();
@@ -579,7 +571,7 @@ public sealed class SdfSampledLatticeLawTests {
             var point = new Vector3(x: root.X, y: root.Y, z: root.Z);
 
             measured += ((root.W > 0f) ? 1 : 0);
-            Assert.True(condition: (MathF.Abs(field(arg: point)) <= ((Cell / 16384f) + 2e-7f)), userMessage: $"the crossing at {point} reads {field(arg: point)}, past a 16,384th of its {Cell} edge");
+            Assert.True(condition: (MathF.Abs(x: field(arg: point)) <= ((Cell / 16384f) + 2e-7f)), userMessage: $"the crossing at {point} reads {field(arg: point)}, past a 16,384th of its {Cell} edge");
         }
 
         Assert.True(condition: (roots > 100), userMessage: $"only {roots} crossings were checked");

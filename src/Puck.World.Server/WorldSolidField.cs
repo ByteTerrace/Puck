@@ -56,6 +56,8 @@ public sealed class WorldSolidField : IContactField {
     private readonly IFieldEvaluator m_contactField;
     private readonly bool m_defaultGrip;
     private readonly SdfFieldEvaluator m_evaluator;
+    private readonly IReadOnlyList<IFieldBounds> m_extraBounds;
+    private readonly IReadOnlyList<IFieldEvaluator> m_extraFields;
     // The field every query reads: the banded evaluator when a grid is authored, the exact program otherwise.
     private readonly IFieldEvaluator m_field;
     private readonly bool[] m_holdableGrantedByOverride;
@@ -84,10 +86,12 @@ public sealed class WorldSolidField : IContactField {
     /// (<see cref="WorldDocumentReads"/>); a field re-wrapped with new regions or tuning keeps its program's.</summary>
     public WorldDocumentInputs BuiltFrom { get; private set; }
 
-    private WorldSolidField(SdfProgram program, SdfFieldEvaluator evaluator, SdfDistanceGrid? grid, FixedQ4816 kitReach, IReadOnlyList<WorldFieldRegion> regions, long placementShapeCount, WorldContactCensus census, FixedWorldCollision tuning, bool[] holdableMaterials, bool[] holdableGrantedByOverride, bool defaultGrip, WorldColliderSet movingSolids) {
+    private WorldSolidField(SdfProgram program, SdfFieldEvaluator evaluator, SdfDistanceGrid? grid, FixedQ4816 kitReach, IReadOnlyList<WorldFieldRegion> regions, long placementShapeCount, WorldContactCensus census, FixedWorldCollision tuning, bool[] holdableMaterials, bool[] holdableGrantedByOverride, bool defaultGrip, WorldColliderSet movingSolids, IReadOnlyList<IFieldEvaluator> extraFields, IReadOnlyList<IFieldBounds> extraBounds) {
         MovingSolids = movingSolids;
         m_program = program;
         m_evaluator = evaluator;
+        m_extraFields = extraFields;
+        m_extraBounds = extraBounds;
         m_kitReach = kitReach;
         m_regions = regions;
         m_holdableMaterials = holdableMaterials;
@@ -129,10 +133,31 @@ public sealed class WorldSolidField : IContactField {
             latticeSolid = ((latticeSolid is null) ? solid : new UnionField(a: latticeSolid, b: solid));
             latticeBounds = ((latticeBounds is null) ? solid : new FieldBoundsUnion(a: latticeBounds, b: solid));
         }
+        IFieldEvaluator? extraField = null;
+
+        foreach (var extra in extraFields) {
+            extraField = ((extraField is null) ? extra : new UnionField(a: extraField, b: extra));
+        }
+
+        IFieldBounds? extraBound = null;
+
+        foreach (var bound in extraBounds) {
+            extraBound = ((extraBound is null) ? bound : new FieldBoundsUnion(a: extraBound, b: bound));
+        }
+
         var sweepBounds = (evaluator.HasShape ? new SdfBoundsCache(field: evaluator) : null);
+        var baseBounds = (sweepBounds, extraBound) switch {
+            ( { } bounds, null) => ((IFieldBounds?)bounds),
+            ( { } bounds, { } extra) => new FieldBoundsUnion(a: bounds, b: extra),
+            (null, { } extra) => extra,
+            (null, null) => null,
+        };
+        var baseContactField = ((extraField is null) ? m_field : new UnionField(a: m_field, b: extraField));
+        var baseQueryField = ((extraField is null) ? ((IFieldEvaluator)evaluator) : new UnionField(a: evaluator, b: extraField));
+
         // One certified box reading of the contact field's solids, the program's and the lattice's: the sweep proves its
         // steps with it and the endpoint solve proves bodies clear with it.
-        var contactBounds = (sweepBounds, latticeBounds) switch {
+        var contactBounds = (baseBounds, latticeBounds) switch {
             ( { } bounds, null) => ((IFieldBounds?)bounds),
             ( { } bounds, { } solid) => new FieldBoundsUnion(a: bounds, b: solid),
             (null, { } solid) => solid,
@@ -140,14 +165,14 @@ public sealed class WorldSolidField : IContactField {
         };
 
         m_contactField = ((latticeSolid is null)
-            ? m_field
+            ? baseContactField
             : new UnionField(
-                a: m_field,
+                a: baseContactField,
                 b: latticeSolid
             )
         );
         m_contactField = new UnionField(a: m_contactField, b: movingSolids.MovingField);
-        m_queryField = new UnionField(a: evaluator, b: movingSolids.MovingQuery);
+        m_queryField = new UnionField(a: baseQueryField, b: movingSolids.MovingQuery);
         m_query = new FieldWorldQuery(field: m_queryField);
         contactBounds = ((contactBounds is null) ? (IFieldBounds)movingSolids.MovingField : new FieldBoundsUnion(a: contactBounds, b: ((IFieldBounds)movingSolids.MovingField)));
         m_solver = new FixedFieldContactSolver(
@@ -168,14 +193,14 @@ public sealed class WorldSolidField : IContactField {
         // while this field lives, so navigation can bake against it off the authority's tick.
         StaticField = new FixedFieldContactSolver(
             contactSkin: tuning.ContactSkin,
-            field: m_field,
+            field: baseContactField,
             gradientProbe: tuning.GradientProbe,
             gradientUp: tuning.GradientUp,
             groundedThreshold: tuning.GroundedThreshold,
             maxIterations: tuning.MaxIterations,
-            query: ((IWorldQuery?)m_banded ?? evaluator),
-            sweep: ((sweepBounds is null) ? null : new CertifiedFieldSweep(field: sweepBounds)),
-            bounds: sweepBounds,
+            query: ((extraField is null) ? (((IWorldQuery?)m_banded) ?? evaluator) : new FieldWorldQuery(field: baseContactField)),
+            sweep: ((baseBounds is null) ? null : new CertifiedFieldSweep(field: baseBounds)),
+            bounds: baseBounds,
             sweepBoundsQueryBudget: FixedFieldContactSolver.DefaultSweepBoundsQueryBudget,
             sweepWork: FixedContactSweepWork.Process
         );
@@ -185,7 +210,6 @@ public sealed class WorldSolidField : IContactField {
     /// roots: geometry that never changes while this field lives and may be read from any thread, so navigation bakes
     /// against it off the authority's tick.</summary>
     public IContactField StaticField { get; }
-
     /// <summary>Gets the analytic collider census measured from the same definition, so the read-back is comparable
     /// whichever provider the world selected, carrying this field's <see cref="WorldContactCensus.SolidBakeHash"/>.</summary>
     public WorldContactCensus Census { get; }
@@ -385,6 +409,7 @@ public sealed class WorldSolidField : IContactField {
             product?.BuiltFrom = inputs;
         }
     }
+
     private static bool TryBuildCore(WorldDefinition definition, out WorldSolidField? built, out string reason, IReadOnlyList<WorldFieldRegion>? regions, IReadOnlyList<WorldPosedSolid>? posed) {
         built = null;
         reason = string.Empty;
@@ -393,13 +418,15 @@ public sealed class WorldSolidField : IContactField {
         var worldSeed = (definition.Generation?.WorldSeed ?? 0UL);
         var builder = new SdfProgramBuilder();
         var placementShapeCount = 0L;
-        var spaces = WorldPlacementFrameCompilation.MovingSpaces(definition);
-        var local = new Dictionary<string, (SdfProgramBuilder Builder, List<int> Materials)>(StringComparer.Ordinal);
+        var spaces = WorldPlacementFrameCompilation.MovingSpaces(definition: definition);
+        var local = new Dictionary<string, (SdfProgramBuilder Builder, List<int> Materials)>(comparer: StringComparer.Ordinal);
         var frames = definition.PlacementFrames;
 
         var defaultGrip = definition.Collision.DefaultHold;
         var holdableMaterials = new List<bool>();
         var holdableGrantedByOverride = new List<bool>();
+        var extraFields = new List<IFieldEvaluator>();
+        var extraBounds = new List<IFieldBounds>();
 
         void RecordGrip(int material, bool holdable, bool grantedByOverride) {
             while (holdableMaterials.Count <= material) {
@@ -433,17 +460,19 @@ public sealed class WorldSolidField : IContactField {
             var center = (screen.Origin - (normal * screen.HalfDepth));
 
             var target = builder;
+
             if (screen.Parent is { } parent) {
-                if (!local.TryGetValue(parent, out var entry)) { local.Add(parent, entry = (new SdfProgramBuilder(), [])); }
+                if (!local.TryGetValue(key: parent, value: out var entry)) { local.Add(key: parent, value: entry = (new SdfProgramBuilder(), [])); }
                 target = entry.Builder;
-                var index = target.AddMaterial(new SdfMaterial(Vector3.One));
-                while (entry.Materials.Count <= index) { entry.Materials.Add(0); }
+                var index = target.AddMaterial(material: new SdfMaterial(Vector3.One));
+
+                while (entry.Materials.Count <= index) { entry.Materials.Add(item: 0); }
                 entry.Materials[index] = material;
                 material = index;
             }
             _ = target
                 .Translate(offset: center)
-                .Rotate(VectorFunctions.FromBasis(forward: normal, right: Vector3.Normalize(screen.Right), up: Vector3.Normalize(screen.Up)))
+                .Rotate(rotation: VectorFunctions.FromBasis(forward: normal, right: Vector3.Normalize(value: screen.Right), up: Vector3.Normalize(value: screen.Up)))
                 .Box(
                 halfExtents: new Vector3(
                     x: (screen.HalfWidth + solid.Margin),
@@ -459,9 +488,10 @@ public sealed class WorldSolidField : IContactField {
         }
 
         foreach (var placement in definition.Placements) {
-            // A dealt template collides with nothing itself; its solid facet is what its dealt children carry. A creation
-            // contact keeps no shape of emits nothing to collide with, and no scope to hold its relief.
+            // A dealt template collides with nothing itself; its solid facet is what its dealt children carry. A scatter
+            // placement streams through the moving set's WorldScatterContact, never into the static program.
             if (
+                (placement.Scatter is not null) ||
                 (placement.Solid is not { } solid) ||
                 (placement.Deal is not null) ||
                 (WorldDefinitionRows.FindCreation(
@@ -480,17 +510,20 @@ public sealed class WorldSolidField : IContactField {
             var stamp = WorldPlacementStamp.Resolve(definition, placement, worldSeed: worldSeed);
             var target = builder;
             List<int>? materialMap = null;
-            if (spaces.TryGetValue(placement.Id, out var root) && placement.Surface is null) {
-                if (!local.TryGetValue(root, out var entry)) { local.Add(root, entry = (new SdfProgramBuilder(), [])); }
+
+            if (spaces.TryGetValue(key: placement.Id, value: out var root) && (placement.Surface is null)) {
+                if (!local.TryGetValue(key: root, value: out var entry)) { local.Add(key: root, value: entry = (new SdfProgramBuilder(), [])); }
                 (target, materialMap) = entry;
-                stamp = stamp.RelativeTo(frames[root]);
+                stamp = stamp.RelativeTo(parent: frames[root]);
             }
             var fixedRotation = stamp.FixedRotation;
             var scale = stamp.Frame.FixedScale;
-            var (material, reach) = BeginRow(creation: creation, placement: placement, solid: solid, scale: (float)(double)scale);
+
+            var (material, reach) = BeginRow(creation: creation, placement: placement, scale: ((float)((double)scale)), solid: solid);
             if (materialMap is not null) {
-                var id = target.AddMaterial(new SdfMaterial(Vector3.One));
-                while (materialMap.Count <= id) { materialMap.Add(0); }
+                var id = target.AddMaterial(material: new SdfMaterial(Vector3.One));
+
+                while (materialMap.Count <= id) { materialMap.Add(item: 0); }
                 materialMap[id] = material;
                 material = id;
             }
@@ -530,6 +563,27 @@ public sealed class WorldSolidField : IContactField {
                 ((solid.Margin > 0f) ? solid.Margin : 0f)) + InstanceBoundMargin));
         }
         void EmitCopy(SdfProgramBuilder target, WorldPrototype creation, WorldSolid solid, int material, float reach, FixedCreationStampTransform transform) {
+            if (CreationStampEmitter.HasFieldBackedJitter(document: creation.EngineDocument)) {
+                if (!ReferenceEquals(objA: target, objB: builder)) {
+                    throw new ArgumentException(message: "A moving-root placement cannot carry a field-backed jitter shape.", paramName: nameof(definition));
+                }
+
+                if (CreationStampEmitter.EmitsNonFieldJitterContact(document: creation.EngineDocument)) {
+                    _ = target.BeginInstance(boundCenter: transform.Origin.ToVector3(), boundRadius: reach);
+                    CreationStampEmitter.EmitContact(target, creation.EngineDocument, transform, material, solid.Margin, omitFieldBackedJitter: true);
+                    _ = target.EndInstance();
+                }
+
+                foreach (var jf in CreationStampEmitter.BuildFieldBackedJitterFields(document: creation.EngineDocument, transform: transform, margin: solid.Margin, materialId: material, unbounded: out _, worldBounds: out _)) {
+                    extraFields.Add(item: jf);
+                    extraBounds.Add(item: jf);
+                }
+
+                placementShapeCount += (creation.Document.Shapes?.Count ?? 0);
+
+                return;
+            }
+
             _ = target.BeginInstance(boundCenter: transform.Origin.ToVector3(), boundRadius: reach);
             CreationStampEmitter.EmitContact(target, creation.EngineDocument, transform, material, solid.Margin);
             _ = target.EndInstance();
@@ -537,23 +591,26 @@ public sealed class WorldSolidField : IContactField {
         }
 
         var program = builder.Build();
+
         WorldBootWork.Count(kind: WorldBootWork.ShapeBuilds);
-        var evaluator = new SdfFieldEvaluator(program);
+        var evaluator = new SdfFieldEvaluator(program: program);
 
         var moving = WorldColliderSet.Build(definition, movingOnly: true);
-        var contactSpaces = new List<WorldContactSpace>(local.Count);
-        var kitReach = KitReach(definition);
+        var contactSpaces = new List<WorldContactSpace>(capacity: local.Count);
+        var kitReach = KitReach(definition: definition);
+
         foreach (var (root, entry) in local) {
             var body = entry.Builder.Build();
-            var exact = new SdfFieldEvaluator(body);
+            var exact = new SdfFieldEvaluator(program: body);
             var grid = CoverGrid(exact, body, tuning.GridCellSize);
-            var localBounds = new SdfBoundsCache(exact);
+            var localBounds = new SdfBoundsCache(field: exact);
             int[] materials = [.. entry.Materials];
             var query = new WorldContactSpace(root, exact, localBounds, materials);
-            contactSpaces.Add(grid is null ? query : new WorldContactSpace(root,
-                new SdfBandedFieldEvaluator(exact: exact, grid: grid, contactReach: kitReach + tuning.ContactSkin), localBounds, materials, query));
+
+            contactSpaces.Add(item: ((grid is null) ? query : new WorldContactSpace(root,
+                new SdfBandedFieldEvaluator(exact: exact, grid: grid, contactReach: (kitReach + tuning.ContactSkin)), localBounds, materials, query)));
         }
-        moving.PlaceSpaces(contactSpaces, definition);
+        moving.PlaceSpaces(definition: definition, spaces: contactSpaces);
         built = new WorldSolidField(
             evaluator: evaluator,
             grid: CoverGrid(
@@ -570,11 +627,14 @@ public sealed class WorldSolidField : IContactField {
             holdableMaterials: [.. holdableMaterials],
             defaultGrip: defaultGrip,
             movingSolids: moving,
-            tuning: tuning
+            tuning: tuning,
+            extraFields: extraFields,
+            extraBounds: extraBounds
         );
 
         return true;
     }
+
     /// <inheritdoc/>
     /// <remarks>A ray, not a nearest-point search: the field's own deterministic march reports the FIRST surface
     /// along the direction, which is what makes a grip immune to the nearer geometry beside it (the floor under a
@@ -625,10 +685,13 @@ public sealed class WorldSolidField : IContactField {
             up: out up
         );
     /// <summary>Reuses immutable authored solids with the population's live physical regions.</summary>
-    public WorldSolidField WithRegions(IReadOnlyList<WorldFieldRegion> regions, FixedWorldCollision tuning, WorldColliderSet? movingSolids = null) => new(
-        program: m_program, evaluator: m_evaluator, grid: m_banded?.Grid, kitReach: m_kitReach, regions: regions,
-        placementShapeCount: PlacementShapeCount, census: Census, tuning: tuning, holdableMaterials: m_holdableMaterials,
-        holdableGrantedByOverride: m_holdableGrantedByOverride, defaultGrip: m_defaultGrip, movingSolids: (movingSolids ?? MovingSolids)) { BuiltFrom = BuiltFrom };
+    public WorldSolidField WithRegions(IReadOnlyList<WorldFieldRegion> regions, FixedWorldCollision tuning, WorldColliderSet? movingSolids = null) =>
+        new(
+            program: m_program, evaluator: m_evaluator, grid: m_banded?.Grid, kitReach: m_kitReach, regions: regions,
+            placementShapeCount: PlacementShapeCount, census: Census, tuning: tuning, holdableMaterials: m_holdableMaterials,
+            holdableGrantedByOverride: m_holdableGrantedByOverride, defaultGrip: m_defaultGrip, movingSolids: (movingSolids ?? MovingSolids),
+            extraFields: m_extraFields, extraBounds: m_extraBounds) { BuiltFrom = BuiltFrom };
+
     /// <summary>Re-wraps this field's already-compiled program with fresh solver scalars, reusing the wrapped
     /// <see cref="SdfFieldEvaluator"/> (safe to share by reference — it holds only an immutable instruction array) and
     /// the distance grid when the cell size is unchanged. A <c>SetCollision</c> edit touches only the collision tuning
@@ -657,6 +720,8 @@ public sealed class WorldSolidField : IContactField {
             holdableMaterials: m_holdableMaterials,
             defaultGrip: m_defaultGrip,
             movingSolids: MovingSolids,
-            tuning: tuning
+            tuning: tuning,
+            extraFields: m_extraFields,
+            extraBounds: m_extraBounds
         ) { BuiltFrom = BuiltFrom };
 }

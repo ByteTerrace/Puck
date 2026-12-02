@@ -605,15 +605,20 @@ public sealed partial class SdfMeshPathBakeLawTests : IClassFixture<SdfMeshPathB
         var builder = new SdfProgramBuilder();
         int[] materials = [builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One)), builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.UnitX)), builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.UnitY))];
 
+        // One copy bakes every shape as one union; otherwise the first two bake together and the rest alone.
+        var unionEnd = (oneCopy ? shapes.Length : Math.Min(val1: 2, val2: shapes.Length));
+
         for (var index = 0; (index < shapes.Length); index++) {
             var shape = shapes[index];
 
-            _ = builder.BeginInstance(bakesWithPrevious: (oneCopy ? (index > 0) : (index == 1)), boundCenter: shape.Center, boundRadius: (shape.Half.Length() + 0.05f))
+            if (index == 0) { _ = builder.BeginBakeUnion(); }
+            _ = builder.BeginInstance(boundCenter: shape.Center, boundRadius: (shape.Half.Length() + 0.05f))
                 .ResetPoint()
                 .Translate(offset: shape.Center)
                 .Rotate(rotation: shape.Rotation)
                 .Box(halfExtents: shape.Half, material: materials[shape.Material], round: shape.Round)
                 .EndInstance();
+            if (index == (unionEnd - 1)) { _ = builder.EndBakeUnion(); }
         }
 
         return (builder.Build(), materials);

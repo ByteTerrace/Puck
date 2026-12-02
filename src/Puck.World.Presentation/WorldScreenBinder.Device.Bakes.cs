@@ -24,6 +24,7 @@ public sealed partial class WorldScreenBinder : IWorldBakeReadiness {
         (Presenter is { } presenter) &&
         ((presenter.Composed.Frames - mark) >= SdfMeshTier.SettleFrames) &&
         !presenter.Composed.Building &&
+        !m_stamps.Rigid.HasPendingScatterCells &&
         (ViewHost is { MeshPathBake: { StillPending: false, DetailSettled: true } bake }) &&
         ReferenceEquals(objA: bake.Program, objB: presenter.Composed.Program) &&
         !ViewsBake()
@@ -71,6 +72,9 @@ public sealed partial class WorldScreenBinder : IWorldBakeReadiness {
         if ((names.Count == 0) && !world.MeshPathBake.DetailSettled) {
             return $"the world's meshes are still moving to the detail their demand asks ({Reasons(bake: world.MeshPathBake)}): {world.MeshPathBake.Describe()}";
         }
+        if ((names.Count == 0) && m_stamps.Rigid.HasPendingScatterCells) {
+            return "scatter cells pending";
+        }
 
         return $"still baking: {string.Join(separator: ", ", values: names)}";
 
@@ -78,11 +82,11 @@ public sealed partial class WorldScreenBinder : IWorldBakeReadiness {
         static string Named(SdfMeshPathBake bake) => $"({Reasons(bake: bake)}) {bake.Describe()}";
         static string Reasons(SdfMeshPathBake bake) => ((bake.DescribeUnsettled() is { Length: > 0 } reasons) ? reasons : "no part holds now");
     }
+    /// <inheritdoc/>
+    public bool IsResidentSince(long mark) => (IsSettledSince(mark: mark) && (PendingMeshResidency is null));
+    /// <inheritdoc/>
+    public string? PendingResidencyReasonSince(long mark) => (PendingReasonSince(mark: mark) ?? PendingMeshResidency);
 
-    /// <inheritdoc/>
-    public bool IsResidentSince(long mark) => IsSettledSince(mark) && PendingMeshResidency is null;
-    /// <inheritdoc/>
-    public string? PendingResidencyReasonSince(long mark) => PendingReasonSince(mark) ?? PendingMeshResidency;
     // Concise bake status for measurement stamping, checking the same conditions as IsSettledSince(0) less engine readiness.
     internal string? PendingBakeSummary() {
         if ((ViewHost is not { } world) || (Presenter is not { } presenter)) {
@@ -112,17 +116,24 @@ public sealed partial class WorldScreenBinder : IWorldBakeReadiness {
         foreach (var entry in InfinityEntries()) {
             if ((entry.Residency is { } residency) && Bakes(bake: residency.MeshPathBake)) { return $"{residency.Name} baking"; }
         }
+        if (m_stamps.Rigid.HasPendingScatterCells) {
+            return "scatter cells pending";
+        }
         return null;
     }
+
     internal string? PendingMeshResidencyReason => PendingMeshResidency;
+
     internal IEnumerable<SdfWorldResidency> AllResidencies() => Residencies();
-    private string? PendingMeshResidency => (ViewHost is not { } host)
+
+    private string? PendingMeshResidency => ((ViewHost is not { } host)
         ? "the world has no residency"
-        : (host.MeshResidencyPending is { } pending)
+        : ((host.MeshResidencyPending is { } pending)
         ? $"the world's residency {pending}"
-        : m_renderProbe is { Root.Runtime: { } runtime, Views: { } views }
-            ? views.PendingMeshesIn(runtime)
-            : "the render graph is not ready";
+        : ((m_renderProbe is { Root.Runtime: { } runtime, Views: { } views })
+            ? views.PendingMeshesIn(runtime: runtime)
+            : "the render graph is not ready")));
+
     // Whether a residency besides the world's own still owes its bake; allocates nothing, so a hold polls it every drain.
     private bool ViewsBake() {
         foreach (var residency in m_routedResidencies.Values) {

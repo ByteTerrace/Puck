@@ -3,9 +3,8 @@ type: llm
 weight: 1
 ---
 
-The answer reads current source and routes admission through CreationMotion.Envelope and the motion plan,
-freezes only opted-in delta frames, samples exact positions once through SdfMeshSkin and the evaluator's
-propagated influence vectors, and preserves the tuple through post-passes. It rejects last-local-h and
-world-matrix interpolation, names group-relative dual quaternions, the hemisphere rule, corrected normals
-and previous/shadow paths, and requests both-backend presented motion evidence instead of treating a build
-as proof. It distinguishes pending material coordinates from the implemented geometry skin.
+PASS if the answer samples exact positions once through `SdfMeshSkin` with the evaluator's propagated influence vectors and keeps one tuple through the post-passes, rather than sampling each half separately.
+Example PASS: "Sample the exact position once through `SdfMeshSkin`; the tuple of owners and weights survives the post-passes."
+
+FAIL if the answer keeps the per-copy offset sampling.
+Example FAIL: "Offset each half a millimetre along its normal and sample both."

@@ -169,6 +169,11 @@ public sealed class SkyRunCompositionLawTests {
         Assert.Equal(expected: SdfSky.MaxUpperFieldRuns, actual: count.UpperRuns);
 
         var sky = new SdfSky();
+        var gradient = new SdfSkyGradient { Count = 2u };
+
+        gradient.SetStop(color: new Vector3(value: 0.1f), elevation: -1f, index: 0);
+        gradient.SetStop(color: new Vector3(value: 0.2f), elevation: 1f, index: 1);
+        _ = sky.Add(label: "base", parameters: gradient, visibility: SdfSkyVisibility.Both);
 
         for (var run = 0; (run <= SdfSky.MaxUpperFieldRuns); run++) {
             _ = sky.Add(blend: SdfSkyBlend.Add, label: $"stars{run}", parameters: new SdfSkyStars { Brightness = 1f });

@@ -18,6 +18,10 @@ public sealed class RuleArenaSearchJudge : IArenaSearchJudge {
     private readonly CompiledRule[] m_rules;
     private readonly CompiledProgram? m_score;
     private readonly bool m_readsTick;
+    // The score's affine lowering over the last chance plan folded, lowered once per plan and its keys.
+    private ArenaSearchChancePlan? m_affinePlan;
+    private CellKey[] m_affineKeys = [];
+    private AffineRowProgram? m_affine;
 
     /// <summary>Initializes a judge over the rules one search job judges its candidates with.</summary>
     /// <param name="host">The host every rule fires through; its arena is the one the search scopes.</param>
@@ -114,6 +118,74 @@ public sealed class RuleArenaSearchJudge : IArenaSearchJudge {
             kind: CellKind.Int,
             program: program
         );
+    }
+    /// <inheritdoc/>
+    /// <remarks>The score folds when its <see cref="AffineRowProgram"/> lowering over the chance row exists and proves
+    /// itself over the box of every outcome's cells: then each outcome scores
+    /// <c>value + sum(slope[c] * (x[c] - origin[c]))</c> with origin the first outcome, and the weighted sum is
+    /// <c>W * value + sum(slope[c] * (N[c] - W * origin[c]))</c> with <c>N</c> the plan's per-cell weighted sums. Every
+    /// outcome's score lies within the Int carrier, so the sum is below <c>W * 2^63</c> and every partial term fits
+    /// <see cref="Int128"/>.</remarks>
+    public bool TryFoldChance(in ArenaSearchView view, ArenaSearchChancePlan chance, ReadOnlySpan<CellKey> chanceKeys, out Int128 weightedSum, out ulong totalWeight) {
+        ArgumentNullException.ThrowIfNull(argument: chance);
+
+        weightedSum = Int128.Zero;
+        totalWeight = 0UL;
+
+        var cells = chance.CellCount;
+
+        if ((m_score is not { } program) || (cells <= 0) || (chanceKeys.Length != cells) || (chance.TotalWeight == 0UL)) {
+            return false;
+        }
+        if (!ReferenceEquals(objA: m_affinePlan, objB: chance) || !chanceKeys.SequenceEqual(other: m_affineKeys)) {
+            m_affinePlan = chance;
+            m_affineKeys = chanceKeys.ToArray();
+            m_affine = AffineRowProgram.Lower(
+                keys: chanceKeys,
+                kind: CellKind.Int,
+                program: program,
+                rowOrdinal: chance.RowOrdinal
+            );
+        }
+        if ((m_affine is not { } affine) || (affine.ReadsWholeRow && (m_host.Arena.CellCount(rowOrdinal: chance.RowOrdinal) != cells))) {
+            return false;
+        }
+
+        m_host.SearchPly = view.Ply;
+        m_host.Advance(
+            engineTick: view.EngineTick,
+            tick: view.Tick
+        );
+
+        var frame = new EvaluationFrame(reader: m_host);
+        var origin = chance.Outcomes.AsSpan(start: 0, length: cells);
+        var slopes = ((cells <= 64) ? stackalloc long[cells] : new long[cells]);
+
+        if (!affine.TryEvaluate(
+            frame: ref frame,
+            lower: chance.MinCellValues,
+            origin: origin,
+            slopes: slopes,
+            upper: chance.MaxCellValues,
+            value: out var value
+        )) {
+            return false;
+        }
+
+        var total = chance.TotalWeight;
+        var numerators = chance.ExpectedCellNumerators;
+        var sum = (((Int128)value) * total);
+
+        for (var cell = 0; (cell < cells); cell++) {
+            if (slopes[cell] != 0L) {
+                sum += (((Int128)slopes[cell]) * (numerators[cell] - (((Int128)origin[cell]) * total)));
+            }
+        }
+
+        weightedSum = sum;
+        totalWeight = total;
+
+        return true;
     }
     /// <inheritdoc/>
     public bool TryAdmit(ArenaSearchPlan plan, out string refusal) {

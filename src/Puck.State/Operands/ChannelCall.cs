@@ -88,8 +88,10 @@ public abstract record ChannelArgument {
 public static class ChannelSpelling {
     // The channels whose final argument is an infix expression, by how many plain arguments come before it.
     private static readonly Dictionary<string, int> ExpressionTail = new(comparer: StringComparer.Ordinal) {
+        ["bagOdds"] = 3,
         ["expr"] = 0,
         ["history"] = 1,
+        ["odds"] = 3,
     };
 
     /// <summary>Gets a value indicating whether a channel's argument at a position is an infix expression.</summary>

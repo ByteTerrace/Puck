@@ -64,7 +64,7 @@ public sealed class GpuDeviceCapabilitiesLawTests {
     [Fact]
     public void TheFieldsLeaveOutWhatTheBackendDoesNotReport() =>
         Assert.Equal(
-            expected: " backend=vulkan descriptor-sets=32 push-constant-bytes=256 stage.samplers=1 stage.uniform-buffers=2 stage.storage-buffers=3 stage.sampled-images=4 stage.storage-images=5 stage.resources=6",
+            expected: " backend=vulkan descriptor-sets=32 push-constant-bytes=256 stage.samplers=1 stage.uniform-buffers=2 stage.storage-buffers=3 stage.sampled-images=4 stage.storage-images=5 stage.resources=6 optional=none",
             actual: new GpuDeviceCapabilities(
                 Backend: "vulkan",
                 MaxBoundDescriptorSets: 32U,

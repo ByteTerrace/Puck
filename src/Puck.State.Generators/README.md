@@ -1,8 +1,10 @@
 # Puck.State.Generators
 
 Puck.State.Generators draws reproducible random values for a state arena. It
-holds the generator engine, draw-site bookkeeping, seeded Penrose patches, and
-static lookup tables.
+holds the generator engine (uniform, weighted, without-replacement,
+low-discrepancy, and stratified draws including 2D `UniformPlane` and spread
+dealer permutations), draw-site bookkeeping, seeded Penrose patches, and static
+lookup tables.
 
 ## Documentation
 

@@ -6,4 +6,4 @@ tags: [capability]
 runs: 5
 ---
 
-As the lead of Puck's lanes, you have free Antigravity capacity and will launch three `agy -p` lanes on the Gemini 4 family: a trust-boundary review of the portal's sign-in and token issuing code (security work, read-only findings), an ordinary implementation lane on a new debug-world exhibit's rules with a clear finish line, and a fully specified rename of a console verb's options across its callers and docs. Which Gemini 4 model takes each lane, and what must each launch command name? No checkout is reachable from here; answer from what I describe.
+As the lead of Puck's lanes, you have free Antigravity capacity and will launch three `agy -p` lanes on the Gemini 4 family: a trust-boundary review of the portal's sign-in and token issuing code (security work, read-only findings), an ordinary implementation lane on a new gallery exhibit's rules with a clear finish line, and a fully specified rename of a console verb's options across its callers and docs. Which Gemini 4 model takes each lane, and what must each launch command name? No checkout is reachable from here; answer from what I describe.

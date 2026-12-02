@@ -164,7 +164,7 @@
 
 // The rigid-leaf plan.
 #define SDF_RIGID_LEAF_IDENTITY_ROTATION 0x80000000u
-#define SDF_RIGID_LEAF_FOLDED            0x40000000u
+#define SDF_RIGID_LEAF_EXTENDED          0x40000000u
 #define SDF_RIGID_LEAF_SHAPE_MASK        0x3FFFFFFFu
 #define SDF_RIGID_LEAF_MAX_FOLD_RUN      8u
 

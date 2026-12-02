@@ -19,9 +19,9 @@ public sealed partial class SdfShadeProgram {
             }
             return cache;
         }
-        // The variable stands in the height's graph only: its key is no digest, so no lowered node shares it, and the
-        // differentiation replaces it with the point before any node leaves the gradient.
-        private static Node Variable(SdfShadeType type) => new(SdfShadeOp.Input, type, [], [], uint.MaxValue, $"variable:{((int)type)}");
+        // The variable stands in the height's graph only: its key is of a kind no op has, so no lowered node shares it, and
+        // the differentiation replaces it with the point before any node leaves the gradient.
+        private static Node Variable(SdfShadeType type) => new(SdfShadeOp.Input, type, [], [], uint.MaxValue, SdfStructuralKey.Of(immediate: uint.MaxValue, kind: uint.MaxValue, operands: [], type: ((uint)type), words: []));
 
         // A live gradient op carries its noise's value in its first lane, from the same evaluation: a lattice beside its
         // latticeGradient, a cell border beside its cellBorderGradient, and a cells channel (F1 or F2 - F1) beside that

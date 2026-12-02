@@ -797,6 +797,17 @@ ledge ahead of the commanded direction and a landing past it with the same proof
 the body on at the speed it was commanding, so a run carries over the edge. The anticipation and the pull are the
 avatar's pose over the action's `mantling` timer.
 
+An avatar module carries presentation programs and never world rules (the owner's ruling). Its programs read the body
+registers and dynamics rows it carries, plus whatever the host world shares for presentation (its clock, weather and
+audio). They run where the avatar is viewed, costed under the host's admission envelope, and write only presentation:
+pose easing, blinks, tracking, idle motion, foot placement for its own proportions. A host never runs a visiting
+avatar's program against its authoritative state, so its simulation and state hashes never depend on foreign code, and
+a host that admits no foreign programs still shows the avatar driven by its declared dynamics. What an action does to
+play stays with the host's controls: a module supplies an action's parameters and its animation, never its logic. If a
+feature later needs an avatar to carry state of its own between worlds (a charge, wear, a pet's hunger), the extension
+is a host opting in to rules that write only that avatar's own registers, while the host's rules decide what the state
+does in its world. Rules that write host state are not admitted from a module.
+
 ## Time dilation fields
 
 The owner's rulings:

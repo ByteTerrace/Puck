@@ -1,9 +1,11 @@
 ---
 max_turns: 10
 allowed_tools: [Read, Glob, Grep, Skill]
+tags: [capability]
+description: "sdf-authoring: a sagging braided cable between brackets is a sweep along an authored path, not a chain of spheres."
 ---
 
-i have two mounting brackets on this thing and i need a thick braided cable running between them that sags a bit in the middle. i was going to chain a bunch of capsules together but that seems dumb. heres the file (sweep-cable.puck), prototype 'subject'. whats the right way? give me the edited source.
+No checkout is mounted in this session. i have two mounting brackets on this thing and i need a thick braided cable running between them that sags a bit in the middle. i was going to chain a bunch of capsules together but that seems dumb. heres the file (sweep-cable.puck), prototype 'subject'. whats the right way? give me the edited source.
 
 ```puck
 schema: "puck.world.definition.v1"

@@ -1,6 +1,7 @@
 using CompiledExpressionToken = Puck.State.Rules.CompiledExpressionToken;
 using CompiledRule = Puck.State.Rules.CompiledRule;
 using RuleEvaluationOrder = Puck.State.Rules.RuleEvaluationOrder;
+using RulePinnedCell = Puck.State.Rules.RulePinnedCell;
 using RuleWorkBudget = Puck.State.Rules.RuleWorkBudget;
 using RuleWorkContributor = Puck.State.Rules.RuleWorkContributor;
 namespace Puck.World;
@@ -27,6 +28,7 @@ public readonly record struct WorldRuleWorkBudget(int RuleRows, int InteractionR
     /// <summary>Gets the units of the passes the host runs beside the rules: the flock affinities and the decision
     /// perception.</summary>
     public RuleWork HostWorkUnitsPerTick { get; init; }
+
     /// <summary>Gets the sheet's lines in the evaluation order's own order: one per rule of
     /// <see cref="RuleEvaluationOrder.Rules"/>, then one per interaction, so a host prices each compiled rule it runs
     /// from the line at its index.</summary>
@@ -35,6 +37,151 @@ public readonly record struct WorldRuleWorkBudget(int RuleRows, int InteractionR
     /// exclusion tree read; a time pricing tallies the same tree over the lines in time
     /// (<see cref="Puck.State.Rules.RuleCostCalibration.Price"/>).</summary>
     public IReadOnlyDictionary<(int RowOrdinal, CellKey Key), Puck.State.Rules.RuleCellWriters> Writers { get; init; } = new Dictionary<(int RowOrdinal, CellKey Key), Puck.State.Rules.RuleCellWriters>();
+
+    private static readonly RulePinnedCell[] EmptyDiscriminators = [];
+
+    /// <summary>Determines whether two work sheets carry identical budgets, contributor lines, and cell-writer sets.</summary>
+    /// <param name="other">The other budget.</param>
+    /// <returns><see langword="true"/> when every scalar, contributor line, and writer set agrees by value.</returns>
+    public bool Equals(WorldRuleWorkBudget other) {
+        if (
+            (RuleRows != other.RuleRows) ||
+            (InteractionRows != other.InteractionRows) ||
+            (EvaluationSlots != other.EvaluationSlots) ||
+            (WorkUnitsPerTick != other.WorkUnitsPerTick) ||
+            (FlockAffinityWorkUnitsPerTick != other.FlockAffinityWorkUnitsPerTick) ||
+            (DecisionImagePointsPerTick != other.DecisionImagePointsPerTick) ||
+            (DecisionGridBuildsPerTick != other.DecisionGridBuildsPerTick) ||
+            (DecisionGridPointsPerTick != other.DecisionGridPointsPerTick) ||
+            (WorstWorkUnitsPerTick != other.WorstWorkUnitsPerTick) ||
+            (HostWorkUnitsPerTick != other.HostWorkUnitsPerTick)
+        ) {
+            return false;
+        }
+
+        var leftLines = (RuleLines ?? []);
+        var rightLines = (other.RuleLines ?? []);
+
+        if (leftLines.Count != rightLines.Count) {
+            return false;
+        }
+
+        for (var index = 0; (index < leftLines.Count); index++) {
+            if (!ContributorsEqual(left: leftLines[index], right: rightLines[index])) {
+                return false;
+            }
+        }
+
+        var leftWriters = Writers;
+        var rightWriters = other.Writers;
+        var leftCount = (leftWriters?.Count ?? 0);
+        var rightCount = (rightWriters?.Count ?? 0);
+
+        if (leftCount != rightCount) {
+            return false;
+        }
+
+        if ((leftWriters is not null) && (rightWriters is not null) && (leftCount > 0)) {
+            foreach (var (key, leftSet) in leftWriters) {
+                if (
+                    !rightWriters.TryGetValue(key: key, value: out var rightSet) ||
+                    !WritersEqual(left: leftSet, lines: leftLines, right: rightSet)
+                ) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+    /// <inheritdoc/>
+    public override int GetHashCode() {
+        var hash = default(HashCode);
+
+        hash.Add(value: RuleRows);
+        hash.Add(value: InteractionRows);
+        hash.Add(value: EvaluationSlots);
+        hash.Add(value: WorkUnitsPerTick);
+        hash.Add(value: FlockAffinityWorkUnitsPerTick);
+        hash.Add(value: DecisionImagePointsPerTick);
+        hash.Add(value: DecisionGridBuildsPerTick);
+        hash.Add(value: DecisionGridPointsPerTick);
+        hash.Add(value: WorstWorkUnitsPerTick);
+        hash.Add(value: HostWorkUnitsPerTick);
+
+        if (RuleLines is { Count: > 0 } lines) {
+            hash.Add(value: lines.Count);
+            for (var index = 0; (index < lines.Count); index++) {
+                var line = lines[index];
+
+                hash.Add(value: (line with { Discriminators = EmptyDiscriminators }));
+                if (line.Discriminators is { Count: > 0 } discriminators) {
+                    hash.Add(value: discriminators.Count);
+                    for (var pin = 0; (pin < discriminators.Count); pin++) {
+                        hash.Add(value: discriminators[pin]);
+                    }
+                }
+            }
+        }
+
+        if (Writers is { Count: > 0 } writers) {
+            var folded = 0;
+
+            foreach (var (key, set) in writers) {
+                folded ^= ((set is null)
+                    ? key.GetHashCode()
+                    : HashCode.Combine(value1: key, value2: set.Total, value3: set.Between(high: 0L, low: 0L)));
+            }
+
+            hash.Add(value: writers.Count);
+            hash.Add(value: folded);
+        }
+
+        return hash.ToHashCode();
+    }
+
+    private static bool ContributorsEqual(RuleWorkContributor left, RuleWorkContributor right) {
+        if ((left with { Discriminators = right.Discriminators }) != right) {
+            return false;
+        }
+
+        var leftPins = (left.Discriminators ?? EmptyDiscriminators);
+        var rightPins = (right.Discriminators ?? EmptyDiscriminators);
+
+        if (leftPins.Count != rightPins.Count) {
+            return false;
+        }
+
+        for (var index = 0; (index < leftPins.Count); index++) {
+            if (leftPins[index] != rightPins[index]) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+    private static bool WritersEqual(Puck.State.Rules.RuleCellWriters? left, Puck.State.Rules.RuleCellWriters? right, IReadOnlyList<RuleWorkContributor> lines) {
+        if (ReferenceEquals(objA: left, objB: right)) {
+            return true;
+        }
+        if ((left is null) || (right is null)) {
+            return false;
+        }
+        if ((left.Total != right.Total) || (left.Between(high: 0L, low: 0L) != right.Between(high: 0L, low: 0L))) {
+            return false;
+        }
+
+        for (var index = 0; (index < lines.Count); index++) {
+            var order = lines[index].Order;
+
+            if ((order >= 0L) && (left.Between(high: (order + 1L), low: order) != right.Between(high: (order + 1L), low: order))) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     internal static IReadOnlyList<(string Rule, string Cell)> ContradictoryGates(CompiledRule[] rules, StateCatalog catalog) {
         var result = new List<(string, string)>();
 
@@ -108,6 +255,7 @@ public readonly record struct WorldRuleWorkBudget(int RuleRows, int InteractionR
             interactions: interactions,
             order: order
         ));
+
         var (slots, work) = RuleWorkBudget.Tally(
             contributors: lines,
             writers: writers
@@ -330,6 +478,7 @@ public readonly record struct WorldRuleWorkBudget(int RuleRows, int InteractionR
             $"radius={radius:0.###}, smallest solid-kit footprint={footprint} -> floor(((R+r)/r)^2)={packed}, clamped to population {capacity}"
         );
     }
+
     /// <summary>Returns the occupants a rule's <c>forEach: region(...)</c> sweep is priced at, with the terms that
     /// produced it: the region's authored <see cref="WorldPlacementRegion.Capacity"/>, or the most carriers that fit
     /// it (<see cref="RegionCapacityBound"/>), clamped to the population capacity.</summary>
@@ -408,8 +557,8 @@ public readonly record struct WorldRuleWorkBudget(int RuleRows, int InteractionR
 
         return [.. new SortedSet<int>(collection: ordinals.Where(predicate: static ordinal => (ordinal >= 0)))
             .Select(selector: ordinal => (Ordinal: ordinal, Row: context.FindRowAt(rowOrdinal: ordinal)))
-            .Where(predicate: entry => (entry.Row is { Capacity: null, Shape: (RowShape.Keyed or RowShape.Ordered), Generated: false }) &&
-                (context.RowCapacity(rowOrdinal: entry.Ordinal) >= StateCapacity.MaxCellsPerRow))
+            .Where(predicate: entry => ((entry.Row is { Capacity: null, Shape: (RowShape.Keyed or RowShape.Ordered), Generated: false }) &&
+                (context.RowCapacity(rowOrdinal: entry.Ordinal) >= StateCapacity.MaxCellsPerRow)))
             .Select(selector: static entry => entry.Row!.Name.Value)];
     }
     /// <summary>Describes why one contributor's multiplier is what it is — the forEach row's capacity, the

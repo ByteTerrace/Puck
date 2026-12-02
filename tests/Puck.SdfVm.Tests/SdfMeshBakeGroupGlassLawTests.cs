@@ -25,11 +25,13 @@ public sealed class SdfMeshBakeGroupGlassLawTests {
         // Four static instances each asking to bake with the one before: opaque, glass, opaque, opaque.
         var materials = new[] { opaque, glass, opaque, opaque };
 
+        _ = builder.BeginBakeUnion();
         for (var index = 0; (index < materials.Length); index++) {
-            _ = builder.BeginInstance(bakesWithPrevious: (index > 0), boundCenter: new Vector3(x: index, y: 0f, z: 0f), boundRadius: 0.6f)
+            _ = builder.BeginInstance(boundCenter: new Vector3(x: index, y: 0f, z: 0f), boundRadius: 0.6f)
                 .ResetPoint().Translate(offset: new Vector3(x: index, y: 0f, z: 0f)).Sphere(material: materials[index], radius: 0.5f)
                 .EndInstance();
         }
+        _ = builder.EndBakeUnion();
 
         var groups = Plan(program: builder.Build());
 

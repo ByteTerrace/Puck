@@ -161,6 +161,7 @@ public sealed class WorkCountingLawTests {
                 "gpu.lights.faces",
                 "gpu.shade.operations",
                 "gpu.environment.lookups",
+                "gpu.lights.without-response",
             ],
             actual: GpuWork.SubmissionKinds.ToArray().Select(selector: kind => kind.Name)
         );
@@ -178,11 +179,11 @@ public sealed class WorkCountingLawTests {
             actual: GpuWork.LifetimeKinds.ToArray().Select(selector: kind => kind.Name)
         );
         Assert.Same(expected: GpuWork.Dispatches, actual: GpuWork.SubmissionKinds[0]);
-        Assert.Same(expected: GpuWork.EnvironmentLookups, actual: GpuWork.SubmissionKinds[^1]);
+        Assert.Same(expected: GpuWork.LightsWithoutResponse, actual: GpuWork.SubmissionKinds[^1]);
         Assert.Equal(
             expected: [GpuWork.MarchSteps, GpuWork.TexelsWritten, GpuWork.SkyEvaluations, GpuWork.SkyHashes, GpuWork.SkyTextureLoads,
                 GpuWork.ShapesEvaluated, GpuWork.ShapeGradients, GpuWork.MeshHitsRejected, GpuWork.LightsVisited, GpuWork.FaceLightsVisited,
-                GpuWork.ShadeOperations, GpuWork.EnvironmentLookups],
+                GpuWork.ShadeOperations, GpuWork.EnvironmentLookups, GpuWork.LightsWithoutResponse],
             actual: GpuWork.KernelKinds.ToArray()
         );
     }

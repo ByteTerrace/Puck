@@ -171,6 +171,15 @@ public abstract record StateRowShape(
             1,
             StateTally.MaxCapacity
         )),
+        StateDomain.Window window => StateWindow.CellCount(
+            capacity: Math.Clamp(
+                max: StateWindow.MaxCapacity(monoid: window.Monoid, timed: (window.Ticks > 0L)),
+                min: 1,
+                value: window.Capacity
+            ),
+            monoid: window.Monoid,
+            timed: (window.Ticks > 0L)
+        ),
         StateDomain.KeysOf or StateDomain.CellsOf => ((Capacity is { } linked)
         ? Math.Clamp(
             max: StateCapacity.MaxCellsPerRow,

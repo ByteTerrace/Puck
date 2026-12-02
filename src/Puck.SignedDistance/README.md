@@ -10,7 +10,10 @@ compiled programs and fixed march budgets. These counts carry no cycle price.
 `Puck.SignedDistance.Illumination` holds the indirect-light controls the frame
 carries (`SdfIndirectTier`, `SdfIndirectSources`, `SdfIndirectGains`) and the
 octahedral direction mapping the sky environment map uses (`SdfOctahedral`).
-A program is a field joined to an appearance (`SdfProgram.Of`). The field
+A program is a field joined to an appearance (`SdfProgram.Of`). Every field
+enters through one door, `SdfFieldGraph.Admit`, which keys the emission's rows
+(`SdfStructuralKey`), rewrites it to its canonical form and generates the
+schedule the program packs, so equivalent spellings make one program. The field
 constructor derives every word the field interpreter reads (`SdfProgram.FieldWords`)
 from the field's inputs and the appearance's outline (`SdfAppearanceOutline`: the
 material count, the glass materials, the declared screens) alone; `SdfAppearance`

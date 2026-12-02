@@ -95,7 +95,7 @@ public sealed partial class SdfFieldDeviceLawTests {
             var results = Run(kernel: Kernel(extension: extension), legs: [new SdfFieldLeg(Distances: references, Materials: [], Name: name, Words: program.CopyWords())], points: points, services: services);
 
             for (var index = 0; (index < points.Length); index++) {
-                var device = (results[index].X / results[index].Z);
+                var device = results[index].X;
                 var miss = MathF.Abs(x: (device - references[index]));
 
                 // Each carrier rounds the same expression: Q48.16 to 2⁻¹⁶ per step, float to a few ulps of the value.
