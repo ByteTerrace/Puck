@@ -14,7 +14,10 @@ public sealed class DoorAnalyzerTests {
     // The holders, compiled from their sources into an assembly a subject references as a project references Puck.State.
     private static readonly MetadataReference State = Emit(
         assemblyName: "Puck.State",
-        references: [],
+        references: [
+            MetadataReference.CreateFromFile(path: typeof(Puck.Maths.FixedQ4816).Assembly.Location),
+            MetadataReference.CreateFromFile(path: typeof(Puck.Abstractions.Memory.ArrayCapacity).Assembly.Location),
+        ],
         sources: [.. typeof(DoorAnalyzerTests).Assembly.GetManifestResourceNames()
             .Where(predicate: static name => name.Contains(value: "DoorSources", comparisonType: StringComparison.Ordinal))
             .Select(selector: static name => new SourceFile(Name: name, Text: ReadResource(name: name)))]

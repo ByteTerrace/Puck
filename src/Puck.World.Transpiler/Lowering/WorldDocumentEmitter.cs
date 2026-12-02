@@ -435,9 +435,14 @@ public static partial class WorldDocumentEmitter {
                         break;
                     }
 
+                    var holderContext = DocumentLowering.MemberContext(scope: scope);
+
+                    if ((holderContext is null) && (propNode.Name == "scatter") && (scope.Annotations.GetValueOrDefault(key: PlacementRowKey) is true)) {
+                        holderContext = typeof(WorldPlacement);
+                    }
                     var lowered = DocumentLowering.LowerMember(
                         fieldKey: propNode.Name,
-                        holder: DocumentLowering.MemberContext(scope: scope),
+                        holder: holderContext,
                         holderName: null,
                         memberName: propNode.Name,
                         scope: scope,
@@ -456,7 +461,7 @@ public static partial class WorldDocumentEmitter {
                     ) {
                         for (var index = 0; (index < authored.Elements.Count); ++index) {
                             scope.SourceMap?.Register(
-                                jsonPointer: DocumentJsonPointer.Child(index: offset + index, pointer: childPointer),
+                                jsonPointer: DocumentJsonPointer.Child(index: (offset + index), pointer: childPointer),
                                 span: authored.Elements[index].Span
                             );
                         }
@@ -630,7 +635,7 @@ public static partial class WorldDocumentEmitter {
                 }
 
             default:
-                ReportUnrecognizedSectionStatement(section: "document", admitted: "document members and described constructs", stmt: statement, scope: scope);
+                ReportUnrecognizedSectionStatement(admitted: "document members and described constructs", scope: scope, section: "document", stmt: statement);
                 break;
         }
     }
@@ -640,12 +645,12 @@ public static partial class WorldDocumentEmitter {
         var id = block.Identifier;
 
         if (TryLowerCompositionEndpointBlock(block: block, parent: parent, scope: scope)) { return; }
-        if (id == "presenting" && ReferenceEquals(parent, scope.Annotations.GetValueOrDefault("WorldDocumentRoot"))) {
-            LowerRowGroup(block, parent, scope, "presentationFrame", PresentationRows);
+        if ((id == "presenting") && ReferenceEquals(objA: parent, objB: scope.Annotations.GetValueOrDefault(key: "WorldDocumentRoot"))) {
+            LowerRowGroup(block: block, member: "presentationFrame", parent: parent, paths: PresentationRows, scope: scope);
             return;
         }
         if ((id == "group") && (block.Target is null) && (scope.Annotations.GetValueOrDefault(key: PrototypeRowKey) is true)) {
-            LowerRowGroup(block, parent, scope, "group", ShapeRows);
+            LowerRowGroup(block: block, member: "group", parent: parent, paths: ShapeRows, scope: scope);
             return;
         }
 
@@ -657,6 +662,10 @@ public static partial class WorldDocumentEmitter {
         );
 
         var position = scope.Vocabulary.MemberContext(context: DocumentLowering.MemberContext(scope: scope), memberName: id);
+
+        if ((position is null) && (id == "scatter") && (block.Name is null) && (block.Target is null) && (block.NameExpression is null) && (scope.Annotations.GetValueOrDefault(key: PlacementRowKey) is true)) {
+            position = typeof(WorldPlacementScatter);
+        }
 
         // A section holding only its rows has one spelling, the array of them.
         if (
@@ -741,6 +750,23 @@ public static partial class WorldDocumentEmitter {
         });
 
         if (lowered) {
+            return;
+        }
+
+        if ((position is Type spatialType) && (spatialType == typeof(Puck.SignedDistance.SdfSpatialProgramDefinition))) {
+            var oldPointerSpatial = scope.CurrentPointer;
+
+            scope.CurrentPointer = blockPointer;
+            var spatialJson = WorldSpatialLowering.LowerBlock(block: block, scope: scope);
+
+            scope.CurrentPointer = oldPointerSpatial;
+            DocumentLowering.AssignMember(
+                key: id,
+                scope: scope,
+                span: block.Span,
+                target: parent,
+                value: spatialJson
+            );
             return;
         }
 
@@ -1022,33 +1048,35 @@ public static partial class WorldDocumentEmitter {
     // reach only its own members (CreationStampEmitter.GroupRuns). A shape that names a group of its own keeps it.
     private static readonly string[][] ShapeRows = [["shapes"]];
     private static readonly string[][] PresentationRows = [["placements"], ["screens"], ["looks"], ["render", "lighting", "lights"]];
+
     private static JsonArray? GroupRows(JsonObject root, string[] path) {
         JsonNode? node = root;
-        foreach (var name in path) { node = (node as JsonObject)?[name]; }
-        return node as JsonArray ?? (node as JsonObject)?["rows"] as JsonArray;
-    }
 
+        foreach (var name in path) { node = (node as JsonObject)?[name]; }
+        return ((node as JsonArray) ?? ((node as JsonObject)?["rows"] as JsonArray));
+    }
     private static void LowerRowGroup(BlockNode block, JsonObject parent, DocumentScope scope, string member, string[][] paths) {
         var name = DocumentLowering.ResolveBlockName(block: block, scope: scope);
+
         if (name is not { Length: > 0 }) {
             scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.InvalidValue, message: $"'{block.Identifier}' requires a name.", span: block.Span);
             return;
         }
-        var starts = Array.ConvertAll(paths, path => GroupRows(parent, path)?.Count ?? 0);
-        LowerMembers(block, parent, scope);
-        for (var i = 0; i < paths.Length; i++) {
+        var starts = Array.ConvertAll(array: paths, converter: path => (GroupRows(path: path, root: parent)?.Count ?? 0));
+
+        LowerMembers(block: block, parent: parent, scope: scope);
+        for (var i = 0; (i < paths.Length); i++) {
             if (GroupRows(parent, paths[i]) is not { } rows) { continue; }
-            for (var row = starts[i]; row < rows.Count; row++) {
-                if (rows[row] is JsonObject item && !item.ContainsKey(member)) { item[member] = name; }
+            for (var row = starts[i]; (row < rows.Count); row++) {
+                if ((rows[row] is JsonObject item) && !item.ContainsKey(propertyName: member)) { item[member] = name; }
             }
         }
     }
-
     private static void LowerMembers(BlockNode block, JsonObject parent, DocumentScope scope) {
         var active = scope;
+
         foreach (var statement in block.Statements) {
-            if (statement is LetNode binding) { active = DocumentLowering.BindLocalLet(binding: binding, scope: active); }
-            else { ProcessStatement(statement, parent, active); }
+            if (statement is LetNode binding) { active = DocumentLowering.BindLocalLet(binding: binding, scope: active); } else { ProcessStatement(scope: active, statement: statement, target: parent); }
         }
     }
     private static JsonObject LowerBlockToObject(BlockNode block, DocumentScope scope) {
@@ -1065,7 +1093,8 @@ public static partial class WorldDocumentEmitter {
         }
 
         var obj = new JsonObject();
-        LowerMembers(block, obj, scope);
+
+        LowerMembers(block: block, parent: obj, scope: scope);
         return obj;
     }
     private static JsonNode? LowerExpression(ExpressionNode expr, DocumentScope scope, string? fieldKey = null) =>
@@ -1233,7 +1262,7 @@ public static partial class WorldDocumentEmitter {
 
         // The placeholder is a generated name, `arg$<n>`, so no name a document declares can be one; the only names
         // it must step around are the placeholders an enclosing expansion already stands in the catalogs.
-        var occupied = scope.Annotations.GetValueOrDefault("DeclaredRows") as ImmutableHashSet<string>.Builder;
+        var occupied = (scope.Annotations.GetValueOrDefault(key: "DeclaredRows") as ImmutableHashSet<string>.Builder);
 
         string placeholder;
         var ordinal = replacements.Count;
@@ -1275,6 +1304,7 @@ public static partial class WorldDocumentEmitter {
                 var sourceIndex = 0;
 
                 var items = expandedArray.ToArray();
+
                 expandedArray.Clear();
                 foreach (var item in items) {
                     var targetIndex = targetArray.Count;

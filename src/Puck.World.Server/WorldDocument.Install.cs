@@ -41,7 +41,6 @@ public sealed partial class WorldDocument {
         /// moves grants or admission) instead of applying the candidate's change to it.</summary>
         public bool ResetAuthority { get; init; }
     }
-
     /// <summary>A candidate the one install door staged: every refusal has run, nothing live has changed, and the addon
     /// and machine hosts hold the plans they prepared for it. <see cref="CommitInstall"/> installs it, and disposal
     /// releases whichever plan no host committed.</summary>
@@ -90,6 +89,7 @@ public sealed partial class WorldDocument {
             if (m_addonCommitted) { host.Addons!.Finish(plan: AddonPlan!); }
             if (m_machineCommitted) { host.Machines.Finish(plan: MachinePlan!); }
         }
+
         /// <summary>Releases each plan no host committed. A committed plan is its host's, which
         /// <see cref="FinishInstall"/> finishes.</summary>
         public void Dispose() {
@@ -117,7 +117,6 @@ public sealed partial class WorldDocument {
         host.Commit(plan: plan);
         host.Finish(plan: plan);
     }
-
     /// <summary>Stages a candidate's install: the one door a mutation, a whole-document rebuild and a full undo run
     /// every refusal of an install through, in one order, before anything live changes.</summary>
     /// <remarks>The order is the cheap capacity checks (the boot-reserved face screens, the render envelope's fit, the
@@ -178,7 +177,7 @@ public sealed partial class WorldDocument {
                 }
             }
             if (!products.Machines.IsEmpty) {
-                if (!TryPrepareMachines(admission: request.Admission, candidate: hosted, current: request.Current, inputs: out var preparedMachines, plan: out machinePlan, reason: out var machineReason)) {
+                if (!TryPrepareMachines(admission: request.Admission, candidate: hosted, current: request.Current, inputs: out var preparedMachines, plan: out machinePlan, reason: out var machineReason, reload: (request.Rebuild == WorldRebuildKind.Reload))) {
                     reason = $"screen machine {(machineReason ?? "preparation refused")}";
                     return false;
                 }
@@ -191,7 +190,7 @@ public sealed partial class WorldDocument {
                 return false;
             }
 
-            stage = new DocumentStage(request: in request, authority: authority!, solids: solids) {
+            stage = new DocumentStage(authority: authority!, request: in request, solids: solids) {
                 AddonPlan = addonPlan,
                 Contention = contention,
                 MachinePlan = machinePlan,
@@ -206,7 +205,6 @@ public sealed partial class WorldDocument {
             }
         }
     }
-
     /// <summary>Installs a staged candidate: adopts its solid field, swaps the live definition and rebuilds what the
     /// install's kind rebuilds, repaints or restarts the field lattices, then commits the addon host's plan and the
     /// machine host's, in that order. Nothing here refuses, and every exit releases whichever plan no host
@@ -260,14 +258,12 @@ public sealed partial class WorldDocument {
             stage.Dispose();
         }
     }
-
     /// <summary>Finishes the plans <see cref="CommitInstall"/> committed, addons then machines: registration,
     /// disclosure narration and the disposal of what the install superseded. Runs after the caller published its own
     /// record of the change and after the candidate's grants installed, so a host's narration reads the live grant
     /// table and nothing it does can still be unwound.</summary>
     /// <param name="stage">The committed stage.</param>
     internal void FinishInstall(DocumentStage stage) => stage.Finish(host: Host);
-
     /// <summary>Reinstalls the definition a replay's starting checkpoint was captured under, with its solid field, when
     /// the run edited its configuration since. It is a step of that checkpoint's restore, not an install of its own:
     /// the restore that follows replaces the arena and every host's state, and the caller refused everything the
@@ -278,7 +274,7 @@ public sealed partial class WorldDocument {
     /// <param name="solids">The solid field built for it.</param>
     /// <param name="solidRevision">The captured solid field revision.</param>
     internal void InstallReplayStart(WorldDefinition definition, WorldRuleCompilation compilation, WorldGrants.PreparedAuthorityTransition authority, WorldSolidField? solids, int solidRevision) {
-        RestoreSolidField(solids: solids, revision: solidRevision);
+        RestoreSolidField(revision: solidRevision, solids: solids);
         Install(
             arena: null,
             authority: authority,
@@ -289,7 +285,6 @@ public sealed partial class WorldDocument {
             rebuildKind: null
         );
     }
-
     /// <summary>Prepares the arena an install of a document's state whole adopts: none when the install reloads the
     /// live arena in place, otherwise a replacement born with the whole document.</summary>
     /// <param name="candidate">The document whose state installs whole.</param>

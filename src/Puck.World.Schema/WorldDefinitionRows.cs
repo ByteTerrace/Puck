@@ -6,7 +6,7 @@ namespace Puck.World;
 /// <summary>Resolves stable row names in world-definition collections.</summary>
 public static class WorldDefinitionRows {
     /// <summary>Resolves one mounted addon declaration by its stable name without a per-read closure.</summary>
-    public static WorldAddonRow? FindAddon(IReadOnlyList<WorldAddonRow>? rows, string name) => WorldRowKeys.Addons.Find(rows, name);
+    public static WorldAddonRow? FindAddon(IReadOnlyList<WorldAddonRow>? rows, string name) => WorldRowKeys.Addons.Find(key: name, rows: rows);
     /// <summary>Enumerates every declared reference to a <c>curves</c> row across the document: a camera's own rig and
     /// the world's <c>views.seatRig</c> <c>path</c> op (<c>Section</c> <c>"cameras"</c>), plus
     /// whatever a body-motion program's <c>curve</c> target source contributes (<c>"follows"</c>) — the one walk both
@@ -65,6 +65,14 @@ public static class WorldDefinitionRows {
             if (placement.Deal?.Variants?.Map is { } variants) {
                 foreach (var (cell, prototype) in variants) {
                     yield return ("placements", $"placements.{placement.Id}.deal.variants.map['{cell}']", prototype);
+                }
+            }
+
+            if (placement.Scatter?.Variants is { } scatterVariants) {
+                for (var index = 0; (index < scatterVariants.Count); index++) {
+                    if (scatterVariants[index] is { } variant) {
+                        yield return ("placements", $"placements.{placement.Id}.scatter.variants[{index}].prototypeId", variant.PrototypeId);
+                    }
                 }
             }
         }
@@ -176,12 +184,12 @@ public static class WorldDefinitionRows {
     /// <param name="creations">The section's creations.</param>
     /// <param name="id">The creation id to find.</param>
     /// <returns>The creation, or <see langword="null"/> when the section declares none by that id.</returns>
-    public static WorldPrototype? FindCreation(IReadOnlyList<WorldPrototype>? creations, string id) => WorldRowKeys.Creations.Find(creations, id);
+    public static WorldPrototype? FindCreation(IReadOnlyList<WorldPrototype>? creations, string id) => WorldRowKeys.Creations.Find(key: id, rows: creations);
     /// <summary>Finds a curves row by stable name.</summary>
     /// <param name="curves">The section's curve rows.</param>
     /// <param name="name">The curve row name to find.</param>
     /// <returns>The row, or <see langword="null"/> when the section declares none by that name.</returns>
-    public static WorldCurveRow? FindCurve(IReadOnlyList<WorldCurveRow>? curves, string name) => WorldRowKeys.Curves.Find(curves, name);
+    public static WorldCurveRow? FindCurve(IReadOnlyList<WorldCurveRow>? curves, string name) => WorldRowKeys.Curves.Find(key: name, rows: curves);
     /// <summary>Finds a destinations row by stable name — the primitive a portal facet's <c>destination</c> resolves
     /// against (see <see cref="WorldPlacementPortal.Destination"/>).</summary>
     /// <param name="destinations">The section's destinations, or <see langword="null"/> for a document declaring none.</param>
@@ -196,22 +204,22 @@ public static class WorldDefinitionRows {
     /// <param name="kits">The section's kits.</param>
     /// <param name="name">The kit name to find.</param>
     /// <returns>The kit, or <see langword="null"/> when the section declares none by that name.</returns>
-    public static WorldKit? FindKit(IReadOnlyList<WorldKit>? kits, string name) => WorldRowKeys.Kits.Find(kits, name);
+    public static WorldKit? FindKit(IReadOnlyList<WorldKit>? kits, string name) => WorldRowKeys.Kits.Find(key: name, rows: kits);
     /// <summary>Finds a <c>machines</c> row by stable name.</summary>
     /// <param name="machines">The section's machines.</param>
     /// <param name="name">The machine name to find.</param>
     /// <returns>The machine, or <see langword="null"/> when the section declares none by that name.</returns>
-    public static WorldMachine? FindMachine(IReadOnlyList<WorldMachine>? machines, string name) => WorldRowKeys.Machines.Find(machines, name);
+    public static WorldMachine? FindMachine(IReadOnlyList<WorldMachine>? machines, string name) => WorldRowKeys.Machines.Find(key: name, rows: machines);
     /// <summary>Finds a <c>views.graphs</c> row by stable name.</summary>
     /// <param name="graphs">The section's graph rows.</param>
     /// <param name="name">The graph row name to find.</param>
     /// <returns>The row, or <see langword="null"/> when the section declares none by that name.</returns>
-    public static WorldViewGraph? FindGraph(IReadOnlyList<WorldViewGraph>? graphs, string name) => WorldRowKeys.ViewGraphs.Find(graphs, name);
+    public static WorldViewGraph? FindGraph(IReadOnlyList<WorldViewGraph>? graphs, string name) => WorldRowKeys.ViewGraphs.Find(key: name, rows: graphs);
     /// <summary>Finds a placement by stable id.</summary>
     /// <param name="placements">The section's placements.</param>
     /// <param name="id">The placement id to find.</param>
     /// <returns>The placement, or <see langword="null"/> when the section declares none by that id.</returns>
-    public static WorldPlacement? FindPlacement(IReadOnlyList<WorldPlacement>? placements, string id) => WorldRowKeys.Placements.Find(placements, id);
+    public static WorldPlacement? FindPlacement(IReadOnlyList<WorldPlacement>? placements, string id) => WorldRowKeys.Placements.Find(key: id, rows: placements);
     /// <summary>Finds a placement's declared face by name — the primitive a
     /// <see cref="WorldPlacementPortal.Counterpart"/> resolves its face half against (see
     /// <see cref="WorldPortalCounterpart"/>), and every other placement/face reader (<c>world.portals</c>,
@@ -269,12 +277,14 @@ public static class WorldDefinitionRows {
         name: name,
         rows: rows
     );
+
     /// <summary>The most kit rows a world declares: a body carries its kit row's index in one byte, on the snapshot and
     /// in the population.</summary>
     public const int MaxKitRows = (byte.MaxValue + 1);
     /// <summary>The most look rows a world declares: a body carries its look row's index in sixteen bits, on the
     /// snapshot and in the population.</summary>
     public const int MaxLookRows = (ushort.MaxValue + 1);
+
     /// <summary>Resolves an entity's look row: <paramref name="rows"/> indexed at <paramref name="index"/>, or the
     /// implicit single catalog look (<see cref="WorldLook.Implicit"/>) when the world authors no <c>looks</c>
     /// section, or for an index no declared row covers.</summary>

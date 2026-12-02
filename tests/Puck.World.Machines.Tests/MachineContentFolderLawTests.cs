@@ -38,7 +38,7 @@ public sealed class MachineContentFolderLawTests {
 
         public byte[] NewChallenge() => [];
         public byte[] Prove(ReadOnlySpan<byte> challenge) => throw new NotSupportedException();
-        public ValueTask<VerifiedPeerIdentity?> VerifyAsync(ReadOnlyMemory<byte> challenge, ReadOnlyMemory<byte> proof, CancellationToken ct) => new((VerifiedPeerIdentity?)null);
+        public ValueTask<VerifiedPeerIdentity?> VerifyAsync(ReadOnlyMemory<byte> challenge, ReadOnlyMemory<byte> proof, CancellationToken ct) => new(result: ((VerifiedPeerIdentity?)null));
     }
 
     private const string Mirror = "../carts/mirror.cgb.cartridge.json";
@@ -304,11 +304,11 @@ public sealed class MachineContentFolderLawTests {
             Assert.Contains(expectedSubstring: "present=false files=0", actualString: listed.Output);
             Assert.Contains(expectedSubstring: "present=true files=0", actualString: listed.Output);
             Assert.Contains(expectedSubstring: "| mirror.cgb.cartridge.json folder=../carts mounted=true", actualString: listed.Output);
-            Assert.Contains(expectedSubstring: "| gun.cgb.cartridge.json folder=../carts mounted=false |", actualString: listed.Output);
+            Assert.Contains(expectedSubstring: "| gun.cgb.cartridge.json folder=../carts mounted=false title=1 |", actualString: listed.Output);
             // A raw image is admitted by its header, whatever its extension; the rest are refused with the reason.
-            Assert.Contains(expectedSubstring: "| plain.rom folder=../local mounted=false |", actualString: listed.Output);
+            Assert.Contains(expectedSubstring: "| plain.rom folder=../local mounted=false title=6 |", actualString: listed.Output);
             Assert.Contains(expectedSubstring: "| banked.rom folder=../local mounted=false refused=\"cartridge type 0x20 names a mapper the machine does not implement\"", actualString: listed.Output);
-            Assert.Contains(expectedSubstring: "| source.cgb.puck folder=../carts mounted=false |", actualString: listed.Output);
+            Assert.Contains(expectedSubstring: "| source.cgb.puck folder=../carts mounted=false title=4 |", actualString: listed.Output);
             Assert.Contains(expectedSubstring: "| short.rom folder=../junk mounted=false refused=\"the image is 64 bytes, shorter than its 0x150-byte header\"", actualString: listed.Output);
             Assert.Contains(expectedSubstring: "| notes.txt folder=../junk mounted=false refused=", actualString: listed.Output);
 

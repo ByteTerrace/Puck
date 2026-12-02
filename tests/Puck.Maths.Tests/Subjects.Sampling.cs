@@ -11,7 +11,7 @@ internal static partial class Subjects {
                 var quotient = BigInteger.DivRem(dividend: (((BigInteger)word) * bound), divisor: (BigInteger.One << 32), remainder: out var remainder);
                 var expected = (remainder >= ((BigInteger.One << 32) % bound));
 
-                if ((BoundedRandomSampling.TryMap(exclusiveHigh: bound, value: out var actual, word: word) != expected) || (expected && actual != quotient)) {
+                if ((BoundedRandomSampling.TryMap(exclusiveHigh: bound, value: out var actual, word: word) != expected) || (expected && (actual != quotient))) {
                     return $"word {word}, bound {bound}: acceptance or exact quotient differs";
                 }
             }
@@ -36,30 +36,31 @@ internal static partial class Subjects {
     public static string? BoundedBudgetedRejection() {
         // Bound 2147483649 has rejection threshold 2^31 - 1: word 0 (low product 0) is rejected, word 5 is accepted as 2.
         var rejected = 0U;
-        var source = new ScriptedWords([rejected, rejected, 5U]);
+        var source = new ScriptedWords(words: [rejected, rejected, 5U]);
 
         if (!BoundedRandomSampling.TrySampleRange(maxAttempts: 4, maximum: 2147483648U, minimum: 0U, reason: out var reason, source: ref source, value: out var value, word: out var word, words: out var words) || (words != 3) || (word != 5U) || (value != 2U)) { return $"scripted rejection: {value}, {word}, {words}, '{reason}'"; }
 
-        source = new ScriptedWords([rejected, rejected, rejected]);
+        source = new ScriptedWords(words: [rejected, rejected, rejected]);
         if (BoundedRandomSampling.TrySampleRange(maxAttempts: 2, maximum: 2147483648U, minimum: 0U, reason: out reason, source: ref source, value: out _, word: out _, words: out words) || (words != 2) || (reason != BoundedRandomSampling.ExhaustedReason)) { return $"budget exhaustion: {words}, '{reason}'"; }
 
-        source = new ScriptedWords([]);
+        source = new ScriptedWords(words: []);
         if (BoundedRandomSampling.TrySampleRange(maxAttempts: 2, maximum: 7U, minimum: 0U, reason: out reason, source: ref source, value: out _, word: out _, words: out words) || (words != 0) || (reason != "script ended")) { return $"source refusal: {words}, '{reason}'"; }
 
-        source = new ScriptedWords([0x12345678U]);
+        source = new ScriptedWords(words: [0x12345678U]);
         if (!BoundedRandomSampling.TrySampleRange(maxAttempts: 1, maximum: uint.MaxValue, minimum: 0U, reason: out reason, source: ref source, value: out value, word: out _, words: out words) || (value != 0x12345678U) || (words != 1)) { return "full-width range is not the raw word"; }
 
         // A 73-bit bound draws three words per candidate, masks to 73 bits, and rejects a candidate at or past the bound.
-        var bound = (UInt128.One << 72) + 5U;
-        source = new ScriptedWords([0xFFFFFFFFU, 0xFFFFFFFFU, 0xFFFFFFFFU, 1U, 2U, 1U]);
+        var bound = ((UInt128.One << 72) + 5U);
+
+        source = new ScriptedWords(words: [0xFFFFFFFFU, 0xFFFFFFFFU, 0xFFFFFFFFU, 1U, 2U, 1U]);
         if (!BoundedRandomSampling.TrySampleWide(exclusiveHigh: bound, maxAttempts: 4, reason: out reason, source: ref source, value: out var wide, words: out words)) { return $"wide draw refused: '{reason}'"; }
         // The first candidate (3 words, masked to 73 bits) is >= bound; the second is (1 << 64) | (2 << 32) | 1.
         if ((words != 6) || (wide != ((UInt128.One << 64) | (((UInt128)2U) << 32) | 1U))) { return $"wide draw: {wide}, {words}"; }
 
-        source = new ScriptedWords([0xFFFFFFFFU, 0xFFFFFFFFU, 0xFFFFFFFFU, 0xFFFFFFFFU, 0xFFFFFFFFU, 0xFFFFFFFFU]);
+        source = new ScriptedWords(words: [0xFFFFFFFFU, 0xFFFFFFFFU, 0xFFFFFFFFU, 0xFFFFFFFFU, 0xFFFFFFFFU, 0xFFFFFFFFU]);
         if (BoundedRandomSampling.TrySampleWide(exclusiveHigh: bound, maxAttempts: 2, reason: out reason, source: ref source, value: out _, words: out words) || (words != 6) || (reason != BoundedRandomSampling.ExhaustedReason)) { return $"wide exhaustion: {words}, '{reason}'"; }
 
-        source = new ScriptedWords([0xFFFFFFFFU]);
+        source = new ScriptedWords(words: [0xFFFFFFFFU]);
         if (!BoundedRandomSampling.TrySampleWide(exclusiveHigh: 8U, maxAttempts: 2, reason: out reason, source: ref source, value: out wide, words: out words) || (wide != 7U) || (words != 1)) { return "narrow wide bound did not take the one-word path"; }
 
         try { BoundedRandomSampling.TrySampleWide(exclusiveHigh: UInt128.Zero, maxAttempts: 1, reason: out _, source: ref source, value: out _, words: out _); return "zero wide bound was admitted"; } catch (ArgumentOutOfRangeException) { }
@@ -446,7 +447,6 @@ internal static partial class Subjects {
 
         return words;
     }
-
     // One alias draw over the script [column word, threshold word, ...wide words], through the table and through
     // SampleOnce, which must agree on the pick, the reported advances and the words consumed.
     private static (int Index, int Advances, int Position, string? Failure) AliasProbe(AliasTable<int> table, ulong[] weights, uint column, uint word, uint[] wide) {
@@ -637,7 +637,7 @@ internal static partial class Subjects {
 
             for (var index = 0; (index < columnCount); ++index) {
                 if (mass[index] != expected[index]) {
-                    return $"{label}: entry {index} of weight {((index < weights.Length) ? weights[index] : 0UL)} has selection mass {mass[index]} of {(twoTo32 * columnCount * total)}, expected {expected[index]}";
+                    return $"{label}: entry {index} of weight {((index < weights.Length) ? weights[index] : 0UL)} has selection mass {mass[index]} of {((twoTo32 * columnCount) * total)}, expected {expected[index]}";
                 }
             }
         }
@@ -1455,6 +1455,7 @@ internal static partial class Subjects {
                 Y: FixedQ4816.FromRawBits(value: unchecked((long)((int)generator.NextUInt32()))),
                 Z: FixedQ4816.FromRawBits(value: unchecked((long)((int)generator.NextUInt32())))
             );
+
             var (seedX, seedY, seedZ) = (generator.NextUInt32(), generator.NextUInt32(), generator.NextUInt32());
             var sample = Pcg3dLatticeNoise.ValueNoise3(q: point, seedX: seedX, seedY: seedY, seedZ: seedZ);
 
@@ -1466,9 +1467,9 @@ internal static partial class Subjects {
                 Z: FixedQ4816.FromInteger(value: (point.Z.Value >> FixedQ4816.FractionBitCount))
             );
             var corner = FixedQ4816.FromRawBits(value: ((long)(Pcg3dLatticeNoise.Pcg3d(
-                x: (unchecked((uint)(cell.X.Value >> FixedQ4816.FractionBitCount)) ^ seedX),
-                y: (unchecked((uint)(cell.Y.Value >> FixedQ4816.FractionBitCount)) ^ seedY),
-                z: (unchecked((uint)(cell.Z.Value >> FixedQ4816.FractionBitCount)) ^ seedZ)
+                x: unchecked((uint)(cell.X.Value >> FixedQ4816.FractionBitCount)) ^ seedX,
+                y: unchecked((uint)(cell.Y.Value >> FixedQ4816.FractionBitCount)) ^ seedY,
+                z: unchecked((uint)(cell.Z.Value >> FixedQ4816.FractionBitCount)) ^ seedZ
             ).X >> 16)));
             var atCorner = Pcg3dLatticeNoise.ValueNoise3(q: cell, seedX: seedX, seedY: seedY, seedZ: seedZ);
 
@@ -1487,10 +1488,10 @@ internal static partial class Subjects {
             var at = small;
 
             for (var octave = 0; (octave < octaves); ++octave) {
-                var octaveSeed = unchecked(seedX + ((uint)octave));
+                var octaveSeed = unchecked((seedX + ((uint)octave)));
 
                 expected += (weight * Pcg3dLatticeNoise.ValueNoise3(q: at, seedX: octaveSeed,
-                    seedY: unchecked(octaveSeed * Pcg3dLatticeNoise.HashStreamA), seedZ: unchecked(octaveSeed * Pcg3dLatticeNoise.HashStreamB)));
+                    seedY: unchecked((octaveSeed * Pcg3dLatticeNoise.HashStreamA)), seedZ: unchecked((octaveSeed * Pcg3dLatticeNoise.HashStreamB))));
                 at *= lacunarity;
                 weight *= gain;
             }
@@ -1502,7 +1503,6 @@ internal static partial class Subjects {
 
         return null;
     }
-
     /// <summary>QuinticFade at every Q16 fraction against the exact polynomial rounded once; ValueNoise3 within a raw and
     /// a half of the exact blend at its own fades, the allowance its box bounds charge; ValueNoise3Bounds and Fbm3Bounds
     /// holding every point answer of drawn boxes, a point box within ten raws a term, and a box inside another answering
@@ -1521,7 +1521,7 @@ internal static partial class Subjects {
             previous = fade;
         }
 
-        foreach (var outside in (ReadOnlySpan<long>)[-1L, 65537L, long.MinValue]) {
+        foreach (var outside in ((ReadOnlySpan<long>)[-1L, 65537L, long.MinValue])) {
             try {
                 _ = Pcg3dLatticeNoise.QuinticFade(t: FixedQ4816.FromRawBits(value: outside));
                 return $"QuinticFade at raw {outside}, outside [0, 1], answered";
@@ -1535,13 +1535,14 @@ internal static partial class Subjects {
         // The point blend rounds three nested lerps once each: within a raw and a half of the exact blend.
         for (var draw = 0; (draw < 512); ++draw) {
             var point = DrawLatticePoint(generator: ref generator, spread: 30);
+
             var (seedX, seedY, seedZ) = (generator.NextUInt32(), generator.NextUInt32(), generator.NextUInt32());
             var noise = Pcg3dLatticeNoise.ValueNoise3(q: point, seedX: seedX, seedY: seedY, seedZ: seedZ);
-            var blendRaw = ((BigInteger)(noise.Value + 65536L) << 47);
+            var blendRaw = (((BigInteger)(noise.Value + 65536L)) << 47);
             var exact = Oracles.ValueNoise3ExactBlend(q: point, seedX: seedX, seedY: seedY, seedZ: seedZ);
 
             if (BigInteger.Abs(value: (blendRaw - exact)) > (3 * halfRaw)) {
-                return $"ValueNoise3({point}) blends to {(double)blendRaw / (1L << 48)} raws, more than a raw and a half from the exact {(double)exact / (1L << 48)}";
+                return $"ValueNoise3({point}) blends to {(((double)blendRaw) / (1L << 48))} raws, more than a raw and a half from the exact {(((double)exact) / (1L << 48))}";
             }
         }
 
@@ -1551,11 +1552,13 @@ internal static partial class Subjects {
         for (var draw = 0; (draw < 384); ++draw) {
             var centre = DrawLatticePoint(generator: ref generator, spread: 20);
             // Half sizes from a point through a few cells, log-spread.
-            var half = new FixedVector3(X: DrawHalf(generator: ref generator, draw: draw), Y: DrawHalf(generator: ref generator, draw: draw),
-                Z: DrawHalf(generator: ref generator, draw: draw));
+            var half = new FixedVector3(X: DrawHalf(draw: draw, generator: ref generator), Y: DrawHalf(draw: draw, generator: ref generator),
+                Z: DrawHalf(draw: draw, generator: ref generator));
+
             var (lower, upper) = ((centre - half), (centre + half));
             var box = (X: new FixedInterval(lower: lower.X, upper: upper.X), Y: new FixedInterval(lower: lower.Y, upper: upper.Y),
                 Z: new FixedInterval(lower: lower.Z, upper: upper.Z));
+
             var (seedX, seedY, seedZ) = (generator.NextUInt32(), generator.NextUInt32(), generator.NextUInt32());
             var octaves = ((int)(generator.NextUInt32() % 9U));
             var gain = FixedQ4816.FromRawBits(value: (generator.NextUInt32() % 65537U));
@@ -1595,15 +1598,15 @@ internal static partial class Subjects {
         return null;
 
         static FixedVector3 DrawLatticePoint(ref Pcg32XshRr generator, int spread) => new(
-            X: FixedQ4816.FromRawBits(value: (((long)(int)generator.NextUInt32()) >> (31 - spread))),
-            Y: FixedQ4816.FromRawBits(value: (((long)(int)generator.NextUInt32()) >> (31 - spread))),
-            Z: FixedQ4816.FromRawBits(value: (((long)(int)generator.NextUInt32()) >> (31 - spread)))
+            X: FixedQ4816.FromRawBits(value: (((long)((int)generator.NextUInt32())) >> (31 - spread))),
+            Y: FixedQ4816.FromRawBits(value: (((long)((int)generator.NextUInt32())) >> (31 - spread))),
+            Z: FixedQ4816.FromRawBits(value: (((long)((int)generator.NextUInt32())) >> (31 - spread)))
         );
         static FixedQ4816 DrawHalf(ref Pcg32XshRr generator, int draw) => (((draw % 6) == 0)
             ? FixedQ4816.Zero
             : FixedQ4816.FromRawBits(value: ((long)(generator.NextUInt32() % (1U << ((int)(generator.NextUInt32() % 19U)))))));
         static FixedQ4816 Inside(ref Pcg32XshRr generator, FixedInterval interval) {
-            var draw = ((((ulong)generator.NextUInt32()) << 32) | generator.NextUInt32());
+            var draw = (((ulong)generator.NextUInt32()) << 32) | generator.NextUInt32();
 
             return FixedQ4816.FromRawBits(value: (interval.Lower.Value + ((long)(draw % (((ulong)(interval.Upper.Value - interval.Lower.Value)) + 1UL)))));
         }
@@ -2039,5 +2042,264 @@ internal static partial class Subjects {
         }
 
         return null;
+    }
+
+    /// <summary>Verifies <see cref="Pcg3dLatticeNoise.LatticeNoise3"/>, <see cref="Pcg3dLatticeNoise.Hash01"/>, and
+    /// <see cref="ProgressiveBlueNoise"/> determinism, spacing uniformity, rank monotonicity, and partition invariance.</summary>
+    public static string? LatticeNoiseAndProgressiveBlueNoise() {
+        var generator = Pcg32XshRr.Create(state: 0xB10E_5EEDU, stream: 41UL);
+
+        for (var i = 0; (i < 64); i++) {
+            var q = new FixedVector3(
+                X: FixedQ4816.FromRawBits(value: (((long)((int)generator.NextUInt32())) >> 6)),
+                Y: FixedQ4816.FromRawBits(value: (((long)((int)generator.NextUInt32())) >> 6)),
+                Z: FixedQ4816.FromRawBits(value: (((long)((int)generator.NextUInt32())) >> 6))
+            );
+            var seed = generator.NextUInt32();
+            var actual = Pcg3dLatticeNoise.LatticeNoise3(point: q, seed: seed);
+            var expected = Pcg3dLatticeNoise.ValueNoise3(
+                q: q,
+                seedX: seed,
+                seedY: seed ^ Pcg3dLatticeNoise.NoiseSeedStreamY,
+                seedZ: seed ^ Pcg3dLatticeNoise.NoiseSeedStreamZ
+            );
+
+            if (actual != expected) {
+                return $"LatticeNoise3({q}, {seed}) = {actual} != expected {expected}";
+            }
+
+            var (hx, hy, hz) = (generator.NextUInt32(), generator.NextUInt32(), generator.NextUInt32());
+            var h = Pcg3dLatticeNoise.Hash01(x: hx, y: hy, z: hz);
+            var expectedHash = FixedQ4816.FromRawBits(value: ((long)(Pcg3dLatticeNoise.Pcg3d(x: hx, y: hy, z: hz).X >> 16)));
+
+            if ((h != expectedHash) || (h < FixedQ4816.Zero) || (h >= FixedQ4816.One)) {
+                return $"Hash01({hx},{hy},{hz}) = {h} (expected {expectedHash})";
+            }
+        }
+
+        var (pts2D, macro2D, pts3D, macro3D) = (
+            ProgressiveBlueNoise.PointsPerTile2D,
+            ProgressiveBlueNoise.MacroScale2D,
+            ProgressiveBlueNoise.PointsPerTile3D,
+            ProgressiveBlueNoise.MacroScale3D
+        );
+
+        if ((pts2D <= 0) || (macro2D <= 0) || (pts3D <= 0) || (macro3D <= 0)) {
+            return "ProgressiveBlueNoise tile dimensions must be positive.";
+        }
+
+        var spacing = FixedQ4816.FromDouble(value: 1.5);
+        var full2D = new List<ProgressiveBlueNoiseSample2D>();
+        var repeat2D = new List<ProgressiveBlueNoiseSample2D>();
+        var half2D = new List<ProgressiveBlueNoiseSample2D>();
+        var quarter2D = new List<ProgressiveBlueNoiseSample2D>();
+        var regionMinX = FixedQ4816.FromInteger(value: -12);
+        var regionMinZ = FixedQ4816.FromInteger(value: -8);
+        var regionMaxX = FixedQ4816.FromInteger(value: 24);
+        var regionMaxZ = FixedQ4816.FromInteger(value: 28);
+
+        ProgressiveBlueNoise.SampleRegion2D(destination: full2D, maxX: regionMaxX, maxZ: regionMaxZ, minX: regionMinX, minZ: regionMinZ, seed: 77U, spacing: spacing);
+        ProgressiveBlueNoise.SampleRegion2D(destination: repeat2D, maxX: regionMaxX, maxZ: regionMaxZ, minX: regionMinX, minZ: regionMinZ, seed: 77U, spacing: spacing);
+        ProgressiveBlueNoise.SampleRegion2D(minX: regionMinX, minZ: regionMinZ, maxX: regionMaxX, maxZ: regionMaxZ, spacing: spacing, seed: 77U, maxRank: FixedQ4816.FromDouble(value: 0.5), destination: half2D);
+        ProgressiveBlueNoise.SampleRegion2D(minX: regionMinX, minZ: regionMinZ, maxX: regionMaxX, maxZ: regionMaxZ, spacing: spacing, seed: 77U, maxRank: FixedQ4816.FromDouble(value: 0.25), destination: quarter2D);
+
+        if ((full2D.Count == 0) || !full2D.SequenceEqual(second: repeat2D)) {
+            return "SampleRegion2D is not deterministic across repeated calls.";
+        }
+
+        var fullById2D = new Dictionary<ulong, ProgressiveBlueNoiseSample2D>();
+
+        foreach (var sample in full2D) {
+            if (!fullById2D.TryAdd(key: sample.CanonicalId, value: sample)) {
+                return $"SampleRegion2D produced duplicate CanonicalId {sample.CanonicalId}.";
+            }
+
+            if ((sample.Rank <= FixedQ4816.Zero) || (sample.Rank >= FixedQ4816.One) ||
+                (sample.Hash < FixedQ4816.Zero) || (sample.Hash >= FixedQ4816.One)) {
+                return $"SampleRegion2D rank/hash out of bounds: {sample}.";
+            }
+        }
+
+        foreach (var sample in half2D) {
+            if ((sample.Rank >= FixedQ4816.FromDouble(value: 0.5)) || !fullById2D.TryGetValue(key: sample.CanonicalId, value: out var orig) || (orig != sample)) {
+                return $"SampleRegion2D half-rank sample {sample} does not match full sample.";
+            }
+        }
+
+        var quarterSet = new HashSet<ulong>();
+
+        foreach (var sample in quarter2D) {
+            quarterSet.Add(item: sample.CanonicalId);
+            if (!half2D.Any(predicate: s => (s == sample))) {
+                return $"SampleRegion2D quarter-rank sample {sample} missing from half-rank output.";
+            }
+        }
+
+        if ((quarter2D.Count >= half2D.Count) || (half2D.Count >= full2D.Count)) {
+            return $"SampleRegion2D progressive counts did not scale monotonically: {quarter2D.Count}, {half2D.Count}, {full2D.Count}.";
+        }
+
+        var minDist2DFull = MinPairDist2D(samples: full2D);
+        var minDist2DQuarter = MinPairDist2D(samples: quarter2D);
+
+        if (minDist2DFull < (((double)spacing) * 0.35)) {
+            return $"SampleRegion2D multi-tile minimum pair spacing {minDist2DFull:F4} is below 0.35*spacing across Wang seams.";
+        }
+
+        if (minDist2DQuarter <= (minDist2DFull * 1.25)) {
+            return $"SampleRegion2D sparse subset minimum spacing {minDist2DQuarter:F4} did not widen materially over full {minDist2DFull:F4}.";
+        }
+
+        if (!ThrowsOutOfRange(action: () => ProgressiveBlueNoise.SampleRegion2D(minX: regionMinX, minZ: regionMinZ, maxX: regionMaxX, maxZ: regionMaxZ, spacing: FixedQ4816.Zero, seed: 1U, destination: new List<ProgressiveBlueNoiseSample2D>())) ||
+            !ThrowsOutOfRange(action: () => ProgressiveBlueNoise.SampleRegion3D(min: FixedVector3.Zero, max: new FixedVector3(X: FixedQ4816.One, Y: FixedQ4816.One, Z: FixedQ4816.One), spacing: -FixedQ4816.One, seed: 1U, destination: new List<ProgressiveBlueNoiseSample3D>()))) {
+            return "ProgressiveBlueNoise accepted non-positive spacing instead of throwing ArgumentOutOfRangeException.";
+        }
+
+        // Partition invariance across different streaming CellSize widths (16 vs 23).
+        foreach (var cellSize in new[] { 16, 23 }) {
+            var part2D = new Dictionary<ulong, ProgressiveBlueNoiseSample2D>();
+
+            for (var cx = -12; (cx < 24); cx += cellSize) {
+                for (var cz = -8; (cz < 28); cz += cellSize) {
+                    var cellMinX = FixedQ4816.FromInteger(value: cx);
+                    var cellMinZ = FixedQ4816.FromInteger(value: cz);
+                    var cellMaxX = FixedQ4816.FromInteger(value: Math.Min(val1: (cx + cellSize), val2: 24));
+                    var cellMaxZ = FixedQ4816.FromInteger(value: Math.Min(val1: (cz + cellSize), val2: 28));
+                    var cellSamples = new List<ProgressiveBlueNoiseSample2D>();
+
+                    ProgressiveBlueNoise.SampleRegion2D(destination: cellSamples, maxX: cellMaxX, maxZ: cellMaxZ, minX: cellMinX, minZ: cellMinZ, seed: 77U, spacing: spacing);
+
+                    foreach (var s in cellSamples) {
+                        if (!part2D.TryAdd(key: s.CanonicalId, value: s)) {
+                            return $"CellSize {cellSize} partition duplicated CanonicalId {s.CanonicalId}.";
+                        }
+                    }
+                }
+            }
+
+            if ((part2D.Count != fullById2D.Count) || part2D.Any(predicate: kv => (!fullById2D.TryGetValue(key: kv.Key, value: out var o) || (o != kv.Value)))) {
+                return $"SampleRegion2D CellSize={cellSize} partition count {part2D.Count} disagrees with monolithic {fullById2D.Count}.";
+            }
+        }
+
+        // 3D volumetric progressive blue noise checks.
+        var min3D = new FixedVector3(X: FixedQ4816.FromInteger(value: -6), Y: FixedQ4816.FromInteger(value: -4), Z: FixedQ4816.FromInteger(value: -6));
+        var max3D = new FixedVector3(X: FixedQ4816.FromInteger(value: 6), Y: FixedQ4816.FromInteger(value: 8), Z: FixedQ4816.FromInteger(value: 6));
+        var full3D = new List<ProgressiveBlueNoiseSample3D>();
+        var quarter3D = new List<ProgressiveBlueNoiseSample3D>();
+
+        ProgressiveBlueNoise.SampleRegion3D(destination: full3D, max: max3D, min: min3D, seed: 99U, spacing: spacing);
+        ProgressiveBlueNoise.SampleRegion3D(min: min3D, max: max3D, spacing: spacing, seed: 99U, maxRank: FixedQ4816.FromDouble(value: 0.25), destination: quarter3D);
+
+        if ((full3D.Count == 0) || (quarter3D.Count == 0) || (quarter3D.Count >= full3D.Count)) {
+            return $"SampleRegion3D counts invalid: full={full3D.Count}, quarter={quarter3D.Count}.";
+        }
+
+        var fullById3D = new Dictionary<ulong, ProgressiveBlueNoiseSample3D>();
+
+        foreach (var s in full3D) {
+            if (!fullById3D.TryAdd(key: s.CanonicalId, value: s)) {
+                return $"SampleRegion3D duplicated CanonicalId {s.CanonicalId}.";
+            }
+        }
+
+        foreach (var s in quarter3D) {
+            if (!fullById3D.TryGetValue(key: s.CanonicalId, value: out var o) || (o != s)) {
+                return $"SampleRegion3D quarter sample {s} missing from full output.";
+            }
+        }
+
+        var minDist3DFull = MinPairDist3D(samples: full3D);
+        var minDist3DQuarter = MinPairDist3D(samples: quarter3D);
+
+        if (minDist3DFull < (((double)spacing) * 0.30)) {
+            return $"SampleRegion3D minimum pair distance {minDist3DFull:F4} is below 0.30*spacing.";
+        }
+
+        if (minDist3DQuarter <= (minDist3DFull * 1.15)) {
+            return $"SampleRegion3D sparse subset minimum spacing {minDist3DQuarter:F4} did not widen over full {minDist3DFull:F4}.";
+        }
+
+        var part3D = new Dictionary<ulong, ProgressiveBlueNoiseSample3D>();
+
+        for (var cx = -6; (cx < 6); cx += 5) {
+            for (var cy = -4; (cy < 8); cy += 5) {
+                for (var cz = -6; (cz < 6); cz += 5) {
+                    var cMin = new FixedVector3(X: FixedQ4816.FromInteger(value: cx), Y: FixedQ4816.FromInteger(value: cy), Z: FixedQ4816.FromInteger(value: cz));
+                    var cMax = new FixedVector3(
+                        X: FixedQ4816.FromInteger(value: Math.Min(val1: (cx + 5), val2: 6)),
+                        Y: FixedQ4816.FromInteger(value: Math.Min(val1: (cy + 5), val2: 8)),
+                        Z: FixedQ4816.FromInteger(value: Math.Min(val1: (cz + 5), val2: 6))
+                    );
+                    var sub = new List<ProgressiveBlueNoiseSample3D>();
+
+                    ProgressiveBlueNoise.SampleRegion3D(destination: sub, max: cMax, min: cMin, seed: 99U, spacing: spacing);
+
+                    foreach (var s in sub) {
+                        if (!part3D.TryAdd(key: s.CanonicalId, value: s)) {
+                            return $"SampleRegion3D partition duplicated CanonicalId {s.CanonicalId}.";
+                        }
+                    }
+                }
+            }
+        }
+
+        if ((part3D.Count != fullById3D.Count) || part3D.Any(predicate: kv => (!fullById3D.TryGetValue(key: kv.Key, value: out var o) || (o != kv.Value)))) {
+            return $"SampleRegion3D partition count {part3D.Count} disagrees with monolithic {fullById3D.Count}.";
+        }
+
+        return null;
+
+        static double MinPairDist2D(List<ProgressiveBlueNoiseSample2D> samples) {
+            var bestSq = double.PositiveInfinity;
+
+            for (var i = 0; (i < samples.Count); i++) {
+                var ax = ((double)samples[i].X);
+                var az = ((double)samples[i].Z);
+
+                for (var j = (i + 1); (j < samples.Count); j++) {
+                    var dx = (ax - ((double)samples[j].X));
+                    var dz = (az - ((double)samples[j].Z));
+                    var dSq = ((dx * dx) + (dz * dz));
+
+                    if (dSq < bestSq) {
+                        bestSq = dSq;
+                    }
+                }
+            }
+
+            return Math.Sqrt(d: bestSq);
+        }
+
+        static double MinPairDist3D(List<ProgressiveBlueNoiseSample3D> samples) {
+            var bestSq = double.PositiveInfinity;
+
+            for (var i = 0; (i < samples.Count); i++) {
+                var a = samples[i].Position;
+
+                for (var j = (i + 1); (j < samples.Count); j++) {
+                    var b = samples[j].Position;
+                    var dx = (((double)a.X) - ((double)b.X));
+                    var dy = (((double)a.Y) - ((double)b.Y));
+                    var dz = (((double)a.Z) - ((double)b.Z));
+                    var dSq = (((dx * dx) + (dy * dy)) + (dz * dz));
+
+                    if (dSq < bestSq) {
+                        bestSq = dSq;
+                    }
+                }
+            }
+
+            return Math.Sqrt(d: bestSq);
+        }
+
+        static bool ThrowsOutOfRange(Action action) {
+            try {
+                action();
+                return false;
+            } catch (ArgumentOutOfRangeException) {
+                return true;
+            }
+        }
     }
 }

@@ -301,11 +301,23 @@ public static partial class WorldDocumentEmitter {
             span: stmt.Span
         );
     }
+
+    private const string PlacementRowKey = "WorldPlacementRow";
+
     private static JsonObject LowerPlacementRow(BlockNode row, DocumentScope scope) {
-        var rowObj = LowerBlockToObject(
-            block: row,
-            scope: scope
-        );
+        var outer = scope.Annotations.GetValueOrDefault(key: PlacementRowKey);
+
+        scope.Annotations[PlacementRowKey] = true;
+        JsonObject rowObj;
+
+        try {
+            rowObj = LowerBlockToObject(
+                block: row,
+                scope: scope
+            );
+        } finally {
+            scope.Annotations[PlacementRowKey] = outer;
+        }
 
         // Deviates from the addon/shape precedent of mapping a block's quoted name to "name": WorldPlacement's
         // identity field is literally Id.

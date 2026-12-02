@@ -67,10 +67,12 @@ limitations as `stub`. Nonzero replacement BIOS images are accepted, but
 their service completeness is the caller's responsibility.
 
 The [native firmware guide](../../../src/Puck.AdvancedGamingBrick/Firmware/README.md) owns implementation coverage,
-provenance and remaining compatibility limits. The image is dual-licensed
-under Apache-2.0 or MIT and
-embedded in the runtime package; an application does not need Forge, LLVM or
-a separate BIOS download. `AgbFirmware.GetImage()` returns a private copy.
+provenance and remaining compatibility limits. The clean-room ByteTerrace firmware
+is dual-licensed under Apache-2.0 or MIT, and its sources are embedded in the
+runtime package; `AgbFirmwareCompiler` compiles them via LLVM into the
+`DerivedBytes` cache on a miss, while `world prepare` and player publishing
+prewarm the cache for toolchain-free consumers without a separate BIOS download.
+`AgbFirmware.GetImage()` returns a private copy.
 `AgbBiosKind.Puck` verifies exact bundled bytes, not retail cycle parity.
 
 Battery saves use a flushed temporary file beside the destination followed

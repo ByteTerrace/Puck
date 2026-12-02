@@ -514,7 +514,8 @@ are the exact spellings the parser accepts.
 | Hilbert order | `hilbertIndex(order, x, y)`, `hilbertX(order, index)`, `hilbertY(order, index)` | Int |
 | Hex coordinates | `hexIndex(q, r)`, `hexQ`, `hexR`, `hexRadius`, `hexEuclideanSquared`, `hexDistance(a, b)`, `hexNeighbor(cell, direction)`, `hexRotate(cell, turns)`, `hexMirror`, `hexSwap`, `hexAdd`, `hexSubtract`, `hexMultiply`, `hexScale`, `hexTranslate(cell, dq, dr)` | Int |
 | Square coordinates | `squareIndex(x, y)`, `squareX`, `squareY`, `squareRadius`, `squareLength`, `squareEuclideanSquared`, `squareDistance(a, b)`, `squareChebyshev(a, b)`, `squareNeighbor(cell, direction)`, `squareRotate(cell, turns)`, `squareMirror`, `squareSwap`, `squareAdd`, `squareSubtract`, `squareMultiply`, `squareScale`, `squareTranslate(cell, dx, dy)` | Int |
-| Factors and cycles | `greatestCommonDivisor(a, b)`, `extendedGreatestCommonDivisor(a, b)`, `leastCommonMultiple(a, b)`, `floorDivide(a, b)`, `floorModulo(a, m)`, `floorDivideModulo(a, b)`, `divideRemainder(a, b)`, `cycleForward(a, b, m)`, `cycleDistance(a, b, m)` | Int |
+| Factors and cycles | `greatestCommonDivisor(a, b)`, `extendedGreatestCommonDivisor(a, b)`, `leastCommonMultiple(a, b)`, `simplestRatio(num, den, tolNum, tolDen)`, `floorDivide(a, b)`, `floorModulo(a, m)`, `floorDivideModulo(a, b)`, `divideRemainder(a, b)`, `cycleForward(a, b, m)`, `cycleDistance(a, b, m)` | Int |
+| Display fractions | `simplestFraction(prob, tolerance)` | Fixed in, Int pair out |
 | Powers and inverses | `power(base, exponent)` | Int and Fixed |
 | Logarithms | `logarithm(value, base)` | Fixed |
 | Modular powers and inverses | `modularPower(base, exponent, modulus)`, `modularInverse(value, modulus)` | Int |
@@ -570,6 +571,15 @@ These notes cover the details that affect results:
   `greatestCommonDivisor(a, b)`: rebuilding it as `a * pairX(p) + b * pairY(p)`
   overflows for large operands even when the divisor is small. An operand of
   −2^63 fails, as does a coefficient outside the pair's range.
+- `simplestFraction(prob, tolerance)` (Fixed in, Int pair out) and
+  `simplestRatio(num, den, tolNum, tolDen)` (Int in, Int pair out) find the
+  least-denominator fraction within `±tolerance` via `Puck.Maths.SimplestRational`
+  and pack `(numerator, denominator)` as a pair (`pairX` / `pairY`). Pair them
+  with `odds(...)` or `bagOdds(...)` to display table odds such as `"1 in 6"`
+  (`pairX` in `pairY`) or `"5 to 1"` (`pairY - pairX` to `pairX`). A zero
+  tolerance returns the exact reduced fraction; a negative tolerance, a
+  non-positive denominator, or a reduced component outside the pair range
+  faults.
 - `floor`, `ceiling`, and `round` are the identity on Int. On Fixed, `round`
   breaks ties to even, the same rule the document language uses.
 - `squareRoot` takes the integer floor root on Int and a fixed root on Fixed; a

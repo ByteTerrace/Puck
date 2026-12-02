@@ -34,18 +34,34 @@ public static class Pcg3dLatticeNoise {
     /// hashed under keeps this value.</summary>
     public const uint NoiseSeedStreamZ = 0x85EBCA77U;
 
+    /// <summary>Deterministic Q48.16 3D lattice value noise in <c>[-1, 1]</c> matching GPU <c>sdfLatticeNoise3</c>.</summary>
+    public static FixedQ4816 LatticeNoise3(FixedVector3 point, uint seed) => ValueNoise3(
+        q: point,
+        seedX: seed,
+        seedY: seed ^ NoiseSeedStreamY,
+        seedZ: seed ^ NoiseSeedStreamZ
+    );
+    /// <summary>Deterministic hash in <c>[0, 1)</c> from three unsigned cell/salt keys.</summary>
+    public static FixedQ4816 Hash01(uint x, uint y, uint z) => FixedQ4816.FromRawBits(value: ((long)(Pcg3d(
+        x: x,
+        y: y,
+        z: z
+    ).X >> 16)));
+
     // A corner's [0, 1) value in Q48.16: the hash's top 16 bits ARE the fractional ticks — integer in, integer out.
     private static FixedQ4816 Corner01(uint cellX, uint cellZ, uint seed) => FixedQ4816.FromRawBits(value: ((long)(Pcg3d(
         x: cellX,
         y: cellZ,
         z: seed
     ).X >> 16)));
+
     // A fade's raw scale, one in raws: a lattice fraction t is a raw in [0, FadeOne).
     private const long FadeOne = (1L << FixedQ4816.FractionBitCount);
     // The most lattice cells along one axis, and in all, whose fades ValueNoise3Bounds blends one by one; past them it
     // takes the hull of every corner the box touches, and past HullCorners corners the whole band.
     private const long BlendedCells = 8L;
     private const long HullCorners = 64L;
+
     // Every ValueNoise3 answer: twice a blend of corners in [0, 1), less one.
     private static readonly FixedInterval NoiseBand = new(lower: -FixedQ4816.One, upper: FixedQ4816.One);
 
@@ -65,10 +81,11 @@ public static class Pcg3dLatticeNoise {
 
         // r³·(6r² − 15·2¹⁶·r + 10·2³²) at scale 2⁸⁰, exact: under 2⁴⁸ times under 11·2³².
         Int128 wide = r;
-        var inner = ((((6L * r) - (15L * FadeOne)) * r) + (10L * FadeOne * FadeOne));
+        var inner = ((((6L * r) - (15L * FadeOne)) * r) + ((10L * FadeOne) * FadeOne));
 
         return FixedQ4816.FromRawBits(value: FixedQ4816.RoundProduct(fractionBitCount: 64, product: (((wide * r) * r) * inner)));
     }
+
     private static void ThrowFadeOutOfRange(FixedQ4816 t) =>
         throw new ArgumentOutOfRangeException(paramName: nameof(t), message: $"A fade's fraction must lie in [0, 1]; got {t}.");
 
@@ -107,8 +124,8 @@ public static class Pcg3dLatticeNoise {
             val1: 0,
             val2: (spacing - (2 * radius))
         );
-        var x = unchecked((blockX * spacing) + radius);
-        var z = unchecked((blockZ * spacing) + radius);
+        var x = unchecked(((blockX * spacing) + radius));
+        var z = unchecked(((blockZ * spacing) + radius));
 
         if (inset > 0) {
             var hash = Pcg3d(
@@ -117,12 +134,13 @@ public static class Pcg3dLatticeNoise {
                 z: seed
             );
 
-            x = unchecked(x + ((int)ScatterOffset(blockX: blockX, blockZ: blockZ, bound: ((uint)inset), laneZ: false, seed: seed, word: hash.X)));
-            z = unchecked(z + ((int)ScatterOffset(blockX: blockX, blockZ: blockZ, bound: ((uint)inset), laneZ: true, seed: seed, word: hash.Y)));
+            x = unchecked((x + ((int)ScatterOffset(blockX: blockX, blockZ: blockZ, bound: ((uint)inset), laneZ: false, seed: seed, word: hash.X))));
+            z = unchecked((z + ((int)ScatterOffset(blockX: blockX, blockZ: blockZ, bound: ((uint)inset), laneZ: true, seed: seed, word: hash.Y))));
         }
 
         return (x, z);
     }
+
     // An exactly uniform offset in [0, bound) from one lane of a stateless hash: the first attempt's word, then fresh
     // hashes of the same block under a decorrelated seed for as long as the word lands in the rejected window.
     private static uint ScatterOffset(int blockX, int blockZ, uint seed, uint bound, bool laneZ, uint word) {
@@ -134,12 +152,13 @@ public static class Pcg3dLatticeNoise {
             var next = Pcg3d(
                 x: unchecked((uint)blockX),
                 y: unchecked((uint)blockZ),
-                z: unchecked(seed + (attempt * HashStreamA))
+                z: unchecked((seed + (attempt * HashStreamA)))
             );
 
             word = (laneZ ? next.Y : next.X);
         }
     }
+
     /// <summary>Samples one octave of 3D value noise at a lattice point, Q48.16 throughout: the CPU twin of the
     /// renderer's <c>sdfValueNoise3</c>, which a relieved creation's bake and its contact both read.</summary>
     /// <param name="q">The point in lattice cells; the cell is its floor on each axis.</param>
@@ -179,11 +198,12 @@ public static class Pcg3dLatticeNoise {
     // function of the key, so a cached cell answers exactly what hashing it again would.
     [ThreadStatic]
     private static LatticeCell[]? LatticeCells;
+
     private const int CellCacheBits = 6;
 
     private static ref readonly LatticeCell CellCorners(uint seedX, uint seedY, uint seedZ, long x, long y, long z) {
-        var cells = (LatticeCells ??= new LatticeCell[1 << CellCacheBits]);
-        var slot = unchecked((int)((((seedX * HashStreamA) ^ ((uint)x * PcgMultiplier)) ^ (((uint)y * HashStreamB) ^ ((uint)z * HashTumble))) >> (32 - CellCacheBits)));
+        var cells = (LatticeCells ??= new LatticeCell[(1 << CellCacheBits)]);
+        var slot = unchecked((int)((((seedX * HashStreamA) ^ (((uint)x) * PcgMultiplier)) ^ ((((uint)y) * HashStreamB) ^ (((uint)z) * HashTumble))) >> (32 - CellCacheBits)));
         ref var cell = ref cells[slot];
 
         if (!cell.Filled || (cell.SeedX != seedX) || (cell.SeedY != seedY) || (cell.SeedZ != seedZ) || (cell.X != x) || (cell.Y != y) || (cell.Z != z)) {
@@ -209,11 +229,12 @@ public static class Pcg3dLatticeNoise {
         return ref cell;
 
         FixedQ4816 Corner(long x, long y, long z) => FixedQ4816.FromRawBits(value: ((long)(Pcg3d(
-            x: (unchecked((uint)x) ^ seedX),
-            y: (unchecked((uint)y) ^ seedY),
-            z: (unchecked((uint)z) ^ seedZ)
+            x: unchecked((uint)x) ^ seedX,
+            y: unchecked((uint)y) ^ seedY,
+            z: unchecked((uint)z) ^ seedZ
         ).X >> 16)));
     }
+
     /// <summary>Sums octaves of <see cref="ValueNoise3(FixedVector3, uint, uint, uint)"/> as the renderer's <c>NoiseDisplace</c> does: octave
     /// <c>k</c> samples at <c>q·lacunarityᵏ</c> with seed <c>seed + k</c> (its Y and Z lanes keyed by that seed times
     /// <see cref="HashStreamA"/> and <see cref="HashStreamB"/>) and weighs <c>gainᵏ</c>.</summary>
@@ -228,9 +249,9 @@ public static class Pcg3dLatticeNoise {
         var sum = FixedQ4816.Zero;
 
         for (var octave = 0u; (octave < octaves); octave++) {
-            var octaveSeed = unchecked(seed + octave);
+            var octaveSeed = unchecked((seed + octave));
 
-            sum += (weight * ValueNoise3(q: q, seedX: octaveSeed, seedY: unchecked(octaveSeed * HashStreamA), seedZ: unchecked(octaveSeed * HashStreamB)));
+            sum += (weight * ValueNoise3(q: q, seedX: octaveSeed, seedY: unchecked((octaveSeed * HashStreamA)), seedZ: unchecked((octaveSeed * HashStreamB))));
             q *= lacunarity;
             weight *= gain;
         }
@@ -254,6 +275,7 @@ public static class Pcg3dLatticeNoise {
         var tx = (point.X - FixedQ4816.FromInteger(value: cx));
         var ty = (point.Y - FixedQ4816.FromInteger(value: cy));
         var tz = (point.Z - FixedQ4816.FromInteger(value: cz));
+
         var (ux, uy, uz) = (QuinticFade(t: tx), QuinticFade(t: ty), QuinticFade(t: tz));
         ref readonly var cell = ref CellCorners(seedX: seedX, seedY: seedY, seedZ: seedZ, x: cx, y: cy, z: cz);
         // The blend's partials along each fade: the other two fades blending the corner differences across that axis.
@@ -273,12 +295,14 @@ public static class Pcg3dLatticeNoise {
             Gradient: (((q.X.Gradient * ((two * dx) * QuinticFadeSlope(t: tx))) + (q.Y.Gradient * ((two * dy) * QuinticFadeSlope(t: ty)))) + (q.Z.Gradient * ((two * dz) * QuinticFadeSlope(t: tz))))
         );
     }
+
     // The quintic fade's slope 30t²(1 − t)² at a lattice fraction.
     private static FixedQ4816 QuinticFadeSlope(FixedQ4816 t) {
         var rest = (FixedQ4816.One - t);
 
         return (FixedQ4816.FromInteger(value: 30) * ((t * t) * (rest * rest)));
     }
+
     /// <summary>Sums octaves of <see cref="ValueNoise3(FixedGradient3, uint, uint, uint)"/> at a point that carries its
     /// gradient, as <see cref="Fbm3(FixedVector3, uint, int, FixedQ4816, FixedQ4816)"/> sums them at a point.</summary>
     /// <param name="q">The first octave's point in lattice cells, with its gradient.</param>
@@ -292,9 +316,9 @@ public static class Pcg3dLatticeNoise {
         FixedGradient sum = FixedQ4816.Zero;
 
         for (var octave = 0u; (octave < octaves); octave++) {
-            var octaveSeed = unchecked(seed + octave);
+            var octaveSeed = unchecked((seed + octave));
 
-            sum = FixedGradients.Add(a: sum, b: FixedGradients.Multiply(a: weight, b: ValueNoise3(q: q, seedX: octaveSeed, seedY: unchecked(octaveSeed * HashStreamA), seedZ: unchecked(octaveSeed * HashStreamB))));
+            sum = FixedGradients.Add(a: sum, b: FixedGradients.Multiply(a: weight, b: ValueNoise3(q: q, seedX: octaveSeed, seedY: unchecked((octaveSeed * HashStreamA)), seedZ: unchecked((octaveSeed * HashStreamB)))));
             q = FixedGradients.Multiply(a: q, b: lacunarity);
             weight *= gain;
         }
@@ -327,25 +351,26 @@ public static class Pcg3dLatticeNoise {
             return NoiseBand;
         }
 
-        var (x0, x1) = (x.Lower.Value >> FixedQ4816.FractionBitCount, x.Upper.Value >> FixedQ4816.FractionBitCount);
-        var (y0, y1) = (y.Lower.Value >> FixedQ4816.FractionBitCount, y.Upper.Value >> FixedQ4816.FractionBitCount);
-        var (z0, z1) = (z.Lower.Value >> FixedQ4816.FractionBitCount, z.Upper.Value >> FixedQ4816.FractionBitCount);
+        var (x0, x1) = ((x.Lower.Value >> FixedQ4816.FractionBitCount), (x.Upper.Value >> FixedQ4816.FractionBitCount));
+        var (y0, y1) = ((y.Lower.Value >> FixedQ4816.FractionBitCount), (y.Upper.Value >> FixedQ4816.FractionBitCount));
+        var (z0, z1) = ((z.Lower.Value >> FixedQ4816.FractionBitCount), (z.Upper.Value >> FixedQ4816.FractionBitCount));
         // The cells the box touches along each axis; a span past the hull's corner count along any axis answers the band
         // before the product of the spans can overflow.
         var (nx, ny, nz) = (((x1 - x0) + 1L), ((y1 - y0) + 1L), ((z1 - z0) + 1L));
 
-        if ((nx >= HullCorners) || (ny >= HullCorners) || (nz >= HullCorners) || (((nx + 1L) * (ny + 1L) * (nz + 1L)) > HullCorners)) {
+        if ((nx >= HullCorners) || (ny >= HullCorners) || (nz >= HullCorners) || ((((nx + 1L) * (ny + 1L)) * (nz + 1L)) > HullCorners)) {
             return NoiseBand;
         }
 
         var least = long.MaxValue;
         var most = long.MinValue;
 
-        if ((nx * ny * nz) > BlendedCells) {
+        if (((nx * ny) * nz) > BlendedCells) {
             for (var cz = z0; (cz <= z1); cz++) {
                 for (var cy = y0; (cy <= y1); cy++) {
                     for (var cx = x0; (cx <= x1); cx++) {
                         ref readonly var cell = ref CellCorners(seedX: seedX, seedY: seedY, seedZ: seedZ, x: cx, y: cy, z: cz);
+
                         var (low, high) = CornerHull(cell: in cell);
 
                         least = Math.Min(val1: least, val2: low);
@@ -363,6 +388,7 @@ public static class Pcg3dLatticeNoise {
                     for (var cx = x0; (cx <= x1); cx++) {
                         var (ux0, ux1) = Fades(cell: cx, extent: x);
                         ref readonly var cell = ref CellCorners(seedX: seedX, seedY: seedY, seedZ: seedZ, x: cx, y: cy, z: cz);
+
                         var (low, high) = BlendRange(cell: in cell, ux0: ux0, ux1: ux1, uy0: uy0, uy1: uy1, uz0: uz0, uz1: uz1);
 
                         least = Math.Min(val1: least, val2: low);
@@ -392,10 +418,10 @@ public static class Pcg3dLatticeNoise {
         var sum = FixedInterval.FromPoint(value: FixedQ4816.Zero);
 
         for (var octave = 0u; (octave < octaves); octave++) {
-            var octaveSeed = unchecked(seed + octave);
+            var octaveSeed = unchecked((seed + octave));
 
-            sum += (FixedInterval.FromPoint(value: weight) * ValueNoise3Bounds(seedX: octaveSeed, seedY: unchecked(octaveSeed * HashStreamA),
-                seedZ: unchecked(octaveSeed * HashStreamB), x: x, y: y, z: z));
+            sum += (FixedInterval.FromPoint(value: weight) * ValueNoise3Bounds(seedX: octaveSeed, seedY: unchecked((octaveSeed * HashStreamA)),
+                seedZ: unchecked((octaveSeed * HashStreamB)), x: x, y: y, z: z));
             (x, y, z) = (FixedInterval.RoundedProduct(factor: lacunarity, value: x), FixedInterval.RoundedProduct(factor: lacunarity, value: y),
                 FixedInterval.RoundedProduct(factor: lacunarity, value: z));
             weight *= gain;
@@ -426,10 +452,10 @@ public static class Pcg3dLatticeNoise {
         var sum = FixedInterval.FromPoint(value: FixedQ4816.Zero);
 
         for (var octave = 0u; (octave < octaves); octave++) {
-            var octaveSeed = unchecked(seed + octave);
+            var octaveSeed = unchecked((seed + octave));
 
-            sum += (weight * ValueNoise3Bounds(seedX: octaveSeed, seedY: unchecked(octaveSeed * HashStreamA),
-                seedZ: unchecked(octaveSeed * HashStreamB), x: x, y: y, z: z));
+            sum += (weight * ValueNoise3Bounds(seedX: octaveSeed, seedY: unchecked((octaveSeed * HashStreamA)),
+                seedZ: unchecked((octaveSeed * HashStreamB)), x: x, y: y, z: z));
             (x, y, z) = ((x * lacunarity), (y * lacunarity), (z * lacunarity));
             weight *= gain;
         }
@@ -480,6 +506,7 @@ public static class Pcg3dLatticeNoise {
 
         return (total / weight);
     }
+
     // The fades of the box's fractions within one cell along an axis: those of its two ends, clipped to the cell.
     private static (long Low, long High) Fades(long cell, FixedInterval extent) {
         var origin = (cell << FixedQ4816.FractionBitCount);
@@ -505,19 +532,19 @@ public static class Pcg3dLatticeNoise {
         var most = ulong.MinValue;
 
         for (var ix = 0; (ix < 2); ix++) {
-            var ux = (ulong)((ix == 0) ? ux0 : ux1);
-            var x00 = Blend(from: (ulong)cell.C000.Value, to: (ulong)cell.C100.Value, u: ux);
-            var x10 = Blend(from: (ulong)cell.C010.Value, to: (ulong)cell.C110.Value, u: ux);
-            var x01 = Blend(from: (ulong)cell.C001.Value, to: (ulong)cell.C101.Value, u: ux);
-            var x11 = Blend(from: (ulong)cell.C011.Value, to: (ulong)cell.C111.Value, u: ux);
+            var ux = ((ulong)((ix == 0) ? ux0 : ux1));
+            var x00 = Blend(from: ((ulong)cell.C000.Value), to: ((ulong)cell.C100.Value), u: ux);
+            var x10 = Blend(from: ((ulong)cell.C010.Value), to: ((ulong)cell.C110.Value), u: ux);
+            var x01 = Blend(from: ((ulong)cell.C001.Value), to: ((ulong)cell.C101.Value), u: ux);
+            var x11 = Blend(from: ((ulong)cell.C011.Value), to: ((ulong)cell.C111.Value), u: ux);
 
             for (var iy = 0; (iy < 2); iy++) {
-                var uy = (ulong)((iy == 0) ? uy0 : uy1);
+                var uy = ((ulong)((iy == 0) ? uy0 : uy1));
                 var y0 = Blend(from: x00, to: x10, u: uy);
                 var y1 = Blend(from: x01, to: x11, u: uy);
 
                 for (var iz = 0; (iz < 2); iz++) {
-                    var value = Blend(from: y0, to: y1, u: (ulong)((iz == 0) ? uz0 : uz1));
+                    var value = Blend(from: y0, to: y1, u: ((ulong)((iz == 0) ? uz0 : uz1)));
 
                     least = Math.Min(val1: least, val2: value);
                     most = Math.Max(val1: most, val2: value);
@@ -526,15 +553,17 @@ public static class Pcg3dLatticeNoise {
         }
 
         const int Scale = (3 * FixedQ4816.FractionBitCount);
+
         var (hullLow, hullHigh) = CornerHull(cell: in cell);
         var low = (((long)(least >> Scale)) - 2L);
-        var high = ((long)(most >> Scale) + (((most & ((1UL << Scale) - 1UL)) != 0UL) ? 1L : 0L) + 2L);
+        var high = ((((long)(most >> Scale)) + (((most & ((1UL << Scale) - 1UL)) != 0UL) ? 1L : 0L)) + 2L);
 
         return (Math.Max(val1: low, val2: hullLow), Math.Min(val1: high, val2: hullHigh));
 
         static ulong Blend(ulong from, ulong to, ulong u) =>
             ((from * (((ulong)FadeOne) - u)) + (to * u));
     }
+
     /// <summary>Samples one octave of 2D value noise over a cell index (XZ), Q48.16 throughout.</summary>
     /// <param name="cellX">The cell index along X.</param>
     /// <param name="cellZ">The cell index along Z.</param>

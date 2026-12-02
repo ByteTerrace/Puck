@@ -45,6 +45,7 @@ can act from this section and [Next](#next) alone.
 
 **To continue where the last lead stopped**, in order:
 
+<<<<<<< HEAD
 1. Read AGENTS.md, then load the orchestration skill. Fast-forward the main
    checkout to `origin/lead/winter` (the session-start provenance hook names a
    mismatch), and work from a worktree on `lead/winter`.
@@ -106,27 +107,26 @@ RTX 4070, 2560×1440, D3D12, warm:
   Probe hit cache 143 MB, program 138 MB, mesh region 216 MB.
 
 RTX 2060, 1920×1080, developer build:
-- **Settled:** 95 missed refreshes in 600 frames, from probe and bake jobs
+- **Gallery GPU time:** about 63 ms on current runs (far over the 16.7 ms bar),
+  with 95 missed refreshes in 600 settled frames from probe and bake jobs
   overrunning their service deadline (29–36 ms fences).
 - **At the glass:** half rate, GPU-bound, 1.77M glass triangles all at
   collapse level 0.
 - **`views` at night:** about 2 ms by day and about 12 ms at night at the
-  spawn. The day cycle lasts 24 minutes, so an apparent growth with uptime is
-  the night ([Next](#next) item 5 has the cause and the fix).
-- **Shading-program specializations recompile on every boot** on a warm
-  store, 37–157 s each, and cel+ink compiles twice under two identities.
-  Lit at 365 s on D3D12.
-- **Vulkan's first frame waits 172 s** for the glass, sky-environment,
-  bloom and display pipelines.
+  spawn on the earlier reading. The day cycle lasts 24 minutes, so an apparent
+  growth with uptime is the night ([Next](#next) item 5 has the details).
+- **Boot and warm pipelines:** lit at 365 s on D3D12 in the earlier reading, and
+  Vulkan's first frame waited 172 s for the glass, sky-environment, bloom and
+  display pipelines (`SdfShadeKernels` now caches per-program specializations
+  across warm boots; warm-store boot timings await re-reading).
 
-Steam Machine, RADV, 2560×1440:
-- **Settled:** 15.1 ms busy against the 22.2 ms (45 FPS) bar. views,
-  views-filter and views-probes are 9.2 ms of it.
-- **Walking three stations** after the thread classes (`HostThreadClass`)
-  lowered the bake workers: p99 25 to 41 ms and one to four missed refreshes
-  each. Before them the primitives station's bake starved the frame thread.
-- **No device profile exists for that adapter**, so there is no memory bar
-  to read against.
+Steam Machine, RADV (`steam-machine` profile: 1920×1080, 60 FPS, 6 GiB device / 8 GiB host):
+- **Gallery GPU time:** 51–61 ms on current runs, led by probes, glass and views.
+- **Walking three stations** after `HostThreadClass` lowered the bake workers:
+  p99 25 to 41 ms and one to four missed refreshes each. Before them the
+  primitives station's bake starved the frame thread.
+- **Device profile:** `steam-machine` in `worlds/standard/quality.puck` sets
+  its bar at 60 FPS at 1920×1080 with 6 GiB device and 8 GiB host memory.
 
 Older readings that still frame the bars:
 - **City simulation** (`worlds/debug/city.puck`, 1,920 citizens and 100
@@ -142,23 +142,20 @@ Older readings that still frame the bars:
 
 ### The partners
 
-Two partner machines validate and benchmark changes so the lead machine's GPU
-is not the bottleneck, and take other work when that serves better. Each is a
-remote Claude session the lead messages by name (`SendMessage`; `ListAgents`
-shows whether it is connected):
+Two partner machines own full areas and validate and benchmark changes so the
+lead machine's GPU is not the bottleneck. Each is a remote Claude session the
+lead messages by name (`SendMessage`; `ListAgents` shows whether it is connected):
 
-| Session | Machine | Use it for |
+| Session | Machine | Owns and use it for |
 |---|---|---|
 | `puck-mmo-desktop-2060-remote` | the RTX 2060 machine | windowed runs and benchmarks against the RTX 2060's own bar (60 fps at 1920 by 1080), look reviews, code review, test and review of a pushed branch, and code of its own on its own branch ([partner machines](../../AGENTS.md#the-bars)) |
 | `puck-mmo-steam-machine-remote` | the Steam Machine (SteamOS, AMD RDNA 3 through RADV, Vulkan only) | first, bringing Puck's GPU path up on it; then runs and benchmarks on Vulkan, AMD and Linux beside the 2060 |
 
 The Steam Machine is the first machine to run Puck's GPU path on Linux, on AMD
-and on RADV, so the hurdles it meets come first
-([AGENTS.md](../../AGENTS.md#the-bars) holds the rule for any platform
-bring-up). Each one is an engine or tooling defect fixed at its cause. Its
-display is an external 2560 by 1440 panel, not the Deck's own, so its readings
-are judged against no device bar until it runs the Deck's native configuration
-with its own device profile.
+and on RADV, so platform bring-up hurdles it meets come first
+([AGENTS.md](../../AGENTS.md#the-bars)). Each one is an engine or tooling
+defect fixed at its cause. Its own device profile (`steam-machine` in
+`worlds/standard/quality.puck`) sets its frame and memory bars directly.
 
 Each partner's goal this session is a clean player install that runs both
 alone and joined to a remote host. Until it does, the partners take their
@@ -205,12 +202,13 @@ tile); views walks the lights per pixel after a flat per-tile cull; resolve's
 and filter pass measured slower (one heavy kernel lost occupancy across the
 program-specialized jobs), so it is not a design to resume.
 
-**The suit swap.** A body keeps every form its look's selectors can choose
-resident (`WorldCreationInstances.Forms.cs`), so a swap composes no program and
-bakes nothing; forms built of shared parts share their meshes. What a swap
-still costs is the hand-over: two forms' rows restaged and the shadow cascades
-redrawn for the changed body. Its windowed check is in the
-[verification debts](#verification-debts).
+**The suit swap.** A body keeps only its own avatar's forms resident
+(`WorldCreationInstances.Forms.cs` filters switching choices by the worn look's
+avatar module, so visiting avatars keep no foreign forms resident); a swap
+between those kept forms composes no program and bakes nothing, and forms built
+of shared parts share their meshes. What a swap still costs is the hand-over:
+two forms' rows restaged and the shadow cascades redrawn for the changed body.
+Its windowed check is in the [verification debts](#verification-debts).
 
 **Engine flaws seen in the gallery, still open:**
 - the entrance's haze, the blocky reflection inside its doorway and a floating
@@ -266,10 +264,10 @@ word (`sdfShadowOpticalAccumulate`), unread anchors giving their layers back
 ### The release
 
 The Azure release keeps running while the gallery is the focus, and a red run
-is not chased ([AGENTS.md](../../AGENTS.md#pucks-purpose)). Until the debug
-world is validated it still builds and caches the debug world;
-client/server play ([Next](#next) item 4) decides what a hosted authority
-serves instead. A deploy recovers from whatever its predecessor left
+is not chased ([AGENTS.md](../../AGENTS.md#pucks-purpose)). The debug world is
+being retired rather than re-validated; it still builds and caches the debug
+world until client/server play ([Next](#next) item 4) decides what a hosted
+authority serves instead. A deploy recovers from whatever its predecessor left
 ([CI](../development/ci.md#world-maintenance-and-recovery)). To run a release:
 
 1. Run the bulk window on the head, and produce each backend's cache set for
@@ -277,6 +275,7 @@ serves instead. A deploy recovers from whatever its predecessor left
    ([the player channel](../development/ci.md#the-player-channel) has the two
    commands). Without new sets the `player` job holds its publish and names
    what to run.
+<<<<<<< HEAD
 2. Start a validation run on the head:
    `gh workflow run azure.yml --ref lead/winter -f deploy=false`.
 3. When that run is green, push `lead/winter` to `main` and
@@ -297,16 +296,14 @@ serves instead. A deploy recovers from whatever its predecessor left
 
 ### Failing tests to route
 
-- **Quarantine breach.** `ProjectionLawTests`, `PrinterTriviaTests` and `SyntaxRewriterLawTests` iterate
-  `ShippedWorlds.Sources()`, which includes `worlds/debug/debug.puck`, so running the whole
-  `Puck.World.Transpiler.Tests` assembly compiles the debug world. `ShippedWorlds` must leave out the debug world and
-  every world based on it. Until it does, run that assembly only with a `--filter`.
-
-- `tests/Puck.World.Transpiler.Tests`: about 150 tests fail, among them the construct-table, generated-name,
+- `tests/Puck.World.Transpiler.Tests`: pre-existing failures to triage on the
+  current integration branch, among them the construct-table, generated-name,
   clock-spelling, LSP basis, constant-fold and projection laws.
-
-They already fail at the head before the foundation jam's merges. Their cause needs finding; delete a test only when
-the behaviour it pins is gone.
+- Pre-existing failures in `tests/Puck.World.Tests` and
+  `tests/Puck.SdfVm.Tests`: triage by cause; delete a test only when the
+  behaviour it pins is gone.
+- Run full-solution Release verification across the remaining projects after
+  those fixes, and push `main` once a bulk window and the Azure release pass.
 
 ### Verification debts
 
@@ -360,9 +357,24 @@ On the labs and the gallery root:
 - **A long sampled `puck test` run**, to see whether the multi-GB growth the
   RTX 2060 measured survives the search-restart fix: chess-tests read 10.4 GB
   and freecell-tests 6.1 GB before it.
+- **`jam-solvers` verification runs:** confirm `StateAdvance.TryNextChange`
+  clock-advance resting and dynamics trait non-volatility across
+  `camera-on-wall`, `menu-read`, `boot-boost-off` and `lab-sky-hold`, plus
+  rule-budget readings.
+- **`jam-physics-2` physics lab (`worlds/debug/labs/physics.puck`) readings:**
+  settled headless and windowed ball rolling in the trough, load sharing within
+  the rest bands, `recovery.puck` fall return, and `body.where` velocity
+  read-back.
+- **`jam-shade` tree lab (`worlds/debug/labs/tree.puck`):** edit-and-revert
+  confirming zero recompile from the parked unit cache
+  (`ContentAddressedLruCache`), and pinned-exposure tier stills comparing
+  specialized and interpreted shading.
 
-Held while the debug world is not validated (AGENTS.md), except items 10 and
-11; run them when the owner lifts that:
+Items 1 to 9 below were written against the retired debug world
+(`worlds/debug/debug.puck`), which is never compiled, booted or validated
+(`AGENTS.md`); port any unmoved subject into `worlds/debug/gallery-root.puck`,
+a lab under `worlds/debug/labs/`, or `worlds/standard/` and run the check there
+instead (items 10 and 11 run directly against `SdfWorldPassesLawTests`):
 
 1. **The two defects, read again on Vulkan and at the bar's size.** Both were
    read on Direct3D 12 in a window of 1280 by 900 on the RTX 4070.
@@ -544,10 +556,10 @@ the author's, runs beside the build
 Two milestones the owner set run through the list, and an item that serves
 one says so:
 
-- **M1: the debug world is hosted on Azure and the RTX 2060 plays in it as a
+- **M1: the hosted world is served on Azure and the RTX 2060 plays in it as a
   consumer.** It is met when a release installed through the launcher joins
-  the hosted authority, shows the whole debug world there and meets the
-  2060's own bars.
+  the hosted authority, shows the served world (`gallery-root` and its
+  composition) there, and meets the 2060's own bars.
 - **M2: four-player split screen on the RTX 4070, all four seats joined to
   one remote host.** It is met when one client process carries four seats,
   each admitted to the same remote authority under its own identity, and the
@@ -597,7 +609,7 @@ instance of an item below, so each fix also closes that item:
     where its underside meets the ochre panels: 342 folds, 1329 flipped, 1537
     slivers and 858 off-surface vertices at a 6.7 mm cell, all of the
     crease and narrow-face kinds the item on the walkthrough tour's mesh audits
-    names (`SdfMeshPathBake.ProjectCrease`, `SdfMeshPathBake.cs:2937`). The cause is
+    names (`SdfMeshPathBake.ProjectCrease`). The cause is
     the bake's, so it belongs to the bake lane that owns that item, to be
     read against a stored device audit, since the CPU twin's crease normals are
     not the device's at this cell;
@@ -613,11 +625,6 @@ instance of an item below, so each fix also closes that item:
   floor. They settle once the camera stops, and are gone with
   `world.reflections off`. This is item 22's stair-stepped reflection streaks,
   and the history half belongs with item 24.
-- **Displays and game tables blown out at night**, crisp only by day. A
-  display's emission follows the scene's exposure. This is item 5's face
-  lights and item 22's "emitters at night": one mechanism expresses a display
-  surface's luminance against what the view already receives, for its own
-  shading and for the light it casts.
 - **The tree's barrier films**: outlines of what lies behind drawn over the
   glass, posterised bands, smears in motion and colour spilled below. The
   compositing of layered glass with the edge pass and the temporal path is
@@ -626,11 +633,6 @@ instance of an item below, so each fix also closes that item:
   Direct3D 12 bake put the measured defects above the floor seam. Compare the
   same seam with ambient occlusion, indirect light and temporal reconstruction
   toggled to locate the pass that produces the fringe.
-- **The architecture**: the climbing wall short of the ceiling, a strip left
-  over from an earlier layout, lifts standing off their walls, railings that
-  guard nothing, and the debug world's ship showing in the gallery. One
-  authoring pass over the whole shell takes these. The
-  [gallery routes](benchmark.md#what-the-lead-runs) walk the building.
 
 **The owner's two new labs: a water feature and a dense forest** (the owner's
 request). Each one carries forward the work the debug world started, so that
@@ -790,58 +792,69 @@ each engine piece is proven in the lab before the exhibit uses it.
    .NET trace on the new route, and find the large-object allocations and the
    per-arrival rebuilds.
 4. [high, M1, M2] **Client/server play** (the owner's ruling,
-   [AGENTS.md](../../AGENTS.md#change-is-the-default)). A seat joined to an
-   authority on another machine plays the gallery root as it plays locally,
-   which also lets the Steam Deck be tested as a client. Its parts are the
-   packets below, each keeping its own next step. The
+   [AGENTS.md](../../AGENTS.md#change-is-the-default); owned by the Steam
+   Machine partner). A seat joined to an authority on another machine plays the
+   gallery root as it plays locally, with sane prediction and correction
+   counters on the benchmark route with `--remote` (`steam-machine` profile:
+   60 FPS at 1920×1080, 6 GiB device / 8 GiB host). Its parts are the packets
+   below, each keeping its own next step. The
    [gallery routes](benchmark.md#what-the-lead-runs) are its first benchmark:
    - [Delivery](#delivery-launcher-and-ci): [the release](#the-release), then
      the consumer-class partner's hosted leg, the first reading of either bar
      against a hosted authority;
-   - [a hosted world on a client](#a-hosted-world-on-a-client): machines and
-     windows, without which a delivered world shows no text, no machines and
-     no session screens;
+   - [a hosted world on a client](#a-hosted-world-on-a-client): gallery visitor
+     admission granting `Control` over stations (`visitorAdmissionRow` with
+     `gameStationControls`), tables, terminals and machines, plus fixing
+     cross-machine `gallery-quick` prediction and authority clock lag,
+     cross-world window relays (once portals route across worlds), and the
+     remaining unbuilt steps of [the design](remote-content.md#the-build-order);
    - [a multi-seat client](#a-multi-seat-client): the memo's step 2, a member's
      proof, then one stream per world;
    - [the benchmark](#the-benchmark)'s route against a remote authority and its
      four-seat route, without which neither milestone has a verdict.
-5. [high] **Face lights at night** ([lighting](#lighting-and-gi)): `views` rises
-   from about 2 ms by day to about 12 ms at night on the RTX 2060, and the
-   lights per lit cluster from 2 to 7.65. `sdfLightReachesBox`
-   (`frame/sdf-lights.hlsli`) holds a ranged light to a cutoff of the range
-   threshold over the exposure. At night's EV 2 against the day's 13 that
-   cutoff falls about 2,000 times, so every face light
-   (`SdfWorldTables.PackFaceLights`, one per resident screen slot, an opening's
-   range infinite) passes for most tiles, and the views kernel walks it for
-   each pixel. Pinning the exposure to the day's at night brings `views` back to
-   2.3 ms. The fix: far or dim faces fold into the irradiance volume, which
-   already traces them as static lights, and only near faces are walked for
-   each pixel. A face's per-pixel bound becomes its luminance against what the
-   tile already receives, not a cutoff the exposure drives toward zero. Read it
-   by views-filter's `cluster-lights` detail and `views`' `lights.faces`.
+5. [high] **Face lights at night** ([lighting](#lighting-and-gi)): `views` rose
+   from about 2 ms by day to about 12 ms at night on the RTX 2060 (2 to 7.65
+   lights per lit cluster). `displayAdaptation` (`EmissiveAdaptation`,
+   `sdfEmissionAdaptationGain` in `sdfFaceLight`) and the tile indirect
+   luminance floor (`floorNits` in `sdfLightCutoffNits` and
+   `sdfLightReachesBox`) are now built; what remains is re-reading `views` at
+   night on the 2060 (`views-filter`'s `cluster-lights` detail and `views`'
+   `lights.faces`), bounding openings (`SdfScreenFace.Opening`, whose
+   `m_screenReach` in `SdfWorldTables` is still infinite), and folding far or
+   dim static faces into the irradiance volume alone rather than walking every
+   resident screen slot in `SdfWorldTables.PackFaceLights`.
 6. [high] **Specialization and pipeline caching**
    ([edit to running](#edit-to-running-hot-reload-and-boot)):
-   - Compiled program specializations rebuild on every boot of a warm store,
-     37–157 s each. Key them by program identity, and find why cel+ink has
-     two identities.
-   - Vulkan's first frame waits for the glass, sky-environment, bloom and
-     display pipelines. Build the frame-critical pipelines first.
+   - `SdfShadeKernels` now compiles one unit per program identity
+     (`program.Identity` and `Interpreter`), cached through `ShaderCompiler`
+     across warm boots and parked on edits (`ContentAddressedLruCache`);
+     re-read warm-store boot times on the RTX 2060 and check whether `cel+ink`
+     still compiles under two identities.
+   - `SdfWorldPipelines.BuildOrder` starts `TableKernels` first then longest
+     bytecode first (`FrameWaiting` holds frames rather than the bake); verify
+     on Vulkan whether the first frame still waits long for the glass,
+     sky-environment, bloom and display pipelines.
 7. [high] **The views chain**, the largest GPU cost on every machine (9.2 of
-   15.1 ms on the Steam Machine). Look for the structural answer, not
-   shaving: views-probes at a lower rate or resolution, reused while its
-   inputs stand, and a moved-only frame shading only the tiles its moved draws
-   cover. [The frame budget](frame-budget.md) holds the design, and
+   15.1 ms on the Steam Machine, and probes, glass and views lead current
+   51–61 ms gallery timings). Look for the structural answer, not shaving:
+   views-probes at a lower rate or resolution, reused while its inputs stand,
+   and a moved-only frame shading only the tiles its moved draws cover.
+   [The frame budget](frame-budget.md) holds the design, and
    [the per-pixel section](#the-gallerys-per-pixel-cost-and-its-leads) holds
    the leads.
-8. [high] **Memory** ([residency](#residency-and-streaming)):
-   - one resident bake per look, shared across bodies. Eight bodies each hold
-     the four Moth looks, `forms-dormant-bytes` 145 MB. Key the bake by
-     content, and land dormant looks from the store;
-   - then the shadow layers (about 370 MB on the 4070) and the screen-size
-     targets (about 650 MB);
-   - then [the Deck tier's packet](#memory-on-the-deck-tier): the RTX 2060
-     holds about twice its host bar. The large tenants move to owned storage
-     under the one account, and a program's field splits from its appearance.
+8. [high] **Memory** ([residency](#residency-and-streaming); owned by the RTX
+   2060 partner):
+   - `WorldCreationInstances.Forms.cs` keeps only each body's own avatar forms
+     resident and `SdfMeshLibrary.TryTakeForm` shares meshes by form, but
+     dormant own-avatar forms still count against `forms-dormant-bytes`: land
+     dormant looks from the store and share one resident bake per look across
+     bodies;
+   - cut shadow layers (about 370 MB on the 4070) and screen-size targets
+     (about 650 MB);
+   - close [the Deck tier's packet](#memory-on-the-deck-tier) so a world is
+     resident once however many views show it, far or unseen work streams,
+     each device holds its host and device bars in play, and a player's bake
+     degrades rather than fails.
 9. [high] **Glass draws at collapse level 0 only** (1.77M triangles in the
    gallery): give glass the opaque draws' level selection.
 10. [high] **Background GPU work past its service deadline**: probe and bake
@@ -850,38 +863,49 @@ each engine piece is proven in the lab before the exhibit uses it.
     (`SdfMeshProbeGpuWork.Rays.cs`). A per-frame budget for the bake's GPU
     work belongs here too: a rebake after a window resize holds the GPU about
     30 ms a frame on the Steam Machine.
-11. [high] **The lighting laws:** 26 `SdfMeshIrradianceLawTests` failures (a
-    partner session has them). They split into reflection breaks
-    (`WindowLow`'s arity, `Layout.Of`, `RefreshLighting`), a stale budget law
-    (the 8,192-probe arrival batch against 1–500), and the `Trace` helper
-    waiting on `!Settling`, which no longer waits on the history fill.
+11. [high] **Lighting reports and converges truthfully**
+    ([lighting](#lighting-and-gi)). Live convergence and visual defects across
+    the RTX 4070, RTX 2060 and Steam Machine:
+    - **Floor admission never fires:** under a device budget below the fixed
+      owners' total, `forced-jobs` stays `0` and refusals climb
+      (`sdf.gpu-work/probe` on the 4070; `world shadows` on the 2060 and Steam
+      Machine).
+    - **Floor law vs live path:** the irradiance law for the floor passed while
+      the live path failed; make the law drive the state the live World reaches.
+    - **False `settled` reports and black night:** `settled` is reported
+      falsely about 10 s after a sky change and throughout a refused budget on
+      the 2060 and Steam Machine; under refusal, the 2060 draws night pure
+      black.
+    - **Sky-change convergence vs fresh boot:** a sky change leaves smeared
+      rainbow streaks on the gallery's roof panels and a daylight-bright, warm
+      hall where a fresh boot shows dusk.
+    - **Low-budget shadow lattice recovery:** on the Steam Machine the
+      low-budget shadow lattice does not recover when the budget returns.
+    - **Stuck moving relight:** the gallery never settles at `gallery.time 0.6`,
+      reading `moving-relight-behind` with the day held on the 2060 and Steam
+      Machine.
+    - **Morning/evening wall smear and light-lab shadows:** a red lighting smear
+      crosses the top-floor wall between the portal frames at morning and
+      evening sun, and the Steam Machine draws stair-stepped sun-shadow edges
+      in the light lab at the default budget.
 12. [high] **The light lab's corner leak at medium quality**
     ([lighting](#lighting-and-gi)): first, a probe strictly behind the
     receiver's offset tangent plane weighs zero when any probe in front carries
     weight; then probe classification. Check at the corner and at a pillar
     silhouette, at both qualities.
 13. [high] **The Linux and RADV bring-up** ([Linux bring-up](#linux-bring-up)),
-    which a partner session has. First, the RADV spill question: does the
-    surface-slope bake kernel's wrong output at SPIR-V `-O3` come from Mesa's
-    ACO compiler or from undefined behaviour in our shader? Settle it with a
-    one-kernel harness checked against the CPU oracle, and with `spirv-val`,
-    robust buffer access and the bounds checks. Then the same `-O3` SPIR-V on
-    RADV's LLVM backend, on lavapipe and on NVIDIA, and `ACO_DEBUG=validateir,validatera`.
-    Then `spirv-opt` pass bisection and `spirv-reduce` to a minimal file.
-    It is settled: Mesa's ACO scheduler miscompiles the module once it spills (`ACO_DEBUG=nosched`
-    makes it correct), and DXC's `-O3` drives the gradient kernel to about 500 registers before
-    scheduling, where RADV's own optimizer fits the unoptimised module in 198 and NVIDIA's in 168.
-    The kernel's reshape has landed: at `-O3` the gradient kernel allocates 256 VGPRs on RADV
-    without spilling, and its replay is correct and bit-identical to `-O0` under either scheduler
-    ([the upstream page](../upstream/mesa-aco-gradient-spill.md)). The level is the build's
-    `PuckSpirvOptimization` property, at `-O0` on measurement: `-O3` costs the two bake kernels
-    two of six waves on RADV and gains nothing on NVIDIA. Then: the live field slice's
-    band budget calibrated from the pass's own timestamps, rather than a count
-    of evaluations, and its per-tile entry selection (about 0.7 ms a tile on
-    RADV); its device profile; thread classes
-    (`HostThreadClass`) for the creators still at `Normal` (recording, audio,
-    the camera and gamepad threads, the console writer); the instance-level
-    field walk. The bake's per-frame GPU budget is item 10's.
+    which the Steam Machine partner runs alongside client/server play.
+    `sdf-mesh-bake-gradient` no longer spills at `-O3`, `PuckSpirvOptimization`
+    defaults to `-O0`, `steam-machine` (`worlds/standard/quality.puck`) sets
+    its device profile, and filing the upstream Mesa ACO scheduler defect is
+    an [owner decision](#owner-decisions). Remaining: calibrating the live
+    field slice's band budget from the pass's own timestamps rather than an
+    evaluation count and its per-tile entry selection (about 0.7 ms a tile on
+    RADV); `HostThreadClass` for the creators still at `Normal` (recording,
+    audio, camera and gamepad threads, console writer); the instance-level
+    field walk; and the Steam Machine's stair-stepped sun-shadow edges (item
+    11) and 51–61 ms gallery GPU timing (item 7). The bake's per-frame GPU
+    budget is item 10's.
 14. [high] [The CPU frame](#the-cpu-frame)'s remainders: the tick thread's
     readings, the field queries' build order, the cold-bake churn with a
     `gc-verbose` trace deciding the collector's settings, and the tick's
@@ -889,8 +913,10 @@ each engine piece is proven in the lab before the exhibit uses it.
     2560 by 1440, and the city's headless authority at 30 Hz on the quiet
     RTX 2060.
 15. [high] **The rules engine, rock solid and fast** (it runs in every world;
-    [AGENTS.md](../../AGENTS.md#change-is-the-default) holds the ruling). The
-    consumer-class partner session has it, in this order:
+    [AGENTS.md](../../AGENTS.md#change-is-the-default) holds the ruling; owned
+    by the lead machine's Claude lane). Per-family-member verdict caches,
+    `BitWords`, `worlds/standard/timers.puck` and `worlds/debug/labs/rules.puck`
+    are built; remaining, in order:
     - **Admission and pricing:** an honest price, stable admission under load,
       and a `dotnet-trace` of the stress lab with what it shows fixed at the
       cause.
@@ -899,27 +925,31 @@ each engine piece is proven in the lab before the exhibit uses it.
       labs' answers checked against an independent computation.
 16. [high] **The avatar modules, and the small labs cleaned**
     ([AGENTS.md](../../AGENTS.md#change-is-the-default) names both in the
-    focus). The modular suit and body under `worlds/debug/avatars/moth/`
-    (`body.puck`, `head.puck`, `suits.puck` and `suits/`) are examined for
-    engine flaws and performance, and the small labs'
-    ([the lab book](../../worlds/debug/labs/README.md)) visual flaws are
-    cleaned first, the Moth lab's close views before the rest, and the heavier
-    gallery after. A flaw that meets an engine limit goes to the owning engine
-    item before any look lane sculpts around it (the probe rule,
-    [AGENTS.md](../../AGENTS.md#pucks-purpose)). [The visual
-    bar](#the-visual-bar) holds the open flaws. The module mechanism is built
-    ([H10](hub-and-saves.md#build-order) holds its remainder), and the Moth
-    exports as a module, but she cannot travel as one yet: her suits' and
-    body's drivers read world rows her own rules write per body
-    (`state.dashPose.$body`, `airPose`, `bootBoost`, `blink`, the worn screen's
-    raise) and dynamics and curve rows (`gait-pace`, `moth-stride`), none of
-    which a module carries, so every world lacking them substitutes her.
-    The fix is in the module, not in each world: her per-body presentation
-    state moves to body registers the module carries, the dynamics and curve
-    rows her rig reads travel with it under its hash, and the rules that ease
-    her poses become part of what an avatar module brings. Whether a module
-    carries rules is a design question the lead puts to the owner: the plan's
-    module holds no rules today.
+    focus; owned by the lead machine after a lane frees). The modular suit and
+    body under `worlds/debug/avatars/moth/` (`body.puck`, `head.puck`,
+    `suits.puck` and `suits/`) are examined for engine flaws and performance,
+    and the small labs' ([the lab book](../../worlds/debug/labs/README.md))
+    visual flaws are cleaned first, the Moth lab's close views before the rest,
+    and the heavier gallery after. A flaw that meets an engine limit goes to
+    the owning engine item before any look lane sculpts around it (the probe
+    rule, [AGENTS.md](../../AGENTS.md#pucks-purpose)).
+    [The visual bar](#the-visual-bar) holds the open flaws. The module
+    mechanism is built (`seatDefaults.avatars`, `seatDefaults.admit`,
+    `WorldAvatarInstall`, `InstallAvatar`, `ClaimAvatar`, `WorldAvatarModuleTable`
+    keyed by `ContentPin`, `formsGranting`, own-avatar-only form residency in
+    `WorldCreationInstances.Forms.cs`, and `worlds/debug/labs/avatars.puck`;
+    [H10](hub-and-saves.md#build-order) holds fetching a module from another
+    host and the jump/cost envelopes), and the Moth exports as a module, but
+    she cannot travel as one yet: her suits' and body's drivers read world
+    rows her own rules write per body (`state.dashPose.$body`, `airPose`,
+    `bootBoost`, `blink`, the worn screen's raise) and dynamics and curve rows
+    (`gait-pace`, `moth-stride`), none of which a module carries, so every world
+    lacking them substitutes her. The fix is in the module, not in each world:
+    her per-body presentation state moves to body registers the module carries,
+    the dynamics and curve rows her rig reads travel with it under its hash,
+    and the pose-easing rules follow whichever answer the owner chooses on
+    [whether an avatar module carries rules](#owner-decisions) (the plan's
+    module holds no rules today).
 17. [medium] **Arithmetic in the right place:** affine bounds in `RuleBounds`
     where repeated reads of one value correlate, and units of measure on live
     state slots and rule parameters, erased before the tick loop.
@@ -1045,11 +1075,12 @@ is filed with `puck measure`.
 - The Steam Deck's frame-bar reading, which the [rendering plan](rendering.md)
   still owes and which waits for a Linux player build.
 - The cold bake against the one-minute figure,
-  `bench startup worlds/debug --bake --backend <backend>` through
-  `puck measure`, and the cold-bake pause comparison, at least three
-  alternating runs with collections read from the trace. It waits while the
-  debug world is not validated (AGENTS.md), and the cold-bake measurement
-  harness itself fails first ([CLI](#cli-and-lease-machinery)).
+  `bench startup worlds/debug/gallery-root.puck --bake --backend <backend>`
+  through `puck measure`, and the cold-bake pause comparison, at least three
+  alternating runs with collections read from the trace. Always run against
+  `worlds/debug/gallery-root.puck` or a lab rather than the retired debug
+  world (`AGENTS.md`); the cold-bake measurement harness itself fails first
+  ([CLI](#cli-and-lease-machinery)).
 - The field-query counts ([frame-time findings](#other-frame-time-findings)),
   and the gen2 count and pause per 45 s settled, standing and walking.
 - The shade matrix's remaining device rows (author shaders step 2) and the
@@ -1173,6 +1204,11 @@ Open calls, each with its sides:
   cards even from the dealer; and how the standard's layer move feels (a
   transition area out of combat, or a countdown in place with a rising
   cooldown).
+- **Whether an avatar module carries rules** ([Next](#next) item 16):
+  keep avatar modules declarative (body registers, forms, dynamics and curves
+  only, as the plan writes today) so worlds never admit foreign rule graphs, or
+  let an avatar module carry pose-easing rules under the world's admission
+  envelope.
 - The ideas [awaiting review](#awaiting-the-owners-review).
 
 ## Work packets
@@ -1392,16 +1428,28 @@ holds what the plan does not own.
 
 ### A hosted world on a client
 
-Owner: federation and presentation · high, M1 · Next: machines (step 6) and
-windows (step 7) of [the design](remote-content.md)'s
-[build order](remote-content.md#the-build-order), with step 3's machine
-content. Until they land, a world delivered from another authority shows no
-text, no machines and no session screens on its client
-([worlds](../architecture/worlds.md#observation-and-display)), so the RTX
-2060 against the hosted authority would see every gallery painting, the
-press, the emulator cabinets and the chess screens blank. The plan's steps
-carry the checks, ending in the lead's windowed capture set after step 7.
-This packet holds what the plan does not own.
+Owner: federation and presentation (Steam Machine partner on client/server
+play) · high, M1 · Next: windowed verification of the client capture set
+(step 7's remainder), cross-world window relays (once portals route across
+worlds), the lease (step 8) and machines shown as pictures (step 9) of
+[the design](remote-content.md)'s [build order](remote-content.md#the-build-order).
+Steps 1–7 have landed (step 7 for own-world mirrors, `$self relayed`); what
+remains in this packet is remote interaction admission, prediction and clock
+parity across machines, and the unbuilt steps above.
+
+- [high, M1] **Gallery visitor admission grants no station or machine
+  control.** Remote players must interact with every feature against the CPU or
+  another player, so gallery admission (`worlds/debug/gallery/root.puck`) needs
+  `visitorAdmissionRow(..., controls: ...)` granting `Control` over its
+  stations (`gameStationControls`), tables, terminals and machines, matching
+  `worlds/debug/labs/board-games.puck`.
+- [high] **Cross-machine `gallery-quick` prediction and authority clock lag.**
+  On a Steam Machine seat playing `gallery-quick` against a `gallery-root`
+  authority on the RTX 4070 (`puck benchmark serve` and `--pair-bundle`), every
+  correction lands in the carriers, every restore is inexact, and the
+  authority's clock falls behind the seat's. Fix client prediction and
+  authority/client clock sync until prediction and correction counters hold on
+  the benchmark route with `--remote`.
 
 - [high, M1] **A player's seat in the hosted world, seen on the deployment.** A
   closed rewind group admits a signed-in player's party as a guest
@@ -1559,11 +1607,18 @@ does.
 
 Owner: the lead, with performance, rendering and world-authoring owners per
 step · high · Next: [the plan's next action](dense-landscapes.md#next-action),
-the repeated CPU dependency work its normal-paced trace names, then readback
-and physical memory attribution, then GPU instance buckets and the
-terrain-following forest belt's qualification at the bars. The plan owns the
-assessment, the workload and the order; the visibility, bake, memory, terrain
-and job-system plans own the mechanisms.
+migrating the forest belt onto on-demand procedural scatter, repeated CPU
+dependency work, readback and physical memory attribution, GPU instance buckets,
+and qualification at the bars. The plan owns the assessment, the workload and
+the order; the visibility, bake, memory, terrain and job-system plans own the
+mechanisms.
+
+- [partial] Procedural scatter (`WorldPlacementScatter`, `FixedSpatialProgram`,
+  shared `terrainBandMask` / `terrainBandScatterDensity`, `field(...)` sampling,
+  background physics/render cell streaming, progressive thinning, multi-variant
+  `materialOffset`, `stateTable` overrides, and solid hashed `jitter`) is
+  implemented and proven in [the scatter lab](../../worlds/debug/labs/scatter.puck);
+  the terrain-following forest belt still uses compiled-in `scatterPoints` rows.
 
 - [medium] The bounded clearing relief adds real mesh and query work: scale it
   only with measured detail and visibility handling. Pattern filtering uses a
@@ -2180,8 +2235,7 @@ Remaining detailed findings and smaller cuts in this area:
   can; topology-aware index coding, written independently and not ported from
   any library; and zstd, which .NET 11 carries inbox in `System.IO.Compression`,
   so it needs no vendor binary
-  ([replication, how the reports were weighed](replication.md#how-the-reports-were-weighed)). Fold it with the refactoring packet's zlib one-shot item, which
-  already replaces the stream adapters on this path. Check: stored bytes per
+  ([replication, how the reports were weighed](replication.md#how-the-reports-were-weighed)). Check: stored bytes per
   triangle and decode time on the debug world's stored meshes, with the
   decoded meshes inside the codec's error budget (identical wherever a change
   is lossless, such as index coding and the compressor).
@@ -2269,12 +2323,6 @@ Remaining detailed findings and smaller cuts in this area:
   outside the shading words, so a material flipping between glass and opaque
   reads as the same geometry though it moves the draw between passes. Confirm
   with a glass flip under a live World.
-- [low · unconfirmed] A group's material place list
-  (`SdfMeshGeometryBuilder.Materials`) holds only the base material each shape
-  names, not the ids a positional recolor reaches (`CellJitter`,
-  `RepeatPolar`, `WallpaperFold` strides), so `SdfMeshLibrary.TryRenumber` maps
-  only the listed ids. Check whether a recolored group taken from the library
-  draws another palette's rows.
 
 ### Bake detail
 
@@ -2472,10 +2520,14 @@ check; this packet holds the defects beside it.
   an output pixel) follows the display and a compile-time period (`SdfWorldPackage.TemporalPeriod`,
   generated into the kernels as `SDF_TEMPORAL_PERIOD` and unrolled in `sdf-resolve.comp.hlsl`), so a
   shorter period on the 2060 is a reconstruction choice for its table, which the frame budget owns,
-  and needs the resolve kernels compiled once per period. And the lighting, the render graph and the
-  shadows are `MemoryClass.Fixed` reservations that read over the limit rather than refuse
-  (`SdfLightingHold`), which leaves the elastic mesh region the whole shortfall. The residency
-  priority half is built (`IGpuDeviceContext.PrioritizeMemory`). Check: the same route on the 2060
+  and needs the resolve kernels compiled once per period. The render graph and
+  shadows are `MemoryClass.Fixed` reservations that read over the limit rather
+  than refuse, and while `SdfLightingHold` now steps its irradiance layout down
+  a rung ladder through `MemoryAccount.DeviceReservation.ReserveRung`, its
+  coarsest floor rung still reads over the limit (and its ray-query
+  acceleration structures sit outside the hold), leaving the elastic mesh region
+  the shortfall. The residency priority half is built
+  (`IGpuDeviceContext.PrioritizeMemory`). Check: the same route on the 2060
   holds device memory under its cap, and the second loop matches the first; `host.memory families`
   names the owners that hold the bytes before any sizing change is chosen.
 - [high] **Host memory: the large object heap is mostly gaps, held open by a few long-lived arrays.**
@@ -2751,9 +2803,30 @@ the last sample's light.
 holds the fixed poses and the approaches already rejected; this packet holds
 the defects beside them.
 
-Known failures the labs show on settled scenes (RTX 2060, D3D12), each judged in
-its lab:
+Known failures and live convergence defects across the RTX 4070, RTX 2060 and
+Steam Machine:
 
+- **Floor admission never fires:** under a device budget below the fixed owners'
+  total, `forced-jobs` stays `0` and refusals climb (`sdf.gpu-work/probe` on
+  the 4070; `world shadows` on the 2060 and the Steam Machine).
+- **Floor law vs live path mismatch:** the irradiance law for the floor passed
+  while the live path failed; make the law drive the state the live World
+  reaches.
+- **False `settled` reports and black night:** `settled` is reported falsely
+  about 10 s after a sky change and throughout a refused budget on the 2060
+  and the Steam Machine; under refusal, the 2060 draws night pure black.
+- **Sky change vs fresh boot:** a sky change does not render as a fresh boot
+  does, leaving smeared rainbow streaks on the gallery's roof panels and a
+  daylight-bright, warm hall where a fresh boot shows dusk.
+- **Steam Machine low-budget recovery:** on the Steam Machine, the low-budget
+  shadow lattice does not recover when the budget returns.
+- **Stuck `moving-relight-behind`:** the gallery never settles at
+  `gallery.time 0.6`, reading `moving-relight-behind` with the day held on the
+  2060 and the Steam Machine.
+- **Top-floor gallery red smear:** a red lighting smear crosses the top-floor
+  wall between the portal frames at morning and evening sun.
+- **Light-lab sun-shadow edges:** the Steam Machine draws stair-stepped
+  sun-shadow edges in the light lab (`labs/light.puck`) at the default budget.
 - **Lamp shadows** (`labs/light.puck`, `debug.go light-occluders`). The
   pendant is lit, and `world.occluders` keeps all five occluders for the view,
   but no shadow from the lamp reads on the floor. The room is lit evenly,
@@ -3096,7 +3169,7 @@ Artefacts still to isolate:
   (re-read them after the finest probes' blocker-evidence rule, which closed the
   teal room's wall foot and vertical corner); bright bands in the painting wing and
   camera-bay roof; curved bands on the level-3 stairwell wall; the garden
-  portal's dark horizontal strip; the REVOLVED floor's diagonal patches and
+  portal's dark horizontal strip; the spun outlines floor's diagonal patches and
   black rectangle; the wing's north-east corner remnants.
 - The SPIN exhibit (`gallery.go motion-spin`): a dotted bright seam at the
   level 3 ceiling and wall junction shows in beauty but not in `indirect`,
@@ -3546,8 +3619,8 @@ left worse, then the valley sectors' buried colliders.
   normals (`TryNormal`) read it. Patches that rewrite gap samples opened more
   holes than they closed; the fix is a field that is a distance across a
   seam, or crossings and normals that never read an interior sample. Not yet
-  run: a `--reproduce` test run and a lit windowed look at the stairs, on a
-  gallery root while the debug world is not validated.
+  run: a `--reproduce` test run and a lit windowed look at the stairs on a
+  gallery root (never the retired debug world).
 - The 178 witnesses the colliders report counts as uncertified all lie on the
   valley sectors' terrain masses: the render cuts each mass's buried part at
   the floor plane (`terrainFloorCut`) while contact collides each mass whole.
@@ -4099,10 +4172,9 @@ Federation and transfers:
   ([decision 10](multi-seat-client.md#decision-10-a-route-authors-its-party)):
   the route authors a spacing and each seat's goals follow the leader in file.
   Building it deletes `WorldSeatDriver`'s party heuristics (`ResolvePartyHoldSpot`,
-  `SpotClaimed`, `TryYieldAtPoint`) and the benchmark's staggered lead-in. Check,
-  held while the debug world is not validated (AGENTS.md) and then run on the
-  gallery root's route:
-  `puck benchmark --route debug --remote local --seats 4 --headless` arrives on
+  `SpotClaimed`, `TryYieldAtPoint`) and the benchmark's staggered lead-in. Check
+  on the gallery route (the debug world is retired under `AGENTS.md`):
+  `puck benchmark --route gallery-quick --remote local --seats 4 --headless` arrives on
   every chapter.
 - Signed remote write-back is
   [remote home adoption](records-and-pools.md#remote-home-adoption); it needs
@@ -4571,11 +4643,9 @@ lane's.
   gives the population, which the scratch population lacks (unverified), so
   they are checked only after the install, and a refusal there still leaves the
   reconfiguration installed.
-- [low] Two summaries in `WorldPersistence` still say a pumped addon blocks a
-  checkpoint: `TryCaptureCheckpoint`'s ("has ever pumped an addon") and
-  `AnyUncapturableStateEverLatched`'s ("a pumped addon or machine"). The
-  method latches only on a pumped machine whose host lacks checkpoint support,
-  as the refusal message now says.
+- [low] `WorldPersistence.AnyUncapturableStateEverLatched`'s summary still says
+  "a pumped addon or machine", while the method latches only on a pumped machine
+  whose host lacks checkpoint support, as the refusal message now says.
 - [low] `RuleGroupState.Flatten` emits dictionary insertion order, while
   `RuleGroupState.AppendStateHash` reads compiled group order. The checkpoint
   copies that flattened order in `WorldPersistence.TryCaptureCheckpoint`, so group
@@ -4643,9 +4713,11 @@ Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
     binding when one of its cells moves; the sheet prices the firings at an
     even share, and the evaluator could wake only the bindings that index the
     moved cell by keeping, per index row, the bindings under each value.
-  - A rule over a trait row is volatile and judged every tick. A rule that
-    compares a clock row with thresholds (the city's `citizen-phase-*`) could
-    carry the tick its comparison next changes, as a `$tick` deadline does.
+  - A rule that compares an advancing clock against thresholds (such as the
+    city's `citizen-phase-*` rules) still wakes whenever
+    `StateAdvance.TryNextChange` moves the clock's read value, rather than
+    carrying the tick its comparison next crosses a threshold (dynamics-only
+    trait reads are already non-volatile).
   - A channel read for the body bound to `$each` (`channel(each, interact)`)
     is volatile, so every press and toggle written as a rule over a set
     (`forEach: $players`, `forEach: region(reach)`) is judged every tick over
@@ -4659,8 +4731,11 @@ Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
   The sheet also proves a firing closes its own gate in two shapes only
   (`RuleResponse.ClosesItself`); a transition written another way is priced as
   firing every tick.
-- [low] `puck registry --check` reports two unclassified document members,
-  `navigation.areaTypes` and `navigation.profiles[].exclude`.
+- [medium] **Expose constraint solving and stream/sketch primitives in the rules
+  and state language.** `Puck.Maths` already provides `BooleanSatisfiability`
+  and `BottomKSketch`; expose `BooleanSatisfiability` (alongside the first
+  puzzle-style table) and event-stream patterns / `BottomKSketch` for authored
+  `.puck` rules and state rows.
 - [medium] The syntax tree's walks are generated from one description of a
   node's children, and some walkers still stand outside it: the reference lint walks the lowered document twice (a
   typed registry walk and a member-name walk whose coverage conflicts), the
@@ -4720,6 +4795,10 @@ the wire, then the float duration fields' schema migration.
     so is a check that finds an automaton's resynchronizing state and the
     overlap it needs, so chunked runs (as the UTF-8 law does by hand) become a
     member rather than caller knowledge.
+- `BooleanSatisfiability` and `BottomKSketch` await state and rules exposure
+  ([language and authoring](#language-and-authoring)): expose
+  `BooleanSatisfiability` with the first puzzle-style table, and wire
+  event-stream patterns and `BottomKSketch` to a live consumer.
 
 - Eradicate duplicated mathematics (the owner's ruling), never trading away
   ergonomics or performance. What remains after the shared kernels
@@ -5149,8 +5228,8 @@ each as one change that gives its lifecycle an explicit state.
   `host.memory`'s owner rows into the window or correct the text.
 - [medium] `puck integrate`: the lead's integration steps as one verb under
   one report: the build, each generator's `--check`, `puck docs links`, a
-  headless boot, windowed Direct3D 12 and Vulkan boots (of a gallery root
-  while the debug world is not validated, AGENTS.md), and named laws. Reuse `GatePlan`, `WorldLaunch` and `puck lease`.
+  headless boot, windowed Direct3D 12 and Vulkan boots of a gallery root or lab
+  (the debug world is retired, `AGENTS.md`), and named laws. Reuse `GatePlan`, `WorldLaunch` and `puck lease`.
 - [medium] A World build's source key is wider than what the build reads.
   `puck_world_start` discards a build when any file under the checkout
   changes mid-build, documentation and `worlds/` edits included, and
@@ -5341,9 +5420,13 @@ that stops compiling.
 - [medium] The Windows CI test shards fail across more than one shard, which
   may hide real regressions among stale tests
   (`gh run view --log-failed` on the latest `main` run).
-- Red at the last reading of each suite, each to update to the behaviour it
-  now meets or delete; the next bulk window's merged run replaces this list,
-  and none is confirmed on the current head:
+- Remaining triage for making `main` green and pre-existing suite failures
+  (update to current behaviour or delete when the pinned behaviour is gone):
+  - Transpiler: `tests/Puck.World.Transpiler.Tests` failing laws
+    ([failing tests to route](#failing-tests-to-route)).
+  - Server and SDF: pre-existing failures in `tests/Puck.World.Tests` and
+    `tests/Puck.SdfVm.Tests`, plus full-solution verification before pushing
+    `main`.
   - Server: `WarmBoardReadsAndPathQueriesAllocateNothing`,
     `WorldFieldLatticeLawTests`, `BodySleepLawTests`,
     `AddonPrepareGateLawTests`, and Windows confinement errors.
@@ -5351,13 +5434,10 @@ that stops compiling.
     creation schema was typed.
   - Tooling: `McpInteropTests` placement counts,
     `RemoteMcpTests.StateVectorWrite_GrantedPrincipalSucceedsAndUngrantedIsRefused`
-    (a client timeout), `LanesCommandLawTests`, the `docs links` symbol
-    control, `FormatProjectionLawTests` (`worlds/` sources that differ from
-    the printer), `ShippedSourceLintLawTests`
+    (a client timeout), `LanesCommandLawTests`, `FormatProjectionLawTests`
+    (`worlds/` sources that differ from the printer), `ShippedSourceLintLawTests`
     (`worlds/standard/hydrology.puck` trips PUCK_LINT_003), the
     `SweepEvidenceLawTests` index.
-  - Analyzers: the whole suite, after its door-analyzer fixture stopped
-    compiling against `Puck.Maths`; such a fixture is deleted or rebuilt.
   - Render graph: two laws over reconfiguration and readback slots, and five
     shader build and dispatch laws.
   - `MeshCommandTests`: `AnOfflineBakeAuditsAGroupWithNoDeviceAndNoStore`,
@@ -5490,9 +5570,8 @@ memo owns the design and the stages; this packet holds what a stage does not.
   ticks before the pause for as long as the pause lasts. Priming it when its
   wire drains needs the authority to compose a delivery outside a tick. The
   receiver's side of a catch-up has been read only as records on the wire.
-  Check, held while the debug world is not validated (AGENTS.md) and then run
-  on a gallery route:
-  `puck benchmark --route debug --remote local --jitter-ms <n>` at a jitter
+  Check on the gallery route (the debug world is retired under `AGENTS.md`):
+  `puck benchmark --route gallery-quick --remote local --jitter-ms <n>` at a jitter
   that fills the queue arrives in every chapter with no
   `world.observation.backpressure` line, and a paused authority's observer
   shows the paused tick once its wire drains.
@@ -5975,9 +6054,10 @@ The standard's own surface:
   [decision](../decisions/engine-design.md#the-creation-library-is-this-repository)).
   Each is a step with its check:
   - `puck creation stats` prints a creation's field extent and ground contact.
-    Check, held while the debug world is not validated (AGENTS.md):
-    `puck creation stats --world worlds/debug/debug.puck --prototype
-    lawn-oak-0` prints an extent, and the walker's reads its authored height.
+    Check against a lab or gallery root (never the retired debug world,
+    `AGENTS.md`): `puck creation stats --world worlds/debug/labs/tree.puck
+    --prototype gallery-tree` prints an extent, and the walker's on
+    `worlds/debug/gallery-root.puck` reads its authored height.
   - Declared controls and presets on the standard's families: a parameter's
     unit, range and meaning, and named presets. Check: the lawn's three oaks
     are presets by name with unchanged pins, and `puck lint` refuses an
@@ -6648,6 +6728,10 @@ Owner: media lane · ordinary · Next: shrink the glow readback.
   throttled presentation stream. Carry one-shot events across throttled ticks
   (cues queued, boundaries folded with their beat count) and deliver them at
   the stream's cadence, or on a lane of their own.
+- [low] **One-command `cinematic` capture-flow helper.** Recording a showcase
+  clip currently requires coordinating start-key pinning, parking the body, and
+  releasing the pin as the shot fires across separate steps; wrap that flow
+  into a `cinematic` helper so a showcase take runs as one command.
 
 ### Debug world content
 
@@ -6656,12 +6740,8 @@ ordinary · Next: the agent harness and embeddings as features, then new
 content on the owner's call.
 
 - **The owner's walk-through notes on the gallery:**
-  - The time puzzle's button becomes one of level 1's floor tiles, and it sinks into the floor when stepped on. The
-    net-opening tile is the one at about (32.0, 4.6, 14.7) in level 1's south gallery, not a separate brass button.
   - The handheld rental kiosk at about (60.1, 4.6, 16.1) on level 1 (`rentals.puck`'s `rental-counter`) is plain and
     badly placed. It moves closer to the stairs and gets some character.
-  - T is bound to both the suit switch (`worlds/debug/suit.puck`) and the time-field cast
-    (`worlds/standard/time-field.puck`'s `timeFieldControls`), so one press fires both. The cast gets its own key.
 - **The gallery's flaw is tabled** (the owner's call, while simpler work comes
   first). No floor in `worlds/debug/gallery/layout.puck` enables the `flaw`
   module, so the tube, its collars, its slab openings and its lights are not
@@ -6799,9 +6879,10 @@ content on the owner's call.
 ### Quarantined gates
 
 Owner: the lead, on the owner's call for qualification · dormant · Next: none
-until then. While the debug world is the one live world
+until then. While the campaign proves its composition on the gallery root and
+focused labs under `worlds/debug/` rather than re-admitting `experimental/`
 ([decision](../decisions/engine-design.md#one-live-world-while-the-campaign-runs)),
-these gates have no live fixture; their fixtures, laws and ledgers sit under
+these gates have no live fixture; their fixtures and laws sit under
 [`experimental/`](../../experimental/README.md), and each becomes a packet
 when qualification is called.
 
@@ -6811,17 +6892,18 @@ when qualification is called.
   pre-picked UDP port, and the stub-manifest branch still builds
   `Puck.Launcher.Stub` in place.
 - Cross-backend parity (`puck parity`), the only automated gate on the shared
-  engine contract. The debug world authors no `captures` rows and has no
-  contract file. On the call: author its captures and contract, record them
-  on the RTX 4070 and point the gate at them, after lighting and body scale
-  land; the rendering plan's owed GPU legs wait on it.
+  engine contract. The gallery root and labs author no `captures` rows for it
+  and have no contract file. On the call: author captures and a contract against
+  the gallery root and labs (never the retired debug world), record them on
+  the RTX 4070 and point the gate at them, after lighting and body scale land;
+  the rendering plan's owed GPU legs wait on it.
 - Cross-host determinism (`puck determinism`): every scenario's tick, system
   and document hashes.
 - Counted render work (`puck counters`): the floor, Nexus, courtyard and sky
   workloads; the verb's default shadow workload and the seated-avatar workload
   stay live.
 - Release qualification's functional canaries and its island and ink-pipeline
-  workloads; the live profile runs only the debug world's stability matrix.
+  workloads; the live profile runs only the gallery and labs' stability checks.
 - World baselines (`state`, and the tictactoe hashes of `browser-parity`),
   `puck test` verdict worlds, and the laws that booted a quarantined world.
 - The dashboard portal's real-engine tests, which return when the live tree

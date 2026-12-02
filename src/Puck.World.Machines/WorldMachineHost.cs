@@ -175,7 +175,7 @@ public sealed partial class WorldMachineHost : IWorldMachineHost {
         return true;
     }
     private WaitReason? StepLiveLink(LinkEntry entry, ulong stepTicks, ReadOnlySpan<ScreenPadSnapshot> pads, WaitDeadline deadline) {
-        if ((entry.Link is not { } link) || !LinkCanAdvance(entry)) { return null; }
+        if ((entry.Link is not { } link) || !LinkCanAdvance(entry: entry)) { return null; }
 
         AnyEverPumped = true;
 
@@ -215,7 +215,8 @@ public sealed partial class WorldMachineHost : IWorldMachineHost {
             generation: ref m_stepBarrier,
             inputs: inputs
         );
-        if (PendingMachineStep(submitted) is { } pending) { return pending; }
+
+        if (PendingMachineStep(submission: submitted) is { } pending) { return pending; }
         if (submitted == QueuedMachineSubmission.Rejected) { return null; }
 
         foreach (var member in entry.Members) {
@@ -449,12 +450,12 @@ public sealed partial class WorldMachineHost : IWorldMachineHost {
                 engine: Catalog.Engines[declaration.Engine],
                 generation: m_nextInstanceGeneration
             );
-        } catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or IOException or UnauthorizedAccessException or MachineContentException) {
+        } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException or IOException or UnauthorizedAccessException or MachineContentException)) {
             NarrateMachine(text: $"[machine: '{instance}' cannot mount title {title}: {exception.Message.ReplaceLineEndings(replacementText: " ")}]");
             m_instances[instance] = (live with { ContentSelection = title });
             return;
         }
-        m_instances[instance] = new MachineInstance(declaration, lease, ResolveBindings(declaration, lease)) {
+        m_instances[instance] = new MachineInstance(declaration, lease, ResolveBindings(declaration: declaration, lease: lease)) {
             ContentSelection = title,
             FolderBoot = folderBoot,
             Stock = selected,
@@ -466,6 +467,7 @@ public sealed partial class WorldMachineHost : IWorldMachineHost {
         }
         NotifyMachinesChanged();
     }
+
     private void NarrateMachine(string text) {
         if (m_narrationHub is { HasNarrationSink: true }) {
             m_narrationHub.Narrate(channel: "machine", text: text);
@@ -475,7 +477,6 @@ public sealed partial class WorldMachineHost : IWorldMachineHost {
     private bool Allowed(MachineInstance instance) => (instance.Declaration.Running && !m_gatedOff.Contains(item: instance.Declaration.Name));
     // Whether the host advances an instance outside a link this tick: allowed, and attended where it authors an attention.
     private bool Runs(MachineInstance instance) => (Allowed(instance: instance) && !m_unattended.Contains(item: instance.Declaration.Name));
-
     private HashSet<string> LinkedInstances() {
         var result = m_linkedInstances;
 
@@ -623,9 +624,11 @@ public sealed partial class WorldMachineHost : IWorldMachineHost {
 
     private Dictionary<string, LinkEntry>.ValueCollection.Enumerator m_stepLinks;
     private Dictionary<string, MachineInstance>.ValueCollection.Enumerator m_stepInstances;
+
     // A link's members' changes inside the tick being stepped, and one port's merged image over it: reused scratch.
     private readonly List<MachineSeatChange> m_linkChanges = [];
     private readonly MachinePadTimeline m_portTimeline = new();
+
     // The presentation clock: the sum of the steps advanced, in engine ticks, which stamps every machine's segments;
     // the latest step's width; and the host time that step began at. Presentation only.
     private ulong m_presentClock;
@@ -635,7 +638,9 @@ public sealed partial class WorldMachineHost : IWorldMachineHost {
     // instance map change (NotifyMachinesChanged, or a revision an operation moved) reads them again.
     private WorldMachinePresentation? m_presentation;
     private IReadOnlyDictionary<string, IReadOnlyDictionary<string, IMachineVideoOutput>>? m_presentedOutputs;
+
     private IReadOnlyDictionary<string, IReadOnlyDictionary<string, IAudioMachine>> m_presentedAudio = new Dictionary<string, IReadOnlyDictionary<string, IAudioMachine>>(comparer: StringComparer.Ordinal);
+
     private ulong m_presentedRevision;
     private ulong m_stepBarrier;
     private ulong m_stepWidth;
@@ -643,30 +648,29 @@ public sealed partial class WorldMachineHost : IWorldMachineHost {
     private bool m_drainsMachines;
 
     private static WaitReason? PendingMachineStep(QueuedMachineSubmission submission) => submission switch {
-        QueuedMachineSubmission.PendingCapacity => new("machines", "worker queue capacity"),
-        QueuedMachineSubmission.PendingDrain => new("machines", "worker drain"),
+        QueuedMachineSubmission.PendingCapacity => new(Subsystem: "machines", WaitsFor: "worker queue capacity"),
+        QueuedMachineSubmission.PendingDrain => new(Subsystem: "machines", WaitsFor: "worker drain"),
         _ => null,
     };
 
     /// <inheritdoc/>
     public void Advance(ulong stepTicks, ReadOnlyMemory<ScreenPadSnapshot> pads) {
-        HostWaits.ThrowIfPending(TryAdvance(stepTicks, pads, WaitDeadline.Synchronous()));
+        HostWaits.ThrowIfPending(pending: TryAdvance(stepTicks, pads, WaitDeadline.Synchronous()));
     }
-
     /// <inheritdoc/>
     public WaitReason? TryAdvance(ulong stepTicks, ReadOnlyMemory<ScreenPadSnapshot> pads, WaitDeadline deadline) {
         if (m_disposed || (stepTicks == 0)) { return null; }
         if (m_stepWidth == 0) {
             m_stepWidth = stepTicks;
-            m_presentClock = unchecked(m_presentClock + stepTicks);
+            m_presentClock = unchecked((m_presentClock + stepTicks));
             m_presentStep = stepTicks;
             m_presentTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
             m_stepLinks = m_links.Values.GetEnumerator();
             m_stepsLinks = m_stepLinks.MoveNext();
-            m_drainsMachines = SynchronousSteps?.Invoke() ?? false;
+            m_drainsMachines = (SynchronousSteps?.Invoke() ?? false);
             if (!m_stepsLinks) { BeginInstanceSteps(); }
         } else if (m_stepWidth != stepTicks) {
-            throw new InvalidOperationException("The pending machine step must resume with its original width.");
+            throw new InvalidOperationException(message: "The pending machine step must resume with its original width.");
         }
         while (m_stepsLinks) {
             if (StepLiveLink(m_stepLinks.Current, stepTicks, pads.Span, deadline) is { } pending) { return pending; }
@@ -738,6 +742,7 @@ public sealed partial class WorldMachineHost : IWorldMachineHost {
 
         return faults;
     }
+
     /// <inheritdoc/>
     public WorldMachinePresentation CapturePresentation() {
         var outputs = RunningOutputs();
@@ -796,7 +801,7 @@ public sealed partial class WorldMachineHost : IWorldMachineHost {
 
         m_disposed = true;
         if (m_stepWidth != 0) {
-            Console.Error.WriteLine("[machines: leaving the pending tick’s machines and links owned by their workers]");
+            Console.Error.WriteLine(value: "[machines: leaving the pending tick’s machines and links owned by their workers]");
             return;
         }
 
@@ -1317,7 +1322,7 @@ public sealed partial class WorldMachineHost : IWorldMachineHost {
 
     /// <inheritdoc/>
     public bool TryPrepare(WorldDefinition? current, WorldDefinition candidate, out IWorldMachinePreparedPlan? plan, out string? reason,
-        WorldDefinitionAdmission? admission = null) {
+        WorldDefinitionAdmission? admission = null, bool reload = false) {
         ArgumentNullException.ThrowIfNull(argument: candidate);
 
         if ((admission is not null) && !admission.AppliesTo(definition: candidate, machines: Catalog)) {
@@ -1339,7 +1344,8 @@ public sealed partial class WorldMachineHost : IWorldMachineHost {
             candidate: candidate,
             current: current,
             prepared: out var instances,
-            reason: out reason
+            reason: out reason,
+            reload: reload
         )) {
             plan = null;
             return false;

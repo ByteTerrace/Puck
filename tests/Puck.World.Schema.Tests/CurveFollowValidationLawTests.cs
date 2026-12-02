@@ -6,9 +6,10 @@ using Puck.Physics.Motion;
 namespace Puck.World.Schema.Tests;
 
 /// <summary>Pins the <see cref="BodyTargetSource.CurveFollow"/> target-source validator rules — a dangling curve
-/// name, an out-of-range rate, a rate-0 (resident) world, and a knot <c>tangentYaw</c> outside its canonical
-/// interval — each refuse while an otherwise-identical admitting document passes — the same discriminating-pair
-/// discipline <see cref="MotionShapingValidationLawTests"/> already establishes for the kit dynamics arm.</summary>
+/// name, an out-of-range rate, and a knot <c>tangentYaw</c> outside its canonical interval refuse while an
+/// otherwise-identical admitting document passes, and both resident (rate-0) and stepping simulation rates admit —
+/// the same discriminating-pair discipline <see cref="MotionShapingValidationLawTests"/> already establishes for the
+/// kit dynamics arm.</summary>
 public sealed class CurveFollowValidationLawTests {
     private static WorldCurveRow StraightPath => new(
         Name: "path",
@@ -133,30 +134,28 @@ public sealed class CurveFollowValidationLawTests {
         );
     }
     [Fact]
-    public void RateAtResidentSimulationRateRefusesWhileASteppingRatePasses() {
+    public void RateAtResidentSimulationRatePassesLikeASteppingRate() {
         var withTarget = WithFollowTarget(
             curve: "path",
             rate: 2f
         );
 
-        var denied = (withTarget with { Simulation = new WorldSimulationDefaults(RateHz: 0) }); // resident, non-stepping
-        var admitted = withTarget;
+        var resident = withTarget with { Simulation = new WorldSimulationDefaults(RateHz: 0) };
+        var stepping = withTarget;
 
-        Assert.False(condition: TryValidate(
-            definition: denied,
-            reason: out var deniedReason
-        ));
-        Assert.Contains(
-            actualString: deniedReason,
-            comparisonType: StringComparison.Ordinal,
-            expectedSubstring: "cannot compile — the world authors no simulation rate (simulation.rateHz)"
+        Assert.True(
+            condition: TryValidate(
+                definition: resident,
+                reason: out var residentReason
+            ),
+            userMessage: residentReason
         );
         Assert.True(
             condition: TryValidate(
-                definition: admitted,
-                reason: out var admittedReason
+                definition: stepping,
+                reason: out var steppingReason
             ),
-            userMessage: admittedReason
+            userMessage: steppingReason
         );
     }
     [Fact]

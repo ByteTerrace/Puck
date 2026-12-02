@@ -365,8 +365,8 @@ public static partial class WorldDefinitionValidator {
             }
         }
 
-        ValidateGravityOrbits(gravity: gravity, placements: placements, state: state, errors: errors);
-        ValidateGravityTides(gravity: gravity, placements: placements, state: state, errors: errors);
+        ValidateGravityOrbits(errors: errors, gravity: gravity, placements: placements, state: state);
+        ValidateGravityTides(errors: errors, gravity: gravity, placements: placements, state: state);
 
         if (gravity.Areas is not { } areas) {
             return;
@@ -604,7 +604,7 @@ public static partial class WorldDefinitionValidator {
         );
         RequireIntRange(
             value: events.BeginBudget,
-            min: (events.MaxPairsPerBody > 0 ? 1 : 0),
+            min: ((events.MaxPairsPerBody > 0) ? 1 : 0),
             max: WorldCollisionEvents.MaximumBeginBudget,
             name: "collision.events.beginBudget",
             errors: errors
@@ -794,7 +794,8 @@ public static partial class WorldDefinitionValidator {
                     depth: scatter.Depth,
                     errors: errors,
                     path: $"{path}.region",
-                    width: scatter.Width
+                    width: scatter.Width,
+                    scatterSpacing: scatter.Spacing
                 );
 
                 if (scatter.Spacing < 2) {
@@ -1060,7 +1061,7 @@ public static partial class WorldDefinitionValidator {
                 errors.Add(item: $"{path}.hash '{voiceHash}' is not a valid SHA-256 content pin.");
             } else if (delivered) {
                 // A delivered voice is read from the content its pin names; one with no pin travels without its samples.
-                if ((voice.Hash is { } deliveredHash) && (WorldVoiceSampleLoader.ValidateDelivered(source: sampleSet, hash: deliveredHash) is { } deliveredError)) {
+                if ((voice.Hash is { } deliveredHash) && (WorldVoiceSampleLoader.ValidateDelivered(hash: deliveredHash, source: sampleSet) is { } deliveredError)) {
                     errors.Add(item: $"{path}: {deliveredError}");
                 }
             } else if (!WorldVoiceSampleLoader.TryLoad(documentDirectory: documentDirectory, error: out var sampleError, hash: voice.Hash, rate: out _, samples: out _, source: sampleSet)) {
@@ -1136,7 +1137,7 @@ public static partial class WorldDefinitionValidator {
     // width/depth bound the worst-case materialized copy count against the engine's static-instance ceiling
     // (WorldPlacementStamp.MaterializedCopyCeiling), so a refusal here is what keeps that count computable without
     // resolving the actual hash-sampled offsets during validation.
-    private static void ValidateSampledGrid(float cellSize, int width, int depth, string path, List<string> errors) {
+    private static void ValidateSampledGrid(float cellSize, int width, int depth, string path, List<string> errors, int? scatterSpacing = null) {
         if (
             !float.IsFinite(f: cellSize) ||
             (cellSize <= 0f)
@@ -1152,15 +1153,14 @@ public static partial class WorldDefinitionValidator {
             errors.Add(item: $"{path}.depth must be at least 1 (was {depth}).");
         }
 
-        if (
-            (width >= 1) &&
-            (depth >= 1) &&
-            (CreationStampSampling.NoiseInstanceCeiling(
-            depth: depth,
-            width: width
-        ) > SdfProgramBuilder.MaxInstances)
-        ) {
-            errors.Add(item: $"{path} width x depth ({width}x{depth}) worst-case exceeds the {SdfProgramBuilder.MaxInstances}-instance engine ceiling.");
+        if ((width >= 1) && (depth >= 1)) {
+            var ceiling = ((scatterSpacing is { } spacing)
+                ? CreationStampSampling.ScatterInstanceCeiling(depth: depth, spacing: spacing, width: width)
+                : CreationStampSampling.NoiseInstanceCeiling(depth: depth, width: width));
+
+            if (ceiling > SdfProgramBuilder.MaxInstances) {
+                errors.Add(item: $"{path} width x depth ({width}x{depth}) worst-case ({ceiling}) exceeds the {SdfProgramBuilder.MaxInstances}-instance engine ceiling.");
+            }
         }
     }
     private static void ValidateMetadata(WorldMetadataSection? metadata, List<string> errors) {
@@ -1449,7 +1449,7 @@ public static partial class WorldDefinitionValidator {
     }
     private static void ValidateSeatSpawns(IReadOnlyList<string> seatSpawns, HashSet<string> spawnPointIds, int localSeats, List<string> errors, WorldSeatSpawnPose? pose) {
         if (pose is { } authored) {
-            if (seatSpawns.Count != 0 || !VectorFunctions.IsFinite(vector: authored.Position) || !float.IsFinite(authored.YawDegrees)) {
+            if ((seatSpawns.Count != 0) || !VectorFunctions.IsFinite(vector: authored.Position) || !float.IsFinite(f: authored.YawDegrees)) {
                 errors.Add(item: "bodies.seatPose requires a finite pose and no named seatSpawns.");
             }
             return;

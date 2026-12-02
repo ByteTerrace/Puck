@@ -47,9 +47,9 @@ public static class AzureMonitorTelemetryExtensions {
         ArgumentNullException.ThrowIfNull(argument: configure);
 
         builder.UseAzureMonitorExporter(configureAzureMonitor: options => {
+            options.TracesPerSecond = TracesPerSecond;
             configure(obj: options);
             options.Retry.NetworkTimeout = NetworkTimeout;
-            options.TracesPerSecond = TracesPerSecond;
         });
         builder.Services.AddHostedService<TelemetryShutdown>();
 

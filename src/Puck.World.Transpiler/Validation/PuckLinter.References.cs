@@ -40,7 +40,8 @@ public static partial class PuckLinter {
     // known here without a second edit.
     private static readonly string[] KnownChannelPrefixes = [
         .. new[] {
-            RuleFacts.MatchPrefix, RuleFacts.HistoryPrefix, RuleFacts.CellKeyPrefix, RuleFacts.ZoneKeyPrefix,
+            RuleFacts.MatchPrefix, RuleFacts.HistoryPrefix, RuleFacts.OddsPrefix, RuleFacts.BagOddsPrefix, RuleFacts.FingerprintPrefix,
+            RuleFacts.CellKeyPrefix, RuleFacts.ZoneKeyPrefix,
             RuleFacts.LiveZonePrefix, RuleFacts.ForEachZones, RuleFacts.ForEachBodies, RuleFacts.ExpressionKeyPrefix, RuleFacts.LocalPrefix,
             RuleFacts.TablePrefix, RuleFacts.ReducePrefix, RuleFacts.SymmetryPrefix, RuleFacts.Tick,
         }.Select(selector: static prefix => prefix.TrimEnd(

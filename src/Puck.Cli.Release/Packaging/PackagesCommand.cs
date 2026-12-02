@@ -17,9 +17,9 @@ public static class PackagesCommand {
         .. PackableProjects.Discover(root: repositoryRoot)
             .Select(selector: static project => new PackageEntry(Id: (PackableProjects.Property(document: project.Document, name: "PackageId") ?? Path.GetFileNameWithoutExtension(path: project.File))))
             .OrderBy(keySelector: static package => package.Id, comparer: StringComparer.Ordinal),
-    ];    private static string RenderSection(IReadOnlyList<PackageEntry> packages, string indent) {
+    ];
+    private static string RenderSection(IReadOnlyList<PackageEntry> packages, string indent) {
         var builder = new StringBuilder();
-
 
         _ = builder.Append(value: indent).Append(value: "<p class=\"libs\">\n");
         _ = builder.Append(value: indent).Append(value: "  NuGet packages:\n");
@@ -52,7 +52,8 @@ public static class PackagesCommand {
         var text = File.ReadAllText(path: fullPath).ReplaceLineEndings(replacementText: "\n");
 
         var packages = Discover(repositoryRoot: repositoryRoot);
-        if (!CliGeneratedSection.TryReplace(text: text, begin: GeneratedBegin + "\n", end: GeneratedEnd,
+
+        if (!CliGeneratedSection.TryReplace(text: text, begin: (GeneratedBegin + "\n"), end: GeneratedEnd,
             render: indent => RenderSection(indent: indent, packages: packages), generated: out var generated)) {
             return CliExit.Refuse(verb: "packages", what: Page, why: $"carries no '{GeneratedBegin}' … '{GeneratedEnd}' section.");
         }
@@ -66,7 +67,9 @@ public static class PackagesCommand {
             text: generated,
             verb: "packages"
         ) ? CliExit.Success : CliExit.Failed);
-    }    public static Command Create() => CliOptions.CheckVerb(
+    }
+
+    public static Command Create() => CliOptions.CheckVerb(
         checkDescription: $"Regenerate the GENERATED package section of {Page} in memory and compare it; write nothing, and exit 1 naming the first differing line.",
         description: $"Write the published ByteTerrace.Puck.* NuGet package list into {Page}, or check it.",
         detail: $"""

@@ -1469,6 +1469,25 @@ public static partial class CreationCanonicalizer {
                                 Path: $"{opPath}.origin"
                             ));
                         }
+                        if (jitter.Limit is { } jitterLimit) {
+                            if (!VectorFunctions.IsFinite(vector: jitterLimit)) {
+                                errors.Add(item: new(
+                                    Message: "limit is non-finite.",
+                                    Path: $"{opPath}.limit"
+                                ));
+                            } else if (
+                                (jitterLimit.X < 0f) || (jitterLimit.Y < 0f) || (jitterLimit.Z < 0f) ||
+                                (jitterLimit.X != MathF.Truncate(x: jitterLimit.X)) ||
+                                (jitterLimit.Y != MathF.Truncate(x: jitterLimit.Y)) ||
+                                (jitterLimit.Z != MathF.Truncate(x: jitterLimit.Z)) ||
+                                (jitterLimit.X > 1024f) || (jitterLimit.Y > 1024f) || (jitterLimit.Z > 1024f)
+                            ) {
+                                errors.Add(item: new(
+                                    Message: "limit must be finite whole numbers in [0, 1024], or absent for an unbounded lattice.",
+                                    Path: $"{opPath}.limit"
+                                ));
+                            }
+                        }
 
                         break;
                     }
@@ -2073,6 +2092,13 @@ public static partial class CreationCanonicalizer {
             ShapeDomainOp.Jitter jitter => new ShapeDomainOp.Jitter(
                 Amount: (float.IsFinite(f: jitter.Amount) ? MathF.Abs(x: jitter.Amount) : 0f),
                 Flavor: (Enum.IsDefined(value: (jitter.Flavor ?? SdfNoiseFlavor.White)) ? (jitter.Flavor ?? SdfNoiseFlavor.White) : SdfNoiseFlavor.White),
+                Limit: ((jitter.Limit is { } jitterLimit)
+                    ? new Vector3(
+                        x: Math.Clamp(value: (float.IsFinite(f: jitterLimit.X) ? MathF.Truncate(x: jitterLimit.X) : 0f), min: 0f, max: 1024f),
+                        y: Math.Clamp(value: (float.IsFinite(f: jitterLimit.Y) ? MathF.Truncate(x: jitterLimit.Y) : 0f), min: 0f, max: 1024f),
+                        z: Math.Clamp(value: (float.IsFinite(f: jitterLimit.Z) ? MathF.Truncate(x: jitterLimit.Z) : 0f), min: 0f, max: 1024f)
+                    )
+                    : null),
                 MaterialVariants: Math.Max(val1: (jitter.MaterialVariants ?? 0), val2: 0),
                 Origin: NormalizeOptionalOrigin(value: jitter.Origin),
                 Seed: (jitter.Seed ?? 0u),
@@ -2237,7 +2263,7 @@ public static partial class CreationCanonicalizer {
     private static IEnumerable<string> RefusedMaskFacets(ShapeDocument shape) {
         if (shape.Material is { } material and not 0) { yield return "material"; }
         if (shape.Blend is { } blend and not SdfBlendOp.Union) { yield return "blend"; }
-        if (shape.Smooth is { } smooth && ((smooth.Reference is not null) || (smooth.Value != 0f))) { yield return "smooth"; }
+        if ((shape.Smooth is { } smooth) && ((smooth.Reference is not null) || (smooth.Value != 0f))) { yield return "smooth"; }
         if (shape.Group is { } group and not 0) { yield return "group"; }
         if (shape.Twist is { } twist and not 0f) { yield return "twist"; }
         if (shape.Bend is { } bend and not 0f) { yield return "bend"; }
@@ -2262,7 +2288,7 @@ public static partial class CreationCanonicalizer {
         if (shape.Displace is not null) { yield return "displace"; }
         if (shape.Steps is not null) { yield return "steps"; }
         if (shape.Morph is not null) { yield return "morph"; }
-        if (shape.Elongate is { } elongate && ((elongate.X != 0f) || (elongate.Y != 0f) || (elongate.Z != 0f))) { yield return "elongate"; }
+        if ((shape.Elongate is { } elongate) && ((elongate.X != 0f) || (elongate.Y != 0f) || (elongate.Z != 0f))) { yield return "elongate"; }
         if (shape.Profile is not null) { yield return "profile"; }
         if (shape.Lift is { } lift and not SdfLift.Extrude) { yield return "lift"; }
     }
@@ -2449,8 +2475,9 @@ public static partial class CreationCanonicalizer {
             _ = shapeIds.Add(item: shape.Id);
         }
 
-        return NormalizeRest(document: document, shapes: shapes, shapeIds: shapeIds);
+        return NormalizeRest(document: document, shapeIds: shapeIds, shapes: shapes);
     }
+
     // One shape's canonical form: every optional member at its clamp or default. A relief mask's region shapes take the
     // same form as the creation's own (NormalizeMasks).
     private static ShapeDocument NormalizeShape(ShapeDocument shape) =>
@@ -2574,6 +2601,7 @@ public static partial class CreationCanonicalizer {
             TextRuns = NormalizeTextRuns(textRuns: document.TextRuns),
         });
     }
+
     /// <summary>Validates a document's schema and structural invariants in one pass — every violation is collected
     /// rather than throwing on the first. An absent or foreign <see cref="CreationDocument.Schema"/> short-circuits to
     /// that one violation, since no other check has a defined meaning against an unrecognized document shape.
@@ -2878,6 +2906,7 @@ public static partial class CreationCanonicalizer {
 
         return errors;
     }
+
     // A pooled group whose seams skin bakes one mesh whose vertices ride each moving owner of the group as a member, and
     // the mesh names a member in a byte (SdfSkinLimits.MaxMembers). The rig knows each group's owners, so a group past the
     // limit is refused here, by name, rather than when its mesh is sealed during a bake. A group that creases bakes one
@@ -2908,12 +2937,13 @@ public static partial class CreationCanonicalizer {
         foreach (var (group, slots) in owners.OrderBy(keySelector: static entry => entry.Key)) {
             if ((slots.Count - 1) > SdfSkinLimits.MaxMembers) {
                 errors.Add(item: new(
-                    Message: $"group {group} skins {slots.Count - 1} moving members past its own slot; a mesh's vertices ride at most {SdfSkinLimits.MaxMembers}. Split the group, give shapes one owner, or let its seams crease.",
+                    Message: $"group {group} skins {(slots.Count - 1)} moving members past its own slot; a mesh's vertices ride at most {SdfSkinLimits.MaxMembers}. Split the group, give shapes one owner, or let its seams crease.",
                     Path: "shapes"
                 ));
             }
         }
     }
+
     /// <summary>Runs <see cref="Validate"/> and throws when it finds anything.</summary>
     /// <param name="document">The document to validate.</param>
     /// <param name="source">An optional source label (a file path or save handle) for the exception message.</param>

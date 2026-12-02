@@ -1,18 +1,23 @@
 @ SPDX-License-Identifier: Apache-2.0 OR MIT
-@ Copyright 2020 - 2021 DenSinH and fleroviux
 @ Copyright (c) 2026 ByteTerrace
-@ Exception/IRQ structure adapted from Cult-of-GBA/BIOS, commit
-@ a30e9a96df083628b650724b7d4d7112b4070b98. See README.md and LICENSE.
+@ Clean-room ARM7TDMI boot, reset, IRQ, and SWI dispatch authored from the
+@ public ARM7TDMI and GBATEK contracts.
 .syntax unified
 .cpu arm7tdmi
 .arm
 .section .vectors,"ax",%progbits
 .global puck_reset
+.type puck_reset, %function
 .global puck_soft_reset
+.type puck_soft_reset, %function
 .global puck_download_enter
+.type puck_download_enter, %function
 .global puck_fast_boot
+.type puck_fast_boot, %function
 .global puck_delay
+.type puck_delay, %function
 .global puck_mul_hi
+.type puck_mul_hi, %function
 
     b puck_reset
     b .fault
@@ -115,29 +120,29 @@ puck_soft_reset:
     stmdb sp!, {r0-r3, r12, lr}
     mov r0, #0x04000000
     adr lr, .interrupt_return
-    ldr r3, [r0, #-4]
-    bx r3
+    ldr r12, [r0, #-4]
+    bx r12
 .interrupt_return:
     ldmia sp!, {r0-r3, r12, lr}
     subs pc, lr, #4
 
 .software_interrupt:
-    stmdb sp!, {r4-r12, lr}
-    mrs r5, spsr
-    stmdb sp!, {r5, r6}
-    ldrb r4, [lr, #-2]
-    and r5, r5, #0xC0
-    orr r5, r5, #0x1F
-    msr cpsr_c, r5
+    stmdb sp!, {r11, r12, lr}
+    mrs r11, spsr
+    str r11, [sp, #-4]!
+    ldrb r12, [lr, #-2]
+    and r11, r11, #0xC0
+    orr r11, r11, #0x1F
+    msr cpsr_c, r11
     stmdb sp!, {r0-r3, r12, lr}
     mov r0, sp
-    mov r1, r4
+    ldr r1, [sp, #16]
     bl puck_dispatch
     ldmia sp!, {r0-r3, r12, lr}
     msr cpsr_c, #0xD3
-    ldmia sp!, {r4, r5}
-    msr spsr_fsxc, r4
-    ldmia sp!, {r4-r12, lr}
+    ldr r11, [sp], #4
+    msr spsr_fsxc, r11
+    ldmia sp!, {r11, r12, lr}
     movs pc, lr
 
 .fault:

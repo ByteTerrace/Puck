@@ -28,6 +28,8 @@
              an ordinary assembly reference, because it instantiates each analyzer directly and drives it over
              compilations it builds itself. Running the analyzer over this project as well would only add a second,
              uncontrolled execution whose diagnostics are not the ones under test. -->
+        <ProjectReference Include="../../src/Puck.Maths/Puck.Maths.csproj" />
+        <ProjectReference Include="../../src/Puck.Abstractions/Puck.Abstractions.csproj" />
         <ProjectReference
             Update="../../src/Puck.Analyzers/Puck.Analyzers.csproj"
             OutputItemType=""

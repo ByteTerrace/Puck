@@ -39,7 +39,7 @@ public sealed class WorldConsoleCommandsLawTests {
         foreach (var (arguments, expected) in new (string[] Arguments, string Expected)[] {
             (["nowhere", "fast"], "is no spawn point (admitted: chess)"),
             (["chess", "medium"], "is no choice (admitted: Fast, slow)"),
-            (["chess", "slow", "4096"], "is not a body index (0..4095)"),
+            (["chess", "slow", $"{WorldBodiesLimits.IndexLimit}"], $"is not a body index (0..{(WorldBodiesLimits.IndexLimit - 1)})"),
             (["chess", "slow", "1", "NaN"], "is not a number"),
             (["chess", "slow", "1", "2", "2.5"], "is not an integer"),
         }) {
@@ -59,7 +59,7 @@ public sealed class WorldConsoleCommandsLawTests {
                 new WorldConsoleCommand(Name: "gx.novalues", Parameters: [new WorldConsoleCommandParameter(Name: "a", Kind: WorldConsoleCommandParameterKind.Choice)], Lines: ["probe {a}"]),
                 new WorldConsoleCommand(Name: "gx.values", Parameters: [new WorldConsoleCommandParameter(Name: "a", Values: ["x"])], Lines: ["probe {a}"]),
                 new WorldConsoleCommand(Name: "gx.badvalue", Parameters: [new WorldConsoleCommandParameter(Name: "a", Kind: WorldConsoleCommandParameterKind.Choice, Values: ["{x}"])], Lines: ["probe {a}"]),
-                new WorldConsoleCommand(Name: "gx.kind", Parameters: [new WorldConsoleCommandParameter(Name: "a", Kind: (WorldConsoleCommandParameterKind)99)], Lines: ["probe {a}"]),
+                new WorldConsoleCommand(Name: "gx.kind", Parameters: [new WorldConsoleCommandParameter(Name: "a", Kind: ((WorldConsoleCommandParameterKind)99))], Lines: ["probe {a}"]),
                 new WorldConsoleCommand(Name: "gx.nolines"),
                 new WorldConsoleCommand(Name: "gx.twice", Lines: ["probe"]),
                 new WorldConsoleCommand(Name: "GX.TWICE", Lines: ["probe"])

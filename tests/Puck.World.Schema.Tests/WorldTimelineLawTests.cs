@@ -43,7 +43,7 @@ public sealed class WorldTimelineLawTests {
         );
     }
     [InlineData("both", 60d, null, "tide", "names both a state row and a period")]
-    [InlineData("neither", null, null, null, "names neither a period nor a state row")]
+    [InlineData("neither", null, null, null, "names neither a period, a state row nor a view.")]
     [InlineData("fraction", 0.00001d, null, null, "is not a whole number of engine ticks")]
     [InlineData("negative", -1d, null, null, "must be finite and at least one engine tick")]
     [InlineData("start", 60d, 60d, null, "startSeconds must be finite and in [0, span)")]

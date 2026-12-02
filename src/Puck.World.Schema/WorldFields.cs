@@ -2,6 +2,8 @@ using Puck.Abstractions.Documents;
 using Puck.Abstractions.Collections;
 using System.Text.Json.Serialization;
 using Puck.Assets.Documents;
+using Puck.Maths;
+using Puck.Physics.Fields;
 using Puck.World.Authoring;
 
 namespace Puck.World;
@@ -369,7 +371,6 @@ public sealed record WorldFieldsSection(
         }
         return new WorldStateSection(Lattices: topologies, World: rows);
     }
-
     /// <summary>Returns whether a reader holding the field cells of <paramref name="held"/> keeps every one of them when
     /// <paramref name="next"/> replaces it: each field of <paramref name="next"/> is a field of <paramref name="held"/>
     /// in the same region over the same lattice. A reader's state view keeps a field's delivered cells by the same rule
@@ -380,16 +381,154 @@ public sealed record WorldFieldsSection(
     public static bool KeepsCells(IReadOnlyList<WorldFieldsSection> held, IReadOnlyList<WorldFieldsSection> next) {
         ArgumentNullException.ThrowIfNull(argument: held);
         ArgumentNullException.ThrowIfNull(argument: next);
-        if (ReferenceEquals(held, next)) { return true; }
+        if (ReferenceEquals(objA: held, objB: next)) { return true; }
         foreach (var region in next) {
-            var match = held.FirstOrDefault(candidate => string.Equals(candidate.Name, region.Name, StringComparison.Ordinal));
+            var match = held.FirstOrDefault(predicate: candidate => string.Equals(a: candidate.Name, b: region.Name, comparisonType: StringComparison.Ordinal));
+
             if ((match is null) || (match.Lattice != region.Lattice)) { return false; }
             foreach (var field in region.Fields) {
-                if (!match.Fields.Any(candidate => string.Equals(candidate.Name, field.Name, StringComparison.Ordinal))) { return false; }
+                if (!match.Fields.Any(predicate: candidate => string.Equals(a: candidate.Name, b: field.Name, comparisonType: StringComparison.Ordinal))) { return false; }
             }
         }
         return true;
     }
+    /// <summary>Flattens this region composite and its compiled reaction program into the kernel's immutable <see cref="FieldLatticeInput"/>.</summary>
+    /// <param name="program">The compiled reaction program paired with this region.</param>
+    /// <returns>The kernel input.</returns>
+    public FieldLatticeInput CompileLatticeInput(WorldFieldProgram program) {
+        ArgumentNullException.ThrowIfNull(argument: program);
+
+        var fields = new FieldDescriptorInput[program.Fields.Count];
+
+        for (var index = 0; (index < fields.Length); index++) {
+            var descriptor = program.Fields[index];
+
+            fields[index] = new FieldDescriptorInput(
+                Name: descriptor.Name,
+                Initial: descriptor.Initial,
+                Minimum: descriptor.Minimum,
+                Maximum: descriptor.Maximum,
+                HeightScale: descriptor.HeightScale,
+                IsMedium: descriptor.IsMedium,
+                Color: Fields[index].Color,
+                SimulationOnly: Fields[index].SimulationOnly
+            );
+        }
+
+        var fieldsByName = new Dictionary<string, int>(comparer: StringComparer.Ordinal);
+
+        for (var index = 0; (index < fields.Length); index++) {
+            fieldsByName[fields[index].Name] = index;
+        }
+
+        static FieldScalarInput Scalar(WorldFieldScalarInput input) => new(
+            Literal: input.Literal,
+            State: input.State
+        );
+
+        var reactions = new FieldReactionInput[program.Nodes.Count];
+
+        for (var index = 0; (index < reactions.Length); index++) {
+            reactions[index] = program.Nodes[index] switch {
+                WorldFieldNode.Diffuse diffuse => new FieldReactionInput.Diffuse(
+                    Field: diffuse.Field.Ordinal,
+                    Rate: Scalar(input: diffuse.Rate)
+                ),
+                WorldFieldNode.Decay decay => new FieldReactionInput.Decay(
+                    Field: decay.Field.Ordinal,
+                    Rate: Scalar(input: decay.Rate)
+                ),
+                WorldFieldNode.Transform transform => new FieldReactionInput.Transform(
+                    When: [.. transform.When.Select(selector: condition => new FieldConditionInput(
+                        condition.Field.Ordinal,
+                        condition.Comparison,
+                        Scalar(input: condition.Value)
+                    ))],
+                    Then: [.. transform.Then.Select(selector: write => new FieldWriteInput(
+                        TakeFrom: write.TakeFrom?.Ordinal,
+                        Retain: ((write.Retain is { } retain) ? Scalar(input: retain) : null),
+                        Field: write.Field.Ordinal,
+                        Op: MapWriteOp(op: write.Op),
+                        Value: Scalar(input: write.Value)
+                    ))]
+                ),
+                WorldFieldNode.Emit emit => new FieldReactionInput.Emit(
+                    emit.Tag,
+                    emit.Field.Ordinal,
+                    Scalar(input: emit.Amount)
+                ),
+                WorldFieldNode.Expose expose => new FieldReactionInput.Expose(
+                    expose.Field.Ordinal,
+                    expose.Comparison,
+                    Scalar(input: expose.Value),
+                    expose.Row
+                ),
+                WorldFieldNode.Flow flow => new FieldReactionInput.Flow(
+                    flow.Field.Ordinal,
+                    Scalar(input: flow.Rate),
+                    [.. flow.Over.Select(selector: static over => over.Ordinal)],
+                    flow.SpillRow
+                ),
+                _ => throw new InvalidOperationException(message: "fields.reactions carries an unknown reaction kind."),
+            };
+        }
+
+        var paint = new List<FieldFillInput>();
+
+        foreach (var fill in (Paint ?? [])) {
+            if (!fieldsByName.TryGetValue(key: fill.Field, value: out var field)) {
+                throw new InvalidOperationException(message: $"fields: '{fill.Field}' is not a declared field.");
+            }
+
+            paint.Add(item: fill switch {
+                WorldLatticeFill.Rect rect => new FieldFillInput.Rect(
+                    field,
+                    FixedQ4816.FromDouble(value: rect.Value),
+                    FixedQ4816.FromDouble(value: rect.MinX),
+                    FixedQ4816.FromDouble(value: rect.MinZ),
+                    FixedQ4816.FromDouble(value: rect.MaxX),
+                    FixedQ4816.FromDouble(value: rect.MaxZ)
+                ),
+                WorldLatticeFill.Noise noise => new FieldFillInput.Noise(
+                    field,
+                    FixedQ4816.FromDouble(value: noise.Value),
+                    noise.Frequency,
+                    FixedQ4816.FromDouble(value: noise.Threshold),
+                    noise.Octaves,
+                    noise.Seed
+                ),
+                WorldLatticeFill.Scatter scatter => new FieldFillInput.Scatter(
+                    field,
+                    FixedQ4816.FromDouble(value: scatter.Value),
+                    scatter.Spacing,
+                    scatter.Radius,
+                    scatter.Seed
+                ),
+                WorldLatticeFill.Draw => new FieldFillInput.DrawMarker(Field: field),
+                _ => throw new InvalidOperationException(message: "fields.paint carries an unknown fill kind."),
+            });
+        }
+
+        return new FieldLatticeInput(
+            Lattice: new FieldLatticeTopology(
+                Origin: FixedVector3.FromVector3(value: Lattice.Origin),
+                CellSize: FixedQ4816.FromDouble(value: Lattice.CellSize),
+                Width: Lattice.Width,
+                Depth: Lattice.Depth,
+                Layers: Lattice.Layers,
+                StepEveryTicks: Lattice.StepEveryTicks
+            ),
+            Fields: fields,
+            Reactions: reactions,
+            Paint: paint
+        );
+    }
+
+    private static FieldWriteOp MapWriteOp(WorldFieldWriteOp op) => op switch {
+        WorldFieldWriteOp.Set => FieldWriteOp.Set,
+        WorldFieldWriteOp.Add => FieldWriteOp.Add,
+        _ => throw new ArgumentOutOfRangeException(paramName: nameof(op), actualValue: op, message: null),
+    };
 }
 /// <summary>The physical <c>state.lattices</c> topology: a scalar field over the lattice's footprint, evolved by
 /// reactions each <paramref name="StepEveryTicks"/> — the document's own case of <see cref="LatticeTopology"/>,
@@ -812,6 +951,7 @@ public static class WorldFieldCapacity {
 
         return ((lattice.Width + 2), Puck.SignedDistance.SdfHeightField.ReferenceRows, (lattice.Depth + 2));
     }
+
     /// <summary>The most conditions or writes one transform reaction may declare.</summary>
     public const int MaxTransformTerms = 64;
 }
