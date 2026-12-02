@@ -102,7 +102,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     };
     var cacheDirOption = new Option<string?>(name: "--cache-dir") {
         DefaultValueFactory = static _ => null,
-        Description = "Override the root of the device caches (held compiles, compiled worlds, baked meshes), each a subdirectory of it. Absent uses the per-user Puck directory (%LOCALAPPDATA%/Puck on Windows). A developer/deployment override, the --state-dir pattern: an empty root boots as a machine's first boot does, baking every mesh.",
+        Description = "Override the root of the device caches (held compiles, compiled worlds, baked meshes, shader bytecode, driver pipelines), each a subdirectory of it. Absent uses the per-user Puck directory (%LOCALAPPDATA%/Puck on Windows). A developer/deployment override, the --state-dir pattern: an empty root boots as a machine's first boot does, baking every mesh and compiling every shader its deployed kernels do not carry. The driver's own shader cache stays outside it.",
     };
     var meshCacheOption = new Option<Puck.SdfVm.SdfMeshCachePolicy?>(name: "--mesh-cache") {
         Description = "What the boot does about a tier of a mesh its store lacks: demand bakes the tier the view asks; ladder also bakes every other tier of each mesh it draws, into the store alone, which is how a shipped cache is produced (world.wait bakes then waits for all of them); stored starts from the stored tiers: a mesh draws the nearest stored tier of its shape at once, and a tier the store lacks is counted and then baked under the detail budget as demand bakes it, so a shipped cache is a warm start. Absent is stored in a player's build and demand anywhere else. world.counters reads what a boot asked of its cache beyond a hit as sdf.mesh-cache.",
@@ -384,7 +384,8 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         compilations: ((cacheRoot is null) ? PuckUserDirectory.Resolve(name: "compilations") : Path.Join(path1: cacheRoot, path2: "compilations")),
         compiledWorlds: ((cacheRoot is null) ? PuckUserDirectory.Resolve(name: "compiled-worlds") : Path.Join(path1: cacheRoot, path2: "compiled-worlds")),
         meshes: ((cacheRoot is null) ? PuckUserDirectory.Resolve(name: "meshes") : Path.Join(path1: cacheRoot, path2: "meshes")),
-        pipelines: ((cacheRoot is null) ? PuckUserDirectory.Resolve(name: "pipelines") : Path.Join(path1: cacheRoot, path2: "pipelines"))
+        pipelines: ((cacheRoot is null) ? PuckUserDirectory.Resolve(name: "pipelines") : Path.Join(path1: cacheRoot, path2: "pipelines")),
+        shaders: ((cacheRoot is null) ? Puck.Shaders.ShaderCompiler.DefaultCacheDirectory : Path.Join(path1: cacheRoot, path2: "shaders"))
     ) {
         // A player's build starts from the meshes its channel shipped and bakes what they lack; a producer or a check
         // boot of a folder not yet marked complete names its policy.

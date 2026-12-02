@@ -11,7 +11,7 @@ licenses in [LICENSE](LICENSE).
 
 Address zero is the cold reset vector. Address `0x20` is the Puck fast-boot
 entry: it follows the same native initialization and register handoff, omitting
-only the visible wordmark and sound. Both entries retain the runtime SWI and
+only the visible wordmark, the sound and the MultiBoot receiver. Both entries retain the runtime SWI and
 IRQ handlers. The firmware does not compare a cartridge's logo with a publisher
 bitmap; branding is presentation, not cartridge admission or copy protection.
 
@@ -46,24 +46,26 @@ interface, not a package API.
 
 ## Provenance and compatibility scope
 
-The exception/IRQ foundation was adapted from the MIT-licensed
-[Cult-of-GBA/BIOS](https://github.com/Cult-of-GBA/BIOS/tree/a30e9a96df083628b650724b7d4d7112b4070b98);
-its copyright notice is retained. The C implementations are original code using the public contracts
-in [GBATEK](https://mgba-emu.github.io/gbatek/#biosfunctions), the independently
+Every file here is ByteTerrace's own work. The ARM-state entry point
+(`entrypoint.s`: the exception vectors, cold and fast boot, SoftReset, the
+MultiBoot hand-off, and the SWI and IRQ dispatchers) is written from GBATEK's
+description of the BIOS (its RAM usage table, SoftReset, and the SWI and IRQ
+conventions) and the ARM7TDMI exception model. The C services are written from
+the public contracts in
+[GBATEK](https://mgba-emu.github.io/gbatek/#biosfunctions), the independently
 documented [M4A song format](https://github.com/ipatix/m4a2s/blob/master/sappy%20(by%20Bregalad).txt),
 and player-management facts from the [GBA BIOS Reference](https://retrointernals.github.io/gba-bios-reference/).
 Ambiguous legacy layouts are checked by running caller-authored fixtures against
 an explicitly supplied retail image and inspecting returned registers and RAM;
 the harness reports only returned values and caller-owned memory. It neither
 exports the retail image nor disassembles its instructions.
-The ArcTan polynomial coefficients are mathematical compatibility data
-documented by that MIT implementation. Sine and equal-tempered pitch tables
-are generated from their formulas, not extracted from ROM bytes.
+The ArcTan polynomial is derived from a degree-11 odd Chebyshev series scaled to
+the documented fixed-point range, with reciprocal reduction when `|u| > 1`.
+Sine and equal-tempered pitch tables are generated from their formulas, not
+extracted from ROM bytes.
 
-No upstream boot artwork is used. Upstream files explicitly described as
-retail-BIOS decompilations (audio, BitUnpack, and Huffman) were not imported.
-No GPL emibios code or Nintendo firmware image is included. This is a source
-provenance statement, not a legal determination about every distribution.
+No third-party BIOS code, boot artwork, retail-BIOS decompilation or Nintendo
+firmware image is included.
 
 This replacement does not claim retail instruction timing or undocumented
 register/flag parity. The SoundArea PCM driver and native music sequencer are

@@ -9,31 +9,106 @@ public sealed partial class WorldDocument {
     // moves to the next one and the accepted patch enters the undo journal. The candidate
     // was validated off the tick as its kind needs when its preparation still stands; otherwise it is validated here.
     private bool ApplyReloadEdit(WorldRebuildRequest request, Principal principal, int connectionId, long correlationId, string verb, WorldInstallKind kind, string changed,
-        WorldDefinition candidate, WorldDefinition next, string contentHash, IReadOnlyList<string> conflicts, WorldReloadPreparation? prepared, byte[]? journalPatch, int requestBytes) {
+        WorldDefinition candidate, WorldDefinition next, string contentHash, IReadOnlyList<string> conflicts, WorldReloadPreparation? prepared, byte[]? journalPatch, int requestBytes,
+        WorldDefinitionAdmission? admission = null) {
         var current = ((prepared is not null) && ReferenceEquals(objA: prepared.Candidate, objB: candidate));
+        WorldDocumentInputs? machineInputs = null;
+        IWorldMachinePreparedPlan? machinePlan = null;
 
-        if (!TryInstallEdit(candidate: candidate, detail: out var detail, kind: kind, principal: principal, reason: out var reason,
-            rows: (current ? prepared!.Rows : null), validated: (current && prepared!.Validated))) {
-            RejectRebuild(connectionId: connectionId, correlationId: correlationId, reason: reason, verb: verb);
-            return false;
+        try {
+            if (candidate.Machines.Any(predicate: static machine => machine.PreferFolderDefault)) {
+                var machineAdmitted = (((admission is not null) && admission.AppliesTo(definition: candidate, machines: Host.Machines.ValidationCatalog))
+                    ? admission
+                    : null);
+                var hosted = (machineAdmitted?.Definition ?? candidate);
+
+                if (!TryPrepareMachines(
+                    admission: machineAdmitted,
+                    candidate: hosted,
+                    current: m_definition,
+                    inputs: out var preparedMachineInputs,
+                    plan: out machinePlan,
+                    reason: out var machineReason,
+                    reload: true
+                )) {
+                    RejectRebuild(connectionId: connectionId, correlationId: correlationId, reason: $"screen machine {(machineReason ?? "preparation refused")}", verb: verb);
+                    return false;
+                }
+                machineInputs = preparedMachineInputs;
+            }
+
+            if (!TryInstallEdit(candidate: candidate, detail: out var detail, kind: kind, principal: principal, reason: out var reason,
+                rows: (current ? prepared!.Rows : null), validated: (current && prepared!.Validated))) {
+                RejectRebuild(connectionId: connectionId, correlationId: correlationId, reason: reason, verb: verb);
+                return false;
+            }
+
+            if (machinePlan is not null) {
+                if (CommitPreparedMachines(inputs: machineInputs, plan: machinePlan)) {
+                    Host.MachineTape.EndEpoch();
+                }
+            }
+
+            var history = AcceptReload(request, principal, next, contentHash, journalPatch);
+            var message = $"{verb} applied — {history}{detail}{changed}{DescribeConflicts(conflicts: conflicts)}{DescribeDelta(request: request, requestBytes: requestBytes)}";
+
+            if (Host.Output.HasNarrationSink) {
+                Host.Output.Narrate(channel: "world.definition", text: $"[world.definition: {message}]");
+            }
+            Host.EchoTap?.Invoke(obj: new WorldEditEcho(
+                Message: message,
+                Rejected: false,
+                Kind: WorldEditEchoKind.Rebuild,
+                ConnectionId: connectionId,
+                CorrelationId: correlationId,
+                RebuildOrigin: request.Origin
+            ));
+            return true;
+        } finally {
+            if (machinePlan is not null) {
+                Host.Machines.Finish(plan: machinePlan);
+            }
+        }
+    }
+    private bool CommitPreparedMachines(IWorldMachinePreparedPlan plan, WorldDocumentInputs? inputs) {
+        var beforeNames = Host.Machines.InstanceNames.ToArray();
+        var before = new (string Name, ulong Generation, bool Running, string Content)[beforeNames.Length];
+
+        for (var i = 0; (i < beforeNames.Length); i++) {
+            var name = beforeNames[i];
+            var state = Host.Machines.InstanceState(name: name);
+
+            before[i] = (
+                Name: name,
+                Generation: (state?.Generation ?? 0UL),
+                Running: (state?.Running ?? false),
+                Content: (state?.Content ?? string.Empty)
+            );
         }
 
-        var history = AcceptReload(request, principal, next, contentHash, journalPatch);
+        Host.Machines.Commit(plan: plan);
+        AdoptProductInputs(addons: null, envelope: null, machines: inputs);
 
-        var message = $"{verb} applied — {history}{detail}{changed}{DescribeConflicts(conflicts: conflicts)}{DescribeDelta(request: request, requestBytes: requestBytes)}";
+        var afterNames = Host.Machines.InstanceNames.ToArray();
 
-        if (Host.Output.HasNarrationSink) {
-            Host.Output.Narrate(channel: "world.definition", text: $"[world.definition: {message}]");
+        if (afterNames.Length != before.Length) {
+            return true;
         }
-        Host.EchoTap?.Invoke(obj: new WorldEditEcho(
-            Message: message,
-            Rejected: false,
-            Kind: WorldEditEchoKind.Rebuild,
-            ConnectionId: connectionId,
-            CorrelationId: correlationId,
-            RebuildOrigin: request.Origin
-        ));
-        return true;
+
+        for (var i = 0; (i < before.Length); i++) {
+            var after = Host.Machines.InstanceState(name: before[i].Name);
+
+            if (
+                (after is not { } current) ||
+                (current.Generation != before[i].Generation) ||
+                (current.Running != before[i].Running) ||
+                !string.Equals(a: current.Content, b: before[i].Content, comparisonType: StringComparison.Ordinal)
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Installs a candidate that changes nothing, only state values, or only what presentation reads
@@ -57,6 +132,9 @@ public sealed partial class WorldDocument {
         detail = string.Empty;
         reason = string.Empty;
         if (kind == WorldInstallKind.Nothing) {
+            if (!ReferenceEquals(objA: candidate.MachinesRaw, objB: previous.MachinesRaw)) {
+                AdoptDefinition(definition: previous with { MachinesRaw = candidate.MachinesRaw });
+            }
             detail = ", nothing the session holds changed";
             return true;
         }
@@ -99,12 +177,13 @@ public sealed partial class WorldDocument {
         m_revision = new WorldSourceRevision(ContentHash: contentHash, Definition: next);
         if (request.Origin is WorldRebuildOrigin.Store) {
             // A deployment changes the hosted release's base. A save by the local author changes the session.
-            AdoptBase(m_definition, new WorldBaseOrigin(Kind: WorldBaseOriginKind.Reload, Source: request.Origin));
+            AdoptBase(definition: m_definition, origin: new WorldBaseOrigin(Kind: WorldBaseOriginKind.Reload, Source: request.Origin));
             m_journal = [];
             return $"base is {m_baseOrigin}, journal cleared";
         }
         if (patch is { Length: > 2 }) {
             var time = Host.DeliveryTime;
+
             AppendJournal(entry: new WorldJournalEntry(time.Tick, time.EngineTick, patch, drawPositions, author: principal));
         }
         return $"journal entries={m_journal.Count}";
@@ -112,6 +191,7 @@ public sealed partial class WorldDocument {
 
     // The parts of the document a reload changed, for its verdict.
     internal static string DescribeChanged(WorldDocumentInputs changed) => (changed.IsEmpty ? string.Empty : (", changed " + changed));
+
     // The delta a reload carried and, when its preparation measured it, the request's wire size, for its verdict.
     private static string DescribeDelta(WorldRebuildRequest request, int requestBytes) => ((request.Delta is not { } delta)
         ? string.Empty

@@ -104,8 +104,9 @@ public abstract record ShapeDomainOp {
         }
     }
     /// <summary>Stochastic lattice fold — <see cref="SdfDomainOp.Jitter"/>: a repeat whose every cell displaces,
-    /// tumbles and recolours its copy by a hash of the cell. Render only: a hashed copy per cell has no rigid-copy
-    /// expansion, so a solid placement carrying one is refused by name at validation.</summary>
+    /// tumbles and recolours its copy by a hash of the cell. When <paramref name="Limit"/> is bounded within the
+    /// expansion copy budget it expands to exact rigid copies; larger limits and unbounded lattices collide through
+    /// field-backed <c>SdfJitterContactField</c>.</summary>
     /// <param name="Spacing">The per-axis cell spacing, creation units (clamped to at least 0.001 per axis).</param>
     /// <param name="Amount">The peak-to-peak hashed displacement per axis, creation units; it must stay under the
     /// least spacing, and the shape's reach plus half of it under half the least spacing, or the copies cross their
@@ -116,7 +117,12 @@ public abstract record ShapeDomainOp {
     /// only); the palette must hold the rows the stride reaches.</param>
     /// <param name="Flavor">How the displacement is distributed over the cell (null = White).</param>
     /// <param name="Origin">The point the lattice folds around, creation units (null = the creation origin).</param>
-    public sealed record Jitter(DocumentVector3 Spacing, float Amount, uint? Seed = null, float? Tumble = null, int? MaterialVariants = null, SdfNoiseFlavor? Flavor = null, DocumentVector3? Origin = null) : ShapeDomainOp;
+    /// <param name="Limit">Optional per-axis repeat-cell limit in whole numbers <c>[0, 1024]</c>; absent leaves the
+    /// lattice unbounded.</param>
+    public sealed record Jitter(DocumentVector3 Spacing, float Amount, uint? Seed = null, float? Tumble = null, int? MaterialVariants = null, SdfNoiseFlavor? Flavor = null, DocumentVector3? Origin = null, DocumentVector3? Limit = null) : ShapeDomainOp {
+        /// <summary>Whether the jitter lattice has no finite cell limit.</summary>
+        public bool IsUnbounded => ((Limit is not { } limit) || SdfDomainOps.IsUnboundedRepeat(limit: limit.Value));
+    }
     /// <summary>Log-spherical shell fold — <see cref="SdfDomainOp.LogSphere"/>: space tiled into self-similar shells
     /// about the origin, each a scaled copy of the prototype shell, so one shape repeats outward and inward at every
     /// scale. Render only: a scaled copy per shell has no rigid-copy expansion, so a solid placement carrying one is
@@ -169,6 +175,7 @@ public static class ShapeDomainOps {
             ShapeDomainOp.Jitter jitter => new SdfDomainOp.Jitter(
             Amount: jitter.Amount,
             Flavor: (jitter.Flavor ?? SdfNoiseFlavor.White),
+            Limit: jitter.Limit?.Value,
             MaterialVariants: (jitter.MaterialVariants ?? 0),
             Origin: (jitter.Origin?.Value ?? Vector3.Zero),
             Seed: (jitter.Seed ?? 0u),
@@ -241,8 +248,12 @@ public static class ShapeDomainOps {
                     : (repeat.Spacing.Value * repeat.Limit!.Value).Length()),
                 ShapeDomainOp.Polar polar => (2f * (polar.Origin?.Length() ?? 0f)),
                 ShapeDomainOp.Wallpaper wallpaper => WallpaperReach(wallpaper: wallpaper),
-                // A jitter lattice has no edge, and a log-sphere's shells reach every radius: neither has a bound.
-                ShapeDomainOp.Jitter or ShapeDomainOp.LogSphere => SdfBoundAlgebra.Unbounded,
+                ShapeDomainOp.Jitter jitter => (jitter.IsUnbounded
+                    ? SdfBoundAlgebra.Unbounded
+                    : (((SdfDerivedLanes.RepeatSpacing(spacing: jitter.Spacing.Value) * jitter.Limit!.Value).Length() +
+                        (0.8660254f * MathF.Abs(x: jitter.Amount))) +
+                        (jitter.Origin?.Length() ?? 0f))),
+                ShapeDomainOp.LogSphere => SdfBoundAlgebra.Unbounded,
                 _ => 0f,
             };
         }
@@ -299,4 +310,73 @@ public static class ShapeDomainOps {
             frames: out frames,
             refusal: out refusal
         );
+    /// <summary>Returns whether <paramref name="domain"/> includes at least one <see cref="ShapeDomainOp.Jitter"/> with
+    /// a finite cell limit.</summary>
+    public static bool HasBoundedJitter(IReadOnlyList<ShapeDomainOp>? domain) {
+        if (domain is not { Count: > 0 } ops) {
+            return false;
+        }
+
+        foreach (var op in ops) {
+            if (op is ShapeDomainOp.Jitter { IsUnbounded: false }) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+    /// <summary>Returns whether <paramref name="domain"/> requires field-backed <c>SdfJitterContactField</c> collision
+    /// (fails rigid-copy expansion only because of a single <see cref="ShapeDomainOp.Jitter"/> whose outer and inner
+    /// sibling ops both expand within budget).</summary>
+    public static bool HasFieldBackedJitter(IReadOnlyList<ShapeDomainOp>? domain, Vector3 subject) =>
+        TrySplitFieldBackedJitter(domain: domain, innerDomain: out _, jitterOp: out _, outerDomain: out _, subject: subject);
+    /// <summary>Splits a field-backed jitter domain into the expandable ops before the jitter, the jitter op itself, and
+    /// the expandable ops after it.</summary>
+    public static bool TrySplitFieldBackedJitter(
+        IReadOnlyList<ShapeDomainOp>? domain,
+        Vector3 subject,
+        out IReadOnlyList<ShapeDomainOp> outerDomain,
+        out ShapeDomainOp.Jitter? jitterOp,
+        out IReadOnlyList<ShapeDomainOp> innerDomain
+    ) {
+        outerDomain = [];
+        jitterOp = null;
+        innerDomain = [];
+
+        if ((domain is not { Count: > 0 } ops) || TryExpand(domain: ops, frames: out _, refusal: out _, subject: subject)) {
+            return false;
+        }
+
+        var jitterIndex = -1;
+
+        for (var i = 0; (i < ops.Count); i++) {
+            if (ops[i] is ShapeDomainOp.Jitter) {
+                if (jitterIndex >= 0) {
+                    return false;
+                }
+
+                jitterIndex = i;
+            }
+        }
+
+        if (jitterIndex < 0) {
+            return false;
+        }
+
+        var outer = ((jitterIndex > 0) ? ops.Take(count: jitterIndex).ToArray() : []);
+        var inner = (((jitterIndex + 1) < ops.Count) ? ops.Skip(count: (jitterIndex + 1)).ToArray() : []);
+
+        if (
+            !TryExpand(domain: outer, frames: out _, refusal: out _, subject: subject) ||
+            !TryExpand(domain: inner, frames: out _, refusal: out _, subject: subject)
+        ) {
+            return false;
+        }
+
+        outerDomain = outer;
+        jitterOp = ((ShapeDomainOp.Jitter)ops[jitterIndex]);
+        innerDomain = inner;
+
+        return true;
+    }
 }

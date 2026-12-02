@@ -32,6 +32,7 @@ public sealed class GpuCreationFaultsLawTests {
         ["IGpuBufferFactory.CreateHostVisible"] = (GpuCreationKind.Buffer, static services => _ = services.BufferFactory.CreateHostVisible(name: default, sizeBytes: 16, usage: GpuBufferUsage.Storage)),
         ["IGpuBufferFactory.CreateHostVisibleDeviceLocal"] = (GpuCreationKind.Buffer, static services => _ = services.BufferFactory.CreateHostVisibleDeviceLocal(name: default, sizeBytes: 16, usage: GpuBufferUsage.Storage)),
         ["IGpuBufferFactory.CreateHostVisible(data)"] = (GpuCreationKind.Buffer, static services => _ = services.BufferFactory.CreateHostVisible(data: new byte[16], name: default, usage: GpuBufferUsage.Vertex)),
+        ["IGpuBufferFactory.TryCreateMapped"] = (GpuCreationKind.Buffer, static services => _ = services.BufferFactory.TryCreateMapped(name: default, reservedBytes: 64UL, usage: GpuBufferUsage.Storage)),
         ["IGpuCommandPoolFactory.Create"] = (GpuCreationKind.CommandPool, static services => _ = services.CommandPoolFactory.Create(name: default)),
         ["IGpuImageFactory.Create"] = (GpuCreationKind.Image, static services => _ = services.ImageFactory.Create(format: GpuPixelFormat.R8G8B8A8Unorm, height: 4, name: default, usage: GpuImageUsage.Storage, width: 4)),
         ["IGpuImageFactory.CreateDepth"] = (GpuCreationKind.Image, static services => _ = services.ImageFactory.CreateDepth(attachment: new GpuDepthAttachment(ClearDepth: 0f, Format: GpuPixelFormat.D32Float, Load: GpuAttachmentLoad.Clear, Store: GpuAttachmentStore.Discard), height: 4, sampled: false, name: default, width: 4)),
@@ -57,6 +58,7 @@ public sealed class GpuCreationFaultsLawTests {
         "IGpuBindings.WriteSampledImage",
         "IGpuBindings.WriteSampler",
         "IGpuBindings.WriteStorageImage",
+        "IGpuBufferFactory.MappedChunkBytes",
     ];
 
     public static TheoryData<string, int> ArmedCreations() {
@@ -196,19 +198,19 @@ public sealed class GpuCreationFaultsLawTests {
             services: gpu.Services
         );
 
-        // Armed past every kind's creations below (a buffer has five creating members), so each kind is counted and
+        // Armed past every kind's creations below (a buffer has six creating members), so each kind is counted and
         // still armed when the faults are disarmed.
         foreach (var kind in GpuCreationFaults.Kinds) {
             faults.Arm(
                 kind: kind,
-                nth: 6
+                nth: 7
             );
         }
 
         foreach (var (key, (_, create)) in Creations()) {
             Assert.True(
                 condition: Reaches(create: create, gpu: gpu, services: services),
-                userMessage: $"{key} faulted before its sixth creation."
+                userMessage: $"{key} faulted before its seventh creation."
             );
         }
 
@@ -308,10 +310,11 @@ public sealed class GpuCreationFaultsLawTests {
     public void EveryPassThroughMemberForwardsWithoutCounting() {
         var gpu = new FakeGpuDevice(countCalls: true);
         var faults = new GpuCreationFaults();
-        var bindings = GpuCreationFaults.Wrap(
+        var services = GpuCreationFaults.Wrap(
             faults: faults,
             services: gpu.Services
-        ).Bindings;
+        );
+        var bindings = services.Bindings;
 
         foreach (var kind in GpuCreationFaults.Kinds) {
             faults.Arm(kind: kind);
@@ -330,6 +333,7 @@ public sealed class GpuCreationFaultsLawTests {
         _ = bindings.HeapReleaseRevision;
         _ = bindings.MaxConstantBufferBytes;
         _ = bindings.MaxStorageBufferBytes;
+        _ = services.BufferFactory.MappedChunkBytes;
 
         foreach (var key in PassThroughs) {
             Assert.Equal(

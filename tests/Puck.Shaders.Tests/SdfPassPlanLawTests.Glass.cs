@@ -54,15 +54,16 @@ public sealed partial class SdfPassPlanLawTests {
             Assert.Equal(expected: [SdfWorldPackage.Parts.GlassTilesListed, SdfWorldPackage.Parts.GlassArguments], actual: tiles.Outputs.Select(selector: static output => output.Name));
             Assert.Equal(expected: [lit, SdfWorldPackage.Parts.Visibility, SdfWorldPackage.Parts.GlassSums, SdfWorldPackage.Parts.GlassProbes], actual: shade.Inputs.Select(selector: static input => input.Name));
             Assert.Equal(expected: [SdfWorldPackage.Parts.GlassImage, SdfWorldPackage.Parts.GlassTilesShaded], actual: shade.Outputs.Select(selector: static output => output.Name));
-            var lookup = glassed.Passes.Single(predicate: static pass => pass.Name == SdfWorldPackage.Parts.GlassProbes);
+            var lookup = glassed.Passes.Single(predicate: static pass => (pass.Name == SdfWorldPackage.Parts.GlassProbes));
+
             Assert.Equal(expected: [SdfWorldPackage.Parts.Visibility, SdfWorldPackage.Parts.GlassProbeHistory, SdfWorldPackage.Parts.GlassSums, SdfWorldPackage.Parts.GlassTilesListed], actual: lookup.Inputs.Select(selector: static input => input.Name));
             Assert.True(condition: lookup.Inputs[1].PreviousFrame);
             Assert.Equal(expected: [SdfWorldPackage.Parts.GlassProbes, SdfWorldPackage.Parts.GlassProbeHistory], actual: lookup.Outputs.Select(selector: static output => output.Name));
             // The lookup's records and history are the glass pool's, a slot each a tile the glass covers, and it runs a group
             // for each listed block from the glass arguments.
-            foreach (var pooled in (ReadOnlySpan<string>)[SdfWorldPackage.Parts.GlassProbes, SdfWorldPackage.Parts.GlassProbeHistory]) {
+            foreach (var pooled in ((ReadOnlySpan<string>)[SdfWorldPackage.Parts.GlassProbes, SdfWorldPackage.Parts.GlassProbeHistory])) {
                 var name = pooled;
-                var count = glassed.Resources.Single(predicate: resource => resource.Name == name).Count!;
+                var count = glassed.Resources.Single(predicate: resource => (resource.Name == name)).Count!;
 
                 Assert.All(collection: count, action: static term => Assert.Equal(expected: [ShaderPipelineCountBasis.GlassTiles], actual: term.Per));
             }
@@ -85,6 +86,7 @@ public sealed partial class SdfPassPlanLawTests {
             Assert.Contains(collection: composite.Inputs, filter: static input => (input.Name == SdfWorldPackage.Parts.GlassImage));
             if (temporal) {
                 var resolve = glassed.Passes.Single(predicate: static pass => (pass.Name == SdfWorldPackage.Resolve));
+
                 Assert.Contains(collection: resolve.Inputs, filter: static input => (input.Name == SdfWorldPackage.Parts.Reactivity));
                 Assert.Contains(collection: resolve.Outputs, filter: static output => (output.Name == SdfWorldPackage.Parts.Lit));
                 Assert.Contains(collection: composite.Inputs, filter: static input => (input.Name == SdfWorldPackage.Parts.Lit));
@@ -112,7 +114,13 @@ public sealed partial class SdfPassPlanLawTests {
             Assert.True(condition: shaded.PreservesPredecessor);
             Assert.Equal(expected: SdfWorldPackage.Parts.GlassTilesMarked, actual: glassed.Resources.Single(predicate: static resource => (resource.Name == SdfWorldPackage.Parts.GlassTilesListed)).From);
             Assert.True(condition: glassed.Resources.Single(predicate: static resource => (resource.Name == SdfWorldPackage.Parts.GlassTilesCleared)).Retained);
-            Assert.Equal(expected: fragment.Resources.Count(predicate: static resource => (resource.Kind != ShaderPipelineResourceKind.Buffer)),
+            if (temporal) {
+                var litResource = Assert.Single(collection: glassed.Resources, predicate: static resource => (resource.Name == SdfWorldPackage.Parts.Lit));
+
+                Assert.NotEqual(expected: ShaderPipelineResourceKind.Buffer, actual: litResource.Kind);
+                Assert.True(condition: litResource.Retained);
+            }
+            Assert.Equal(expected: (fragment.Resources.Count(predicate: static resource => (resource.Kind != ShaderPipelineResourceKind.Buffer)) + (temporal ? 1 : 0)),
                 actual: glassed.Resources.Count(predicate: static resource => (resource.Kind != ShaderPipelineResourceKind.Buffer)));
             _ = Assert.Throws<ArgumentException>(testCode: () => SdfWorldPackage.WithGlass(fragment: glassed));
         }
@@ -137,12 +145,13 @@ public sealed partial class SdfPassPlanLawTests {
             var passes = plan.Pipeline.Passes;
             var sums = plan.Pipeline.Storages.Single(predicate: static storage => storage.Versions.Contains(value: $"{Sdf}${SdfWorldPackage.Parts.GlassSums}"));
             var probes = plan.Pipeline.Storages.Single(predicate: static storage => storage.Versions.Contains(value: $"{Sdf}${SdfWorldPackage.Parts.GlassProbes}"));
-            var shade = passes.Single(predicate: static pass => pass.Package!.Part == SdfWorldPackage.Parts.GlassShade);
-            Assert.Contains(collection: shade.Accesses, filter: access => access.Storage == probes.Index
-                && access.PriorKind == ShaderPipelinePriorKind.Pass
-                && passes[access.PriorPass].Package!.Part == SdfWorldPackage.Parts.GlassProbes
-                && (access.Barrier.SourceAccess & GpuAccess.ShaderWrite) != 0
-                && (access.Barrier.DestinationAccess & GpuAccess.ShaderRead) != 0);
+            var shade = passes.Single(predicate: static pass => (pass.Package!.Part == SdfWorldPackage.Parts.GlassShade));
+
+            Assert.Contains(collection: shade.Accesses, filter: access => ((access.Storage == probes.Index)
+                && (access.PriorKind == ShaderPipelinePriorKind.Pass)
+                && (passes[access.PriorPass].Package!.Part == SdfWorldPackage.Parts.GlassProbes)
+                && ((access.Barrier.SourceAccess & GpuAccess.ShaderWrite) != 0)
+                && ((access.Barrier.DestinationAccess & GpuAccess.ShaderRead) != 0)));
             var edges = new List<(string Producer, string Consumer)>();
 
             foreach (var pass in passes) {
@@ -163,7 +172,7 @@ public sealed partial class SdfPassPlanLawTests {
                 ]
             );
             Assert.Equal(
-                actual: passes.Select(selector: static pass => pass.Package!.Part).Where(predicate: static part => part!.StartsWith(value: "glass", comparisonType: StringComparison.Ordinal)),
+                actual: passes.Select(selector: static pass => pass.Package!.Part).Where(predicate: static part => part!.StartsWith(comparisonType: StringComparison.Ordinal, value: "glass")),
                 expected: [SdfWorldPackage.Parts.GlassClear, SdfWorldPackage.Parts.Glass, SdfWorldPackage.Parts.GlassTiles, SdfWorldPackage.Parts.GlassProbes, SdfWorldPackage.Parts.GlassShade]
             );
         }

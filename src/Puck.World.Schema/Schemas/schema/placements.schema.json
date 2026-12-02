@@ -171,6 +171,11 @@
             "$ref": "./common.schema.json#/$defs/WorldFormEffect",
             "description": "The surface effect its descendants play through a change in their scale.",
             "default": null
+          },
+          "scatter": {
+            "$ref": "./common.schema.json#/$defs/WorldPlacementScatter",
+            "description": "On-demand procedural scatter configuration; streams visual copies and collision cells from seed.",
+            "default": null
           }
         },
         "required": [

@@ -11,12 +11,11 @@ namespace Puck.World.Schema.Tests;
 
 /// <summary>
 /// THE LAW: a <see cref="ShapeDomainOp.Repeat"/>/<see cref="ShapeDomainOp.Polar"/> domain op's <c>origin</c> centres
-/// its fold on that point instead of the creation root, on both emission chains
+/// its fold on that point instead of the shape's own cell, on both emission chains
 /// (<see cref="CreationStampEmitter"/> and the client's animated stamper, which share
 /// <see cref="ShapeDomainOps.Apply"/>) and the contact expansion (<see cref="ShapeDomainOps.TryExpand"/>), while a
-/// null origin stays byte-identical to the pre-existing fold. The reproduced defect: a bounded repeat whose lattice
-/// is authored off the creation root folds around the wrong point, so the clamp that should distribute copies across
-/// the lattice instead saturates immediately and collapses every copy but the one nearest the root's own cell.
+/// null origin centres on the shape's own cell via <see cref="SdfDomainOps.CentreOf"/> so an off-centre bounded
+/// lattice distributes copies around the shape instead of collapsing them.
 /// </summary>
 public sealed class CreationDomainOriginLawTests {
     private const string PrototypeId = "domain-origin";
@@ -162,11 +161,11 @@ public sealed class CreationDomainOriginLawTests {
                 position: Vector3.Zero
             )
         );
-    /// <summary>The control reproducing the defect: with no origin, the fold centres cell selection on the creation
-    /// root, so the off-centre lattice saturates its clamp before it reaches its own three cells — only the far band
-    /// (nearest the root's own cell) resolves.</summary>
+    /// <summary>With no explicit origin, <see cref="ShapeDomainOps.ToDomainOps"/> passes the shape's own position as the
+    /// domain op's subject, so <see cref="SdfDomainOps.CentreOf"/> centres cell selection on the shape's cell and
+    /// resolves every copy across the off-centre lattice.</summary>
     [Fact]
-    public void ANullOriginFoldsAroundTheCreationRootAndCollapsesAnOffCentreLattice() {
+    public void ANullOriginCentresOnTheShapesCellAndResolvesEveryBand() {
         var program = Emit(shape: SphereAt(
             domain: [new ShapeDomainOp.Repeat(
                     Spacing: BandSpacing,
@@ -180,21 +179,21 @@ public sealed class CreationDomainOriginLawTests {
                 point: FarBand,
                 program: program
             ),
-            userMessage: "the far band should still resolve without an origin."
+            userMessage: "the far band should resolve around the shape's cell without an explicit origin."
         );
-        Assert.False(
+        Assert.True(
             condition: IsInside(
                 point: CentreBand,
                 program: program
             ),
-            userMessage: "the origin-free fold collapses the centre band."
+            userMessage: "the centre band should resolve around the shape's cell without an explicit origin."
         );
-        Assert.False(
+        Assert.True(
             condition: IsInside(
                 point: NearBand,
                 program: program
             ),
-            userMessage: "the origin-free fold collapses the near band."
+            userMessage: "the near band should resolve around the shape's cell without an explicit origin."
         );
     }
     /// <summary>A polar op's origin term doubles into <see cref="ShapeDomainOps.Reach"/>: the render bound must widen

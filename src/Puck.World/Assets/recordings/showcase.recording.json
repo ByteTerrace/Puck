@@ -1,0 +1,17 @@
+{
+  "schema": "puck.recording.configuration.v1",
+  "output": null,
+  "clock": "Sim",
+  "video": {
+    "codecLadder": [
+      "av1",
+      "h264"
+    ],
+    "width": null,
+    "height": null,
+    "frameRate": 60,
+    "bitrateKbps": 24000
+  },
+  "audio": [],
+  "overlays": []
+}

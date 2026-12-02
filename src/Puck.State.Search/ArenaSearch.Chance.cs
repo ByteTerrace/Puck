@@ -20,6 +20,17 @@ public sealed partial class ArenaSearch {
             );
         }
     }
+    // Folds a leaf chance ply in closed form when the judge proves the score is affine in the chance row's cells,
+    // computing the exact Int128 weighted sum from the chance plan's precomputed cell-expectation numerators in one
+    // evaluation with zero arena writes.
+    private bool TryFoldClosedFormChance(Job job, out Int128 weightedSum, out ulong totalWeight) =>
+        job.Judge.TryFoldChance(
+            chance: job.Plan.Chance!,
+            chanceKeys: job.ChanceKeys,
+            totalWeight: out totalWeight,
+            view: View(ply: MovePly(job: job)),
+            weightedSum: out weightedSum
+        );
     // Folds one outcome's value into a chance ply at the outcome's own weight.
     private static void FoldOutcome(Level level, long value, ulong weight) {
         level.ChanceSum += (((Int128)value) * weight);

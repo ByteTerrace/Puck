@@ -12,11 +12,11 @@ namespace Puck.Cli.Worlds.Tests.Creation;
 public sealed class CreationCommandTests {
     private static (int ExitCode, string Output) Invoke(params string[] args) =>
         ConsoleCapture.Run(run: () => SuiteRoot.Invoke(args: args));
-    // The moth world composed where it ships, through its basis and imports, written as one standalone document: the
+    // The Moth's stage composed where it ships, through its basis and imports, written as one standalone document: the
     // file both `creation --world` and a direct deserialize read, with nothing left to resolve beside it.
     private static string TempWorldCopy(TemporaryDirectory directory) => directory.WriteBytes(
-        bytes: ShippedWorldDocuments.Composed(path: RepositoryPaths.Resolve(relativePath: $"{ShippedWorldDocuments.WorldDirectory}/debug/avatars/moth.puck")),
-        name: "moth.world.json"
+        bytes: ShippedWorldDocuments.Composed(path: RepositoryPaths.Resolve(relativePath: $"{ShippedWorldDocuments.WorldDirectory}/debug/stage.puck")),
+        name: "stage.world.json"
     );
 
     /// <summary>Schema and render admission cannot stand in for contact compilation. A cone scaled apart in X and Z
@@ -180,17 +180,12 @@ public sealed class CreationCommandTests {
         Assert.Contains(
             actualString: output,
             comparisonType: StringComparison.Ordinal,
-            expectedSubstring: "static: queryStepScale 1, shape clamps 0, scoped clamps 1 (1 shared)"
+            expectedSubstring: "static: queryStepScale 1, shape clamps 1, scoped clamps 0 (0 shared)"
         );
         Assert.Contains(
             actualString: output,
             comparisonType: StringComparison.Ordinal,
-            expectedSubstring: "creation: queryStepScale 1, shape clamps 0, scoped clamps 1 (1 shared)"
-        );
-        Assert.Contains(
-            actualString: output,
-            comparisonType: StringComparison.Ordinal,
-            expectedSubstring: "2 shape(s) sharing one clamp"
+            expectedSubstring: "creation: queryStepScale 1, shape clamps 1, scoped clamps 0 (0 shared)"
         );
         Assert.Matches(
             actualString: output,
@@ -233,38 +228,39 @@ public sealed class CreationCommandTests {
         using var directory = new TemporaryDirectory();
         var path = TempWorldCopy(directory: directory);
 
-        var (exitCode, output) = Invoke("creation", "shape", "--world", path, "--prototype", "moth", "--shape", "torso", "--shape", "beltClasp");
+        var (exitCode, output) = Invoke("creation", "shape", "--world", path, "--prototype", "moth", "--shape", "torso", "--shape", "waistClasp");
 
         Assert.Equal(expected: 0, actual: exitCode);
         Assert.Contains(expectedSubstring: "[creation shape: moth shapes=2/", actualString: output, comparisonType: StringComparison.Ordinal);
-        Assert.Contains(expectedSubstring: " torso Superellipsoid ", actualString: output, comparisonType: StringComparison.Ordinal);
-        Assert.Contains(expectedSubstring: " beltClasp Prism/Convex ", actualString: output, comparisonType: StringComparison.Ordinal);
-        Assert.True(condition: (output.IndexOf(value: " torso ", comparisonType: StringComparison.Ordinal) < output.IndexOf(value: " beltClasp ", comparisonType: StringComparison.Ordinal)), userMessage: output);
+        Assert.Contains(expectedSubstring: " torso Prism/Convex/Revolve ", actualString: output, comparisonType: StringComparison.Ordinal);
+        Assert.Contains(expectedSubstring: " waistClasp Prism/Convex ", actualString: output, comparisonType: StringComparison.Ordinal);
+        Assert.True(condition: (output.IndexOf(comparisonType: StringComparison.Ordinal, value: " torso ") < output.IndexOf(comparisonType: StringComparison.Ordinal, value: " waistClasp ")), userMessage: output);
 
         (exitCode, output) = Invoke("creation", "shape", "--world", path, "--prototype", "nope");
         Assert.Equal(expected: 2, actual: exitCode);
         Assert.Contains(expectedSubstring: "names no prototype 'nope'", actualString: output, comparisonType: StringComparison.Ordinal);
-        Assert.Contains(expectedSubstring: "moth", actualString: output[output.IndexOf(value: "prototypes:", comparisonType: StringComparison.Ordinal)..], comparisonType: StringComparison.Ordinal);
+        Assert.Contains(expectedSubstring: "moth", actualString: output[output.IndexOf(comparisonType: StringComparison.Ordinal, value: "prototypes:")..], comparisonType: StringComparison.Ordinal);
 
         (exitCode, output) = Invoke("creation", "shape", "--world", path, "--prototype", "moth", "--shape", "nope");
         Assert.Equal(expected: 2, actual: exitCode);
         Assert.Contains(expectedSubstring: "'moth' has no shape named 'nope'", actualString: output, comparisonType: StringComparison.Ordinal);
-        Assert.Contains(expectedSubstring: "shapes: pelvis, torso,", actualString: output, comparisonType: StringComparison.Ordinal);
+        Assert.Contains(expectedSubstring: "shapes: pelvis, pelvicFront,", actualString: output, comparisonType: StringComparison.Ordinal);
 
         (exitCode, output) = Invoke("creation", "shape", "--world", directory.WriteText(name: "malformed.world.json", text: "[1, 2, 3]"), "--prototype", "moth");
         Assert.Equal(expected: 2, actual: exitCode);
         Assert.Contains(expectedSubstring: "failed to load", actualString: output, comparisonType: StringComparison.Ordinal);
     }
-    /// <summary><c>stats</c> composes <c>worlds/debug/debug.puck</c> directly — including its grant masks and state
+    /// <summary><c>stats</c> composes <c>worlds/debug/labs/companion.puck</c> directly — including its grant masks and state
     /// vocabulary — and reports the <c>companion</c> prototype.</summary>
     [Fact]
-    public void StatsComposesDebugWorldGrantVocabulary() {
-        var debugWorld = RepositoryPaths.Resolve(relativePath: $"{ShippedWorldDocuments.WorldDirectory}/debug/debug.puck");
+    public void StatsComposesCompanionLabGrantVocabulary() {
+        var companionLab = RepositoryPaths.Resolve(relativePath: $"{ShippedWorldDocuments.WorldDirectory}/debug/labs/companion.puck");
+
         var (exitCode, output) = Invoke(
             "creation",
             "stats",
             "--world",
-            debugWorld,
+            companionLab,
             "--prototype",
             "companion"
         );

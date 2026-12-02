@@ -9,7 +9,9 @@ namespace Puck.World.Client;
 public sealed partial class WorldRigidAssets {
     private sealed class StaticAsset(WorldPrototype creation) {
         public readonly WorldPrototype Creation = creation;
-        public readonly TemplateScratch Scratch = new(creation);
+        public readonly TemplateScratch Scratch = new(creation: creation);
+        public readonly int MaxMaterialOffset = ComputeMaxMaterialOffset(document: creation.EngineDocument);
+
         public SdfMeshTemplateRange Range;
     }
     // Audience is the draw tag every draw of the copy carries (SdfMeshAudience): neutral for a row every reader is shown
@@ -27,10 +29,13 @@ public sealed partial class WorldRigidAssets {
         public readonly WorldPrototype Creation = creation;
         public readonly string? Refusal = refusal;
         public readonly byte Audience = audience;
+
         public CompiledPlacementStamp? Stamp;
         public StaticAsset? Asset;
+
         public StaticCopy[] Copies = [];
     }
+
     private readonly List<StaticAsset> m_staticAssets = [];
     private readonly List<StaticCopy> m_staticCopies = [];
     // The rows the latest reconcile met, by instance, and the scratch the next reconcile fills before the two swap.
@@ -40,6 +45,7 @@ public sealed partial class WorldRigidAssets {
     private readonly Dictionary<string, StaticAsset> m_staticVariantsNext = new(comparer: StringComparer.Ordinal);
     private readonly Dictionary<string, int> m_staticUnsupported = new(comparer: StringComparer.Ordinal);
     private readonly List<SdfVolume> m_staticVolumes = [];
+
     private WorldDefinition? m_staticDefinition;
     private IReadOnlyList<WorldPlacement>? m_staticRows;
     private IReadOnlyList<WorldPrototype>? m_staticCreations;
@@ -49,9 +55,9 @@ public sealed partial class WorldRigidAssets {
 
     /// <summary>Gets the last emission's occurrences with at least one shape left visible by isolation.</summary>
     public int StaticVisibleCopies { get; private set; }
-    /// <summary>Returns whether this exact row is owned by the retained static-copy roster.</summary>
-    public bool ContainsPlacement(WorldPlacement placement) => (m_staticRowsMet.TryGetValue(key: new RowKey(Placement: placement, Overlay: 0), value: out var row) && (row.Refusal is null));
 
+    /// <summary>Returns whether this exact row is owned by the retained static-copy roster.</summary>
+    public bool ContainsPlacement(WorldPlacement placement) => (m_staticRowsMet.TryGetValue(key: new RowKey(Overlay: 0, Placement: placement), value: out var row) && (row.Refusal is null));
     /// <summary>Prepares static occurrences from the same definition and rows the visual scene will emit. This is the
     /// sole admission door: visual emission skips exactly these rows; query emission never passes this catalog. A
     /// definition that replaces some rows costs those rows: a row instance met before, showing the same creation
@@ -62,9 +68,11 @@ public sealed partial class WorldRigidAssets {
         overlays ??= [];
         var seed = (definition.Generation?.WorldSeed ?? 0UL);
         var frames = definition.PlacementFrames;
-        if (ReferenceEquals(m_staticFrames, frames) && ReferenceEquals(m_staticDefinition, definition) && ReferenceEquals(m_staticRows, placements) && ReferenceEquals(m_staticCreations, definition.Creations) && (m_staticSeed == seed) && (m_staticScope == scope) && SameOverlays(overlays: overlays)) { return; }
+
+        if (ReferenceEquals(objA: m_staticFrames, objB: frames) && ReferenceEquals(objA: m_staticDefinition, objB: definition) && ReferenceEquals(objA: m_staticRows, objB: placements) && ReferenceEquals(objA: m_staticCreations, objB: definition.Creations) && (m_staticSeed == seed) && (m_staticScope == scope) && SameOverlays(overlays: overlays)) { return; }
         // Copies carry the scope and the seed places them, so a change of either starts every row again.
         var keeps = ((m_staticSeed == seed) && (m_staticScope == scope));
+
         m_staticFrames = frames;
         m_staticDefinition = definition;
         m_staticRows = placements;
@@ -83,20 +91,22 @@ public sealed partial class WorldRigidAssets {
         m_staticAssets.Clear();
         m_staticCopies.Clear();
         m_staticUnsupported.Clear();
-        rebuilt += ReconcileRows(creations: definition, met: met, next: next, overlay: null, rows: definition, placements: placements, scope: scope, seed: seed, variants: variants);
+        rebuilt += ReconcileRows(creations: definition, met: met, next: next, overlay: null, placements: placements, rows: definition, scope: scope, seed: seed, variants: variants);
         foreach (var overlay in overlays) {
             rebuilt += ReconcileRows(creations: definition, met: met, next: next, overlay: overlay.Audience, rows: overlay.Definition, placements: overlay.Definition.Placements, scope: scope, seed: seed, variants: variants);
         }
         m_staticRowsMet = next;
         m_staticRowsNext = met;
         m_staticVariants.Clear();
-        foreach (var (key, asset) in variants) { m_staticVariants.Add(key, asset); }
+        foreach (var (key, asset) in variants) { m_staticVariants.Add(key: key, value: asset); }
         if (!StaticTemplatesStand) { StaticTemplateRevision++; }
-        WorldCreationWork.ProcessWork.Count(WorldCreationWork.StaticReconciles);
+        WorldCreationWork.ProcessWork.Count(kind: WorldCreationWork.StaticReconciles);
         WorldCreationWork.ProcessWork.Add(WorldCreationWork.StaticCopiesRebuilt, rebuilt);
     }
+
     // The overlays the latest reconcile placed copies for.
     private WorldAudienceOverlay[] m_staticOverlays = [];
+
     // Whether the overlays are the ones the latest reconcile placed, audience by audience and document by instance.
     private bool SameOverlays(IReadOnlyList<WorldAudienceOverlay> overlays) {
         if (overlays.Count != m_staticOverlays.Length) { return false; }
@@ -115,12 +125,28 @@ public sealed partial class WorldRigidAssets {
         var rebuilt = 0;
 
         foreach (var placement in placements) {
+            if (placement.Scatter is { } scatter) {
+                if (overlay is null) {
+                    AdmitScatterVariant(definition: creations, prototypeId: placement.PrototypeId, variants: variants);
+
+                    if (scatter.Variants is { } scatterVariants) {
+                        for (var v = 0; (v < scatterVariants.Count); v++) {
+                            AdmitScatterVariant(definition: creations, prototypeId: scatterVariants[v].PrototypeId, variants: variants);
+                        }
+                    }
+                }
+                continue;
+            }
+
             var varies = (MayVary(placement: placement) && WorldPlacementAudiences.Varies(definition: creations, placement: placement, placementsById: (byId ??= WorldPlacementIndex.ById(placements: placements))));
+
             if ((overlay is not null) && !varies) { continue; }
             var audience = ((overlay is { } own) ? SdfMeshAudience.DrawTagOf(viewAudience: own) : (varies ? SdfMeshAudience.Own : SdfMeshAudience.Neutral));
-            var creation = WorldDefinitionRows.FindCreation(creations.Creations, placement.ShownPrototypeId);
-            if ((creation is null) || !CopiesRow(placement: placement, creation: creation)) { continue; }
-            var key = new RowKey(Placement: placement, Overlay: (overlay ?? 0));
+            var creation = WorldDefinitionRows.FindCreation(creations: creations.Creations, id: placement.ShownPrototypeId);
+
+            if ((creation is null) || !CopiesRow(creation: creation, placement: placement)) { continue; }
+            var key = new RowKey(Overlay: (overlay ?? 0), Placement: placement);
+
             if (!met.TryGetValue(key: key, value: out var row) || !ReferenceEquals(objA: row.Creation, objB: creation) || (row.Audience != audience)) {
                 row = new StaticRow(audience: audience, creation: creation, refusal: Refusal(creation: creation, placement: placement));
             }
@@ -129,13 +155,14 @@ public sealed partial class WorldRigidAssets {
             // for the presentation and once for each overlay that holds it.
             if (!next.TryAdd(key: key, value: row)) { continue; }
             if (row.Refusal is { } reason) {
-                m_staticUnsupported[reason] = (m_staticUnsupported.GetValueOrDefault(reason) + 1);
+                m_staticUnsupported[reason] = (m_staticUnsupported.GetValueOrDefault(key: reason) + 1);
                 continue;
             }
             var stamp = WorldPlacementStamp.Resolve(rows, placement, worldSeed: seed);
+
             if (stamp.Count == 0) { row.Stamp = stamp; row.Copies = []; continue; }
             // A riding or turning row is one copy rooted on its moving root; a pattern of occurrences stays with the stamp pool.
-            if (placement.MovesRoot && (stamp.Count != 1)) { next.Remove(key: key); m_staticUnsupported["riding-pattern"] = (m_staticUnsupported.GetValueOrDefault("riding-pattern") + 1); continue; }
+            if (placement.MovesRoot && (stamp.Count != 1)) { next.Remove(key: key); m_staticUnsupported["riding-pattern"] = (m_staticUnsupported.GetValueOrDefault(key: "riding-pattern") + 1); continue; }
             // A responding row holds a template for every creation it can show, in its authored order, so a sweep that
             // moves its holding swaps the copies' template and leaves the template set, and the program, standing.
             if (placement.Respond is { Count: > 0 } responses) {
@@ -143,11 +170,12 @@ public sealed partial class WorldRigidAssets {
                 foreach (var response in responses) { AdmitVariant(definition: creations, placement: placement, prototypeId: response.PrototypeId, variants: variants); }
             }
             var asset = AdmitAsset(creation: creation, variants: variants);
+
             if (!ReferenceEquals(objA: row.Stamp, objB: stamp) || !ReferenceEquals(objA: row.Asset, objB: asset)) {
                 var copies = new StaticCopy[stamp.Count];
-                var visitor = new StaticCopyVisitor(copies, asset, placement, stamp, scope, audience);
+                var visitor = new StaticCopyVisitor(asset: asset, audience: audience, copies: copies, placement: placement, scope: scope, stamp: stamp);
 
-                stamp.ForEach(ref visitor);
+                stamp.ForEach(visitor: ref visitor);
                 row.Stamp = stamp;
                 row.Asset = asset;
                 row.Copies = copies;
@@ -160,6 +188,7 @@ public sealed partial class WorldRigidAssets {
     // Whether a row can be one the disclosure varies at all: under a parent, or responding. Every other row is shown
     // alike to every reader, so the parent walk is never taken for it.
     private static bool MayVary(WorldPlacement placement) => ((placement.Parent is not null) || (placement.Respond is { Count: > 0 }));
+
     /// <summary>Returns why one residency of a world could not draw a document's varying placements as rigid copies for
     /// their audience alone, or <see langword="null"/> when it can: every placement the disclosure varies
     /// (<see cref="WorldPlacementAudiences.Varies"/>) shows a creation of the presentation's document that this catalog
@@ -182,8 +211,9 @@ public sealed partial class WorldRigidAssets {
             if (!MayVary(placement: placement) || !WorldPlacementAudiences.Varies(definition: creations, placement: placement, placementsById: (byId ??= WorldPlacementIndex.ById(placements: placements)))) { continue; }
             // A deal template renders nothing itself; its dealt children are the rows.
             if (placement.Deal is not null) { continue; }
-            if (WorldDefinitionRows.FindCreation(creations.Creations, placement.ShownPrototypeId) is not { } creation) { return $"placement '{placement.Id}' shows '{placement.ShownPrototypeId}', which the presentation's document does not hold"; }
-            var copies = (WorldPlacementStamper.IsStaticStamp(placement, creation) || (riding && Rides(placement: placement, creation: creation, screens: rows.Screens)));
+            if (WorldDefinitionRows.FindCreation(creations: creations.Creations, id: placement.ShownPrototypeId) is not { } creation) { return $"placement '{placement.Id}' shows '{placement.ShownPrototypeId}', which the presentation's document does not hold"; }
+            var copies = (WorldPlacementStamper.IsStaticStamp(creation: creation, placement: placement) || (riding && Rides(placement: placement, creation: creation, screens: rows.Screens)));
+
             if (!copies) { return $"placement '{placement.Id}' is no rigid static copy (animated, inhabited or riding)"; }
             if (Refusal(creation: creation, placement: placement) is { } reason) { return $"placement '{placement.Id}' is no rigid copy ({reason})"; }
         }
@@ -195,16 +225,18 @@ public sealed partial class WorldRigidAssets {
     /// <param name="viewAudience">The view audience, one or more.</param>
     /// <returns>Whether a copy carries it.</returns>
     public bool CarriesAudience(byte viewAudience) => m_carriedAudiences[SdfMeshAudience.DrawTagOf(viewAudience: viewAudience)];
+
     // Which draw tags the latest placement's copies carry.
     private readonly bool[] m_carriedAudiences = new bool[(byte.MaxValue + 1)];
+
     // The creation is baked once in its own frame. Every occurrence supplies its full world scale.
     private StaticAsset AdmitAsset(WorldPrototype creation, Dictionary<string, StaticAsset> variants) {
         var key = creation.Id.Value;
 
-        if (!variants.TryGetValue(key, out var asset)) {
-            if (!m_staticVariants.TryGetValue(key, out asset) || !ReferenceEquals(asset.Creation, creation)) { asset = new StaticAsset(creation); }
-            variants.Add(key, asset);
-            m_staticAssets.Add(asset);
+        if (!variants.TryGetValue(key: key, value: out var asset)) {
+            if (!m_staticVariants.TryGetValue(key: key, value: out asset) || !ReferenceEquals(objA: asset.Creation, objB: creation)) { asset = new StaticAsset(creation: creation); }
+            variants.Add(key: key, value: asset);
+            m_staticAssets.Add(item: asset);
         }
         return asset;
     }
@@ -213,9 +245,11 @@ public sealed partial class WorldRigidAssets {
     // again at every response. A copy this catalog admits the stamp pool leaves alone
     // (WorldCreationInstances.ReconcileSlots).
     private bool CopiesRow(WorldPlacement placement, WorldPrototype creation) =>
-        (WorldPlacementStamper.IsStaticStamp(placement, creation) || (m_staticRiding && Rides(placement: placement, creation: creation, screens: (m_staticDefinition?.Screens ?? []))));
+        (WorldPlacementStamper.IsStaticStamp(creation: creation, placement: placement) || (m_staticRiding && Rides(placement: placement, creation: creation, screens: (m_staticDefinition?.Screens ?? []))));
+
     // Whether the latest reconcile copies riding rows: only a catalog whose owner packs it (Pack) roots them on a body.
     private bool m_staticRiding;
+
     // A row a screen's carry lists stays with the stamp pool: its box draws that screen's material, which a template the
     // copies of other rows share cannot (WorldCreationInstances.CarriedScreenMaterials).
     private static bool Rides(WorldPlacement placement, WorldPrototype creation, IReadOnlyList<WorldScreen> screens) =>
@@ -223,18 +257,63 @@ public sealed partial class WorldRigidAssets {
         !WorldScreenCarry.Lists(screens: screens, placementId: placement.Id));
     // Admits the template of one creation a responding row can show, when that creation would be a rigid copy there.
     private void AdmitVariant(WorldDefinition definition, WorldPlacement placement, string prototypeId, Dictionary<string, StaticAsset> variants) {
-        if ((WorldDefinitionRows.FindCreation(definition.Creations, prototypeId) is not { } creation) || !CopiesRow(placement: placement, creation: creation) || (Refusal(creation: creation, placement: placement) is not null)) { return; }
+        if ((WorldDefinitionRows.FindCreation(creations: definition.Creations, id: prototypeId) is not { } creation) || !CopiesRow(creation: creation, placement: placement) || (Refusal(creation: creation, placement: placement) is not null)) { return; }
         _ = AdmitAsset(creation: creation, variants: variants);
     }
+    private void AdmitScatterVariant(WorldDefinition definition, string prototypeId, Dictionary<string, StaticAsset> variants) {
+        if (WorldDefinitionRows.FindCreation(creations: definition.Creations, id: prototypeId) is not { } creation) {
+            return;
+        }
+        if (
+            !IsRigid(creation: creation) ||
+            (creation.Mesh is not null) ||
+            WorldStateDocumentValues.HasReference(graph: creation.Document) ||
+            ((creation.EngineDocument.Shapes is not { Count: > 0 }) && (creation.EngineDocument.TextRuns is not { Count: > 0 }))
+        ) {
+            return;
+        }
+
+        _ = AdmitAsset(creation: creation, variants: variants);
+    }
+    private static int ComputeMaxMaterialOffset(CreationDocument document) {
+        var palette = (document.Palette ?? []);
+        var count = Math.Min(val1: palette.Count, val2: CreationDocument.PaletteSize);
+
+        if (count <= 1) {
+            return 0;
+        }
+
+        for (var i = 0; (i < count); i++) {
+            var entry = palette[i];
+
+            if ((entry is not null) && ((entry.Inset is not null) || (entry.Paints is { Count: > 0 }))) {
+                return 0;
+            }
+        }
+
+        var maxMat = 0;
+
+        foreach (var shape in (document.Shapes ?? [])) {
+            var mat = Math.Clamp(max: (count - 1), min: 0, value: (shape.Material ?? 0));
+
+            if (mat > maxMat) {
+                maxMat = mat;
+            }
+        }
+
+        return Math.Max(val1: 0, val2: ((count - 1) - maxMat));
+    }
+
     /// <summary>Gets whether the static templates the latest reconcile admitted are the ones the latest emission wrote, so the copies it placed can be placed again (<see cref="PlaceStaticCopies"/>) without composing
     /// the program again.</summary>
-    public bool StaticTemplatesStand => m_staticAssets.SequenceEqual(m_emittedStaticAssets);
+    public bool StaticTemplatesStand => m_staticAssets.SequenceEqual(second: m_emittedStaticAssets);
     /// <summary>Gets a counter that moves when a reconcile admits a static template set other than the one the latest
     /// emission wrote: a program-rebuild watch component of the scene that composes this catalog.</summary>
     public int StaticTemplateRevision { get; private set; }
     /// <summary>Gets a counter that moves when a holding moved on a responding row this catalog cannot present by its copies
     /// (<see cref="PresentHoldings"/>): a program-rebuild watch component of the scene that composes this catalog.</summary>
     public int HoldingComposeRevision { get; private set; }
+
     // Each responding row's holding as the latest PresentHoldings presented it.
     private readonly Dictionary<string, WorldResponseHolding> m_presentedHoldings = new(comparer: StringComparer.Ordinal);
 
@@ -295,6 +374,7 @@ public sealed partial class WorldRigidAssets {
             PlaceStaticCopies();
         }
     }
+
     // The local templates the latest emission wrote.
     private readonly List<StaticAsset> m_emittedStaticAssets = [];
     private readonly List<SdfMeshTemplateRange> m_templateRanges = [];
@@ -305,26 +385,30 @@ public sealed partial class WorldRigidAssets {
 
         if (!IsRigid(creation)) { return "not-rigid"; }
         if (placement.Net is not null) { return "net"; }
-        if (WorldStateDocumentValues.HasReference(creation.Document)) { return "state-reference"; }
+        if (WorldStateDocumentValues.HasReference(graph: creation.Document)) { return "state-reference"; }
         if (placement.Mirror is not null) { return "reflection"; }
         if (creation.Mesh is not null) { return "authored-mesh"; }
-        if (document.Shapes is not { Count: > 0 } && document.TextRuns is not { Count: > 0 }) { return "no-shapes"; }
-        return placement.MovesRoot && (document.Volumes is { Count: > 0 }) ? "riding-volumes" : null;
+        if ((document.Shapes is not { Count: > 0 }) && (document.TextRuns is not { Count: > 0 })) { return "no-shapes"; }
+        return ((placement.MovesRoot && (document.Volumes is { Count: > 0 })) ? "riding-volumes" : null);
     }
+
     private struct StaticCopyVisitor(StaticCopy[] copies, StaticAsset asset, WorldPlacement placement, CompiledPlacementStamp stamp, string? scope, byte audience) : ICreationStampVisitor {
         private int m_ordinal;
+
         public void Visit(CreationStampInstance instance) {
             var index = m_ordinal++;
-            var ordinal = stamp.OccurrenceAt(index);
-            var target = new WorldPickTarget(placement.Id, null) { Prototype = asset.Creation.Id, Occurrence = ordinal };
+            var ordinal = stamp.OccurrenceAt(index: index);
+            var target = new WorldPickTarget(placement.Id, null) { Occurrence = ordinal, Prototype = asset.Creation.Id };
             // An overlay's copy of a row keeps a motion history apart from the presentation's copy of the same id.
             var motion = ((audience > SdfMeshAudience.Own) ? (object)(scope, audience, placement.Id, ordinal) : (scope, placement.Id, ordinal));
+
             copies[index] = new StaticCopy(asset, placement, target, motion, instance.Origin, stamp.Rotation, stamp.Frame.Scale, audience);
         }
     }
+
     // Only body assets need template transform slots. Static templates retain the ordinary instance partitions.
     private void PackTemplates(Span<DynamicTransform> transforms, int slotBase) {
-        for (var index = 0; (index < m_slotCount); index++) { transforms[slotBase + index] = new DynamicTransform(Vector3.Zero, Quaternion.Identity); }
+        for (var index = 0; (index < m_slotCount); index++) { transforms[(slotBase + index)] = new DynamicTransform(Vector3.Zero, Quaternion.Identity); }
     }
     private void EmitStaticAssets(SdfProgramBuilder builder, WorldBakedColors colors, WorldPickMapBuilder picks, WorldShapeIsolation? isolation, PackedFontAtlasCatalog? text) {
         foreach (var asset in m_staticAssets) {
@@ -333,15 +417,17 @@ public sealed partial class WorldRigidAssets {
             var scratch = asset.Scratch;
             var first = builder.InstanceCount;
             // No old range may bind another template when isolation removes all of this one's shapes.
-            asset.Range = new SdfMeshTemplateRange(first, 0);
+            asset.Range = new SdfMeshTemplateRange(FirstInstance: first, InstanceCount: 0);
             var hidden = isolation?.HiddenFor(creation.Id, document);
-            if ((hidden is not null) && (Array.IndexOf(hidden, false) < 0)) { continue; }
-            var length = WorldPlacementStamper.PaletteLength(document);
+
+            if ((hidden is not null) && (Array.IndexOf(array: hidden, value: false) < 0)) { continue; }
+            var length = WorldPlacementStamper.PaletteLength(document: document);
+
             if (scratch.Palette.Length != length) { scratch.Palette = new int[length]; }
             WorldPlacementStamper.FillPalette(builder, colors, document, null, scratch.Palette, hidden: hidden);
             picks.Materials(creation.Id, scratch.Palette);
-            if ((scratch.Emission is { } held) && ReferenceEquals(scratch.Hidden, hidden) && ReferenceEquals(scratch.Text, text) && builder.CanAppendEmission(held)) {
-                builder.AppendEmission(held);
+            if ((scratch.Emission is { } held) && ReferenceEquals(objA: scratch.Hidden, objB: hidden) && ReferenceEquals(objA: scratch.Text, objB: text) && builder.CanAppendEmission(emission: held)) {
+                builder.AppendEmission(emission: held);
             } else {
                 var mark = builder.MarkEmission();
                 // The existing static visitor owns every shape bound, detail, union partition and warped split.
@@ -350,13 +436,13 @@ public sealed partial class WorldRigidAssets {
                     textCatalog: text, worldSeed: m_staticSeed, volumes: null, mesh: null, meshMaterial: 0,
                     meshDraws: null, meshScope: null, firstMesh: 0, hidden: hidden,
                     frameOverride: new CompiledPlacementFrame(Vector3.Zero, 0f));
-                scratch.Emission = builder.RetainEmission(mark);
+                scratch.Emission = builder.RetainEmission(mark: mark);
                 scratch.Hidden = hidden;
                 scratch.Text = text;
             }
-            asset.Range = new SdfMeshTemplateRange(first, (builder.InstanceCount - first));
+            asset.Range = new SdfMeshTemplateRange(FirstInstance: first, InstanceCount: (builder.InstanceCount - first));
             picks.Instances(first, builder.InstanceCount, scratch.Target);
-            WorldCreationWork.ProcessWork.Count(WorldCreationWork.StaticTemplates);
+            WorldCreationWork.ProcessWork.Count(kind: WorldCreationWork.StaticTemplates);
         }
         m_emittedStaticAssets.Clear();
         m_templateRanges.Clear();
@@ -364,8 +450,25 @@ public sealed partial class WorldRigidAssets {
             m_emittedStaticAssets.Add(item: asset);
             if (asset.Range.InstanceCount > 0) { m_templateRanges.Add(item: asset.Range); }
         }
+        m_emittedTemplateVersion++;
         PlaceStaticCopies();
+        if (m_procedural.RefreshTemplates(resolveTemplate: ResolveProceduralTemplate, templateVersion: m_emittedTemplateVersion, viewerPosition: m_lastProceduralViewer)) {
+            SeatTail();
+        }
     }
+
+    internal ProceduralTemplate? ResolveProceduralTemplate(string prototypeId) {
+        if (!m_staticVariants.TryGetValue(key: prototypeId, value: out var asset)) {
+            return null;
+        }
+
+        return new ProceduralTemplate(
+            MaxMaterialOffset: asset.MaxMaterialOffset,
+            Range: asset.Range,
+            UsesRootMaterialFrame: asset.Creation.LocalMaterials
+        );
+    }
+
     /// <summary>Writes every static copy's row from the templates the latest emission wrote: its pose, its uniform world scale, and the template range it draws. An emission places them; a reconcile whose templates stand
     /// (<see cref="StaticTemplatesStand"/>) places them again, so a response that swaps a row between creations it keeps a
     /// template for moves its copies alone.</summary>
@@ -379,25 +482,28 @@ public sealed partial class WorldRigidAssets {
         m_ridingCopies.Clear();
         Array.Clear(array: m_carriedAudiences);
         StaticVisibleCopies = 0;
-        for (var index = 0; index < m_staticCopies.Count; index++) {
+        for (var index = 0; (index < m_staticCopies.Count); index++) {
             var occurrence = m_staticCopies[index];
             var asset = occurrence.Asset;
             var copyIndex = (m_bodies.Count + index);
             var previous = m_copies[copyIndex];
             var scale = occurrence.Scale;
-            NoteDetailChange(occurrence, previous);
+
+            NoteDetailChange(occurrence: occurrence, previous: previous);
 
             m_carriedAudiences[occurrence.Audience] = true;
             if (occurrence.Placement.MovesRoot) {
                 // A riding copy keeps the pose its body last gave it, a turning one starts from its static frame; the next
                 // pack reads the body or the turn again (PackRiding).
                 var held = ((occurrence.Placement.Attach is null) ? new DynamicTransform(occurrence.Position, occurrence.Orientation) : previous.Transform);
+
                 _ = previous.Update(-1, occurrence.Target, occurrence.MotionKey, held, scale, true, null, null, 0, [], usesRootMaterialFrame: asset.Creation.LocalMaterials, templateRange: asset.Range, audience: occurrence.Audience);
                 m_ridingCopies.Add(item: index);
                 if (asset.Range.InstanceCount > 0) { StaticVisibleCopies++; }
                 continue;
             }
             var transform = new DynamicTransform(occurrence.Position, occurrence.Orientation) { MaterialScale = scale };
+
             _ = previous.Update(-1, occurrence.Target, occurrence.MotionKey, transform, scale, false, null, null, 0, [], usesRootMaterialFrame: asset.Creation.LocalMaterials, templateRange: asset.Range, audience: occurrence.Audience);
             // A light or medium is no draw a view's audience filters, so an overlay's copy brings none: the
             // presentation's own copy of the row lights every view.
@@ -405,6 +511,7 @@ public sealed partial class WorldRigidAssets {
                 StaticVisibleCopies++;
             } else if (asset.Range.InstanceCount > 0) {
                 var hidden = isolation?.HiddenFor(asset.Creation.Id, asset.Creation.EngineDocument);
+
                 StaticVisibleCopies++;
                 WorldPlacementStamper.AppendStaticVolumes(asset.Creation.EngineDocument, occurrence.Position, occurrence.Orientation, occurrence.Scale, m_staticVolumes, hidden);
             }
@@ -413,6 +520,7 @@ public sealed partial class WorldRigidAssets {
         WorldCreationWork.ProcessWork.Add(WorldCreationWork.StaticCopies, m_staticCopies.Count);
         CopiesChanged();
     }
+
     // The static copies whose root moves (MovesRoot), by their index in m_staticCopies, as the latest placement found them.
     private readonly List<int> m_ridingCopies = [];
     // The riding copies' reads of the state their shifts bind; every pack reads every riding copy, so nothing watches it.
@@ -426,6 +534,7 @@ public sealed partial class WorldRigidAssets {
             var occurrence = m_staticCopies[index];
             var copyIndex = (m_bodies.Count + index);
             var previous = m_copies[copyIndex];
+
             var (position, orientation) = WorldTurnedPose.Root(orientation: occurrence.Orientation, position: occurrence.Position, reads: m_ridingReads, row: occurrence.Placement, source: source);
 
             if (previous.Update(-1, occurrence.Target, occurrence.MotionKey, new DynamicTransform(Position: position, Orientation: orientation), previous.Scale, true, null, null, 0, [], usesRootMaterialFrame: occurrence.Asset.Creation.LocalMaterials, templateRange: occurrence.Asset.Range)) {
