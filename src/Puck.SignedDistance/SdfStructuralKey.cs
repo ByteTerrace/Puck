@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.IO.Hashing;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using Puck.Abstractions.Memory;
 
 namespace Puck.SignedDistance;
 
@@ -15,9 +16,14 @@ namespace Puck.SignedDistance;
 /// <remarks>A key is a 128-bit hash, the width the mesh store keys a geometry by: two nodes of one key are taken as one
 /// node, which a collision would merge, at odds no compile reaches.</remarks>
 public static class SdfStructuralKey {
-    [ThreadStatic] private static XxHash128? Hasher;
+    private const int HeaderBytes = (5 * sizeof(uint));
+    // The most bytes a key hashes from a stack buffer; a larger node's bytes are laid out in the calling thread's
+    // scratch. Either way the node's bytes are hashed in one call.
+    private const int StackBytes = 1024;
 
-    /// <summary>Returns the key of a node.</summary>
+    /// <summary>Returns the key of a node: the 128-bit xxHash of its header (kind, type, immediate and the two counts,
+    /// each little-endian), its payload words, and its operands' keys, each little-endian, laid out once and hashed in one
+    /// call.</summary>
     /// <param name="kind">What the node is: its op in its graph's own numbering.</param>
     /// <param name="type">Its result type in its graph's own numbering, zero where the graph has one.</param>
     /// <param name="immediate">Its immediate operand, zero for none.</param>
@@ -25,49 +31,51 @@ public static class SdfStructuralKey {
     /// <param name="operands">Its operands' keys, in the order the node reads them.</param>
     /// <returns>The key.</returns>
     public static UInt128 Of(uint kind, uint type, uint immediate, ReadOnlySpan<uint> words, ReadOnlySpan<UInt128> operands) {
-        var hash = (Hasher ??= new XxHash128());
-        Span<byte> header = stackalloc byte[(5 * sizeof(uint))];
+        var length = (HeaderBytes + (words.Length * sizeof(uint)) + (operands.Length * 16));
 
-        hash.Reset();
-        BinaryPrimitives.WriteUInt32LittleEndian(destination: header, value: kind);
-        BinaryPrimitives.WriteUInt32LittleEndian(destination: header[4..], value: type);
-        BinaryPrimitives.WriteUInt32LittleEndian(destination: header[8..], value: immediate);
-        BinaryPrimitives.WriteInt32LittleEndian(destination: header[12..], value: words.Length);
-        BinaryPrimitives.WriteInt32LittleEndian(destination: header[16..], value: operands.Length);
-        hash.Append(source: header);
-        hash.Append(source: MemoryMarshal.AsBytes(span: words));
+        if (length <= StackBytes) {
+            Span<byte> bytes = stackalloc byte[length];
+
+            return Hash(bytes: bytes, immediate: immediate, kind: kind, operands: operands, type: type, words: words);
+        }
+
+        using var held = ScratchContext.OfThread.List<byte>(capacity: length);
+
+        return Hash(bytes: held.Append(count: length), immediate: immediate, kind: kind, operands: operands, type: type, words: words);
+    }
+    // Lays a node's bytes out in a buffer of exactly their length and hashes them.
+    private static UInt128 Hash(Span<byte> bytes, uint kind, uint type, uint immediate, ReadOnlySpan<uint> words, ReadOnlySpan<UInt128> operands) {
+        BinaryPrimitives.WriteUInt32LittleEndian(destination: bytes, value: kind);
+        BinaryPrimitives.WriteUInt32LittleEndian(destination: bytes[4..], value: type);
+        BinaryPrimitives.WriteUInt32LittleEndian(destination: bytes[8..], value: immediate);
+        BinaryPrimitives.WriteInt32LittleEndian(destination: bytes[12..], value: words.Length);
+        BinaryPrimitives.WriteInt32LittleEndian(destination: bytes[16..], value: operands.Length);
+
+        var payload = MemoryMarshal.AsBytes(span: words);
+
+        payload.CopyTo(destination: bytes[HeaderBytes..]);
+
+        var keys = bytes[(HeaderBytes + payload.Length)..];
+
         if (BitConverter.IsLittleEndian) {
-            hash.Append(source: MemoryMarshal.AsBytes(span: operands));
+            MemoryMarshal.AsBytes(span: operands).CopyTo(destination: keys);
         } else {
-            Span<byte> bytes = stackalloc byte[16];
-
-            foreach (var operand in operands) {
-                BinaryPrimitives.WriteUInt128LittleEndian(destination: bytes, value: operand);
-                hash.Append(source: bytes);
+            for (var index = 0; (index < operands.Length); index++) {
+                BinaryPrimitives.WriteUInt128LittleEndian(destination: keys[(index * 16)..], value: operands[index]);
             }
         }
 
-        return hash.GetCurrentHashAsUInt128();
+        return XxHash128.HashToUInt128(source: bytes);
     }
     /// <summary>Appends a vector's components to a key's payload words, each as its bits, so a key tells apart every
     /// value a reader can tell apart (signed zeros and NaN payloads included).</summary>
-    /// <param name="words">The payload words.</param>
+    /// <param name="words">The payload words, a borrowed list the key is built in.</param>
     /// <param name="value">The vector.</param>
-    public static void AddBits(List<uint> words, Vector2 value) {
-        ArgumentNullException.ThrowIfNull(argument: words);
-        words.Add(item: BitConverter.SingleToUInt32Bits(value: value.X));
-        words.Add(item: BitConverter.SingleToUInt32Bits(value: value.Y));
-    }
-    /// <inheritdoc cref="AddBits(List{uint}, Vector2)"/>
-    public static void AddBits(List<uint> words, Vector3 value) {
-        AddBits(value: new Vector2(x: value.X, y: value.Y), words: words);
-        words.Add(item: BitConverter.SingleToUInt32Bits(value: value.Z));
-    }
-    /// <inheritdoc cref="AddBits(List{uint}, Vector2)"/>
-    public static void AddBits(List<uint> words, Vector4 value) {
-        AddBits(value: new Vector3(x: value.X, y: value.Y, z: value.Z), words: words);
-        words.Add(item: BitConverter.SingleToUInt32Bits(value: value.W));
-    }
+    public static void AddBits(ScratchList<uint> words, Vector2 value) => words.AddRange(items: MemoryMarshal.Cast<Vector2, uint>(span: new ReadOnlySpan<Vector2>(reference: in value)));
+    /// <inheritdoc cref="AddBits(ScratchList{uint}, Vector2)"/>
+    public static void AddBits(ScratchList<uint> words, Vector3 value) => words.AddRange(items: MemoryMarshal.Cast<Vector3, uint>(span: new ReadOnlySpan<Vector3>(reference: in value)));
+    /// <inheritdoc cref="AddBits(ScratchList{uint}, Vector2)"/>
+    public static void AddBits(ScratchList<uint> words, Vector4 value) => words.AddRange(items: MemoryMarshal.Cast<Vector4, uint>(span: new ReadOnlySpan<Vector4>(reference: in value)));
 }
 
 /// <summary>A hash-consing table: one node per <see cref="SdfStructuralKey"/>, made the first time its key is asked

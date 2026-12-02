@@ -6,7 +6,7 @@ namespace Puck.Maths;
 /// span of <see cref="ulong"/> words for a wider one. Bit <c>i</c> is member <c>i</c>, least significant first, so a
 /// mask's words are the same bits a GPU reads as four <c>uint</c> words (<see cref="Word32"/>). Iteration visits set bits
 /// in ascending order by trailing-zero counts, so it costs one step a member, never one a position.</summary>
-public static class BitWords {
+public static partial class BitWords {
     /// <summary>The members a <see cref="UInt128"/> mask holds.</summary>
     public const int MaskBits = 128;
 
