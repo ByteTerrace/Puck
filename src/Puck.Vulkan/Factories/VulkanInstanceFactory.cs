@@ -21,7 +21,10 @@ public sealed class VulkanInstanceFactory : IVulkanInstanceFactory {
     // required VK_KHR_surface is enabled (never on a headless instance); an SDR output still takes an SRGB_NONLINEAR_KHR
     // pair.
     private const string SwapchainColorSpaceExtension = "VK_EXT_swapchain_colorspace";
-    private const string SurfaceExtension = "VK_KHR_surface";
+
+    /// <summary>The instance extension every presenting instance enables and a headless one leaves out; the device
+    /// extensions that present (<c>VK_KHR_swapchain</c> and those that extend it) require it on the instance.</summary>
+    public const string SurfaceExtension = "VK_KHR_surface";
 
     private static readonly string[] CommonExtensions = [
         SurfaceExtension,
