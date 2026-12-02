@@ -229,7 +229,7 @@ public static partial class BenchmarkCommand {
         var directory = Path.GetFullPath(path: Path.Combine(path1: (output ?? "artifacts/benchmark"), path2: Guid.NewGuid().ToString(format: "N")));
         var benchmark = new JsonObject { ["route"] = "folded", ["world"] = "(as each run names)", ["runs"] = runs, ["unrun"] = new JsonArray() };
         var verdict = BenchmarkConditions.Describe(runs: runs.OfType<JsonObject>());
-        var report = BenchReport.Start(Verb, new BenchBuild(Path: "(folded from run.json)", Sha256: string.Empty, Version: (build ?? "unstated")), 1, new Dictionary<string, string> { ["folded"] = string.Join(separator: ", ", values: paths.Select(selector: PuckPaths.Normalize)) }) with {
+        var report = BenchReport.Start(Verb, new BenchBuild(Path: "(folded from run.json)", Identity: string.Empty, Version: (build ?? "unstated")), 1, new Dictionary<string, string> { ["folded"] = string.Join(separator: ", ", values: paths.Select(selector: PuckPaths.Normalize)) }) with {
             Complete = runs.OfType<JsonObject>().All(predicate: static run => (run["complete"]?.GetValue<bool>() == true)),
             Conditions = (verdict ?? BenchmarkConditions.Clean),
             Metrics = Metrics(runs: runs),

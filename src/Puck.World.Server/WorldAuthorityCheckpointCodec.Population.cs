@@ -21,7 +21,7 @@ public static partial class WorldAuthorityCheckpointCodec {
     }
 
     /// <summary>Folds the simulation continuation of captured population entries: the value
-    /// <see cref="WorldPopulation.AppendContinuationHash(ref Fnv1aHash, bool)"/> folds from the live slots the entries were
+    /// <see cref="WorldPopulation.AppendContinuationHash(ref ProbeHash, bool)"/> folds from the live slots the entries were
     /// captured from. Each slot's digest folds its sections' digests, the slots fold into segments, and what no slot
     /// digest holds (the resting bodies' contact-field observations and the profiles) folds beside the segments.</summary>
     /// <param name="hash">The hash to fold into.</param>
@@ -29,7 +29,7 @@ public static partial class WorldAuthorityCheckpointCodec {
     /// <param name="capacity">The population's slot count; every entry's index is below it.</param>
     /// <exception cref="ArgumentNullException"><paramref name="entries"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException">An entry's index is outside <paramref name="capacity"/>.</exception>
-    public static void AppendPopulationEntries(ref Fnv1aHash hash, IReadOnlyList<WorldPopulationEntryCheckpoint> entries, int capacity) {
+    public static void AppendPopulationEntries(ref ProbeHash hash, IReadOnlyList<WorldPopulationEntryCheckpoint> entries, int capacity) {
         ArgumentNullException.ThrowIfNull(argument: entries);
 
         var writer = new WireWriter();
@@ -58,7 +58,7 @@ public static partial class WorldAuthorityCheckpointCodec {
 
         writer.Reset();
         TSection.Write(section: in section, writer: writer);
-        return Fnv1aHash.Compute(values: writer.WrittenSpan);
+        return ProbeHash.Compute(values: writer.WrittenSpan);
     }
 
     // One slot's continuation digest: the digests of its folded sections, in the continuation's order, and nothing
@@ -66,7 +66,7 @@ public static partial class WorldAuthorityCheckpointCodec {
     // WorldContinuationSectionKind) is folded by the digest its holder handed out, never encoded here; the entry's
     // value for it is not read.
     internal static ulong ContinuationSlotDigest(WireWriter writer, ref WorldPopulationEntryCheckpoint entry, WorldContinuationFoldWork? work, uint held, ReadOnlySpan<ulong> heldDigests) {
-        var digester = new SectionDigester(hash: Fnv1aHash.Create(), held: held, heldDigests: heldDigests, work: work, writer: writer);
+        var digester = new SectionDigester(hash: ProbeHash.Create(), held: held, heldDigests: heldDigests, work: work, writer: writer);
 
         WorldPopulationEntryCheckpoint.VisitSections(entry: ref entry, visitor: ref digester);
         return digester.Hash.Value;
@@ -77,14 +77,14 @@ public static partial class WorldAuthorityCheckpointCodec {
         writer.Reset();
         WriteTail(tail: in tail, writer: writer);
         if (work is not null) { work.TailBytes += writer.WrittenSpan.Length; }
-        return Fnv1aHash.Compute(values: writer.WrittenSpan);
+        return ProbeHash.Compute(values: writer.WrittenSpan);
     }
     // The continuation's shape: the slot count, then one digest per segment of WorldPopulation.HashSegmentSlots slots,
     // each over its slots' presence and the present slots' digests.
-    internal static void FoldContinuationSegments(ref Fnv1aHash hash, ReadOnlySpan<ulong> digests, ReadOnlySpan<bool> present) {
+    internal static void FoldContinuationSegments(ref ProbeHash hash, ReadOnlySpan<ulong> digests, ReadOnlySpan<bool> present) {
         hash.Add(value: ((uint)digests.Length));
         for (var first = 0; (first < digests.Length); first += WorldPopulation.HashSegmentSlots) {
-            var segment = Fnv1aHash.Create();
+            var segment = ProbeHash.Create();
             var end = Math.Min(val1: (first + WorldPopulation.HashSegmentSlots), val2: digests.Length);
 
             for (var index = first; (index < end); index++) {
@@ -104,14 +104,14 @@ public static partial class WorldAuthorityCheckpointCodec {
     internal struct ContinuationBeside {
         private bool m_parkedObservationCurrent;
         private uint m_asleepCount;
-        private Fnv1aHash m_asleep;
+        private ProbeHash m_asleep;
         private uint m_profileCount;
-        private Fnv1aHash m_profiles;
+        private ProbeHash m_profiles;
 
         internal static ContinuationBeside Create() => new() {
-            m_asleep = Fnv1aHash.Create(),
+            m_asleep = ProbeHash.Create(),
             m_parkedObservationCurrent = true,
-            m_profiles = Fnv1aHash.Create(),
+            m_profiles = ProbeHash.Create(),
         };
         internal void Add(WireWriter writer, in WorldPopulationEntryCheckpoint entry, WorldContinuationFoldWork? work) {
             if (entry.Body.Clocks.RigidSleepRootPlusOne != 0) {
@@ -126,14 +126,14 @@ public static partial class WorldAuthorityCheckpointCodec {
                 WorldIdentityProjectionWire.Write(projection: profile, writer: writer);
                 m_profileCount++;
                 m_profiles.Add(value: ((uint)entry.Index));
-                m_profiles.Add(value: Fnv1aHash.Compute(values: writer.WrittenSpan));
+                m_profiles.Add(value: ProbeHash.Compute(values: writer.WrittenSpan));
                 if (work is not null) {
                     work.Profiles++;
                     work.ProfileBytes += writer.WrittenSpan.Length;
                 }
             }
         }
-        internal readonly void Fold(ref Fnv1aHash hash) {
+        internal readonly void Fold(ref ProbeHash hash) {
             hash.Add(value: (m_parkedObservationCurrent ? ((byte)1) : ((byte)0)));
             hash.Add(value: m_asleepCount);
             hash.Add(value: m_asleep.Value);
@@ -142,10 +142,10 @@ public static partial class WorldAuthorityCheckpointCodec {
         }
     }
 
-    private ref struct SectionDigester(WireWriter writer, Fnv1aHash hash, WorldContinuationFoldWork? work, uint held, ReadOnlySpan<ulong> heldDigests) : IContinuationSectionVisitor {
+    private ref struct SectionDigester(WireWriter writer, ProbeHash hash, WorldContinuationFoldWork? work, uint held, ReadOnlySpan<ulong> heldDigests) : IContinuationSectionVisitor {
         private readonly ReadOnlySpan<ulong> m_heldDigests = heldDigests;
 
-        internal Fnv1aHash Hash = hash;
+        internal ProbeHash Hash = hash;
 
         public void Visit<TSection>(ref TSection section) where TSection : struct, IContinuationSection<TSection> {
             if (!TSection.Folded) { return; }
@@ -232,12 +232,12 @@ public static partial class WorldAuthorityCheckpointCodec {
         EntryParts(entry: ref entry, parts: parts[..EntryPartCount], writer: writer);
         writer.Reset();
         WriteAttachedSolids(rows: attached, writer: writer);
-        parts[EntryPartCount] = Fnv1aHash.Compute(values: writer.WrittenSpan);
+        parts[EntryPartCount] = ProbeHash.Compute(values: writer.WrittenSpan);
         parts[EntryPartCount + 1] = carriers;
     }
     // Folds one carrying body's whole entry, its index first, into the carriers' digest a caller started with their count.
     [System.Runtime.CompilerServices.SkipLocalsInit]
-    internal static void AddCarrier(WireWriter writer, ref WorldPopulationEntryCheckpoint entry, ref Fnv1aHash carriers) {
+    internal static void AddCarrier(WireWriter writer, ref WorldPopulationEntryCheckpoint entry, ref ProbeHash carriers) {
         Span<ulong> parts = stackalloc ulong[EntryPartCount];
 
         EntryParts(entry: ref entry, parts: parts, writer: writer);
@@ -253,10 +253,10 @@ public static partial class WorldAuthorityCheckpointCodec {
         parts[SectionKindCount] = (entry.Tail.ContactFieldObservationCurrent ? 1UL : 0UL);
         writer.Reset();
         WorldIdentityProjectionWire.WriteOptional(projection: entry.Tail.Profile, writer: writer);
-        parts[SectionKindCount + 1] = Fnv1aHash.Compute(values: writer.WrittenSpan);
+        parts[SectionKindCount + 1] = ProbeHash.Compute(values: writer.WrittenSpan);
         writer.Reset();
         WriteLongs(values: entry.Tail.Registers.Span, writer: writer);
-        parts[SectionKindCount + 2] = Fnv1aHash.Compute(values: writer.WrittenSpan);
+        parts[SectionKindCount + 2] = ProbeHash.Compute(values: writer.WrittenSpan);
     }
     // Digests each folded section into its kind's place.
     private ref struct SectionPartDigester(Span<ulong> parts, WireWriter writer) : IContinuationSectionVisitor {

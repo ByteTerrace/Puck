@@ -102,7 +102,7 @@ internal static class StateRoundTripProbe {
         return (ok, $"{detail} (snapshot at cycle {snapshot.TakenAt})", snapshot.Size);
     }
     private static ulong FramebufferHash(AdvancedGamingBrickMachine machine) =>
-        Fnv1aHash.Compute(values: MemoryMarshal.AsBytes(span: machine.Framebuffer));
+        ProbeHash.Compute(values: MemoryMarshal.AsBytes(span: machine.Framebuffer));
     // Mid-frame snapshot: advance to a mid-scanline point at an instruction boundary, then the same compare.
     private static (bool Ok, string Detail) MidFrameCheck(byte[] rom, ReadOnlyMemory<byte> bios) {
         using var host = PostMachine.Build(
@@ -167,7 +167,7 @@ internal static class StateRoundTripProbe {
 
         registers[16] = machine.Cpu.Cpsr;
 
-        return Fnv1aHash.Compute(values: MemoryMarshal.AsBytes(span: registers));
+        return ProbeHash.Compute(values: MemoryMarshal.AsBytes(span: registers));
     }
 
     /// <summary>Runs the three round-trip checks against one ROM image.</summary>

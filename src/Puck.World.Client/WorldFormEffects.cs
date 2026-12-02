@@ -58,7 +58,7 @@ public static class WorldFormEffects {
     /// <param name="ordinal">How many effects the player of this one has begun before it.</param>
     /// <returns>The seed.</returns>
     public static uint Seed(int body, string? creation, long ordinal) {
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         hash.Add(value: unchecked((uint)body));
         hash.Add(value: ordinal);

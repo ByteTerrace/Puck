@@ -58,6 +58,9 @@
              depend on which source a machine's first restore reached. nuget.org (nuget.config) is the only source. -->
         <DisableImplicitLibraryPacksFolder>true</DisableImplicitLibraryPacksFolder>
         <TargetFramework>net11.0</TargetFramework>
+        <!-- HotPathAllocationAnalyzer (HOT001, HOT002) holds the runtime projects to it: every project under src except
+             the tools (Puck.Cli*, Puck.Mcp*, a cartridge forge, a Post battery). A test assembly holds itself out. -->
+        <PuckHotPathRule Condition="('$(PuckHotPathRule)' == '') AND $([MSBuild]::MakeRelative('$(MSBuildThisFileDirectory)', '$(MSBuildProjectDirectory)').Replace('\', '/').StartsWith('src/')) AND !$(MSBuildProjectName.StartsWith('Puck.Cli')) AND !$(MSBuildProjectName.StartsWith('Puck.Mcp')) AND !$(MSBuildProjectName.EndsWith('.Forge')) AND !$(MSBuildProjectName.EndsWith('.Post'))">true</PuckHotPathRule>
         <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
         <!-- Build output is hard-linked rather than copied wherever the copy's source is replaced, never rewritten, when it
              changes. Every project otherwise copies its whole dependency closure into its own bin, so one built tree held
@@ -155,6 +158,9 @@
         />
         <!-- WaitAnalyzer (WAIT001) holds a project to the one wait door when the project sets PuckWaitRule to true. -->
         <CompilerVisibleProperty Include="PuckWaitRule" />
+        <!-- HotPathAllocationAnalyzer (HOT001, HOT002) holds a project to the hot-path allocation shapes when the project
+             sets PuckHotPathRule to true. -->
+        <CompilerVisibleProperty Include="PuckHotPathRule" />
         <!-- WireIdentityGenerator records the wire identity of a project that sets PuckWireSource to true. -->
         <CompilerVisibleProperty Include="PuckWireSource" />
     </ItemGroup>

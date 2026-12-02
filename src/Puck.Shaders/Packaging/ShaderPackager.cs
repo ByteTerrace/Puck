@@ -448,11 +448,7 @@ public sealed partial class ShaderPackager {
                 var generated = survey.Generated[planned.Name];
 
                 if (
-                    !string.Equals(
-                        a: recorded.Interface.Pin,
-                        b: planned.Parameters.Interface.Hash.ToString(),
-                        comparisonType: StringComparison.Ordinal
-                    ) ||
+                    !planned.Parameters.Interface.Hash.IsSpelledBy(text: recorded.Interface.Pin) ||
                     !string.Equals(
                         a: recorded.Declarations.Pin,
                         b: (ContentPin.Prefix + ShaderSourceClosure.HashOf(text: generated.DeclarationsText)),

@@ -31,7 +31,7 @@ public sealed partial class WorldPopulation {
     /// neither cache.</remarks>
     /// <exception cref="InvalidOperationException">A pending-output list is non-empty.</exception>
     [System.Runtime.CompilerServices.SkipLocalsInit]
-    public void AppendContinuationHash(ref Fnv1aHash hash, bool recompute = false) {
+    public void AppendContinuationHash(ref ProbeHash hash, bool recompute = false) {
         RequireCapturePoint();
         WorldTickWork.Process.Add(amount: 1L, kind: WorldTickWork.ContinuationFolds);
         _ = m_slotNotes.Publish();
@@ -64,7 +64,7 @@ public sealed partial class WorldPopulation {
     }
     /// <summary>Folds the simulation continuation of the named slots that hold an active body: their count, then, in
     /// the order given, each one's slot digest (the fold of its sections' digests, as
-    /// <see cref="AppendContinuationHash(ref Fnv1aHash, bool)"/> takes it) and the digest of its tail, encoded afresh. A
+    /// <see cref="AppendContinuationHash(ref ProbeHash, bool)"/> takes it) and the digest of its tail, encoded afresh. A
     /// scope compares one body's whole image and not the arena or the population, so its fold reads the register
     /// values, the profile and the body's own contact-field observation with the body. The fold visits the named
     /// slots alone, never the rest of the population.</summary>
@@ -72,7 +72,7 @@ public sealed partial class WorldPopulation {
     /// <param name="bodies">The slots to fold, ascending.</param>
     /// <exception cref="InvalidOperationException">A pending-output list is non-empty.</exception>
     [System.Runtime.CompilerServices.SkipLocalsInit]
-    public void AppendContinuationHash(ref Fnv1aHash hash, ReadOnlySpan<int> bodies) {
+    public void AppendContinuationHash(ref ProbeHash hash, ReadOnlySpan<int> bodies) {
         RequireCapturePoint();
         WorldTickWork.Process.Add(amount: 1L, kind: WorldTickWork.ContinuationFolds);
         WorldTickWork.Process.Add(amount: bodies.Length, kind: WorldTickWork.ContinuationSlots);
@@ -680,7 +680,7 @@ public sealed partial class WorldPopulation {
         }
 
         var writer = (m_continuationWriter ??= new WireWriter());
-        var folded = Fnv1aHash.Create();
+        var folded = ProbeHash.Create();
 
         folded.Add(value: ((uint)carriers.Length));
         foreach (var carrier in carriers) {
@@ -752,7 +752,7 @@ public sealed partial class WorldPopulation {
         ArgumentNullException.ThrowIfNull(argument: carriers);
 
         var writer = (m_continuationWriter ??= new WireWriter());
-        var folded = Fnv1aHash.Create();
+        var folded = ProbeHash.Create();
 
         folded.Add(value: ((uint)carriers.Count));
         foreach (var carrier in carriers) {

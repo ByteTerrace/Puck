@@ -59,12 +59,12 @@ public sealed class PoolSearchLawTests {
 
         Assert.True(condition: position.Catalog.TryGetPool(name: Name(value: "pieces"), pool: out var pool));
         Assert.True(condition: position.Arena.TryClaim(poolOrdinal: pool!.Ordinal, handle: out var first, reason: out _));
-        var before = Fnv1aHash.Create();
+        var before = ProbeHash.Create();
 
         position.Arena.AddRowTo(hash: ref before, rowOrdinal: pool.GenerationRowOrdinal);
         Assert.True(condition: position.Arena.TryRelease(handle: first, reason: out _));
         Assert.True(condition: position.Arena.TryClaim(poolOrdinal: pool.Ordinal, handle: out var second, reason: out _));
-        var after = Fnv1aHash.Create();
+        var after = ProbeHash.Create();
 
         position.Arena.AddRowTo(hash: ref after, rowOrdinal: pool.GenerationRowOrdinal);
 

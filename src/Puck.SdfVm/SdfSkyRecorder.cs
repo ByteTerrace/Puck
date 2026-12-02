@@ -168,7 +168,7 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
         if (signature is not { } value) { return null; }
         var frame = m_view.Residency.Frame!;
         var index = Math.Min(val1: m_view.View, val2: (frame.Views.Count - 1));
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         hash.Add(value: value);
         hash.AddBits(value: frame.Views[index].Quality.SkyFieldFraction);

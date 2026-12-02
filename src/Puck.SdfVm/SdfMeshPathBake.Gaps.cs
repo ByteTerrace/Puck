@@ -5,6 +5,10 @@ using Puck.SignedDistance.Baking;
 namespace Puck.SdfVm;
 
 public sealed partial class SdfMeshPathBake {
+    // Orders boxes by their low corner along one axis.
+    private readonly record struct LowOrder(int Axis) : IComparer<(Vector3 Low, Vector3 High, float Round)> {
+        public int Compare((Vector3 Low, Vector3 High, float Round) a, (Vector3 Low, Vector3 High, float Round) b) => a.Low[Axis].CompareTo(b.Low[Axis]);
+    }
     // A narrow air space between flat parallel faces is independent of the rounding of either operand. Its supported
     // face interval supplies a refinement request even when all eight coarse samples have the same sign. The request
     // never edits the field: a third operand that fills the gap will still answer solid on the fine lattice.
@@ -29,8 +33,7 @@ public sealed partial class SdfMeshPathBake {
                 var coarse = projectedCell[axis];
                 if (tierCell >= coarse) { continue; }
 
-                var direction = axis;
-                Array.Sort(boxes, (a, b) => a.Low[direction].CompareTo(b.Low[direction]));
+                boxes.AsSpan().Sort(comparer: new LowOrder(Axis: axis));
                 var u = (axis + 1) % 3;
                 var v = (axis + 2) % 3;
 

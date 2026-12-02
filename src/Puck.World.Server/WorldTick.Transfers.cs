@@ -12,7 +12,7 @@ public sealed partial class WorldTick {
     private int m_tapedFederatedIntents;
     private WireWriter? m_federatedHashWriter;
 
-    internal void AppendFederatedInputHash(ref Fnv1aHash hash) {
+    internal void AppendFederatedInputHash(ref ProbeHash hash) {
         var writer = m_federatedHashWriter ??= new();
 
         writer.Reset();

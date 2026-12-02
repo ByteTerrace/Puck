@@ -41,7 +41,7 @@ public sealed class CertifiedContactSweepLawTests {
     }
     // The step's state: the body's position and velocity, and the lattice's cells.
     private static ulong StateHash(FieldLattice lattice, FixedVector3 position, FixedVector3 velocity) {
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         foreach (var value in ((FixedQ4816[])[position.X, position.Y, position.Z, velocity.X, velocity.Y, velocity.Z])) {
             hash.Add(value: value.Value);

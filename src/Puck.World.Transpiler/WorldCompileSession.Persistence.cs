@@ -1,7 +1,7 @@
 using Puck.Confinement;
-using System.Security.Cryptography;
 using System.Text;
 using Puck.Assets;
+using Puck.Maths;
 using Puck.Hosting.Jobs;
 
 namespace Puck.World.Transpiler;
@@ -31,11 +31,13 @@ public sealed partial class WorldCompileSession {
                 file.ReadExactly(buffer: bytes);
             }
 
-            if (bytes.Length < (Magic.Length + 32)) { return null; }
-            var body = bytes.AsSpan(0, (bytes.Length - 32));
-            Span<byte> digest = stackalloc byte[32];
+            if (bytes.Length < (Magic.Length + IdentityKeyBuilder.SizeInBytes)) { return null; }
+            var body = bytes.AsSpan(0, (bytes.Length - IdentityKeyBuilder.SizeInBytes));
+            Span<byte> digest = stackalloc byte[IdentityKeyBuilder.SizeInBytes];
+            var bodyKey = new IdentityKeyBuilder();
 
-            SHA256.HashData(destination: digest, source: body);
+            bodyKey.Append(content: body);
+            bodyKey.KeyTo(destination: digest);
             if (!digest.SequenceEqual(other: bytes.AsSpan(start: body.Length)) || !body.StartsWith(value: Magic)) { return null; }
             using var stream = new MemoryStream(bytes, Magic.Length, (body.Length - Magic.Length), writable: false);
             using var reader = new BinaryReader(stream, Encoding.UTF8);
@@ -56,7 +58,7 @@ public sealed partial class WorldCompileSession {
         if (EntryPath(identity: identity, key: key) is not { } path) { return; }
         try {
             AtomicFile.Write(path: path, write: stream => {
-                using var hashing = new Puck.Abstractions.Sha256Stream(inner: stream);
+                using var hashing = new Puck.Abstractions.IdentityKeyStream(inner: stream);
 
                 using (var writer = new BinaryWriter(hashing, Encoding.UTF8, leaveOpen: true)) {
                     writer.Write(buffer: Magic);
@@ -64,7 +66,7 @@ public sealed partial class WorldCompileSession {
                     writer.Write(value: key);
                     write(writer);
                 }
-                stream.Write(buffer: hashing.TakeHash());
+                stream.Write(buffer: hashing.Key());
             });
             // The bound holds the most recently used entries, the one just written among them, and listing the
             // directory also removes the temporaries a killed write abandoned.

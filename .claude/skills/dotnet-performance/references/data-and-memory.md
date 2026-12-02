@@ -58,7 +58,12 @@ frame and tick share one thread today.
   list for this ([the contract](../../../../docs/plans/engine-job-system.md#per-job-and-per-partition-scratch)).
   Sort a span with a struct comparer (`ItemThenIndexOrder<T>` for tuples
   tagged with their index), never with a capturing lambda, and hold a dense
-  `ulong` set in `BitWords` or `BitSpan`.
+  `ulong` set in `BitWords` or `BitSpan`. A region's or a box's items that a
+  pass reads once are an enumerator, not a filled list
+  (`ProgressiveBlueNoise.Region2D`, `WorldScatterGenerator.CellsTouching`).
+  The analyzer's HOT001 refuses a capturing sort lambda in a runtime project,
+  and HOT002 a string a loop makes only to look up or compare
+  ([the rules](../../../../src/Puck.Analyzers/README.md)).
 - **Check:** zero `gen0` in `host.frames` across a standing and a walking read,
   and `puck bench world` at 0 B median. A hot allocation law uses
   `AllocationWindow` on a warmed, active path.

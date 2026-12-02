@@ -1,4 +1,4 @@
-using Puck.Abstractions;
+using Puck.Maths;
 using System.Globalization;
 using System.Text.Json;
 using Puck.Abstractions.Sources;
@@ -117,7 +117,7 @@ public static class WorldViewNames {
 
         return GeneratedName.Join(
             RoutedHead,
-            ContentDigest.HexOfText(text: authority)[..16]
+            IdentityKeyBuilder.HexOfText(text: authority)[..16]
         );
     }
     /// <summary>Returns the name of the source instance a producer, machine or probe source is read through, named by its
