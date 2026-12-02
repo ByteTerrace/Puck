@@ -38,8 +38,9 @@ namespace Puck.SignedDistance;
 //                         extended and the NEXT slot holds the pose before the folds (position + first fold instruction,
 //                         quaternion) and (fold count, that pose's scale, the leaf pose's scale, the distance factor); see
 //                         PackRigidPlan. A directory entry's .w counts the scope instructions ending the segment, which
-//                         mapCore's generic loop runs after the leaves. A zero leaf count retains the full interpreter for
-//                         that segment.
+//                         mapCore's generic loop runs after the leaves, and above RigidPlanHeadShift the PushFields leading
+//                         it, which the walk runs before them. A segment without SegmentRigidPlanFlag retains the full
+//                         interpreter.
 //   [.. after rigid leaves ..) = the convex-polygon, sweep-curve and path side tables, then the part programs (each
 //                         located by an absolute offset its instruction or the instance header carries).
 //   [materialOffset ..) = the APPEARANCE section, after every table the field interpreter reads (FieldWords): the
@@ -1264,7 +1265,7 @@ public sealed partial class SdfProgram {
         for (var index = 0; (index < segments.Count); index++) {
             var record = segments[index];
 
-            if (rigidSegments[index].LeafCount > 0) {
+            if (rigidSegments[index].IsPlanned) {
                 record = record with { Mode = record.Mode | SegmentRigidPlanFlag };
             }
 

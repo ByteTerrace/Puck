@@ -78,7 +78,8 @@ float3 sdfDynamicBoundCenter(float3 offset, uint slot) {
 //                           collapses Reset/Translate/Rotate/uniform Scale/TransformDynamic/Shape chains into direct local poses; mapCore bypasses the
 //                           generic per-op switch for those segments, while the authored instruction range stays intact for every non-rigid
 //                           segment and the CPU SdfFieldEvaluator. A directory entry's .w counts the scope instructions ending its segment
-//                           (the plan's tail), which the generic switch runs after the leaves.
+//                           (the plan's tail, below SDF_RIGID_PLAN_TAIL_MASK), which the generic switch runs after the leaves, and above
+//                           SDF_RIGID_PLAN_HEAD_SHIFT the pushes leading it (the plan's head), which the walk opens before them.
 //   [.. side tables, part programs ..] then, at materialOffset, the APPEARANCE section the field never reads
 //                           (SdfAppearance.Pack): materials, then their paints (sdfMaterialLoad, sdfApplyPaints).
 
