@@ -119,7 +119,13 @@ public static class SdfMeshCollapse {
     /// <param name="owner">The workspace owner charged for the collapse's tables, or <see langword="null"/> for none.</param>
     /// <exception cref="ArgumentNullException"><paramref name="mesh"/> is <see langword="null"/>.</exception>
     /// <param name="allocator">The native allocator the collapse's lists come from, so a background bake's scratch never reaches the collector, or <see langword="null"/> to rent them.</param>
-    public static SdfMesh Levels(SdfMesh mesh, bool preserveFeatures = false, IAllocationObserver? owner = null, IAllocator? allocator = null) {
+    /// <param name="helpersIdle">Whether other threads would run a pass's side-by-side measures now, asked before each
+    /// block of candidates, or <see langword="null"/> to ask whether the runtime's thread pool has work queued
+    /// (<see cref="PoolFork.Saturated"/>). A caller whose own pool keeps the processors busy answers from that pool: the
+    /// thread pool then reads idle while its threads would only take processors from the caller's, which measures the
+    /// block alone and then measures again what a commit reached. The levels are the same whatever it answers; only the
+    /// speculated and redone counts follow it.</param>
+    public static SdfMesh Levels(SdfMesh mesh, bool preserveFeatures = false, IAllocationObserver? owner = null, IAllocator? allocator = null, Func<bool>? helpersIdle = null) {
         ArgumentNullException.ThrowIfNull(argument: mesh);
 
         var cell = MathF.Max(x: mesh.BakeCell.X, y: MathF.Max(x: mesh.BakeCell.Y, y: mesh.BakeCell.Z));
@@ -148,7 +154,7 @@ public static class SdfMeshCollapse {
 
         if ((clusterOf is not null) && (order is not null)) { mesh = Reordered(mesh: mesh, order: order.GetSpan()); }
 
-        var collapser = new Collapser(clusterOf: clusterOf, cosines: cosines, errors: errors, mesh: mesh, preserveFeatures: preserveFeatures, scope: scope);
+        var collapser = new Collapser(clusterOf: clusterOf, cosines: cosines, errors: errors, mesh: mesh, preserveFeatures: preserveFeatures, scope: scope) { HelpersIdle = (helpersIdle ?? ThreadPoolIdle) };
 
         try {
             return Collapsed(clusterCount: clusterCount, clusterOf: clusterOf, collapser: collapser, levelCount: levelCount, mesh: mesh, preserveFeatures: preserveFeatures);
@@ -156,6 +162,9 @@ public static class SdfMeshCollapse {
             collapser.Release();
         }
     }
+
+    // Levels' default helpersIdle: whether the runtime's thread pool has no work queued.
+    private static readonly Func<bool> ThreadPoolIdle = static () => !PoolFork.Saturated;
 
     // Runs a collapser's levels and returns the mesh that carries those it kept: the mesh itself when none is kept.
     private static SdfMesh Collapsed(Collapser collapser, int clusterCount, OwnedBuffer<int>? clusterOf, int levelCount, SdfMesh mesh, bool preserveFeatures) {
@@ -430,6 +439,8 @@ public static class SdfMeshCollapse {
         private readonly double[] m_errors;
         private readonly double[] m_cosines;
         private int m_refusedThrough;
+        // Whether a pass's next block speculates (Levels' helpersIdle); a worker of Speculate never asks.
+        public Func<bool> HelpersIdle { private get; init; } = ThreadPoolIdle;
 
         // Midpoint searches are shared only while PrepareFrom's source fan is unchanged. A search may stop once its
         // witness cannot raise the current triangle's bound; Next resumes it when another target needs a tighter bound.
@@ -886,7 +897,14 @@ public static class SdfMeshCollapse {
         // Each place's distance along the mesh's edges to a second distinct sharp turn (or a corner where three or more sharp
         // creases meet, or a sharp bend along a crease): a single crease between broad faces keeps its level's normal bound,
         // while a corner or a plate/bevel thinner than the level's error waives it once the error spans both turns.
+        //
+        // A distance is only ever compared below a level's error (Shades), so one at or past the coarsest level's error
+        // reads as no feature at all, and the search never walks a path that long: every distance below it is still exact,
+        // since edge lengths are never negative and so every step of a path shorter than the reach is shorter too, while a
+        // place no such path reaches keeps an infinite distance in place of a longer one. Its walk is a band of the reach
+        // about the mesh's sharp turns rather than the whole surface.
         private void FeatureDistances(RentedScope scope) {
+            var reach = m_errors[^1];
             var sharp = Math.Cos(d: ((SharpDegrees * Math.PI) / 180.0));
             var d2 = m_feature.GetSpan()[..m_places];
             var d1 = scope.Buffer<double>(length: m_places).GetSpan();
@@ -1017,6 +1035,7 @@ public static class SdfMeshCollapse {
                 var (dx, dy, dz) = ((m_point[u].X - m_point[v].X), (m_point[u].Y - m_point[v].Y), (m_point[u].Z - m_point[v].Z));
                 var edgeLength = Math.Sqrt(d: (((dx * dx) + (dy * dy)) + (dz * dz)));
 
+                if (edgeLength >= reach) { continue; }
                 foreach (var place in (ReadOnlySpan<int>)[u, v]) {
                     if (edgeLength < d2[place]) {
                         d2[place] = edgeLength;
@@ -1041,6 +1060,7 @@ public static class SdfMeshCollapse {
                         var (dx, dy, dz) = ((m_point[place].X - m_point[other].X), (m_point[place].Y - m_point[other].Y), (m_point[place].Z - m_point[other].Z));
                         var through = (distance + Math.Sqrt(d: (((dx * dx) + (dy * dy)) + (dz * dz))));
 
+                        if (through >= reach) { continue; }
                         if (label < 0) {
                             if (through < d2[other]) {
                                 d2[other] = through;
@@ -1178,7 +1198,7 @@ public static class SdfMeshCollapse {
                 // A block speculates only while other threads could help, since its caller checks and partly repeats
                 // what they measured; either way the pass takes the same collapses, so only the speculated and redone
                 // counts follow the machine's load.
-                var speculating = (parallel && !PoolFork.Saturated);
+                var speculating = (parallel && HelpersIdle());
 
                 if (speculating) {
                     speculated += Speculate(cosine: cosine, end: end, error: error, start: start);
