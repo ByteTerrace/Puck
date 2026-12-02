@@ -19,11 +19,18 @@ public static class ShaderCompileTurns {
     );
 
     private static readonly SemaphoreSlim Turns = new(Compiles, Compiles);
+    private static readonly AsyncLocal<bool> Turn = new();
+
+    /// <summary>Gets whether the calling flow holds a turn: a runtime compile that a frame waits on, of which at most
+    /// <see cref="Compiles"/> run at once.</summary>
+    public static bool Held => Turn.Value;
 
     /// <summary>Compiles one plan while holding a shared turn, releasing it on every outcome.</summary>
     public static async Task<ShaderOutputResult> CompileAsync(ShaderCompiler compiler, ShaderOutputPlan plan, CancellationToken cancellationToken) {
         await Turns.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try { return await compiler.CompileOutputAsync(plan, cancellationToken).ConfigureAwait(false); }
-        finally { Turns.Release(); }
+        try {
+            Turn.Value = true;
+            return await compiler.CompileOutputAsync(plan, cancellationToken).ConfigureAwait(false);
+        } finally { Turns.Release(); }
     }
 }
