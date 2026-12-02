@@ -26,7 +26,7 @@ public static partial class WorldPlacementStamper {
     /// <param name="ordinal">The object's ordinal among that id's objects: a static placement's copy, a body's index.</param>
     /// <returns>The key, never zero.</returns>
     public static ulong ObjectKey(string kind, string? id, long ordinal) {
-        var hash = Puck.Maths.Fnv1aHash.Create();
+        var hash = Puck.Maths.ProbeHash.Create();
 
         hash.Add(value: kind);
         hash.Add(value: id);

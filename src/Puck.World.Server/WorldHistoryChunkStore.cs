@@ -125,11 +125,7 @@ internal sealed class WorldHistoryChunkStore {
         while (blob.Length > 0) {
             var length = NextChunkLength(bytes: blob);
             var piece = blob[..length];
-            var digest = Fnv1aHash.Create();
-
-            digest.Add(values: piece);
-
-            var hash = digest.Value;
+            var hash = ProbeHash.Compute(values: piece);
             Chunk? held = null;
 
             if (m_chunks.TryGetValue(key: hash, value: out var bucket)) {

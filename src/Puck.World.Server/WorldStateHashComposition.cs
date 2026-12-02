@@ -256,7 +256,7 @@ public static partial class WorldStateHashComposition {
             throw new ArgumentException(message: $"a per-component read holds {AuthoritativeOrder.Length} digests; got {components.Length}", paramName: nameof(components));
         }
 
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         foreach (var digest in components) {
             hash.Add(value: digest);
@@ -355,7 +355,7 @@ public static partial class WorldStateHashComposition {
         ArgumentNullException.ThrowIfNull(argument: order);
         ArgumentNullException.ThrowIfNull(argument: server);
 
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
         using var gate = server.AuthorityGate.EnterScope();
 
         // Walked by index: an interface enumerator would allocate one box per composed hash.
@@ -380,7 +380,7 @@ public static partial class WorldStateHashComposition {
             return server.Persistence.DeclarationDigest();
         }
 
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         server.Persistence.AppendStateHashComponent(
             component: component,
@@ -398,7 +398,7 @@ public static partial class WorldStateHashComposition {
     private static ulong Fold(WorldServer server, ulong tick, ulong seed, WorldStateHashComponent[] order, bool recompute) {
         ArgumentNullException.ThrowIfNull(argument: server);
 
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
         using var gate = server.AuthorityGate.EnterScope();
 
         for (var index = 0; (index < order.Length); index++) {
@@ -419,7 +419,7 @@ public static partial class WorldStateHashComposition {
     private static ulong HashCapture(WorldServer server, ulong tick) {
         var arena = server.Arena;
         var catalog = arena.Catalog;
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
         var time = ArenaTime.At(
             engineTick: server.CompletedEngineTicks,
             tick: tick

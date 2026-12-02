@@ -166,7 +166,7 @@ public sealed class WorldScatterFields {
         ArgumentNullException.ThrowIfNull(argument: program);
         if (program.Fields.Count == 0) { return 0UL; }
         var binding = (Binding)Bind(program: program);
-        var revisions = Fnv1aHash.Create();
+        var revisions = ProbeHash.Create();
 
         foreach (var rows in binding.Rows) {
             foreach (var (lattice, field) in rows) {
@@ -666,7 +666,7 @@ public sealed class WorldScatterGenerator {
     private static Entry Compile(WorldDefinition definition, IReadOnlyDictionary<string, CompiledPlacementFrame> frames, WorldPlacement placement, ulong worldSeed) {
         var scatter = placement.Scatter!;
         var frame = (frames.TryGetValue(key: placement.Id, value: out var compiled) ? compiled : WorldPlacementStamp.ResolveFrame(definition: definition, row: placement));
-        var salt = Fnv1aHash.Create();
+        var salt = ProbeHash.Create();
 
         salt.Add(value: worldSeed);
         salt.Add(value: placement.Id);

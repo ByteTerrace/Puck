@@ -123,7 +123,7 @@ public sealed class WorldPresentationProbe(TimeProvider? time = null) {
     public string ReadJson() => JsonSerializer.Serialize(Read(), WorldPresentationTraceJsonContext.Default.WorldPresentationTrace);
 
     private static ulong ProgramHash(SdfProgram program) {
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         hash.Add(value: ((uint)program.WordCount));
         foreach (var word in program.FieldWords) { hash.Add(value: word); }
@@ -139,7 +139,7 @@ public sealed class WorldPresentationProbe(TimeProvider? time = null) {
         return hash.Value;
     }
     private static ulong ViewsHash(SdfFrame frame) {
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         hash.Add(value: ((uint)frame.Views.Count));
         foreach (var view in frame.Views) {
@@ -158,7 +158,7 @@ public sealed class WorldPresentationProbe(TimeProvider? time = null) {
         return hash.Value;
     }
     private static ulong TransformsHash(SdfFrame frame, HashSet<string> unsupportedTypes, out int unsupportedCount) {
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         unsupportedCount = 0;
         hash.Add(value: ((uint)frame.DynamicTransforms.Count));
@@ -194,7 +194,7 @@ public sealed class WorldPresentationProbe(TimeProvider? time = null) {
         }
         return hash.Value;
     }
-    private static void AddMesh(ref Fnv1aHash hash, SdfMesh? mesh) {
+    private static void AddMesh(ref ProbeHash hash, SdfMesh? mesh) {
         hash.Add(value: ((byte)((mesh is null) ? 0 : 1)));
         if (mesh is null) { return; }
         // Mesh memories are borrowed, unlike SdfProgram's private immutable words. Read live contents rather than
@@ -222,14 +222,14 @@ public sealed class WorldPresentationProbe(TimeProvider? time = null) {
         }
         hash.Add(value: ((uint)mesh.Chunks.Count)); foreach (var chunk in mesh.Chunks) { AddMesh(hash: ref hash, mesh: chunk); }
     }
-    private static void AddIdentity(ref Fnv1aHash hash, object identity, HashSet<string> unsupportedTypes, ref int unsupportedCount) {
+    private static void AddIdentity(ref ProbeHash hash, object identity, HashSet<string> unsupportedTypes, ref int unsupportedCount) {
         // Logical authored names are comparable across fresh processes; opaque host identities are not.
         if (identity is WorldPickTarget target) { hash.Add(value: "world"); hash.Add(value: target.Placement); hash.Add(value: ((long)(target.BodyIndex ?? -1))); hash.Add(value: target.Prototype); hash.Add(value: ((long)(target.Occurrence ?? -1))); hash.Add(value: ((long)target.CreationSlots)); if (target.Scatter is { } scatter) { hash.Add(value: scatter); } } else if (identity is ValueTuple<WorldPickTarget, WorldEntityAddress, int> motion) {
             hash.Add(value: "body-motion"); AddIdentity(hash: ref hash, identity: motion.Item1, unsupportedCount: ref unsupportedCount, unsupportedTypes: unsupportedTypes);
             hash.Add(value: motion.Item2.Authority); hash.Add(value: ((long)motion.Item2.Index)); hash.Add(value: ((long)motion.Item2.Generation)); hash.Add(value: ((byte)(motion.Item2.Titled ? 1 : 0))); hash.Add(value: ((long)motion.Item3));
         } else if (identity is ValueTuple<string, string, int> occurrence) { hash.Add(value: "placement-motion"); hash.Add(value: occurrence.Item1); hash.Add(value: occurrence.Item2); hash.Add(value: ((long)occurrence.Item3)); } else if (identity is WorldPlacementStamper.StaticMeshIdentity mesh) { hash.Add(value: "placement-mesh"); hash.Add(value: mesh.Scope); hash.Add(value: mesh.Placement); hash.Add(value: ((long)mesh.Ordinal)); } else if (identity is string name) { hash.Add(value: "name"); hash.Add(value: name); } else if (identity is int ordinal) { hash.Add(value: "ordinal"); hash.Add(value: ((long)ordinal)); } else { hash.Add(value: "unsupported"); var typeName = (identity.GetType().FullName ?? identity.GetType().Name); hash.Add(value: typeName); unsupportedTypes.Add(item: typeName); unsupportedCount++; }
     }
-    private static void AddTransform(ref Fnv1aHash hash, DynamicTransform value) { hash.AddBits(value: value.Position); hash.AddBits(value: value.Orientation); hash.AddBits(value: value.Lanes); hash.AddBits(value: value.Scale); hash.AddBits(value: value.MaterialScale); }
+    private static void AddTransform(ref ProbeHash hash, DynamicTransform value) { hash.AddBits(value: value.Position); hash.AddBits(value: value.Orientation); hash.AddBits(value: value.Lanes); hash.AddBits(value: value.Scale); hash.AddBits(value: value.MaterialScale); }
 
     private sealed class Recording(ulong first, ulong last, ulong measureFirst) {
         public readonly ulong First = first, Last = last, MeasureFirst = measureFirst;

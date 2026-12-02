@@ -29,7 +29,7 @@ public sealed class RuleGroupEvaluationLawTests {
         return (host, new RuleEvaluator(host: host), compiled, compiledGroups, new RuleGroupState(), new RuleLatch());
     }
     private static ulong Hash(RuleGroupState state, CompiledRuleGroup[] groups) {
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         state.AppendStateHash(
             compiled: groups,

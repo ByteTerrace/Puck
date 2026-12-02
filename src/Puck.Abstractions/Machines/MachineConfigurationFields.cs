@@ -1,3 +1,4 @@
+using Puck.Maths;
 using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -363,7 +364,7 @@ public static class MachineConfigurationFields {
 
     /// <summary>Computes a stable fingerprint for the descriptors selected by one host catalog.</summary>
     /// <param name="descriptors">Engine identifiers paired with their descriptors; null means unavailable.</param>
-    /// <returns>A lowercase SHA-256 fingerprint independent of registration order.</returns>
+    /// <returns>A lowercase <see cref="IdentityKeyBuilder"/> fingerprint independent of registration order.</returns>
     public static string CatalogFingerprint(IEnumerable<(string EngineId, MachineEngineDescriptor? Descriptor)> descriptors) {
         ArgumentNullException.ThrowIfNull(descriptors);
         var text = new StringBuilder();
@@ -388,11 +389,11 @@ public static class MachineConfigurationFields {
                 );
             }
         }
-        return ContentDigest.HexOfText(text: text);
+        return IdentityKeyBuilder.HexOfText(text: text);
     }
     /// <summary>Computes a stable fingerprint of the metadata that affects configuration composition.</summary>
     /// <param name="descriptor">The descriptor whose field names, roles, shapes, and constraints are included.</param>
-    /// <returns>A lowercase SHA-256 fingerprint.</returns>
+    /// <returns>A lowercase <see cref="IdentityKeyBuilder"/> fingerprint.</returns>
     public static string DescriptorFingerprint(MachineObjectDescriptor descriptor) {
         ArgumentNullException.ThrowIfNull(descriptor);
         var text = new StringBuilder();
@@ -401,7 +402,7 @@ public static class MachineConfigurationFields {
             descriptor: descriptor,
             text: text
         );
-        return ContentDigest.HexOfText(text: text);
+        return IdentityKeyBuilder.HexOfText(text: text);
     }
     /// <summary>Checks a provider object descriptor before it is used by validation, schema tooling, or composition.</summary>
     /// <param name="descriptor">The provider-owned object descriptor.</param>

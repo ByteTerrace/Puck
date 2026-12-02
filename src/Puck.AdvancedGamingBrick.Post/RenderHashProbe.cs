@@ -3,7 +3,7 @@ using Puck.Maths;
 namespace Puck.AdvancedGamingBrick.Post;
 
 /// <summary>
-/// Boots a ROM, runs it for a fixed number of CPU steps (including halted idle steps), and hashes the resulting framebuffer (FNV-1a 64-bit). Used as
+/// Boots a ROM, runs it for a fixed number of CPU steps (including halted idle steps), and hashes the resulting framebuffer (64-bit <c>ProbeHash</c>). Used as
 /// a deterministic visual-regression floor: the core is fully deterministic, so a known-good render must reproduce its
 /// hash exactly, and a mismatch flags an unintended change to the CPU/bus/PPU/timing pipeline. Passing <c>0</c> for the
 /// expected hash puts the probe in capture mode (it reports the actual hash for recording a new floor), which the
@@ -31,7 +31,7 @@ internal static class RenderHashProbe {
 
         // The image's RGBA bytes, as a PNG of the frame holds them, so a floor names the picture whatever word layout
         // the framebuffer packs it in.
-        var hash = Fnv1aHash.Compute(values: FramebufferRgba.Pack(pixels: machine.Machine.Framebuffer));
+        var hash = ProbeHash.Compute(values: FramebufferRgba.Pack(pixels: machine.Machine.Framebuffer));
 
         if (expected == 0ul) {
             return (null, hash, $"0x{hash:X16} (capture)");

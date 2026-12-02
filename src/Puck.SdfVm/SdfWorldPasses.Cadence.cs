@@ -42,7 +42,7 @@ public sealed partial class SdfWorldPasses {
                 SdfCadenceWork.ProcessWork.Count(kind: SdfCadenceWork.Resampled);
             }
         }
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         hash.Add(value: tables.PassSignature(frame: frame, scopeLighting: LightingOf(entry: entry, part: part, tables: tables), motion: motion, part: part, view: Math.Min(val1: view.View, val2: (frame.Views.Count - 1))));
         hash.Add(value: entry.Bindings);

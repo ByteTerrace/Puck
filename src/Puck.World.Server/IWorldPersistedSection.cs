@@ -12,7 +12,7 @@ namespace Puck.World.Server;
 internal interface IWorldPersistedSection<TCheckpoint> {
     /// <summary>Folds this section's live state into a world state hash.</summary>
     /// <param name="hash">The hash in flight.</param>
-    void AppendStateHash(ref Fnv1aHash hash);
+    void AppendStateHash(ref ProbeHash hash);
     /// <summary>Captures this section's image.</summary>
     /// <returns>The image.</returns>
     TCheckpoint Capture();

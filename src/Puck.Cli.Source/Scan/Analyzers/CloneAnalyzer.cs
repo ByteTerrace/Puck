@@ -1,4 +1,3 @@
-using Puck.Abstractions;
 using Puck.Maths;
 using System.Text;
 
@@ -509,7 +508,7 @@ internal sealed class CloneAnalyzer : ISourceAnalyzer {
         return (Hash(value: structural.ToString()), Hash(value: exact.ToString()), weight);
     }
     private static string Hash(string value) =>
-        ContentDigest.HexOfText(text: value, upperCase: true);
+        IdentityKeyBuilder.HexOfText(text: value);
     // True when a member lives in a marshalling/ABI context, so triage can separate deliberate binding
     // mirrors from real copy-paste.
     private static bool IsAbi(string relative, string typeName) =>

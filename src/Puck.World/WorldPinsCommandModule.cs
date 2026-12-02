@@ -143,7 +143,7 @@ internal sealed class WorldPinsCommandModule(IServerLink link, WorldSessionLever
         var sourcePath = source.SourcePath;
 
         return Path.Combine(path1: PuckUserDirectory.Resolve(name: "pins"),
-            path2: $"{Path.GetFileNameWithoutExtension(path: sourcePath)}-{ContentDigest.HexOfText(text: PuckPaths.Key(path: sourcePath))[..16]}.pins");
+            path2: $"{Path.GetFileNameWithoutExtension(path: sourcePath)}-{IdentityKeyBuilder.HexOfText(text: PuckPaths.Key(path: sourcePath))[..16]}.pins");
     }
     // Every pin, as the line that sets it again: the window and the levers first, so a restored view renders at its size
     // and as pinned from its first frame, then the composition, the operator's state and row lines, and the seats'

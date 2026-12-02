@@ -63,7 +63,7 @@ public sealed class SdfBoundsCache(SdfFieldEvaluator field) : IFieldBounds {
             }
 
             var box = new FixedAabb(Maximum: high, Minimum: low);
-            var hash = Fnv1aHash.Create();
+            var hash = ProbeHash.Create();
 
             low.AppendHash(hash: ref hash);
             high.AppendHash(hash: ref hash);

@@ -156,7 +156,7 @@ public static class StateVisibilityHash {
     /// public null reader list, and an authority-only empty reader list. Reader order is authoritative.</summary>
     /// <param name="hash">The running hash.</param>
     /// <param name="visibility">The policy, or <see langword="null"/>.</param>
-    public static void Append(ref Fnv1aHash hash, StateVisibility? visibility) {
+    public static void Append(ref ProbeHash hash, StateVisibility? visibility) {
         hash.Add(value: ((byte)((visibility is null) ? 0 : 1)));
 
         if (visibility is null) {
@@ -181,7 +181,7 @@ public static class StateVisibilityHash {
         }
     }
 
-    private static void AppendString(ref Fnv1aHash hash, string? value) =>
+    private static void AppendString(ref ProbeHash hash, string? value) =>
         hash.Add(value: value);
 }
 

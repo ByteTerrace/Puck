@@ -433,7 +433,7 @@ public sealed partial class WorldPopulation {
     }
 
     // Folded beside the slots' digests: the event set and each parked body's solved gravity are the population's own.
-    internal void AppendSleepStateHash(ref Fnv1aHash hash) {
+    internal void AppendSleepStateHash(ref ProbeHash hash) {
         hash.Add(value: ((uint)m_eventBodies.Count));
         foreach (var index in m_eventBodies) { hash.Add(value: index); }
         hash.Add(value: ((uint)m_sleepingBodies.Count));

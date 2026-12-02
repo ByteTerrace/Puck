@@ -83,7 +83,7 @@ public sealed class SdfViewShade {
             var glass = new List<SdfShadeProgram>();
             var seen = new HashSet<SdfShadeProgram>(comparer: ReferenceEqualityComparer.Instance);
             var seenGlass = new HashSet<SdfShadeProgram>(comparer: ReferenceEqualityComparer.Instance);
-            var demand = Fnv1aHash.Create();
+            var demand = ProbeHash.Create();
 
             m_byMaterial = new SdfShadeProgram[materials.Count];
             for (var index = 0; (index < materials.Count); index++) {

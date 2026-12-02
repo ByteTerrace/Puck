@@ -1024,7 +1024,7 @@ public sealed class SdfMeshDemand {
     // the same box at the same points.
     private BoxRead Read(Vector3 center, Vector3 half) {
         var reads = (ThreadReads ??= NewReads());
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         hash.AddBits(value: center);
         hash.AddBits(value: half);

@@ -136,7 +136,7 @@ public readonly record struct PlayerIntent(ChannelValues Channels, SourceRay? So
     /// whether a pointer ray is present and, when one is, its origin and direction. Two images fold alike exactly
     /// when <see cref="Equals(PlayerIntent)"/> holds.</summary>
     /// <param name="hash">The hash to fold into.</param>
-    public void AppendStateHash(ref Fnv1aHash hash) {
+    public void AppendStateHash(ref ProbeHash hash) {
         for (var ordinal = 0; (ordinal < ChannelLimits.MaxAxes); ordinal++) {
             hash.Add(value: m_channels.Axes[ordinal]);
         }

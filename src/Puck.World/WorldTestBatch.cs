@@ -370,7 +370,7 @@ internal sealed class WorldTestBatch {
         }
         public void DeliverSnapshot(in WorldSnapshot snapshot, in WorldStreamStamp stream) {
             if (!m_recording) { return; }
-            var hash = Puck.Maths.Fnv1aHash.Create();
+            var hash = Puck.Maths.ProbeHash.Create();
 
             hash.Add(value: snapshot.Tick);
             hash.Add(value: (uint)snapshot.Entries.Length);

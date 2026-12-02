@@ -33,3 +33,5 @@ PUCKSYNTAX001 | Puck.Syntax | Error | SyntaxChildrenGenerator, [Documentation no
 PUCKSCHEMA001 | Puck.Schema | Error | ModelShapeAnalyzer, [Documentation not provided]
 HOT001 | Puck.HotPath | Warning | HotPathAllocationAnalyzer, [Documentation not provided]
 HOT002 | Puck.HotPath | Warning | HotPathAllocationAnalyzer, [Documentation not provided]
+HASH001 | Puck.Hashing | Error | HashPurposeAnalyzer, [Documentation not provided]
+HASH002 | Puck.Hashing | Error | HashPurposeAnalyzer, [Documentation not provided]

@@ -479,11 +479,11 @@ public readonly struct GeometricAlgebra : IEquatable<GeometricAlgebra> {
     }
     /// <summary>Returns a hash code over the signature.</summary>
     /// <returns>A hash code consistent with <see cref="Equals(GeometricAlgebra)"/>.</returns>
-    /// <remarks>Folded with <see cref="Fnv1aHash"/> — pure integer arithmetic — rather than
+    /// <remarks>Folded with <see cref="ProbeHash"/> — pure integer arithmetic — rather than
     /// <see cref="System.HashCode"/>, whose seed is randomized per process: a descriptor hash is therefore the same
     /// value on every run and every machine, and safe to fingerprint.</remarks>
     public override int GetHashCode() {
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         hash.Add(value: ((uint)PositiveCount));
         hash.Add(value: ((uint)NegativeCount));
@@ -713,11 +713,11 @@ public struct Multivector : IEquatable<Multivector> {
         ((obj is Multivector other) && Equals(other: other));
     /// <summary>Returns a hash code over every blade coefficient.</summary>
     /// <returns>A hash code consistent with <see cref="Equals(Multivector)"/>.</returns>
-    /// <remarks>Folded with <see cref="Fnv1aHash"/> — pure integer arithmetic — rather than
+    /// <remarks>Folded with <see cref="ProbeHash"/> — pure integer arithmetic — rather than
     /// <see cref="System.HashCode"/>, whose seed is randomized per process: the same multivector hashes to the same
     /// value on every run and every machine, so the digest is safe to fingerprint.</remarks>
     public readonly override int GetHashCode() {
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         for (var i = 0; (i < BladeCapacity); ++i) {
             hash.Add(value: this[i].Value);

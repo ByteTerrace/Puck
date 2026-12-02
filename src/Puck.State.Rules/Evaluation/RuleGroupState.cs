@@ -21,7 +21,7 @@ public sealed class RuleGroupState {
     /// the same regardless of insertion order.</summary>
     /// <param name="hash">The running hash.</param>
     /// <param name="compiled">The section's compiled groups.</param>
-    public void AppendStateHash(ref Fnv1aHash hash, CompiledRuleGroup[] compiled) {
+    public void AppendStateHash(ref ProbeHash hash, CompiledRuleGroup[] compiled) {
         ArgumentNullException.ThrowIfNull(argument: compiled);
 
         hash.Add(value: ((uint)compiled.Length));
@@ -29,7 +29,7 @@ public sealed class RuleGroupState {
         foreach (var group in compiled) {
             var progress = Progress(name: group.Name);
 
-            hash.Add(value: Fnv1aHash.Compute(values: group.Name.AsSpan()));
+            hash.Add(value: ProbeHash.Compute(values: group.Name.AsSpan()));
             hash.Add(value: ((uint)progress.Step));
             hash.Add(value: ((byte)(progress.Running
                 ? 1

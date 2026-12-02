@@ -13,7 +13,7 @@ namespace Puck.Maths;
 /// The mix is a bijection, so distinct element words never mix to one word; distinct multisets still share a digest
 /// when their mixed sums agree, which for elements unrelated to the mix happens about once in <c>2^64</c> comparisons.
 /// A composite element (a position and a value, a mesh with its transform) is folded to one word first, with
-/// <see cref="Fnv1aHash"/> or a position-weighted combination, before it is added.
+/// <see cref="ProbeHash"/> or a position-weighted combination, before it is added.
 /// </para>
 /// <para>
 /// Exactly one element word contributes nothing, so a multiset holding it digests as the multiset without it. The
