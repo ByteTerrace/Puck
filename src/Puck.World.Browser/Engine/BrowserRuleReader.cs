@@ -186,8 +186,8 @@ public sealed class BrowserRuleReader : ArenaEffectHost, IWorldFacts {
             value: 0L
         )
     );
-    Fact IWorldFacts.Read(WorldNetOperand operand) => Record(
-        operand: nameof(WorldNetOperand),
+    Fact IWorldFacts.Read(NetOperand operand) => Record(
+        operand: nameof(NetOperand),
         fact: Fact.Finite(
             kind: operand.ValueKind,
             value: 0L

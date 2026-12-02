@@ -197,6 +197,7 @@ public static partial class WorldStateHashComposition {
             StateDomain.CellsOf => 3,
             StateDomain.Ring => 4,
             StateDomain.Tally => 5,
+            StateDomain.Window => 6,
             _ => throw new InvalidOperationException(message: $"unknown state domain '{domain.GetType().Name}'"),
         })));
         switch (domain) {
@@ -225,6 +226,13 @@ public static partial class WorldStateHashComposition {
                 break;
             case StateDomain.Tally tally:
                 hash.Add(value: tally.Capacity);
+
+                break;
+            case StateDomain.Window window:
+                hash.Add(value: window.Capacity);
+                hash.Add(value: ((byte)window.Monoid));
+                hash.Add(value: window.Ticks);
+                hash.Add(value: window.Empty);
 
                 break;
             default:

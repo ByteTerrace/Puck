@@ -109,12 +109,10 @@ public sealed partial class SdfProgram {
     /// <exception cref="InvalidOperationException">The field derivation reads it, which it never may, or the program is an
     /// <see cref="Excerpt"/>, which is a field alone.</exception>
     public SdfAppearance Appearance => (m_appearance ?? throw new InvalidOperationException(message: "A program's field is derived without its appearance, and an excerpt carries none; only SdfProgram.Of attaches it, after the field constructor returns."));
-
     /// <summary>Gets whether any drawn shape of the program carries a glass material (<see cref="SdfMaterial.IsGlass"/>):
     /// a view of such a program runs the glass passes (<c>SdfWorldPackage.WithGlass</c>), and a view of any other pays
     /// nothing for them. Measured once, on first read.</summary>
     public bool HasGlass => (m_hasGlass ??= MeasureGlass());
-
     /// <summary>Gets the program's paints that ride a dynamic-transform slot of their own (<see cref="SdfPaint.Slot"/>),
     /// in material order; none for a program with no appearance. Such a paint marks whatever surface of its material
     /// its box reaches, wherever its slot carries it, so no draw's box bounds what a move of that slot changes.
@@ -163,26 +161,38 @@ public sealed partial class SdfProgram {
     public bool IsShadowlessRange(int first, int end) => EveryShapeIs(end: end, first: first, glass: false);
 
     // Whether every drawn shape of a range carries a material of one outline class (glass, or casting no shadow), and at
-    // least one shape is drawn.
+    // least one shape is drawn, including any variants reached through an active positional material recolor.
     private bool EveryShapeIs(int first, int end, bool glass) {
         ArgumentOutOfRangeException.ThrowIfNegative(value: first);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(value: end, other: InstructionRows.Length);
 
         var shapes = 0;
+        var recolor = new PositionalRecolorReach();
 
         for (var index = first; (index < end); index++) {
             var instruction = InstructionRows[index];
 
+            recolor.Advance(instruction: in instruction);
             if (instruction.Op != SdfOp.ShapeBlend) { continue; }
+
             var material = unchecked((int)instruction.Material);
 
-            if (!(glass ? m_outline.IsGlass(material: material) : m_outline.IsShadowless(material: material))) { return false; }
+            if (!HasOutlineClass(glass: glass, material: material)) { return false; }
+
+            var variants = recolor.VariantsOf(shape: in instruction);
+
+            for (var step = 1L; (step <= variants); step++) {
+                var variant = (material + (step * recolor.Stride));
+
+                if ((variant > int.MaxValue) || !HasOutlineClass(glass: glass, material: ((int)variant))) { return false; }
+            }
             shapes++;
         }
 
         return (shapes > 0);
     }
-
+    private bool HasOutlineClass(int material, bool glass) =>
+        (glass ? m_outline.IsGlass(material: material) : m_outline.IsShadowless(material: material));
     // Measures what the attached appearance asks of the instructions while the maker's claim stands, so a holder that
     // keeps the program for identity reads the answers without reading its storage.
     private void MeasureAppearance() {
@@ -190,21 +200,40 @@ public sealed partial class SdfProgram {
         m_hasGlassShadows = MeasureGlass(cast: GlassCast.Shadow);
         m_hasColoredGlassShadows = MeasureGlass(cast: GlassCast.Color);
     }
+
     // What a drawn glass shape must cast to count: anything, a shadow, or colour.
     private enum GlassCast { Any, Shadow, Color }
+
     private bool MeasureGlass(GlassCast cast = GlassCast.Any) {
+        var recolor = new PositionalRecolorReach();
+
         for (var index = 0; (index < InstructionRows.Length); index++) {
             var instruction = InstructionRows[index];
 
-            if ((instruction.Op != SdfOp.ShapeBlend) || !IsGlassMaterial(material: unchecked((int)instruction.Material))) { continue; }
-            var material = Appearance.Materials[(int)instruction.Material];
+            recolor.Advance(instruction: in instruction);
+            if (instruction.Op != SdfOp.ShapeBlend) { continue; }
 
-            if ((cast == GlassCast.Any) || ((material.Glass is { } glass) &&
-                ((cast == GlassCast.Shadow) ? glass.CastsShadow(tint: material.Albedo) : glass.CastsColorShadow(tint: material.Albedo)))) {
-                return true;
+            var baseMaterial = unchecked((int)instruction.Material);
+
+            if (MatchesGlass(cast: cast, material: baseMaterial)) { return true; }
+
+            var variants = recolor.VariantsOf(shape: in instruction);
+
+            for (var step = 1L; (step <= variants); step++) {
+                var variant = (baseMaterial + (step * recolor.Stride));
+
+                if (variant >= m_outline.Materials) { break; }
+                if (MatchesGlass(cast: cast, material: ((int)variant))) { return true; }
             }
         }
 
         return false;
+    }
+    private bool MatchesGlass(int material, GlassCast cast) {
+        if (!IsGlassMaterial(material: material)) { return false; }
+        var entry = Appearance.Materials[material];
+
+        return ((cast == GlassCast.Any) || ((entry.Glass is { } glass) &&
+            ((cast == GlassCast.Shadow) ? glass.CastsShadow(tint: entry.Albedo) : glass.CastsColorShadow(tint: entry.Albedo))));
     }
 }

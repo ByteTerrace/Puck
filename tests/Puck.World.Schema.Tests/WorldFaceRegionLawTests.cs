@@ -13,37 +13,42 @@ namespace Puck.World.Schema.Tests;
 /// </summary>
 public sealed class WorldFaceRegionLawTests {
     private const double Depth = 0.5;
+
     [Fact]
     public void OutsideObservationsAllocateNoPerTravellerFaceRows() {
         var occupancy = new WorldPortalOccupancy();
+
         _ = occupancy.Observe("placement", "face", -1, inside: false, crossed: false);
         var before = GC.GetAllocatedBytesForCurrentThread();
-        for (var seat = 0; seat < 100000; seat++) {
+
+        for (var seat = 0; (seat < 100000); seat++) {
             _ = occupancy.Observe("placement", "face", seat, inside: false, crossed: false);
         }
-        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        var allocated = (GC.GetAllocatedBytesForCurrentThread() - before);
+
         Assert.Equal(0, allocated);
         Assert.Empty(occupancy.Capture());
-        occupancy.SeedInside("placement", "face", 1);
+        occupancy.SeedInside(faceName: "face", placementId: "placement", seat: 1);
         Assert.False(occupancy.Observe("placement", "face", 1, inside: false, crossed: true));
         Assert.True(occupancy.Observe("placement", "face", 1, inside: false, crossed: true));
         Assert.Empty(occupancy.Capture());
     }
-
     [Fact]
     public void CaptureOrderSurvivesRestoreRemovalAndFurtherEntries() {
         var original = new WorldPortalOccupancy();
-        original.SeedInside("a", "face", 0);
-        original.SeedInside("b", "face", 0);
-        original.SeedInside("c", "face", 0);
+
+        original.SeedInside(faceName: "face", placementId: "a", seat: 0);
+        original.SeedInside(faceName: "face", placementId: "b", seat: 0);
+        original.SeedInside(faceName: "face", placementId: "c", seat: 0);
         _ = original.Observe("b", "face", 0, inside: false, crossed: false);
         var restored = new WorldPortalOccupancy();
-        restored.Restore(original.Capture());
-        original.SeedInside("d", "face", 0);
-        restored.SeedInside("d", "face", 0);
+
+        restored.Restore(rows: original.Capture());
+        original.SeedInside(faceName: "face", placementId: "d", seat: 0);
+        restored.SeedInside(faceName: "face", placementId: "d", seat: 0);
         Assert.Equal(original.Capture(), restored.Capture());
         // The source order is deliberately unrelated to the protocol order, including duplicate restored rows.
-        restored.Restore([("z", "face", 2), ("a", "z", 0), ("a", "a", 9), ("a", "a", 1), ("a", "a", 1)]);
+        restored.Restore(rows: [("z", "face", 2), ("a", "z", 0), ("a", "a", 9), ("a", "a", 1), ("a", "a", 1)]);
         Assert.Equal(new[] { ("a", "a", 1), ("a", "a", 9), ("a", "z", 0), ("z", "face", 2) }, restored.Capture());
     }
 
@@ -81,6 +86,7 @@ public sealed class WorldFaceRegionLawTests {
             from: from,
             to: to
         );
+
     // A step from in front of the glass to just behind it, ending inside the slab: a body walking in.
     private static WorldFaceCrossing Entering => Sweep(
         from: At(x: 0, y: 0, z: 2),
@@ -147,6 +153,8 @@ public sealed class WorldFaceRegionLawTests {
         // The tunnelling case the swept clip exists for: both endpoints sample outside the band, so a point test
         // alone reports nothing at all. Front (z=2) to back (z=-2): this is the FORWARD control for
         // BackToFrontTunnelling_MustNotFire below — the same shape of segment, the opposite direction.
+        // SweepBox deepens the slab by |previousAlongNormal - alongNormal|, so the fast step lands Inside == true
+        // while a stationary follow-up step outside at z=-2 lands Inside == false.
         var crossing = Sweep(
             from: At(
                 x: 0,
@@ -159,14 +167,28 @@ public sealed class WorldFaceRegionLawTests {
                 z: -2
             )
         );
+        var resting = Sweep(
+            from: At(
+                x: 0,
+                y: 0,
+                z: -2
+            ),
+            to: At(
+                x: 0,
+                y: 0,
+                z: -2
+            )
+        );
 
-        Assert.False(condition: crossing.Inside);
+        Assert.True(condition: crossing.Inside);
         Assert.True(condition: crossing.Crossed);
+        Assert.False(condition: resting.Inside);
+        Assert.False(condition: resting.Crossed);
     }
     [Fact]
     public void ATunnellingCrossingFiresWithoutLatching() {
-        // A body that passes fully through ends OUTSIDE, so it fires and leaves the door armed — a repeat tunnelling
-        // crossing next step must fire again, exactly as a repeat walk-through would.
+        // A body that passes fully through triggers on the fast step (Inside == true over the deepened swept slab)
+        // and clears occupancy once settled outside on a stationary step at z=-2, so a repeat crossing fires again.
         var occupancy = new WorldPortalOccupancy();
         var through = Sweep(
             from: At(
@@ -180,9 +202,30 @@ public sealed class WorldFaceRegionLawTests {
                 z: -2
             )
         );
+        var resting = Sweep(
+            from: At(
+                x: 0,
+                y: 0,
+                z: -2
+            ),
+            to: At(
+                x: 0,
+                y: 0,
+                z: -2
+            )
+        );
 
         Assert.True(condition: Observe(
             crossing: through,
+            occupancy: occupancy
+        ));
+        Assert.True(condition: occupancy.IsInside(
+            faceName: Face,
+            placementId: Placement,
+            seat: 0
+        ));
+        Assert.False(condition: Observe(
+            crossing: resting,
             occupancy: occupancy
         ));
         Assert.False(condition: occupancy.IsInside(
@@ -209,7 +252,7 @@ public sealed class WorldFaceRegionLawTests {
             ),
             userMessage: "a body set down behind the glass must not fire the door"
         );
-        Assert.True(condition: setDown.IsInside(placementId: Placement, faceName: Face, seat: 0));
+        Assert.True(condition: setDown.IsInside(faceName: Face, placementId: Placement, seat: 0));
         Assert.True(
             condition: Observe(
                 crossing: Entering,

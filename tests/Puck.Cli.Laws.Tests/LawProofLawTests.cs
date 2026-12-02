@@ -456,6 +456,7 @@ public sealed class LawProofEvidenceLawTests : LawProofLaws {
             AssertNothingLeftBehind(checkout: checkout, scratch: scratch, status: string.Empty);
         } finally {
             File.Delete(path: link);
+            ConfinedDirectory.RemoveTree(path: LawTreesRoot(checkout: checkout), removeLinks: true);
         }
     }
 }

@@ -1,6 +1,7 @@
 using System.Numerics;
 using Puck.Maths;
 using Puck.Physics;
+using Puck.Physics.Fields;
 using Puck.SignedDistance;
 using Puck.SignedDistance.Queries;
 using Puck.World.Authoring;
@@ -30,7 +31,7 @@ public sealed partial class WorldColliderSet {
     /// <param name="document">The creation.</param>
     /// <returns><see langword="true"/> when the creation is relieved, deformed, or a contact shape blends other than by union.</returns>
     internal static bool CollidesAsField(CreationDocument document) {
-        if (Relieves(document: document)) {
+        if (Relieves(document: document) || CreationStampEmitter.HasFieldBackedJitter(document: document)) {
             return true;
         }
 
@@ -54,7 +55,7 @@ public sealed partial class WorldColliderSet {
     // margined field reads at or below zero; and a piece's exact collider is the copy's own contact surface
     // (ExactCollider). The caller asks for none over relief, which displaces the union everywhere.
     private static List<FixedStaticCollider> PrimitiveColliders(CreationDocument document, in FixedCreationStampTransform transform, FixedQ4816 margin,
-        FixedQ4816 growth, bool partitioned, out bool unbounded, out FixedAabb bounds, out FixedFieldPartition? partition) {
+        FixedQ4816 growth, bool partitioned, out bool unbounded, out FixedAabb bounds, out FixedFieldPartition? partition, bool omitFieldBackedJitter = false) {
         var colliders = new List<FixedStaticCollider>();
         var plane = false;
         var box = FixedAabb.Empty;
@@ -95,7 +96,8 @@ public sealed partial class WorldColliderSet {
                 }
 
                 box = box.Enclose(other: CopyReach(copy: in copy, dilation: reach).Box);
-            }
+            },
+            omitFieldBackedJitter: omitFieldBackedJitter
         );
 
         unbounded = plane;
@@ -223,36 +225,97 @@ public sealed partial class WorldColliderSet {
         };
     }
     // A creation copy's contact shapes in one scope, with its relief over their union or without it.
-    private static SdfProgram ReliefProgram(CreationDocument document, in FixedCreationStampTransform transform, float margin, bool relieved) {
+    private static SdfProgram ReliefProgram(CreationDocument document, in FixedCreationStampTransform transform, float margin, bool relieved, bool omitFieldBackedJitter = false) {
         var builder = new SdfProgramBuilder();
         var material = builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One));
 
-        CreationStampEmitter.EmitContact(builder, document, transform, material, margin, applyRelief: relieved);
+        CreationStampEmitter.EmitContact(builder, document, transform, material, margin, applyRelief: relieved, omitFieldBackedJitter: omitFieldBackedJitter);
         WorldBootWork.Count(kind: WorldBootWork.ShapeBuilds);
         return builder.Build();
     }
+
     // One static copy's field collider: its frame is the world box's centre, unturned, so the program carries the stamp's
     // own translation less that centre, and its rotation. Null for a copy contact keeps no shape of.
     // `shared` holds the evaluators of one placement's copies, keyed by local frame (ReliefField); one placement's
     // document and margin are the same for every key it holds.
-    private static FixedStaticCollider? ReliefCollider(CreationDocument document, FixedCreationStampTransform transform, float margin, bool partitioned = true,
+    internal static FixedStaticCollider? CompileReliefCollider(CreationDocument document, float margin) =>
+        ReliefCollider(
+            document: document,
+            margin: margin,
+            partitioned: true,
+            shared: null,
+            transform: new FixedCreationStampTransform(
+                Origin: FixedVector3.Zero,
+                ReflectionNormal: null,
+                Rotation: FixedQuaternion.Identity,
+                Scale: FixedQ4816.One
+            )
+        );
+    internal static FixedStaticCollider? ReliefCollider(CreationDocument document, FixedCreationStampTransform transform, float margin, bool partitioned = true,
         Dictionary<FixedCreationStampTransform, SdfFieldEvaluator>? shared = null) {
         if (!CreationStampEmitter.EmitsContact(document: document)) {
             return null;
         }
 
+        var hasFieldJitter = CreationStampEmitter.HasFieldBackedJitter(document: document);
+        var hasNonJitter = CreationStampEmitter.EmitsNonFieldJitterContact(document: document);
         var fixedMargin = FixedQ4816.FromDouble(value: margin);
-        // The unrelieved program, at the stamp's own origin: its blends bound how far the relief's union reaches.
-        var envelope = ReliefProgram(document: document, margin: margin, relieved: false, transform: transform);
         var relieved = Relieves(document: document);
-        var growth = ((relieved ? (FixedQ4816.FromDouble(value: MathF.Abs(x: document.Noise!.Amplitude)) * transform.Scale) : FixedQ4816.Zero) + BlendGrowth(program: envelope));
-        var primitives = PrimitiveColliders(bounds: out var box, document: document, growth: growth, margin: fixedMargin, partition: out var partition,
-            partitioned: (partitioned && !relieved), transform: transform, unbounded: out var unbounded);
+        var growth = FixedQ4816.Zero;
+
+        if (hasNonJitter) {
+            // The unrelieved program, at the stamp's own origin: its blends bound how far the relief's union reaches.
+            var envelope = ReliefProgram(document: document, margin: margin, omitFieldBackedJitter: hasFieldJitter, relieved: false, transform: transform);
+
+            growth = ((relieved ? (FixedQ4816.FromDouble(value: MathF.Abs(x: document.Noise!.Amplitude)) * transform.Scale) : FixedQ4816.Zero) + BlendGrowth(program: envelope));
+        }
+
+        var primitives = PrimitiveColliders(bounds: out var box, document: document, growth: growth, margin: fixedMargin, omitFieldBackedJitter: hasFieldJitter,
+            partition: out var partition, partitioned: (partitioned && !relieved && !hasFieldJitter), transform: transform, unbounded: out var unbounded);
+
+        if (hasFieldJitter) {
+            CreationStampEmitter.GetFieldBackedJitterBounds(document: document, margin: margin, transform: transform, unbounded: out var jitterUnbounded, worldBounds: out var jitterBox);
+
+            unbounded |= jitterUnbounded;
+            if (!jitterBox.IsEmpty) {
+                box = (box.IsEmpty ? jitterBox : box.Enclose(other: jitterBox));
+            }
+        }
 
         var (center, half) = ((unbounded || box.IsEmpty) ? (transform.Origin, FixedVector3.Zero) : (box.Center, box.Extent));
         var local = (transform with { Origin = (transform.Origin - center) });
-        var field = ReliefField(bases: primitives, bounded: !unbounded, document: document, margin: margin, partition: partition, shared: shared, transform: local);
 
-        return FixedStaticCollider.FieldSurface(center: center, rotation: FixedQuaternion.Identity, halfExtent: half, field: field);
+        if (!hasFieldJitter) {
+            var field = ReliefField(bases: primitives, bounded: !unbounded, document: document, margin: margin, partition: partition, shared: shared, transform: local);
+
+            return FixedStaticCollider.FieldSurface(center: center, rotation: FixedQuaternion.Identity, halfExtent: half, field: field);
+        }
+
+        IFieldEvaluator? composedField = null;
+        IFieldBounds? composedBounds = null;
+
+        if (hasNonJitter) {
+            var baseField = ReliefField(bases: primitives, bounded: !unbounded, document: document, margin: margin, partition: null, shared: null, transform: local);
+
+            composedField = baseField.Field!;
+            composedBounds = baseField.Bounds!;
+        }
+
+        foreach (var jitterField in CreationStampEmitter.BuildFieldBackedJitterFields(document: document, margin: margin, materialId: 0, transform: local, unbounded: out _, worldBounds: out _)) {
+            composedField = ((composedField is null) ? jitterField : new UnionField(a: composedField, b: jitterField));
+            composedBounds = ((composedBounds is null) ? jitterField : new FieldBoundsUnion(a: composedBounds, b: jitterField));
+        }
+
+        var composedColliderField = new FixedColliderField(
+            field: composedField!,
+            gradientStep: FixedColliderField.DefaultGradientStep,
+            bounded: !unbounded
+        ) {
+            Bases = primitives,
+            Bounds = composedBounds!,
+            Partition = null,
+        };
+
+        return FixedStaticCollider.FieldSurface(center: center, rotation: FixedQuaternion.Identity, halfExtent: half, field: composedColliderField);
     }
 }

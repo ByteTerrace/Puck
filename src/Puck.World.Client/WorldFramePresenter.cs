@@ -43,10 +43,8 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
     // seat-join cue site) resolves its body index through it — one resolution point, so a possession anchor swap
     // moves every derivation together.
     private readonly WorldPerceptionAnchor m_anchor;
-
     // The boot world's presentation query field, published as m_client.StaticField.
     private readonly WorldPresentationField m_presentationField;
-
     private readonly WorldCreationInstances m_animator;
     // The audio director: its emitter derivation reconciles at the delivery boundary (AFTER the screen binder —
     // the chiasmus ordering, speakers consume screen slots) and its snapshot publishes at the end of every dress.
@@ -160,11 +158,15 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
     private int m_markerStateInstalls = int.MinValue;
     private int m_markerStateLifetime = int.MinValue;
     private int m_markerColorRevision = int.MinValue;
+
     private PresentedTick m_markerStatePresented;
+
     private long m_markerPoseClientRevision = long.MinValue;
     private long m_markerPoseAnimatorRevision = long.MinValue;
+
     private bool m_markersHaveStateBound;
     private bool m_markersHaveKeyed;
+
     // This frame's bounded volumes: the static placements' baked ones, then the stamp pool's slot-riding ones, in
     // that order up to the engine's ceiling (SdfProgramBuilder.MaxVolumes) — reused across frames and rebuilt only
     // when one of its three source revisions moves.
@@ -189,9 +191,9 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
 
     private readonly WorldValueDomainGuard m_domains;
     private readonly WorldEnvironmentResolve m_environment;
+
     // The analytic occluders the world's creations cast, appended to the authored ones each frame.
     private readonly WorldCreationOccluders m_creationOccluders = new();
-
     // Per-frame scratch for the listener policy: each joined seat's resolved view-camera pose, slot-indexed.
     private readonly WorldSeatCameraPose[] m_seatCameraPoses = new WorldSeatCameraPose[PlayerRoster.MaxSlots];
     private readonly Vector3[] m_lastSeatAnchorPosition = new Vector3[PlayerRoster.MaxSlots];
@@ -216,8 +218,10 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
     private float m_subjectDrawnScale;
 
     private readonly Dictionary<string, WorldCameraRigCompiler.Cache> m_heldCameraRigs = new(comparer: StringComparer.Ordinal);
+
     // Each seat's camera-subject resolver (NewAnchorResolvers), made on first use.
     private WorldAnchorResolver[]? m_anchorResolvers;
+
     private readonly List<SdfViewSnapshot> m_views = new(capacity: PlayerRoster.MaxSlots);
     // The extent the root reads each of m_views at, retained until the transition chain settles (WorldViewOutputRegions).
     private readonly List<NormalizedRect> m_viewEnvelopes = new(capacity: PlayerRoster.MaxSlots);
@@ -362,6 +366,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 }
 
                 var marker = markers[rowIndex];
+
                 var (chipAlpha, ringAlpha) = WorldMarkerAlphas.Resolve(
                     domains: m_domains,
                     index: rowIndex,
@@ -449,6 +454,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         for (var index = 0; (index < markers.Count); index++) {
             var marker = markers[index];
             var icon = m_resolveIcon(marker.Icon);
+
             var (chipAlpha, ringAlpha) = WorldMarkerAlphas.Resolve(
                 domains: m_domains,
                 index: index,
@@ -701,19 +707,25 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         faces: m_deliveredFaces,
         fixedToo: fixedToo
     );
+
     private Action<SdfProgramBuilder>? m_emitNeighbourStrips;
+
     /// <summary>The <see cref="Waiting"/> reason of a tick-locked or converging frame dressed while the presentation query
     /// field its cameras and limb probes read is still building.</summary>
     public const string StaticFieldWaiting = "the presentation query field is building, and a tick-locked or converging frame shows only the field its content calls for";
+
     /// <inheritdoc/>
     /// <remarks>The composition's (<see cref="SdfCompositionFrameSource.Waiting"/>), then, for a tick-locked or converging
     /// frame, <see cref="StaticFieldWaiting"/> while the field the frame was dressed against still builds.</remarks>
     public string? Waiting => (m_composed.Waiting ?? ((HoldsForBuilds && m_dressedBeforeField) ? StaticFieldWaiting : null));
+
     // Whether the frame shows only what its content calls for, never a program or field before it.
     private bool HoldsForBuilds => (TickLocked || (m_convergence is { Completion.IsCompleted: false }));
+
     // Whether the latest dressed frame read the field before the one its content calls for: latched as the dress ends, so
     // a build finishing after it cannot make that frame read as complete.
     private bool m_dressedBeforeField;
+
     // The delivery boundary: a definition delivery (scene/screen mutation, swap, or undo) landed since the last frame,
     // so the binder's runtime source machinery reconciles to the new definition BEFORE the host rebuilds the program
     // off the live geometry — cameras FIRST, so a same-delivery View source change resolves the new camera rows.
@@ -724,7 +736,8 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         // A hot-reload edit re-derives everything a delivery derives, as a delivery of the same definition would.
         var definition = m_client.PresentationDefinition;
         var frames = definition.PlacementFrames;
-        var posesMoved = !ReferenceEquals(m_facetFrames, frames);
+        var posesMoved = !ReferenceEquals(objA: m_facetFrames, objB: frames);
+
         if (!posesMoved && (definitionRevision == m_builtDefinitionRevision) && (codeRevision == m_builtCodeRevision)) {
             return;
         }
@@ -734,7 +747,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         // become screens at the reserved derived range. Cameras concatenate onto the document rows; the reserved
         // face range re-points the boot-registered slots. Never written to the document — recomputed each delivery.
         // A delivery that moved no part the facets read (a views row) keeps them, and with them every reader keyed on them.
-        if (posesMoved || codeRevision != m_builtCodeRevision) { m_facets.Forget(); }
+        if (posesMoved || (codeRevision != m_builtCodeRevision)) { m_facets.Forget(); }
         m_facetFrames = frames;
         var facets = m_facets.Of(document: definition, build: () => WorldPrototypeFacets.Derive(
             definition: definition,
@@ -755,7 +768,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         // WorldServer.Install), not here.
         // ReconcileSpeakers runs AFTER ReconcileScreens (the chiasmus: speakers consume screen slots) and before the
         // emitter's own delivery pass (whose stamp-pool reconcile runs at the rebuild the host is about to make).
-        if (definitionRevision != m_builtDefinitionRevision || codeRevision != m_builtCodeRevision) {
+        if ((definitionRevision != m_builtDefinitionRevision) || (codeRevision != m_builtCodeRevision)) {
             PrewarmNamedCameraRigs(definition: definition);
             m_audio.ReconcileSpeakers(definition: definition);
             m_text.Reconcile(definition: definition);
@@ -852,7 +865,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         // While the seat rides or drives a body whose kit authors a rider camera, that program stands in the seat rig's
         // place for every read below and for the seat's own look input.
         views = view.Ride(views: views, camera: RiderCamera(definition: definition, route: route, slot: slot));
-        var modeProgram = WorldCameraPrograms.Named(views, m_seatBindings.ModeCamera(slot));
+        var modeProgram = WorldCameraPrograms.Named(views, m_seatBindings.ModeCamera(slot: slot));
         var perceivedBody = m_anchor.PerceivedBody(slot: slot);
         var seatBodyReads = m_seatReads[slot];
 
@@ -881,7 +894,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             Orientation: bodyOrientation,
             Position: bodyPosition
         );
-        var program = modeProgram ?? views.SeatRig;
+        var program = (modeProgram ?? views.SeatRig);
 
         bloom = m_settings.ResolveBloom(definition.Render, ((held is { } heldCamera) ? heldCamera.Bloom : program.Bloom), m_settings.BloomScale(seat: slot));
         var rig = ((modeProgram is not null)
@@ -1139,7 +1152,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         // first-person look this camera's own, so the image's centre is where the seat aims.
         var ownEye = ((eye == clearedEye) && (target == clearedTarget));
 
-        source = ((!ownEye || m_screenFraming[slot].Weight > 0f || m_tabletopFraming[slot].Weight > 0f || view.Framings.Weight > 0f)
+        source = ((!ownEye || (m_screenFraming[slot].Weight > 0f) || (m_tabletopFraming[slot].Weight > 0f) || (view.Framings.Weight > 0f))
             ? "framing"
             : "seat");
         aimsByEye = (presentedHere && ReferenceEquals(objA: rig, objB: chase) && view.FirstPersonLook && ownEye);
@@ -1481,7 +1494,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         target = pose.Target;
         program = cameraRow.Rig;
         clip = cut.Apply(cut: pose.Cut, deltaSeconds: deltaSeconds, dynamics: pose.Dynamics, eye: pose.Eye, field: m_client.StaticField, forward: (target - pose.Eye), weight: 1f);
-        camera = pose.Project(width: placed.X, height: placed.Y);
+        camera = pose.Project(height: placed.Y, width: placed.X);
 
         return true;
     }
@@ -1520,7 +1533,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
 
             try {
                 m_client.NamedCameraFramer(name: row.Name, slot: 0).Prepare(anchors: AnchorResolver(), camera: row, definition: definition, domains: m_domains, mirror: m_client.StateMirror);
-            } catch (Exception exception) when (exception is InvalidOperationException or ArgumentException or KeyNotFoundException) { }
+            } catch (Exception exception) when ((exception is InvalidOperationException or ArgumentException or KeyNotFoundException)) { }
         }
     }
     private IWorldCameraProgramRig ResolveHeldCameraRig(WorldDefinition definition, string name, WorldCameraProgram program) {
@@ -1695,10 +1708,10 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         ArgumentNullException.ThrowIfNull(argument: pool);
         pool.PresentAt(rate: m_presentationRate, rates: m_frameRates);
     }
+
     /// <summary>Gets the frame the presentation dressed last, whose levers a session rendered through a residency of its
     /// own takes (<see cref="WorldSessionSceneEmitter.HostFrame"/>), or <see langword="null"/> before the first.</summary>
     public SdfFrame? DressedFrame => m_dressedFrame;
-
     /// <summary>Gets or sets the work that follows this frame's composed cameras and graph placements, before the
     /// runtime schedules it, such as the editor comparison's placement and viewport record.</summary>
     public Action? FrameComposed { get; set; }
@@ -1871,13 +1884,15 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
 
     /// <summary>Returns the display height of a filmed view through its readers, or no measurement during startup.</summary>
     public float? FilmedDisplayHeight(string name) =>
-        (m_displayExtentSupplied && m_graphs?.DisplayShareOf(instance: name) is { } share) ? (float)(m_displayHeight * share) : null;
+        ((m_displayExtentSupplied && (m_graphs?.DisplayShareOf(instance: name) is { } share)) ? (float)(m_displayHeight * share) : null);
 
     // The dressed frame owns this array. Placement fills it after the current cameras have decided screen demand,
     // before the runtime schedules or uploads the frame.
     private byte[]? m_frameScreenRateCodes;
+
     private byte[] ScreenRateCodes() {
         var codes = new byte[WorldPlacementPolicy.ScreenSpan(definition: m_client.Definition)];
+
         m_frameScreenRateCodes = codes;
 
         return codes;
@@ -1982,6 +1997,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         // Compose the window: layout selection + eased transition. An empty authored layout list falls through to
         // the built-in seat ladder.
         var cameraOverride = m_composition.EffectiveCamera;
+
         m_composer.Compose(
             joinedCount: joinedCount,
             views: m_client.Definition.Views,
@@ -1995,7 +2011,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         // published below for every joined seat the layout binds no seat slot to, so the cursor, the radial wheel,
         // and pointer unprojection ride the view the player is actually looking at instead of vanishing with the
         // seat slot.
-        var seatViewFallback = (Index: -1, Name: (string?)null, Target: Vector3.Zero);
+        var seatViewFallback = (Index: -1, Name: ((string?)null), Target: Vector3.Zero);
         var markerSeatCount = 0;
         Span<bool> seatSlotBound = stackalloc bool[PlayerRoster.MaxSlots];
         // Indexed, since the list is an interface and a foreach over it boxes its enumerator every frame.
@@ -2045,7 +2061,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                         UpscaleSharpness = m_settings.UpscaleSharpness,
                     });
                     if (seatViewFallback.Index < 0) {
-                        seatViewFallback = (m_views.Count - 1, operatorName, free.Position + free.Forward);
+                        seatViewFallback = ((m_views.Count - 1), operatorName, (free.Position + free.Forward));
                     }
                 }
 
@@ -2056,9 +2072,9 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 if (ResolveNamedCamera(
                     bloom: out var namedBloom,
                     camera: out var namedCamera,
+                    clip: out var namedClip,
                     deltaSeconds: deltaSeconds,
                     height: height,
-                    clip: out var namedClip,
                     name: cameraName,
                     program: out var namedProgram,
                     region: region,
@@ -2084,7 +2100,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                     m_views.Add(item: namedView);
                     Anticipate(cut: m_namedCameraCuts[cameraName], view: in namedView);
                     if (seatViewFallback.Index < 0) {
-                        seatViewFallback = (m_views.Count - 1, cameraName, namedTarget);
+                        seatViewFallback = ((m_views.Count - 1), cameraName, namedTarget);
                     }
                 }
 
@@ -2111,7 +2127,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 ? carried
                 : null);
             WorldHeldView? held = (((carried is not null) && (holdCamera is not null) &&
-                m_anchor.Frame(slot) == WorldScreenEngagementFrame.Held)
+                (m_anchor.Frame(slot: slot) == WorldScreenEngagementFrame.Held))
                 ? HeldView(
                     camera: holdCamera,
                     carried: carried
@@ -2283,7 +2299,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
 
         if (seatViewFallback.Index >= 0) {
             var fallback = m_views[seatViewFallback.Index];
-            var source = (seatViewFallback.Name == cameraOverride ? "override" : "framing");
+            var source = ((seatViewFallback.Name == cameraOverride) ? "override" : "framing");
 
             for (var order = 0; (order < joinedRosterCount); order++) {
                 var slot = joinedRosterSlots[order];
@@ -2394,7 +2410,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         // poses read the packed leaf transforms; the listener reads the seat cameras once per produced
         // frame, from the produce path where render poses are already resolved. The presentation delta ages the
         // transient cue pool (visual-only clock use — audio is presentation).
-        m_audio.PresentRoutedAudio(TryRoutedView(0, out var audioScene, out _) ? audioScene.Mirror : null);
+        m_audio.PresentRoutedAudio(mirror: (TryRoutedView(index: out _, scene: out var audioScene, view: 0) ? audioScene.Mirror : null));
         _ = m_audio.Publish(
             deltaSeconds: deltaSeconds,
             seats: m_seatCameraPoses,
@@ -2404,6 +2420,9 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         // A view clock measures the frame's first view: one environment resolves the frame, so seats sharing a split
         // screen share it.
         m_client.StateMirror.ViewPoint = ((m_frameViews.Count > 0) ? m_frameViews[0].Camera.Position : null);
+        if (m_client.StateMirror.ViewPoint is { } viewPoint) {
+            m_emitter.NoteProceduralViewer(viewerPosition: viewPoint);
+        }
 
         var lighting = m_environment.Resolve(
             definition: m_client.PresentationDefinition,
@@ -2459,7 +2478,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 DemandWorld = this,
                 AnticipatedViews = m_anticipatedViews,
                 TickLocked = TickLocked,
-                ConvergesLighting = LightingConvergence?.Invoke() ?? false,
+                ConvergesLighting = (LightingConvergence?.Invoke() ?? false),
                 // A tier view's codes: the stamp pool's bodies as its pack this frame rated them, and the screens as the
                 // graph host's footprints asked for them, each copied so the frame keeps its own.
                 SlotRateCodes = (m_settings.RateTints ? m_animator.SlotRateCodes.ToArray() : ReadOnlyMemory<byte>.Empty),
@@ -2484,7 +2503,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             },
             // Off the live definition: a world.row.set render lands on the next frame, like the lighting.
             settings: WorldRenderSettings.FrameSettingsOf(definition: m_client.Definition, environment: in lighting, indirectTier: m_settings.IndirectTier, levers: m_settings,
-                shadeDefault: m_settings.ResolveShade(m_client.Definition.Render, program)) with {
+                shadeDefault: m_settings.ResolveShade(render: m_client.Definition.Render, scene: program)) with {
                 // A frame whose render inputs match the previous one re-composites the retained image instead of
                 // re-marching it; any camera, program, pose, lever or twinkle change renders.
                 EnableCadenceGate = m_settings.CadenceGate,
@@ -2728,7 +2747,6 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         public float RingRadiusWorld;
         public bool Resolved;
     }
-
     // One authored `markers` row instance's resolved look, cached once per Dress call (every seat's cull reads the
     // SAME candidate list — see ComposeMarkerCandidates/ComposeMarkerSeat). RingRadiusWorld is 0 for an instance
     // with no ring (no authored ring policy, or a tracked row that does not resolve the policy's field).
@@ -2752,9 +2770,9 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
     /// <summary>Gets the composed source every frame is captured through: its frame count, the program it holds and
     /// whether a build of the next is in flight, which a wait for the baked frame reads.</summary>
     public SdfCompositionFrameSource Composed => m_composed;
-
     /// <inheritdoc/>
     public float FarDistance => WorldRenderFarDistance.Resolve(defaults: m_client.Definition.Render);
+
     /// <inheritdoc/>
     public void ObserveBuilds(Action<SdfProgram, IReadOnlyList<DynamicTransform>> built) => m_composed.ObserveBuilds(built: built);
 
@@ -2769,10 +2787,12 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
     /// <inheritdoc/>
     /// <remarks>The boot world's text paints', laid out through its own font catalog (<see cref="WorldSurfaceTexts"/>).</remarks>
     public Func<int, SdfSurfaceTextFrame?>? SurfaceTexts => m_surfaceTexts.Provider;
+
     /// <summary>Describes the boot world's math texts as the latest frame laid them out
     /// (<see cref="WorldSurfaceTexts.DescribeMath"/>).</summary>
     /// <returns>One line a math text slot.</returns>
     public IReadOnlyList<string> DescribeMathTexts() => m_surfaceTexts.DescribeMath();
+
     /// <inheritdoc/>
     /// <remarks>A carried screen's (<see cref="WorldScreen.Carry"/>) answers the frame its carrier holds it at this frame
     /// (<see cref="WorldCreationInstances.ScreenSurfaceTransforms"/>).</remarks>

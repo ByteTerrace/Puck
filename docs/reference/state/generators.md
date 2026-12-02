@@ -99,36 +99,70 @@ while an inline source reserves only the masks it can use.
 
 ## Source families
 
-`GeneratorSource` names one of five shapes. Each reads its own fields and
+`GeneratorSource` names one of six shapes. Each reads its own fields and
 refuses fields that belong to another shape.
 
 | Source | Fields | Writes | Advances per sample | Can exhaust |
 |---|---|---|---|---|
 | `Markov` | `start`, `bound`, `contexts`, `mode` | `Text` | 2 per token, rarely more | Yes, per context |
-| `UniformRange` | `rangeMin`, `rangeMax` | `Int` or `Fixed` | 1 to 64; refuses if every word rejects | No |
-| `WeightedNumeric` | `weighted`, `mode` | `Int` or `Fixed` | 2, rarely more | Yes |
-| `StreamDraw` | none | `Int` or `Fixed` | 1 | No |
-| `SymmetryOrbit` | `ring`, or `node` with optional `word`; `mode` | `Int` or `Fixed` | 2, rarely more | Yes |
+| `UniformRange` | `rangeMin`, `rangeMax`, `mode` | `Int` or `Fixed` | 1 to 64 (1 in spread modes); refuses if every word rejects | No |
+| `UniformPlane` | `rangeMin`, `rangeMax`, `mode` | `Int` (packed `pair(x, y)`) | 2 to 128 (1 in spread modes) | No |
+| `WeightedNumeric` | `weighted`, `mode` | `Int` or `Fixed` | 2, rarely more (1 in spread modes) | Yes (except spread modes) |
+| `StreamDraw` | `mode` | `Int` or `Fixed` | 1 | No |
+| `SymmetryOrbit` | `ring`, or `node` with optional `word`; `mode` | `Int` or `Fixed` | 2, rarely more (1 in spread modes) | Yes (except spread modes) |
 
-A Markov source writes a `Text` site, and every other source writes an `Int` or
-`Fixed` site. `GeneratorEngine.TryCheckTargetKind` makes that check, and
-document validation, a rule's `generate` at compile time, the boot resolver, and
-the live draw all call it, so they can't disagree.
+A Markov source writes a `Text` site, `UniformPlane` writes an `Int` site (a
+packed pair unpacked with `pairX`/`pairY`), and every other source writes an
+`Int` or `Fixed` site. `GeneratorEngine.TryCheckTargetKind` makes that check,
+and document validation, a rule's `generate` at compile time, the boot
+resolver, and the live draw all call it, so they can't disagree.
 
 - **`UniformRange`** draws one value from the closed range `rangeMin..rangeMax`.
   Both bounds are present or neither, both lie in the signed 32-bit range, and
   both are in the destination's raw encoding (raw Q48.16 bits for a `Fixed`
   site), because a source isn't bound to one site's kind.
-- **`WeightedNumeric`** draws one of its `weighted` outcomes with an alias table.
-  Each outcome has a raw `value`, a `weight` (at least one nonzero), and an
-  optional `multiplicity`. It declares at most 256 outcomes.
+- **`UniformPlane`** draws a 2D point `(x, y)` in `[rangeMin, rangeMax]^2`
+  packed as `pair(x, y)` (within `±ExpressionArithmetic.MaxPairComponent`).
+  Paired with `mode: Stratified` it draws from a digitally shifted Sobol
+  `(0, 2)`-net (`DigitalNetSampler`), placing one point in every aligned dyadic
+  sub-square (for example all 16 cells of a 4×4 grid over the first 16 draws);
+  with `mode: LowDiscrepancy` it draws from the golden-ratio `LowDiscrepancy.R2`
+  sequence.
+- **`WeightedNumeric`** draws one of its `weighted` outcomes (alias table in
+  `WithReplacement` / without-replacement modes, inverse-CDF over cumulative
+  weights via `PartitionPoint.Of` in `LowDiscrepancy` / `Stratified` modes so
+  bounded-gap and dyadic stratification hold directly on weighted drops). Each
+  outcome has a raw `value`, a `weight` (at least one nonzero), and an optional
+  `multiplicity`. It declares at most 256 outcomes.
 - **`StreamDraw`** is one raw, unshaped 32-bit draw widened into the site's raw
-  value. It's the entropy a [shuffle or random transfer](transforms.md) samples.
+  value, or a spread permutation generator when paired with `LowDiscrepancy` or
+  `Stratified`. It's the entropy a [shuffle or random transfer](transforms.md#shuffle)
+  samples.
 - **`SymmetryOrbit`** draws one node of the symmetry lattice: one of the 30 nodes
   of `ring` (0 to 7), or the orbit of `node` (0 to 239) under `word`, a list of
   one to eight mirror nodes. With no word, the orbit is the node's ring. An `Int`
   site stores the node index; a `Fixed` site stores it as a whole number, the
   phase a cycle trait reads.
+
+### Evenly spread modes (`LowDiscrepancy` and `Stratified`)
+
+Beside `WithReplacement`, `WithoutReplacement`, and `RestartOnExhaustion`,
+numeric sources (`UniformRange`, `UniformPlane`, `WeightedNumeric`,
+`StreamDraw`, `SymmetryOrbit`) accept two evenly spread modes whose cursor is
+persisted in the arena just like any other draw stream:
+
+- **`LowDiscrepancy`** (`Puck.Maths.LowDiscrepancy.R1` / `R2`): minimizes long
+  dry streaks on any prefix length (a 10%-rare drop hits almost once every 10
+  draws with a very tight maximum gap), ideal for pity-free loot tables and
+  streaming spawn spacing.
+- **`Stratified`** (`Puck.Maths.DigitalNetSampler` + `StratifiedShuffle`):
+  guarantees exact dyadic stratification on every aligned power-of-two block
+  (every `2^k` draws hits every `1/2^k` sub-interval or 2D sub-square once),
+  ideal for 2D spawn grids, balanced waves, and spread dealer shuffles.
+
+Because consecutive draws in spread modes are intentionally negatively
+correlated, single-draw marginal odds (`odds(..., 1)`) remain exact while
+multi-draw independent sums (`odds(..., k > 1)`) are refused.
 
 ### Generate text with a Markov source
 

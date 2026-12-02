@@ -389,3 +389,46 @@ function terrainProgram(base, c, breakup, count, use0, use1, use2, use3, world, 
     )
   ]
 }
+
+// Evaluates the two-octave solid terrain breakup noise at `position` with sample `footprint` and a `terrainBreakup` record.
+function terrainBreakupSample(q, rate, seed) = (lattice(q, uint(seed)) * shadeFade(rate) +
+  0.5 * lattice(q * 2.03 + 17, xor(uint(seed), uint(2654435769))) * shadeFade(rate * 2.03)) *
+  0.8944
+
+function terrainBreakupAt(position, breakup = terrainBreakup, footprint = 0) = terrainBreakupSample(
+  position * breakup.scale,
+  footprint * breakup.scale,
+  breakup.seed
+)
+
+// Evaluates one `terrainBand` mask given precomputed `slope`, `altitude`, `curvature`, and breakup value/jitter.
+function terrainBandMaskWith(band, slope, altitude, curvature, breakupValue, jitter, footprint = 0) = band.amount *
+  (terrainNamed(band.slope) ? shadeRange(
+    slope + breakupValue * jitter[0],
+    band.slope[0],
+    band.slope[1],
+    max(band.slopeWidth, 0.5)
+  ) : 1) *
+  (terrainNamed(band.altitude) ? shadeRange(
+    terrainWrap(altitude + breakupValue * jitter[1], band.period),
+    band.altitude[0],
+    band.altitude[1],
+    max(band.altitudeWidth, footprint)
+  ) : 1) *
+  (terrainNamed(band.curvature) ? shadeRange(
+    curvature + breakupValue * jitter[2],
+    band.curvature[0],
+    band.curvature[1],
+    band.curvatureWidth
+  ) : 1)
+
+// Evaluates one `terrainBand` mask in [0, 1] identically across `shade` and `spatial` scatter programs.
+function terrainBandMask(band, slope, altitude, curvature, position, breakup = terrainBreakup, footprint = 0) = terrainBandMaskWith(
+  band,
+  slope,
+  altitude,
+  curvature,
+  terrainBreakupAt(position, breakup, footprint),
+  breakup.jitter,
+  footprint
+)

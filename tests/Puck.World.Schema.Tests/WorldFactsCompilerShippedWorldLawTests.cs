@@ -64,6 +64,10 @@ public sealed class WorldFactsCompilerShippedWorldLawTests {
             }
         }
 
+        foreach (var target in ShippedWorldDocuments.QuarantinedImportTargets(directory: RepositoryPaths.Resolve(relativePath: ShippedWorldDocuments.WorldDirectory))) {
+            _ = targets.Add(item: target);
+        }
+
         return targets;
     }
     private static IEnumerable<string> References(string path, string member) {

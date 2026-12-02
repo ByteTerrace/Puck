@@ -26,8 +26,12 @@ public static class CorpusSources {
             searchOption: option,
             searchPattern: "*.puck"
         )
-            // A source is a world source by its schema: line, never its folder: a cartridge source in a package is not.
-            .Where(predicate: static path => Puck.World.Transpiler.Composition.WorldSourceIndex.IsWorldSourceFile(path: path))
+            // A source is a world source by its schema: line, never its folder: a cartridge source in a package is not,
+            // and the quarantined debug world or basis: "debug" worlds are excluded.
+            .Where(predicate: static path => (
+                Puck.World.Transpiler.Composition.WorldSourceIndex.IsWorldSourceFile(path: path) &&
+                !Puck.Testing.ShippedWorldDocuments.IsQuarantined(path: path)
+            ))
             .Select(selector: path => Path.GetRelativePath(
                 path: path,
                 relativeTo: root
@@ -37,7 +41,6 @@ public static class CorpusSources {
             ))
             .Order(comparer: StringComparer.Ordinal);
     }
-
     /// <summary>Returns every source the round trip closes on, as xUnit theory data: the corpus, less the exemptions.</summary>
     /// <returns>One row per source, each a repository-relative forward-slashed path.</returns>
     public static TheoryData<string> All() =>

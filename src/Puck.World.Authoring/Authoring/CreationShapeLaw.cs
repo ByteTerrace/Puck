@@ -19,7 +19,6 @@ public enum CreationShapeDistance {
     /// <summary>The field certifies no distance gain: a warp, a field op, a fold, a path or a sweep.</summary>
     Uncertified,
 }
-
 /// <summary>
 /// What one authored shape of a creation is once lowered: the instructions the renderer emits for it alone, whether that
 /// field is the distance, a bound, or uncertified (<see cref="SdfProgram.InstanceDistanceGain"/>, the program's step
@@ -109,12 +108,12 @@ public sealed record CreationShapeLaw(
         if ((shape.Blend ?? SdfBlendOp.Union) != SdfBlendOp.Union) { facets.Add(item: $"blend:{shape.Blend}"); }
         return string.Join(separator: ',', values: facets);
     }
+
     internal static string Number(float value) => value.ToString(format: "0.###", provider: CultureInfo.InvariantCulture);
     internal static string Vector(Vector3 value) => (((value.X == value.Y) && (value.Y == value.Z))
         ? Number(value: value.X)
         : $"({Number(value: value.X)},{Number(value: value.Y)},{Number(value: value.Z)})");
 }
-
 /// <summary>Derives a <see cref="CreationShapeLaw"/> for each authored shape from its own lowering: the renderer's
 /// (<see cref="CreationStampEmitter.EmitShapeStamp"/>) and the contact compiler's (<see cref="CreationStampEmitter.EmitFixed"/>),
 /// each built alone into a program of one instance and read back through the program's own analyses, never a table kept
@@ -173,7 +172,7 @@ public static partial class CreationShapeLaws {
         _ = builder.Append(provider: CultureInfo.InvariantCulture, handler: $" bound={described.Count(predicate: static law => (law.Distance == CreationShapeDistance.Bound))}");
         _ = builder.Append(provider: CultureInfo.InvariantCulture, handler: $" uncertified={described.Count(predicate: static law => (law.Distance == CreationShapeDistance.Uncertified))}");
         _ = builder.Append(provider: CultureInfo.InvariantCulture, handler: $" cpu-refused={laws.Count(predicate: static law => (law.CpuRefusal is not null))}");
-        _ = builder.Append(provider: CultureInfo.InvariantCulture, handler: $" contact-refused={laws.Count(predicate: static law => law.Contact.StartsWith(value: "refused", comparisonType: StringComparison.Ordinal))}");
+        _ = builder.Append(provider: CultureInfo.InvariantCulture, handler: $" contact-refused={laws.Count(predicate: static law => law.Contact.StartsWith(comparisonType: StringComparison.Ordinal, value: "refused"))}");
         _ = builder.Append(provider: CultureInfo.InvariantCulture, handler: $" unlowered={(laws.Count - described.Count)}]");
         foreach (var law in laws) {
             _ = builder.Append(value: "\n  ").Append(value: law.Describe());
@@ -225,7 +224,7 @@ public static partial class CreationShapeLaws {
                 posed: Render(document: Replace(document: document, index: index, shape: posed), index: index),
                 unposed: Render(document: Replace(document: document, index: index, shape: own), index: index)
             );
-        } catch (Exception exception) when (exception is ArgumentException or InvalidOperationException) {
+        } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException)) {
             return new CreationShapeLaw(
                 Contact: "unknown",
                 ContactOmits: [],
@@ -247,12 +246,14 @@ public static partial class CreationShapeLaws {
         var lowered = Lowering(program: unposed);
         var gain = (string.Equals(a: lowered, b: nameof(SdfShapeType.Plane), comparisonType: StringComparison.Ordinal) ? 1f : posed.InstanceDistanceGain(index: 0));
         var stepScale = posed.FieldScopeClamps.Aggregate(seed: posed.StepScale, func: static (smallest, clamp) => MathF.Min(x: smallest, y: clamp.StepScale));
-        for (var instruction = 0; instruction < posed.Instructions.Count; instruction++) {
+
+        for (var instruction = 0; (instruction < posed.Instructions.Count); instruction++) {
             stepScale = MathF.Min(x: stepScale, y: posed.ShapeStepScaleAt(instructionIndex: instruction));
         }
         var distance = (((gain >= ExactGain) && (stepScale >= 1f))
             ? CreationShapeDistance.Exact
             : ((gain > 0f) ? CreationShapeDistance.Bound : CreationShapeDistance.Uncertified));
+
         var (contact, omits) = Contact(authored: authored, own: own, render: unposed);
 
         return new CreationShapeLaw(
@@ -270,11 +271,11 @@ public static partial class CreationShapeLaws {
     }
     private static CreationDocument Replace(CreationDocument document, int index, ShapeDocument shape) =>
         (document with { Shapes = [.. document.Shapes!.Select(selector: (candidate, at) => ((at == index) ? shape : candidate))] });
-
     // The renderer's emission of one shape under the identity stamp, as one instance bounded by its stamp bound.
     private static SdfProgram Render(CreationDocument document, int index) {
         var builder = new SdfProgramBuilder();
         var material = builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One));
+
         var (center, radius) = CreationStampEmitter.ShapeStampBound(document: document, shapeIndex: index, transform: Identity);
 
         _ = builder.BeginInstance(boundCenter: center, boundRadius: radius);
@@ -290,8 +291,12 @@ public static partial class CreationShapeLaws {
         if (authored.Type == SdfSolidPrimitive.Sweep) { return ("omitted (a sweep is not a closed solid)", []); }
 
         var refusals = SolidRefusals(shape: authored).ToList();
+        var domainShape = own;
+        var isFieldBackedJitter = ShapeDomainOps.TrySplitFieldBackedJitter(domain: authored.Domain, subject: authored.Position, outerDomain: out _, jitterOp: out _, innerDomain: out var innerDomain);
 
-        if (!ShapeDomainOps.TryExpand(domain: authored.Domain, frames: out _, refusal: out var fold, subject: authored.Position)) {
+        if (isFieldBackedJitter && (CreationStampEmitter.ContactBlend(document: new CreationDocument(Schema: null, Name: null, Palette: null, Shapes: [authored], Frames: null), shape: authored) == SdfBlendOp.Union)) {
+            domainShape = own with { Domain = ((innerDomain.Count > 0) ? innerDomain : null) };
+        } else if (!ShapeDomainOps.TryExpand(domain: authored.Domain, frames: out _, refusal: out var fold, subject: authored.Position)) {
             refusals.Add(item: $"carries {fold}");
         }
         if (refusals.Count > 0) {
@@ -301,7 +306,7 @@ public static partial class CreationShapeLaws {
         var builder = new SdfProgramBuilder();
         var material = builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One));
 
-        CreationStampEmitter.EmitFixed(builder: builder, document: new CreationDocument(Schema: null, Name: null, Palette: null, Shapes: [own], Frames: null), materialFor: _ => material, transform: FixedIdentity);
+        CreationStampEmitter.EmitFixed(builder: builder, document: new CreationDocument(Schema: null, Name: null, Palette: null, Shapes: [domainShape], Frames: null), materialFor: _ => material, transform: FixedIdentity);
 
         var contact = builder.Build();
 
@@ -331,9 +336,9 @@ public static partial class CreationShapeLaws {
     // was built in, which names nothing in the creation.
     private static string Sentence(Exception exception) {
         var message = exception.Message;
-        var end = message.IndexOf(value: ". ", comparisonType: StringComparison.Ordinal);
-        var sentence = ((end >= 0) ? message[..end] : message.TrimEnd('.'));
-        var parameter = sentence.IndexOf(value: " (Parameter", comparisonType: StringComparison.Ordinal);
+        var end = message.IndexOf(comparisonType: StringComparison.Ordinal, value: ". ");
+        var sentence = ((end >= 0) ? message[..end] : message.TrimEnd(trimChar: '.'));
+        var parameter = sentence.IndexOf(comparisonType: StringComparison.Ordinal, value: " (Parameter");
 
         return InstructionIndex().Replace(input: ((parameter >= 0) ? sentence[..parameter] : sentence), replacement: string.Empty).ReplaceLineEndings(replacementText: " ");
     }
@@ -356,7 +361,7 @@ public static partial class CreationShapeLaws {
         _ => instruction.Op.ToString(),
     };
     private static string Shape(SdfInstruction instruction) {
-        var shape = (SdfShapeType)instruction.Shape;
+        var shape = ((SdfShapeType)instruction.Shape);
         var detail = (instruction.Detail ? "(detail)" : string.Empty);
 
         return shape switch {

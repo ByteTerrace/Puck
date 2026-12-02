@@ -1,3 +1,4 @@
+using System.Buffers;
 using Puck.Abstractions.Collections;
 using Puck.Maths;
 
@@ -5,46 +6,75 @@ namespace Puck.State;
 
 /// <summary>Deterministic discrete queries over immutable topology and caller-owned value spans.</summary>
 public static class BoardQueries {
+    private static readonly MultisetFingerprint EmptyBoardFingerprint = MultisetFingerprint.Empty(
+        seed: 0x5075636B427264UL,
+        stream: 2UL
+    );
+
     // The least fingerprint of the board's values over every element: the same number for every board in one symmetry
     // orbit, so a ring of fingerprints answers repetition up to symmetry. Element 0 is the identity, so this is never
     // more than the board's own fingerprint.
     private static long CanonicalFingerprint(CompiledTopology topology, ReadOnlySpan<long> values) {
+        var count = topology.CellCount;
         var least = ulong.MaxValue;
+        ulong[]? rented = null;
+        var pairs = ((count <= 256)
+            ? stackalloc ulong[count]
+            : (rented = ArrayPool<ulong>.Shared.Rent(minimumLength: count)).AsSpan(length: count, start: 0)
+        );
 
-        for (var element = 0; (element < topology.ElementCount); element++) {
-            // The image board holds value[c] at image(c).
-            var digest = MultisetDigest.Empty;
+        try {
+            for (var element = 0; (element < topology.ElementCount); element++) {
+                // The image board holds value[c] at image(c).
+                for (var cell = 0; (cell < count); cell++) {
+                    pairs[cell] = Pair(
+                        ordinal: topology.Image(
+                            cell: cell,
+                            element: element
+                        ),
+                        value: values[cell]
+                    );
+                }
 
-            for (var cell = 0; (cell < topology.CellCount); cell++) {
-                digest = digest.Add(element: Pair(
-                    ordinal: topology.Image(
-                        cell: cell,
-                        element: element
-                    ),
-                    value: values[cell]
-                ));
+                least = Math.Min(
+                    val1: least,
+                    val2: EmptyBoardFingerprint.AddRange(elements: pairs).Value
+                );
             }
-            least = Math.Min(
-                val1: least,
-                val2: digest.Value
-            );
+        } finally {
+            if (rented is not null) {
+                ArrayPool<ulong>.Shared.Return(array: rented);
+            }
         }
+
         return ((long)least);
     }
     // The board as it stands, through the identity: the canonical fold's identity term.
     private static long Fingerprint(CompiledTopology topology, ReadOnlySpan<long> values) {
-        var digest = MultisetDigest.Empty;
+        var count = topology.CellCount;
+        ulong[]? rented = null;
+        var pairs = ((count <= 256)
+            ? stackalloc ulong[count]
+            : (rented = ArrayPool<ulong>.Shared.Rent(minimumLength: count)).AsSpan(length: count, start: 0)
+        );
 
-        for (var cell = 0; (cell < topology.CellCount); cell++) {
-            digest = digest.Add(element: Pair(
-                ordinal: cell,
-                value: values[cell]
-            ));
+        try {
+            for (var cell = 0; (cell < count); cell++) {
+                pairs[cell] = Pair(
+                    ordinal: cell,
+                    value: values[cell]
+                );
+            }
+
+            return ((long)EmptyBoardFingerprint.AddRange(elements: pairs).Value);
+        } finally {
+            if (rented is not null) {
+                ArrayPool<ulong>.Shared.Return(array: rented);
+            }
         }
-        return ((long)digest.Value);
     }
-    // One (ordinal, value) pair as one element word. A fingerprint is the multiset digest of its cells' pairs, so it
-    // depends only on the set of pairs and not on the order cells are walked.
+    // One (ordinal, value) pair as one element word. A fingerprint is the Schwartz–Zippel multiset fingerprint of its
+    // cells' pairs, so it depends only on the set of pairs and not on the order cells are walked.
     private static ulong Pair(int ordinal, long value) =>
         ((((ulong)ordinal) * SplitMix64.GoldenGamma) ^ ((ulong)value));
     /// <summary>Evaluates a component, boundary, boundary-at or enclosed-at query over the board's member and boundary

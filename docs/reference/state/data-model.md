@@ -341,6 +341,43 @@ row is refused at compile.
 The count is exact for the key it is given. A `hash` of several values can
 collide, so a count keyed by a hash is exact up to a 64-bit collision.
 
+### Window
+
+A **window** row (`StateDomain.Window`) maintains a sliding aggregate over the
+last *capacity* pushed values (or over all values pushed within the last *ticks*
+simulation ticks when `ticks > 0`) in amortised constant time per push. It is
+backed by `Puck.Maths` `SlidingAggregate` stored directly inside the arena's
+cells (`StateWindow`), so journal scopes, rule-group turn undo, hashing,
+checkpoints and replay cover it automatically.
+
+```puck
+row {
+  name: "bestLastTen"
+  kind: "Int"
+  domain: window(capacity: 10, monoid: Max, empty: 0)
+}
+row {
+  name: "damage5s"
+  kind: "Int"
+  domain: window(capacity: 64, monoid: Sum, ticks: 300)
+}
+```
+
+Choose one `WindowMonoid`: `Sum`, `Min`, `Max`, `MinMax`, or `Summary`. Rules
+interact with a window row three ways:
+
+- `push bestLastTen = score` appends a value in amortised O(1), evicting the
+  oldest entry when the window is full (or expired).
+- Reading the row bare (`bestLastTen`) returns its primary aggregate (`Sum`,
+  `Min`, or `Max`); dotted or keyed fields read `count`, `sum`, `min`
+  (`minimum`), `max` (`maximum`), and `mean` (for `Summary` / `MinMax` /
+  `Sum`). An empty window returns `empty` (or `0` for `Sum`, `count` and
+  `mean`).
+- `bestLastTen = 0` clears the window in O(1).
+
+When `ticks > 0`, the row varies with time (`ArenaRowLayout.VariesWithTime`), so
+entries older than `ticks` expire automatically without needing another push.
+
 ### Cell ceilings
 
 Every row has a cell ceiling, so no row can grow without bound:
@@ -352,6 +389,7 @@ Every row has a cell ceiling, so no row can grow without bound:
 | `keysOf` or `cellsOf` | The declared capacity, or 4,096. |
 | `ring` | The ring's capacity. |
 | `tally` | Its table's cells, `StateTally.CellCount` of its capacity. |
+| `window` | Its two-stack header and slots, `StateWindow.CellCount` of its capacity, monoid and tick flag. |
 
 The 4,096 figure is `StateCapacity.MaxCellsPerRow`, which equals the most cells
 a topology can have. An authored capacity can narrow it but never widen it.

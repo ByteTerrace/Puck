@@ -64,19 +64,21 @@ internal sealed record WorldRebuildPreparation(WorldRebuildRequest Request, Prin
                 !delta.TryMergeOver(Revision, next, Live, out var candidate, out var conflicts, out var accepted, out deltaReason)) {
                 failure = deltaReason;
             } else {
+                candidate = WorldDocument.RestorePreferFolderDefaultMachines(candidate: candidate, next: next);
+
                 var kind = WorldDocument.ReloadInstallKindOf(candidate: candidate, live: Live, rows: out var rows);
 
                 reload = new WorldReloadPreparation(Candidate: candidate, Conflicts: conflicts, Kind: kind, Live: Live, Next: next, Revision: Revision, Rows: rows, Validated: false) {
-                    JournalPatch = kind == WorldInstallKind.Nothing ? null : accepted
+                    JournalPatch = ((kind == WorldInstallKind.Nothing) ? null : accepted),
                 };
             }
         }
 
         var reconstructed = System.Diagnostics.Stopwatch.GetTimestamp();
         // The verdict reports the request's wire size; measuring it here keeps the encode off the tick.
-        var requestBytes = ((failure is null) && (request.Delta is not null) && WorldSubmissionCodec.TryEncodeRebuild(request with { Definition = null }, out var encoded, out _))
+        var requestBytes = (((failure is null) && (request.Delta is not null) && WorldSubmissionCodec.TryEncodeRebuild(request with { Definition = null }, out var encoded, out _))
             ? encoded.Length
-            : 0;
+            : 0);
 
         if (failure is null) {
             if (reload is { } prepared) {
@@ -111,9 +113,9 @@ internal sealed record WorldRebuildPreparation(WorldRebuildRequest Request, Prin
             }
         }
 
-        return Op(request: request, failure: failure, admission: admission, reload: reload) with {
+        return Op(admission: admission, failure: failure, reload: reload, request: request) with {
             AdmitMilliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(startingTimestamp: reconstructed).TotalMilliseconds,
-            ReconstructMilliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(startingTimestamp: started, endingTimestamp: reconstructed).TotalMilliseconds,
+            ReconstructMilliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(endingTimestamp: reconstructed, startingTimestamp: started).TotalMilliseconds,
             RequestBytes = requestBytes,
         };
     }
@@ -133,7 +135,6 @@ internal sealed record WorldRebuildPreparation(WorldRebuildRequest Request, Prin
         Request: request
     );
 }
-
 /// <summary>The live rebuilds an authority is preparing off its tick, in submission order. Each is a
 /// <see cref="BackgroundBuild{T}"/> the tick takes at its next drain (<see cref="TryTake"/>), so a finished preparation
 /// enters the buffered ops at a tick boundary exactly as a submission arriving then would.</summary>
@@ -144,7 +145,7 @@ internal sealed class WorldRebuildPreparations {
     private readonly Queue<(WorldRebuildPreparation Preparation, BackgroundBuild<WorldPendingOp.Rebuild> Build)> m_builds = new();
 
     /// <summary>Gets a task that completes once every preparation started so far has finished.</summary>
-    internal Task Completion => Task.WhenAll(m_builds.Select(selector: static entry => (entry.Build.Completion ?? Task.CompletedTask)));
+    internal Task Completion => Task.WhenAll(tasks: m_builds.Select(selector: static entry => (entry.Build.Completion ?? Task.CompletedTask)));
 
     /// <summary>Starts a preparation on the thread pool.</summary>
     /// <param name="preparation">The captured inputs.</param>
@@ -158,7 +159,7 @@ internal sealed class WorldRebuildPreparations {
     /// <param name="op">The prepared op, or one carrying the failure the preparation threw.</param>
     /// <returns>Whether an op was taken.</returns>
     internal bool TryTake([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out WorldPendingOp.Rebuild? op) {
-        if (!m_builds.TryPeek(result: out var head) || !head.Build.TryTake(result: out op, error: out var error)) {
+        if (!m_builds.TryPeek(result: out var head) || !head.Build.TryTake(error: out var error, result: out op)) {
             op = null;
             return false;
         }
