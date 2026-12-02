@@ -112,15 +112,13 @@ public static class BoardCombination {
                 return;
         }
         // Fill and Not are complements (of nothing and of left), so every operation is formed without them first.
-        for (var word = 0; (word < words); word++) {
-            result[word] = operation switch {
-                BoardCombineOp.Copy or BoardCombineOp.Not => left[word],
-                BoardCombineOp.And => (left[word] & right[word]),
-                BoardCombineOp.Or => (left[word] | right[word]),
-                BoardCombineOp.Xor => (left[word] ^ right[word]),
-                BoardCombineOp.AndNot => (left[word] & ~right[word]),
-                _ => 0UL,
-            };
+        switch (operation) {
+            case BoardCombineOp.Copy or BoardCombineOp.Not: left[..words].CopyTo(destination: result); break;
+            case BoardCombineOp.And: Puck.Maths.BitWords.And(destination: result, left: left, right: right); break;
+            case BoardCombineOp.Or: Puck.Maths.BitWords.Or(destination: result, left: left, right: right); break;
+            case BoardCombineOp.Xor: Puck.Maths.BitWords.Xor(destination: result, left: left, right: right); break;
+            case BoardCombineOp.AndNot: Puck.Maths.BitWords.AndNot(destination: result, left: left, right: right); break;
+            default: result.Clear(); break;
         }
         if (operation is BoardCombineOp.Fill or BoardCombineOp.Not) {
             Puck.Maths.BitWords.Complement(members: topology.CellCount, words: result);

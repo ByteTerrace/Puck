@@ -121,15 +121,15 @@ public sealed class BitmapIndex {
         result.Clear();
         if (count <= (Width - count)) {
             for (var plane = first; (plane < (first + count)); plane++) {
-                Or(into: result, source: m_planes.AsSpan(start: (plane * words), length: words));
+                BitWords.Or(destination: result, left: result, right: m_planes.AsSpan(start: (plane * words), length: words));
             }
         } else {
             for (var plane = 0; (plane < Width); plane++) {
                 if ((plane < first) || (plane >= (first + count))) {
-                    Or(into: result, source: m_planes.AsSpan(start: (plane * words), length: words));
+                    BitWords.Or(destination: result, left: result, right: m_planes.AsSpan(start: (plane * words), length: words));
                 }
             }
-            Or(into: result, source: m_outliers);
+            BitWords.Or(destination: result, left: result, right: m_outliers);
             BitWords.Complement(members: Lanes, words: result);
         }
         if (m_outlierCount == 0) {
@@ -164,12 +164,6 @@ public sealed class BitmapIndex {
             ? (0, 0)
             : ((int)(from - windowLower), ((int)(to - from) + 1)));
     }
-    private static void Or(Span<ulong> into, ReadOnlySpan<ulong> source) {
-        for (var word = 0; (word < into.Length); word++) {
-            into[word] |= source[word];
-        }
-    }
-
     private bool InWindow(long value, out int plane) {
         // Unsigned modular distance from the window's start: inside exactly when below the width, whatever the sign.
         var offset = unchecked((ulong)value - (ulong)Lower);

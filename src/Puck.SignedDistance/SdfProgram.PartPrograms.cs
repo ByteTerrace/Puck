@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 
 namespace Puck.SignedDistance;
@@ -106,7 +107,7 @@ public sealed partial class SdfProgram {
 
         var program = new List<PartLeafPlan>();
         var placement = new List<PartBinding>();
-        var signature = new List<uint>();
+        using var signature = ScratchContext.OfThread.List<uint>();
         var cursor = (instance.First + 1);
         var end = (instance.End - 1);
 
