@@ -139,21 +139,37 @@ public sealed partial class SdfProgram {
             );
         }
     }
-    private bool TryCompileRigidSegment(in BoundRecord segment, List<RigidLeafPlan> leaves, out int dynamicSlot) {
-        // AnalyzeBounds may split at an instance boundary even without a ResetPoint. Such a boundary deliberately
-        // preserves point-state carry into the following segment, while the direct plan is state-free; keep it generic.
-        if (
-            (segment.End < InstructionRows.Length) &&
-            (InstructionRows[segment.End].Op != SdfOp.ResetPoint)
-        ) {
-            dynamicSlot = NoDynamicTransformSlot;
+    private bool TryCompileRigidSegment(in BoundRecord segment, List<RigidLeafPlan> leaves, out int dynamicSlot, out int tailCount) {
+        dynamicSlot = NoDynamicTransformSlot;
+        tailCount = 0;
 
+        // The walk leaves the generic interpreter's chain state (the point, the distance scale, the slot) as the segment
+        // found it. AnalyzeBounds splits at an instance boundary without a ResetPoint, which carries that state into the
+        // next segment, so the plan admits a segment only when nothing reads it before the next ResetPoint or the program's
+        // end. A PushField reads none of it: it saves and reseeds the field, never the point.
+        var next = segment.End;
+
+        while (
+            (next < InstructionRows.Length) &&
+            (SdfFieldOps.RigidPlanOf(value: InstructionRows[next].Op) == SdfRigidPlanAction.PushField)
+        ) {
+            next++;
+        }
+
+        if (
+            (next < InstructionRows.Length) &&
+            (SdfFieldOps.RigidPlanOf(value: InstructionRows[next].Op) != SdfRigidPlanAction.ResetPoint)
+        ) {
             return false;
         }
 
         var firstLeaf = leaves.Count;
         var commonDynamicSlot = int.MinValue;
         var chainDynamicSlot = NoDynamicTransformSlot;
+        // The first instruction of the scope run after the segment's last leaf, and the chain slot the generic loop reads
+        // there; -1 while no scope op has been seen.
+        var tailFirst = -1;
+        var tailSlot = NoDynamicTransformSlot;
         // The pose since the chain's reset, or since its fold run's last fold. The run is the instructions from its first
         // fold through its last, which may interleave the Translate/Rotate/identity-Scale ops a domain emits around each
         // fold (the shader executes the run as written); the pose before it is the prefix.
