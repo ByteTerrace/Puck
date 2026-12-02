@@ -194,7 +194,7 @@ public sealed partial class SdfFieldDeviceLawTests {
         // the rigid walk and the generic loop: a rigid chain hands its slot to its tail's pop, a generic chain carries its
         // own, and a static rigid chain after a generic one hands no slot, so its pop reads no lane. Each morph instance
         // opens with its outer scope's lone push, which joins the entry after it as that rigid plan's head; the first
-        // instance's push stands before a bounded chain, a plan of its head alone.
+        // instance's push joins a chain that would otherwise be bounded, and the joined entry evaluates always.
         // A rotation after a stretch is what keeps a chain on the generic loop: the plan's pose cannot carry it.
         var stretch = new Vector3(x: 1f, y: 1.4f, z: 1f);
         var turn = Slots[2].Orientation;

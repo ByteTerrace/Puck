@@ -392,8 +392,8 @@ public sealed partial class SdfProgram {
 
         if ((headCount > RigidPlanMaxHead) || (tailCount > RigidPlanTailMask)) { return false; }
 
-        // A segment that composes no leaf (an instance's lone leading PushField before a bounded entry, or a reset whose
-        // chain holds no shape) runs only its head: the chain state it would set is dead by the check above. It takes no
+        // A segment that composes no leaf (pushes whose joined entry holds no shape, or a reset whose chain holds none)
+        // runs only its head: the chain state it would set is dead by the check above. It takes no
         // tail, since a tail runs with the leaves' slot as its chain slot and a leafless plan has none to hand it; any
         // other tail's chain must ride the leaves' slot.
         if (leaves.Count == firstLeaf) { return (tailFirst < 0); }

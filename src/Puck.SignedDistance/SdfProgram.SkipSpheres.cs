@@ -44,13 +44,27 @@ public sealed partial class SdfProgram {
         // never straddles two instances (or an instance and the WORLD set), so the instance table below can express
         // "this instance owns segments [a, b)" as a plain contiguous directory range. The next segment's leading
         // ResetPoint rebuilds every piece of chain state a segment skip leaves stale.
+        //
+        // An entry of scope pushes alone (an instance's leading PushFields, split off before its first ResetPoint) joins
+        // the entry after it of the same owner, which the rigid plan then opens as its head (IsRigidHead). The pushes
+        // leave the running field at the far distance, and no skip sphere skips against it (its clearance is the far
+        // distance plus its radius), so the entry after them was always evaluated: the joined entry is too (mode None),
+        // runs the same instructions in the same order, and the walk visits one entry in place of two. Joining before
+        // the sphere merge below keeps the entries after that one bounded.
         foreach (var (segmentStart, segmentEnd) in ranges) {
-            segments.Add(item: AnalyzeSegment(
+            var segment = AnalyzeSegment(
                 segmentStart: segmentStart,
                 segmentEnd: segmentEnd,
                 instanceIndex: instructionOwners[segmentStart],
                 shapeBounds: shapeBounds
-            ));
+            );
+
+            if ((segments.Count > 0) && (segments[^1].InstanceIndex == segment.InstanceIndex) && IsRigidHead(first: segments[^1].Instruction, end: segments[^1].End)) {
+                segments[^1] = (segments[^1] with { End = segment.End });
+                continue;
+            }
+
+            segments.Add(item: segment);
         }
 
         // Merge consecutive skippable segments into fewer, wider directory entries — every map() call pays one test
@@ -351,31 +365,14 @@ public sealed partial class SdfProgram {
 
         return boundaries;
     }
-    // AnalyzeBounds' merge rules: `current` is the earlier (lower-index) segment, `next` the one immediately after it.
-    //
-    // An entry that only opens scopes (an instance's leading PushFields, which SegmentRanges splits off before its first
-    // ResetPoint) joins an always-evaluated entry of the same owner after it, so the rigid plan carries the opens as that
-    // entry's head (IsRigidHead). Both entries always evaluate, and the merged one runs the same instructions in the same
-    // order, so the field is unchanged and the walk visits one entry in place of two. An open never joins a bounded entry:
-    // a skip of the merged entry would jump the push.
+    // AnalyzeBounds' merge rule: `current` is the earlier (lower-index) segment, `next` the one immediately after it.
     //
     // Two bounded segments of one owner merge when their spheres share a frame (both static, or both dynamic on one slot,
     // whose centers are offsets the same slot position moves) and the sphere enclosing both is no wider than their radii
     // summed, which holds exactly when the two spheres touch or overlap. A sample outside the merged sphere, or inside
     // both members, then pays one directory test in place of two; only a sample inside the merged sphere but outside a
     // member tests that member's shapes needlessly, and the bound keeps that region to two touching spheres' enclosure.
-    private bool TryMergeAdjacentSegments(in BoundRecord current, in BoundRecord next, out BoundRecord merged) {
-        if (
-            (current.InstanceIndex == next.InstanceIndex) &&
-            (BoundModeNone == current.Mode) &&
-            (BoundModeNone == next.Mode) &&
-            IsRigidHead(first: current.Instruction, end: current.End)
-        ) {
-            merged = current with { End = next.End };
-
-            return true;
-        }
-
+    private static bool TryMergeAdjacentSegments(in BoundRecord current, in BoundRecord next, out BoundRecord merged) {
         var (mergedCenter, mergedRadius) = VectorFunctions.EncloseSpheres(
             centerA: current.Center,
             radiusA: current.Radius,
