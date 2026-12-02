@@ -238,6 +238,7 @@ public sealed class WorldNameRegistryLawTests {
             actual: File.ReadAllText(path: path).ReplaceLineEndings(replacementText: "\n")
         );
     }
+
     private sealed record Probe(
         string Arbitrary,
         IReadOnlyList<string> Items,
@@ -246,21 +247,20 @@ public sealed class WorldNameRegistryLawTests {
         [property: DocumentName(WorldNameKind.State, WorldNameRole.Names)] string Destination,
         [property: DocumentText("display text")] string Caption
     );
-
     private sealed record Conflicting([property: DocumentName(WorldNameKind.State, WorldNameRole.Names), DocumentText("literal text")] string Value);
 
     [Fact]
     public void LiteralTextCannotMaskANamePosition() {
-        Assert.Throws<InvalidOperationException>(() => WorldNameRegistry.Describe(new WorldModelMember(
+        Assert.Throws<InvalidOperationException>(() => WorldNameRegistry.Describe(model: new WorldModelMember(
             "value", typeof(string), typeof(Conflicting), nameof(Conflicting.Value), WorldModelAccess.Read | WorldModelAccess.Write)));
     }
-
     [Fact]
     public void EveryStringPositionRequiresAnExplicitMeaning() {
-        var properties = typeof(Probe).GetProperties().Select(property => WorldNameRegistry.Describe(new WorldModelMember(
+        var properties = typeof(Probe).GetProperties().Select(selector: property => WorldNameRegistry.Describe(model: new WorldModelMember(
             property.Name, property.PropertyType, typeof(Probe), property.Name, WorldModelAccess.Read | WorldModelAccess.Write))).ToArray();
-        Assert.Equal(["Arbitrary", "Items", "Map", "Nested"], properties.Where(WorldNameRegistry.IsUncovered).Select(property => property.Member));
-        Assert.Equal(WorldNameKind.State, properties.Single(property => property.Member == nameof(Probe.Destination)).NameField!.Kind);
+
+        Assert.Equal(["Arbitrary", "Items", "Map", "Nested"], properties.Where(predicate: WorldNameRegistry.IsUncovered).Select(selector: property => property.Member));
+        Assert.Equal(WorldNameKind.State, properties.Single(predicate: property => (property.Member == nameof(Probe.Destination))).NameField!.Kind);
     }
     [Fact]
     public void AFoldsFamilyAndItsBodysReadsAreBothVisited() {
@@ -410,7 +410,7 @@ public sealed class WorldNameRegistryLawTests {
         Assert.Equal(actual: module["rules"]![0]!["gate"]!["state"]!.GetValue<string>(), expected: "$distance:body:0:body:1");
         Assert.Equal(actual: module["rules"]![0]!["gate"]!["comparandState"]!.GetValue<string>(), expected: "twin$body");
         Assert.Equal(actual: module["rules"]![0]!["effects"]![0]!["state"]!.GetValue<string>(), expected: "twin$max");
-        Assert.Equal(actual: module["rules"]![0]!["effects"]![0]!["expression"]!.GetValue<string>(), expected: "`$reduce:max:twin$max` + `twin$body`");
+        Assert.Equal(actual: module["rules"]![0]!["effects"]![0]!["expression"]!.GetValue<string>(), expected: "$reduce:max:twin$max + `twin$body`");
     }
     // Every channel a reserved spelling names is read by its grammar, so none falls to reading every argument as a
     // name — which would rename the engine's words.

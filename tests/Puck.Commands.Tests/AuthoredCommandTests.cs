@@ -11,9 +11,9 @@ public sealed class AuthoredCommandTests {
         Check: (string value, out string canonical) => {
             canonical = (values.FirstOrDefault(predicate: candidate => string.Equals(a: candidate, b: value, comparisonType: StringComparison.OrdinalIgnoreCase)) ?? value);
 
-            return values.Contains(value: value, comparer: StringComparer.OrdinalIgnoreCase)
+            return (values.Contains(value: value, comparer: StringComparer.OrdinalIgnoreCase)
                 ? null
-                : "is no choice";
+                : "is no choice");
         },
         Default: fallback,
         Kind: "choice",
@@ -80,7 +80,7 @@ public sealed class AuthoredCommandTests {
     }
     [Fact]
     public void AnAuthoredCommandAnswersEverywhereAVerbIsLookedUp() {
-        var (registry, probe) = Registry(Command("gx.say", [Text(name: "who", fallback: "kim")], "probe.say {who}"));
+        var (registry, probe) = Registry(Command("gx.say", [Text(fallback: "kim", name: "who")], "probe.say {who}"));
 
         Assert.Equal(actual: registry.BuildHelpText(namesOnly: true, prefix: "gx."), expected: "gx.say");
         Assert.Contains(actualString: registry.Submit(line: "help gx.").Output, expectedSubstring: "Usage: gx.say [who:text=kim]");
@@ -122,7 +122,7 @@ public sealed class AuthoredCommandTests {
         );
 
         Assert.Contains(collection: errors, filter: error => error.Contains(value: "'probe.say' takes the name of the engine verb 'probe.say'", comparisonType: StringComparison.Ordinal));
-        Assert.Contains(collection: errors, filter: error => error.Contains(value: "'gx.secret' line 1 calls 'probe.secret', which answers the operator alone", comparisonType: StringComparison.Ordinal));
+        Assert.Contains(collection: errors, filter: error => error.Contains(value: "'gx.secret' line 1 calls 'probe.secret', which is an operator verb", comparisonType: StringComparison.Ordinal));
         Assert.Contains(collection: errors, filter: error => error.Contains(value: "'gx.hidden' line 1 calls 'probe.hidden', which is not bindable", comparisonType: StringComparison.Ordinal));
         Assert.Contains(collection: errors, filter: error => error.Contains(value: "'gx.unknown' line 1 calls 'probe.nothing', which no registered verb", comparisonType: StringComparison.Ordinal));
         Assert.Contains(collection: errors, filter: error => error.Contains(value: "'gx.a' calls itself: gx.a -> gx.b -> gx.a", comparisonType: StringComparison.Ordinal));
@@ -147,7 +147,7 @@ public sealed class AuthoredCommandTests {
             slot: 2
         );
 
-        Assert.Contains(actualString: registry.Submit(line: "gx.secret").Output, expectedSubstring: "answers the operator alone");
+        Assert.Contains(actualString: registry.Submit(line: "gx.secret").Output, expectedSubstring: "an operator verb");
         Assert.Contains(actualString: registry.Submit(line: "gx.hidden").Output, expectedSubstring: "is not bindable");
         Assert.Equal(actual: probe.SecretRuns, expected: 0);
 
@@ -193,7 +193,7 @@ public sealed class AuthoredCommandTests {
     [Fact]
     public void ATypedOrBoundAuthoredCommandRunsOnTheTickUnderItsCallersPrincipal() {
         var (registry, probe) = Registry(
-            Command("gx.sim", [Text(name: "word", fallback: "tick")], "probe.sim {word}", "probe.say {word}"),
+            Command("gx.sim", [Text(fallback: "tick", name: "word")], "probe.sim {word}", "probe.say {word}"),
             Command("gx.other", [], "probe.say other")
         );
         var router = new InputRouter(
@@ -306,7 +306,7 @@ public sealed class AuthoredCommandTests {
     public void AuthoredIdsStopAtTheSixteenBitCeiling() {
         var probe = Registry().Registry;
         var room = ((ushort.MaxValue + 1) - probe.CommandCount);
-        var commands = Enumerable.Range(start: 0, count: (room + 1)).Select(selector: index => Command($"gx.c{index}", [], "probe.say")).ToArray();
+        var commands = Enumerable.Range(count: (room + 1), start: 0).Select(selector: index => Command($"gx.c{index}", [], "probe.say")).ToArray();
         var set = new AuthoredCommandSet(commands: commands);
 
         probe.UseAuthoredCommands(source: _ => set);
@@ -317,7 +317,6 @@ public sealed class AuthoredCommandTests {
 
         Assert.Throws<InvalidOperationException>(testCode: () => probe.TryGetId(id: out _, name: $"gx.c{room}"));
     }
-    [Theory]
     [InlineData("go", "probe.say", "a name is a namespaced token")]
     [InlineData("gx.go", "{who} hi", "the verb is literal text")]
     [InlineData("gx.go", "probe.say {nobody}", "names {nobody}, which is no declared parameter")]
@@ -327,6 +326,7 @@ public sealed class AuthoredCommandTests {
     [InlineData("gx.go", "# note {who}", "is a comment")]
     [InlineData("gx.go", "probe.say {who}\nquit", "carries a control character")]
     [InlineData("gx.go", "probe.say plain", "parameter 'who' appears in no line")]
+    [Theory]
     public void AMalformedCommandIsRefusedByName(string name, string line, string expected) {
         var errors = new List<string>();
 
@@ -342,14 +342,14 @@ public sealed class AuthoredCommandTests {
             help: null,
             lines: [],
             name: "gx.go",
-            parameters: [Text(name: "a", fallback: "x"), Text(name: "b"), Text(name: "a"), Text(name: "9bad"), Choice("c", "zz", "yes")]
+            parameters: [Text(fallback: "x", name: "a"), Text(name: "b"), Text(name: "a"), Text(name: "9bad"), Choice("c", "zz", "yes")]
         ));
         Assert.Null(@object: AuthoredCommand.TryCreate(
             errors: errors,
             help: null,
-            lines: [.. Enumerable.Repeat(element: "probe.say", count: (AuthoredCommand.MaxLines + 1))],
+            lines: [.. Enumerable.Repeat(count: (AuthoredCommand.MaxLines + 1), element: "probe.say")],
             name: "gx.many",
-            parameters: [.. Enumerable.Range(start: 0, count: (AuthoredCommand.MaxParameters + 1)).Select(selector: index => Text(name: $"p{index}", fallback: "x"))]
+            parameters: [.. Enumerable.Range(count: (AuthoredCommand.MaxParameters + 1), start: 0).Select(selector: index => Text(fallback: "x", name: $"p{index}"))]
         ));
 
         foreach (var expected in new[] {

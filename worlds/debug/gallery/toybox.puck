@@ -46,7 +46,7 @@ function toyboxLibrary(home) = [$"{home}../cartridges/deck", $"{home}../../../ro
 // end of the hall resumes, from the frame it stood on, as the player walks toward it. A body more than `toyboxBehind`
 // behind a screen's face does not attend it: the stations stand with their backs to the outer walls, so that is a body
 // outside the building, which sees no picture of that gallery. Both take the frame's scale.
-let toyboxAttention = 40
+let toyboxAttention = 60
 let toyboxBehind = 2
 
 template galleryToybox(frame, home = "") {
