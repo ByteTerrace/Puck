@@ -2123,7 +2123,9 @@ paired arithmetic. Carry author-facing parameters through
   the primitive's reach, its field ops and its blend halo, or the bake clips the
   geometry at the sphere.
 - **A field scope is a real per-sample cost.** Scoped segments skip the segment
-  early-out and rigid planning. Never wrap one primitive in a scope for its
+  early-out, every push saves the whole running field, and every pop runs
+  through the generic loop even where the rigid plan carries the chain around
+  it (as the plan's head and tail). Never wrap one primitive in a scope for its
   Lipschitz factor; make the primitive 1-Lipschitz. Scope clamps
   (`SdfProgram.FieldScopeClamps`, `world.budget`) are field bounds, not measured
   GPU cost.

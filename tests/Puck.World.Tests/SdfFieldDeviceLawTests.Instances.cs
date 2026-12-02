@@ -105,11 +105,16 @@ public sealed partial class SdfFieldDeviceLawTests {
             userMessage: $"{backend}: {failures.Count} of {legs.Count} masked walk(s) disagree with their instance alone:{Environment.NewLine}{string.Join(separator: Environment.NewLine, values: failures)}"
         );
     }
+    // The lane a morph pop reads, and each slot's value in it: distinct per slot, so a pop that reads another slot's lane
+    // composes with another weight.
+    private const int MorphLane = 1;
+    private static readonly float[] MorphLanes = [0.25f, 0.5f, 0.75f];
+
     // The dynamic transforms: three rows a slot, its position, its orientation and its lanes.
-    private static Vector4[] Transforms() => [.. Slots.SelectMany(selector: static slot => new[] {
-        new Vector4(value: slot.Position, w: 0f),
-        new Vector4(x: slot.Orientation.X, y: slot.Orientation.Y, z: slot.Orientation.Z, w: slot.Orientation.W),
-        Vector4.Zero,
+    private static Vector4[] Transforms() => [.. Slots.Select(selector: static (slot, index) => (slot, index)).SelectMany(selector: static pair => new[] {
+        new Vector4(value: pair.slot.Position, w: 0f),
+        new Vector4(x: pair.slot.Orientation.X, y: pair.slot.Orientation.Y, z: pair.slot.Orientation.Z, w: pair.slot.Orientation.W),
+        new Vector4(x: 0f, y: MorphLanes[pair.index], z: 0f, w: 0f),
     })];
     // Every leg: each instance of each program selected alone, then each program with every instance selected as its
     // red leg against its first instance.
@@ -175,6 +180,37 @@ public sealed partial class SdfFieldDeviceLawTests {
                 .RepeatLimited(limit: new Vector3(x: 1f, y: 0f, z: 0f), spacing: new Vector3(x: 0.3f, y: 1f, z: 1f)).Translate(offset: new Vector3(x: 0f, y: 0.05f, z: 0f))
                 .Rotate(rotation: Slots[0].Orientation).Box(halfExtents: new Vector3(x: 0.1f, y: 0.15f, z: 0.12f), material: m, round: 0.02f)),
         ]);
+        // Morph pops whose weight is the lane of the scope's last chain's slot, as the chains around the pop move between
+        // the rigid walk and the generic loop: a rigid chain hands its slot to its tail's pop, a generic chain carries its
+        // own, and a static rigid chain after a generic one hands no slot, so its pop reads no lane. Each morph instance
+        // opens with its outer scope's lone push, which joins the entry after it as that rigid plan's head; the first
+        // instance's push stands before a bounded chain, a plan of its head alone.
+        var stretch = new Vector3(x: 1f, y: 1.4f, z: 1f);
+
+        yield return ("morph-pops", [
+            new SdfInstanceSpec(Emit: (b, m, _) => b.BeginInstance(boundCenter: Vector3.Zero, boundRadius: 1.5f).PushField()
+                .ResetPoint().Translate(offset: new Vector3(x: 0.4f, y: 0.4f, z: 0f)).Sphere(material: m, radius: 0.3f)
+                .ResetPoint().Translate(offset: new Vector3(x: -0.4f, y: -0.3f, z: 0.1f)).Rotate(rotation: Slots[0].Orientation).Box(halfExtents: plate, material: m, round: 0.05f)
+                .PopField().EndInstance()),
+            MorphPop(baseOffset: new Vector3(x: -0.5f, y: 0f, z: 0f), readSlot: 0, chains: [
+                (b, m, posed) => Ride(b: b, posed: posed, slot: 0).Translate(offset: new Vector3(x: 0.05f, y: 0f, z: 0f)).Rotate(rotation: Slots[1].Orientation).Box(halfExtents: plate, material: m, round: 0.05f),
+            ]),
+            MorphPop(baseOffset: new Vector3(x: 0.5f, y: 0f, z: 0f), readSlot: 1, chains: [
+                (b, m, posed) => Ride(b: b, posed: posed, slot: 1).Scale(scale: stretch).Box(halfExtents: plate, material: m, round: 0.05f),
+            ]),
+            MorphPop(baseOffset: new Vector3(x: 0f, y: -0.5f, z: 0f), readSlot: 2, chains: [
+                (b, m, posed) => Ride(b: b, posed: posed, slot: 0).Translate(offset: new Vector3(x: 0f, y: 0.05f, z: 0f)).Sphere(material: m, radius: 0.3f),
+                (b, m, posed) => Ride(b: b, posed: posed, slot: 2).Scale(scale: stretch).Box(halfExtents: plate, material: m, round: 0.05f),
+            ]),
+            MorphPop(baseOffset: new Vector3(x: 0f, y: 0.5f, z: 0f), readSlot: 0, chains: [
+                (b, m, posed) => Ride(b: b, posed: posed, slot: 2).Scale(scale: stretch).Sphere(material: m, radius: 0.3f),
+                (b, m, posed) => Ride(b: b, posed: posed, slot: 0).Translate(offset: new Vector3(x: -0.05f, y: 0f, z: 0f)).Rotate(rotation: Slots[2].Orientation).Box(halfExtents: plate, material: m, round: 0.05f),
+            ]),
+            MorphPop(baseOffset: new Vector3(x: 0f, y: 0f, z: 0.5f), readSlot: null, chains: [
+                (b, m, posed) => Ride(b: b, posed: posed, slot: 1).Scale(scale: stretch).Sphere(material: m, radius: 0.35f),
+                (b, m, _) => b.Translate(offset: new Vector3(x: 0.1f, y: 0f, z: 0.2f)).Box(halfExtents: plate, material: m, round: 0.05f),
+            ]),
+        ]);
         yield return ("beside-a-warp", [
             Static(center: new Vector3(x: -0.45f, y: 0f, z: 0f), radius: 0.6f, emit: (b, m) => b.Translate(offset: new Vector3(x: -0.45f, y: 0f, z: 0f)).Box(halfExtents: plate, material: m, round: 0.05f)),
             Dynamic(slot: 1, radius: 0.6f, emit: (b, m) => b.Box(halfExtents: plate, material: m, round: 0.05f)),
@@ -220,6 +256,27 @@ public sealed partial class SdfFieldDeviceLawTests {
                     .Translate(offset: Slots[slot].Position).Rotate(rotation: Slots[slot].Orientation), arg2: m)).EndInstance()
                 : b.DynamicInstance(boundOffset: Vector3.Zero, boundRadius: radius, slot: slot,
                     emit: instance => Close(instance: emit(arg1: Open(instance: instance).TransformDynamic(slot: slot), arg2: m))));
+        }
+    );
+    // A chain riding a slot: on the device the slot's transform; in the reference, the translation and rotation it holds.
+    private static SdfProgramBuilder Ride(SdfProgramBuilder b, bool posed, int slot) => (posed
+        ? b.Translate(offset: Slots[slot].Position).Rotate(rotation: Slots[slot].Orientation)
+        : b.TransformDynamic(slot: slot));
+    // A static instance of two scopes: an outer union scope (its lone leading push), a base sphere, then a morph scope of
+    // the chains, each from its own reset, whose pop weighs the lane of readSlot, the slot the generic walk's chain holds
+    // at the pop (none for a static last chain). The reference reads every lane as zero, so it carries that weight in the
+    // morph's thresholds instead: from -w to 1 - w answers w at a zero lane, where the device's 0 to 1 answers the lane.
+    private static SdfInstanceSpec MorphPop(Vector3 baseOffset, int? readSlot, Func<SdfProgramBuilder, int, bool, SdfProgramBuilder>[] chains) => new(
+        Emit: (b, m, posed) => {
+            var weight = ((readSlot is { } slot) ? MorphLanes[slot] : 0f);
+
+            _ = b.BeginInstance(boundCenter: Vector3.Zero, boundRadius: 2.5f).PushField().ResetPoint().Translate(offset: baseOffset).Sphere(material: m, radius: 0.3f)
+                .PushFieldMorph(from: (posed ? -weight : 0f), laneIndex: MorphLane, to: (posed ? (1f - weight) : 1f));
+            foreach (var chain in chains) {
+                _ = chain(arg1: b.ResetPoint(), arg2: m, arg3: posed);
+            }
+
+            return b.PopField().PopField().EndInstance();
         }
     );
     // A program of the instances, each with a material of its own, or of the selected one alone with the material it has

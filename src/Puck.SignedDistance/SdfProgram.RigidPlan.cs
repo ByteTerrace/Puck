@@ -40,6 +40,7 @@ public sealed partial class SdfProgram {
                 tailCount: out var tailCount
             )) {
                 segmentPlans[segmentIndex] = new RigidSegmentPlan(
+                    Planned: true,
                     FirstLeaf: firstLeaf,
                     LeafCount: (leaves.Count - firstLeaf),
                     DynamicSlot: dynamicSlot,
@@ -167,17 +168,6 @@ public sealed partial class SdfProgram {
         headCount = 0;
         tailCount = 0;
 
-        // The segment's leading opens are its head (an instance's first PushField, merged into the entry after it by
-        // TryMergeAdjacentSegments, or left alone before a bounded one). The head's count shares the directory lane with
-        // the tail's, so each fits its field.
-        var bodyFirst = segment.Instruction;
-
-        while ((bodyFirst < segment.End) && IsRigidHead(first: bodyFirst, end: (bodyFirst + 1))) {
-            bodyFirst++;
-        }
-
-        if ((bodyFirst - segment.Instruction) > RigidPlanMaxHead) { return false; }
-
         // The walk leaves the generic interpreter's chain state (the point, the distance scale, the slot) as the segment
         // found it. AnalyzeBounds splits at an instance boundary without a ResetPoint, which carries that state into the
         // next segment, so the plan admits a segment only when nothing reads it before the next ResetPoint or the program's
@@ -217,7 +207,7 @@ public sealed partial class SdfProgram {
         var shapeSinceFold = false;
         var scaledSinceFold = false;
 
-        for (var index = bodyFirst; (index < segment.End); index++) {
+        for (var index = segment.Instruction; (index < segment.End); index++) {
             var instruction = InstructionRows[index];
             var action = SdfFieldOps.RigidPlanOf(value: instruction.Op);
 
@@ -337,12 +327,20 @@ public sealed partial class SdfProgram {
 
                         break;
                     }
+                case SdfRigidPlanAction.PushField when ((leaves.Count == firstLeaf) && (tailFirst < 0)): {
+                        // A push before the segment's first leaf joins its head, which mapCore opens before the leaves. A
+                        // push carries no operand, reads no chain state and moves no point, and the point ops around it
+                        // read and write no field, so it commutes with every op before the first leaf: opening it first
+                        // leaves the field the generic walk leaves.
+                        headCount++;
+                        break;
+                    }
                 case SdfRigidPlanAction.PushField:
                 case SdfRigidPlanAction.PopField: {
                         // A scope op after the segment's last leaf opens its tail, which mapCore runs through the generic
                         // loop once the leaves have composed into the running field as the generic walk composes them.
                         // The generic Push and Pop then read what they read in the generic walk: the field, the scope
-                        // stack, and (a morph pop's lane) the chain's slot. A scope op before a leaf stays generic.
+                        // stack, and (a morph pop's lane) the chain's slot. A pop before a leaf stays generic.
                         if (tailFirst < 0) {
                             tailFirst = index;
                             tailSlot = chainDynamicSlot;
@@ -357,34 +355,30 @@ public sealed partial class SdfProgram {
             }
         }
 
-        headCount = (bodyFirst - segment.Instruction);
         tailCount = ((tailFirst < 0)
             ? 0
             : (segment.End - tailFirst)
         );
 
-        // A segment of opens alone (an instance's leading PushField before a bounded entry) is all head: the walk runs it
-        // and composes no leaf. Any other segment needs a leaf, since a tail runs with the leaves' slot as its chain slot
-        // and a leafless one has no slot of its own to hand it. That slot must be the tail chain's.
-        if (leaves.Count == firstLeaf) {
-            if ((headCount == 0) || (bodyFirst != segment.End)) { return false; }
+        if ((headCount > RigidPlanMaxHead) || (tailCount > RigidPlanTailMask)) { return false; }
 
-            return true;
-        }
-        if (((tailFirst >= 0) && (tailSlot != commonDynamicSlot)) || (tailCount > RigidPlanTailMask)) { return false; }
+        // A segment that composes no leaf (an instance's lone leading PushField before a bounded entry, or a reset whose
+        // chain holds no shape) runs only its head: the chain state it would set is dead by the check above. It takes no
+        // tail, since a tail runs with the leaves' slot as its chain slot and a leafless plan has none to hand it; any
+        // other tail's chain must ride the leaves' slot.
+        if (leaves.Count == firstLeaf) { return (tailFirst < 0); }
+        if ((tailFirst >= 0) && (tailSlot != commonDynamicSlot)) { return false; }
 
         dynamicSlot = commonDynamicSlot;
 
         return true;
     }
 
-    // A segment either maps to a rigid plan (IsPlanned) or stays on the generic interpreter. A plan runs its HeadCount
-    // leading PushFields, then its contiguous leaf run, then its TailCount ending scope instructions through the generic
-    // loop. DynamicSlot is shared by the run (NoDynamicTransformSlot when static); requiring one slot lets mapCore hoist
-    // the per-frame bone transform once for every coalesced primitive in that segment.
-    private readonly record struct RigidSegmentPlan(int FirstLeaf, int LeafCount, int DynamicSlot, int HeadCount, int TailCount) {
-        public bool IsPlanned => ((LeafCount > 0) || (HeadCount > 0));
-    }
+    // A segment either maps to a rigid plan (Planned) or stays on the generic interpreter (the default). A plan opens its
+    // HeadCount PushFields, then composes its contiguous leaf run, then runs its TailCount ending scope instructions
+    // through the generic loop. DynamicSlot is shared by the run (NoDynamicTransformSlot when static); requiring one slot
+    // lets mapCore hoist the per-frame bone transform once for every coalesced primitive in that segment.
+    private readonly record struct RigidSegmentPlan(bool Planned, int FirstLeaf, int LeafCount, int DynamicSlot, int HeadCount, int TailCount);
     // A leaf slot: the pose after any fold run, the prefix before it, and the chain's distance factor. An extended leaf
     // is followed by an extension slot, the same record with IsExtension set.
     private readonly record struct RigidLeafPlan(int ShapeInstruction, SdfChainPose Pose, SdfChainPose Prefix, float DistanceScale, Vector3 BoundCenter,

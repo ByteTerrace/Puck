@@ -1265,7 +1265,7 @@ public sealed partial class SdfProgram {
         for (var index = 0; (index < segments.Count); index++) {
             var record = segments[index];
 
-            if (rigidSegments[index].IsPlanned) {
+            if (rigidSegments[index].Planned) {
                 record = record with { Mode = record.Mode | SegmentRigidPlanFlag };
             }
 

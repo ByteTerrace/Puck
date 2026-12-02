@@ -4175,6 +4175,12 @@ plans its bake groups as the bake does (`SdfMeshBakeGroup.Plan`), and finds
 each group's mesh by its geometry under a bake identity. It never bakes and
 never writes the store, so it reads a store a running World owns.
 
+Its header also reads the rest scene's program as `mapCore` walks it: the
+segment directory's entries, how many a skip sphere bounds, how many carry a
+rigid-leaf plan and how many run the generic loop, then the most common
+instruction patterns of the generic entries. A `--group` that matches nothing
+reads that line alone, with no bake.
+
 - `--build <dir>` names the World build whose boot stored the meshes (the
   directory of its `Puck.World.dll`); the identity is that build's assemblies'
   and bake kernels'. Absent, it is this CLI's own build, which matches a World
