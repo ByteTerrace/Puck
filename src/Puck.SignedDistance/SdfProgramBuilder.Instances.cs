@@ -8,6 +8,10 @@ public sealed partial class SdfProgramBuilder {
     private int m_objectInstances = -1;
     // The key the open object's emitter names it by across programs (BeginObject), zero for none.
     private ulong m_objectKey;
+    // The instances the open bake union has declared (BeginBakeUnion), or -1 while none is open, and the instruction its
+    // last member ended at, where its next member must begin.
+    private int m_bakeUnionMembers = -1;
+    private int m_bakeUnionEnd;
     private bool m_openInstanceBakesSeparately;
     private bool m_openInstanceBoundInSlotFrame;
     private bool m_openInstanceRestPoseSkin;
@@ -69,9 +73,6 @@ public sealed partial class SdfProgramBuilder {
     /// evaluated, unmasked (floors/walls/unbounded shapes).</summary>
     /// <param name="boundCenter">The instance's world-space bounding-sphere center.</param>
     /// <param name="boundRadius">The instance's world-space bounding-sphere radius.</param>
-    /// <param name="bakesWithPrevious">Whether the instance bakes into one mesh with the instance declared just before
-    /// it, when that one is static too (<see cref="SdfInstanceRange.BakesWithPrevious"/>): the shapes of one rigid
-    /// copy, each with its own tight bound, baked as their union.</param>
     /// <param name="detail">The finest feature, in world units, the instance carries that its bound does not imply; zero
     /// for none, and a negative or non-finite value reads as zero (<see cref="SdfInstanceRange.Detail"/>).</param>
     /// <param name="box">The instance's world-axis box where it is tighter than the sphere's cube
@@ -82,21 +83,25 @@ public sealed partial class SdfProgramBuilder {
     /// or empty for none. A part that is not valid (<see cref="SdfInstancePart.IsValid"/>) or names a slot is left out.</param>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="boundCenter"/> is not finite, or
     /// <paramref name="boundRadius"/> is not finite and non-negative.</exception>
-    /// <exception cref="InvalidOperationException">An instance is already open.</exception>
-    public SdfProgramBuilder BeginInstance(Vector3 boundCenter, float boundRadius, bool bakesWithPrevious = false, float detail = 0f, (Vector3 Low, Vector3 High)? box = null, IReadOnlyList<SdfInstancePart>? parts = null) {
+    /// <exception cref="InvalidOperationException">An instance is already open, or a bake union is open and a world row
+    /// was emitted since its last member.</exception>
+    public SdfProgramBuilder BeginInstance(Vector3 boundCenter, float boundRadius, float detail = 0f, (Vector3 Low, Vector3 High)? box = null, IReadOnlyList<SdfInstancePart>? parts = null) {
         RequireInstanceBound(
             center: boundCenter,
             centerParamName: nameof(boundCenter),
             radius: boundRadius,
             radiusParamName: nameof(boundRadius)
         );
+        if ((m_bakeUnionMembers > 0) && (m_instructions.Count != m_bakeUnionEnd)) {
+            throw new InvalidOperationException(message: "A bake union's members stand together: a world row was emitted inside the union, between two of its members.");
+        }
         BeginInstanceCore(
             isDynamic: false,
             center: boundCenter,
             radius: boundRadius,
             slot: 0
         );
-        m_openInstanceBakesWithPrevious = bakesWithPrevious;
+        m_openInstanceBakesWithPrevious = (m_bakeUnionMembers > 0);
         m_openInstanceDetail = ((float.IsFinite(f: detail) && (detail > 0f)) ? detail : 0f);
         m_openInstanceBox = (((box is { } value) && float.IsFinite(f: value.Low.X) && float.IsFinite(f: value.Low.Y) && float.IsFinite(f: value.Low.Z) && float.IsFinite(f: value.High.X) && float.IsFinite(f: value.High.Y) && float.IsFinite(f: value.High.Z) && (value.Low.X <= value.High.X) && (value.Low.Y <= value.High.Y) && (value.Low.Z <= value.High.Z)) ? box : null);
         m_openInstanceParts = ((parts is { Count: > 0 }) ? [.. parts.Where(predicate: static part => (part.IsValid && (part.Slot == SdfInstancePart.StaticSlot)))] : []);
@@ -251,6 +256,10 @@ public sealed partial class SdfProgramBuilder {
         if (m_objectInstances >= 0) {
             m_objectInstances++;
         }
+        if (m_bakeUnionMembers >= 0) {
+            m_bakeUnionMembers++;
+            m_bakeUnionEnd = m_instructions.Count;
+        }
         ResetOpenInstance();
 
         return this;
@@ -337,6 +346,31 @@ public sealed partial class SdfProgramBuilder {
         }
         m_objectInstances = -1;
         m_objectKey = 0UL;
+        return this;
+    }
+    /// <summary>Opens a bake union: the static instances declared until the matching <see cref="EndBakeUnion"/> each keep
+    /// their own tight bound and bake as one mesh, their union (<see cref="SdfInstanceRange.BakesWithPrevious"/>), so two
+    /// that share a face draw it once. The union is the dependency: membership, never the order the members are emitted
+    /// in, decides the group, and the field graph orders members that commute by their content
+    /// (<see cref="SdfFieldGraph"/>). An instance declared outside any union bakes alone.</summary>
+    /// <returns>This builder.</returns>
+    /// <exception cref="InvalidOperationException">A union or an instance is already open.</exception>
+    public SdfProgramBuilder BeginBakeUnion() {
+        if ((m_bakeUnionMembers >= 0) || (m_openInstanceFirst >= 0)) {
+            throw new InvalidOperationException(message: "BeginBakeUnion was called with a bake union or an instance already open.");
+        }
+        m_bakeUnionMembers = 0;
+        m_bakeUnionEnd = m_instructions.Count;
+        return this;
+    }
+    /// <summary>Closes the bake union <see cref="BeginBakeUnion"/> opened.</summary>
+    /// <returns>This builder.</returns>
+    /// <exception cref="InvalidOperationException">No union is open, or an instance is open.</exception>
+    public SdfProgramBuilder EndBakeUnion() {
+        if ((m_bakeUnionMembers < 0) || (m_openInstanceFirst >= 0)) {
+            throw new InvalidOperationException(message: "EndBakeUnion was called with no bake union open, or with an instance open.");
+        }
+        m_bakeUnionMembers = -1;
         return this;
     }
     // Closes the open instance's per-emission state: the instance's first instruction, its box and the flags only

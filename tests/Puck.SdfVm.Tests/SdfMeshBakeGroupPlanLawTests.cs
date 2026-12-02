@@ -30,10 +30,12 @@ public sealed class SdfMeshBakeGroupPlanLawTests {
 
         // World text, a static union with text, a plain static group, and separate dynamic text/plain groups.
         Glyph();
+        _ = builder.BeginBakeUnion();
         _ = builder.BeginInstance(Vector3.Zero, 1f).ResetPoint().Sphere(0.5f, material).EndInstance();
-        _ = builder.BeginInstance(Vector3.Zero, 1f, bakesWithPrevious: true);
+        _ = builder.BeginInstance(Vector3.Zero, 1f);
         Glyph();
         _ = builder.EndInstance();
+        _ = builder.EndBakeUnion();
         _ = builder.BeginInstance(Vector3.Zero, 1f).ResetPoint().Sphere(0.5f, material).EndInstance();
         _ = builder.BeginInstanceDynamic(0, Vector3.Zero, 1f);
         Glyph(slot: 0);
@@ -119,12 +121,14 @@ public sealed class SdfMeshBakeGroupPlanLawTests {
                     .ResetPoint().TransformDynamic(slot: 0).Sphere(material: white, radius: 0.25f).EndInstance();
             }
 
-            _ = builder.BeginInstance(bakesWithPrevious: ((index % 3) == 2), boundCenter: new Vector3(x: index, y: 0f, z: 0f), boundRadius: 0.6f)
+            if ((index % 3) == 1) { _ = builder.BeginBakeUnion(); }
+            _ = builder.BeginInstance(boundCenter: new Vector3(x: index, y: 0f, z: 0f), boundRadius: 0.6f)
                 .ResetPoint().Translate(offset: new Vector3(x: index, y: 0f, z: 0f)).Sphere(material: (((index % 2) == 0) ? white : red), radius: 0.5f)
                 .EndInstance();
+            if ((index % 3) == 2) { _ = builder.EndBakeUnion(); }
         }
 
-        _ = builder.BeginInstance(bakesWithPrevious: false, boundCenter: Vector3.Zero, boundRadius: 2f)
+        _ = builder.BeginInstance(boundCenter: Vector3.Zero, boundRadius: 2f)
             .ResetPoint().TransformDynamic(slot: 0).Sphere(material: white, radius: 0.5f).EndInstance();
 
         var program = builder.Build();

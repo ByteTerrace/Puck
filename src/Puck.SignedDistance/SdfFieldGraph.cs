@@ -1,0 +1,716 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
+
+namespace Puck.SignedDistance;
+
+/// <summary>What an emitter hands the field graph (<see cref="SdfFieldGraph.Admit"/>): its instruction stream, the
+/// instances owning ranges of it, the side tables its instructions name by index, and what the packing reserves. Every
+/// index names a row of <see cref="Instructions"/> as emitted.</summary>
+/// <param name="Instructions">The instruction stream, as emitted.</param>
+public sealed record SdfFieldEmission(IReadOnlyList<SdfInstruction> Instructions) {
+    /// <summary>Gets the instances, in emission order; empty for a program of world rows alone.</summary>
+    public IReadOnlyList<SdfInstanceRange> Instances { get; init; } = [];
+    /// <summary>Gets each convex-polygon shape's vertices, by the instruction that owns them.</summary>
+    public IReadOnlyList<(int InstructionIndex, Vector2[] Vertices)> ConvexPolygonProfiles { get; init; } = [];
+    /// <summary>Gets each sweep's curve, by the instruction that owns it.</summary>
+    public IReadOnlyList<SdfSweepCurve> SweepCurves { get; init; } = [];
+    /// <summary>Gets each path shape's edges, by the instruction that owns them.</summary>
+    public IReadOnlyList<SdfCompiledPath> Paths { get; init; } = [];
+    /// <summary>Gets each sampled instruction's field, by the instruction that reads it.</summary>
+    public IReadOnlyList<SdfSampledBinding> SampledBindings { get; init; } = [];
+    /// <summary>Gets the path words the packing reserves beyond the paths declared.</summary>
+    public int ReservedPathWords { get; init; }
+    /// <summary>Gets the content hash of the glyph atlas the glyph shapes sample; zero for none.</summary>
+    public ulong GlyphAtlas { get; init; }
+    /// <summary>Gets the thinnest glyph stroke, in world units; zero for no glyph.</summary>
+    public float GlyphStroke { get; init; }
+}
+
+/// <summary>What admitting an emission did (<see cref="SdfFieldGraph.Counts"/>): load-independent counts of the graph's
+/// rows and nodes and of each canonical rewrite.</summary>
+/// <param name="Rows">The instruction rows the schedule holds.</param>
+/// <param name="Nodes">The distinct segment and instance nodes the graph interned.</param>
+/// <param name="Shared">The segment and instance nodes that named a node the graph already held.</param>
+/// <param name="Hardened">The blends whose zero radius admitted them as their hard operator.</param>
+/// <param name="Elided">The rows elided as exact identities: zero-amplitude reliefs with their mask rows, and zero
+/// dilations.</param>
+/// <param name="SegmentsMoved">The segments the canonical order of a hard union moved.</param>
+/// <param name="InstancesMoved">The instances the canonical order of a bake union moved.</param>
+public readonly record struct SdfFieldGraphCounts(int Rows, int Nodes, int Shared, int Hardened, int Elided, int SegmentsMoved, int InstancesMoved);
+
+/// <summary>
+/// The one door a field passes into a program: a typed, hash-consed graph of an emission, from which the program's
+/// schedule (its instruction rows, instances and side tables) is generated rather than stamped. Every
+/// <see cref="SdfProgram"/> is built from one (<see cref="SdfProgram.Of"/>), so every program's schedule is the canonical
+/// projection of its meaning.
+/// <para>Admission rewrites the emission to its canonical form, each rewrite changing no output a reader observes (a
+/// distance, a material, a pick owner, a gradient, a skin member):</para>
+/// <list type="bullet">
+/// <item>a blend with a zero radius (a smooth, cubic, chamfer, groove or pipe union, intersection or subtraction, at a
+/// shape or a scope's pop) is its hard operator, with the hard operator's material and distance rules;</item>
+/// <item>an exact identity is elided: a zero dilation, and a relief of zero amplitude with the mask rows only it reads;</item>
+/// <item>the segments of a hard union are ordered by key where they commute: each a reset point, point ops and union
+/// shapes of one material, reading no slot, lane, sampled handle or recolouring fold, so no tie between them can be
+/// observed;</item>
+/// <item>the members of a bake union (<see cref="SdfProgramBuilder.BeginBakeUnion"/>) are ordered by key where they
+/// commute: each composes into the running field as a hard union, and two commute when they hold one material and read
+/// no binding, or when their bound spheres are disjoint. A member's place-keyed facts (its object and bake joins, its part
+/// key) stay at the place.</item>
+/// </list>
+/// Equivalent spellings therefore admit one schedule, and every key derived from the schedule (<see cref="Root"/>, a bake
+/// group's geometry, its sample and checkpoint keys) is one key.
+/// </summary>
+public sealed class SdfFieldGraph {
+    private const uint RowKind = 1u;
+    private const uint SegmentKind = 2u;
+    private const uint InstanceKind = 3u;
+    private const uint PlacementKind = 4u;
+    private const uint RootKind = 5u;
+    // The most members a bake union orders: its order compares every pair.
+    private const int MostOrderedMembers = 256;
+    // What a row may read and still commute with a row of its material: no slot, lane or sampled handle, each of which
+    // names a skin member or a field by place.
+    private const SdfFieldResource Bindings = (SdfFieldResource.DynamicSlot | SdfFieldResource.SlotLanes | SdfFieldResource.SampledHandle);
+
+    private sealed record Node(UInt128 Key, uint Kind);
+    private record struct Row(SdfInstruction Instruction, int Source, UInt128 Key);
+    // What a bake-union member is for its order: whether it composes as a hard union, its one material (-1 for several
+    // or none), whether a row reads a binding or recolours, and whether its shapes all cast no shadow.
+    private readonly record struct Member(bool Composes, int Material, bool Bound, bool Shadowless);
+
+    private readonly UInt128[] m_instanceKeys;
+
+    private SdfFieldGraph(SdfInstruction[] instructions, SdfInstanceRange[] instances, UInt128[] instanceKeys, SdfFieldEmission emission, (int InstructionIndex, Vector2[] Vertices)[] polygons, SdfSweepCurve[] curves, SdfCompiledPath[] paths, SdfSampledBinding[] sampled, SdfAppearance appearance, UInt128 root, SdfFieldGraphCounts counts) {
+        Instructions = instructions;
+        Instances = instances;
+        m_instanceKeys = instanceKeys;
+        ConvexPolygonProfiles = polygons;
+        SweepCurves = curves;
+        Paths = paths;
+        SampledBindings = sampled;
+        ReservedPathWords = emission.ReservedPathWords;
+        GlyphAtlas = emission.GlyphAtlas;
+        GlyphStroke = emission.GlyphStroke;
+        Appearance = appearance;
+        Root = root;
+        Counts = counts;
+    }
+
+    /// <summary>Gets the key of the whole field: every row with the side-table values it reads, every instance with its
+    /// place, and what the packing reserves. Two graphs of one key schedule the same field, up to the sampled fields and
+    /// displacements their rows and instances hold, which a key names by place rather than content.</summary>
+    public UInt128 Root { get; }
+    /// <summary>Gets what admission did.</summary>
+    public SdfFieldGraphCounts Counts { get; }
+    /// <summary>Gets the appearance the field is drawn with, its emitter faces naming the scheduled instances.</summary>
+    public SdfAppearance Appearance { get; }
+    /// <summary>Gets the instruction rows, in schedule order.</summary>
+    public IReadOnlyList<SdfInstruction> Instructions { get; }
+    /// <summary>Gets the instances, in schedule order.</summary>
+    public IReadOnlyList<SdfInstanceRange> Instances { get; }
+    /// <summary>Gets each convex-polygon shape's vertices, by its scheduled instruction.</summary>
+    public IReadOnlyList<(int InstructionIndex, Vector2[] Vertices)> ConvexPolygonProfiles { get; }
+    /// <summary>Gets each sweep's curve, by its scheduled instruction.</summary>
+    public IReadOnlyList<SdfSweepCurve> SweepCurves { get; }
+    /// <summary>Gets each path shape's edges, by its scheduled instruction.</summary>
+    public IReadOnlyList<SdfCompiledPath> Paths { get; }
+    /// <summary>Gets each sampled instruction's field, by its scheduled instruction.</summary>
+    public IReadOnlyList<SdfSampledBinding> SampledBindings { get; }
+    /// <summary>Gets the path words the packing reserves beyond the paths declared.</summary>
+    public int ReservedPathWords { get; }
+    /// <summary>Gets the content hash of the glyph atlas the glyph shapes sample; zero for none.</summary>
+    public ulong GlyphAtlas { get; }
+    /// <summary>Gets the thinnest glyph stroke, in world units; zero for no glyph.</summary>
+    public float GlyphStroke { get; }
+
+    /// <summary>Returns the key of a scheduled instance's content: its rows with the side-table values they read and every
+    /// fact of its range but its place (its object and bake joins and its part key), so one content keys alike wherever it
+    /// is scheduled.</summary>
+    /// <param name="instance">The scheduled instance's index.</param>
+    /// <returns>The key.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="instance"/> names no scheduled instance.</exception>
+    public UInt128 InstanceKey(int instance) => m_instanceKeys[instance];
+
+    /// <summary>Admits an emission: rewrites it to its canonical form and generates its schedule.</summary>
+    /// <param name="emission">The emission.</param>
+    /// <param name="appearance">The appearance the field is drawn with; its emitter faces name the emission's instances.</param>
+    /// <returns>The graph.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="emission"/> or <paramref name="appearance"/> is
+    /// <see langword="null"/>.</exception>
+    public static SdfFieldGraph Admit(SdfFieldEmission emission, SdfAppearance appearance) {
+        ArgumentNullException.ThrowIfNull(argument: emission);
+        ArgumentNullException.ThrowIfNull(argument: appearance);
+
+        var source = emission.Instructions;
+        var count = source.Count;
+        var sampledOrdinals = new Dictionary<SdfSampledField, int>(comparer: ReferenceEqualityComparer.Instance);
+        var tables = new SideTables(emission: emission, sampledOrdinals: sampledOrdinals);
+        var instances = new List<SdfInstanceRange>(collection: emission.Instances);
+        // A stream whose ranges the constructor would refuse is scheduled as emitted, so it refuses with its own words.
+        var canonical = RangesAreWellFormed(count: count, instances: instances);
+        var rows = new List<Row>(capacity: count);
+        var hardened = 0;
+        var elided = 0;
+
+        for (var index = 0; (index < count); index++) {
+            var instruction = source[index];
+
+            if (canonical && Elides(instruction: instruction, at: index, rows: rows, source: source, rowsElided: out var masks)) {
+                rows.RemoveRange(index: (rows.Count - masks), count: masks);
+                elided += (1 + masks);
+                continue;
+            }
+            if (canonical && (Hardened(instruction: instruction) is { } hard)) {
+                instruction = hard;
+                hardened++;
+            }
+            rows.Add(item: new Row(Instruction: instruction, Key: default, Source: index));
+        }
+        if (elided > 0) {
+            var kept = new int[(count + 1)];
+            var at = 0;
+
+            for (var index = 0; (index <= count); index++) {
+                while ((at < rows.Count) && (rows[at].Source < index)) { at++; }
+                kept[index] = at;
+            }
+            for (var index = 0; (index < instances.Count); index++) {
+                instances[index] = (instances[index] with { First = kept[instances[index].First], End = kept[instances[index].End] });
+            }
+        }
+
+        var words = new List<uint>();
+
+        for (var index = 0; (index < rows.Count); index++) {
+            rows[index] = (rows[index] with { Key = tables.KeyOf(row: rows[index], words: words) });
+        }
+
+        var nodes = new SdfInterner<Node>();
+        var segmentsMoved = 0;
+        var instancesMoved = 0;
+        var instanceMap = new int[instances.Count];
+
+        for (var index = 0; (index < instanceMap.Length); index++) { instanceMap[index] = index; }
+        if (canonical) {
+            var regionStart = 0;
+
+            for (var index = 0; (index <= instances.Count); index++) {
+                var gapEnd = ((index < instances.Count) ? instances[index].First : rows.Count);
+
+                segmentsMoved += OrderSegments(end: gapEnd, first: regionStart, nodes: nodes, rows: rows);
+                if (index < instances.Count) {
+                    segmentsMoved += OrderSegments(end: instances[index].End, first: instances[index].First, nodes: nodes, rows: rows);
+                    regionStart = instances[index].End;
+                }
+            }
+        }
+
+        var instanceKeys = new UInt128[instances.Count];
+
+        for (var index = 0; (index < instances.Count); index++) {
+            instanceKeys[index] = InstanceContentKey(instance: instances[index], nodes: nodes, rows: rows, words: words);
+        }
+        if (canonical) {
+            for (var first = 0; (first < instances.Count);) {
+                var end = (first + 1);
+
+                while ((end < instances.Count) && instances[end].BakesWithPrevious && !instances[first].IsDynamic) { end++; }
+                instancesMoved += OrderMembers(appearance: appearance, end: end, first: first, instanceKeys: instanceKeys, instanceMap: instanceMap, instances: instances, rows: rows);
+                first = end;
+            }
+        }
+
+        var finalOf = new int[count];
+        var instructions = new SdfInstruction[rows.Count];
+        var rowKeys = new UInt128[(rows.Count + instances.Count)];
+
+        Array.Fill(array: finalOf, value: -1);
+        for (var index = 0; (index < rows.Count); index++) {
+            instructions[index] = rows[index].Instruction;
+            rowKeys[index] = rows[index].Key;
+            finalOf[rows[index].Source] = index;
+        }
+        for (var index = 0; (index < instances.Count); index++) {
+            rowKeys[(rows.Count + index)] = PlacementKey(content: instanceKeys[index], instance: instances[index], words: words);
+        }
+
+        words.Clear();
+        words.Add(item: ((uint)rows.Count));
+        words.Add(item: ((uint)instances.Count));
+        words.Add(item: ((uint)emission.ReservedPathWords));
+        words.Add(item: ((uint)emission.GlyphAtlas));
+        words.Add(item: ((uint)(emission.GlyphAtlas >> 32)));
+        words.Add(item: BitConverter.SingleToUInt32Bits(value: emission.GlyphStroke));
+
+        var root = SdfStructuralKey.Of(immediate: 0u, kind: RootKind, operands: rowKeys, type: 0u, words: CollectionsMarshal.AsSpan(list: words));
+
+        return new SdfFieldGraph(
+            appearance: Remapped(appearance: appearance, instanceMap: instanceMap),
+            counts: new SdfFieldGraphCounts(Elided: elided, Hardened: hardened, InstancesMoved: instancesMoved, Nodes: nodes.Count, Rows: rows.Count, SegmentsMoved: segmentsMoved, Shared: nodes.Shared),
+            curves: tables.Curves(finalOf: finalOf),
+            emission: emission,
+            instanceKeys: instanceKeys,
+            instances: [.. instances],
+            instructions: instructions,
+            paths: tables.Paths(finalOf: finalOf),
+            polygons: tables.Polygons(finalOf: finalOf),
+            root: root,
+            sampled: tables.Sampled(finalOf: finalOf)
+        );
+    }
+
+    // Whether every instance range lies in the stream, in order and without overlap, as the canonical rewrites assume.
+    private static bool RangesAreWellFormed(int count, List<SdfInstanceRange> instances) {
+        var previousEnd = 0;
+
+        foreach (var instance in instances) {
+            if ((instance.First < previousEnd) || (instance.End < instance.First) || (instance.End > count)) { return false; }
+            previousEnd = instance.End;
+        }
+        return true;
+    }
+
+    // Whether a row is an exact identity the schedule leaves out: a zero dilation, or a relief of zero amplitude, each of
+    // which adds exactly zero to the running distance. A relief's mask rows stand directly before it and are read by it
+    // alone, so they go with it; a relief whose rows are not all there stays for the constructor to refuse.
+    private static bool Elides(SdfInstruction instruction, int at, List<Row> rows, IReadOnlyList<SdfInstruction> source, out int rowsElided) {
+        rowsElided = 0;
+        switch (instruction.Op) {
+            case SdfOp.Dilate: return (instruction.Data0.X == 0f);
+            case SdfOp.Displace: return (instruction.Data0.W == 0f);
+            case SdfOp.CellDisplace: return (instruction.Data0.Y == 0f);
+            case SdfOp.NoiseDisplace: {
+                if (instruction.Data0.Y != 0f) { return false; }
+                var masks = ((int)Math.Min(val1: instruction.Material, val2: ((uint)rows.Count)));
+
+                if (masks != instruction.Material) { return false; }
+                for (var row = 1; (row <= masks); row++) {
+                    if ((rows[^row].Source != (at - row)) || (source[(at - row)].Op != SdfOp.ReliefRow)) { return false; }
+                }
+                rowsElided = masks;
+                return true;
+            }
+            default: return false;
+        }
+    }
+
+    // A shape's or a scope pop's blend with a zero radius as its hard operator, with the radius lane cleared; null for a
+    // row that keeps its blend.
+    private static SdfInstruction? Hardened(SdfInstruction instruction) {
+        if (instruction.Op is not (SdfOp.ShapeBlend or SdfOp.PopField)) { return null; }
+
+        var blend = ((SdfBlendOp)instruction.Blend);
+
+        if (!SdfFieldBlends.Contains(value: blend) || (instruction.Data1.X > 0f)) { return null; }
+
+        var hard = SdfFieldBlends.ZeroRadiusFormOf(value: blend);
+
+        return ((hard == blend) ? null : (instruction with { Blend = ((uint)hard), Data1 = (instruction.Data1 with { X = 0f }) }));
+    }
+
+    // Orders the segments of a stretch's hard unions by key: every depth-zero reset point opens a segment, and a run of
+    // consecutive segments each composing as a hard union of one material, the same for every segment of the run, is
+    // sorted. Such segments commute: the distance is their minimum, and no point can tie two of them to a material, a
+    // slot or a field that differs. The stretch's rows before its first reset point stay first.
+    private static int OrderSegments(List<Row> rows, int first, int end, SdfInterner<Node> nodes) {
+        var starts = new List<int>();
+        var depth = 0;
+
+        for (var at = first; (at < end); at++) {
+            switch (rows[at].Instruction.Op) {
+                case SdfOp.PushField: depth++; break;
+                case SdfOp.PopField: depth--; break;
+                case SdfOp.ResetPoint when (depth == 0): starts.Add(item: at); break;
+            }
+        }
+        if (starts.Count < 2) { return 0; }
+
+        var segments = new (int First, int End, int Material, UInt128 Key)[starts.Count];
+        var keys = new List<UInt128>();
+
+        for (var index = 0; (index < segments.Length); index++) {
+            var segmentEnd = (((index + 1) < starts.Count) ? starts[(index + 1)] : end);
+
+            keys.Clear();
+            for (var at = starts[index]; (at < segmentEnd); at++) { keys.Add(item: rows[at].Key); }
+
+            var key = SdfStructuralKey.Of(immediate: 0u, kind: SegmentKind, operands: CollectionsMarshal.AsSpan(list: keys), type: 0u, words: []);
+
+            _ = nodes.Intern(key: key, make: static (interned, _) => new Node(Key: interned, Kind: SegmentKind), state: 0);
+            segments[index] = (starts[index], segmentEnd, UnionMaterial(first: starts[index], end: segmentEnd, rows: rows), key);
+        }
+
+        var moved = 0;
+        var scratch = new List<Row>();
+
+        for (var run = 0; (run < segments.Length);) {
+            var runEnd = (run + 1);
+
+            if (segments[run].Material >= 0) {
+                while ((runEnd < segments.Length) && (segments[runEnd].Material == segments[run].Material)) { runEnd++; }
+            }
+            if ((runEnd - run) > 1) {
+                var order = new int[(runEnd - run)];
+
+                for (var index = 0; (index < order.Length); index++) { order[index] = (run + index); }
+                Array.Sort(array: order, comparison: (left, right) => {
+                    var byKey = segments[left].Key.CompareTo(value: segments[right].Key);
+
+                    return ((byKey != 0) ? byKey : left.CompareTo(value: right));
+                });
+                scratch.Clear();
+                for (var index = 0; (index < order.Length); index++) {
+                    var segment = segments[order[index]];
+
+                    if (order[index] != (run + index)) { moved++; }
+                    for (var at = segment.First; (at < segment.End); at++) { scratch.Add(item: rows[at]); }
+                }
+                for (var index = 0; (index < scratch.Count); index++) { rows[(segments[run].First + index)] = scratch[index]; }
+            }
+            run = runEnd;
+        }
+        return moved;
+    }
+
+    // The one material of a segment that composes as a hard union and reads no binding: a reset point, then point ops
+    // that recolour nothing and union shapes all of that material. -1 for any other segment.
+    private static int UnionMaterial(List<Row> rows, int first, int end) {
+        var material = -1;
+
+        for (var at = first; (at < end); at++) {
+            var instruction = rows[at].Instruction;
+
+            if (at == first) {
+                if (instruction.Op != SdfOp.ResetPoint) { return -1; }
+                continue;
+            }
+            if (!SdfFieldOps.Contains(value: instruction.Op) || ((SdfFieldOps.ResourcesOf(instruction: instruction) & Bindings) != 0)) { return -1; }
+            if (instruction.Op == SdfOp.ShapeBlend) {
+                if ((((SdfBlendOp)instruction.Blend) != SdfBlendOp.Union) || ((material >= 0) && (instruction.Material != material))) { return -1; }
+                material = ((int)instruction.Material);
+                continue;
+            }
+            if ((SdfOpRoles.Of(op: instruction.Op) is not (SdfOpRole.Point or SdfOpRole.Lattice)) || SdfFieldOps.TexturesMaterials(instruction: instruction)) { return -1; }
+        }
+        return material;
+    }
+
+    // Orders a bake union's members by key where they commute (the type's summary), keeping each place's own facts at the
+    // place. A union of one member, a dynamic one, one whose members do not all compose as hard unions, or whose shapes
+    // are glass or differ in casting a shadow, which the bake's grouping reads, keeps its order.
+    private static int OrderMembers(List<Row> rows, List<SdfInstanceRange> instances, UInt128[] instanceKeys, int[] instanceMap, int first, int end, SdfAppearance appearance) {
+        var count = (end - first);
+
+        if ((count < 2) || (count > MostOrderedMembers)) { return 0; }
+
+        var members = new Member[count];
+
+        for (var index = 0; (index < count); index++) {
+            var instance = instances[(first + index)];
+
+            if (instance.IsDynamic || !instance.Active || (instance.Displacement is not null) || (instance.Operands.Count > 0) ||
+                ((index > 0) && (instances[(first + index - 1)].End != instance.First))) {
+                return 0;
+            }
+            members[index] = MemberOf(appearance: appearance, instance: instance, rows: rows);
+            if (!members[index].Composes || (members[index].Shadowless != members[0].Shadowless)) { return 0; }
+        }
+
+        var commutes = new bool[count, count];
+
+        for (var left = 0; (left < count); left++) {
+            for (var right = (left + 1); (right < count); right++) {
+                var a = members[left];
+                var b = members[right];
+                var commute = (((a.Material >= 0) && (a.Material == b.Material) && !a.Bound && !b.Bound) ||
+                    Disjoint(left: instances[(first + left)], right: instances[(first + right)]));
+
+                commutes[left, right] = commute;
+                commutes[right, left] = commute;
+            }
+        }
+
+        // The least linearization, by key, of the order the members' non-commuting pairs fix: each step places the least
+        // member every earlier member it does not commute with already precedes.
+        var blockers = new int[count];
+        var placed = new bool[count];
+        var order = new int[count];
+
+        for (var right = 0; (right < count); right++) {
+            for (var left = 0; (left < right); left++) {
+                if (!commutes[left, right]) { blockers[right]++; }
+            }
+        }
+        for (var step = 0; (step < count); step++) {
+            var best = -1;
+
+            for (var candidate = 0; (candidate < count); candidate++) {
+                if (!placed[candidate] && (blockers[candidate] == 0) && ((best < 0) || (instanceKeys[(first + candidate)] < instanceKeys[(first + best)]))) { best = candidate; }
+            }
+            order[step] = best;
+            placed[best] = true;
+            for (var later = (best + 1); (later < count); later++) {
+                if (!placed[later] && !commutes[best, later]) { blockers[later]--; }
+            }
+        }
+
+        var moved = 0;
+
+        for (var index = 0; (index < count); index++) {
+            if (order[index] != index) { moved++; }
+        }
+        if (moved == 0) { return 0; }
+
+        var block = new List<Row>(capacity: (instances[(end - 1)].End - instances[first].First));
+        var ranges = new SdfInstanceRange[count];
+        var keys = new UInt128[count];
+        var start = instances[first].First;
+
+        for (var place = 0; (place < count); place++) {
+            var held = instances[(first + order[place])];
+            var at = instances[(first + place)];
+            var length = (held.End - held.First);
+
+            ranges[place] = (held with { BakesWithPrevious = at.BakesWithPrevious, End = (start + block.Count + length), First = (start + block.Count), JoinsPreviousObject = at.JoinsPreviousObject, Part = at.Part });
+            keys[place] = instanceKeys[(first + order[place])];
+            for (var row = held.First; (row < held.End); row++) { block.Add(item: rows[row]); }
+        }
+        for (var index = 0; (index < block.Count); index++) { rows[(start + index)] = block[index]; }
+        for (var place = 0; (place < count); place++) {
+            instances[(first + place)] = ranges[place];
+            instanceKeys[(first + place)] = keys[place];
+        }
+        for (var index = 0; (index < instanceMap.Length); index++) {
+            var held = (instanceMap[index] - first);
+
+            if ((held >= 0) && (held < count)) { instanceMap[index] = (first + Array.IndexOf(array: order, value: held)); }
+        }
+        return moved;
+    }
+
+    // What a bake-union member is for its order. It composes as a hard union when it opens with a reset point and every
+    // depth-zero row is a point op, a union shape or a scope that pops as a union: then it adds min(running, its field) to
+    // the field, whatever stands before it. A row inside a scope composes only into the scope.
+    private static Member MemberOf(List<Row> rows, SdfInstanceRange instance, SdfAppearance appearance) {
+        var material = -2;
+        var bound = false;
+        var shadowless = true;
+        var depth = 0;
+
+        for (var at = instance.First; (at < instance.End); at++) {
+            var instruction = rows[at].Instruction;
+
+            if (!SdfFieldOps.Contains(value: instruction.Op)) { return default; }
+            bound |= (((SdfFieldOps.ResourcesOf(instruction: instruction) & Bindings) != 0) || SdfFieldOps.TexturesMaterials(instruction: instruction));
+            switch (instruction.Op) {
+                case SdfOp.PushField:
+                    depth++;
+                    continue;
+                case SdfOp.PopField:
+                    depth--;
+                    if ((depth == 0) && (((SdfBlendOp)instruction.Blend) != SdfBlendOp.Union)) { return default; }
+                    continue;
+                case SdfOp.ResetPoint:
+                    continue;
+                case SdfOp.ShapeBlend: {
+                    if ((depth == 0) && (((SdfBlendOp)instruction.Blend) != SdfBlendOp.Union)) { return default; }
+
+                    var id = ((int)instruction.Material);
+
+                    if ((id >= appearance.Materials.Count) || appearance.Materials[id].IsGlass) { return default; }
+                    shadowless &= appearance.Materials[id].CastsNoShadow;
+                    material = ((material == -2) ? id : ((material == id) ? material : -1));
+                    continue;
+                }
+            }
+            if ((at == instance.First) || ((depth == 0) && (SdfOpRoles.Of(op: instruction.Op) is not (SdfOpRole.Point or SdfOpRole.Lattice)))) { return default; }
+        }
+        if ((instance.First == instance.End) || (rows[instance.First].Instruction.Op != SdfOp.ResetPoint) || (material == -2)) { return default; }
+        return new Member(Bound: bound, Composes: true, Material: material, Shadowless: shadowless);
+    }
+
+    // Whether two static instances' bound spheres are disjoint, so no point of either's surface lies on the other's.
+    private static bool Disjoint(in SdfInstanceRange left, in SdfInstanceRange right) =>
+        float.IsFinite(f: left.Radius) && float.IsFinite(f: right.Radius) && (Vector3.Distance(value1: left.Center, value2: right.Center) > (left.Radius + right.Radius));
+
+    // The key of an instance's content: every fact of its range but its place, and its rows' keys.
+    private static UInt128 InstanceContentKey(SdfInstanceRange instance, List<Row> rows, List<uint> words, SdfInterner<Node> nodes) {
+        words.Clear();
+        words.Add(item: (instance.IsDynamic ? 1u : 0u) | (instance.Active ? 2u : 0u) | (instance.BakesSeparately ? 4u : 0u) | (instance.BoundInSlotFrame ? 8u : 0u) |
+            (instance.RestPoseSkin ? 16u : 0u) | (instance.Fitted ? 32u : 0u) | ((instance.Displacement is not null) ? 64u : 0u) | ((instance.Box is not null) ? 128u : 0u) |
+            ((instance.Glyphs is not null) ? 256u : 0u));
+        words.Add(item: unchecked((uint)instance.Slot));
+        Add(words: words, value: instance.Center);
+        words.Add(item: BitConverter.SingleToUInt32Bits(value: instance.Radius));
+        words.Add(item: BitConverter.SingleToUInt32Bits(value: instance.Detail));
+        if (instance.Box is { } box) {
+            Add(words: words, value: box.Low);
+            Add(words: words, value: box.High);
+        }
+        if (instance.Glyphs is { } glyphs) {
+            Add(words: words, value: glyphs.Low);
+            Add(words: words, value: glyphs.High);
+            words.Add(item: BitConverter.SingleToUInt32Bits(value: glyphs.Detail));
+        }
+        ReadOnlySpan<IReadOnlyList<SdfInstancePart>> lists = [instance.Parts, instance.Operands];
+
+        foreach (var list in lists) {
+            words.Add(item: ((uint)list.Count));
+            foreach (var part in list) {
+                words.Add(item: unchecked((uint)part.Slot));
+                Add(words: words, value: part.Low);
+                Add(words: words, value: part.High);
+                words.Add(item: BitConverter.SingleToUInt32Bits(value: part.Detail));
+            }
+        }
+
+        var keys = new UInt128[(instance.End - instance.First)];
+
+        for (var index = 0; (index < keys.Length); index++) { keys[index] = rows[(instance.First + index)].Key; }
+
+        var key = SdfStructuralKey.Of(immediate: 0u, kind: InstanceKind, operands: keys, type: 0u, words: CollectionsMarshal.AsSpan(list: words));
+
+        _ = nodes.Intern(key: key, make: static (interned, _) => new Node(Key: interned, Kind: InstanceKind), state: 0);
+        return key;
+    }
+
+    // The key of an instance at its place: its content's key with its range and its place-keyed facts.
+    private static UInt128 PlacementKey(UInt128 content, SdfInstanceRange instance, List<uint> words) {
+        words.Clear();
+        words.Add(item: ((uint)instance.First));
+        words.Add(item: ((uint)instance.End));
+        words.Add(item: (instance.BakesWithPrevious ? 1u : 0u) | (instance.JoinsPreviousObject ? 2u : 0u));
+        words.Add(item: ((uint)instance.Part));
+        words.Add(item: ((uint)(instance.Part >> 32)));
+        return SdfStructuralKey.Of(immediate: 0u, kind: PlacementKind, operands: [content], type: 0u, words: CollectionsMarshal.AsSpan(list: words));
+    }
+
+    private static void Add(List<uint> words, Vector3 value) {
+        words.Add(item: BitConverter.SingleToUInt32Bits(value: value.X));
+        words.Add(item: BitConverter.SingleToUInt32Bits(value: value.Y));
+        words.Add(item: BitConverter.SingleToUInt32Bits(value: value.Z));
+    }
+
+    // The appearance with each emitter face naming its instance's scheduled index; the appearance itself when no
+    // instance moved.
+    private static SdfAppearance Remapped(SdfAppearance appearance, int[] instanceMap) {
+        var moved = false;
+
+        foreach (var face in appearance.EmitterFaces) {
+            if (((uint)face.Instance < (uint)instanceMap.Length) && (instanceMap[face.Instance] != face.Instance)) {
+                moved = true;
+                break;
+            }
+        }
+        if (!moved) { return appearance; }
+
+        var faces = new SdfScreenSurface[appearance.EmitterFaces.Count];
+
+        for (var index = 0; (index < faces.Length); index++) {
+            var face = appearance.EmitterFaces[index];
+
+            faces[index] = (((uint)face.Instance < (uint)instanceMap.Length) ? (face with { Instance = instanceMap[face.Instance] }) : face);
+        }
+        return new SdfAppearance(emitterFaces: faces, materials: appearance.Materials, screenSurfaces: appearance.ScreenSurfaces);
+    }
+
+    // The emission's side tables by the row that owns each entry: what a row's key reads in place of the index its program
+    // packs the entry at, and each table rebuilt over the scheduled rows in their order.
+    private sealed class SideTables {
+        private readonly SdfFieldEmission m_emission;
+        private readonly Dictionary<SdfSampledField, int> m_sampledOrdinals;
+        private readonly Dictionary<int, int> m_polygons;
+        private readonly Dictionary<int, int> m_curves;
+        private readonly Dictionary<int, int> m_paths;
+        private readonly Dictionary<int, int> m_sampled;
+
+        public SideTables(SdfFieldEmission emission, Dictionary<SdfSampledField, int> sampledOrdinals) {
+            m_emission = emission;
+            m_sampledOrdinals = sampledOrdinals;
+            m_polygons = Owners(entries: emission.ConvexPolygonProfiles, owner: static entry => entry.InstructionIndex);
+            m_curves = Owners(entries: emission.SweepCurves, owner: static entry => entry.InstructionIndex);
+            m_paths = Owners(entries: emission.Paths, owner: static entry => entry.InstructionIndex);
+            m_sampled = Owners(entries: emission.SampledBindings, owner: static entry => entry.InstructionIndex);
+        }
+
+        // A row's key: its every lane with the side-table values it reads, and a sampled field by the order this
+        // emission first names it in, which names it by place.
+        public UInt128 KeyOf(Row row, List<uint> words) {
+            var instruction = new SdfInstructionWords(instruction: row.Instruction);
+
+            words.Clear();
+            words.AddRange(source: MemoryMarshal.Cast<SdfInstructionWords, uint>(span: new ReadOnlySpan<SdfInstructionWords>(reference: in instruction)));
+            if (m_polygons.TryGetValue(key: row.Source, value: out var polygon)) {
+                foreach (var vertex in m_emission.ConvexPolygonProfiles[polygon].Vertices) {
+                    words.Add(item: BitConverter.SingleToUInt32Bits(value: vertex.X));
+                    words.Add(item: BitConverter.SingleToUInt32Bits(value: vertex.Y));
+                }
+            }
+            if (m_curves.TryGetValue(key: row.Source, value: out var curve)) {
+                var held = m_emission.SweepCurves[curve];
+
+                Add(words: words, value: held.A);
+                Add(words: words, value: held.B);
+                Add(words: words, value: held.C);
+                words.Add(item: BitConverter.SingleToUInt32Bits(value: held.RadiusStart));
+                words.Add(item: BitConverter.SingleToUInt32Bits(value: held.RadiusEnd));
+                words.Add(item: BitConverter.SingleToUInt32Bits(value: held.Bulge));
+            }
+            if (m_paths.TryGetValue(key: row.Source, value: out var path)) {
+                foreach (var edge in m_emission.Paths[path].Edges) {
+                    words.Add(item: BitConverter.SingleToUInt32Bits(value: edge.A.X));
+                    words.Add(item: BitConverter.SingleToUInt32Bits(value: edge.A.Y));
+                    words.Add(item: BitConverter.SingleToUInt32Bits(value: edge.B.X));
+                    words.Add(item: BitConverter.SingleToUInt32Bits(value: edge.B.Y));
+                    words.Add(item: BitConverter.SingleToUInt32Bits(value: edge.RadiusA));
+                    words.Add(item: BitConverter.SingleToUInt32Bits(value: edge.RadiusB));
+                }
+            }
+            if (m_sampled.TryGetValue(key: row.Source, value: out var sampled)) {
+                var field = m_emission.SampledBindings[sampled].Field;
+
+                if (!m_sampledOrdinals.TryGetValue(key: field, value: out var ordinal)) {
+                    ordinal = m_sampledOrdinals.Count;
+                    m_sampledOrdinals.Add(key: field, value: ordinal);
+                }
+                words.Add(item: ((uint)ordinal));
+            }
+            return SdfStructuralKey.Of(immediate: 0u, kind: RowKind, operands: [], type: 0u, words: CollectionsMarshal.AsSpan(list: words));
+        }
+
+        public (int InstructionIndex, Vector2[] Vertices)[] Polygons(int[] finalOf) =>
+            Scheduled(entries: m_emission.ConvexPolygonProfiles, finalOf: finalOf, owner: static entry => entry.InstructionIndex, rehome: static (entry, index) => (index, entry.Vertices));
+        public SdfSweepCurve[] Curves(int[] finalOf) =>
+            Scheduled(entries: m_emission.SweepCurves, finalOf: finalOf, owner: static entry => entry.InstructionIndex, rehome: static (entry, index) => (entry with { InstructionIndex = index }));
+        public SdfCompiledPath[] Paths(int[] finalOf) =>
+            Scheduled(entries: m_emission.Paths, finalOf: finalOf, owner: static entry => entry.InstructionIndex, rehome: static (entry, index) => ((entry.InstructionIndex == index) ? entry : (entry with { InstructionIndex = index })));
+        public SdfSampledBinding[] Sampled(int[] finalOf) =>
+            Scheduled(entries: m_emission.SampledBindings, finalOf: finalOf, owner: static entry => entry.InstructionIndex, rehome: static (entry, index) => ((entry.InstructionIndex == index) ? entry : (entry with { InstructionIndex = index })));
+
+        private static Dictionary<int, int> Owners<T>(IReadOnlyList<T> entries, Func<T, int> owner) {
+            var owners = new Dictionary<int, int>(capacity: entries.Count);
+
+            for (var index = 0; (index < entries.Count); index++) { _ = owners.TryAdd(key: owner(arg: entries[index]), value: index); }
+            return owners;
+        }
+
+        // A table over the scheduled rows: each entry at its row's scheduled index, in that order. An entry naming no row
+        // keeps its index, so the constructor refuses it with its own words.
+        private static T[] Scheduled<T>(IReadOnlyList<T> entries, int[] finalOf, Func<T, int> owner, Func<T, int, T> rehome) {
+            var scheduled = new (int Index, int Order, T Entry)[entries.Count];
+
+            for (var index = 0; (index < entries.Count); index++) {
+                var at = owner(arg: entries[index]);
+                var final = ((((uint)at) < ((uint)finalOf.Length)) && (finalOf[at] >= 0)) ? finalOf[at] : at;
+
+                scheduled[index] = (final, index, ((final == at) ? entries[index] : rehome(arg1: entries[index], arg2: final)));
+            }
+            Array.Sort(array: scheduled, comparison: static (left, right) => ((left.Index != right.Index) ? left.Index.CompareTo(value: right.Index) : left.Order.CompareTo(value: right.Order)));
+
+            var table = new T[scheduled.Length];
+
+            for (var index = 0; (index < table.Length); index++) { table[index] = scheduled[index].Entry; }
+            return table;
+        }
+    }
+}
