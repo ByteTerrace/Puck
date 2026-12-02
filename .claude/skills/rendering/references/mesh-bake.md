@@ -535,7 +535,15 @@ laws exercise that boundary.
   5 to 17 seconds while the runtime injected threads. The done line's
   `tail=` is the seconds from the last moment work was queued behind every
   worker to the bake's end: the serial tail in which the largest groups finish
-  alone. A completed batch's readback is copied out by a reader of its own,
+  alone. Its `process-cpu=` is the process's processor time on every thread
+  over the bake, the runtime thread pool's included, which the stages' per-thread
+  `cpu=` never sees; compare totals across builds there, never one stage's.
+  `collapse=[speculated,redone]` counts the collapse's side-by-side measures,
+  which run only while a bake worker is idle (`SdfMeshPathBake.WorkersIdle`):
+  while every worker is busy, helpers on the runtime's thread pool would only
+  take processors from the workers, so the collapsing worker would measure each
+  block alone and measure again every place a commit of the block reached, for
+  the same levels. A completed batch's readback is copied out by a reader of its own,
   never behind the pool (`SdfMeshBakeGpuWork.Complete`'s `Readers`, a
   `BoundedWorkQueue` of a reader a slot on the host's thread pool), and its slot
   is released as soon as the copy is taken, so neither the frame thread nor a
