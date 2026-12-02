@@ -4,10 +4,6 @@ using Puck.Maths;
 namespace Puck.SignedDistance;
 
 public sealed partial class SdfProgram {
-    // The instruction count from which AnalyzeBounds stops merging adjacent skippable segments: a program of at least
-    // this many instructions keeps one segment-directory entry per segment range.
-    private const int SegmentMergeInstructionLimit = 30;
-
     // HOST-BAKED bounding-sphere skip data (programs build once, shapes evaluate millions of times per frame): for
     // every plain-Union shape reachable through a RIGID transform chain, a conservative world-space bounding sphere
     // lets map() skip work outright when the sphere's lower-bound distance cannot beat the running union minimum —
@@ -61,23 +57,14 @@ public sealed partial class SdfProgram {
         // per entry, so co-located chains (a stand's pedestal/screen/slot/housing, a shelf of brackets, a d-pad's two
         // crossed boxes) should cost ONE test when the whole cluster is far. Exactness is untouched (a merged sphere
         // still contains every member shape); the trade is only that a FAILED merged test evaluates every member
-        // chain (their per-shape spheres still gate the shape evaluations). Two flavours:
-        // - DYNAMIC + DYNAMIC on the SAME entity slot: always merged (they move together).
-        // - STATIC + STATIC: merged when the enclosing sphere stays within the members' summed radii — co-located
-        //   clusters merge, well-separated ones (e.g. two different stands) stay individual so a wide sphere never
-        //   erases a productive skip.
-        // NEVER merges across an instance boundary (InstanceIndex differs) — the instance table's segment range must
-        // stay contiguous and exclusive to its owner.
+        // chain (their per-shape and rigid-leaf spheres still gate the shape evaluations). TryMergeAdjacentSegments
+        // holds the rule. NEVER merges across an instance boundary (InstanceIndex differs) — the instance table's
+        // segment range must stay contiguous and exclusive to its owner.
         //
-        // A right-to-left COMPACTION pass, not a right-to-left scan with an in-place RemoveAt per merge: the scan
-        // order and every merge decision are unchanged (TryMergeAdjacentSegments below is the same test, same
-        // branches, same float ops the inline version used), but the result is built by APPENDING finished entries to
-        // a second list instead of shifting `segments`' own suffix down by one on every merge — O(segments) total
-        // instead of O(segments x merges). `accumulator` plays the role the old loop's `next` played: the up-to-date
-        // (possibly already-merged) entry immediately to the right of the index under test.
-        // Only a program shorter than SegmentMergeInstructionLimit merges; a longer one keeps one directory entry per
-        // segment range.
-        if ((segments.Count > 1) && (InstructionRows.Length < SegmentMergeInstructionLimit)) {
+        // A right-to-left compaction pass: finished entries append to a second list, so the pass is O(segments).
+        // `accumulator` is the up-to-date (possibly already-merged) entry immediately to the right of the index under
+        // test.
+        if (segments.Count > 1) {
             var compacted = new List<BoundRecord>(capacity: segments.Count);
             var accumulator = segments[^1];
 
@@ -361,68 +348,38 @@ public sealed partial class SdfProgram {
 
         return boundaries;
     }
-    // AnalyzeBounds' merge test/production, extracted so its compaction pass can call it without shifting a list on
-    // every attempt. `current` is the earlier (lower-index) segment, `next` the one immediately after it — the same
-    // roles the inline version tested, so the accepted pairs and the merged record's fields (which side's Center
-    // survives, which side's End wins) are unchanged.
+    // AnalyzeBounds' merge rule: `current` is the earlier (lower-index) segment, `next` the one immediately after it. Two
+    // bounded segments of one owner merge when their spheres share a frame (both static, or both dynamic on one slot,
+    // whose centers are offsets the same slot position moves) and the sphere enclosing both is no wider than their radii
+    // summed, which holds exactly when the two spheres touch or overlap. A sample outside the merged sphere, or inside
+    // both members, then pays one directory test in place of two; only a sample inside the merged sphere but outside a
+    // member tests that member's shapes needlessly, and the bound keeps that region to two touching spheres' enclosure.
     private static bool TryMergeAdjacentSegments(in BoundRecord current, in BoundRecord next, out BoundRecord merged) {
+        var (mergedCenter, mergedRadius) = VectorFunctions.EncloseSpheres(
+            centerA: current.Center,
+            radiusA: current.Radius,
+            centerB: next.Center,
+            radiusB: next.Radius
+        );
+
         if (
             (current.Mode != next.Mode) ||
-            (current.InstanceIndex != next.InstanceIndex)
+            (current.InstanceIndex != next.InstanceIndex) ||
+            ((BoundModeStatic != current.Mode) && (BoundModeDynamic != current.Mode)) ||
+            ((BoundModeDynamic == current.Mode) && (current.Slot != next.Slot)) ||
+            (mergedRadius > (current.Radius + next.Radius))
         ) {
             merged = default;
 
             return false;
         }
 
-        if (BoundModeDynamic == current.Mode) {
-            if (current.Slot != next.Slot) {
-                merged = default;
+        merged = current with {
+            Center = mergedCenter,
+            End = next.End,
+            Radius = mergedRadius,
+        };
 
-                return false;
-            }
-
-            // Anchored on the first segment's center (the shared pre-dynamic offset); the enclosing max keeps it
-            // conservative even if the offsets differ.
-            merged = current with {
-                End = next.End,
-                Radius = MathF.Max(
-                    x: current.Radius,
-                    y: (Vector3.Distance(
-                        value1: next.Center,
-                        value2: current.Center
-                    ) + next.Radius)
-                ),
-            };
-
-            return true;
-        }
-
-        if (BoundModeStatic == current.Mode) {
-            var (mergedCenter, mergedRadius) = VectorFunctions.EncloseSpheres(
-                centerA: current.Center,
-                radiusA: current.Radius,
-                centerB: next.Center,
-                radiusB: next.Radius
-            );
-
-            if (mergedRadius > (current.Radius + next.Radius)) {
-                merged = default;
-
-                return false;
-            }
-
-            merged = current with {
-                Center = mergedCenter,
-                End = next.End,
-                Radius = mergedRadius,
-            };
-
-            return true;
-        }
-
-        merged = default;
-
-        return false;
+        return true;
     }
 }
