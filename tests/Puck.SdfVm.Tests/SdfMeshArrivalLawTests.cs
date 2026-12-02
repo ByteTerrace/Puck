@@ -9,7 +9,7 @@ namespace Puck.SdfVm.Tests;
 [Collection(ProcessWorkCollection.Name)]
 public sealed class SdfMeshArrivalLawTests(ITestOutputHelper output) {
     [System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.Method, Name = "PublishMeshIrradiance")]
-    private static extern void PublishIrradiance(SdfWorldTables tables, IGpuBuffer feedback);
+    private static extern void PublishIrradiance(SdfWorldTables tables, IGpuBuffer feedback, bool moved);
     [System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.Method, Name = "SettleMeshIrradiance")]
     private static extern void SettleIrradiance(SdfWorldTables tables);
     [System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.Method, Name = "ServiceMemoryTrim")]
@@ -23,7 +23,7 @@ public sealed class SdfMeshArrivalLawTests(ITestOutputHelper output) {
             (SdfMeshIrradianceProbe.ProbeWords * 4L), 1, services.BufferFactory, services.Bindings,
             services.Recorder, null, default);
 
-        PublishIrradiance(rig.Engine, feedback.Buffer(slot: 0));
+        PublishIrradiance(rig.Engine, feedback.Buffer(slot: 0), moved: true);
         rig.Engine.RetireBackgroundResource(replaced: feedback);
         ServiceTrim(tables: rig.Engine);
         ServiceTrim(tables: rig.Engine); // A hidden residency may service retirements repeatedly before its next upload.

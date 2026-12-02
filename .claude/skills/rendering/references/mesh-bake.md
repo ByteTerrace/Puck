@@ -327,7 +327,7 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
   One word holds 64 samples' bits and `PrimeSigns`' partitions read it from
   several threads, so a bit is published with `Interlocked.Or`, the sign before
   the known bit, and read with `Volatile.Read`; the cache is sized on one
-  thread before any of them (`SignCache`).
+  thread before any of them (`SizeSigns`).
 - **The crossings walk only the cells a crossing may lie in.**
   `SdfSampledLattice.MarkCells` keeps three planes of a bit per coarse cell
   (crossed corners, refined, and of a refined cell, mixed), and

@@ -5,7 +5,8 @@ namespace Puck.SdfVm;
 /// <summary>
 /// The identity a bake keys the meshes it stores by (<see cref="SdfMeshStore"/>), with what it is made of: the code the
 /// bake runs on the CPU (<see cref="SdfMeshBakeClosure"/>) and the bytecode of the kernels that sample a group's field,
-/// <see cref="SdfKernel.MeshBakeMask"/>, <see cref="SdfKernel.MeshBake"/> and <see cref="SdfKernel.MeshBakeGradient"/>, which hold the field interpreter and differ
+/// <see cref="SdfKernel.MeshBakeMask"/>, <see cref="SdfKernel.MeshBake"/>, <see cref="SdfKernel.MeshBakeGradient"/> and
+/// <see cref="SdfKernel.MeshBakeSurface"/>, which hold the field interpreter and differ
 /// by backend, and the store's entry format version (<see cref="EntryVersion"/>), which owns what an entry's bytes mean to
 /// the decode the closure leaves out. A store records each identity's parts beside its entries, so a bake that misses names the part that
 /// changed (<see cref="SdfMeshStore.ExplainMisses"/>). Immutable.

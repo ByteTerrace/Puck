@@ -2078,7 +2078,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     // resulting lattice, prepared once after the refinement answers arrive.
     private void PrepareCrossings(Func<bool>? helpersIdle) {
         if (m_crossingsPrepared) { return; }
-        SignCache();
+        SizeSigns();
         MarkCells();
         CloseSheets();
         PrimeSigns(helpersIdle: helpersIdle);
@@ -3525,11 +3525,11 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     }
     // Whether a fine sample lies inside: FineValue's sign, kept per fine key once read, since the contour's corner masks
     // and CloseSheets' line scans read each sample's sign many times. AnswerRefinement clears the signs and CloseSample
-    // keeps a closed sample's. Several threads read and write the cache at once (PrimeSigns' partitions, the refined
-    // contour's parallel vertex placement), and one word holds 64 samples' bits, so a bit is published by Interlocked.Or,
-    // the sign before the known bit, and a reader that sees the known bit (Volatile.Read) sees the sign. Every writer of
-    // one bit writes the same sign, since FineValue reads only values CloseSheets has fixed. The cache's words are
-    // allocated before any parallel reader (SignCache, from PrepareCrossings).
+    // keeps a closed sample's. Several threads read and write the signs at once (PrimeSigns' partitions), and one word
+    // holds 64 samples' bits, so a bit is published by Interlocked.Or, the sign before the known bit, and a reader that
+    // sees the known bit (Volatile.Read) sees the sign. Every writer of one bit writes the same sign, since FineValue
+    // reads only values CloseSheets has fixed. The words are sized before any parallel reader (SizeSigns, from
+    // PrepareCrossings).
     private bool FineInside(int x, int y, int z) => FineInside(FineKey(x, y, z));
     private bool FineInside(long key) {
         if (m_factor == 1) { return (Values[(int)key] < 0f); }
@@ -3537,7 +3537,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
             var (fx, fy, fz) = FineCoordinates(key: key);
             return FineValue(x: fx, y: fy, z: fz) < 0f;
         }
-        SignCache();
+        if (m_signKnown.Length == 0) { SizeSigns(); }
 
         var word = ((int)key >> 6);
         var bit = (1UL << ((int)key & 63));
@@ -3551,9 +3551,9 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         _ = Interlocked.Or(location1: ref m_signKnown[word], value: bit);
         return inside;
     }
-    // Sizes FineInside's sign cache to the fine lattice, cleared, where it is not sized yet: on one thread, before any
+    // Sizes FineInside's sign words to the fine lattice, cleared, where they are not sized yet: on one thread, before any
     // reader that runs beside others.
-    private void SignCache() {
+    private void SizeSigns() {
         if (!m_cacheFineSigns || (m_factor == 1) || (m_signKnown.Length != 0)) { return; }
 
         var count = ((((long)(((m_samplesX - 1) * m_factor) + 1)) * (((m_samplesY - 1) * m_factor) + 1)) * (((m_samplesZ - 1) * m_factor) + 1));
