@@ -4,6 +4,27 @@ using System.Runtime.InteropServices;
 
 namespace Puck.Abstractions.Counting;
 
+/// <summary>The .NET runtime's randomized allocation sampling: the <c>AllocationSampled</c> event under its own keyword
+/// of <c>Microsoft-Windows-DotNETRuntime</c>, about one allocation sampled per <see cref="DistanceBytes"/> allocated.
+/// While any session in a process enables <see cref="Keyword"/> (the World's <see cref="CollectorWatch"/> does from its
+/// start), the runtime raises <c>AllocationSampled</c> in place of <c>GCAllocationTick</c> for every session, so a reader
+/// of another process's allocation enables this keyword and reads this event, keeping <c>GCAllocationTick</c> for a
+/// process where no session does.</summary>
+public static class RuntimeAllocationSampling {
+    /// <summary>The keyword that enables the event.</summary>
+    public const long Keyword = 0x80000000000L;
+    /// <summary>The event's id.</summary>
+    public const int EventId = 303;
+    /// <summary>The mean distance, in bytes allocated, between two samples.</summary>
+    public const long DistanceBytes = (100L * 1024L);
+
+    /// <summary>Returns the bytes one sample stands for: a sampling distance, or the object itself when it is larger
+    /// (an object larger than the distance is sampled about every time it is allocated).</summary>
+    /// <param name="objectSize">The size, in bytes, of the sampled object.</param>
+    /// <returns>The bytes the sample stands for.</returns>
+    public static long Weight(long objectSize) => Math.Max(val1: objectSize, val2: DistanceBytes);
+}
+
 // The .NET runtime's event source as the in-process listeners read it (AllocationWindow's diagnosis, CollectorWatch):
 // its name, the keywords and event ids they enable, and a payload field read by name; and the operating-system thread
 // ids its events carry, with the names Puck's own threads registered for them (HostThreads).
@@ -37,11 +58,6 @@ internal static class RuntimeEvents {
 
     public const string SourceName = "Microsoft-Windows-DotNETRuntime";
     public const long GcKeyword = 0x1L;
-    // The AllocationSampled event (303) under its keyword: about one allocation sampled per SamplingDistanceBytes
-    // allocated.
-    public const long AllocationSamplingKeyword = 0x80000000000L;
-    public const int AllocationSampledEventId = 303;
-    public const long SamplingDistanceBytes = (100L * 1024L);
 
     // Whether a created source is the runtime's.
     public static bool IsRuntime(EventSource eventSource) => string.Equals(a: eventSource.Name, b: SourceName, comparisonType: StringComparison.Ordinal);

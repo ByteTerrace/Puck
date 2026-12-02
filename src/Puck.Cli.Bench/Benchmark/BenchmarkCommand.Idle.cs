@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Puck.Abstractions;
+using Puck.Abstractions.Counting;
 using Puck.Cli.Host;
 using Puck.Cli.Sweep;
 using Puck.Commands;
@@ -67,9 +68,10 @@ public static partial class BenchmarkCommand {
             allocated bytes per iteration and its collections, and the settled stamp at both ends.
             The still window holds --ticks ticks with nothing sent but world.wait. Every count that moved is listed with
             its source and rate per iteration and per tick, sorted into work (should be zero), cadence (a count equal to the
-            window's iterations or ticks: it counts frames or ticks themselves) and timings (a time unit). Unless --no-trace,
-            `host allocations`' trace (the runtime's GCAllocationTick events with stacks) runs from just after the mark to
-            just after the window closes, and the reading names the top allocating stacks, sites, types and threads.
+            window's iterations or ticks: it counts frames or ticks themselves) and timings (a time unit). Unless
+            --no-trace, `host allocations`' trace (the runtime's allocation samples with stacks) runs from just after the
+            mark until the tick window closes, and the reading names the top allocating stacks, sites, types and threads,
+            or says unreadable when the trace held no samples it could have.
             Each edit window (--state-edit, then --shape-edit) begins a world.iteration loop for its edit (live for the state
             edit), sends the line and holds until the loop settles (world.wait iteration, --edit-seconds), or --ticks ticks
             headless. Proportional is judged per count: its expected work is the still window's rate times the edit window's
@@ -264,9 +266,11 @@ public static partial class BenchmarkCommand {
     }
 
     // One window: counters marked, the frame timeline reset and a tick window opened; the hold (which returns the still
-    // window's allocation reading, or null); then the tick window closed, what moved read and the frame timeline read.
-    // The first window's mark answers what it recorded, the world reference every edit is judged against.
-    private static JsonObject TakeWindow(SweepWorld live, string name, ref JsonObject? reference, Func<SweepWorld, JsonObject, Func<JsonObject>?> hold) {
+    // window's allocation trace, or null); then the tick window closed and the trace stopped, what moved read and the
+    // frame timeline read at once, so the counters, the iterations and the ticks cover the same span to about one
+    // iteration, and the trace read last. The first window's mark answers what it recorded, the world reference every
+    // edit is judged against.
+    private static JsonObject TakeWindow(SweepWorld live, string name, ref JsonObject? reference, Func<SweepWorld, JsonObject, IdleTrace?> hold) {
         var window = new JsonObject { ["name"] = name, ["settledAtStart"] = ParseSettledStamp(answer: live.Run("world.benchmark settled", 30)) };
 
         // A tick window an earlier reader left open would refuse the one this window opens.
@@ -286,13 +290,11 @@ public static partial class BenchmarkCommand {
             }
         }
 
-        var finish = hold(live, window);
+        var trace = hold(live, window);
         var closed = live.Run("host.frames ticks end", 30);
 
+        trace?.Stop();
         window["ticks"] = (closed.Ok ? ConsoleJson(answer: closed.Output, prefix: "[host.frames ticks: ") : null);
-        if (finish is not null) {
-            window["allocations"] = finish();
-        }
 
         var since = live.Run("world.counters since --json", 60);
 
@@ -306,38 +308,47 @@ public static partial class BenchmarkCommand {
         window["transfers"] = moved["transfers"]?.DeepClone();
         window["gone"] = moved["gone"]?.DeepClone();
         window["frames"] = HostFrames(answer: live.Run($"host.frames {HostFrameTimeline.Capacity}", 30));
+        if (trace is not null) {
+            window["allocations"] = trace.Read();
+        }
         window["settledAtEnd"] = ParseSettledStamp(answer: live.Run("world.benchmark settled", 30));
 
         return window;
     }
 
-    // Starts host allocations' trace of the World, runs the wait, and returns how to stop the trace and read it, which
-    // the window calls once its tick window has closed.
-    private static Func<JsonObject> TraceWhile(string directory, SweepWorld live, Action wait) {
+    // Starts host allocations' trace of the World and runs the wait. The window stops the trace as its tick window closes,
+    // so the readings after it stay out of the trace, and reads it last, once the rundown has been written.
+    private static IdleTrace TraceWhile(string directory, SweepWorld live, Action wait) {
         var path = Path.Combine(directory, "still.nettrace");
         var stop = new CancellationTokenSource();
-        var recording = AllocationTrace.CollectAsync(cancellationToken: stop.Token, duration: TimeSpan.FromHours(hours: 1), path: path, processId: live.ProcessId);
+        var trace = new IdleTrace(path: path, recording: AllocationTrace.CollectAsync(cancellationToken: stop.Token, duration: TimeSpan.FromHours(hours: 1), path: path, processId: live.ProcessId), stop: stop);
 
-        if (recording.IsFaulted) {
-            stop.Dispose();
-            wait();
-
-            return () => new JsonObject { ["refused"] = recording.Exception?.GetBaseException().Message };
-        }
         wait();
 
-        return () => {
+        return trace;
+    }
+
+    private sealed class IdleTrace(string path, Task recording, CancellationTokenSource stop) {
+        public void Stop() => stop.Cancel();
+        public JsonObject Read() {
             using (stop) {
                 stop.Cancel();
                 try {
                     recording.GetAwaiter().GetResult();
                 } catch (Exception exception) when (exception is Microsoft.Diagnostics.NETCore.Client.ServerNotAvailableException or IOException or InvalidOperationException or UnauthorizedAccessException) {
-                    return new JsonObject { ["refused"] = exception.Message };
+                    return new JsonObject { ["unreadable"] = $"the trace could not be recorded: {exception.Message}" };
                 }
             }
 
-            return new JsonObject { ["trace"] = PuckPaths.Normalize(path: path), ["report"] = JsonSerializer.SerializeToNode(value: AllocationTrace.Read(path: path, thread: null)) };
-        };
+            var report = AllocationTrace.Read(path: path, thread: null);
+            var reading = new JsonObject { ["trace"] = PuckPaths.Normalize(path: path), ["sampler"] = report.Sampler.ToString(), ["report"] = JsonSerializer.SerializeToNode(value: report) };
+
+            if (report.Sampler == AllocationSampler.None) {
+                reading["unreadable"] = "the trace holds neither GCAllocationTick nor AllocationSampled events, so it cannot see allocation";
+            }
+
+            return reading;
+        }
     }
 
     // Holds the World for a number of ticks, in calls each inside the attachment's call ceiling.
@@ -483,12 +494,25 @@ public static partial class BenchmarkCommand {
         judged["cadence"] = cadence;
         judged["timings"] = timings;
         judged["verdict"] = ((work.Count == 0) ? "zero" : "moved");
-        if (judged["allocations"]?["report"] is JsonObject report) {
-            judged["allocations"]!["report"] = TopOf(report: report, top: top);
+        if (judged["allocations"] is JsonObject allocations && (allocations["report"] is JsonObject report)) {
+            allocations["report"] = TopOf(report: report, top: top);
+
+            // Sampling is random but dense: the runtime samples about once per sampling distance, so a frame thread that
+            // alone allocated several distances and drew no sample says the trace missed what happened, not that nothing
+            // did.
+            var frameBytes = (judged["frames"]?["frameThreadAllocatedBytes"]?["total"]?.GetValue<long>() ?? 0L);
+
+            if ((allocations["unreadable"] is null) && ((report["Ticks"]?.GetValue<long>() ?? 0L) == 0L) && (frameBytes >= (UnsampledDistances * RuntimeAllocationSampling.DistanceBytes))) {
+                allocations["unreadable"] = string.Create(CultureInfo.InvariantCulture, $"the trace sampled nothing while the frame thread alone allocated {frameBytes} bytes");
+            }
         }
 
         return judged;
     }
+
+    // The sampling distances a frame thread allocates before a trace that sampled none of it is judged unreadable; the
+    // chance of drawing no sample across ten distances is below one in ten thousand.
+    private const long UnsampledDistances = 10L;
 
     // The allocation report cut to its top entries, so a report names the largest stacks rather than every one.
     private static JsonObject TopOf(JsonObject report, int top) {
@@ -579,13 +603,13 @@ public static partial class BenchmarkCommand {
             writer.WriteLine($"  {Describe(line: line)}: {(line["peak"]?.GetValue<bool>() == true ? "peak " : "+")}{line["change"]} {line["unit"]}{(line["perIteration"] is { } rate ? string.Create(CultureInfo.InvariantCulture, $" ({rate.GetValue<double>():0.###} per iteration)") : string.Empty)}");
         }
         writer.WriteLine($"{IdleVerb}: frame thread allocated {frames?["frameThreadAllocatedBytes"]?["perIterationMean"] ?? (JsonNode)"?"} bytes per iteration (max {frames?["frameThreadAllocatedBytes"]?["perIterationMax"] ?? (JsonNode)"?"}), {frames?["collections"] ?? (JsonNode)"?"} collections");
-        if (still["allocations"]?["report"] is JsonObject report) {
-            writer.WriteLine($"{IdleVerb}: allocation ticks sampled {report["Bytes"]} bytes; top stacks:");
+        if (still["allocations"]?["unreadable"] is { } unreadable) {
+            writer.WriteLine($"{IdleVerb}: allocation unreadable: {unreadable}");
+        } else if (still["allocations"]?["report"] is JsonObject report) {
+            writer.WriteLine($"{IdleVerb}: allocation sampled ({still["allocations"]!["sampler"]}) {report["Ticks"]} samples standing for {report["Bytes"]} bytes; top stacks:");
             foreach (var path in (report["Paths"] as JsonArray ?? []).OfType<JsonObject>()) {
                 writer.WriteLine($"  {path["Value"]} bytes {path["Key"]}");
             }
-        } else if (still["allocations"]?["refused"] is { } refused) {
-            writer.WriteLine($"{IdleVerb}: no allocation trace: {refused}");
         }
 
         return writer.ToString();
@@ -612,7 +636,7 @@ public static partial class BenchmarkCommand {
             if (still["frames"]?["frameThreadAllocatedBytes"]?["perIterationMean"]?.GetValue<long>() is { } perIteration) {
                 metrics["still.frame-thread-bytes-per-iteration"] = BenchMetric.Of("bytes", [perIteration]);
             }
-            if (still["allocations"]?["report"]?["Bytes"]?.GetValue<long>() is { } sampled) {
+            if ((still["allocations"]?["unreadable"] is null) && (still["allocations"]?["report"]?["Bytes"]?.GetValue<long>() is { } sampled)) {
                 metrics["still.sampled-allocated-bytes"] = BenchMetric.Of("bytes", [sampled]);
             }
         }

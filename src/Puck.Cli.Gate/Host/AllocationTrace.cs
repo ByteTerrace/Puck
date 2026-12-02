@@ -1,19 +1,23 @@
 using System.Diagnostics.Tracing;
 using Microsoft.Diagnostics.NETCore.Client;
+using Microsoft.Diagnostics.Tracing;
 using Microsoft.Diagnostics.Tracing.Etlx;
 using Microsoft.Diagnostics.Tracing.Parsers;
 using Microsoft.Diagnostics.Tracing.Parsers.Clr;
+using Puck.Abstractions.Counting;
 
 namespace Puck.Cli.Host;
 
 /// <summary>
-/// Another .NET process's managed allocation, read by the runtime's allocation ticks with their stacks. The runtime
-/// raises one <c>GCAllocationTick</c> event each time a thread's allocations cross about 100 KB (the sampling the
-/// runtime does itself, so the reading costs the target almost nothing), naming the type that crossed it, whether it went
-/// to the small or the large object heap, and the bytes since the last tick, with the allocating thread's stack. Summed,
-/// the ticks give each thread's, type's and call site's share of the bytes allocated; a speedscope conversion of the same
-/// trace weighs stacks by time and cannot. The collections the window held come from the runtime's GC events: each
-/// collection's generation and reason, and the pause from the suspension's start to the restart's end.
+/// Another .NET process's managed allocation, read by the runtime's allocation samples with their stacks. The runtime
+/// samples about one allocation per 100 KB a thread allocates (the sampling it does itself, so the reading costs the
+/// target almost nothing): by <c>GCAllocationTick</c>, or by <c>AllocationSampled</c> in its place while any session in the
+/// process enables the sampling keyword (<see cref="RuntimeAllocationSampling"/>; the World's own collector watch does).
+/// Each sample names the type, whether it went to the small or the large object heap, and the bytes it stands for, with
+/// the allocating thread's stack. Summed, the samples give each thread's, type's and call site's share of the bytes
+/// allocated; a speedscope conversion of the same trace weighs stacks by time and cannot. The collections the window held
+/// come from the runtime's GC events: each collection's generation and reason, and the pause from the suspension's start
+/// to the restart's end.
 /// </summary>
 public static class AllocationTrace {
     private const string RuntimeProvider = "Microsoft-Windows-DotNETRuntime";
@@ -25,9 +29,10 @@ public static class AllocationTrace {
     /// <param name="cancellationToken">Ends the recording early.</param>
     /// <exception cref="ServerNotAvailableException">The process exposes no diagnostics port.</exception>
     public static async Task CollectAsync(int processId, TimeSpan duration, string path, CancellationToken cancellationToken) {
-        // GC at verbose raises the allocation ticks; Loader and JIT name the code that loads or tiers up during the
-        // window, and the rundown at its end names the rest (precompiled code included).
-        var keywords = (long)(ClrTraceEventParser.Keywords.GC | ClrTraceEventParser.Keywords.Loader | ClrTraceEventParser.Keywords.Jit);
+        // GC at verbose raises the allocation ticks and the sampling keyword the samples that replace them, which a
+        // process with its own listener on that keyword raises instead; Loader and JIT name the code that loads or tiers
+        // up during the window, and the rundown at its end names the rest (precompiled code included).
+        var keywords = ((long)(ClrTraceEventParser.Keywords.GC | ClrTraceEventParser.Keywords.Loader | ClrTraceEventParser.Keywords.Jit) | RuntimeAllocationSampling.Keyword);
         await RecordAsync(cancellationToken: cancellationToken, duration: duration, path: path, processId: processId, providers: [new EventPipeProvider(eventLevel: EventLevel.Verbose, keywords: keywords, name: RuntimeProvider)]);
     }
     /// <summary>Records a window of a process's events from the given providers, with the rundown that names its code at
@@ -75,7 +80,11 @@ public static class AllocationTrace {
         var suspended = double.NaN;
         double first = double.NaN, last = 0;
 
-        source.Clr.GCAllocationTick += data => {
+        bool tickSeen = false, sampleSeen = false;
+
+        // The runtime raises GCAllocationTick, or AllocationSampled in its place while any session in the process enables
+        // the sampling keyword; either is one sample standing for the bytes given.
+        void Take(TraceEvent data, long amount, GCAllocationKind kind, string? typeName) {
             var at = data.TimeStampRelativeMSec;
 
             if (at < fromMs || at > toMs) { return; }
@@ -83,7 +92,6 @@ public static class AllocationTrace {
             last = at;
             if (!threads.TryGetValue(key: data.ThreadID, value: out var share)) { threads[data.ThreadID] = share = new Share(); }
 
-            var amount = data.AllocationAmount64;
             var stack = data.CallStack();
             var root = Root(stack: stack);
 
@@ -96,9 +104,9 @@ public static class AllocationTrace {
             if (path is not null) { paths[path] = paths.GetValueOrDefault(key: path) + amount; }
             ticks++;
             bytes += amount;
-            if (data.AllocationKind != GCAllocationKind.Small) { large += amount; }
+            if (kind != GCAllocationKind.Small) { large += amount; }
 
-            var type = (data.TypeName is { Length: > 0 } name ? name : "?");
+            var type = (typeName is { Length: > 0 } name ? name : "?");
 
             types[type] = types.GetValueOrDefault(key: type) + amount;
 
@@ -112,6 +120,14 @@ public static class AllocationTrace {
 
                 if (Engine(method: method) && seen.Add(item: method)) { frames[method] = frames.GetValueOrDefault(key: method) + amount; }
             }
+        }
+        source.Clr.GCAllocationTick += data => {
+            tickSeen = true;
+            Take(amount: data.AllocationAmount64, data: data, kind: data.AllocationKind, typeName: data.TypeName);
+        };
+        source.Clr.AllocationSampling += data => {
+            sampleSeen = true;
+            Take(amount: RuntimeAllocationSampling.Weight(objectSize: data.ObjectSize), data: data, kind: data.AllocationKind, typeName: data.TypeName);
         };
         source.Clr.GCStart += data => {
             if (data.TimeStampRelativeMSec >= fromMs && data.TimeStampRelativeMSec <= toMs) { collections.Add(item: new Collection(Index: data.Count, Generation: data.Depth, Reason: data.Reason.ToString(), Type: data.Type.ToString(), AtMs: data.TimeStampRelativeMSec)); }
@@ -141,7 +157,8 @@ public static class AllocationTrace {
             Sites: [.. sites.OrderByDescending(static pair => pair.Value.Bytes).Select(static pair => new AllocationSite(Method: pair.Key, Bytes: pair.Value.Bytes, Types: Ranked(totals: pair.Value.Parts)))],
             Frames: Ranked(totals: frames),
             Collections: collections,
-            Paths: Ranked(totals: paths)
+            Paths: Ranked(totals: paths),
+            Sampler: ((tickSeen, sampleSeen) switch { (true, true) => AllocationSampler.Both, (true, false) => AllocationSampler.Ticks, (false, true) => AllocationSampler.Sampled, _ => AllocationSampler.None })
         );
     }
 
@@ -219,9 +236,23 @@ public static class AllocationTrace {
 /// <param name="Collections">The collections that started in the trace.</param>
 /// <param name="Paths">The bytes by allocating stack, largest first: the path of engine frames from the focused frame
 /// outward with a focus, and from the allocating site (the innermost engine frame) outward without one.</param>
+/// <param name="Sampler">Which of the runtime's allocation events the trace held, anywhere in it; <see cref="AllocationSampler.None"/>
+/// says the trace could not see allocation at all, so a zero reading from it is no reading.</param>
 public sealed record AllocationReport(long Ticks, long Bytes, long LargeBytes, double Seconds, IReadOnlyList<AllocationThread> Threads,
     IReadOnlyList<KeyValuePair<string, long>> Types, IReadOnlyList<AllocationSite> Sites, IReadOnlyList<KeyValuePair<string, long>> Frames,
-    IReadOnlyList<Collection> Collections, IReadOnlyList<KeyValuePair<string, long>> Paths);
+    IReadOnlyList<Collection> Collections, IReadOnlyList<KeyValuePair<string, long>> Paths, AllocationSampler Sampler);
+/// <summary>Which of the runtime's allocation events a trace held.</summary>
+public enum AllocationSampler {
+    /// <summary>Neither event: the trace recorded no allocation sampling.</summary>
+    None,
+    /// <summary><c>GCAllocationTick</c>, raised each time a thread's allocations cross about 100 KB.</summary>
+    Ticks,
+    /// <summary><c>AllocationSampled</c>, the randomized sampling the runtime raises in place of ticks while any session
+    /// in the process enables its keyword (<see cref="RuntimeAllocationSampling"/>).</summary>
+    Sampled,
+    /// <summary>Both events, from a process whose sampling keyword was enabled part way through the trace.</summary>
+    Both,
+}
 /// <summary>One thread's sampled allocation.</summary>
 /// <param name="Id">The operating system's thread id.</param>
 /// <param name="Bytes">The bytes its ticks account for.</param>

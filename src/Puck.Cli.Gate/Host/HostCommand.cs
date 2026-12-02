@@ -312,7 +312,10 @@ public static class HostCommand {
         static string Mib(long bytes) => FormattableString.Invariant($"{bytes / 1048576.0:0.0}MiB");
         var pauses = report.Collections.Where(static collection => collection.PauseMs > 0).ToArray();
 
-        Console.Out.WriteLine(value: FormattableString.Invariant($"[host allocations: trace={Quote(path)} thread={request.ThreadText} ticks={report.Ticks} sampled={Mib(report.Bytes)} large={Mib(report.LargeBytes)} seconds={report.Seconds:0.0} | collections gen0={report.Collections.Count(static c => c.Generation == 0)} gen1={report.Collections.Count(static c => c.Generation == 1)} gen2={report.Collections.Count(static c => c.Generation == 2)} pause-ms={pauses.Sum(static c => c.PauseMs):0.0} longest-ms={(pauses.Length == 0 ? 0 : pauses.Max(static c => c.PauseMs)):0.0}"));
+        Console.Out.WriteLine(value: FormattableString.Invariant($"[host allocations: trace={Quote(path)} thread={request.ThreadText} sampler={report.Sampler.ToString().ToLowerInvariant()} ticks={report.Ticks} sampled={Mib(report.Bytes)} large={Mib(report.LargeBytes)} seconds={report.Seconds:0.0} | collections gen0={report.Collections.Count(static c => c.Generation == 0)} gen1={report.Collections.Count(static c => c.Generation == 1)} gen2={report.Collections.Count(static c => c.Generation == 2)} pause-ms={pauses.Sum(static c => c.PauseMs):0.0} longest-ms={(pauses.Length == 0 ? 0 : pauses.Max(static c => c.PauseMs)):0.0}"));
+        if (report.Sampler == AllocationSampler.None) {
+            Console.Out.WriteLine(value: "unreadable: the trace holds neither GCAllocationTick nor AllocationSampled events, so it cannot see allocation; its zero bytes are no reading.");
+        }
         foreach (var each in report.Threads.Take(count: top)) { Console.Out.WriteLine(value: FormattableString.Invariant($"thread {each.Id} {Mib(each.Bytes)} root={Quote(each.Root)}")); }
         foreach (var collection in report.Collections.Where(static c => (c.Generation > 1) || (c.PauseMs >= 50))) {
             Console.Out.WriteLine(value: FormattableString.Invariant($"collection #{collection.Index} gen{collection.Generation} {collection.Type} reason={collection.Reason} at-ms={collection.AtMs:0} pause-ms={collection.PauseMs:0.0}"));
@@ -323,7 +326,7 @@ public static class HostCommand {
         }
         foreach (var (pathText, bytes) in report.Paths.Take(count: top)) { Console.Out.WriteLine(value: FormattableString.Invariant($"path {Mib(bytes)} {pathText}")); }
         foreach (var (frame, bytes) in report.Frames.Take(count: (top * 2))) { Console.Out.WriteLine(value: FormattableString.Invariant($"beneath {Mib(bytes)} {Quote(frame)}")); }
-        Console.Out.WriteLine(value: "The runtime raises a tick each time a thread's allocations cross about 100 KB; a site is the innermost engine frame of the tick's stack, and beneath counts each engine frame once a stack.]");
+        Console.Out.WriteLine(value: "The runtime samples about one allocation per 100 KB a thread allocates (GCAllocationTick, or AllocationSampled while a session in the process enables its sampling keyword); a site is the innermost engine frame of the sample's stack, and beneath counts each engine frame once a stack.]");
 
         return CliExit.Success;
     }

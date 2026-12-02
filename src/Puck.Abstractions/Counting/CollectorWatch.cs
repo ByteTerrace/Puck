@@ -139,7 +139,7 @@ public static class CollectorWatch {
 
         protected override void OnEventSourceCreated(EventSource eventSource) {
             if (RuntimeEvents.IsRuntime(eventSource: eventSource)) {
-                EnableEvents(eventSource: eventSource, level: EventLevel.Informational, matchAnyKeyword: ((EventKeywords)(RuntimeEvents.GcKeyword | RuntimeEvents.AllocationSamplingKeyword)));
+                EnableEvents(eventSource: eventSource, level: EventLevel.Informational, matchAnyKeyword: ((EventKeywords)(RuntimeEvents.GcKeyword | RuntimeAllocationSampling.Keyword)));
             }
         }
         protected override void OnEventWritten(EventWrittenEventArgs eventData) {
@@ -184,19 +184,19 @@ public static class CollectorWatch {
                         if ((depth == 2u) && (type == NonConcurrentType)) { m_reading = m_reading with { BlockingFull = (m_reading.BlockingFull + 1L) }; }
                         if (reason is InducedReason or InducedNotForcedReason) { m_reading = m_reading with { Induced = (m_reading.Induced + 1L) }; }
                         break;
-                    case RuntimeEvents.AllocationSampledEventId:
+                    case RuntimeAllocationSampling.EventId:
                         if (RuntimeEvents.Field(eventData: eventData, name: "TypeName") is string name) {
                             // Each sample stands for about one sampling distance of allocation, whatever its own size, and
                             // is kept under its type and the kind of thread that made it (its registered name less any
                             // worker index), so a type a reading names also names who allocates it.
                             var key = string.Concat(str0: name, str1: "@", str2: ThreadKind(name: RuntimeEvents.ThreadNameOf(osThreadId: eventData.OSThreadId)));
 
-                            m_types[key] = (m_types.GetValueOrDefault(key: key) + Math.Max(val1: (long)Field(eventData: eventData, name: "ObjectSize"), val2: RuntimeEvents.SamplingDistanceBytes));
+                            m_types[key] = (m_types.GetValueOrDefault(key: key) + RuntimeAllocationSampling.Weight(objectSize: (long)Field(eventData: eventData, name: "ObjectSize")));
                         }
                         break;
                 }
             }
-            if (eventData.EventId != RuntimeEvents.AllocationSampledEventId) { return; }
+            if (eventData.EventId != RuntimeAllocationSampling.EventId) { return; }
 
             var subscribers = Volatile.Read(location: ref m_subscribers);
 

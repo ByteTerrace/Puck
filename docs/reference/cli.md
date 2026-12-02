@@ -1429,15 +1429,20 @@ runtime wrote no dump).
 
 `puck host allocations (--pid <pid> [--seconds <n>] [--output <file>] | --trace <file>) [--thread <id>] [--from <s>] [--to <s>] [--focus <text>] [--top <n>]`
 attributes another .NET process's managed allocation by the runtime's own
-allocation ticks. With `--pid` the CLI records an EventPipe session on the
+allocation samples. With `--pid` the CLI records an EventPipe session on the
 target's diagnostics port for `--seconds` (default 20) with the runtime
-provider's GC keyword at verbose level, plus loader, JIT and rundown events
-that name the code, and keeps the `.nettrace` at `--output`; `--trace` reads a
-trace already taken, such as a `dotnet-trace collect --profile gc-verbose` one.
-The runtime raises a tick each time a thread's allocations cross about 100 KB,
-naming the type, whether it went to the large object heap and the allocating
-stack, so the sums are bytes, which a speedscope conversion of the same trace
-(weighted by time) cannot give. The report lists every thread's bytes, named by
+provider's GC and allocation-sampling keywords at verbose level, plus loader,
+JIT and rundown events that name the code, and keeps the `.nettrace` at
+`--output`; `--trace` reads a trace already taken, such as a
+`dotnet-trace collect --profile gc-verbose` one. The runtime samples about one
+allocation per 100 KB a thread allocates: by `GCAllocationTick`, or by
+`AllocationSampled` in its place while any session in the process enables the
+sampling keyword, as the World's own collector watch does from its start, so a
+trace of a World with the GC keyword alone holds no samples. Each sample names
+the type, whether it went to the large object heap and the allocating stack, so
+the sums are bytes, which a speedscope conversion of the same trace (weighted
+by time) cannot give. The first line's `sampler=` names the event read, and a
+trace holding neither prints `unreadable` rather than a zero reading. The report lists every thread's bytes, named by
 its outermost engine frame (the host loop, a bake worker), every gen2
 collection and every pause of 50 ms or more with its reason, then the bytes by
 type, by call site (the innermost engine frame, so a collection's growth is
@@ -3408,10 +3413,13 @@ puck benchmark idle --headless --no-trace
   with `host.frames ticks end`, `world.counters since --json` and `host.frames`. Each window names its ticks, host
   iterations, the frame thread's allocated bytes per iteration, its collections and the settled stamp at both ends.
 - **The still window** holds `--ticks` ticks (default 600). Every count that moved is listed with its source and its rate
-  per iteration and per tick, under `work` (should be empty), `cadence` (a count equal to the window's iterations or ticks)
-  or `timings` (a time unit). Unless `--no-trace`, the [`host allocations`](#puck-host-allocationswhat-another-process-allocates-by-stack) trace runs from just after the mark
-  to just after the window closes, and `allocations` names the top `--top` allocating stacks (`Paths`: engine frames from
-  the allocating site outward), sites, types and threads. A settled frame and tick should allocate nothing.
+  per iteration and per tick, under `work` (should be empty), `cadence` (a count equal to the window's iterations or
+  ticks) or `timings` (a time unit). Unless
+  `--no-trace`, the [`host allocations`](#puck-host-allocationswhat-another-process-allocates-by-stack) trace runs from
+  just after the mark until the tick window closes, and `allocations` names the sampler it read and the top `--top`
+  allocating stacks (`Paths`: engine frames from the allocating site outward), sites, types and threads. It says
+  `unreadable` instead of reading zero when the trace held no allocation events, or sampled nothing while the frame
+  thread alone allocated ten sampling distances (about 1 MB). A settled frame and tick should allocate nothing.
 - **The edit windows** (`--state-edit`, then `--shape-edit`, each a console line) begin a `world.iteration` loop for the
   edit (live for the state edit), send it and hold until the loop settles (`world.wait iteration`, `--edit-seconds`), or
   `--ticks` ticks headless. Each count that moved is judged: its expected work is the still rate times the edit window's
