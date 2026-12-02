@@ -582,9 +582,7 @@ public sealed partial class CompiledTopology {
 
         if (TryUniformStepWords(direction: direction, landing: out var landing, step: out var step)) {
             BitWords.Shift(destination: words, distance: step, source: source[..CellWords]);
-            for (var word = 0; (word < words.Length); word++) {
-                words[word] &= landing[word];
-            }
+            BitWords.And(destination: words, left: words, right: landing);
 
             return;
         }
@@ -637,9 +635,7 @@ public sealed partial class CompiledTopology {
 
             for (var direction = 0; (direction < DirectionCount); direction++) {
                 ShiftCells(destination: stepped, direction: direction, source: frontier);
-                for (var word = 0; (word < words); word++) {
-                    next[word] |= stepped[word];
-                }
+                BitWords.Or(destination: next, left: next, right: stepped);
             }
             size = 0L;
             for (var word = 0; (word < words); word++) {

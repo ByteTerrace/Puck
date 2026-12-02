@@ -118,7 +118,7 @@ a `for` can be edited live, but `world.save` refuses it by name: edit the
 template or loop, or save to a JSON target whose `basis` names the source.
 
 `world.screenshot` only arms a capture and announces the file on stderr
-([puck-world](../puck-world/SKILL.md#habits-that-keep-a-run-honest)). The verb
+([puck-world](../puck-world/references/running.md#habits-that-keep-a-run-honest)). The verb
 surface, the offscreen recipe, and the sculpting library are in
 `references/loop.md`.
 
@@ -192,7 +192,9 @@ Two rules decide whether facets are available at all:
 2. **The creation-wide scope.** If a creation has a `noise` facet, an engraved
    text run, **or any shape blend outside `Union` and the smooth unions**, the whole
    static creation emits inside one scope, and `panel`, `trims`, and `cells`
-   are refused on **every** shape in it, whatever the placement kind.
+   are refused on **every** shape in it, whatever the placement kind. A blend
+   with `smooth: 0` counts as its hard operator, so a zero chamfer, groove or
+   pipe union is a `Union` here.
 
 The second rule surprises people: one `Subtraction` anywhere costs panels,
 trims, and cellular relief everywhere, and so does a groove or a pipe. Keep the

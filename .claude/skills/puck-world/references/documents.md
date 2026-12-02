@@ -39,7 +39,7 @@ occurrences every static geometry consumer reads, including a placement's option
 `CompiledPlacementStamp.OccurrenceAt` retains candidate identity after rejected roots;
 a compact array index is not that identity. Source restrictions and miss policy belong
 to `WorldPlacementStamp.TryValidateSurface`/`WorldPlacementSurface`, not world-specific
-C# code. Compile-time sampling (`scatterPoints`, `blueNoisePoints`,
+C# code. Compile-time sampling (`blueNoisePoints`,
 `blueNoisePoints3D`) exposes seeded samplers before authored `map`/`filter`;
 projection against named contact geometry follows once at admission. On-demand
 streamed placement uses a `scatter` block (`WorldPlacementScatter`, wrapped by

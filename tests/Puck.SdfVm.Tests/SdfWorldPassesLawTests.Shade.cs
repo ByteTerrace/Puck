@@ -12,7 +12,7 @@ public sealed partial class SdfWorldPassesLawTests {
         SdfProgram Palette(float wrap) {
             var shade = SdfShadeProgram.Compile(new("wrap", [], [new(SdfShadePhase.Surface, "wrap",
                 new("constant", Bits: [BitConverter.SingleToUInt32Bits(wrap)]))]));
-            return SdfProgram.Of(rig.SourceFrame.Program.Instructions, new SdfAppearance([new(Vector3.One, Shade: shade)]));
+            return SdfProgram.Of(SdfFieldGraph.Admit(new SdfFieldEmission(rig.SourceFrame.Program.Instructions), new SdfAppearance([new(Vector3.One, Shade: shade)])));
         }
         rig.SourceFrame = rig.SourceFrame with { Program = Palette(0f), ProgramChanged = true };
         rig.Produce();

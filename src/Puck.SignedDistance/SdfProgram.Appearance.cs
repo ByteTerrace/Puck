@@ -1,5 +1,3 @@
-using System.Numerics;
-
 namespace Puck.SignedDistance;
 
 public sealed partial class SdfProgram {
@@ -14,25 +12,11 @@ public sealed partial class SdfProgram {
     /// the appearance's <see cref="SdfAppearance.Outline"/> alone, then the appearance packs its materials and paints into
     /// the stream's tail, after every table the field interpreter reads. The field constructor is the root of the mesh
     /// bake's identity (<c>SdfMeshBakeClosure</c>) and takes no appearance value, so a change to a material, a paint, a
-    /// screen surface or their packing leaves every stored mesh standing.</summary>
-    /// <param name="instructions">The instructions to execute for each field evaluation.</param>
-    /// <param name="appearance">The materials, paints and screen surfaces the instructions name.</param>
-    /// <param name="instances">Optional contiguous instruction ranges with world-space bounds for instance culling.</param>
-    /// <param name="convexPolygonProfiles">Every <see cref="SdfShapeType.ConvexPolygon"/> instruction's own vertex
-    /// list, keyed by that instruction's index in <paramref name="instructions"/> — exactly one entry per such
-    /// instruction, no two claiming the same index. <see langword="null"/> (the default) is empty, valid only when
-    /// <paramref name="instructions"/> carries no <see cref="SdfShapeType.ConvexPolygon"/> shape.</param>
-    /// <param name="sweepCurves">Every <see cref="SdfShapeType.Sweep"/> instruction's own control points and radius
-    /// endpoints, keyed by that instruction's <see cref="SdfSweepCurve.InstructionIndex"/> — exactly one entry per
-    /// such instruction, no two claiming the same index. <see langword="null"/> (the default) is empty, valid only
-    /// when <paramref name="instructions"/> carries no <see cref="SdfShapeType.Sweep"/> shape.</param>
-    /// <param name="paths">One bounded edge table per Path instruction; snapshotted before validation.</param>
-    /// <param name="reservedPathWords">Extra uint words reserved by a capacity probe for future path tables; never executed.</param>
-    /// <param name="sampledBindings">Each sampled instruction's field (<see cref="SampledFields"/>).</param>
-    /// <param name="glyphAtlas">The content identity of the atlas pixels the glyph shapes sample (<see cref="GlyphAtlas"/>);
-    /// zero when no glyph names an atlas that carries pixels.</param>
-    /// <param name="glyphStroke">The thinnest stroke the glyph shapes are taken to have, in units of a glyph's distance
-    /// scale (<see cref="GlyphStroke"/>); zero when there is no glyph.</param>
+    /// screen surface or their packing leaves every stored mesh standing. The field is the one door's
+    /// (<see cref="SdfFieldGraph.Admit"/>): its schedule is the canonical projection of the emission it admitted, so no
+    /// program holds a stream no graph generated.</summary>
+    /// <param name="field">The admitted field: its scheduled instructions, instances and side tables, and the appearance
+    /// they are drawn with (<see cref="SdfFieldGraph.Appearance"/>).</param>
     /// <param name="replaces">The program this one replaces, or <see langword="null"/>. When the field constructor would
     /// read the same inputs it read, the result shares its field derivation (<see cref="SharesField"/>): it is
     /// <paramref name="replaces"/> itself when the appearance is its own in every material and screen surface, and
@@ -43,51 +27,49 @@ public sealed partial class SdfProgram {
     /// claims own (<see cref="OwnsNativeStorage"/>), or managed arrays when <see langword="null"/>.</param>
     /// <returns>The program, holding one claim for the caller, which releases it (<see cref="Release"/>); a program
     /// reused whole (<paramref name="replaces"/>) is claimed again.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="instructions"/> or <paramref name="appearance"/> is
-    /// <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="field"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException">An instruction's opcode, shape, blend, or material lane is outside the domain
     /// the packed format carries, or names a material or screen the appearance does not declare; an operand lane that
     /// is not a reinterpreted integer field is not finite; field scopes are unbalanced, empty, nested beyond the
     /// supported depth, or cross an instance boundary; an instance range does not lie within the instruction stream; or
     /// two instance ranges claim one instruction.</exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="glyphStroke"/> or an instance bound is not finite and non-negative, or a trapezoid's
-    /// profile slant vanishes in the deterministic field's representation.</exception>
-    public static SdfProgram Of(IReadOnlyList<SdfInstruction> instructions, SdfAppearance appearance, IReadOnlyList<SdfInstanceRange>? instances = null, IReadOnlyList<(int InstructionIndex, Vector2[] Vertices)>? convexPolygonProfiles = null, IReadOnlyList<SdfSweepCurve>? sweepCurves = null, IReadOnlyList<SdfCompiledPath>? paths = null, int reservedPathWords = 0, IReadOnlyList<SdfSampledBinding>? sampledBindings = null, ulong glyphAtlas = 0, float glyphStroke = 0f, SdfProgram? replaces = null, SdfProgramStorage? storage = null) {
-        ArgumentNullException.ThrowIfNull(argument: instructions);
-        ArgumentNullException.ThrowIfNull(argument: appearance);
+    /// <exception cref="ArgumentOutOfRangeException">The glyph stroke or an instance bound is not finite and non-negative, or
+    /// a trapezoid's profile slant vanishes in the deterministic field's representation.</exception>
+    public static SdfProgram Of(SdfFieldGraph field, SdfProgram? replaces = null, SdfProgramStorage? storage = null) {
+        ArgumentNullException.ThrowIfNull(argument: field);
 
-        // Read before the constructor patches its own copy of the instructions.
-        var key = InstructionsKey(instructions: instructions);
+        var appearance = field.Appearance;
+        var instructions = field.Instructions;
 
         // The claim taken here keeps the replaced program's storage readable through the comparison and the copy, and is
         // the caller's claim when the program is reused whole.
         if ((replaces is not null) && (replaces.OwnsNativeStorage == (storage is not null)) && replaces.TryAcquire()) {
-            if (replaces.FieldInputsMatch(appearance: appearance.Outline, convexPolygonProfiles: convexPolygonProfiles, glyphAtlas: glyphAtlas, glyphStroke: glyphStroke, instances: instances, instructions: instructions, instructionsKey: key, paths: paths, reservedPathWords: reservedPathWords, sampledBindings: sampledBindings, sweepCurves: sweepCurves)) {
+            if (replaces.FieldInputsMatch(appearance: appearance.Outline, field: field)) {
                 if (replaces.HasAppearance(appearance: appearance)) { return replaces; }
                 try { return replaces.WithAppearance(appearance: appearance); } finally { replaces.Release(); }
             }
             replaces.Release();
         }
 
-        var field = new FieldStorage(instructions: instructions, storage: storage);
+        var words = new FieldStorage(instructions: instructions, storage: storage);
         SdfProgram program;
 
         try {
             program = new SdfProgram(
                 appearance: appearance.Outline,
-                convexPolygonProfiles: convexPolygonProfiles,
-                field: field,
-                glyphAtlas: glyphAtlas,
-                glyphStroke: glyphStroke,
-                instances: instances,
+                convexPolygonProfiles: field.ConvexPolygonProfiles,
+                field: words,
+                glyphAtlas: field.GlyphAtlas,
+                glyphStroke: field.GlyphStroke,
+                instances: field.Instances,
                 instructions: instructions,
-                paths: paths,
-                reservedPathWords: reservedPathWords,
-                sampledBindings: sampledBindings,
-                sweepCurves: sweepCurves
+                paths: field.Paths,
+                reservedPathWords: field.ReservedPathWords,
+                sampledBindings: field.SampledBindings,
+                sweepCurves: field.SweepCurves
             );
         } catch {
-            field.Release();
+            words.Release();
             throw;
         }
 
@@ -98,8 +80,8 @@ public sealed partial class SdfProgram {
             throw;
         }
         program.m_appearance = appearance;
-        program.m_instructionsKey = key;
-        program.m_reservedPathWords = reservedPathWords;
+        program.FieldKey = field.Root;
+        program.Admission = field.Counts;
         program.MeasureAppearance();
 
         return program;

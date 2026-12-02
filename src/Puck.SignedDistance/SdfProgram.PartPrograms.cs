@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 
 namespace Puck.SignedDistance;
@@ -106,7 +107,7 @@ public sealed partial class SdfProgram {
 
         var program = new List<PartLeafPlan>();
         var placement = new List<PartBinding>();
-        var signature = new List<uint>();
+        using var signature = ScratchContext.OfThread.List<uint>();
         var cursor = (instance.First + 1);
         var end = (instance.End - 1);
 
@@ -166,18 +167,11 @@ public sealed partial class SdfProgram {
                 data0.X = 0f;
                 signature.Add(item: ((uint)vertices.Length));
                 foreach (var vertex in vertices) {
-                    signature.Add(item: BitConverter.SingleToUInt32Bits(value: vertex.X));
-                    signature.Add(item: BitConverter.SingleToUInt32Bits(value: vertex.Y));
+                    SdfStructuralKey.AddBits(value: vertex, words: signature);
                 }
             }
-            AddPartKeyVector(
-                key: signature,
-                value: data0
-            );
-            AddPartKeyVector(
-                key: signature,
-                value: shape.Data1
-            );
+            SdfStructuralKey.AddBits(value: data0, words: signature);
+            SdfStructuralKey.AddBits(value: shape.Data1, words: signature);
             signature.Add(item: ((domain < 0)
                 ? 0u
                 : (uint)InstructionRows[domain].Op));
@@ -186,14 +180,8 @@ public sealed partial class SdfProgram {
 
                 signature.Add(item: operation.Shape);
                 signature.Add(item: operation.Blend);
-                AddPartKeyVector(
-                    key: signature,
-                    value: operation.Data0
-                );
-                AddPartKeyVector(
-                    key: signature,
-                    value: operation.Data1
-                );
+                SdfStructuralKey.AddBits(value: operation.Data0, words: signature);
+                SdfStructuralKey.AddBits(value: operation.Data1, words: signature);
             }
 
             program.Add(item: new PartLeafPlan(
@@ -215,12 +203,6 @@ public sealed partial class SdfProgram {
         bindings = placement.ToArray();
         key = signature.ToArray();
         return true;
-    }
-    private static void AddPartKeyVector(List<uint> key, Vector4 value) {
-        key.Add(item: BitConverter.SingleToUInt32Bits(value: value.X));
-        key.Add(item: BitConverter.SingleToUInt32Bits(value: value.Y));
-        key.Add(item: BitConverter.SingleToUInt32Bits(value: value.Z));
-        key.Add(item: BitConverter.SingleToUInt32Bits(value: value.W));
     }
     // Whether the root of the stream is a hard union: every shape outside a scope and every scope's pop joins by Union,
     // and nothing outside a scope edits the accumulator. Then the answer is the least of the root's candidates, and a

@@ -747,13 +747,25 @@ public static partial class WorldPlacementStamper {
                     ReflectionNormal: instance.ReflectionNormal
                 );
 
-                var emitted = 0;
-                var previousWarped = false;
+                // The copy's shapes keep their tight instances but bake as one mesh, their union, so two plates that share
+                // a face draw it once rather than fighting over it. A warped shape bakes alone: its scope divides its field
+                // by its warp's bound, so beside an exact neighbour the union's field sags below a distance, and the bake
+                // reads the sag as a sheet it closes into slabs across the neighbour. The union is declared by membership
+                // (a bake union), so where a warped shape stands among the copy's shapes changes no group: the first pass
+                // emits the union's members, the second each warped shape alone.
+                var shapeCount = creation.Shapes!.Count;
+                var union = false;
 
-                for (var shapeIndex = 0; (shapeIndex < creation.Shapes!.Count); shapeIndex++) {
+                for (var step = 0; (step < (2 * shapeCount)); step++) {
+                    var alone = (step >= shapeCount);
+                    var shapeIndex = (step % shapeCount);
                     var shape = creation.Shapes[shapeIndex];
 
-                    if ((hiddenOpaque is not null) && hiddenOpaque[shapeIndex]) {
+                    if (alone && union) {
+                        _ = builder.EndBakeUnion();
+                        union = false;
+                    }
+                    if (((hiddenOpaque is not null) && hiddenOpaque[shapeIndex]) || (BakesAlone(shape: shape) != alone)) {
                         continue;
                     }
                     // A fold's copies leave any shape-local sphere, so a domain-bearing shape keeps the
@@ -767,18 +779,14 @@ public static partial class WorldPlacementStamper {
                         )
                     );
 
-                    // The copy's shapes keep their tight instances but bake as one mesh, their union, so two plates
-                    // that share a face draw it once rather than fighting over it. The copy's first emitted shape opens
-                    // the union, so a hidden first shape never joins this copy to the previous one. A warped shape bakes
-                    // alone, and so does the shape after it: its scope divides its field by its warp's bound, so beside an
-                    // exact neighbour the union's field sags below a distance, and the bake reads the sag as a sheet it
-                    // closes into slabs across the neighbour.
-                    var warped = BakesAlone(shape: shape);
                     var box = CreationStampEmitter.ShapeStampBox(document: creation, shapeIndex: shapeIndex, transform: stampTransform);
                     var margin = new Vector3(value: PlacementBoundMargin);
 
+                    if (!alone && !union) {
+                        _ = builder.BeginBakeUnion();
+                        union = true;
+                    }
                     _ = builder.BeginInstance(
-                        bakesWithPrevious: ((emitted++ > 0) && !warped && !previousWarped),
                         boundCenter: boundCenter,
                         boundRadius: (boundRadius + PlacementBoundMargin),
                         detail: WorldShapeDetail.Of(scale: scale, shape: shape),
@@ -797,8 +805,8 @@ public static partial class WorldPlacementStamper {
                         paletteIds: paletteIds
                     );
                     _ = builder.EndInstance();
-                    previousWarped = warped;
                 }
+                if (union) { _ = builder.EndBakeUnion(); }
 
                 // Embossed text bakes as a group of its own, refined to its glyphs' detail: inside the shapes' union its
                 // relief falls below the union's lattice and perturbs the contour of every shape it bakes with.

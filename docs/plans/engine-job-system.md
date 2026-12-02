@@ -935,10 +935,10 @@ packet.
    residency's mesh library allocator. Still managed: the caches' tables
    (their entries hold references to the blocks) and the scene's node and
    bound arrays (`SdfMeshIrradianceScene`'s hierarchy and top level).
-4. **State, reference-free only.** `ArenaScratch` keeps its nesting and zeroed
-   leases; leases of unmanaged element types get native backing per partition,
-   and leases whose element type holds references stay managed, as the lease
-   already distinguishes them (`ArenaScratch`). The journal's entries carry an
+4. **State, reference-free only.** `ArenaScratch` (a `ScratchContext`) keeps
+   its nesting and zeroed leases. Leases of unmanaged element types get native
+   backing per partition, and leases whose element type holds references stay
+   managed; the context's per-type pools already separate them. The journal's entries carry an
    `object? Reference` (`ArenaJournalEntry`), an undo root for an overwritten
    text or reference cell, so the journal splits: its numeric fields (column,
    index, number) and the component buffer (`ArenaJournal`) go native,
@@ -956,15 +956,55 @@ It is in the packet's second stage, before this memo's build.
 
 ### Per-job and per-partition scratch
 
-A job slot or a partition index owns its scratch and keeps it between runs;
-nothing is shared across partitions, so the parallel tick shares no allocator
-state and no thread-local cache exists (rule 3 above replaces the one
-`[ThreadStatic]` on the tick's path). A borrow is a span with a logical length;
-it ends before return, transfer, growth or reset; C# enforces none of it and no
-wrapper pretends to. A result that outlives its job (a landed probe block) is
-not scratch: its ownership moves to the consumer at landing. The first shared
-cache, for variable temporary buffers under a short lock and an aggregate byte
-limit, waits for a measured need; none of the consumers above has one.
+Built: `Puck.Abstractions.Memory.ScratchContext`. One context holds, for each
+element type, a stack of buffers by nesting depth. A borrow takes the next
+depth's buffer, grown when too small and kept afterwards, so a warm context
+allocates nothing. Two borrow forms exist:
+
+- `Rent<T>(length)` is a fixed span, zeroed.
+- `List<T>()` is a growable span with a logical length. It supports `Add`,
+  `AddRange`, `Append` (unspecified contents), `Truncate`, `ToArray`, and a
+  `Span` over the written elements.
+
+Both are `readonly ref struct` handles taken with `using`. The handle holds
+only its depth and a serial, and the list's count lives in the context. A
+mutating call on a `using` variable therefore never acts on a silent copy. The
+invariant is last in, first out per element type. Ending a borrow out of order,
+twice, or after `Reset` throws, and a list handle used after its borrow ended
+throws `ObjectDisposedException`. The counts of leased elements
+(`LeasedElements`) are load-independent.
+
+Who owns a context:
+
+- **A partition index or a job slot** owns one and keeps it between runs. The
+  arena's `ArenaScratch` is such a context, owned by its arena and so by the
+  arena's single writer. A fork body borrows from the context of its own
+  partition index. Nothing is shared across partitions, so the parallel tick
+  shares no allocator state, and no thread-local cache exists on the tick's
+  path (rule 3 above).
+- **A single-threaded compile or layout pass** borrows from the calling
+  thread's context (`ScratchContext.OfThread`). Examples are the SDF field
+  graph's `Admit`, the structural key of a large node, and scatter generation.
+  That context is never used on the parallel tick.
+
+What C# cannot enforce, and no wrapper pretends to:
+
+- A `Span` taken from a borrow can outlive the borrow. Within a method, read
+  each borrow's span only while the borrow is open, and write no span into a
+  field.
+- A borrow ends before return, transfer, growth or reset. Growing a list moves
+  its storage, so take a list's `Span` again after each `Add`.
+- Elements past a list's count, and the contents of `Append`, are whatever the
+  buffer last held. A result read from them is nondeterministic (rule 4).
+
+A result that outlives its job (a landed probe block) is not scratch: its
+ownership moves to the consumer at landing. Large reference-free storage is
+`OwnedBuffer` under the account, and `RentedArrays` remains the shared pool for
+a buffer handed between owners. The first shared cache (variable temporary
+buffers under a short lock and an aggregate byte limit) waits for a measured
+need, and none of the consumers above has one. `Puck.Maths.BitSpan` and
+`BitWords`' whole-word `And`, `Or`, `AndNot` and `Xor` give a borrowed
+`ulong` span set semantics without a hash set.
 
 ## 5. Background work proportional to change
 

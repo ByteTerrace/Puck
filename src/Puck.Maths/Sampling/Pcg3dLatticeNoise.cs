@@ -3,9 +3,9 @@ namespace Puck.Maths;
 /// <summary>
 /// Deterministic PCG3D hash-lattice value noise and scatter, Q48.16 throughout — the shared home behind a world
 /// field-lattice fill and a placement-distribution region: a world's live <c>fields</c> section (its Noise/Scatter cell
-/// fills) and a static placement's own Noise/Scatter distribution regions both route their corner hash, quintic-smoothed
-/// value noise and jittered scatter points through this type, so a patchy field and a scattered stand of trees agree
-/// bit for bit on what a seed means. Every decision is integer/fixed-point; no float ever enters the admission or
+/// fills) and a static placement's own Noise distribution region both route their corner hash and quintic-smoothed
+/// value noise through this type (the field's Scatter fill also takes its jittered block points), so a patchy field
+/// and a patchy stand of trees agree bit for bit on what a seed means. Every decision is integer/fixed-point; no float ever enters the admission or
 /// position math (both feed colliders, which are simulation state).
 /// </summary>
 /// <remarks>

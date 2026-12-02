@@ -22,9 +22,11 @@ namespace Puck.SignedDistance;
 /// remains an addressable program entry, but the walk skips it (the packed bound carries a negative-radius sentinel —
 /// see <see cref="SdfProgram"/>) and the bake gives it no group.</param>
 /// <param name="BakesWithPrevious">Whether a static instance bakes into one mesh with the static instance just before
-/// it: the baked-mesh path's group of one rigid copy is the run of instances it heads, so shapes that share a face
-/// bake as their union rather than as meshes fighting over the face. Meaningless for a dynamic instance, whose group is
-/// its slot's unless <see cref="BakesSeparately"/>.</param>
+/// it: every member of a bake union but its first (<see cref="SdfProgramBuilder.BeginBakeUnion"/>), so the baked-mesh
+/// path's group of one rigid copy is the run of instances its union declares, and shapes that share a face bake as their
+/// union rather than as meshes fighting over the face. A fact of the place, not the member: the field graph keeps it at
+/// the place when it orders a union's members. Meaningless for a dynamic instance, whose group is its slot's unless
+/// <see cref="BakesSeparately"/>.</param>
 /// <param name="Detail">The finest feature, in world units, the instance carries that its bound does not imply, such as an
 /// embossed glyph's relief; zero for none. The bake contours the instance's region of its group (a static union, or a
 /// dynamic slot's group in that slot's frame) at no coarser a spacing.</param>

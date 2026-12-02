@@ -40,12 +40,13 @@ public sealed class PlacementDriverLawTests {
             0f,
             1f,
             Distribution: new WorldDistribution(
-                Region: new WorldDistributionRegion.Scatter(
+                Region: new WorldDistributionRegion.Noise(
                     CellSize: 1f,
                     Depth: 10,
-                    Radius: 1,
+                    Frequency: 4,
+                    Octaves: 1,
                     Seed: 3u,
-                    Spacing: 3,
+                    Threshold: 0.4f,
                     Width: 10
                 ),
                 Fill: new WorldSequence(

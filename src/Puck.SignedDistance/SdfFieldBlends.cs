@@ -73,6 +73,23 @@ public static partial class SdfFieldBlends {
         _ => value,
     };
 
+    /// <summary>Returns the operator a blend is at a zero radius: the hard union, intersection or subtraction whose seam a
+    /// smooth, cubic, chamfer, groove or pipe blend rounds, bevels or beads. The field graph admits a zero radius as that
+    /// operator (<see cref="SdfFieldGraph"/>), with its material and distance rules: the smooth families floor their radius
+    /// above zero and so still round the seam, and a chamfer's zero bevel keeps the hard seam's surface but deepens its
+    /// field where both operands lie on one side of it.</summary>
+    /// <param name="value">The blend; a defined <see cref="SdfBlendOp"/>.</param>
+    /// <returns>The hard operator, or <paramref name="value"/> for a blend that is hard already or composes only at a
+    /// scope's pop with parameters of its own.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="value"/> is a blend no arm classifies.</exception>
+    public static SdfBlendOp ZeroRadiusFormOf(SdfBlendOp value) => value switch {
+        SdfBlendOp.SmoothUnion or SdfBlendOp.CubicSmoothUnion or SdfBlendOp.ChamferUnion or SdfBlendOp.GrooveUnion or SdfBlendOp.PipeUnion => SdfBlendOp.Union,
+        SdfBlendOp.SmoothIntersection or SdfBlendOp.CubicSmoothIntersection or SdfBlendOp.ChamferIntersection => SdfBlendOp.Intersection,
+        SdfBlendOp.SmoothSubtraction or SdfBlendOp.CubicSmoothSubtraction or SdfBlendOp.ChamferSubtraction or SdfBlendOp.GrooveSubtraction or SdfBlendOp.PipeSubtraction => SdfBlendOp.Subtraction,
+        _ when (Contains(value: value) && (HardOf(value: value) || ScopeOnlyOf(value: value))) => value,
+        _ => throw new ArgumentOutOfRangeException(paramName: nameof(value), message: $"Blend '{value}' has no zero-radius form; classify it in ZeroRadiusFormOf."),
+    };
+
     /// <summary>Returns the quadratic blend of <paramref name="value"/>'s soft family, the one every rule about a smooth
     /// union, intersection or subtraction's band reads, since every kind blends over that band.</summary>
     /// <param name="value">The blend.</param>
@@ -425,6 +442,9 @@ public static partial class SdfFieldBlends {
     /// Composes derivative bounds as sqrt(La²+Lb²).</summary>
     [SdfFieldEntry(14)]
     private sealed class PipeSubtraction : Entry {
+        // IsSubtraction is the bound algebra's carving test (SdfBoundAlgebra.IsSubtraction), which the bead fails: it lays
+        // solid outside its subject by BlendGrowth, so this blend has a surface of its own. Winner is the material rule alone:
+        // the cutter paints the surface where it cuts, as in every subtraction. The two answer different questions.
         public override bool Hard => false;
         public override SdfSmoothKind Smoothing => SdfSmoothKind.None;
         public override SdfBlendHaloAction Halo => SdfBlendHaloAction.Pipe;

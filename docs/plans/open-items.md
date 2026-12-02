@@ -1647,10 +1647,9 @@ mechanisms.
   progressive thinning, multi-variant `materialOffset`, `stateTable` overrides,
   and solid hashed `jitter`) is built in
   [the scatter lab](../../worlds/debug/labs/scatter.puck), which awaits the
-  lead's run. The terrain-following forest belt still uses compiled-in
-  `scatterPoints` rows (`CreationStampSampling.ResolveScatter`, also behind the
-  unauthored `scatter` distribution region), which move onto streamed scatter
-  when the forest leaves the debug world.
+  lead's run. The static `scatter` distribution region and the `scatterPoints`
+  builtin are deleted; the forest, when it moves out of the debug world, is
+  authored with streamed scatter.
 - [medium] A `stateTable` override has no gameplay path yet: a rule cannot learn
   an instance's id, which only `world.view.pick` reports (`scatter=`). A pick or
   contact that hands the id to a rule closes it. Owner: world authoring.
@@ -2313,8 +2312,6 @@ Remaining detailed findings and smaller cuts in this area:
   - a static group's detail follows the whole group's size, so authors split
     one object into prototypes to keep detail (`devices.puck`, `desktop.puck`,
     `gallery/gallery.puck`);
-  - a warped shape bakes alone and forces the next shape alone, so shape order
-    changes grouping (`WorldPlacementStamper`);
   - every text run bakes as its own group;
   - one non-union blend makes the whole creation one scope, refusing panels,
     trims and cells on every shape;
