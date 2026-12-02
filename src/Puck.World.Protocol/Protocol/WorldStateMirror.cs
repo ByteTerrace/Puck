@@ -51,7 +51,7 @@ public enum WorldStateConversion : byte {
 /// interlocked.
 /// </para>
 /// </summary>
-public sealed partial class WorldStateMirror : IWorkCounterSource, IWorldClockSource {
+public sealed partial class WorldStateMirror : IWorkCounterSource, IWorldClockSource, IWorldScatterState {
     /// <summary>The stable counter-source name.</summary>
     public const string SourceName = "presentation.mirror";
 
@@ -563,6 +563,13 @@ public sealed partial class WorldStateMirror : IWorkCounterSource, IWorldClockSo
 
         return (value is not null);
     }
+    /// <summary>Returns a state row's version (<see cref="IWorldStateView.RowVersion"/>), by name.</summary>
+    /// <param name="rowName">The declared state row's name.</param>
+    /// <returns>The version; zero when the installed layout declares no such row.</returns>
+    public ulong RowVersion(string rowName) =>
+        ((!string.IsNullOrEmpty(value: rowName) && m_view.TryResolveRow(ordinal: out var ordinal, rowName: rowName)) ? m_view.RowVersion(ordinal: ordinal) : 0UL);
+    /// <inheritdoc/>
+    bool IWorldScatterState.TryRead(string row, string key, out long value) => TryReadInt(key: key, rowName: row, value: out value);
     /// <summary>Reads an integer cell value by state row name and sparse cell key directly from the underlying state view.</summary>
     /// <param name="rowName">Declared keyed state row name.</param>
     /// <param name="key">Sparse cell key.</param>

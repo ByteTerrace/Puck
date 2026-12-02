@@ -1134,12 +1134,6 @@ public sealed partial class WorldPopulation {
         // step puts it.
         if (m_orbitField is { Count: > 0 } orbits) { orbits.Advance(definition: definition, engineTick: stepStartEngineTick, population: this, stepTicks: stepTicks, tick: tick); }
         if (MovingSolids is { } attached) { attached.RefreshAttached(definition: definition, engineTick: stepStartEngineTick, population: this, tick: tick); }
-        if (m_baseContactField is WorldSolidField baseSolid) {
-            baseSolid.SyncProcedural(arena: null, definition: definition, engineTick: stepStartEngineTick, regions: m_fieldRegions, tick: tick);
-        }
-        if ((m_targetField is { } targetSolid) && !ReferenceEquals(objA: targetSolid, objB: m_baseContactField)) {
-            targetSolid.SyncProcedural(arena: null, definition: definition, engineTick: stepStartEngineTick, regions: m_fieldRegions, tick: tick);
-        }
         var stepBodies = PrepareBodyStep();
 
         if (MovingSolids is { } colliders) {

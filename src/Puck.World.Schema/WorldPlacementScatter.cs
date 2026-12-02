@@ -47,11 +47,12 @@ public sealed record WorldScatterPrototypeVariant(
 /// <param name="Seed">Scatter seed folded with the world seed and placement id.</param>
 /// <param name="Program">Optional authored spatial program computing density, scale, yaw, tilt, variant, material offset, and local offset.</param>
 /// <param name="Variants">Optional prototype variants chosen deterministically per point; defaults to the placement's primary prototype.</param>
-/// <param name="StreamRadius">Distance from active viewer within which cells stream in on the client.</param>
+/// <param name="StreamRadius">Distance, in metres, from any active view within which cells stream in on a presentation.</param>
 /// <param name="ThinFrom">Optional distance in metres where progressive-rank distance thinning begins.</param>
 /// <param name="ThinTo">Optional distance in metres where density reaches zero (requires <paramref name="ThinFrom"/>).</param>
 /// <param name="AlignToSurface">Blend factor in <c>[0, 1]</c> aligning copy up axis with surface normal.</param>
-/// <param name="RandomYaw">Maximum random yaw range in degrees <c>[0, 360]</c>.</param>
+/// <param name="RandomYaw">The seeded yaw range, in degrees <c>[0, 360]</c>, an instance turns through when the program
+/// writes no <c>yaw</c>; zero turns none.</param>
 /// <param name="MaxTiltDegrees">Maximum deterministic tilt from normal/up in degrees <c>[0, 90]</c>.</param>
 /// <param name="CurvatureStep">Tap step in metres used when sampling CPU surface mean curvature.</param>
 /// <param name="StateTable">Optional keyed <c>Int</c> state row name storing sparse per-instance overrides (<c>-1</c> harvested/removed, <c>&gt; 0</c> variant override).</param>
@@ -65,13 +66,13 @@ public sealed record WorldPlacementScatter(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? AltitudeMax = null,
     float CellSize = 32f,
     uint Seed = 0u,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfSpatialProgramDefinition? Program = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfSpatialDefinition? Program = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldScatterPrototypeVariant>? Variants = null,
     float StreamRadius = 96f,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? ThinFrom = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? ThinTo = null,
     float AlignToSurface = 0f,
-    float RandomYaw = 360f,
+    float RandomYaw = 0f,
     float MaxTiltDegrees = 0f,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? CurvatureStep = null,
     [property: DocumentName(WorldNameKind.State, WorldNameRole.Names)]

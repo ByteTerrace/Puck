@@ -254,16 +254,7 @@ public static class ProgressiveBlueNoise {
         }
     }
 
-    private static long FloorDiv(Int128 numerator, Int128 denominator) {
-        var q = (numerator / denominator);
-        var r = (numerator % denominator);
-
-        if (r < 0) {
-            q -= 1;
-        }
-
-        return ((long)q);
-    }
+    private static long FloorDiv(Int128 numerator, Int128 denominator) => ((long)numerator.FloorDivide(divisor: denominator));
     private static int EdgeColor2D(long a, long b, uint seed, uint stream) {
         var h = Pcg3dLatticeNoise.Pcg3d(
             x: unchecked(((uint)a) ^ (((uint)(a >> 32)) * Pcg3dLatticeNoise.HashStreamA)),

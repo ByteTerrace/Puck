@@ -650,7 +650,11 @@ solid hashed `jitter` colliders.
 - Streamed multi-variant collision and distant plateau streaming place
   `scatter-rocks` (`rock-boulder`, `rock-slab`) with zero-bake `materialOffset`
   across both the near hillside/cliff and `distant-plateau` (`> 120 m` from the
-  hero spawn), plus sparse `scatter_state` keyed overrides.
+  hero spawn), plus sparse `scatter_state` keyed overrides; `world.view.pick`
+  names a rock's key as `scatter=<id>`.
+- The scatter placements stand off the origin with bounds in their own frame,
+  and `scatter-tufts` is turned 25 degrees, so a placement's position and turn
+  move its cells.
 - Hashed solid `jitter` (`jitter-stone`, `flavor: Blue`) places solid
   stepping stones at `jitter-pad` backed by exact physics contact.
 

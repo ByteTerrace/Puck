@@ -51,11 +51,10 @@ public sealed partial class WorldRigidAssets {
     private long m_poseRevision;
 
     private readonly List<SdfMeshInstance> m_copies = [];
-    private readonly WorldProceduralAssets m_procedural = new();
+    private readonly WorldScatterView m_scatter = new();
 
     private int m_tailCount;
     private long m_emittedTemplateVersion;
-    private Vector3 m_lastProceduralViewer;
 
     private readonly Dictionary<int, WorldPickTarget> m_targets = [];
     private readonly List<WorldCreationInstances.BodyStamp> m_bodies = [];
@@ -235,29 +234,24 @@ public sealed partial class WorldRigidAssets {
         SeatTail();
     }
 
-    /// <summary>Gets whether background procedural scatter cells remain pending.</summary>
-    public bool HasPendingProceduralCells => m_procedural.HasPendingCells;
+    /// <summary>Gets whether streamed scatter cells are still being generated or wait for a template
+    /// (<see cref="WorldScatterView.HasPendingCells"/>).</summary>
+    public bool HasPendingScatterCells => m_scatter.HasPendingCells;
 
-    /// <summary>Advances streamed procedural scatter cells for <paramref name="viewerPosition"/> and seats updated copies.</summary>
-    public void UpdateProcedural(WorldDefinition definition, WorldStateMirror? mirror, Vector3 viewerPosition, bool synchronous = false) {
-        m_lastProceduralViewer = viewerPosition;
-
-        if (m_procedural.Update(
-            definition: definition,
-            mirror: mirror,
-            resolveTemplate: ResolveProceduralTemplate,
-            synchronous: synchronous,
-            templateVersion: m_emittedTemplateVersion,
-            viewerPosition: viewerPosition
-        )) {
+    /// <summary>Advances streamed scatter (<see cref="WorldScatterView.Update"/>) and seats its copies when they changed.</summary>
+    /// <param name="definition">The presentation definition.</param>
+    /// <param name="mirror">The state mirror, or <see langword="null"/>.</param>
+    /// <param name="jobs">The job pool cells are generated on, or <see langword="null"/>.</param>
+    /// <param name="fallbackViewer">The position streamed around before any view is recorded, in metres.</param>
+    public void UpdateScatter(WorldDefinition definition, WorldStateMirror? mirror, Puck.Hosting.Jobs.JobPool? jobs, Vector3 fallbackViewer) {
+        if (m_scatter.Update(definition: definition, fallbackViewer: fallbackViewer, jobs: jobs, mirror: mirror, resolveTemplate: ResolveScatterTemplate,
+            templateVersion: m_emittedTemplateVersion)) {
             SeatTail();
         }
     }
-    /// <summary>Queues newly needed procedural cells when the viewer camera moves without mutating active copies mid-frame.</summary>
-    public void NoteProceduralViewer(WorldDefinition definition, WorldStateMirror? mirror, Vector3 viewerPosition) {
-        m_lastProceduralViewer = viewerPosition;
-        m_procedural.NoteViewerPosition(definition: definition, mirror: mirror, viewerPosition: viewerPosition);
-    }
+    /// <summary>Records the frame's view positions, which the next <see cref="UpdateScatter"/> streams around.</summary>
+    /// <param name="viewers">The views' camera positions, in metres.</param>
+    public void NoteScatterViewers(ReadOnlySpan<Vector3> viewers) => m_scatter.NoteViewers(viewers: viewers);
     /// <summary>Emits each local template once. Body membership and styling do not affect this program.</summary>
     public void Emit(SdfProgramBuilder builder, WorldBakedColors colors, int slotBase, PackedFontAtlasCatalog? text, WorldPickMapBuilder picks, WorldShapeIsolation? isolation = null) {
 

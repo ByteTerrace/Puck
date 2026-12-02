@@ -186,17 +186,16 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
         m_screenSlots.Reconcile(declared: m_client.PresentationDefinition.ScreenFrames, derived: m_derivedFaceRows);
         PrepareRegistrations();
         var definition = m_client.PresentationDefinition;
-        var viewerPosition = (m_client.StateMirror.ViewPoint ?? ((definition.SpawnPoints is { Count: > 0 } spawns) ? spawns[0].Position.Value : Vector3.Zero));
+        var fallbackViewer = (m_client.StateMirror.ViewPoint ?? ((definition.SpawnPoints is { Count: > 0 } spawns) ? spawns[0].Position.Value : Vector3.Zero));
 
-        m_animator.Rigid.UpdateProcedural(definition: definition, mirror: m_client.StateMirror, viewerPosition: viewerPosition);
+        m_animator.Rigid.UpdateScatter(definition: definition, fallbackViewer: fallbackViewer, jobs: m_animator.Jobs, mirror: m_client.StateMirror);
         m_animator.PrepareGuess(source: m_client);
         m_nets.Publish(definition: m_client.PresentationDefinition, read: m_netReader);
         m_nets.StepPartings(deltaSeconds: m_netDeltaSeconds, mirror: m_client.StateMirror);
         m_netDeltaSeconds = 0f;
     }
 
-    internal void NoteProceduralViewer(Vector3 viewerPosition) =>
-        m_animator.Rigid.NoteProceduralViewer(definition: m_client.PresentationDefinition, mirror: m_client.StateMirror, viewerPosition: viewerPosition);
+    internal void NoteScatterViewers(ReadOnlySpan<Vector3> viewers) => m_animator.Rigid.NoteScatterViewers(viewers: viewers);
 
     private void PrepareRegistrations() {
         Span<int> revision = stackalloc int[WorldClient.RevisionComponentCount];

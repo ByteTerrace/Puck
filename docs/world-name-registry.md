@@ -1554,7 +1554,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.detailEffect.direction` | State | Binding | Binding | `WorldFormEffect.Direction` |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.scatter.bounds.min` | State | Binding | Binding | `WorldScatterBounds.Min` |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.scatter.bounds.max` | State | Binding | Binding | `WorldScatterBounds.Max` |
-| `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.scatter.program.outputs[].value.args[]…` | | | | re-enters `SdfSpatialExpression` |
+| `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.scatter.program.outputs[].value.arguments[]…` | | | | re-enters `SdfShadeExpression` |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.scatter.variants[].prototypeId` | Prototype | Names | Read | `WorldScatterPrototypeVariant.PrototypeId` |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.scatter.stateTable` | State | Names | Read | `WorldPlacementScatter.StateTable` |
 | `kits.rows[].actions{*}.onPress.effects[][removePlacement].id` | Placement | Names | Action | `WorldEffect.RemovePlacement.Id` |
@@ -2190,7 +2190,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.detailEffect.direction` | State | Binding | Binding | `WorldFormEffect.Direction` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.scatter.bounds.min` | State | Binding | Binding | `WorldScatterBounds.Min` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.scatter.bounds.max` | State | Binding | Binding | `WorldScatterBounds.Max` |
-| `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.scatter.program.outputs[].value.args[]…` | | | | re-enters `SdfSpatialExpression` |
+| `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.scatter.program.outputs[].value.arguments[]…` | | | | re-enters `SdfShadeExpression` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.scatter.variants[].prototypeId` | Prototype | Names | Read | `WorldScatterPrototypeVariant.PrototypeId` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.scatter.stateTable` | State | Names | Read | `WorldPlacementScatter.StateTable` |
 | `kits.rows[].actions{*}.onRelease.effects[][removePlacement].id` | Placement | Names | Action | `WorldEffect.RemovePlacement.Id` |
@@ -2826,7 +2826,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.detailEffect.direction` | State | Binding | Binding | `WorldFormEffect.Direction` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.scatter.bounds.min` | State | Binding | Binding | `WorldScatterBounds.Min` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.scatter.bounds.max` | State | Binding | Binding | `WorldScatterBounds.Max` |
-| `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.args[]…` | | | | re-enters `SdfSpatialExpression` |
+| `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.arguments[]…` | | | | re-enters `SdfShadeExpression` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.scatter.variants[].prototypeId` | Prototype | Names | Read | `WorldScatterPrototypeVariant.PrototypeId` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.scatter.stateTable` | State | Names | Read | `WorldPlacementScatter.StateTable` |
 | `kits.rows[].actions{*}.onFact[].effects[][removePlacement].id` | Placement | Names | Action | `WorldEffect.RemovePlacement.Id` |
@@ -3320,7 +3320,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `placements.rows[].detailEffect.direction` | State | Binding | Binding | `WorldFormEffect.Direction` |
 | `placements.rows[].scatter.bounds.min` | State | Binding | Binding | `WorldScatterBounds.Min` |
 | `placements.rows[].scatter.bounds.max` | State | Binding | Binding | `WorldScatterBounds.Max` |
-| `placements.rows[].scatter.program.outputs[].value.args[]…` | | | | re-enters `SdfSpatialExpression` |
+| `placements.rows[].scatter.program.outputs[].value.arguments[]…` | | | | re-enters `SdfShadeExpression` |
 | `placements.rows[].scatter.variants[].prototypeId` | Prototype | Names | Read | `WorldScatterPrototypeVariant.PrototypeId` |
 | `placements.rows[].scatter.stateTable` | State | Names | Read | `WorldPlacementScatter.StateTable` |
 | `speakers[].feed.source[machine].instance` | Machine | Names | Read | `WorldSpeakerSource.Machine.Instance` |
@@ -4207,7 +4207,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].effects[][upsertPlacement].placement.detailEffect.direction` | State | Binding | Binding | `WorldFormEffect.Direction` |
 | `rules[].effects[][upsertPlacement].placement.scatter.bounds.min` | State | Binding | Binding | `WorldScatterBounds.Min` |
 | `rules[].effects[][upsertPlacement].placement.scatter.bounds.max` | State | Binding | Binding | `WorldScatterBounds.Max` |
-| `rules[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.args[]…` | | | | re-enters `SdfSpatialExpression` |
+| `rules[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.arguments[]…` | | | | re-enters `SdfShadeExpression` |
 | `rules[].effects[][upsertPlacement].placement.scatter.variants[].prototypeId` | Prototype | Names | Read | `WorldScatterPrototypeVariant.PrototypeId` |
 | `rules[].effects[][upsertPlacement].placement.scatter.stateTable` | State | Names | Read | `WorldPlacementScatter.StateTable` |
 | `rules[].effects[][removePlacement].id` | Placement | Names | Action | `WorldEffect.RemovePlacement.Id` |
@@ -4861,7 +4861,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.options[].effects[][upsertPlacement].placement.detailEffect.direction` | State | Binding | Binding | `WorldFormEffect.Direction` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.scatter.bounds.min` | State | Binding | Binding | `WorldScatterBounds.Min` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.scatter.bounds.max` | State | Binding | Binding | `WorldScatterBounds.Max` |
-| `rules[].decision.options[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.args[]…` | | | | re-enters `SdfSpatialExpression` |
+| `rules[].decision.options[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.arguments[]…` | | | | re-enters `SdfShadeExpression` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.scatter.variants[].prototypeId` | Prototype | Names | Read | `WorldScatterPrototypeVariant.PrototypeId` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.scatter.stateTable` | State | Names | Read | `WorldPlacementScatter.StateTable` |
 | `rules[].decision.options[].effects[][removePlacement].id` | Placement | Names | Action | `WorldEffect.RemovePlacement.Id` |
@@ -5538,7 +5538,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.detailEffect.direction` | State | Binding | Binding | `WorldFormEffect.Direction` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.scatter.bounds.min` | State | Binding | Binding | `WorldScatterBounds.Min` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.scatter.bounds.max` | State | Binding | Binding | `WorldScatterBounds.Max` |
-| `rules[].decision.onNoChoice[][upsertPlacement].placement.scatter.program.outputs[].value.args[]…` | | | | re-enters `SdfSpatialExpression` |
+| `rules[].decision.onNoChoice[][upsertPlacement].placement.scatter.program.outputs[].value.arguments[]…` | | | | re-enters `SdfShadeExpression` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.scatter.variants[].prototypeId` | Prototype | Names | Read | `WorldScatterPrototypeVariant.PrototypeId` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.scatter.stateTable` | State | Names | Read | `WorldPlacementScatter.StateTable` |
 | `rules[].decision.onNoChoice[][removePlacement].id` | Placement | Names | Action | `WorldEffect.RemovePlacement.Id` |
@@ -6157,7 +6157,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `interactions.interactions[].effects[][upsertPlacement].placement.detailEffect.direction` | State | Binding | Binding | `WorldFormEffect.Direction` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.scatter.bounds.min` | State | Binding | Binding | `WorldScatterBounds.Min` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.scatter.bounds.max` | State | Binding | Binding | `WorldScatterBounds.Max` |
-| `interactions.interactions[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.args[]…` | | | | re-enters `SdfSpatialExpression` |
+| `interactions.interactions[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.arguments[]…` | | | | re-enters `SdfShadeExpression` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.scatter.variants[].prototypeId` | Prototype | Names | Read | `WorldScatterPrototypeVariant.PrototypeId` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.scatter.stateTable` | State | Names | Read | `WorldPlacementScatter.StateTable` |
 | `interactions.interactions[].effects[][removePlacement].id` | Placement | Names | Action | `WorldEffect.RemovePlacement.Id` |
@@ -7096,12 +7096,10 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.net.opening.effect.moteColor` | `WorldFormEffect.MoteColor` | a color literal |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.detailEffect.edgeColor` | `WorldFormEffect.EdgeColor` | a color literal |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.detailEffect.moteColor` | `WorldFormEffect.MoteColor` | a color literal |
-| `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.scatter.program.name` | `SdfSpatialProgramDefinition.Name` | Authored spatial program name. |
-| `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.scatter.program.outputs[].name` | `SdfSpatialOutput.Name` | Spatial program output name (density, scale, yaw, tilt, variant, materialOffset, offset). |
-| `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.scatter.program.outputs[].value.op` | `SdfSpatialExpression.Op` | The spatial operation name. |
-| `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.scatter.program.outputs[].value.name` | `SdfSpatialExpression.Name` | Named input or component selector. |
-| `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.scatter.program.outputs[].value.fieldName` | `SdfSpatialExpression.FieldName` | Optional field region topology name. |
-| `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.scatter.program.outputs[].value.columnName` | `SdfSpatialExpression.ColumnName` | Referenced field row name. |
+| `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.scatter.program.name` | `SdfSpatialDefinition.Name` | a spatial program's label |
+| `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.scatter.program.outputs[].name` | `SdfSpatialOutput.Name` | a spatial program output (density, scale, yaw, tilt, variant, materialOffset, offset) |
+| `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.scatter.program.outputs[].value.op` | `SdfShadeExpression.Op` | a shading instruction |
+| `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.scatter.program.outputs[].value.name` | `SdfShadeExpression.Name` | a stamp member or a parameter or value local to its shade program |
 | `kits.rows[].actions{*}.onPress.effects[][poseCell].expression{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
 | `kits.rows[].actions{*}.onPress.effects[][poseCell].expression{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
 | `kits.rows[].actions{*}.onPress.effects[][poseCell].expression{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
@@ -7560,12 +7558,10 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.net.opening.effect.moteColor` | `WorldFormEffect.MoteColor` | a color literal |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.detailEffect.edgeColor` | `WorldFormEffect.EdgeColor` | a color literal |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.detailEffect.moteColor` | `WorldFormEffect.MoteColor` | a color literal |
-| `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.scatter.program.name` | `SdfSpatialProgramDefinition.Name` | Authored spatial program name. |
-| `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.scatter.program.outputs[].name` | `SdfSpatialOutput.Name` | Spatial program output name (density, scale, yaw, tilt, variant, materialOffset, offset). |
-| `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.scatter.program.outputs[].value.op` | `SdfSpatialExpression.Op` | The spatial operation name. |
-| `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.scatter.program.outputs[].value.name` | `SdfSpatialExpression.Name` | Named input or component selector. |
-| `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.scatter.program.outputs[].value.fieldName` | `SdfSpatialExpression.FieldName` | Optional field region topology name. |
-| `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.scatter.program.outputs[].value.columnName` | `SdfSpatialExpression.ColumnName` | Referenced field row name. |
+| `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.scatter.program.name` | `SdfSpatialDefinition.Name` | a spatial program's label |
+| `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.scatter.program.outputs[].name` | `SdfSpatialOutput.Name` | a spatial program output (density, scale, yaw, tilt, variant, materialOffset, offset) |
+| `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.scatter.program.outputs[].value.op` | `SdfShadeExpression.Op` | a shading instruction |
+| `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.scatter.program.outputs[].value.name` | `SdfShadeExpression.Name` | a stamp member or a parameter or value local to its shade program |
 | `kits.rows[].actions{*}.onRelease.effects[][poseCell].expression{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
 | `kits.rows[].actions{*}.onRelease.effects[][poseCell].expression{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
 | `kits.rows[].actions{*}.onRelease.effects[][poseCell].expression{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
@@ -8024,12 +8020,10 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.net.opening.effect.moteColor` | `WorldFormEffect.MoteColor` | a color literal |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.detailEffect.edgeColor` | `WorldFormEffect.EdgeColor` | a color literal |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.detailEffect.moteColor` | `WorldFormEffect.MoteColor` | a color literal |
-| `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.scatter.program.name` | `SdfSpatialProgramDefinition.Name` | Authored spatial program name. |
-| `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.scatter.program.outputs[].name` | `SdfSpatialOutput.Name` | Spatial program output name (density, scale, yaw, tilt, variant, materialOffset, offset). |
-| `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.op` | `SdfSpatialExpression.Op` | The spatial operation name. |
-| `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.name` | `SdfSpatialExpression.Name` | Named input or component selector. |
-| `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.fieldName` | `SdfSpatialExpression.FieldName` | Optional field region topology name. |
-| `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.columnName` | `SdfSpatialExpression.ColumnName` | Referenced field row name. |
+| `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.scatter.program.name` | `SdfSpatialDefinition.Name` | a spatial program's label |
+| `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.scatter.program.outputs[].name` | `SdfSpatialOutput.Name` | a spatial program output (density, scale, yaw, tilt, variant, materialOffset, offset) |
+| `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.op` | `SdfShadeExpression.Op` | a shading instruction |
+| `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.name` | `SdfShadeExpression.Name` | a stamp member or a parameter or value local to its shade program |
 | `kits.rows[].actions{*}.onFact[].effects[][poseCell].expression{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
 | `kits.rows[].actions{*}.onFact[].effects[][poseCell].expression{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
 | `kits.rows[].actions{*}.onFact[].effects[][poseCell].expression{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
@@ -8387,12 +8381,10 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `placements.rows[].net.opening.effect.moteColor` | `WorldFormEffect.MoteColor` | a color literal |
 | `placements.rows[].detailEffect.edgeColor` | `WorldFormEffect.EdgeColor` | a color literal |
 | `placements.rows[].detailEffect.moteColor` | `WorldFormEffect.MoteColor` | a color literal |
-| `placements.rows[].scatter.program.name` | `SdfSpatialProgramDefinition.Name` | Authored spatial program name. |
-| `placements.rows[].scatter.program.outputs[].name` | `SdfSpatialOutput.Name` | Spatial program output name (density, scale, yaw, tilt, variant, materialOffset, offset). |
-| `placements.rows[].scatter.program.outputs[].value.op` | `SdfSpatialExpression.Op` | The spatial operation name. |
-| `placements.rows[].scatter.program.outputs[].value.name` | `SdfSpatialExpression.Name` | Named input or component selector. |
-| `placements.rows[].scatter.program.outputs[].value.fieldName` | `SdfSpatialExpression.FieldName` | Optional field region topology name. |
-| `placements.rows[].scatter.program.outputs[].value.columnName` | `SdfSpatialExpression.ColumnName` | Referenced field row name. |
+| `placements.rows[].scatter.program.name` | `SdfSpatialDefinition.Name` | a spatial program's label |
+| `placements.rows[].scatter.program.outputs[].name` | `SdfSpatialOutput.Name` | a spatial program output (density, scale, yaw, tilt, variant, materialOffset, offset) |
+| `placements.rows[].scatter.program.outputs[].value.op` | `SdfShadeExpression.Op` | a shading instruction |
+| `placements.rows[].scatter.program.outputs[].value.name` | `SdfShadeExpression.Name` | a stamp member or a parameter or value local to its shade program |
 | `speakers[].name` | `WorldSpeaker.Name` | a speaker name |
 | `speakers[].feed.source[machine].output` | `WorldSpeakerSource.Machine.Output` | a selector in the machine provider vocabulary |
 | `speakers[].feed.source[tune].tuneId` | `WorldSpeakerSource.Tune.TuneId` | a tune id |
@@ -8844,12 +8836,10 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].effects[][upsertPlacement].placement.net.opening.effect.moteColor` | `WorldFormEffect.MoteColor` | a color literal |
 | `rules[].effects[][upsertPlacement].placement.detailEffect.edgeColor` | `WorldFormEffect.EdgeColor` | a color literal |
 | `rules[].effects[][upsertPlacement].placement.detailEffect.moteColor` | `WorldFormEffect.MoteColor` | a color literal |
-| `rules[].effects[][upsertPlacement].placement.scatter.program.name` | `SdfSpatialProgramDefinition.Name` | Authored spatial program name. |
-| `rules[].effects[][upsertPlacement].placement.scatter.program.outputs[].name` | `SdfSpatialOutput.Name` | Spatial program output name (density, scale, yaw, tilt, variant, materialOffset, offset). |
-| `rules[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.op` | `SdfSpatialExpression.Op` | The spatial operation name. |
-| `rules[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.name` | `SdfSpatialExpression.Name` | Named input or component selector. |
-| `rules[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.fieldName` | `SdfSpatialExpression.FieldName` | Optional field region topology name. |
-| `rules[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.columnName` | `SdfSpatialExpression.ColumnName` | Referenced field row name. |
+| `rules[].effects[][upsertPlacement].placement.scatter.program.name` | `SdfSpatialDefinition.Name` | a spatial program's label |
+| `rules[].effects[][upsertPlacement].placement.scatter.program.outputs[].name` | `SdfSpatialOutput.Name` | a spatial program output (density, scale, yaw, tilt, variant, materialOffset, offset) |
+| `rules[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.op` | `SdfShadeExpression.Op` | a shading instruction |
+| `rules[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.name` | `SdfShadeExpression.Name` | a stamp member or a parameter or value local to its shade program |
 | `rules[].effects[][poseCell].expression{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
 | `rules[].effects[][poseCell].expression{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
 | `rules[].effects[][poseCell].expression{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
@@ -9325,12 +9315,10 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.options[].effects[][upsertPlacement].placement.net.opening.effect.moteColor` | `WorldFormEffect.MoteColor` | a color literal |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.detailEffect.edgeColor` | `WorldFormEffect.EdgeColor` | a color literal |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.detailEffect.moteColor` | `WorldFormEffect.MoteColor` | a color literal |
-| `rules[].decision.options[].effects[][upsertPlacement].placement.scatter.program.name` | `SdfSpatialProgramDefinition.Name` | Authored spatial program name. |
-| `rules[].decision.options[].effects[][upsertPlacement].placement.scatter.program.outputs[].name` | `SdfSpatialOutput.Name` | Spatial program output name (density, scale, yaw, tilt, variant, materialOffset, offset). |
-| `rules[].decision.options[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.op` | `SdfSpatialExpression.Op` | The spatial operation name. |
-| `rules[].decision.options[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.name` | `SdfSpatialExpression.Name` | Named input or component selector. |
-| `rules[].decision.options[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.fieldName` | `SdfSpatialExpression.FieldName` | Optional field region topology name. |
-| `rules[].decision.options[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.columnName` | `SdfSpatialExpression.ColumnName` | Referenced field row name. |
+| `rules[].decision.options[].effects[][upsertPlacement].placement.scatter.program.name` | `SdfSpatialDefinition.Name` | a spatial program's label |
+| `rules[].decision.options[].effects[][upsertPlacement].placement.scatter.program.outputs[].name` | `SdfSpatialOutput.Name` | a spatial program output (density, scale, yaw, tilt, variant, materialOffset, offset) |
+| `rules[].decision.options[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.op` | `SdfShadeExpression.Op` | a shading instruction |
+| `rules[].decision.options[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.name` | `SdfShadeExpression.Name` | a stamp member or a parameter or value local to its shade program |
 | `rules[].decision.options[].effects[][poseCell].expression{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
 | `rules[].decision.options[].effects[][poseCell].expression{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
 | `rules[].decision.options[].effects[][poseCell].expression{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
@@ -9824,12 +9812,10 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.net.opening.effect.moteColor` | `WorldFormEffect.MoteColor` | a color literal |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.detailEffect.edgeColor` | `WorldFormEffect.EdgeColor` | a color literal |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.detailEffect.moteColor` | `WorldFormEffect.MoteColor` | a color literal |
-| `rules[].decision.onNoChoice[][upsertPlacement].placement.scatter.program.name` | `SdfSpatialProgramDefinition.Name` | Authored spatial program name. |
-| `rules[].decision.onNoChoice[][upsertPlacement].placement.scatter.program.outputs[].name` | `SdfSpatialOutput.Name` | Spatial program output name (density, scale, yaw, tilt, variant, materialOffset, offset). |
-| `rules[].decision.onNoChoice[][upsertPlacement].placement.scatter.program.outputs[].value.op` | `SdfSpatialExpression.Op` | The spatial operation name. |
-| `rules[].decision.onNoChoice[][upsertPlacement].placement.scatter.program.outputs[].value.name` | `SdfSpatialExpression.Name` | Named input or component selector. |
-| `rules[].decision.onNoChoice[][upsertPlacement].placement.scatter.program.outputs[].value.fieldName` | `SdfSpatialExpression.FieldName` | Optional field region topology name. |
-| `rules[].decision.onNoChoice[][upsertPlacement].placement.scatter.program.outputs[].value.columnName` | `SdfSpatialExpression.ColumnName` | Referenced field row name. |
+| `rules[].decision.onNoChoice[][upsertPlacement].placement.scatter.program.name` | `SdfSpatialDefinition.Name` | a spatial program's label |
+| `rules[].decision.onNoChoice[][upsertPlacement].placement.scatter.program.outputs[].name` | `SdfSpatialOutput.Name` | a spatial program output (density, scale, yaw, tilt, variant, materialOffset, offset) |
+| `rules[].decision.onNoChoice[][upsertPlacement].placement.scatter.program.outputs[].value.op` | `SdfShadeExpression.Op` | a shading instruction |
+| `rules[].decision.onNoChoice[][upsertPlacement].placement.scatter.program.outputs[].value.name` | `SdfShadeExpression.Name` | a stamp member or a parameter or value local to its shade program |
 | `rules[].decision.onNoChoice[][poseCell].expression{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
 | `rules[].decision.onNoChoice[][poseCell].expression{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
 | `rules[].decision.onNoChoice[][poseCell].expression{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
@@ -10297,12 +10283,10 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `interactions.interactions[].effects[][upsertPlacement].placement.net.opening.effect.moteColor` | `WorldFormEffect.MoteColor` | a color literal |
 | `interactions.interactions[].effects[][upsertPlacement].placement.detailEffect.edgeColor` | `WorldFormEffect.EdgeColor` | a color literal |
 | `interactions.interactions[].effects[][upsertPlacement].placement.detailEffect.moteColor` | `WorldFormEffect.MoteColor` | a color literal |
-| `interactions.interactions[].effects[][upsertPlacement].placement.scatter.program.name` | `SdfSpatialProgramDefinition.Name` | Authored spatial program name. |
-| `interactions.interactions[].effects[][upsertPlacement].placement.scatter.program.outputs[].name` | `SdfSpatialOutput.Name` | Spatial program output name (density, scale, yaw, tilt, variant, materialOffset, offset). |
-| `interactions.interactions[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.op` | `SdfSpatialExpression.Op` | The spatial operation name. |
-| `interactions.interactions[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.name` | `SdfSpatialExpression.Name` | Named input or component selector. |
-| `interactions.interactions[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.fieldName` | `SdfSpatialExpression.FieldName` | Optional field region topology name. |
-| `interactions.interactions[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.columnName` | `SdfSpatialExpression.ColumnName` | Referenced field row name. |
+| `interactions.interactions[].effects[][upsertPlacement].placement.scatter.program.name` | `SdfSpatialDefinition.Name` | a spatial program's label |
+| `interactions.interactions[].effects[][upsertPlacement].placement.scatter.program.outputs[].name` | `SdfSpatialOutput.Name` | a spatial program output (density, scale, yaw, tilt, variant, materialOffset, offset) |
+| `interactions.interactions[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.op` | `SdfShadeExpression.Op` | a shading instruction |
+| `interactions.interactions[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.name` | `SdfShadeExpression.Name` | a stamp member or a parameter or value local to its shade program |
 | `interactions.interactions[].effects[][poseCell].expression{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
 | `interactions.interactions[].effects[][poseCell].expression{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
 | `interactions.interactions[].effects[][poseCell].expression{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |

@@ -2040,6 +2040,68 @@ public sealed class FieldLattice {
         value = (row0 + ((row1 - row0) * fz));
         return true;
     }
+    /// <summary>Bounds what <see cref="TrySampleBilinear(int, in FixedVector3, out FixedQ4816)"/> answers anywhere in a
+    /// world box: the least and greatest value of every cell a bilinear sample in the box can weigh, since each sample is
+    /// a convex combination of four of them, joined with zero where part of the box lies outside the footprint (a sample
+    /// there answers zero).</summary>
+    /// <param name="field">The declared field ordinal.</param>
+    /// <param name="box">The world box.</param>
+    /// <returns>An interval holding every sample in <paramref name="box"/>; the entire line for an empty box or an
+    /// unknown field.</returns>
+    public FixedInterval Bounds(int field, in FixedAabb box) {
+        if ((((uint)field) >= ((uint)m_values.Length)) || box.IsEmpty || (m_width <= 0) || (m_depth <= 0) || (m_layers <= 0) || (m_cellSize <= FixedQ4816.Zero)) {
+            return FixedInterval.Entire;
+        }
+        var cellRaw = m_cellSize.Value;
+        var spanX = (((Int128)cellRaw) * m_width);
+        var spanZ = (((Int128)cellRaw) * m_depth);
+        var lowX = (((Int128)box.Minimum.X.Value) - m_origin.X.Value);
+        var highX = (((Int128)box.Maximum.X.Value) - m_origin.X.Value);
+        var lowZ = (((Int128)box.Minimum.Z.Value) - m_origin.Z.Value);
+        var highZ = (((Int128)box.Maximum.Z.Value) - m_origin.Z.Value);
+        var outside = ((lowX < Int128.Zero) || (lowZ < Int128.Zero) || (highX > spanX) || (highZ > spanZ));
+
+        if ((highX < Int128.Zero) || (highZ < Int128.Zero) || (lowX > spanX) || (lowZ > spanZ)) {
+            return FixedInterval.FromPoint(value: FixedQ4816.Zero);
+        }
+        // The cell a clamped coordinate's sample weighs first, as TrySampleBilinear computes it, and the one after it.
+        int Cell(Int128 local, int count) {
+            var inside = Int128.Clamp(value: local, min: Int128.Zero, max: (((Int128)cellRaw) * count));
+            var u = Int128.Clamp(value: (((inside << FixedQ4816.FractionBitCount) / cellRaw) - 32768L), min: Int128.Zero, max: (((Int128)(count - 1)) << FixedQ4816.FractionBitCount));
+
+            return (int)(u >> FixedQ4816.FractionBitCount);
+        }
+        int Layer(long y) {
+            if ((m_layers <= 1) || (y <= m_origin.Y.Value)) { return 0; }
+            return (int)Int128.Clamp(value: ((((Int128)y) - m_origin.Y.Value) / cellRaw), min: Int128.Zero, max: (m_layers - 1));
+        }
+
+        var x0 = Cell(local: lowX, count: m_width);
+        var x1 = Math.Min(val1: (m_width - 1), val2: (Cell(local: highX, count: m_width) + 1));
+        var z0 = Cell(local: lowZ, count: m_depth);
+        var z1 = Math.Min(val1: (m_depth - 1), val2: (Cell(local: highZ, count: m_depth) + 1));
+        var y0 = Layer(y: box.Minimum.Y.Value);
+        var y1 = Layer(y: box.Maximum.Y.Value);
+        var values = m_values[field];
+        var least = values[CellIndex(x: x0, y: y0, z: z0)];
+        var most = least;
+
+        for (var y = y0; (y <= y1); y++) {
+            for (var z = z0; (z <= z1); z++) {
+                for (var x = x0; (x <= x1); x++) {
+                    var value = values[CellIndex(x: x, y: y, z: z)];
+
+                    least = FixedQ4816.Min(x: least, y: value);
+                    most = FixedQ4816.Max(x: most, y: value);
+                }
+            }
+        }
+        if (outside) {
+            least = FixedQ4816.Min(x: least, y: FixedQ4816.Zero);
+            most = FixedQ4816.Max(x: most, y: FixedQ4816.Zero);
+        }
+        return new FixedInterval(lower: least, upper: most);
+    }
     /// <summary>Bilinearly samples a field column in pure Q48.16 fixed point at <paramref name="worldPosition"/> (clamping Y onto declared layers).</summary>
     public bool TrySampleBilinear(int field, in FixedVector3 worldPosition, out FixedQ4816 value) {
         var layer = 0;
