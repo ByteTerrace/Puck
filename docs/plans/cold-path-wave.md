@@ -9,8 +9,8 @@ The evidence it starts from:
 
 - **A cold bake is not bound by its kernel.** The kernel is a few percent of the wall time
   ([where a cold bake's wall time goes](field-programs/research-bake-time.md)). The rest goes to:
-  - the CPU stages, which allocate about 130 GB a cold bake and sit stopped for garbage collection about a sixth of the time;
-  - contention on the bake's own lock;
+  - the CPU stages, whose work keeps the bake's pool busy (the research also found about 130 GB of allocation and
+    contention on the bake's lock, which did not hold on the gallery tip: see the `bake-pool` row);
   - floor bakes, about a quarter of the pool's work;
   - an opening wait until every pipeline exists;
   - a background GPU budget that starves the bake in a free-running boot.
@@ -29,7 +29,7 @@ The evidence it starts from:
 |---|---|---|
 | `cold-shade` | RTX 2060 partner | A cold Vulkan specialization costs a fraction of what it does now, with the cost found in DXC, the compile turns or the driver. A warm boot provably runs no DXC (counted, not timed). A cold boot reaches its first frame and starts the bake without waiting for unrelated pipelines. Tier-2 shade arms carry their constants as literals. `world prepare` ships the units, so a player install's first boot runs no DXC. |
 | `bake-shape` | Steam Machine partner, lane 1 | GPU sampling takes one round trip a stage: root search and gradients run on the GPU from one source shared with `SdfSampledLattice`'s CPU root search ([the cold bake's steps](iteration.md#the-cold-bakes-steps), step 3, first candidate). |
-| `bake-pool` | Steam Machine partner, lane 2 | The bake's contouring, simplification and landing stages stop churning managed memory and contending on the bake's lock. A free-running boot's GPU budget no longer starves the bake. Stays out of the sampling path `bake-shape` reshapes. |
+| `bake-pool` | Steam Machine partner, lane 2 | The land stage costs a fraction of what it did and runs on the bake's pool, and the serial tail shrinks ([the cold bake's steps](iteration.md#the-cold-bakes-steps), step 3, second candidate). Stays out of the sampling path `bake-shape` reshapes. The plan's first premises did not hold on the gallery tip (a held and a free-running cold bake of the gallery root on RADV, 12 logical processors): a cold bake allocated 1.4 to 1.5 GB of managed memory, not about 130 GB, with collections pausing 0.6 % of it; the bake's gate waits summed to about 4 seconds against 657 worker CPU-seconds; and the free-running bake took 87 seconds against the held one's 71, not three times as long. The pool is CPU-bound instead, about 9.2 of 12 processors busy, with land (154 CPU-seconds) and crossings (166) half its work, so the lane took land and its collapse, and crossings stay with `bake-shape`. |
 | `field-ir` | Lead | The research round is done, and its synthesis is [one canonical field graph](field-programs.md#one-canonical-field-graph). It asked whether the field becomes one canonical, hash-consed expression graph. The graph would be built through one door, as shade programs already are, with the GPU words, the CPU fixed-point, interval, affine and dual readings, and the single-source root search as lowerings. What it would buy: bake identity and grouping that follow meaning rather than spelling, authored field functions whose Lipschitz bound is certified automatically, and no op written twice. The build follows the synthesis, after the scatter rework that folds spatial programs into the shade IR lands. |
 | `field-small` | Lead, Claude lane | The rigid plan admits a uniform scale, and the segment-merge instruction limit is re-examined. Zero-amplitude and identity canonicalization belongs to the field graph ([one canonical field graph](field-programs.md#one-canonical-field-graph)). |
 

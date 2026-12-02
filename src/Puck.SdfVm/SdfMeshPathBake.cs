@@ -7,6 +7,7 @@ using Puck.Shaders;
 using Puck.SignedDistance;
 using Puck.SignedDistance.Baking;
 using Puck.Abstractions.Gpu;
+using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Memory;
 using Puck.Hosting.Jobs;
 using BakeGate = Puck.SdfVm.SdfMeshBakeReport.Gate;
@@ -2931,7 +2932,7 @@ public sealed partial class SdfMeshPathBake {
         var started = SdfMeshBakeReport.StageStart.Now();
 
         try {
-            contour = lattice.Contour(products: group.ContourProducts);
+            contour = lattice.Contour(helpersIdle: WorkersIdle, products: group.ContourProducts);
         } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException)) {
             SdfMeshBakeReport.Refused(refusal: exception.Message, selector: group.Selector);
         }
@@ -3292,20 +3293,96 @@ public sealed partial class SdfMeshPathBake {
     }
     // Lands a group's finished mesh, its coplanar triangles merged into the polygons they tile (SdfMeshPlanarMerge) and its
     // coarser levels collapsed from those (SdfMeshCollapse): in the library, which keeps it for another program or
-    // residency and its store, and as the group's drawn mesh.
+    // residency and its store, and as the group's drawn mesh. A mesh cut into several pieces (SdfMeshChunks.Split) levels
+    // each piece as a pool stage of its own (LandPieces); any other is simplified here, on this worker.
     private void Land(Group group, SdfMesh? mesh) {
+        if (mesh is null) {
+            PublishMesh(group: group, mesh: null, merged: 0);
+            return;
+        }
+
+        var contoured = mesh.TriangleCount;
+        var started = SdfMeshBakeReport.StageStart.Now();
+
+        if (SimplificationStage.Split(mesh, group.Dynamic, group.Glass, group.Instances, group.Memory, group.Allocator, Library.SurfaceOnly) is not { } pieces) {
+            Landed(contoured: contoured, group: group, mesh: SimplificationStage.Run(mesh, group.Glass, group.Geometry.ContainsGlyph, group.Memory, group.Allocator, Library.SurfaceOnly, WorkersIdle), started: started);
+            return;
+        }
+        if (pieces.Count == 1) {
+            SimplificationStage.Level(pieces, part: 0, group.Geometry.ContainsGlyph, group.Memory, group.Allocator, WorkersIdle);
+            Landed(contoured: contoured, group: group, mesh: SimplificationStage.Join(pieces), started: started);
+            return;
+        }
         var merged = 0;
 
-        if (mesh is not null) {
-            var contoured = mesh.TriangleCount;
-            var started = SdfMeshBakeReport.StageStart.Now();
+        for (var part = 0; (part < pieces.Count); part++) { merged += pieces.TriangleCount(part: part); }
+        Account(detail: new(Count: contoured, Kept: merged), group: group, since: started, stage: BakeStage.Land);
+        LandPieces(contoured: contoured, group: group, pieces: pieces);
+    }
+    // Finishes a group's landing with its simplified mesh: the land stage's last account, the simplified checkpoint, and
+    // the mesh published.
+    private void Landed(Group group, SdfMesh mesh, int contoured, SdfMeshBakeReport.StageStart started) {
+        Account(detail: new(Count: contoured, Kept: mesh.TriangleCount), group: group, since: started, stage: BakeStage.Land);
+        KeepCheckpoint(group, mesh, simplified: true);
+        PublishMesh(group: group, mesh: mesh, merged: (contoured - mesh.TriangleCount));
+    }
 
-            mesh = SimplificationStage.Run(mesh, group.Dynamic, group.Glass, group.Instances, group.Geometry.ContainsGlyph, group.Memory, group.Allocator, Library.SurfaceOnly);
-            merged = (contoured - mesh.TriangleCount);
-            Account(detail: new(Count: contoured, Kept: mesh.TriangleCount), group: group, since: started, stage: BakeStage.Land);
-            KeepCheckpoint(group, mesh, simplified: true);
+    // Queues each piece of a group's mesh as a pool stage that levels it (LandPiece), largest first, which the workers take
+    // by the group's rank like any of its stages and, among work of equal rank, the larger first (TakeWork). The worker
+    // that levels the last piece joins them and publishes the mesh. A group retired meanwhile levels no further piece and
+    // publishes nothing.
+    //
+    // Invariant: the landed mesh is the same function of the contour whichever workers level the pieces and in whatever
+    // order they finish. Enforced by SdfMeshChunks.Pieces, the one holder of the pieces: each piece's levels read only its
+    // own input (its open edges fixed), Level writes only its own slot, and Join reads the slots in piece order once the
+    // landing's count (PieceLanding.Finish) shows every piece levelled. A piece that throws is rethrown on the last worker
+    // as the lowest-numbered failure, as PoolFork rethrows a fork's, so the stage fails or readmits its group as before.
+    private void LandPieces(SdfMeshChunks.Pieces pieces, Group group, int contoured) {
+        var landing = new PieceLanding(contoured: contoured, pieces: pieces);
+        var order = new (int Triangles, int Part)[pieces.Count];
+
+        for (var part = 0; (part < order.Length); part++) { order[part] = (-pieces.TriangleCount(part: part), part); }
+        order.AsSpan().Sort(comparer: default(Puck.Abstractions.Collections.ItemThenIndexOrder<int>));
+        foreach (var (_, part) in order) {
+            if (!SchedulePiece(group: group, landing: landing, part: part)) { return; }
         }
-        PublishMesh(group, mesh, merged);
+    }
+    // Its own method, so each piece's closure captures its own part.
+    private bool SchedulePiece(Group group, PieceLanding landing, int part) => Schedule(group: group, size: landing.Pieces.TriangleCount(part: part), work: () => LandPiece(group: group, landing: landing, part: part));
+    // Levels one piece of a group's mesh, on the pool; the last piece's worker joins them and lands the mesh.
+    private void LandPiece(Group group, PieceLanding landing, int part) {
+        var started = SdfMeshBakeReport.StageStart.Now();
+        var triangles = landing.Pieces.TriangleCount(part: part);
+
+        try {
+            SimplificationStage.Level(landing.Pieces, part, group.Geometry.ContainsGlyph, group.Memory, group.Allocator, WorkersIdle);
+        } catch (Exception exception) {
+            landing.Fail(exception: exception, part: part);
+        }
+        Account(detail: new(Count: triangles, Kept: triangles), group: group, since: started, stage: BakeStage.Land);
+        if (!landing.Finish()) { return; }
+        landing.Rethrow();
+        started = SdfMeshBakeReport.StageStart.Now();
+        Landed(contoured: landing.Contoured, group: group, mesh: SimplificationStage.Join(landing.Pieces), started: started);
+    }
+    // A group's mesh being levelled piece by piece on the pool (LandPieces): the pieces, the contour's triangle count, the
+    // pieces still to level, and the lowest-numbered piece that threw.
+    private sealed class PieceLanding(SdfMeshChunks.Pieces pieces, int contoured) {
+        private readonly Lock m_failureGate = new();
+        private int m_left = pieces.Count;
+        private PartitionFailure m_failure;
+
+        public SdfMeshChunks.Pieces Pieces { get; } = pieces;
+        public int Contoured { get; } = contoured;
+
+        public void Fail(int part, Exception exception) {
+            lock (m_failureGate) { m_failure.Record(error: exception, partition: part); }
+        }
+        // Counts a piece levelled, or failed; true for the last, whose worker then sees every piece's slot and failure.
+        public bool Finish() => (Interlocked.Decrement(location: ref m_left) == 0);
+        public void Rethrow() {
+            lock (m_failureGate) { m_failure.Rethrow(); }
+        }
     }
 
     // Publishes a group's mesh: copies it into the library's storage under the process account and lands it. The group's

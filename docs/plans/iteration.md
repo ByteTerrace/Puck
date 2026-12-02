@@ -336,37 +336,45 @@ built; its readings go ahead of further cuts to the bake's CPU stages.
    - *GPU sampling in one round trip per stage* (built; its readings are
      owed). The edge-root search (bracket, tolerance, round limit, step) is
      one definition, `SdfFieldFormulas.EdgeRoot`, which the catalogue
-     generator lowers to the host's reader (`SdfEdgeRoot`) and the gradient
-     kernel's (`isa/sdf-edge-root.hlsli`), and the final lattice's crossings
-     and gradients are one stage of surface rows
-     (`SdfSampledLattice.SurfaceRows`), each chunk one readback round trip
-     however many probes its searches take; the
+     generator lowers to the host's reader (`SdfEdgeRoot`) and the surface
+     kernel's (`isa/sdf-edge-root.hlsli`, `sdf-mesh-bake-surface`, which holds
+     the search's state in groupshared memory so the gradient kernel keeps its
+     registers), and the final lattice's crossings and gradients are one stage
+     of surface rows (`SdfSampledLattice.SurfaceRows`), each chunk one readback
+     round trip however many probes its searches take. The crossings stage
+     walks only the cells a crossing may lie in (`SdfSampledLattice.MarkCells`).
+     The
      [mesh-bake reference](../../.claude/skills/rendering/references/mesh-bake.md#contouring)
      holds the rules. Owed: a cold bake held and free-running against the
-     base (about 8 takes a baked group held, 13 free-running, 71.3 s held),
-     reading the done line's `takes=`, `dispatches=`, `groups=`, `seconds=`
-     and `kinds=` (the surface kind replaces the crossing and gradient kinds);
-     the gradient kernel's registers and waves (`puck kernel-statistics`),
-     since the search's state stays live across the kernel's one `mapCore`
-     call site; and `puck mesh audit` of the store.
-   - *The Land stage on the job pool* (check the removed vertex first in
-     `SdfMeshCollapse` before laying out the new fan, since the acceptance
-     search makes about five attempts a collapse and `Measure` refuses half at
-     the removed vertex's own samples, and share one error sample set between
-     `Measure` and `MeasureReverse`, both in bake-cpu's collapse
-     pricing; restrict `SdfSampledLattice.CloseSheets`'s second slit pass,
-     which re-reads every measured fine sample's six neighbours, to neighbours
-     of first-pass closings; schedule chunks on `JobPool` ordered by visibility
-     demand before size, largest first only among chunks of equal priority;
-     and split the serial tail's largest lattices into slabs contoured in
-     parallel, the research's fix 4). A cheaper collapse whose meshes
-     differ but audit as well is a valid cut: judge changed witnesses with the
-     field audit at each rendered level, raw millimetre errors beside threshold
-     counts. Try the cheaper collapse and a different error measure (attribute
-     quadrics) inside `SdfMeshCollapse` before considering a replacement
-     simplifier ([visibility V3b](visibility.md#the-build-order)). Not checked:
-     Kapoulkine's clustering pipeline falling from about 9 minutes to under 3
-     on the same class of fixes.
+     base (crossings CPU 166.4 s and wall 71.3 s held, 87.0 s free-running),
+     reading the done line's crossings stage CPU, `takes=`, `dispatches=` and
+     `kinds=`; the gradient and surface kernels' registers, waves and spills
+     (`puck kernel-statistics`); and `puck mesh audit` of the store.
+   - *The Land stage on the bake's pool.* Built: a chunked mesh's chunks are
+     each a stage of their group on the bake's own workers, taken by the
+     group's rank and, among equal ranks, largest first; the last chunk's
+     worker joins and publishes them
+     ([mesh bake](../../.claude/skills/rendering/references/mesh-bake.md#groups-poses-and-materials)).
+     `CloseSheets`' second slit pass visits only the samples beside a
+     first-pass closing, and the collapse's two tuple sorts and its per-try
+     turn test read precomputed source-fan values, all with output unchanged.
+     The removed vertex's samples are already listed and measured first
+     (`Collapser.ListSources`), and `MeasureReverse` already shares its edge
+     witnesses across the neighbours tried (`m_reverseEdges`). The collapse
+     speculates only while a bake worker is idle, and its feature walk stops at
+     the coarsest level's error. A refined contour places its vertices in runs
+     on other threads while a bake worker is idle, joined in vertex order. Owed:
+     the rest of the serial tail's contour, which is `SdfDualContouring.Merge`
+     (its `Settle`, the facing splits and the per-piece `MergedFeature`) and
+     `SelectDiagonals` rather than vertex placement, cut into slabs or pieces
+     that run in parallel (the research's fix 4); a cheaper collapse or an
+     attribute quadric measure inside `SdfMeshCollapse`, whose meshes may
+     differ but must audit as well (the field audit at each rendered level, raw
+     millimetre errors beside threshold counts) before a replacement simplifier
+     is considered ([visibility V3b](visibility.md#the-build-order)). Most of
+     the collapse is its passes (`TryCollapse` and the measures), not its
+     constructor. Not checked: Kapoulkine's clustering pipeline falling from
+     about 9 minutes to under 3 on the same class of fixes.
    - *Check:* `puck bench startup --bake` under `puck lease quiet` reads about
      a minute or less on each backend from its own empty store, and turning
      into a new place during a bake delivers the first visible surface no

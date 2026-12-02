@@ -2252,7 +2252,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
 
         var listed = cells.GetSpan().ToArray();
 
-        PoolFork.Run(helpers: ((helpersIdle?.Invoke() ?? !PoolFork.Saturated) ? -1 : 0), partitions: listed.Length.CeilingDivide(divisor: PrimeCells), body: partition => {
+        PoolFork.Run(helpers: ((helpersIdle ?? PoolFork.Idle)() ? -1 : 0), partitions: listed.Length.CeilingDivide(divisor: PrimeCells), body: partition => {
             var end = Math.Min(val1: listed.Length, val2: ((partition + 1) * PrimeCells));
 
             for (var at = (partition * PrimeCells); (at < end); at++) {
@@ -2297,8 +2297,8 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     /// <see cref="AnswerSurface"/> takes their answers. The memory is the lattice's, valid until the next round of points
     /// is asked for or the lattice is disposed.</returns>
     /// <param name="helpersIdle">Whether other threads would read the refined cells' fine signs beside the caller now, or
-    /// <see langword="null"/> to ask whether the runtime's thread pool has work queued; the rows are the same whatever it
-    /// answers.</param>
+    /// <see langword="null"/> to ask whether the runtime's thread pool has work queued (<see cref="PoolFork.Idle"/>); the
+    /// rows are the same whatever it answers.</param>
     public (ReadOnlyMemory<Vector4> Points, ReadOnlyMemory<Vector4> Edges) SurfaceRows(Func<bool>? helpersIdle = null) {
         PrepareCrossings(helpersIdle: helpersIdle);
 
@@ -2737,10 +2737,21 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         Span<long> keys = stackalloc long[4];
         Span<float> values = stackalloc float[4];
         Span<bool> signs = stackalloc bool[4];
+        // The second pass visits only the measured samples within one step of a sample the first closed, in slot order,
+        // which is m_fineKeys' order. A closing turns an outside sample inside and lowers the values interpolated from
+        // it, which only ever makes Sheet false where it was true, so a face none of whose corners closed reads as the
+        // first pass read it: it alternated then and closed a corner or was refused, and is refused again. Every face
+        // with a closed corner is visited from one of its corners, all within that step.
+        using var revisit = new OwnedBuffer<int>(allocator: m_allocator, observer: m_observer);
 
         for (var pass = 0; (pass < 2); pass++) {
+            if (pass > 0) { Revisit(closed: closing, into: revisit); }
             closing.Clear();
-            foreach (var key in m_fineKeys) {
+
+            var visits = ((pass == 0) ? m_fineKeys.Length : revisit.Length);
+
+            for (var visit = 0; (visit < visits); visit++) {
+                var key = m_fineKeys[((pass == 0) ? visit : revisit[visit])];
                 var (x, y, z) = FineCoordinates(key: key);
                 // The sample's six neighbours whose sign differs from its own, a bit each at 2 * axis + (1 for the step
                 // up): a face alternates in sign only where both of the sample's neighbours on it differ from the
@@ -2883,6 +2894,31 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                 CloseSample(key: key, value: value);
             }
         }
+    }
+    // Lists, ascending and once each, the slots of the measured fine samples within one fine step along every axis of a
+    // sample closed: the samples CloseSheets' second slit pass visits.
+    private void Revisit(Dictionary<long, float> closed, OwnedBuffer<int> into) {
+        var factor = m_factor;
+        var (lastX, lastY, lastZ) = (((m_samplesX - 1) * factor), ((m_samplesY - 1) * factor), ((m_samplesZ - 1) * factor));
+
+        into.Resize(length: 0, clear: false, preserve: false);
+        foreach (var key in closed.Keys) {
+            var (x, y, z) = FineCoordinates(key: key);
+
+            for (var nz = Math.Max(val1: 0, val2: (z - 1)); (nz <= Math.Min(val1: lastZ, val2: (z + 1))); nz++) {
+                for (var ny = Math.Max(val1: 0, val2: (y - 1)); (ny <= Math.Min(val1: lastY, val2: (y + 1))); ny++) {
+                    for (var nx = Math.Max(val1: 0, val2: (x - 1)); (nx <= Math.Min(val1: lastX, val2: (x + 1))); nx++) {
+                        if (((nx % factor) == 0) && ((ny % factor) == 0) && ((nz % factor) == 0)) { continue; }
+                        if (FineSlot(x: nx, y: ny, z: nz) is var slot and >= 0) { into.Add(item: slot); }
+                    }
+                }
+            }
+        }
+
+        var slots = into.GetSpan();
+
+        slots.Sort();
+        into.Resize(length: SpanDistinct.Sorted(sorted: slots), clear: false);
     }
     // Whether the sample a fine key names reads the value of a sheet closed at the fine spacing (CloseSheets).
     private bool Closed(long key) {
@@ -3041,10 +3077,13 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     /// <returns>The surface; empty when no lattice edge changes sign.</returns>
     /// <param name="products">The transient planes' owner, or null for a managed contour. Every plane is a counted
     /// memory slice, and remains readable only while this scope stands.</param>
-    public SdfContour Contour(RentedScope? products = null) {
-        PrepareCrossings(helpersIdle: null);
+    /// <param name="helpersIdle">Whether other threads would read the refined cells' fine signs or place the refined
+    /// contour's vertices beside the caller now, or <see langword="null"/> to ask whether the runtime's thread pool has
+    /// work queued (<see cref="PoolFork.Idle"/>); the surface is the same whatever it answers.</param>
+    public SdfContour Contour(RentedScope? products = null, Func<bool>? helpersIdle = null) {
+        PrepareCrossings(helpersIdle: helpersIdle);
         var surface = ((m_factor > 1)
-            ? SdfDualContouring.ExtractRefined(products: products, grid: new Lattice(owner: this))
+            ? SdfDualContouring.ExtractRefined(helpersIdle: helpersIdle, products: products, grid: new Lattice(owner: this))
             : SdfDualContouring.Extract(products: products, grid: new Lattice(owner: this)));
         var materials = RentedScope.Allocate<int>(products, surface.QuadCount);
 

@@ -171,7 +171,7 @@ public sealed class SdfMeshBakeClosure {
             ("Puck.SdfVm", typeof(SdfMeshStoreDecoder).FullName!, nameof(SdfMeshStoreDecoder.TryDecode)),
         ]);
         var simplified = Puck.Assets.CodeIdentity.Of(directory: directory, stopTypes: StopTypes, roots: [
-            ("Puck.SdfVm", simplification, nameof(SdfMeshPathBake.SimplificationStage.Run)),
+            ("Puck.SdfVm", simplification, null),
         ]);
         return new SdfMeshBakeClosure(
             Puck.Assets.CodeIdentity.Of(directory: directory, roots: BakeRoots, stopTypes: StopTypes), ReadEntryVersion(directory: directory),

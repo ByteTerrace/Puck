@@ -14,6 +14,10 @@ public static class PoolFork {
     /// most likely run on its caller alone, so work that only pays when other threads help (a speculation the caller
     /// then checks) is better run serially.</summary>
     public static bool Saturated => (ThreadPool.PendingWorkItemCount > 0);
+    /// <summary>Gets a test of whether the runtime's thread pool holds no work queued (<see cref="Saturated"/>'s
+    /// negation), the default a forking caller asks before letting other threads help, where no pool of its own says
+    /// better whether processors stand idle.</summary>
+    public static Func<bool> Idle { get; } = static () => !Saturated;
 
     /// <summary>Runs every partition of <paramref name="body"/> and returns once all have finished; the calling thread
     /// runs partitions too, and waits on an event, never spinning, for those other threads hold.</summary>
@@ -57,8 +61,7 @@ public static class PoolFork {
         private readonly Lock m_failureGate = new();
         private int m_next;
         private int m_done;
-        private int m_failedPartition = int.MaxValue;
-        private Exception? m_failure;
+        private PartitionFailure m_failure;
 
         public void Execute() => Take();
 
@@ -68,9 +71,7 @@ public static class PoolFork {
                 try {
                     body.Run(partition: partition);
                 } catch (Exception exception) {
-                    lock (m_failureGate) {
-                        if (partition < m_failedPartition) { (m_failedPartition, m_failure) = (partition, exception); }
-                    }
+                    lock (m_failureGate) { m_failure.Record(error: exception, partition: partition); }
                 }
                 if (Interlocked.Increment(location: ref m_done) == count) { m_finished.Set(); }
             }
@@ -81,7 +82,7 @@ public static class PoolFork {
         // handle holds no kernel object.
         public void Join() {
             if (Volatile.Read(location: ref m_done) < count) { m_finished.Wait(); }
-            if (m_failure is { } failure) { System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(source: failure); }
+            m_failure.Rethrow();
         }
     }
 }

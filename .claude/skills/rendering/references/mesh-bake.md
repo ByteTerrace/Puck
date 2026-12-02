@@ -117,7 +117,14 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
   `SdfDualContouring.ExtractRefined` consume that same coarse-cell/fine-cell order.
   Fine signs cannot change between that preparation and contouring. Coarse
   vertices remain interleaved in their original order; appending all fine
-  vertices afterward changes the payload.
+  vertices afterward changes the payload. `ExtractRefined` numbers every
+  vertex in that order first, serially (`OwnerOf` numbers blocks as it meets
+  them), then places them in runs of cells (`VertexPlacement`), on other
+  threads only while `helpersIdle` says so (`SdfMeshPathBake.WorkersIdle` in
+  the bake): each run writes only its own vertices' slots and keeps its tangent
+  planes and handoffs in lists of its own, joined in run order, so the surface
+  is the serial one whichever thread placed which run. `Place` reads the
+  lattice only, never `FineInside`'s sign cache, whose writes are not atomic.
   Adjacent fine cells in an X row reuse their common face's four sign bits. The
   row reads its first face, then one new face per cell, after `CloseSheets` has
   fixed every sign; it retains the original cell and edge enumeration order.
@@ -453,7 +460,12 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
   (`SdfSampledLattice.CloseSheets`): left to their samples they hole, fray into
   slivers where they thin, and their two faces cross. An acute wedge reads as a
   sheet along a line near its tip; a line a few fine steps beside it inside for
-  two steps tells it apart (`Thickens`), or its rim closes into lumps. Only
+  two steps tells it apart (`Thickens`), or its rim closes into lumps. The second
+  slit pass visits only the measured samples within a step of a first-pass
+  closing (`Revisit`): a closing only turns samples inside, which only makes
+  `Sheet` false, so a face with no closed corner reads as it did. A new test in
+  `Sheet` or the face loop that a closing can turn true breaks that and must
+  widen the revisited set. Only
   features and single-face cells read crossing normals: elsewhere (a fillet
   under the cell) they smudge flat faces, so other vertices keep the
   interpolated gradients. Such a vertex on a fillet under the cell carries the
@@ -556,7 +568,15 @@ laws exercise that boundary.
   5 to 17 seconds while the runtime injected threads. The done line's
   `tail=` is the seconds from the last moment work was queued behind every
   worker to the bake's end: the serial tail in which the largest groups finish
-  alone. A completed batch's readback is copied out by a reader of its own,
+  alone. Its `process-cpu=` is the process's processor time on every thread
+  over the bake, the runtime thread pool's included, which the stages' per-thread
+  `cpu=` never sees; compare totals across builds there, never one stage's.
+  `collapse=[speculated,redone]` counts the collapse's side-by-side measures,
+  which run only while a bake worker is idle (`SdfMeshPathBake.WorkersIdle`):
+  while every worker is busy, helpers on the runtime's thread pool would only
+  take processors from the workers, so the collapsing worker would measure each
+  block alone and measure again every place a commit of the block reached, for
+  the same levels. A completed batch's readback is copied out by a reader of its own,
   never behind the pool (`SdfMeshBakeGpuWork.Complete`'s `Readers`, a
   `BoundedWorkQueue` of a reader a slot on the host's thread pool), and its slot
   is released as soon as the copy is taken, so neither the frame thread nor a
@@ -760,6 +780,21 @@ laws exercise that boundary.
   decode joins their indices for whole-group queries (the audit), and a published (native) parent keeps none, since the
   region, the irradiance scene and the store all read the chunks. Dynamic groups and glass stay whole; glass skips collapse because its pass always draws level
   zero. The existing per-draw box cull and detail selector apply to each chunk without shader changes.
+- **A chunked mesh lands on the bake's pool, a stage a chunk.** `SdfMeshPathBake.Land`
+  merges and bins the contour (`SdfMeshChunks.Split`), then queues each chunk's
+  collapse as a stage of the group (`LandPieces`, `LandPiece`), largest first; the
+  workers take them by the group's rank like its other stages, and among work of
+  equal rank the larger piece first (`TakeWork`, the queued stage's size). The worker
+  that levels the last chunk joins them (`SdfMeshChunks.Pieces.Join`, in chunk order)
+  and publishes the mesh, so the result is independent of which workers ran which
+  chunk; a chunk's exception is rethrown there as the lowest-numbered one, as
+  `PoolFork` rethrows a fork's. No worker waits on a join, and no chunk runs on the
+  runtime's thread pool beside the bake's own workers, where it ran unaccounted
+  (`stages=[land …]` times only the thread that runs a stage) and above the
+  workers' priority. `SdfMeshChunks.Bake`, which forks the chunks through
+  `PoolFork`, stays for callers off the pool (the far product, laws). The bake
+  workers are the bake's job pool: `JobPool` belongs to the frame and the tick,
+  whose workers a stage of seconds must not take (`PoolFork`'s summary).
 - **A glass instance is a group of its own** (`SdfMeshBakeGroup.Glass`, from
   `SdfProgram.IsGlassRange`): it never joins a static run and no instance joins
   it, whatever either declares, and a dynamic group is glass only while every
@@ -1767,8 +1802,8 @@ laws exercise that boundary.
   `SdfMeshBakeClosure` supplies the bake's roots and transport boundaries, while
   compiled-world chunks and generated machine images use the same walker with their own roots.
   The closure starts from production entry methods. The contour walk stops at
-  `SdfMeshPathBake.SimplificationStage.Run` and the simplification walk starts
-  there. The sampling walk starts from the batch methods that pack the dispatch inputs. The final closure reaches group/geometry planning, lattice refinement,
+  `SdfMeshPathBake.SimplificationStage` and the simplification walk starts at
+  every method of it (`Split`, `Level`, `Join`, `Run`). The sampling walk starts from the batch methods that pack the dispatch inputs. The final closure reaches group/geometry planning, lattice refinement,
   contours, material cuts, skin and levels. It follows every call, delegate and override of a type the bake constructs
   across the `Puck` assemblies `Puck.SdfVm` references; a call through an abstract or interface member reaches only the
   implementations the walk constructs, since the call runs on an instance some code made (a lane the bake posts its

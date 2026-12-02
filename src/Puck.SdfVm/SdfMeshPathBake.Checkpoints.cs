@@ -154,13 +154,19 @@ public sealed partial class SdfMeshPathBake {
         if (StageCodeCurrent(group)) { Library.StoreEmpty(geometry: group.Sealed, identity: group.Identity, persist: true); }
     }
 
-    // The simplifier consumes all shape inputs through this call. The contour closure stops here, and the simplifier
-    // closure starts here. Calling another simplification routine upstream makes it part of the contour closure.
+    // The simplifier consumes all shape inputs through these calls. The contour closure stops at this type, and the
+    // simplifier closure starts at every method of it. Calling another simplification routine upstream makes it part of the
+    // contour closure.
     internal static class SimplificationStage {
-        internal static SdfMesh Run(SdfMesh mesh, bool dynamic, bool glass, int instances, bool preserveFeatures, IAllocationObserver? owner, IAllocator? allocator, bool surfaceOnly) {
-            if (!surfaceOnly && !dynamic && !glass && ((instances > 1) || (mesh.TriangleCount >= SdfMeshChunks.WholeTriangles))) {
-                return SdfMeshChunks.Bake(mesh, preserveFeatures, owner, allocator);
-            }
+        // The pieces a static mesh is levelled in apart (SdfMeshChunks.Split), each levelled once (Level) and then joined
+        // (Join); null for a mesh Run simplifies whole.
+        internal static SdfMeshChunks.Pieces? Split(SdfMesh mesh, bool dynamic, bool glass, int instances, IAllocationObserver? owner, IAllocator? allocator, bool surfaceOnly) =>
+            ((!surfaceOnly && !dynamic && !glass && ((instances > 1) || (mesh.TriangleCount >= SdfMeshChunks.WholeTriangles))) ? SdfMeshChunks.Split(allocator: allocator, mesh: mesh, owner: owner) : null);
+        internal static void Level(SdfMeshChunks.Pieces pieces, int part, bool preserveFeatures, IAllocationObserver? owner, IAllocator? allocator, Func<bool>? helpersIdle) =>
+            pieces.Level(allocator: allocator, helpersIdle: helpersIdle, owner: owner, part: part, preserveFeatures: preserveFeatures);
+        internal static SdfMesh Join(SdfMeshChunks.Pieces pieces) => pieces.Join();
+        // Simplifies a mesh Split leaves whole.
+        internal static SdfMesh Run(SdfMesh mesh, bool glass, bool preserveFeatures, IAllocationObserver? owner, IAllocator? allocator, bool surfaceOnly, Func<bool>? helpersIdle) {
             if (glass && !preserveFeatures) {
                 // Glass shades and measures thickness from its base mesh. Fit near-coplanar faces within half the
                 // smallest contour cell and the silhouette budget before merging, so normal noise cannot keep their grid.
@@ -168,7 +174,7 @@ public sealed partial class SdfMeshPathBake {
                 mesh = SdfMeshPlanarMerge.Flatten(mesh, MathF.Min(x: halfCell, y: SdfSampledLattice.SilhouetteError), SdfMeshCollapse.NormalDegrees[0]);
             }
             var merged = SdfMeshPlanarMerge.Merge(mesh, owner, allocator);
-            return glass || surfaceOnly ? merged : SdfMeshCollapse.Levels(merged, preserveFeatures, owner, allocator);
+            return glass || surfaceOnly ? merged : SdfMeshCollapse.Levels(merged, preserveFeatures, owner, allocator, helpersIdle);
         }
     }
 
