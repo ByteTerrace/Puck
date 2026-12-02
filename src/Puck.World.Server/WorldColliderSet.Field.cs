@@ -46,6 +46,10 @@ public sealed partial class WorldColliderSet {
             combined = combined is null ? space : new UnionField(combined, space);
             bounds = bounds is null ? space : new FieldBoundsUnion(bounds, space);
         }
+        if (m_scatter?.Field is { } scatter) {
+            combined = ((combined is null) ? scatter : new UnionField(a: combined, b: scatter));
+            bounds = ((bounds is null) ? (IFieldBounds)scatter : new FieldBoundsUnion(a: bounds, b: (IFieldBounds)scatter));
+        }
         return new SampledField(bounds: bounds, field: combined);
     }
 

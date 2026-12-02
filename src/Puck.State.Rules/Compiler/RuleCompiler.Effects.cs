@@ -471,16 +471,33 @@ public static partial class RuleCompiler {
     // resolver for its one source spelling and its kind proof, then carries the effect as its own kind.
     private static IRuleEffect ResolvePush(ActionEffect.PushState push, string ruleName, RuleCompileContext context) {
         var stateName = push.State.Spelling;
-        var row = (context.FindRow(name: stateName)
-            ?? throw new RuleException(
-            detail: $"'pushState' names no state row '{push.State}'",
-            refusal: RuleRefusal.StateRowUnknown,
-            ruleName: ruleName
-        ));
+        LiveRow? liveRow = null;
+        StateRowDeclaration row;
 
-        if (row.EffectiveDomain is not StateDomain.Ring) {
+        if (TryResolveLiveRow(context: context, name: stateName, row: out liveRow, ruleName: ruleName, where: "pushState")) {
+            row = (context.FindRowAt(rowOrdinal: FirstCandidate(row: liveRow!))
+                ?? throw new RuleException(
+                    detail: $"'pushState' selects a row live through '{push.State}', which names no row at all",
+                    refusal: RuleRefusal.StateRowUnknown,
+                    ruleName: ruleName
+                ));
+            liveRow!.CollectFacts(into: context.Needs);
+        } else {
+            row = (context.FindRow(name: stateName)
+                ?? throw new RuleException(
+                detail: $"'pushState' names no state row '{push.State}'",
+                refusal: RuleRefusal.StateRowUnknown,
+                ruleName: ruleName
+            ));
+        }
+
+        if (row.EffectiveDomain is StateDomain.Window window) {
+            return ResolveWindowPush(context: context, liveRow: liveRow, push: push, row: row, ruleName: ruleName, window: window);
+        }
+
+        if ((liveRow is not null) || (row.EffectiveDomain is not StateDomain.Ring)) {
             throw new RuleException(
-                detail: $"'pushState' requires a history row; '{push.State}' has no history trait",
+                detail: $"'pushState' requires a history or window row; '{push.State}' has neither a ring nor a window domain",
                 refusal: RuleRefusal.StateCellUnaddressable,
                 ruleName: ruleName
             );
@@ -726,6 +743,11 @@ public static partial class RuleCompiler {
             return ResolveTallyWrite(context: context, expression: expression, fromKey: fromKey, fromState: fromState, key: key, liveRow: liveRow,
                 row: row, rowName: rowName, ruleName: ruleName, tally: tally, text: text, value: value, valueSeconds: valueSeconds, vector: vector,
                 verb: verb, write: write);
+        }
+        if (row.EffectiveDomain is StateDomain.Window window) {
+            return ResolveWindowWrite(context: context, expression: expression, fromState: fromState, key: key, liveRow: liveRow,
+                rowName: rowName, ruleName: ruleName, text: text, value: value, valueSeconds: valueSeconds, vector: vector,
+                verb: verb, window: window, write: write);
         }
 
         var hasText = (text is not null);

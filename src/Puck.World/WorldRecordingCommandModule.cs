@@ -4,6 +4,8 @@ using Puck.Abstractions.Recording;
 using Puck.Abstractions.Windowing;
 using Puck.Commands;
 using Puck.Hosting;
+using Puck.Launcher;
+using Puck.Recording.Document;
 using Puck.Recording.Session;
 
 namespace Puck.World;
@@ -27,27 +29,120 @@ internal sealed class WorldRecordingCommandModule(
     RecordingSessionClock clock,
     RecordingDocumentSource source,
     IOptions<NativeWindowOptions> window,
-    WorldHighlightDirector highlights
+    WorldHighlightDirector highlights,
+    PresentPacingControl pacing
 ) : ICommandModule {
-    private readonly FrameCaptureController m_capture = capture;
-    private readonly IVideoEncoderFactory m_videoEncoders = videoEncoders;
-    private readonly IAudioCaptureSourceFactory m_audioSources = audioSources;
-    private readonly RecordingSessionClock m_clock = clock;
-    private readonly RecordingDocumentSource m_source = source;
-    private readonly IOptions<NativeWindowOptions> m_window = window;
-    private readonly WorldHighlightDirector m_highlights = highlights;
-    private static readonly CommandForms CaptureStartForms = CommandForms.Of(verb: "capture.start", "[<path>]", "frames <name> [<count>]");
+    private static readonly CommandForms CaptureStartForms = CommandForms.Of(verb: "capture.start", "[<path>] [document <config>] [clock wall|sim] [clean]", "frames <name> [<count>]");
 
+    private readonly IAudioCaptureSourceFactory m_audioSources = audioSources;
+    private readonly FrameCaptureController m_capture = capture;
+    private readonly RecordingSessionClock m_clock = clock;
+    private readonly WorldHighlightDirector m_highlights = highlights;
+    private readonly PresentPacingControl m_pacing = pacing;
+    private readonly RecordingDocumentSource m_source = source;
+    private readonly IVideoEncoderFactory m_videoEncoders = videoEncoders;
+    private readonly IOptions<NativeWindowOptions> m_window = window;
+
+    private RecordingClock? m_activeClock;
+    private string? m_activeOrigin;
+    private bool m_lockedByCapture;
+    private bool m_lockstepBeforeCapture;
+
+    private static string FormatClock(RecordingClock clock) => ((clock == RecordingClock.Sim) ? "sim" : "wall");
+    private static bool TryParseStartArgs(
+        in WireArgs args,
+        out string? outputPath,
+        out string? documentSpec,
+        out RecordingClock? clockOverride,
+        out bool clean,
+        out CommandResult refusal
+    ) {
+        outputPath = null;
+        documentSpec = null;
+        clockOverride = null;
+        clean = false;
+        refusal = default;
+
+        for (var index = 0; (index < args.Count); index++) {
+            var token = args[index];
+
+            if (token.IsWhiteSpace()) {
+                refusal = CaptureStartForms.Refuse(args: in args);
+
+                return false;
+            }
+
+            if (token.Equals(comparisonType: StringComparison.Ordinal, other: "document")) {
+                if (documentSpec is not null) {
+                    refusal = CaptureStartForms.Refuse(args: in args, got: token.ToString());
+
+                    return false;
+                }
+                if (((index + 1) >= args.Count) || args[(index + 1)].IsWhiteSpace()) {
+                    refusal = CaptureStartForms.Refuse(args: in args);
+
+                    return false;
+                }
+
+                documentSpec = args[++index].ToString();
+            } else if (token.Equals(comparisonType: StringComparison.Ordinal, other: "clock")) {
+                if (clockOverride is not null) {
+                    refusal = CaptureStartForms.Refuse(args: in args, got: token.ToString());
+
+                    return false;
+                }
+                if ((index + 1) >= args.Count) {
+                    refusal = CaptureStartForms.Refuse(args: in args);
+
+                    return false;
+                }
+
+                var clockToken = args[++index];
+
+                if (clockToken.Equals(comparisonType: StringComparison.Ordinal, other: "wall")) {
+                    clockOverride = RecordingClock.Wall;
+                } else if (clockToken.Equals(comparisonType: StringComparison.Ordinal, other: "sim")) {
+                    clockOverride = RecordingClock.Sim;
+                } else {
+                    refusal = CaptureStartForms.Refuse(args: in args, got: clockToken.ToString());
+
+                    return false;
+                }
+            } else if (token.Equals(comparisonType: StringComparison.Ordinal, other: "clean")) {
+                if (clean) {
+                    refusal = CaptureStartForms.Refuse(args: in args, got: token.ToString());
+
+                    return false;
+                }
+
+                clean = true;
+            } else if (outputPath is null) {
+                outputPath = token.ToString();
+            } else {
+                refusal = CaptureStartForms.Refuse(args: in args, got: token.ToString());
+
+                return false;
+            }
+        }
+
+        return true;
+    }
     // The frames form writes a run of presented frames as images, the way a world's highlights rows do.
     private CommandResult StartFrames(WireArgs args) {
+        if (args.Count < 2) {
+            return CaptureStartForms.Refuse(args: in args);
+        }
+        if (args.Count > 3) {
+            return CaptureStartForms.Refuse(args: in args, got: args[3].ToString());
+        }
+        if (args[1].IsWhiteSpace()) {
+            return CaptureStartForms.Refuse(args: in args, got: args[1].ToString());
+        }
+
         var count = 1;
 
-        if (
-            (args.Count is < 2 or > 3) ||
-            args[1].IsWhiteSpace() ||
-            ((args.Count == 3) && (!args.TryInt(index: 2, value: out count) || (count < 1) || (count > WorldHighlightCapacity.MaxFrames)))
-        ) {
-            return CaptureStartForms.Refuse(got: ((args.Count > 1) ? args[1].ToString() : null));
+        if ((args.Count == 3) && (!args.TryInt(index: 2, value: out count) || (count < 1) || (count > WorldHighlightCapacity.MaxFrames))) {
+            return CaptureStartForms.Refuse(args: in args, got: args[2].ToString());
         }
 
         var name = args[1].ToString();
@@ -62,24 +157,62 @@ internal sealed class WorldRecordingCommandModule(
         );
     }
     private CommandResult Start(WireArgs args) {
-        if ((args.Count > 0) && args[0].Equals(other: "frames", comparisonType: StringComparison.Ordinal)) {
+        if ((args.Count > 0) && args[0].Equals(comparisonType: StringComparison.Ordinal, other: "frames")) {
             return StartFrames(args: args);
         }
-        if (args.Count > 1) {
-            return CaptureStartForms.Refuse(got: args[1].ToString());
+        if (!TryParseStartArgs(
+            args: in args,
+            clean: out var clean,
+            clockOverride: out var clockOverride,
+            documentSpec: out var documentSpec,
+            outputPath: out var outputPath,
+            refusal: out var refusal
+        )) {
+            return refusal;
         }
 
         if (m_capture.IsArmed) {
-            return CommandResult.Error(output: $"[capture.start: already recording -> {(m_capture.CurrentSink as RecordingSession)?.OutputPath}]");
+            return CommandResult.Error(output: ((m_capture.CurrentSink is RecordingSession active)
+                ? $"[capture.start: already recording -> {active.OutputPath}]"
+                : "[capture.start: declined — frame capture is already armed]"));
         }
 
-        var document = m_source.Document;
+        RecordingDocument document;
+        string origin;
 
-        if (
-            (args.Count == 1) &&
-            !args[0].IsWhiteSpace()
-        ) {
-            document = document with { Output = args[0].ToString() };
+        if (documentSpec is not null) {
+            if (!RecordingDocumentLoader.TryLoadFromCommand(
+                document: out var loaded,
+                reason: out var loadReason,
+                resolvedOrigin: out origin,
+                spec: documentSpec
+            ) || (loaded is null)) {
+                return CommandResult.Error(output: $"[capture.start: declined — {loadReason}]");
+            }
+
+            document = loaded;
+        } else {
+            document = m_source.Document;
+            origin = (m_source.SourcePath ?? "(baked default)");
+        }
+
+        if (outputPath is not null) {
+            document = document with { Output = outputPath };
+        }
+        if (clean) {
+            document = document with { Audio = null, Overlays = null };
+        }
+        if (clockOverride is { } clockKind) {
+            document = ((clockKind == RecordingClock.Sim)
+                ? (document with { Audio = null, Clock = RecordingClock.Sim })
+                : (document with { Clock = RecordingClock.Wall }));
+        }
+
+        if (!RecordingDocumentValidator.TryValidate(
+            document: document,
+            reason: out var validationReason
+        )) {
+            return CommandResult.Error(output: $"[capture.start: declined — {validationReason}]");
         }
 
         // Re-anchor the shared clock at capture start; the session stamps video against the same clock the WASAPI
@@ -117,21 +250,46 @@ internal sealed class WorldRecordingCommandModule(
             return CommandResult.Error(output: $"[capture.start: declined — {reason}]");
         }
 
-        m_capture.Arm(
-            sink: session,
-            options: new CaptureOptions {
-                FrameRate = (document.Video?.FrameRate ?? 60),
-                MaxFrames = 0,
+        var engagedLockstep = false;
+
+        try {
+            if (document.Clock == RecordingClock.Sim) {
+                m_lockstepBeforeCapture = m_pacing.TickLocked;
+                m_lockedByCapture = true;
+                engagedLockstep = true;
+                m_pacing.SetTickLocked(locked: true);
             }
-        );
+
+            m_activeOrigin = origin;
+            m_activeClock = document.Clock;
+            m_capture.Arm(
+                sink: session,
+                options: new CaptureOptions {
+                    FrameRate = (document.Video?.FrameRate ?? 60),
+                    MaxFrames = 0,
+                }
+            );
+        } catch {
+            if (engagedLockstep) {
+                m_pacing.SetTickLocked(locked: m_lockstepBeforeCapture);
+                m_lockedByCapture = false;
+            }
+
+            m_activeOrigin = null;
+            m_activeClock = null;
+            session.Dispose();
+
+            throw;
+        }
 
         var notes = (string.IsNullOrWhiteSpace(value: reason)
             ? "full"
             : reason
         );
         var status = session.Snapshot();
+        var clockLabel = FormatClock(clock: document.Clock);
 
-        return new CommandResult(Output: $"[capture.start: recording -> {session.OutputPath} | codec {session.CodecLanded} | audio tracks {status.AudioTrackCount} | {notes}]");
+        return new CommandResult(Output: $"[capture.start: recording -> {session.OutputPath} | codec {session.CodecLanded} | clock {clockLabel} | audio tracks {status.AudioTrackCount} | {notes}]");
     }
     private CommandResult Status(WireArgs args) {
         if (CommandResult.RequireNoArguments(
@@ -141,19 +299,21 @@ internal sealed class WorldRecordingCommandModule(
             return refusal;
         }
 
-        var origin = m_source.SourcePath;
+        var idleOrigin = (m_source.SourcePath ?? "(baked default)");
 
         if (m_capture.CurrentSink is not RecordingSession session) {
-            return new CommandResult(Output: $"[capture.status: idle | document {origin} | readback synchronous presenter readback per captured GPU frame while recording | {m_highlights.Describe()}]");
+            return new CommandResult(Output: $"[capture.status: idle | document {idleOrigin} | readback synchronous presenter readback per captured GPU frame while recording | {m_highlights.Describe()}]");
         }
 
         var status = session.Snapshot();
+        var activeOrigin = (m_activeOrigin ?? idleOrigin);
+        var clockLabel = FormatClock(clock: (m_activeClock ?? m_source.Document.Clock));
         var fault = ((m_capture.Fault is { } exception)
             ? $" | capture fault {exception.Message}"
             : string.Empty
         );
 
-        return new CommandResult(Output: ((string)$"[capture.status: recording -> {status.OutputPath} | codec {status.CodecLanded} | frames {status.FramesCaptured}/{status.FramesDropped} dropped | audio tracks {status.AudioTrackCount} drops {status.AudioSamplesDropped} | bytes {status.BytesWritten} | document {origin} | readback synchronous presenter readback per captured GPU frame{fault}]"));
+        return new CommandResult(Output: $"[capture.status: recording -> {status.OutputPath} | codec {status.CodecLanded} | clock {clockLabel} | frames {status.FramesCaptured}/{status.FramesDropped} dropped | audio tracks {status.AudioTrackCount} drops {status.AudioSamplesDropped} | bytes {status.BytesWritten} | document {activeOrigin} | readback synchronous presenter readback per captured GPU frame{fault}]");
     }
     private CommandResult Stop(WireArgs args) {
         if (CommandResult.RequireNoArguments(
@@ -173,7 +333,17 @@ internal sealed class WorldRecordingCommandModule(
         // final byte size is then taken from the closed file on disk.
         var status = session.Snapshot();
 
-        session.Stop();
+        try {
+            session.Stop();
+        } finally {
+            if (m_lockedByCapture) {
+                m_pacing.SetTickLocked(locked: m_lockstepBeforeCapture);
+                m_lockedByCapture = false;
+            }
+
+            m_activeOrigin = null;
+            m_activeClock = null;
+        }
 
         var bytes = TryFileLength(path: session.OutputPath);
 
@@ -193,7 +363,7 @@ internal sealed class WorldRecordingCommandModule(
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Unbindable,
             name: "capture.start",
-            description: $"Starts a native recording (Immediate): {CaptureStartForms.Spelling}. It loads the boot recording document (or the given output path), resolves the AV1->H.264 encoder ladder and mic+loopback audio against this machine, arms frame capture, and echoes the negotiated codec and any declines. The frames form writes the next <count> presented frames (1 when omitted) as PNG images named <name> under the host's highlight directory, as a world's highlights rows do, and stops by itself.",
+            description: $"Starts a native recording (Immediate): {CaptureStartForms.Spelling}. It starts from the boot recording document (or the preset or file named by document <config>), applies any output <path>, clock (wall or sim — sim clears audio rows and locks presentation to simulation ticks until capture.stop), and clean (strips audio rows and capture overlays) overrides, resolves the configured video encoder ladder and any authored audio rows against this machine, arms frame capture, and echoes the negotiated codec, active clock, and any declines. The frames form writes the next <count> presented frames (1 when omitted) as PNG images named <name> under the host's highlight directory, as a world's highlights rows do, and stops by itself.",
             forms: CaptureStartForms,
             handler: (_, args) => Start(args: args)
         );
@@ -208,9 +378,8 @@ internal sealed class WorldRecordingCommandModule(
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Unbindable,
             name: "capture.status",
-            description: "Reports the recording state (Immediate): running/idle, the negotiated codec, frames captured/dropped, audio tracks and drops, bytes written, the output path, and the source document; while idle, the world's highlights rows, the frame runs written and passed over, and where they go.",
+            description: "Reports the recording state (Immediate): running/idle, the negotiated codec, active clock, frames captured/dropped, audio tracks and drops, bytes written, the output path, and the source document; while idle, the world's highlights rows, the frame runs written and passed over, and where they go.",
             handler: (_, args) => Status(args: args)
         );
     }
-
 }

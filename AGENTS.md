@@ -1,6 +1,6 @@
 # Puck agent rules
 
-Puck defines worlds in documents; `Puck.World` composes simulation, presentation and hosted machines. Every agent reads this one rules file. The [manual](docs/README.md#orientation) owns concepts and area routing, [development](docs/development/README.md) procedures, and `.claude/skills/` code maps, contracts and execution. Load the owning skill (rule 7); [evaluate its benefit](docs/development/documentation.md#evaluate-an-agent-skill). Rule 2 applies to this file too.
+Puck defines worlds in documents; `Puck.World` composes simulation, presentation and hosted machines. Every agent reads this one rules file. The [manual](docs/README.md#orientation) owns concepts and area routing, [development](docs/development/README.md) procedures, and `.claude/skills/` code maps, contracts and execution. Load the owning skill (rule 7) through the Skill tool by its name, never by searching for or reading a `.claude/skills/` path (a skill's `references/` are read by the path its SKILL.md gives); [evaluate its benefit](docs/development/documentation.md#evaluate-an-agent-skill). Rule 2 applies to this file too.
 
 Read [the world model in plain terms](docs/architecture/worlds.md#the-idea-in-plain-terms) before designing anything that crosses worlds, [contributing](docs/development/contributing.md) before GPU or emulator work, and [documentation](docs/development/documentation.md) before writing prose, XML docs or skills. Never hand-edit the [project map](docs/project-map.md)'s generated block.
 

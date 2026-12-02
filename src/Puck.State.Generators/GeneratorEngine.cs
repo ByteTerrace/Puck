@@ -49,6 +49,15 @@ public static partial class GeneratorEngine {
     private const ulong SiteStreamIdMask = 0xFFFFUL;
 
     private static readonly Puck.Abstractions.CodeDerivedTable<StateGenerator, CompiledSource> CompiledValue = new();
+    private static readonly uint[] PlaneDirectionNumbers = BuildPlaneDirectionNumbers();
+
+    private static uint[] BuildPlaneDirectionNumbers() {
+        var directions = new uint[DigitalNetSampler.PlaneDirectionNumberCount];
+
+        DigitalNetSampler.BuildPlaneDirectionNumbers(destination: directions);
+
+        return directions;
+    }
 
     /// <summary>One emission's result — exactly one of <see cref="Text"/>/<see cref="Numeric"/> is set, matching the
     /// firing <see cref="StateGenerator.Source"/>.</summary>
@@ -171,9 +180,11 @@ public static partial class GeneratorEngine {
         }
     }
     private sealed class EntrySet {
-        private EntrySet(int[] unitEntries, ulong[] unitWeights, AliasTable<int>? full, long unitCount) {
+        private EntrySet(int[] unitEntries, ulong[] unitWeights, UInt128[] cumulativeWeights, UInt128 totalWeight, AliasTable<int>? full, long unitCount) {
             UnitEntries = unitEntries;
             UnitWeights = unitWeights;
+            CumulativeWeights = cumulativeWeights;
+            TotalWeight = totalWeight;
             Full = full;
             UnitCount = unitCount;
         }
@@ -181,6 +192,11 @@ public static partial class GeneratorEngine {
         // The alias table over every unit, or null when no unit weighs anything — the validator refuses that shape,
         // and the firing arm refuses it by name again rather than trusting it only ever sees validated documents.
         public AliasTable<int>? Full { get; }
+        // Prefix sums of unit weights for inverse-CDF selection under LowDiscrepancy / Stratified modes: each unit k
+        // occupies the contiguous interval [C_{k-1}/W, C_k/W) on [0, 1), preserving 1D stratification without splitting
+        // weights the way an alias table does.
+        public UInt128[] CumulativeWeights { get; }
+        public UInt128 TotalWeight { get; }
         // Kept separately from the arrays so an invalid, over-capacity declaration can be represented and refused
         // without first attempting an attacker-sized allocation. Validated documents never take this path.
         public long UnitCount { get; }
@@ -188,6 +204,31 @@ public static partial class GeneratorEngine {
         public int[] UnitEntries { get; }
         // Each unit's weight — its entry's weight.
         public ulong[] UnitWeights { get; }
+
+        public int PickByFraction(uint fraction) {
+            if (TotalWeight == UInt128.Zero) {
+                return -1;
+            }
+
+            // Exact floor((fraction / 2^32) * TotalWeight) without floating point: multiply the high and low 64-bit
+            // halves of TotalWeight by fraction and shift right 32 bits.
+            var high = (ulong)(TotalWeight >> 64);
+            var low = (ulong)TotalWeight;
+            var lowProd = ((UInt128)low * fraction);
+            var highProd = ((UInt128)high * fraction);
+            var target = ((highProd << 32) + (lowProd >> 32));
+            var unit = PartitionPoint.Of<UInt128, UInt128>(
+                isBefore: static (threshold, cumulative) => (cumulative <= threshold),
+                span: CumulativeWeights,
+                state: target
+            );
+
+            if (unit >= UnitEntries.Length) {
+                unit = (UnitEntries.Length - 1);
+            }
+
+            return UnitEntries[unit];
+        }
 
         public static EntrySet? TryBuild(int[] counts, ulong[] weights) {
             if (weights.Length == 0) { return null; }
@@ -203,7 +244,9 @@ public static partial class GeneratorEngine {
 
             if (units > GeneratorCapacity.MaxEntriesPerSet) {
                 return new EntrySet(
+                    cumulativeWeights: [],
                     full: null,
+                    totalWeight: UInt128.Zero,
                     unitCount: units,
                     unitEntries: [],
                     unitWeights: []
@@ -212,7 +255,9 @@ public static partial class GeneratorEngine {
 
             var unitEntries = new int[((int)units)];
             var unitWeights = new ulong[((int)units)];
+            var cumulativeWeights = new UInt128[((int)units)];
             var entries = new (int Element, ulong Weight)[((int)units)];
+            var totalWeight = UInt128.Zero;
             var any = false;
             var unit = 0;
 
@@ -223,6 +268,8 @@ public static partial class GeneratorEngine {
                 ); (copy > 0); copy--) {
                     unitEntries[unit] = index;
                     unitWeights[unit] = weights[index];
+                    totalWeight += weights[index];
+                    cumulativeWeights[unit] = totalWeight;
                     entries[unit] = (unit, weights[index]);
                     unit++;
                 }
@@ -231,8 +278,10 @@ public static partial class GeneratorEngine {
             }
 
             return new EntrySet(
+                cumulativeWeights: cumulativeWeights,
                 unitEntries: unitEntries,
                 unitWeights: unitWeights,
+                totalWeight: totalWeight,
                 full: (any
                 ? WeightedSampler.Create<int>(entries: entries)
                 : null),
@@ -411,12 +460,214 @@ public static partial class GeneratorEngine {
 
                     return (picked >= 0);
                 }
+            case GeneratorSource.UniformPlane: {
+                    var words = new DrawGeneratorWords<TGenerator>(generator: rng);
+                    var rangeSpan = unchecked((uint)(generator.RangeMax!.Value - generator.RangeMin!.Value));
+
+                    if (!BoundedRandomSampling.TrySampleRange(
+                        maxAttempts: GeneratorCapacity.MaxBoundedAttempts,
+                        maximum: rangeSpan,
+                        minimum: 0U,
+                        reason: out reason,
+                        source: ref words,
+                        value: out var offsetX,
+                        word: out _,
+                        words: out var consumedX
+                    )) {
+                        rng = words.Generator;
+                        value = 0L;
+                        return false;
+                    }
+                    if (!BoundedRandomSampling.TrySampleRange(
+                        maxAttempts: GeneratorCapacity.MaxBoundedAttempts,
+                        maximum: rangeSpan,
+                        minimum: 0U,
+                        reason: out reason,
+                        source: ref words,
+                        value: out var offsetY,
+                        word: out _,
+                        words: out var consumedY
+                    )) {
+                        rng = words.Generator;
+                        value = 0L;
+                        return false;
+                    }
+
+                    rng = words.Generator;
+                    advances = (((long)consumedX) + ((long)consumedY));
+
+                    var x = (generator.RangeMin.Value + offsetX);
+                    var y = (generator.RangeMin.Value + offsetY);
+
+                    if (!ExpressionArithmetic.TryPair(pair: out value, x: x, y: y)) {
+                        reason = $"uniformPlane point ({x}, {y}) exceeds the paired-coordinate range ±{ExpressionArithmetic.MaxPairComponent}";
+                        return false;
+                    }
+
+                    reason = string.Empty;
+                    return true;
+                }
             default:
                 value = 0L;
                 reason = $"unrecognized generator source '{generator.Source}'";
 
                 return false;
         }
+    }
+    // Maps a UQ0.32 fraction uniformly onto [rangeMin, rangeMax] in exact 128-bit integer arithmetic.
+    private static long MapFractionToRange(uint fraction, long rangeMin, long rangeMax) {
+        var span = (unchecked((ulong)(rangeMax - rangeMin)) + 1UL);
+        var offset = (ulong)(((UInt128)fraction * span) >> 32);
+
+        return (rangeMin + ((long)offset));
+    }
+    // Derives the per-site salt, digital shift and additive recurrence offset from the site's DrawSeed.
+    private static (uint Salt, (uint X, uint Y) Scramble, ulong Offset) DeriveSpreadSeed(DrawSeed seed) {
+        var salt = PackedIntPair.FoldXor(value: InvertibleBitMix.Mix64(value: (seed.State ^ seed.Stream)));
+        var scramble = DigitalNetSampler.DeriveScramble(key: salt);
+        var offset = InvertibleBitMix.Mix64(value: (seed.State ^ (seed.Stream + 1UL)));
+
+        return (salt, scramble, offset);
+    }
+    private static uint SampleSpread1D(GeneratorMode mode, DrawSeed seed, ulong position) {
+        var (salt, scramble, offset) = DeriveSpreadSeed(seed: seed);
+
+        return ((mode == GeneratorMode.LowDiscrepancy)
+            ? LowDiscrepancy.R1(index: unchecked(offset + position)).Value
+            : DigitalNetSampler.Sample(
+                directionNumbers: PlaneDirectionNumbers.AsSpan(start: 0, length: DigitalNetSampler.DirectionNumberCount),
+                index: DigitalNetSampler.ShuffleIndex(index: unchecked((uint)position), salt: salt),
+                scramble: scramble.X
+            )
+        );
+    }
+    private static (uint X, uint Y) SampleSpread2D(GeneratorMode mode, DrawSeed seed, ulong position) {
+        var (salt, scramble, offset) = DeriveSpreadSeed(seed: seed);
+
+        if (mode == GeneratorMode.LowDiscrepancy) {
+            var (x, y) = LowDiscrepancy.R2(index: unchecked(offset + position));
+
+            return (x.Value, y.Value);
+        }
+
+        return DigitalNetSampler.SamplePlane(
+            directionNumbers: PlaneDirectionNumbers,
+            index: DigitalNetSampler.ShuffleIndex(index: unchecked((uint)position), salt: salt),
+            scramble: scramble
+        );
+    }
+    private static bool TryDrawSpread(StateGenerator generator, CellKind targetKind, DrawSeed seed, ulong position, out long value, out string reason) {
+        reason = string.Empty;
+
+        switch (generator.Source) {
+            case GeneratorSource.UniformRange: {
+                    var u = SampleSpread1D(mode: generator.Mode, position: position, seed: seed);
+
+                    value = MapFractionToRange(fraction: u, rangeMax: generator.RangeMax!.Value, rangeMin: generator.RangeMin!.Value);
+                    return true;
+                }
+            case GeneratorSource.UniformPlane: {
+                    var (ux, uy) = SampleSpread2D(mode: generator.Mode, position: position, seed: seed);
+                    var x = MapFractionToRange(fraction: ux, rangeMax: generator.RangeMax!.Value, rangeMin: generator.RangeMin!.Value);
+                    var y = MapFractionToRange(fraction: uy, rangeMax: generator.RangeMax!.Value, rangeMin: generator.RangeMin!.Value);
+
+                    if (!ExpressionArithmetic.TryPair(pair: out value, x: x, y: y)) {
+                        reason = $"uniformPlane point ({x}, {y}) exceeds the paired-coordinate range ±{ExpressionArithmetic.MaxPairComponent}";
+                        return false;
+                    }
+
+                    return true;
+                }
+            case GeneratorSource.WeightedNumeric: {
+                    var set = Compiled(generator: generator).Weighted;
+
+                    if (set?.UnitCount > GeneratorCapacity.MaxEntriesPerSet) {
+                        value = 0L;
+                        reason = $"weighted holds {set.UnitCount} units, more than {GeneratorCapacity.MaxEntriesPerSet}";
+                        return false;
+                    }
+
+                    var u = SampleSpread1D(mode: generator.Mode, position: position, seed: seed);
+                    var picked = (set?.PickByFraction(fraction: u) ?? -1);
+
+                    if (picked < 0) {
+                        value = 0L;
+                        reason = "weighted declares no non-zero weight — nothing can be picked";
+                        return false;
+                    }
+
+                    value = generator.Weighted![picked].Value;
+                    return true;
+                }
+            case GeneratorSource.StreamDraw:
+                value = SampleSpread1D(mode: generator.Mode, position: position, seed: seed);
+                return true;
+            case GeneratorSource.SymmetryOrbit: {
+                    var compiled = Compiled(generator: generator);
+
+                    if (compiled.Orbit is null || (compiled.OrbitNodes.Length == 0)) {
+                        value = 0L;
+                        reason = "orbit declares no nodes to draw from";
+                        return false;
+                    }
+
+                    var u = SampleSpread1D(mode: generator.Mode, position: position, seed: seed);
+                    var picked = compiled.Orbit.PickByFraction(fraction: u);
+
+                    value = EncodeNode(node: compiled.OrbitNodes[picked], targetKind: targetKind);
+                    return true;
+                }
+            default:
+                value = 0L;
+                reason = $"source={StateSpelling.GeneratorSource(source: generator.Source)} does not support mode={generator.Mode}";
+                return false;
+        }
+    }
+    /// <summary>Fills <paramref name="order"/> with a permutation of <c>0..order.Length-1</c> ordered by a seeded
+    /// low-discrepancy (<see cref="LowDiscrepancy.R1"/>) or stratified (<see cref="StratifiedShuffle"/> +
+    /// <see cref="DigitalNetSampler"/>) key sequence: contiguous blocks of the source order are spread evenly across
+    /// the permuted output.</summary>
+    public static void FillSpreadOrder(GeneratorMode mode, DrawSeed seed, ulong shuffleIndex, Span<int> order) {
+        var count = order.Length;
+
+        if (count <= 0) {
+            return;
+        }
+
+        for (var position = 0; (position < count); position++) {
+            order[position] = position;
+        }
+        if (count < 2) {
+            return;
+        }
+
+        var (siteSalt, _, offset) = DeriveSpreadSeed(seed: seed);
+        var keys = new ulong[count];
+
+        if (mode == GeneratorMode.LowDiscrepancy) {
+            var phase = unchecked(offset + InvertibleBitMix.Mix64(value: shuffleIndex));
+
+            for (var position = 0; (position < count); position++) {
+                // Pack the 32-bit R1 fraction in the high word and original index in the low word for total order.
+                keys[position] = PackedIntPair.Pack(
+                    high: LowDiscrepancy.R1(index: unchecked(phase + ((ulong)position))).Value,
+                    low: ((uint)position)
+                );
+            }
+        } else {
+            var shuffleSalt = PackedIntPair.FoldXor(value: InvertibleBitMix.Mix64(value: ((((ulong)siteSalt) << 32) ^ shuffleIndex)));
+            var scramble = DigitalNetSampler.DeriveScramble(key: shuffleSalt);
+            var dim0 = PlaneDirectionNumbers.AsSpan(start: 0, length: DigitalNetSampler.DirectionNumberCount);
+
+            for (var position = 0; (position < count); position++) {
+                var permuted = StratifiedShuffle.Permute(index: ((uint)position), seed: shuffleSalt);
+                var key = DigitalNetSampler.Sample(directionNumbers: dim0, index: permuted, scramble: scramble.X);
+
+                keys[position] = PackedIntPair.Pack(high: key, low: ((uint)position));
+            }
+        }
+
+        MemoryExtensions.Sort(items: order, keys: keys.AsSpan());
     }
     private static bool TryFireMarkov<TGenerator>(StateGenerator generator, long cursor, ref TGenerator rng, IReadOnlyList<ClosedBitset256>? masks, out FireResult result, out string reason) where TGenerator : struct, IDrawGenerator {
         var contexts = generator.Contexts!;
@@ -566,7 +817,7 @@ public static partial class GeneratorEngine {
     }
     // Named rather than Enum.IsDefined, which reads a type cache the runtime holds only weakly and allocates it again
     // after every collection, on a check every firing makes.
-    private static bool IsDefinedMode(GeneratorMode mode) => (mode is (GeneratorMode.WithReplacement or GeneratorMode.WithoutReplacement or GeneratorMode.RestartOnExhaustion));
+    private static bool IsDefinedMode(GeneratorMode mode) => (mode is (GeneratorMode.WithReplacement or GeneratorMode.WithoutReplacement or GeneratorMode.RestartOnExhaustion or GeneratorMode.LowDiscrepancy or GeneratorMode.Stratified));
     private static bool TryRunBatch(StateGenerator generator, CellKind targetKind, DrawSeed seed, long cursor, IReadOnlyList<ClosedBitset256>? masks, Span<long> values, int sampleCount, bool writeValues, out IReadOnlyList<ClosedBitset256>? masksAfter, out long advances, out string reason, long skip = 0L, PrivateDrawSample? secret = null) {
         masksAfter = null;
         advances = 0;
@@ -758,7 +1009,7 @@ public static partial class GeneratorEngine {
     public static IReadOnlyList<ClosedBitset256>? MasksAfter(StateGenerator generator, IReadOnlyList<ClosedBitset256>? fired, IReadOnlyList<ClosedBitset256>? previous) {
         ArgumentNullException.ThrowIfNull(argument: generator);
 
-        return ((StateGenerator.Exhausts(source: generator.Source) && (generator.Mode != GeneratorMode.WithReplacement))
+        return ((StateGenerator.Exhausts(source: generator.Source) && StateGenerator.IsExhausting(mode: generator.Mode))
             ? (fired ?? previous)
             : null
         );
@@ -978,6 +1229,11 @@ public static partial class GeneratorEngine {
 
             return true;
         }
+        if (StateGenerator.IsSpread(mode: generator.Mode)) {
+            reason = $"extended cannot be combined with mode={generator.Mode} — extended tables govern PCG streams, while {generator.Mode} samples a deterministic sequence directly";
+
+            return false;
+        }
 
         var k = extended.K;
 
@@ -1059,6 +1315,18 @@ public static partial class GeneratorEngine {
             }
 
             reason = $"source={StateSpelling.GeneratorSource(source: source)} writes text, but the site is kind={StateSpelling.Kind(kind: targetKind)}";
+
+            return false;
+        }
+
+        if (source == GeneratorSource.UniformPlane) {
+            if (targetKind == CellKind.Int) {
+                reason = string.Empty;
+
+                return true;
+            }
+
+            reason = $"source={StateSpelling.GeneratorSource(source: source)} writes a paired Int coordinate, but the site is kind={StateSpelling.Kind(kind: targetKind)}";
 
             return false;
         }

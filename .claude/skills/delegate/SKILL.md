@@ -71,6 +71,10 @@ a defect at its named cause (rule 7 and "the proper fix").
   files with the Write tool; a heredoc, `cd`, loop or nested shell goes into a scratch script run as
   one plain command. The Bash tool refuses `pwsh -File <script>` and some full-path shells that the
   PowerShell tool runs; run a PowerShell script from the PowerShell tool (`& pwsh -File <script>`).
+- A scratch script is for a heredoc, loop or `cd` you needed anyway, never a way past a refusal: when
+  the guard refuses a command, never rerun the same command wrapped in a scratch `.sh`, `bash -c`,
+  `cmd /c` or `pwsh -c`. The wrapper hides the Git target from the check without changing what runs.
+  Rewrite it as one plain command on a path inside your worktree, or put the need under **Needs you**.
 - Name scratch `<worktree>/.claude/scratch/<lane>-*`. Claude removes a worktree holding only ignored
   files when the lane ends, and your Write tool refuses a path outside your worktree, so scratch does
   not survive you. A document your brief asks for (findings, a critique, a draft) goes in full in

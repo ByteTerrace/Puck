@@ -1,6 +1,8 @@
 using System.Text;
+using System.Text.Json;
 using Puck.World;
 using Puck.World.Transpiler;
+using Puck.World.Transpiler.Composition;
 
 namespace Puck.Testing;
 
@@ -30,9 +32,174 @@ internal static class ShippedWorldDocuments {
         option: option,
         reason: out var reason
     )
-        ? [.. carriers.Select(selector: static carrier => carrier.Path).Distinct(comparer: StringComparer.Ordinal).Concat(second: libraries).Order(comparer: StringComparer.Ordinal)]
+        ? [.. carriers
+            .Select(selector: static carrier => carrier.Path)
+            .Distinct(comparer: StringComparer.Ordinal)
+            .Concat(second: libraries)
+            .Where(predicate: static path => !IsQuarantined(path: path))
+            .Order(comparer: StringComparer.Ordinal)]
         : throw new InvalidDataException(message: reason)
     );
+    /// <summary>Determines whether <paramref name="path"/> names the quarantined legacy debug world or a world whose
+    /// basis chain reaches it. Quarantined worlds must never be compiled or booted by automated verification, so the
+    /// chain is read from each file's parsed <c>basis:</c> header and resolved as the composer resolves a name beside
+    /// its referrer, compiling nothing.</summary>
+    /// <param name="path">The file path to inspect.</param>
+    /// <returns><see langword="true"/> when the file is quarantined.</returns>
+    public static bool IsQuarantined(string path) {
+        ArgumentException.ThrowIfNullOrWhiteSpace(argument: path);
+
+        var indices = new Dictionary<string, WorldDirectoryClaims>(comparer: StringComparer.OrdinalIgnoreCase);
+        var visited = new HashSet<string>(comparer: StringComparer.OrdinalIgnoreCase);
+
+        for (var current = Path.GetFullPath(path: path); ;) {
+            var normalized = current.Replace(
+                newChar: '/',
+                oldChar: Path.DirectorySeparatorChar
+            );
+
+            if (
+                normalized.EndsWith(comparisonType: StringComparison.OrdinalIgnoreCase, value: "/debug/debug.puck") ||
+                normalized.EndsWith(comparisonType: StringComparison.OrdinalIgnoreCase, value: "/debug/debug.world.json")
+            ) {
+                return true;
+            }
+            if (
+                !visited.Add(item: current) ||
+                (References(path: current).Basis is not { } basis) ||
+                (TryResolveImportedPath(indices: indices, reference: basis, referrer: current) is not { } next)
+            ) {
+                return false;
+            }
+
+            current = next;
+        }
+    }
+    /// <summary>Walks syntactic <c>import</c> declarations starting from quarantined documents under
+    /// <paramref name="directory"/> (and recursively through imported fragments) without compiling any quarantined file,
+    /// returning the resolved full file paths of imported fragments and libraries they account for.</summary>
+    /// <param name="directory">The directory to scan (typically <see cref="WorldDirectory"/>).</param>
+    /// <returns>The resolved file paths referenced by quarantined worlds.</returns>
+    public static IReadOnlySet<string> QuarantinedImportTargets(string directory) {
+        var targets = new HashSet<string>(comparer: StringComparer.OrdinalIgnoreCase);
+
+        if (!Directory.Exists(path: directory)) {
+            return targets;
+        }
+
+        var visited = new HashSet<string>(comparer: StringComparer.OrdinalIgnoreCase);
+        var queue = new Queue<string>();
+        var indices = new Dictionary<string, WorldDirectoryClaims>(comparer: StringComparer.OrdinalIgnoreCase);
+
+        foreach (var candidate in Directory.EnumerateFiles(
+            path: directory,
+            searchOption: SearchOption.AllDirectories,
+            searchPattern: "*"
+        )) {
+            if (
+                (WorldDocumentName.IsSourceFile(path: candidate) || candidate.EndsWith(
+                    comparisonType: StringComparison.OrdinalIgnoreCase,
+                    value: ".world.json"
+                )) &&
+                IsQuarantined(path: candidate)
+            ) {
+                var full = Path.GetFullPath(path: candidate);
+
+                if (visited.Add(item: full)) {
+                    queue.Enqueue(item: full);
+                }
+            }
+        }
+
+        while (queue.TryDequeue(result: out var current)) {
+            foreach (var reference in References(path: current).Imports) {
+                if (TryResolveImportedPath(
+                    indices: indices,
+                    reference: reference,
+                    referrer: current
+                ) is not { } target) {
+                    continue;
+                }
+
+                _ = targets.Add(item: target);
+                if (
+                    (WorldDocumentName.IsSourceFile(path: target) || target.EndsWith(
+                        comparisonType: StringComparison.OrdinalIgnoreCase,
+                        value: ".world.json"
+                    )) &&
+                    visited.Add(item: target)
+                ) {
+                    queue.Enqueue(item: target);
+                }
+            }
+        }
+
+        return targets;
+    }
+
+    // The basis and imports a file names: a source's from its parse (a source that does not parse names none, and its
+    // compile reports why), a document's from its JSON.
+    private static (string? Basis, IReadOnlyList<string> Imports) References(string path) {
+        if (!File.Exists(path: path)) {
+            return (null, []);
+        }
+        if (WorldDocumentName.IsSourceFile(path: path)) {
+            var parsed = Puck.Transpiler.Parsing.PuckParser.ParseDocumentWithDiagnostics(
+                source: File.ReadAllText(path: path),
+                vocabulary: Puck.World.Transpiler.Lowering.WorldDocumentVocabulary.Instance
+            ).Value;
+
+            return ((parsed is null)
+                ? (null, [])
+                : (parsed.Basis, [.. parsed.Statements.OfType<Puck.Transpiler.Ast.ImportNode>().Select(selector: static import => import.Path)]));
+        }
+
+        using var document = JsonDocument.Parse(utf8Json: File.ReadAllBytes(path: path));
+        var root = document.RootElement;
+        var basis = ((root.TryGetProperty(propertyName: "basis", value: out var named) && (named.ValueKind == JsonValueKind.String))
+            ? named.GetString()
+            : null);
+        var imports = ((root.TryGetProperty(propertyName: "imports", value: out var list) && (list.ValueKind == JsonValueKind.Array))
+            ? list.EnumerateArray().Where(predicate: static item => (item.ValueKind == JsonValueKind.String)).Select(selector: static item => item.GetString()!).ToArray()
+            : []);
+
+        return (basis, imports);
+    }
+    private static string? TryResolveImportedPath(string referrer, string reference, Dictionary<string, WorldDirectoryClaims> indices) {
+        if (!WorldDefinitionFileSource.TryResolveDocumentBeside(
+            documentPath: out var documentPath,
+            name: reference,
+            reason: out _,
+            referrerName: referrer,
+            sourcePath: out var sourcePath
+        )) {
+            return null;
+        }
+
+        if (File.Exists(path: sourcePath)) {
+            return Path.GetFullPath(path: sourcePath);
+        }
+
+        if (File.Exists(path: documentPath)) {
+            return Path.GetFullPath(path: documentPath);
+        }
+
+        var fullSource = Path.GetFullPath(path: sourcePath);
+        var leaf = Path.GetFileNameWithoutExtension(path: fullSource);
+        var directory = (Path.GetDirectoryName(path: fullSource) ?? ".");
+
+        if (!indices.TryGetValue(key: directory, value: out var claims)) {
+            claims = WorldSourceIndex.Index(directory: directory);
+            indices[directory] = claims;
+        }
+
+        if ((claims.PassedSource(name: leaf) is { Path: var libraryPath }) && File.Exists(path: libraryPath)) {
+            return Path.GetFullPath(path: libraryPath);
+        }
+
+        return null;
+    }
+
     /// <summary>Returns the file that carries the document <paramref name="name"/> names beside
     /// <paramref name="referrer"/>, as the composer resolves it: the source that emits it where one does, its document
     /// file otherwise.</summary>

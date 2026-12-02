@@ -1,6 +1,6 @@
 ---
 name: puck-dsl
-description: "Maps the .puck language: grammar, let/template/for, map/range builtins, puck compile/decompile/lint/format, PUCKnnn errors. Use for any .puck edit or JSON-to-.puck conversion. Shapes: sdf-authoring."
+description: "Maps the .puck language: grammar, let/template/for, map/range, compile/decompile/lint/format, PUCKnnn errors, rule forms (repeat, +=). Use for any .puck edit or JSON conversion. Shapes: sdf-authoring."
 ---
 
 # The `.puck` authoring language

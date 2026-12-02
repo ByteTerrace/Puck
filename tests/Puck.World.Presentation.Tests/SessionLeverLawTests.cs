@@ -4,6 +4,7 @@ using Xunit;
 
 using Puck.Launcher;
 using Puck.SdfVm;
+using Puck.SignedDistance;
 using Puck.World.Client;
 using Puck.World.Authoring;
 using Puck.World.Protocol;
@@ -22,16 +23,38 @@ public sealed class SessionLeverLawTests {
 
     [Fact]
     public void ToonOffSuppressesEveryStyleWhileTheDefaultFollowsTheDocument() {
-        var render = Fixtures.BuildDocument().Render with { Toon = null };
+        var baseDefinition = Fixtures.BuildDocument();
+        var render = baseDefinition.Render with { Toon = null };
+        var environment = new WorldResolvedEnvironment(
+            Lights: new SdfLights(),
+            Sky: new SdfSky(),
+            Indirect: new WorldResolvedIndirect(
+                Gains: SdfIndirectGains.One,
+                Bounces: null,
+                Apply: SdfIndirectApplication.Default,
+                Budget: SdfIndirectBudget.Unbounded,
+                LightingGrid: default
+            ),
+            Exposure: SdfExposure.Default
+        );
         var settings = new WorldRenderSettings(defaults: render);
+
+        SdfToon ResolveToon(WorldRenderDefaults currentRender) =>
+            WorldRenderSettings.FrameSettingsOf(
+                definition: baseDefinition with { RenderRaw = currentRender },
+                environment: in environment,
+                levers: settings,
+                indirectTier: SdfIndirectTier.Medium,
+                shadeDefault: null
+            ).Toon;
 
         Assert.True(condition: settings.Toon);
         Assert.Null(@object: settings.ToonOverride);
-        Assert.False(condition: settings.ResolveToon(render: render).Suppressed);
+        Assert.False(condition: ResolveToon(currentRender: render).Suppressed);
 
         render = render with { Toon = new ToonStyleDocument(Enabled: true) };
-        Assert.True(condition: settings.ResolveToon(render: render).Enabled);
-        Assert.Equal(expected: 1f, actual: settings.ResolveToon(render: render).Mode);
+        Assert.True(condition: ResolveToon(currentRender: render).Enabled);
+        Assert.Equal(expected: 1f, actual: ResolveToon(currentRender: render).Mode);
 
         var sink = WorldSessionLevers.Compose(
             audio: new RecordingAudioLever(),
@@ -41,7 +64,7 @@ public sealed class SessionLeverLawTests {
         );
 
         sink.Apply(lever: Lever(a: 0, name: WorldSessionLevers.Toon));
-        var resolved = settings.ResolveToon(render: render);
+        var resolved = ResolveToon(currentRender: render);
 
         // Off keeps the document's default and suppresses every style, the authored-on default included.
         Assert.True(condition: resolved.Enabled);
@@ -351,23 +374,30 @@ public sealed class SessionLeverLawTests {
             WorldSessionLevers.Detail,
             WorldSessionLevers.DistantShadows,
             WorldSessionLevers.ExposurePin,
+            WorldSessionLevers.FarShadows,
             WorldSessionLevers.Indirect,
+            WorldSessionLevers.IndirectBudget,
             WorldSessionLevers.MasterVolume,
+            WorldSessionLevers.NestedTable,
             WorldSessionLevers.Rates,
             WorldSessionLevers.RayQueries,
+            WorldSessionLevers.Reflections,
             WorldSessionLevers.RenderScale,
             WorldSessionLevers.ShadeDefault,
             WorldSessionLevers.ShadePrograms,
             WorldSessionLevers.ShadowSlots,
+            WorldSessionLevers.ShadowTexels,
             WorldSessionLevers.Shadows,
             WorldSessionLevers.SkyMute,
             WorldSessionLevers.SkyFieldScale,
             WorldSessionLevers.SkyQuality,
             WorldSessionLevers.SkySolo,
+            WorldSessionLevers.SurfaceQuality,
             WorldSessionLevers.TargetHertz,
             WorldSessionLevers.Temporal,
             WorldSessionLevers.Toon,
             WorldSessionLevers.UpscaleSharpness,
+            WorldSessionLevers.ViewsRate,
         ];
 
         Assert.Equal(

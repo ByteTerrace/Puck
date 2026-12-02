@@ -1,6 +1,6 @@
 ---
 name: maths-usage
-description: "Picks Puck.Maths primitives and determinism rules: FixedQ4816, FixedVector3, rate accumulators, Pcg32XshRr, AliasTable, Fnv1aHash, rounding, saturation, primes. Law cases: maths-laws."
+description: "Picks Puck.Maths primitives and determinism rules: FixedQ4816, FixedVector3, Pcg32XshRr, AliasTable, Fnv1aHash, floor division, Morton/bit interleave, state hashing, rounding. Laws: maths-laws."
 ---
 
 # Puck.Maths: choose, obey, verify
@@ -175,9 +175,10 @@ narrowed to one law. No tier measures time; `puck bench` does, in the lead's
 quiet window. Report the exact commands run or requested and where any failure
 came from.
 
-A new public Maths member is classified by a law case or a precise waiver when
-the change needs one; [`maths-laws`](../maths-laws/SKILL.md) owns authoring
-both, and completeness is checked from the current declarations.
+A new public Maths member lands with its classification, a law case or a
+precise waiver, in the same change; [`maths-laws`](../maths-laws/SKILL.md) owns
+authoring both, and completeness is checked from the current declarations. A
+later change never owes the classification of a member that shipped without one.
 
 ## Route adjacent work
 

@@ -56,6 +56,7 @@ public static class SdfDomainExpansion {
             axis: FixedVector3.UnitX,
             unitNormal: unitNormal
         );
+
     /// <summary>Returns the product of the two reflections <c>H(n)·H(a)</c>, across the planes with unit normals
     /// <paramref name="unitNormal"/> and <paramref name="axis"/>, as a unit quaternion: the proper rotation left once
     /// one mirror is factored out of another, built as <c>(a × n, a · n)</c> normalized, with no matrix-to-quaternion
@@ -79,6 +80,7 @@ public static class SdfDomainExpansion {
             Z: vector.Z
         ).Normalize();
     }
+
     // The fold plane's (u, v) world-axis indices, the untouched axial index, and the sign carrying a +angle rotation
     // from u toward v into a right-handed rotation about the axis: (x, z) is left-handed about +Y, the other two pairs
     // right-handed. KEEP IN SYNC with SDF_OP_REPEAT_POLAR's plane selection in Assets/Shaders/Sdf/field/sdf-map.hlsli.
@@ -258,10 +260,75 @@ public static class SdfDomainExpansion {
 
                     return false;
                 }
-            case SdfDomainOp.Jitter: {
-                    refusal = "a jitter domain op, whose hashed copies have no rigid-copy expansion";
+            case SdfDomainOp.Jitter jitter: {
+                    if (jitter.Limit is not { } limit) {
+                        refusal = "an unbounded jitter domain op, which requires field-backed contact instead of rigid-copy expansion";
 
-                    return false;
+                        return false;
+                    }
+
+                    if (
+                        !TryCellLimit(cells: out var limitX, limit: limit.X) ||
+                        !TryCellLimit(cells: out var limitY, limit: limit.Y) ||
+                        !TryCellLimit(cells: out var limitZ, limit: limit.Z)
+                    ) {
+                        refusal = "a jitter domain op whose cell limit is not a whole number in [0, 1024]";
+
+                        return false;
+                    }
+
+                    if (!WithinBudget(
+                        accumulated: accumulated,
+                        branchCount: ((((2L * limitX) + 1L) * ((2L * limitY) + 1L)) * ((2L * limitZ) + 1L)),
+                        copyBudget: copyBudget,
+                        opName: "jitter",
+                        refusal: out refusal
+                    )) {
+                        return false;
+                    }
+
+                    var clampedSpacing = SdfDerivedLanes.RepeatSpacing(spacing: jitter.Spacing);
+                    var spacing = FixedVector3.FromVector3(value: clampedSpacing);
+                    var amount = FixedQ4816.FromDouble(value: jitter.Amount);
+                    var tumble = FixedQ4816.FromDouble(value: Math.Clamp(value: jitter.Tumble, min: 0f, max: 1f));
+                    var jitterOrigin = FixedVector3.FromVector3(value: jitter.Origin);
+
+                    for (var cellX = -limitX; (cellX <= limitX); cellX++) {
+                        for (var cellY = -limitY; (cellY <= limitY); cellY++) {
+                            for (var cellZ = -limitZ; (cellZ <= limitZ); cellZ++) {
+                                SdfCellJitterMath.CellTransform(
+                                    cellX: cellX,
+                                    cellY: cellY,
+                                    cellZ: cellZ,
+                                    amount: amount,
+                                    seed: jitter.Seed,
+                                    tumble: tumble,
+                                    materialVariants: 0,
+                                    flavor: jitter.Flavor,
+                                    centerOffset: out var centerOffset,
+                                    rotation: out var rotation,
+                                    materialDelta: out _
+                                );
+
+                                var cellOrigin = new FixedVector3(
+                                    X: (spacing.X * FixedQ4816.FromInteger(value: cellX)),
+                                    Y: (spacing.Y * FixedQ4816.FromInteger(value: cellY)),
+                                    Z: (spacing.Z * FixedQ4816.FromInteger(value: cellZ))
+                                );
+
+                                branches.Add(item: ConjugateByOrigin(
+                                    branch: new SdfRigidFrame(
+                                        Mirrored: false,
+                                        Position: (cellOrigin + centerOffset),
+                                        Rotation: rotation
+                                    ),
+                                    origin: jitterOrigin
+                                ));
+                            }
+                        }
+                    }
+
+                    return true;
                 }
             case SdfDomainOp.LogSphere: {
                     refusal = "a log-sphere domain op, whose scaled shells have no rigid-copy expansion";

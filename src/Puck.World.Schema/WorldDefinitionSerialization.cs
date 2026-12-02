@@ -47,6 +47,9 @@ namespace Puck.World;
 /// </summary>
 [JsonSerializable(typeof(WorldDefinition))]
 [JsonSerializable(typeof(Puck.SignedDistance.SdfShadeDefinition))]
+[JsonSerializable(typeof(Puck.SignedDistance.SdfSpatialDefinition))]
+[JsonSerializable(typeof(Puck.SignedDistance.SdfSpatialOutput))]
+[JsonSerializable(typeof(WorldPlacementScatter))]
 [JsonSerializable(typeof(CellValueJsonConverter.IntShape))]
 [JsonSerializable(typeof(CellValueJsonConverter.FixedShape))]
 [JsonSerializable(typeof(CellValueJsonConverter.BoolShape))]
@@ -273,6 +276,8 @@ namespace Puck.World;
 // sharing the simple name "Ring" (see SYSLIB1031).
 [JsonSerializable(typeof(StateDomain.Ring), TypeInfoPropertyName = "WorldStateDomainRing")]
 [JsonSerializable(typeof(StateDomain.Tally), TypeInfoPropertyName = "WorldStateDomainTally")]
+[JsonSerializable(typeof(StateDomain.Window), TypeInfoPropertyName = "WorldStateDomainWindow")]
+[JsonSerializable(typeof(WindowMonoid))]
 [JsonSerializable(typeof(StateTransform))]
 [JsonSerializable(typeof(WorldObservedRow[]))]
 [JsonSerializable(typeof(StatePhase))]
@@ -401,10 +406,8 @@ public sealed class WorldJsonContext : IJsonTypeInfoResolver {
     public JsonTypeInfo<BindingProfileDocument> BindingProfileDocument => For<BindingProfileDocument>();
     /// <summary>Gets the type info for <see cref="BodyMotionProgram"/>.</summary>
     public JsonTypeInfo<BodyMotionProgram> BodyMotionProgram => For<BodyMotionProgram>();
-
     /// <summary>Gets the type info for <see cref="Puck.State.CellSetExpression"/>, a <c>sets</c> row's expression.</summary>
     public JsonTypeInfo<CellSetExpression> CellSetExpression => For<CellSetExpression>();
-
     /// <summary>Gets the one shared instance.</summary>
     public static WorldJsonContext Default => Authored;
 
@@ -513,6 +516,8 @@ public sealed class WorldJsonContext : IJsonTypeInfoResolver {
     public JsonTypeInfo<WorldRule> WorldRule => For<WorldRule>();
     /// <summary>Gets the type info for <see cref="WorldScreen"/>.</summary>
     public JsonTypeInfo<WorldScreen> WorldScreen => For<WorldScreen>();
+    /// <summary>Gets the type info for <see cref="Puck.SignedDistance.SdfSpatialDefinition"/>.</summary>
+    public JsonTypeInfo<Puck.SignedDistance.SdfSpatialDefinition> SdfSpatialDefinition => For<Puck.SignedDistance.SdfSpatialDefinition>();
     /// <summary>Gets the type info for <see cref="WorldSeatCameraFeel"/>.</summary>
     public JsonTypeInfo<WorldSeatCameraFeel> WorldSeatCameraFeel => For<WorldSeatCameraFeel>();
     /// <summary>Gets the type info for <see cref="WorldSeatViewControl"/>.</summary>
@@ -557,9 +562,9 @@ public sealed class WorldJsonContext : IJsonTypeInfoResolver {
                 .WithAddedModifier(modifier: OptionalWhenNullable),
         };
 
-        options.TypeInfoResolver = options.TypeInfoResolver.WithAddedModifier(static info => {
-            if (info.Type == typeof(Draw) && info.Properties.FirstOrDefault(p => p.Name == "secret") is { } runtime) {
-                info.Properties.Remove(runtime);
+        options.TypeInfoResolver = options.TypeInfoResolver.WithAddedModifier(modifier: static info => {
+            if ((info.Type == typeof(Draw)) && (info.Properties.FirstOrDefault(predicate: p => (p.Name == "secret")) is { } runtime)) {
+                info.Properties.Remove(item: runtime);
             }
         });
         options.MakeReadOnly();
@@ -614,7 +619,6 @@ public sealed class WorldJsonContext : IJsonTypeInfoResolver {
         return JsonSerializer.SerializeToUtf8Bytes(jsonTypeInfo: info, value: left).AsSpan().SequenceEqual(
             other: JsonSerializer.SerializeToUtf8Bytes(jsonTypeInfo: info, value: right));
     }
-
     /// <summary>Starts configuring the metadata a world boot reads first (<see cref="Default"/>'s
     /// <see cref="WorldDefinition"/> graph and the embedded creation document's), on one background thread at normal
     /// priority, so the configuration and the compilation of its generic instantiations overlap a boot's work before
@@ -642,7 +646,6 @@ public sealed class WorldJsonContext : IJsonTypeInfoResolver {
 
         return thread;
     }
-
     /// <inheritdoc/>
     public JsonTypeInfo? GetTypeInfo(Type type, JsonSerializerOptions options) => Options.TypeInfoResolver!.GetTypeInfo(
         options: options,
@@ -814,7 +817,6 @@ internal sealed class WorldStateRowJsonConverter : StateRowJsonConverter<WorldSt
     protected override IReadOnlyList<string> SchemaCycleExclusiveMembers => ["field"];
     /// <inheritdoc/>
     protected override IReadOnlyList<string> SchemaDrawSiteMembers => ["field"];
-
     /// <inheritdoc/>
     protected override IReadOnlyList<ClaimedShapeMember> ClaimedShapeMembers { get; } = [
         new(After: "overflow", Name: "gatesDrive", Spelling: """ "gatesDrive":… """),
@@ -824,6 +826,7 @@ internal sealed class WorldStateRowJsonConverter : StateRowJsonConverter<WorldSt
         new(After: "inverse", Name: "witness", Spelling: """ "witness":… """),
         new(After: "inverse", Name: "follows", Spelling: """ "follows":{"destination":…,"row":…} """),
     ];
+
     /// <inheritdoc/>
     protected override WorldStateRow Create(StateRow row, RowMembers members, JsonSerializerOptions options) => new(
         row: row,
@@ -1626,7 +1629,7 @@ public static partial class WorldDefinitionSerialization {
     /// <param name="path">The destination document path.</param>
     /// <returns>The canonical UTF-8 bytes with relocated document fields.</returns>
     public static byte[] SerializeBeside(WorldDefinition definition, string path) {
-        var bytes = Serialize(definition);
+        var bytes = Serialize(definition: definition);
 
         if (definition.DocumentDirectory is not { } origin) {
             return bytes;

@@ -269,7 +269,7 @@ public record StateRow(
     /// runs. This is storage only: the cells a definition carries are its live members at every export, so no price
     /// reads it (a price reads the declared room, <c>RuleCompileContext.RowCapacity</c>).</summary>
     [JsonIgnore]
-    public virtual int InitialCellCapacity => (((Capacity is not null) || (EffectiveDomain is StateDomain.Tally)) ? CellCeiling : Math.Min(val1: CellCeiling, val2: Math.Max(val1: (Cells?.Count ?? 0), val2: (ReservedCapacity ?? 0))));
+    public virtual int InitialCellCapacity => (((Capacity is not null) || (EffectiveDomain is StateDomain.Tally or StateDomain.Window)) ? CellCeiling : Math.Min(val1: CellCeiling, val2: Math.Max(val1: (Cells?.Count ?? 0), val2: (ReservedCapacity ?? 0))));
     /// <summary>Gets the admitted runtime room of a growable row. Exports preserve it so a checkpoint resumes
     /// with the same memory reservation. Authored rows normally omit it.</summary>
     public int? ReservedCapacity { get; init; }

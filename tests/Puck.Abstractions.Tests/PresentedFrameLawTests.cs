@@ -35,7 +35,7 @@ public sealed class PresentedFrameLawTests {
 
         Assert.Null(@object: result.Error);
         Assert.Equal(expected: new[] { "burst-000.png", "burst-001.png", "burst-002.png" }, actual: result.Presented.Select(selector: static frame => frame.Path).ToArray());
-        Assert.Equal(expected: new[] { "burst-000.png", "burst-001.png", "burst-002.png" }, actual: encoded.Order().ToArray());
+        Assert.Equal(expected: new[] { "burst-000.png", "burst-001.png", "burst-002.png", "burst-range.png" }, actual: encoded.Order().ToArray());
         Assert.Equal(expected: 4UL, actual: result.Tick);
         Assert.Equal(expected: 10UL, actual: result.Frame);
         Assert.Null(@object: result.Presented[0].Delta);

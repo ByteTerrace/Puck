@@ -73,6 +73,8 @@ public static partial class GeneratorEngine {
         public readonly long Advances => m_advances;
         /// <summary>Gets the site's cursor after the samples drawn: the value a caller stores back into the site.</summary>
         public readonly long Cursor => (m_start + m_advances);
+        /// <summary>Gets the generator's declared sampling mode.</summary>
+        public readonly GeneratorMode Mode => m_generator.Mode;
         /// <summary>Gets the drawn masks the site persists after the samples drawn, or <see langword="null"/> when its
         /// source never exhausts and the site's stored masks stand.</summary>
         public readonly IReadOnlyList<ClosedBitset256>? MasksAfter => (m_exhausts
@@ -114,7 +116,7 @@ public static partial class GeneratorEngine {
                 return false;
             }
 
-            var exhausts = (StateGenerator.Exhausts(source: generator.Source) && (generator.Mode != GeneratorMode.WithReplacement));
+            var exhausts = (StateGenerator.Exhausts(source: generator.Source) && StateGenerator.IsExhausting(mode: generator.Mode));
 
             stream = new DrawStream {
                 m_exhausts = exhausts,
@@ -130,6 +132,9 @@ public static partial class GeneratorEngine {
             };
 
             if (secret is not null) {
+                return true;
+            }
+            if (StateGenerator.IsSpread(mode: generator.Mode)) {
                 return true;
             }
             if (generator.Extended is not null) {
@@ -182,6 +187,24 @@ public static partial class GeneratorEngine {
 
                 return true;
             }
+            if (StateGenerator.IsSpread(mode: m_generator.Mode)) {
+                var position = unchecked(((ulong)m_skip) + ((ulong)Cursor));
+
+                if (!TryDrawSpread(
+                    generator: m_generator,
+                    position: position,
+                    reason: out reason,
+                    seed: m_seed,
+                    targetKind: m_targetKind,
+                    value: out value
+                )) {
+                    value = 0L;
+                    return false;
+                }
+
+                m_advances++;
+                return true;
+            }
 
             var before = this;
             var mask = m_mask;
@@ -231,6 +254,34 @@ public static partial class GeneratorEngine {
             value = 0;
             sample = 0;
             return false;
+        }
+        /// <summary>Produces one evenly spread permutation of <c>0..order.Length-1</c> from a <see cref="GeneratorMode.LowDiscrepancy"/>
+        /// or <see cref="GeneratorMode.Stratified"/> raw stream, advancing the persisted cursor by one.</summary>
+        public bool TryNextSpreadOrder(Span<int> order, out long sample, out string reason) {
+            if (m_generator is null) {
+                throw new InvalidOperationException(message: "The draw stream was never opened.");
+            }
+            if ((m_generator.Source != GeneratorSource.StreamDraw) || !StateGenerator.IsSpread(mode: m_generator.Mode)) {
+                throw new InvalidOperationException(message: "Spread order requires an open low-discrepancy or stratified streamDraw site.");
+            }
+            if (Cursor == long.MaxValue) {
+                sample = 0L;
+                reason = "draw cursor would overflow";
+                return false;
+            }
+
+            var position = unchecked(((ulong)m_skip) + ((ulong)Cursor));
+
+            FillSpreadOrder(
+                mode: m_generator.Mode,
+                order: order,
+                seed: m_seed,
+                shuffleIndex: position
+            );
+            sample = SampleSpread1D(mode: m_generator.Mode, position: position, seed: m_seed);
+            m_advances++;
+            reason = string.Empty;
+            return true;
         }
         bool IRawWordSource.TryNextWord(out uint word, out string reason) {
             var drawn = TryNext(reason: out reason, value: out var raw);

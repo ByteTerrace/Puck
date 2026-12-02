@@ -327,8 +327,10 @@ internal enum SdfRigidPlanAction {
     Translate,
     Rotate,
     TransformDynamic,
-    IdentityScale,
+    Scale,
     ShapeBlend,
+    PushField,
+    PopField,
     Refuse,
 }
 

@@ -2173,19 +2173,22 @@ takes.
 
 The world records itself to WebM/Matroska through the recording graph in
 `Puck.Recording` (`puck.recording.configuration.v1`—resolved at boot from `--recording`
-or `Assets/recordings/default.recording.json`). `capture.start` arms Hosting's
+or `Assets/recordings/default.recording.json`, which ships clean without overlays or
+audio; `Assets/recordings/showcase.recording.json` ships a `Sim`-clock clean preset).
+`capture.start` (`[<path>] [document <config>] [clock wall|sim] [clean]`) arms Hosting's
 generic frame-capture controller with a `RecordingSession`; Launcher supplies
 the exact final root surface immediately before presentation, and the active
-presenter reads GPU surfaces back to CPU pixels. The session composites
+presenter reads GPU surfaces back to CPU pixels. A document may compose
 capture-only overlays that never appear in the game window. While idle the
 controller performs no readback or sink work.
 
-Playback time is WALL-CLOCK time, not engine time: the shipped document sets
+Playback time is WALL-CLOCK time by default: the shipped `default.recording.json` sets
 `clock: "Wall"`, so blocks are stamped from QPC when the frame reaches the
-sink. `Sim` stamps from the engine tick clock instead but forbids audio rows.
-The two diverge under capture. GPU readback is synchronous per captured frame
-and can reduce live throughput; `world.fps` exposes that impact while
-`capture.status` reports frames the recording queue dropped separately.
+sink. Passing `clock sim` (or choosing `document showcase`) stamps from the engine tick
+clock instead, strips audio rows, and engages `PresentPacingControl` tick lockstep for
+the capture before restoring prior pacing on `capture.stop`. The two clocks diverge under capture:
+GPU readback is synchronous per captured frame and can reduce live throughput; `world.fps`
+exposes that impact while `capture.status` reports frames the recording queue dropped separately.
 A `Timecode` overlay reads its own clock and is not rebased, while the
 container timeline is, so the burnt-in number leads playback position by the
 arm-to-first-packet latency.

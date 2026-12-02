@@ -26,7 +26,7 @@ public sealed class WorldSchemaBundleSemanticsLawTests {
     [Fact]
     public void BareAndDiscriminatedStateConditionsKeepSeparateContracts() {
         var bundle = WorldSchema.Bundle(split: Split.Value);
-        var bare = "WorldPlacementResponseConditionStateConditionBare";
+        var bare = "WorldPlacementResponseConditionStateConditionNullable";
         var arm = "WorldPlacementResponseConditionStateCondition";
 
         Assert.Null(@object: bundle["$defs"]![bare]!["properties"]!["$type"]);

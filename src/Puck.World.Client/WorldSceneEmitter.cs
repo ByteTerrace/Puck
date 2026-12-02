@@ -1,3 +1,4 @@
+using System.Numerics;
 using Puck.Maths;
 using Puck.SdfVm;
 using Puck.SignedDistance;
@@ -17,9 +18,9 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
     private readonly WorldStaticPalettes m_palettes = new();
     // The nets the static placements draw through, and the delegates EmitStatic and the frame's publication take, made once.
     private readonly WorldNetPresentation m_nets = new();
+
     private readonly Func<WorldPlacement, SdfDisplacement?> m_netDisplacement;
     private readonly WorldNetPresentation.NetReader m_netReader;
-
     private readonly WorldCreationInstances m_animator;
     // Boot-consumed authoring policy (WorldPlacementPolicyDefaults), captured once at construction: the initial
     // screen-slot reserve. Later policy edits change the next boot's reserve; live content grows the GPU buffers.
@@ -66,17 +67,23 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
     private readonly WorldBakedColors m_bakedColors;
 
     private int m_bakedColorRevision;
+
     // The screens a body carried at the last revision watch, one bit per screen index, and the counter that moves when
     // the set does: a carried screen draws no slab of its own, so picking it up or putting it down rebuilds the program.
     private ulong[] m_carriedScreens = [];
     // The words CarriedScreens fills, which become m_carriedScreens when they differ.
     private ulong[] m_carriedScratch = [];
+
     private int m_carriedRevision;
     private bool m_carriedEvaluated;
+
     private int m_carriedDefRevision = int.MinValue;
+
     private long m_carriedActiveRevision;
     private long m_carriedCarryRevision;
+
     private WorldScreen[] m_carryableScreens = [];
+
     private long m_staticVolumesRevision;
 
     private readonly WorldScreenSlots m_screenSlots = new();
@@ -100,7 +107,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
         // reserved band), so emitting them back-to-back cannot double-declare a screen index.
         WorldStaticSceneEmit.Emit(
             builder: builder,
-            slotBase: slotBase + m_animator.DynamicSlotCount,
+            slotBase: (slotBase + m_animator.DynamicSlotCount),
             slots: m_screenSlots,
             carried: CarriedRow,
             derivedFaces: derivedFaces,
@@ -134,6 +141,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
         m_client.Roster.IsJoined(slot: index) &&
         (m_continuum.PresentedElsewhere(slot: index) is not null)
     );
+
     // The boot screens padded with headroom slabs at free engine indices (bounded by the engine surface ceiling), so a
     // runtime UpsertScreen of a NEW index fits the probed envelope. BOOT-CONSUMED: reads the frozen
     // m_authoringHeadroomScreens field.
@@ -175,13 +183,20 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
     private IReadOnlyDictionary<string, CompiledPlacementFrame>? m_preparedFrames;
 
     public void PrepareFrame() {
-        m_screenSlots.Reconcile(m_client.PresentationDefinition.ScreenFrames, m_derivedFaceRows);
+        m_screenSlots.Reconcile(declared: m_client.PresentationDefinition.ScreenFrames, derived: m_derivedFaceRows);
         PrepareRegistrations();
+        var definition = m_client.PresentationDefinition;
+        var fallbackViewer = (m_client.StateMirror.ViewPoint ?? ((definition.SpawnPoints is { Count: > 0 } spawns) ? spawns[0].Position.Value : Vector3.Zero));
+
+        m_animator.Rigid.UpdateScatter(definition: definition, fallbackViewer: fallbackViewer, jobs: m_animator.Jobs, mirror: m_client.StateMirror);
         m_animator.PrepareGuess(source: m_client);
         m_nets.Publish(definition: m_client.PresentationDefinition, read: m_netReader);
         m_nets.StepPartings(deltaSeconds: m_netDeltaSeconds, mirror: m_client.StateMirror);
         m_netDeltaSeconds = 0f;
     }
+
+    internal void NoteScatterViewers(ReadOnlySpan<Vector3> viewers) => m_animator.Rigid.NoteScatterViewers(viewers: viewers);
+
     private void PrepareRegistrations() {
         Span<int> revision = stackalloc int[WorldClient.RevisionComponentCount];
 
@@ -191,7 +206,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
 
         if (formsMoved) { m_formsRevision++; }
         var frames = m_client.PresentationDefinition.PlacementFrames;
-        var standing = (ReferenceEquals(frames, m_preparedFrames) && m_prepared && !formsMoved && revision.SequenceEqual(other: m_preparedRevision) && (m_preparedPresentation == m_continuum.PresentationRevision) && (m_preparedCode == Puck.Abstractions.CodeRevision.Current) && !m_census.TryTakeMove());
+        var standing = (ReferenceEquals(objA: frames, objB: m_preparedFrames) && m_prepared && !formsMoved && revision.SequenceEqual(other: m_preparedRevision) && (m_preparedPresentation == m_continuum.PresentationRevision) && (m_preparedCode == Puck.Abstractions.CodeRevision.Current) && !m_census.TryTakeMove());
         var holdingMoved = (m_preparedHolding != m_client.HoldingRevision);
 
         var overlaysMoved = (m_preparedOverlays != m_overlaysRevision);
@@ -210,13 +225,16 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
         ReconcileStamps();
         m_animator.Rigid.PresentHoldings(placements: m_client.PresentationDefinition.Placements);
     }
+
     // The holding revision the latest reconcile read (WorldClient.HoldingRevision).
     private int m_preparedHolding;
     // One more each time the stamp pool asked for its bodies' forms to be reconciled (WorldCreationInstances.TryTakeFormsMove).
     private int m_formsRevision;
+
     // The audience overlays the static copies place (SetAudienceOverlays), their revision, and the revision the latest
     // reconcile read.
     private WorldAudienceOverlay[] m_overlays = [];
+
     private int m_overlaysRevision;
     private int m_preparedOverlays;
 
@@ -246,6 +264,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
 
     private void ReconcileStamps() {
         var definition = m_client.PresentationDefinition;
+
         m_census.Refresh(source: m_client);
         m_presentedStamps.Clear();
         foreach (var stamp in m_census.Stamps) {
@@ -253,7 +272,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
                 m_presentedStamps.Add(item: stamp);
             }
         }
-        m_animator.Rigid.ReconcileStatic(definition, definition.Placements, riding: true, overlays: m_overlays.Length == 0 ? m_overlays : Array.ConvertAll(m_overlays, overlay => overlay with { Definition = m_client.PresentationFrames.Of(overlay.Definition) }));
+        m_animator.Rigid.ReconcileStatic(definition, definition.Placements, riding: true, overlays: ((m_overlays.Length == 0) ? m_overlays : Array.ConvertAll(array: m_overlays, converter: overlay => overlay with { Definition = m_client.PresentationFrames.Of(document: overlay.Definition) })));
         m_animator.Reconcile(
             placementFrames: definition.PlacementFrames,
             looks: definition.Looks,
@@ -295,8 +314,8 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
     }
     /// <inheritdoc/>
     public void PackDynamicTransforms(DynamicTransform[] slots, in SdfEmitContext context, SdfMovedTransforms moved) {
-        m_screenSlots.Pack(m_client.PresentationDefinition.PlacementFrames, slots, moved, context.SlotBase + m_animator.DynamicSlotCount);
-        m_animator.PresentCues(m_client.CueFrames, m_client);
+        m_screenSlots.Pack(m_client.PresentationDefinition.PlacementFrames, slots, moved, (context.SlotBase + m_animator.DynamicSlotCount));
+        m_animator.PresentCues(feed: m_client.CueFrames, source: m_client);
         m_animator.PackTransforms(
             transforms: slots,
             client: m_client,
@@ -313,7 +332,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
     /// <summary>Writes the independent revisions of inputs that change the composed scene.</summary>
     /// <param name="destination">The exactly-<see cref="RevisionComponentCount"/>-long span to fill.</param>
     public void WriteRevision(Span<int> destination) {
-        m_client.WriteRevision(destination[..WorldClient.RevisionComponentCount]);
+        m_client.WriteRevision(destination: destination[..WorldClient.RevisionComponentCount]);
         // What the pool's body forms emit, which a switch between forms the pool keeps leaves standing.
         destination[0] = m_animator.EmissionRevision;
         destination[1] = m_continuum.Revision;
@@ -324,8 +343,8 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
 
         destination[WorldClient.RevisionComponentCount] = m_bakedColorRevision;
 
-        destination[WorldClient.RevisionComponentCount + 1] = m_continuum.PresentationRevision;
-        destination[WorldClient.RevisionComponentCount + 2] = m_animator.Isolation.Revision;
+        destination[(WorldClient.RevisionComponentCount + 1)] = m_continuum.PresentationRevision;
+        destination[(WorldClient.RevisionComponentCount + 2)] = m_animator.Isolation.Revision;
 
         var defRevision = m_client.PresentationRevision;
         var activeRevision = m_client.ActiveRevision;
@@ -349,10 +368,10 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
             }
         }
 
-        destination[WorldClient.RevisionComponentCount + 3] = m_carriedRevision;
-        destination[WorldClient.RevisionComponentCount + 4] = m_animator.Rigid.HoldingComposeRevision;
-        destination[WorldClient.RevisionComponentCount + 5] = m_animator.Rigid.StaticTemplateRevision;
-        destination[WorldClient.RevisionComponentCount + 6] = m_formsRevision;
+        destination[(WorldClient.RevisionComponentCount + 3)] = m_carriedRevision;
+        destination[(WorldClient.RevisionComponentCount + 4)] = m_animator.Rigid.HoldingComposeRevision;
+        destination[(WorldClient.RevisionComponentCount + 5)] = m_animator.Rigid.StaticTemplateRevision;
+        destination[(WorldClient.RevisionComponentCount + 6)] = m_formsRevision;
     }
 
     private void RefreshCarryableScreens() {
@@ -399,7 +418,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
                 client: m_client,
                 screen: screens[row]
             )) {
-                BitWords.Add(words: carried, index: row);
+                BitWords.Add(index: row, words: carried);
             }
         }
         return carried;
@@ -407,7 +426,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
     // A screen the latest revision found carried, at the frame its carrier holds it now; null for any other, which draws
     // its own slab.
     private WorldScreen? CarriedRow(WorldScreen screen) => (((Array.IndexOf(array: m_carryableScreens, value: screen) is var row and >= 0) &&
-        BitWords.Contains(words: m_carriedScreens, index: row) &&
+        BitWords.Contains(index: row, words: m_carriedScreens) &&
         m_animator.TryCarriedScreen(
             carried: out var held,
             client: m_client,
@@ -455,7 +474,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
             derivedFaceScreens: m_derivedFaceScreens
         );
 
-        m_screenSlots.Reconcile(definition.ScreenFrames, m_derivedFaceRows);
+        m_screenSlots.Reconcile(declared: definition.ScreenFrames, derived: m_derivedFaceRows);
         // The capacity probe sees the same registered stamps as the live emitter; latch what this reconcile read so the
         // first frame does not reconcile an unchanged boot document a second time.
         m_client.WriteRevision(destination: m_preparedRevision);
@@ -472,7 +491,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
     }
 
     /// <summary>The transform slots occupied by the creation pool.</summary>
-    public int DynamicSlotCount => m_animator.DynamicSlotCount + m_screenSlots.Count;
+    public int DynamicSlotCount => (m_animator.DynamicSlotCount + m_screenSlots.Count);
     /// <summary>Always <see langword="true"/>: this emitter's material palette is its own. Sole tenancy makes this
     /// true; the scope makes it structural, so a positional stride this
     /// scene grows later (a wallpaper fold or polar repeat over a sculpted creation) can only ever recolor materials
@@ -517,11 +536,14 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
             return m_joinedBands;
         }
     }
+
     private readonly List<SdfFormBand> m_joinedBandsA = [];
     private readonly List<SdfFormBand> m_joinedBandsB = [];
     private IReadOnlyList<SdfFormBand> m_joinedBands = [];
+
     private IReadOnlyList<SdfFormBand>? m_joinedPoolBands;
     private IReadOnlyList<SdfFormBand>? m_joinedNetBands;
+
     /// <inheritdoc/>
     public long MeshDrawsRevision => m_meshDraws.Revision;
     /// <inheritdoc/>

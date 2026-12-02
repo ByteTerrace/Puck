@@ -74,10 +74,11 @@ float3 sdfDynamicBoundCenter(float3 offset, uint slot) {
 //                           index, so blend-op order is the flat stream's — and a call costs O(world segments +
 //                           visible instances' segments), never O(all segments).
 //   [.. after the world-segment list ..] then the RIGID-LEAF execution plan: one directory uint4 per segment followed by
-//                           three uint4 per compiled leaf (pose, quaternion, tight sphere). Segment-header .z is its absolute uint4 offset. The host
-//                           collapses Reset/Translate/Rotate/TransformDynamic/Shape chains into direct local poses; mapCore bypasses the
+//                           three uint4 per compiled leaf slot (pose, quaternion, tight sphere). Segment-header .z is its absolute uint4 offset. The host
+//                           collapses Reset/Translate/Rotate/uniform Scale/TransformDynamic/Shape chains into direct local poses; mapCore bypasses the
 //                           generic per-op switch for those segments, while the authored instruction range stays intact for every non-rigid
-//                           segment and the CPU SdfFieldEvaluator.
+//                           segment and the CPU SdfFieldEvaluator. A directory entry's .w counts the scope instructions ending its segment
+//                           (the plan's tail), which the generic switch runs after the leaves.
 //   [.. side tables, part programs ..] then, at materialOffset, the APPEARANCE section the field never reads
 //                           (SdfAppearance.Pack): materials, then their paints (sdfMaterialLoad, sdfApplyPaints).
 
@@ -291,9 +292,10 @@ uint sdfInstanceCountClamped() {
 // --- bound records (Puck.SignedDistance.SdfProgram's PackBounds) ---
 // Segment metadata overlays SDF_SEGMENT_RIGID_PLAN on the high bit of its bound mode. The low byte remains
 // SDF_BOUND_*; shape and instance bound records never carry this flag.
-// A leaf flagged SDF_RIGID_LEAF_FOLDED rides a fold run of at most SDF_RIGID_LEAF_MAX_FOLD_RUN instructions; the slot
-// after it holds (pose before the run.xyz, first fold | identity bit), that pose's quaternion, and (run length in
-// instructions, 0, 0, 0).
+// A leaf flagged SDF_RIGID_LEAF_EXTENDED has a fold run of at most SDF_RIGID_LEAF_MAX_FOLD_RUN instructions, a non-unit
+// uniform scale, or both; the slot after it holds (pose before the run.xyz, first fold | identity bit), that pose's
+// quaternion, and (run length in instructions, the pose-before-the-run's scale, the leaf pose's scale, the chain's
+// distance factor), the scales and the factor as float bits. A run length of zero means no fold run.
 
 // --- blend operators ---
 // THE ACCUMULATOR RULE (Puck.SignedDistance.SdfBlendOp's summary). mapCore carries ONE running nearest-surface

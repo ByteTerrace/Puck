@@ -39,9 +39,25 @@ occurrences every static geometry consumer reads, including a placement's option
 `CompiledPlacementStamp.OccurrenceAt` retains candidate identity after rejected roots;
 a compact array index is not that identity. Source restrictions and miss policy belong
 to `WorldPlacementStamp.TryValidateSurface`/`WorldPlacementSurface`, not world-specific
-C# code. `scatterPoints` in the world vocabulary exposes the existing PCG sampler before
-authored `map`/`filter`; projection against named contact geometry follows once at
-admission. Read `world.boot` surface work and created payload beside query instructions
+C# code. Compile-time sampling (`scatterPoints`, `blueNoisePoints`,
+`blueNoisePoints3D`) exposes seeded samplers before authored `map`/`filter`;
+projection against named contact geometry follows once at admission. On-demand
+streamed placement uses a `scatter` block (`WorldPlacementScatter`, wrapped by
+`groundScatter`, `radialScatter`, and `volumeScatter` in
+`worlds/standard/scatter.puck`), progressive blue noise, optional `thinFrom`..`thinTo`
+thinning, weighted `variants` with zero-bake `materialOffset`, and sparse
+`stateTable` overrides (keyed by the instance id `world.view.pick` reports as
+`scatter=`), driven per cell by a spatial program: a shade expression
+(`SdfSpatialProgram` over the shade IR, lowered by `WorldShadeLowering`) reading
+`sample.*`, `surface.*` and `field(...)`, evaluated in Q48.16, with the
+standard's `scatterRandom(stream)` and `terrainBandMask` /
+`terrainBandScatterDensity` shared with `terrainMaterial`. Bounds are in the
+placement's frame. One generator and byte-weighted store per world
+(`WorldScatterGenerator`, `WorldScatterStore` in `WorldScatter.cs`) serve the
+authority's contact (`WorldScatterContact`, its own cell-indexed contact source
+with stable collider identities) and every presentation in the process
+(`WorldScatterView`, streaming around every view). Solid hashed `jitter`
+placements collide as well as render (`SdfJitterContactField`). Read `world.boot` surface work and created payload beside query instructions
 and normal-play memory. An unchanged moving world must issue no new grounding rays.
 The surface descriptor checks cache both valid and refused parent chains. Keep the
 cache-miss `out` value separate from the empty success reason: `TryGetValue` assigns

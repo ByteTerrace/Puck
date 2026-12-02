@@ -12,180 +12,189 @@ public sealed class CliLeaseTests : IDisposable {
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
-    [Theory]
     [InlineData("quiet")]
     [InlineData("build")]
     [InlineData("gpu")]
     [InlineData("heavy")]
+    [Theory]
     public async Task InspectPrunesAnUnlockedHolderButNeverAnActiveLease(string name) {
         using (var quiet = await CliLease.AcquireQuietAsync(m_root, "scheduler quiet", TimeSpan.Zero, TimeProvider.System, m_root, Token)) {
             Assert.True(CliLease.Inspect(m_root, name, DateTimeOffset.UtcNow).HolderAlive);
-            Assert.True(Directory.Exists(Path.Combine(m_root, name)));
+            Assert.True(Directory.Exists(path: Path.Combine(path1: m_root, path2: name)));
         }
-        var directory = Path.Combine(m_root, name);
-        Directory.CreateDirectory(directory);
-        File.WriteAllText(Path.Combine(directory, "holder"), $"dead quiet\n{DateTimeOffset.UtcNow:O}\n2147483647\n1\n");
-        Assert.Null(CliLease.Inspect(m_root, name, DateTimeOffset.UtcNow).Holder);
-        Assert.False(Directory.Exists(directory));
-        Assert.True(File.Exists(directory + ".guard"));
-    }
+        var directory = Path.Combine(path1: m_root, path2: name);
 
+        Directory.CreateDirectory(path: directory);
+        File.WriteAllText(Path.Combine(path1: directory, path2: "holder"), $"dead quiet\n{DateTimeOffset.UtcNow:O}\n2147483647\n1\n");
+        Assert.Null(CliLease.Inspect(m_root, name, DateTimeOffset.UtcNow).Holder);
+        Assert.False(Directory.Exists(path: directory));
+        Assert.True(File.Exists(path: (directory + ".guard")));
+    }
     [Fact]
     public async Task QuietPriorityLawDrainsTwoHoldersAndBlocksEveryCompetingGrant() {
         var clock = new VirtualClock();
-        var tick = TimeSpan.FromMilliseconds(100);
+        var tick = TimeSpan.FromMilliseconds(milliseconds: 100);
         using var heavy = await Take(name: "heavy", holder: "working-heavy");
         using var gpu = await Take(name: "gpu", holder: "working-gpu");
-        var competitor = Take(name: "heavy", holder: "queued-first", wait: TimeSpan.FromMinutes(1), clock: clock);
+        var competitor = Take(name: "heavy", holder: "queued-first", wait: TimeSpan.FromMinutes(minutes: 1), clock: clock);
+
         await clock.WhenArmedAsync(count: 1, ct: Token, dueTime: tick);
-        var window = CliLease.AcquireQuietAsync(m_root, "measurement", TimeSpan.FromMinutes(1), clock, m_root, Token);
+        var window = CliLease.AcquireQuietAsync(m_root, "measurement", TimeSpan.FromMinutes(minutes: 1), clock, m_root, Token);
+
         await clock.WhenArmedAsync(count: 2, ct: Token, dueTime: tick);
         await Assert.ThrowsAsync<TimeoutException>(async () => await Take(name: "build", holder: "new-build", clock: clock));
         heavy.Dispose();
-        clock.Advance(tick);
+        clock.Advance(by: tick);
         await clock.WhenArmedAsync(count: 2, ct: Token, dueTime: tick);
         Assert.False(competitor.IsCompleted);
         Assert.False(window.IsCompleted);
         gpu.Dispose();
-        clock.Advance(tick);
-        using var quiet = await window.WaitAsync(Token);
+        clock.Advance(by: tick);
+        using var quiet = await window.WaitAsync(cancellationToken: Token);
+
         Assert.False(competitor.IsCompleted);
         await Assert.ThrowsAsync<TimeoutException>(async () => await Take(name: "gpu", clock: clock));
-        using (var nested = await CliLease.AcquireAsync(m_root, "build", "nested", TimeSpan.Zero, clock, m_root, Token, ancestor: (pid, _) => pid == Environment.ProcessId)) {
-            Assert.True(File.Exists(Path.Combine(m_root, "build.child/holder")));
+        using (var nested = await CliLease.AcquireAsync(m_root, "build", "nested", TimeSpan.Zero, clock, m_root, Token, ancestor: (pid, _) => (pid == Environment.ProcessId))) {
+            Assert.True(File.Exists(path: Path.Combine(path1: m_root, path2: "build.child/holder")));
         }
         await clock.WhenArmedAsync(count: 1, ct: Token, dueTime: tick);
         quiet.Dispose();
-        clock.Advance(tick);
-        using var resumed = await competitor.WaitAsync(Token);
+        clock.Advance(by: tick);
+        using var resumed = await competitor.WaitAsync(cancellationToken: Token);
     }
-
     // Law (the grant door's invariant): a current holder's process tree always finishes. Lane A holds gpu and its canary nests
     // a gpu acquisition; a measurement window holds heavy and build and waits for gpu. The nested acquisition is granted at
     // once beside its parent's lease, and the window takes gpu when lane A releases it.
     [Fact]
     public async Task ANestedAcquisitionUnderAHolderProceedsWhileQuietWaitsAndQuietThenGetsTheLease() {
         var clock = new VirtualClock();
-        var tick = TimeSpan.FromMilliseconds(100);
+        var tick = TimeSpan.FromMilliseconds(milliseconds: 100);
         var laneA = await Take(name: "gpu", holder: "lane-a run");
-        var window = CliLease.AcquireQuietAsync(m_root, "measurement", TimeSpan.FromMinutes(1), clock, m_root, Token);
+        var window = CliLease.AcquireQuietAsync(m_root, "measurement", TimeSpan.FromMinutes(minutes: 1), clock, m_root, Token);
+
         await clock.WhenArmedAsync(count: 1, ct: Token, dueTime: tick);
         Assert.False(window.IsCompleted);
         using (var canary = await CliLease.AcquireAsync(m_root, "gpu", "lane-a canary", TimeSpan.Zero, clock, m_root, Token, ancestor: Self)) {
-            Assert.Equal("lane-a canary", File.ReadAllLines(Path.Combine(m_root, "gpu.child/holder"))[0]);
+            Assert.Equal("lane-a canary", File.ReadAllLines(path: Path.Combine(path1: m_root, path2: "gpu.child/holder"))[0]);
             Assert.False(window.IsCompleted);
         }
         laneA.Dispose();
-        clock.Advance(tick);
-        using var quiet = await window.WaitAsync(Token);
-        Assert.Equal("measurement", File.ReadAllLines(Path.Combine(m_root, "gpu/holder"))[0]);
-    }
+        clock.Advance(by: tick);
+        using var quiet = await window.WaitAsync(cancellationToken: Token);
 
+        Assert.Equal("measurement", File.ReadAllLines(path: Path.Combine(path1: m_root, path2: "gpu/holder"))[0]);
+    }
     // Law: holder metadata that names an ancestor proves nothing without its guard, so an acquisition beside a stale holder
     // file takes the lease itself instead of a child lease no one guards.
     [Fact]
     public async Task HolderMetadataNamingAnAncestorWithoutItsGuardIsNoProofToNest() {
         using var process = Process.GetCurrentProcess();
-        Directory.CreateDirectory(Path.Combine(m_root, "gpu"));
-        File.WriteAllLines(Path.Combine(m_root, "gpu/holder"), ["gone parent", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture), process.Id.ToString(CultureInfo.InvariantCulture), process.StartTime.ToUniversalTime().Ticks.ToString(CultureInfo.InvariantCulture)]);
-        using var lease = await CliLease.AcquireAsync(m_root, "gpu", "orphan", TimeSpan.Zero, TimeProvider.System, m_root, Token, ancestor: Self);
-        Assert.Equal("orphan", File.ReadAllLines(Path.Combine(m_root, "gpu/holder"))[0]);
-        Assert.False(Directory.Exists(Path.Combine(m_root, "gpu.child")));
-    }
 
+        Directory.CreateDirectory(path: Path.Combine(path1: m_root, path2: "gpu"));
+        File.WriteAllLines(Path.Combine(path1: m_root, path2: "gpu/holder"), ["gone parent", DateTimeOffset.UtcNow.ToString(format: "O", formatProvider: CultureInfo.InvariantCulture), process.Id.ToString(provider: CultureInfo.InvariantCulture), ProcessInspection.StartTicks(processId: process.Id).ToString(provider: CultureInfo.InvariantCulture)]);
+        using var lease = await CliLease.AcquireAsync(m_root, "gpu", "orphan", TimeSpan.Zero, TimeProvider.System, m_root, Token, ancestor: Self);
+
+        Assert.Equal("orphan", File.ReadAllLines(path: Path.Combine(path1: m_root, path2: "gpu/holder"))[0]);
+        Assert.False(Directory.Exists(path: Path.Combine(path1: m_root, path2: "gpu.child")));
+    }
     // Law: the route is decided again on every pass. A descendant waiting on its parent's child lease, whose parent then
     // releases to another lane, queues for the lease itself: it never takes the child lease while the other lane holds gpu,
     // and the parent's release cannot delete the child state beside it.
     [Fact]
     public async Task ANestedWaiterWhoseParentReleasesQueuesForTheLeaseItselfAndNeverTakesTheChild() {
         var clock = new VirtualClock();
-        var tick = TimeSpan.FromMilliseconds(100);
+        var tick = TimeSpan.FromMilliseconds(milliseconds: 100);
         var parent = await Take(name: "gpu", holder: "lane-a run");
         var sibling = await CliLease.AcquireAsync(m_root, "gpu", "lane-a sibling", TimeSpan.Zero, clock, m_root, Token, ancestor: Self);
         // The sibling is another process under the parent, never the canary's ancestor.
         Impersonate(directory: "gpu.child", holder: "lane-a sibling");
-        var waiting = CliLease.AcquireAsync(m_root, "gpu", "lane-a canary", TimeSpan.FromMinutes(10), clock, m_root, Token, ancestor: Self);
+        var waiting = CliLease.AcquireAsync(m_root, "gpu", "lane-a canary", TimeSpan.FromMinutes(minutes: 10), clock, m_root, Token, ancestor: Self);
+
         await clock.WhenArmedAsync(count: 1, ct: Token, dueTime: tick);
         parent.Dispose();
-        Assert.True(File.Exists(Path.Combine(m_root, "gpu.child/holder")));
+        Assert.True(File.Exists(path: Path.Combine(path1: m_root, path2: "gpu.child/holder")));
         using var other = await Take(name: "gpu", holder: "lane-b run");
         // Lane B is another process: its holder identity is no ancestor of lane A's canary.
         Impersonate(directory: "gpu", holder: "lane-b run");
-        clock.Advance(tick);
+        clock.Advance(by: tick);
         await clock.WhenArmedAsync(count: 1, ct: Token, dueTime: tick);
         sibling.Dispose();
-        clock.Advance(tick);
+        clock.Advance(by: tick);
         await clock.WhenArmedAsync(count: 1, ct: Token, dueTime: tick);
         Assert.False(waiting.IsCompleted);
-        Assert.False(Directory.Exists(Path.Combine(m_root, "gpu.child")));
+        Assert.False(Directory.Exists(path: Path.Combine(path1: m_root, path2: "gpu.child")));
         other.Dispose();
-        clock.Advance(tick);
-        using var granted = await waiting.WaitAsync(Token);
-        Assert.Equal("lane-a canary", File.ReadAllLines(Path.Combine(m_root, "gpu/holder"))[0]);
-    }
+        clock.Advance(by: tick);
+        using var granted = await waiting.WaitAsync(cancellationToken: Token);
 
+        Assert.Equal("lane-a canary", File.ReadAllLines(path: Path.Combine(path1: m_root, path2: "gpu/holder"))[0]);
+    }
     // Law: an acquisition is decided on the lease, not on the admission lock another waiter holds for its own pass, so
     // `--wait 0` on an idle lease is granted once that pass ends.
     [Fact]
     public async Task AZeroWaitOnAnIdleLeaseIsGrantedPastABusyAdmissionLock() {
-        Directory.CreateDirectory(m_root);
-        var admission = FileLock.TryAcquire(Path.Combine(m_root, "admission.guard"));
+        Directory.CreateDirectory(path: m_root);
+        var admission = FileLock.TryAcquire(path: Path.Combine(path1: m_root, path2: "admission.guard"));
+
         Assert.NotNull(admission);
         var taking = Take(name: "gpu");
-        await Task.Delay(TimeSpan.FromMilliseconds(200), Token);
+
+        await Task.Delay(TimeSpan.FromMilliseconds(milliseconds: 200), Token);
         Assert.False(taking.IsCompleted);
         admission.Dispose();
-        using var lease = await taking.WaitAsync(TimeSpan.FromSeconds(30), Token);
+        using var lease = await taking.WaitAsync(TimeSpan.FromSeconds(seconds: 30), Token);
     }
-
     // Law: a CLI that speaks a lower lease protocol than the lease directory records refuses by name, naming both protocols
     // and the rebuild, instead of queuing beside CLIs that read the files differently; `lease list` names the mismatch.
     [Fact]
     public async Task ALowerProtocolCliIsRefusedByNameAndQueuesNothing() {
-        Directory.CreateDirectory(m_root);
-        File.WriteAllText(Path.Combine(m_root, "protocol"), (CliLease.Protocol + 1).ToString(CultureInfo.InvariantCulture) + "\n");
-        var refused = await Assert.ThrowsAsync<LeaseProtocolException>(async () => await Take(wait: TimeSpan.FromMinutes(1)));
-        Assert.Equal((CliLease.Protocol + 1, CliLease.Protocol), (refused.Recorded, refused.Spoken));
-        Assert.Contains($"lease protocol {CliLease.Protocol + 1}", refused.Message, StringComparison.Ordinal);
+        Directory.CreateDirectory(path: m_root);
+        File.WriteAllText(Path.Combine(path1: m_root, path2: "protocol"), ((CliLease.Protocol + 1).ToString(provider: CultureInfo.InvariantCulture) + "\n"));
+        var refused = await Assert.ThrowsAsync<LeaseProtocolException>(async () => await Take(wait: TimeSpan.FromMinutes(minutes: 1)));
+
+        Assert.Equal(((CliLease.Protocol + 1), CliLease.Protocol), (refused.Recorded, refused.Spoken));
+        Assert.Contains($"lease protocol {(CliLease.Protocol + 1)}", refused.Message, StringComparison.Ordinal);
         Assert.Contains($"lease protocol {CliLease.Protocol}:", refused.Message, StringComparison.Ordinal);
         Assert.Contains("rebuild the CLI", refused.Message, StringComparison.Ordinal);
-        Assert.False(Directory.Exists(Path.Combine(m_root, "gpu.queue")));
-        Assert.Equal(CliLease.Protocol + 1, CliLease.RecordedProtocol(m_root));
-        Assert.StartsWith("protocol: ", LeaseCommand.Render(TimeProvider.System, m_root), StringComparison.Ordinal);
+        Assert.False(Directory.Exists(path: Path.Combine(path1: m_root, path2: "gpu.queue")));
+        Assert.Equal((CliLease.Protocol + 1), CliLease.RecordedProtocol(root: m_root));
+        Assert.StartsWith("protocol: ", LeaseCommand.Render(clock: TimeProvider.System, root: m_root), StringComparison.Ordinal);
     }
-
     // Law: the newest CLI to queue raises the stamp under the admission lock, and a waiter already queued from an older CLI
     // leaves the queue by name on its next pass instead of waiting beside it.
     [Fact]
     public async Task AHigherProtocolRaisesTheStampAndAQueuedLowerWaiterLeavesByName() {
         var clock = new VirtualClock();
-        var tick = TimeSpan.FromMilliseconds(100);
-        Directory.CreateDirectory(m_root);
-        File.WriteAllText(Path.Combine(m_root, "protocol"), "0\n");
-        using var holder = await Take(holder: "holder");
-        Assert.Equal(CliLease.Protocol, CliLease.RecordedProtocol(m_root));
-        var waiting = Take(wait: TimeSpan.FromMinutes(10), clock: clock, holder: "waiting");
-        await clock.WhenArmedAsync(count: 1, ct: Token, dueTime: tick);
-        File.WriteAllText(Path.Combine(m_root, "protocol"), (CliLease.Protocol + 1).ToString(CultureInfo.InvariantCulture) + "\n");
-        clock.Advance(tick);
-        await Assert.ThrowsAsync<LeaseProtocolException>(async () => await waiting.WaitAsync(Token));
-        Assert.Empty(Directory.GetFiles(Path.Combine(m_root, "gpu.queue")));
-    }
+        var tick = TimeSpan.FromMilliseconds(milliseconds: 100);
 
+        Directory.CreateDirectory(path: m_root);
+        File.WriteAllText(Path.Combine(path1: m_root, path2: "protocol"), "0\n");
+        using var holder = await Take(holder: "holder");
+
+        Assert.Equal(CliLease.Protocol, CliLease.RecordedProtocol(root: m_root));
+        var waiting = Take(wait: TimeSpan.FromMinutes(minutes: 10), clock: clock, holder: "waiting");
+
+        await clock.WhenArmedAsync(count: 1, ct: Token, dueTime: tick);
+        File.WriteAllText(Path.Combine(path1: m_root, path2: "protocol"), ((CliLease.Protocol + 1).ToString(provider: CultureInfo.InvariantCulture) + "\n"));
+        clock.Advance(by: tick);
+        await Assert.ThrowsAsync<LeaseProtocolException>(async () => await waiting.WaitAsync(cancellationToken: Token));
+        Assert.Empty(Directory.GetFiles(path: Path.Combine(path1: m_root, path2: "gpu.queue")));
+    }
     [Fact]
     public async Task CancelledQuietReservationReleasesPriorityAndPartialHoldings() {
         var clock = new VirtualClock();
         using var gpu = await Take(name: "gpu");
         using var cancel = new CancellationTokenSource();
-        var window = CliLease.AcquireQuietAsync(m_root, "measurement", TimeSpan.FromMinutes(1), clock, m_root, cancel.Token);
-        await clock.WhenArmedAsync(count: 1, ct: Token, dueTime: TimeSpan.FromMilliseconds(100));
+        var window = CliLease.AcquireQuietAsync(m_root, "measurement", TimeSpan.FromMinutes(minutes: 1), clock, m_root, cancel.Token);
+
+        await clock.WhenArmedAsync(count: 1, ct: Token, dueTime: TimeSpan.FromMilliseconds(milliseconds: 100));
         await cancel.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await window);
         using var build = await Take(name: "build");
         using var heavy = await Take(name: "heavy");
+
         Assert.Empty(CliLease.Inspect(m_root, "quiet", clock.GetUtcNow()).Queue);
     }
-
     [Fact]
     public async Task ALeaseExcludesAnotherHolderAndReleasesOnDispose() {
         using (var first = await Take()) {
@@ -242,7 +251,7 @@ public sealed class CliLeaseTests : IDisposable {
 
         if (state != "missing") {
             File.WriteAllLines(path: path, contents: state switch {
-                "live" => Metadata(time: old, pid: process.Id, start: process.StartTime.ToUniversalTime().Ticks),
+                "live" => Metadata(time: old, pid: process.Id, start: ProcessInspection.StartTicks(processId: process.Id)),
                 "dead" => Metadata(pid: int.MaxValue, start: 1, time: old),
                 "reused" => Metadata(time: old, pid: process.Id, start: 1),
                 _ => ["unrecognized"],
@@ -387,7 +396,7 @@ public sealed class CliLeaseTests : IDisposable {
         (await Take(holder: "b probe")).Dispose();
         (await Take(holder: "a probe")).Dispose();
         foreach (var (sequence, holder) in new[] { ("000000000002", "a one"), ("000000000003", "a two") }) {
-            File.WriteAllLines(path: Path.Combine(path1: queue, path2: sequence), contents: [holder, DateTimeOffset.UtcNow.ToString(format: "O", formatProvider: CultureInfo.InvariantCulture), process.Id.ToString(provider: CultureInfo.InvariantCulture), process.StartTime.ToUniversalTime().Ticks.ToString(provider: CultureInfo.InvariantCulture)]);
+            File.WriteAllLines(path: Path.Combine(path1: queue, path2: sequence), contents: [holder, DateTimeOffset.UtcNow.ToString(format: "O", formatProvider: CultureInfo.InvariantCulture), process.Id.ToString(provider: CultureInfo.InvariantCulture), ProcessInspection.StartTicks(processId: process.Id).ToString(provider: CultureInfo.InvariantCulture)]);
         }
         // Read as lane a, they rank behind lane b despite being older; read as lanes of their own (never served), they would not.
         using var other = await Take(holder: "b one");
@@ -482,12 +491,12 @@ public sealed class CliLeaseTests : IDisposable {
         Assert.Equal(expected: 0, actual: await CliRoot.InvokeAsync(args: ["lease", "build", "--holder", "agents-slim", "--", .. args], root: command));
         Assert.Equal(expected: 6, actual: asked.Count);
         Assert.Equal(expected: ("lease heavy agents-slim", false, true, false), actual: (asked[0].Step, asked[0].Device, asked[0].Heavy, asked[0].Held));
-        Assert.Equal(expected: [HostStartKind.HeavySuite, HostStartKind.HeavySuite, HostStartKind.WindowedWorld, HostStartKind.WindowedWorld, HostStartKind.Step, HostStartKind.Step], actual: asked.Select(item => item.Kind).ToArray());
+        Assert.Equal(expected: [HostStartKind.HeavySuite, HostStartKind.HeavySuite, HostStartKind.WindowedWorld, HostStartKind.WindowedWorld, HostStartKind.Step, HostStartKind.Step], actual: asked.Select(selector: item => item.Kind).ToArray());
         Assert.InRange(actual: asked[0].Bound!.Value, low: TimeSpan.FromSeconds(seconds: 50), high: TimeSpan.FromSeconds(seconds: 60));
         Assert.Equal(expected: ("lease gpu agents-slim", true, false, false, TimeSpan.Zero), actual: (asked[2].Step, asked[2].Device, asked[2].Heavy, asked[2].Held, asked[2].Bound!.Value));
         Assert.Equal(expected: (true, false, true), actual: (asked[3].Device, asked[3].Heavy, asked[3].Held));
-        Assert.Equal(expected: [false, true, false, true, false, true], actual: asked.Select(item => item.Reserve).ToArray());
-        Assert.All(asked.Where(item => item.Reserve), item => Assert.Equal(TimeSpan.Zero, item.Bound));
+        Assert.Equal(expected: [false, true, false, true, false, true], actual: asked.Select(selector: item => item.Reserve).ToArray());
+        Assert.All(asked.Where(predicate: item => item.Reserve), item => Assert.Equal(TimeSpan.Zero, item.Bound));
 
         refuse = true;
         var marker = Path.Combine(path1: m_root, path2: "ran");
@@ -497,6 +506,7 @@ public sealed class CliLeaseTests : IDisposable {
         Assert.False(condition: Directory.Exists(path: marker));
         Assert.False(condition: Directory.Exists(path: Path.Combine(path1: m_root, path2: "gpu")));
         var admissions = asked.Count;
+
         Assert.Equal(expected: 2, actual: await CliRoot.InvokeAsync(args: ["lease", "gpu", "--holder", "agents-slim", "--kind", "99", "--", .. touch], root: command));
         Assert.Equal(expected: admissions, actual: asked.Count);
     }
@@ -535,16 +545,14 @@ public sealed class CliLeaseTests : IDisposable {
     private static bool Self(int pid, long ticks) {
         using var process = Process.GetCurrentProcess();
 
-        return ((pid == process.Id) && (ticks == process.StartTime.ToUniversalTime().Ticks));
+        return ((pid == process.Id) && (ticks == ProcessInspection.StartTicks(processId: process.Id)));
     }
-
     // Rewrites a lease this process holds so its holder file names another process: this process's id with other start ticks.
     private void Impersonate(string directory, string holder) {
         using var process = Process.GetCurrentProcess();
 
-        File.WriteAllLines(path: Path.Combine(path1: m_root, path2: directory, path3: "holder"), contents: [holder, DateTimeOffset.UtcNow.ToString(format: "O", formatProvider: CultureInfo.InvariantCulture), process.Id.ToString(provider: CultureInfo.InvariantCulture), (process.StartTime.ToUniversalTime().Ticks + 1).ToString(provider: CultureInfo.InvariantCulture)]);
+        File.WriteAllLines(path: Path.Combine(path1: m_root, path2: directory, path3: "holder"), contents: [holder, DateTimeOffset.UtcNow.ToString(format: "O", formatProvider: CultureInfo.InvariantCulture), process.Id.ToString(provider: CultureInfo.InvariantCulture), (ProcessInspection.StartTicks(processId: process.Id) + 1).ToString(provider: CultureInfo.InvariantCulture)]);
     }
-
     private Task<CliLease> Take(string name = "gpu", TimeSpan wait = default, TimeProvider? clock = null, string holder = "agents-slim") => CliLease.AcquireAsync(checkout: m_root, root: m_root, name: name, holder: holder, wait: wait, clock: (clock ?? TimeProvider.System), cancellationToken: Token);
 
     public void Dispose() {

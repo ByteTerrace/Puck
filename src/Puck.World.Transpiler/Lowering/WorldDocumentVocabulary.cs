@@ -83,8 +83,20 @@ public sealed class WorldDocumentVocabulary(WorldConstructTable? constructs = nu
             value = WorldShadeLowering.Lower(expression: expression, scope: scope);
             return true;
         }
+        if ((DocumentLowering.MemberContext(scope: scope) is Type spatialType) && (spatialType == typeof(Puck.SignedDistance.SdfSpatialDefinition))) {
+            value = WorldShadeLowering.LowerSpatial(expression: expression, scope: scope);
+            return true;
+        }
         if (expression is CallExpressionNode { Name: "scatterPoints" } sampled) {
             value = WorldDocumentSampling.Scatter(call: sampled, scope: scope);
+            return true;
+        }
+        if (expression is CallExpressionNode { Name: "blueNoisePoints" } blue2D) {
+            value = WorldDocumentSampling.BlueNoise2D(call: blue2D, scope: scope);
+            return true;
+        }
+        if (expression is CallExpressionNode { Name: "blueNoisePoints3D" } blue3D) {
+            value = WorldDocumentSampling.BlueNoise3D(call: blue3D, scope: scope);
             return true;
         }
         if (fieldKey == "hash") {

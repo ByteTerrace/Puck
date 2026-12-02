@@ -1281,7 +1281,7 @@ public sealed class GpuResidencyLawTests {
     // A staged region's ring holds only what its slots stage: it starts at the floor, grows past a flush it has no room
     // for while the blocks of the ring it replaced stay readable until their slots release them, shrinks when it holds
     // more than four times what its live blocks take, and is released once idle. A staged region shrinks to a smaller
-    // destination, keeping its leading bytes, dropping a carry a grow owed and owing every word of its new size.
+    // destination, keeping its leading bytes and any carry the prior destination owed below the shrunk size.
     [Fact]
     public void AStagedRegionShrinksAndGivesBackStagingItNoLongerNeeds() {
         const long Bytes = (64L << 20);
@@ -1353,15 +1353,15 @@ public sealed class GpuResidencyLawTests {
 
         var replaced = Assert.IsAssignableFrom<IGpuBuffer>(@object: region.Shrink(byteCount: (Bytes / 2L)));
 
-        Assert.False(condition: region.OwesCarry);
+        Assert.True(condition: region.OwesCarry);
         Assert.Equal(expected: (2UL * ((ulong)Bytes)), actual: replaced.SizeBytes);
         Assert.Equal(expected: (Bytes / 2L), actual: region.ByteCount);
         Assert.Equal(expected: ((ulong)(Bytes / 2L)), actual: region.Buffer(slot: 0).SizeBytes);
         Assert.True(condition: region.ContentsAt(length: 4, offset: 400).SequenceEqual(other: new byte[] { 1, 2, 3, 4 }));
         Assert.True(condition: region.OwesCopy);
-        // The whole new size stages into a ring that holds it.
+        // Only the dirty bytes below the shrunk size stage into a ring of the floor.
         region.Flush(slot: 1);
-        Assert.Equal(expected: ((2UL * Reserve) + ((ulong)(Bytes / 2L))), actual: region.OwnedBytes.HostVisible);
+        Assert.Equal(expected: ((2UL * Reserve) + floor), actual: region.OwnedBytes.HostVisible);
         carried.Dispose();
         replaced.Dispose();
     }

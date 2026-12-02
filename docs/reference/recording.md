@@ -8,8 +8,12 @@ and audio-source factories, muxing what lands into a hand-rolled deterministic
 Matroska/WebM container. The document is the primitive that lives above any
 one game: a host can drive the same shape from a window or a headless render.
 `Puck.World` composes native capture in its windowed presentation through
-`capture.start/status/stop`, loading `--recording` or the shipped default
-document. Deterministic session recording and playback use `replay.*`.
+`capture.start/status/stop`, loading `--recording` or the shipped clean
+`Assets/recordings/default.recording.json` (`Assets/recordings/showcase.recording.json`
+supplies a `Sim`-clock clean preset, and `capture.start` accepts
+`[<path>] [document <config>] [clock wall|sim] [clean]`, engaging tick lockstep for
+the duration of a `Sim` capture and restoring prior pacing on `capture.stop`).
+Deterministic session recording and playback use `replay.*`.
 
 Everything that talks to real hardware—Media Foundation's encoder ladder,
 WASAPI loopback and microphone capture—lives outside this project, behind

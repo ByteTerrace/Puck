@@ -1696,5 +1696,50 @@
         "Absolute": ""
       }
     ]
+  },
+  {
+    "Id": "sampling.lattice-noise-and-progressive-blue-noise",
+    "Tier": "Default",
+    "Members": [
+      { "Type": "Puck.Maths.Pcg3dLatticeNoise", "Name": "LatticeNoise3" },
+      { "Type": "Puck.Maths.Pcg3dLatticeNoise", "Name": "Hash01" },
+      { "Type": "Puck.Maths.ProgressiveBlueNoiseSample2D", "Name": ".ctor" },
+      { "Type": "Puck.Maths.ProgressiveBlueNoiseSample2D", "Name": "X" },
+      { "Type": "Puck.Maths.ProgressiveBlueNoiseSample2D", "Name": "Z" },
+      { "Type": "Puck.Maths.ProgressiveBlueNoiseSample2D", "Name": "Rank" },
+      { "Type": "Puck.Maths.ProgressiveBlueNoiseSample2D", "Name": "CanonicalId" },
+      { "Type": "Puck.Maths.ProgressiveBlueNoiseSample2D", "Name": "Hash" },
+      { "Type": "Puck.Maths.ProgressiveBlueNoiseSample3D", "Name": ".ctor" },
+      { "Type": "Puck.Maths.ProgressiveBlueNoiseSample3D", "Name": "Position" },
+      { "Type": "Puck.Maths.ProgressiveBlueNoiseSample3D", "Name": "Rank" },
+      { "Type": "Puck.Maths.ProgressiveBlueNoiseSample3D", "Name": "CanonicalId" },
+      { "Type": "Puck.Maths.ProgressiveBlueNoiseSample3D", "Name": "Hash" },
+      { "Type": "Puck.Maths.ProgressiveBlueNoise", "Name": "PointsPerTile2D" },
+      { "Type": "Puck.Maths.ProgressiveBlueNoise", "Name": "MacroScale2D" },
+      { "Type": "Puck.Maths.ProgressiveBlueNoise", "Name": "PointsPerTile3D" },
+      { "Type": "Puck.Maths.ProgressiveBlueNoise", "Name": "MacroScale3D" },
+      { "Type": "Puck.Maths.ProgressiveBlueNoise", "Name": "SampleRegion2D" },
+      { "Type": "Puck.Maths.ProgressiveBlueNoise", "Name": "SampleRegion3D" }
+    ],
+    "Legs": [
+      {
+        "Kind": "SharedSubstrate",
+        "Flavor": "SharedUpstream",
+        "Subject": "Pcg3dLatticeNoise.LatticeNoise3 and Hash01 across drawn points and seeds",
+        "Against": "ValueNoise3 with NoiseSeedStreamY/NoiseSeedStreamZ XOR streams and top 16 bits of Pcg3d(x,y,z).X",
+        "Shared": "Pcg3dLatticeNoise.Pcg3d and Pcg3dLatticeNoise.ValueNoise3",
+        "Citation": "LatticeNoise3 directly binds GPU NoiseSeedStreamY/Z onto ValueNoise3 while Hash01 extracts top 16 bits from Pcg3d; both invariants plus ProgressiveBlueNoise uniformity and CellSize invariance verify in this test",
+        "Absolute": ""
+      },
+      {
+        "Kind": "Structural",
+        "Flavor": "None",
+        "Subject": "ProgressiveBlueNoise 2D and 3D Wang tiles satisfy determinism, progressive rank subset monotonicity, multi-tile seam spacing floors that widen under sparse rank cutoff, and exact CellSize-invariant CanonicalId partitioning",
+        "Against": "",
+        "Shared": "",
+        "Citation": "",
+        "Absolute": ""
+      }
+    ]
   }
 ]

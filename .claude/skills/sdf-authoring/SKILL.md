@@ -1,6 +1,6 @@
 ---
 name: sdf-authoring
-description: "Authors creations: shape rows, primitives, blends, folds, palettes, paints, render lanes, rigs, bake work and bytes, creation stats. Use to sculpt or fix a part. Grammar: puck-dsl; GPU: rendering."
+description: "Authors creations: shape rows, primitives, blends, folds, palettes, paints, rigs, shape budget, per-stamp limits, scope refusals, creation stats. Use to sculpt or fix a part. Grammar: puck-dsl."
 ---
 
 # Authoring a Puck creation
@@ -82,6 +82,12 @@ decompile once to import a hand-authored JSON document, then edit the `.puck`.
 
 ## The loop
 
+After every shape edit, run `puck creation stats --world <file>.puck --prototype
+<id>` before anything else, then `puck compile --validate`: `creation stats` is
+the default check, and it alone shows the shape and scope counts, the per-stamp
+limits, the bake work and the refusals that emission and contact construction
+raise ([Authoring in `.puck`](#authoring-in-puck)).
+
 A world booted with `--world <file>.puck` transpiles in memory
 (`PuckWorldLoader`), and authoring against that live process needs no restart.
 The lead drives the live World; a lane writes the edit, checks it offline (above)
@@ -134,7 +140,7 @@ from what you want the surface to *do*:
 | An organic wobble over the whole form | `warp` | a bounded sine warp of the point, each axis driven by the next |
 | Fine even relief: dimples, corrugation, a hammered skin | `displace` | a sine product added to the field, real geometry |
 | A rounded slab, a stadium, a capsule from any primitive | `elongate` | the cross-section swept over a box of half-extents, 1-Lipschitz |
-| Scattered, tumbled, recoloured copies | a `jitter` fold | a hashed repeat; render only |
+| Scattered, tumbled, recoloured copies | a `jitter` fold | a hashed repeat; on a solid placement it collides as drawn (`SdfJitterContactField`); a streamed placement-scale scatter is a placement's `scatter` block instead |
 | A form clothed in small parts: a leafy clump, a tuft | a `for` over points on it, in a creation placed many times | whole parts posed to the surface, one bake however many copies; a jitter clipped to a hull cuts its copies flush ([composition](references/composition.md#domain-folds)) |
 | Self-similar shells, a Droste zoom | a `logSphere` fold | render only |
 | Softened edges | `rounding` (curved) or `chamfer` (45° bevel) | never both on one shape |

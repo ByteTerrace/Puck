@@ -83,6 +83,7 @@ public static class ShapeEmission {
         var ownScope = (
             (!inScope && ((dilate != 0f) || (onion != 0f) || (panel is not null) || ShapePointOps.NeedsScope(shape: shape))) ||
             (shape.Displace is { Noise: true }) ||
+            ShapeDomainOps.HasBoundedJitter(domain: shape.Domain) ||
             ShapeScope.IsPopOnly(blend: blend)
         );
 
@@ -115,6 +116,29 @@ public static class ShapeEmission {
                     cells.Randomness
                 );
             }
+            if (shape.Domain is { Count: > 0 } ops) {
+                for (var i = 0; (i < ops.Count); i++) {
+                    if (ops[i] is ShapeDomainOp.Jitter { IsUnbounded: false } boundedJitter) {
+                        var prefix = new ShapeDomainOp[i];
+
+                        for (var j = 0; (j < i); j++) {
+                            prefix[j] = ops[j];
+                        }
+
+                        var clampedSpacing = SdfDerivedLanes.RepeatSpacing(spacing: boundedJitter.Spacing.Value);
+                        var clipHalf = ((boundedJitter.Limit!.Value + new Vector3(value: 0.5f)) * clampedSpacing);
+                        var clipChain = ShapeDomainOps.Apply(
+                            chain: frame.Prefix(builder: builder),
+                            domain: prefix,
+                            subject: shape.Position
+                        );
+
+                        _ = clipChain
+                            .Translate(offset: (boundedJitter.Origin?.Value ?? Vector3.Zero))
+                            .Box(halfExtents: clipHalf, round: 0f, material: material, blend: SdfBlendOp.Intersection);
+                    }
+                }
+            }
             _ = builder.PopField();
         } else {
             var unscoped = AppendPrimitive(
@@ -135,7 +159,7 @@ public static class ShapeEmission {
         if (shape.LightsAs is ShapeLightForm.Face) { frame.EmitterFace(builder: builder, material: material, shape: shape); }
         if (!inScope && (shape.Trims is { Count: > 0 } trims)) {
             foreach (var trim in trims) {
-                EmitTrim(builder: builder, frame: in frame, shapes: shapes, shape: shape, trim: trim);
+                EmitTrim(builder: builder, frame: in frame, shape: shape, shapes: shapes, trim: trim);
             }
         }
     }
@@ -203,8 +227,9 @@ public static class ShapeEmission {
         var relief = frame.Relief(builder: builder, shape: shape);
         var amplitude = (displace.Amplitude * frame.FacetScale);
         var frequency = (displace.Frequency.Value / frame.FacetScale);
-        _ = displace.Noise ? relief.NoiseDisplace(frequency: frequency, amplitude: amplitude)
-            : relief.Displace(frequency: frequency, amplitude: amplitude);
+
+        _ = (displace.Noise ? relief.NoiseDisplace(frequency: frequency, amplitude: amplitude)
+            : relief.Displace(amplitude: amplitude, frequency: frequency));
     }
     // The panel copy: the same primitive on a chain of its own (the plate's emission may leave a persistent Scale op
     // behind), offset and eroded as ShapePanelDocument.Resolve places it and composed against the plate inside the

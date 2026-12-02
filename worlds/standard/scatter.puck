@@ -1,0 +1,124 @@
+// Generic procedural scatter library: bounds, weighted prototype variants, planar/radial/volumetric streaming
+// templates, and terrain-band density helpers shared with `terrain.puck` surface shading.
+//
+//   import "../standard/scatter"
+
+import "terrain"
+
+// Axis-aligned world bounds record `{ min, max }` accepted by planar and volumetric scatter blocks.
+function scatterBounds(min, max) = { min: min, max: max }
+
+// Weighted prototype variant entry accepted in a scatter block's `variants` list, with optional per-variant scale
+// range and zero-bake palette `materialOffset`.
+function scatterVariant(prototype, weight = 1, scaleRange = [1, 1], materialOffset = 0) = {
+  prototypeId: prototype
+  weight: weight
+  scaleMin: scaleRange[0]
+  scaleMax: scaleRange[1]
+  materialOffset: materialOffset
+}
+
+// A seeded number in [0, 1) for the sample a scatter program is evaluating: one hash of the sample's id and its
+// placement's seed, offset by `stream`, so each stream (a scale, a yaw, a palette pick) draws independently and the
+// authority and every presentation draw the same value.
+function scatterRandom(stream = 0) = unit(hash(xor(sample.cellId, quantize([stream, 0, 0]))).x)
+
+// Evaluates a `terrainBand` record (slope, periodic altitude, curvature, and breakup) as a spatial density mask in
+// [0, 1], matching `terrainMaterial` so placement and ground appearance share one authored rule.
+function terrainBandScatterDensity(band, breakup = terrainBreakup, slope = surface.slope, altitude = surface.altitude, curvature = surface.curvature, position = surface.position, footprint = surface.footprint) = terrainBandMask(
+  band,
+  slope,
+  altitude,
+  curvature,
+  position,
+  breakup,
+  footprint
+)
+
+// Emits a planar surface- or slab-following procedural scatter block inside a placement.
+template groundScatter(bounds, minSpacing, cellSize = 32, streamRadius = 96, program = { density: 1 }, variants = [], alignToSurface = 0.5, randomYaw = 360, maxTiltDegrees = 0, thinFrom = 0, thinTo = 0, seed = 0, stateTable = "", maxPerCell = 256) {
+  scatter {
+    domain: Planar
+    bounds: bounds
+    minSpacing: minSpacing
+    cellSize: cellSize
+    streamRadius: streamRadius
+    alignToSurface: alignToSurface
+    randomYaw: randomYaw
+    maxTiltDegrees: maxTiltDegrees
+    maxPerCell: maxPerCell
+    if thinTo > 0 {
+      thinFrom: thinFrom
+      thinTo: thinTo
+    }
+    if seed != 0 {
+      seed: seed
+    }
+    if stateTable != "" {
+      stateTable: stateTable
+    }
+    if length(variants) > 0 {
+      variants: variants
+    }
+    program: program
+  }
+}
+
+// Emits a spherical/radial procedural scatter block (for moons and round bodies) inside a placement.
+template radialScatter(radius, minSpacing, altitudeMin = -4, altitudeMax = 12, cellSize = 32, streamRadius = 96, program = { density: 1 }, variants = [], alignToSurface = 1, randomYaw = 360, maxTiltDegrees = 0, thinFrom = 0, thinTo = 0, seed = 0, stateTable = "", maxPerCell = 256) {
+  scatter {
+    domain: Radial
+    radius: radius
+    altitudeMin: altitudeMin
+    altitudeMax: altitudeMax
+    minSpacing: minSpacing
+    cellSize: cellSize
+    streamRadius: streamRadius
+    alignToSurface: alignToSurface
+    randomYaw: randomYaw
+    maxTiltDegrees: maxTiltDegrees
+    maxPerCell: maxPerCell
+    if thinTo > 0 {
+      thinFrom: thinFrom
+      thinTo: thinTo
+    }
+    if seed != 0 {
+      seed: seed
+    }
+    if stateTable != "" {
+      stateTable: stateTable
+    }
+    if length(variants) > 0 {
+      variants: variants
+    }
+    program: program
+  }
+}
+
+// Emits a full 3D volumetric progressive blue-noise scatter block inside a placement.
+template volumeScatter(bounds, minSpacing, cellSize = 32, streamRadius = 96, program = { density: 1 }, variants = [], randomYaw = 360, maxTiltDegrees = 0, thinFrom = 0, thinTo = 0, seed = 0, stateTable = "", maxPerCell = 256) {
+  scatter {
+    domain: Volumetric
+    bounds: bounds
+    minSpacing: minSpacing
+    cellSize: cellSize
+    streamRadius: streamRadius
+    randomYaw: randomYaw
+    maxTiltDegrees: maxTiltDegrees
+    maxPerCell: maxPerCell
+    if thinTo > 0 {
+      thinFrom: thinFrom
+      thinTo: thinTo
+    }
+    if seed != 0 {
+      seed: seed
+    }
+    if stateTable != "" {
+      stateTable: stateTable
+    }
+    if length(variants) > 0 {
+      variants: variants
+    }
+    program: program
+  }
+}

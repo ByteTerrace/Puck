@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using Puck.Machines;
 
 namespace Puck.AdvancedGamingBrick.Post;
@@ -50,6 +51,112 @@ internal sealed class BundledFirmwareStage : IPostStage<PostContext> {
             expected: [0, 0, 0, 0, 0, 255, 0, 0, 0, 1, 0, 0, 0, 0],
             detail: "ObjAffineSet quarter turn with stride four"
         );
+    }
+    private static void CheckCalleeSavedRegisters(bool thumb) {
+        using var core = new AdvancedGamingBrickCore(configuration: AgbFirmware.CreateConfiguration(
+            bootMode: MachineBootMode.Fast,
+            cartridgeRom: CreateCalleeProbeRom()
+        ));
+        var machine = core.Instance.Machine;
+
+        for (var index = 0; (index < 16); ++index) {
+            machine.Bus.Write8(
+                access: BusAccessType.NonSequential,
+                address: (FirmwareSwiProbe.Source + ((uint)index)),
+                value: ((byte)(index + 1))
+            );
+        }
+        foreach (var (number, r0, r1, r2) in new (byte, uint, uint, uint)[] {
+            (0x06, 100u, 7u, 0u),
+            (0x09, 0x2000u, 0u, 0u),
+            (0x0A, 1u, 2u, 0u),
+            (0x0B, FirmwareSwiProbe.Source, FirmwareSwiProbe.Destination, 4u),
+        }) {
+            var entry = ((AdvancedGamingBrickMachine.CartridgeEntryPoint + ((uint)(number * 64))) + (thumb
+                ? 4096u
+                : 0u));
+            var swiSite = (thumb
+                ? (entry + 0x20u)
+                : entry);
+            var returnAddress = (thumb
+                ? (entry + 0x22u)
+                : (entry + 4u));
+            var expectedCpsr = (thumb
+                ? 0x3Fu
+                : 0x1Fu);
+
+            machine.Cpu.SetupDirectBoot(entryPoint: entry);
+            if (thumb) {
+                for (var step = 0; ((step < 16) && (machine.Cpu.GetRegister(index: 15) != swiSite)); ++step) {
+                    machine.Step();
+                }
+                FirmwareSwiProbe.Require(
+                    condition: ((machine.Cpu.GetRegister(index: 15) == swiSite) && ((machine.Cpu.Cpsr & 0x3Fu) == expectedCpsr)),
+                    detail: $"Thumb SWI {number:X2} callee-saved probe failed to enter Thumb stub"
+                );
+            }
+            machine.Cpu.SetRegister(
+                index: 0,
+                value: r0
+            );
+            machine.Cpu.SetRegister(
+                index: 1,
+                value: r1
+            );
+            machine.Cpu.SetRegister(
+                index: 2,
+                value: r2
+            );
+            machine.Cpu.SetRegister(
+                index: 3,
+                value: 0x33330003u
+            );
+            for (var register = 4; (register <= 12); ++register) {
+                machine.Cpu.SetRegister(
+                    index: register,
+                    value: 0xCAFE0000u | ((uint)register)
+                );
+            }
+            machine.Cpu.SetRegister(
+                index: 14,
+                value: 0x08DEAD0Eu
+            );
+
+            var returned = false;
+
+            for (var step = 0; (step < 20_000); ++step) {
+                machine.Step();
+                if (machine.Cpu.GetRegister(index: 15) == returnAddress) {
+                    returned = true;
+                    break;
+                }
+            }
+            FirmwareSwiProbe.Require(
+                condition: returned,
+                detail: $"SWI {number:X2} (Thumb={thumb}) did not return to caller"
+            );
+            FirmwareSwiProbe.Require(
+                condition: ((machine.Cpu.Cpsr & 0x3Fu) == expectedCpsr),
+                detail: $"SWI {number:X2} (Thumb={thumb}) altered caller CPSR mode/state: 0x{machine.Cpu.Cpsr:X8}"
+            );
+            FirmwareSwiProbe.Require(
+                condition: (machine.Cpu.GetRegister(index: 13) == 0x03007F00u),
+                detail: $"SWI {number:X2} (Thumb={thumb}) unbalanced SP_sys: 0x{machine.Cpu.GetRegister(index: 13):X8}"
+            );
+            FirmwareSwiProbe.Require(
+                condition: (machine.Cpu.GetRegister(index: 14) == 0x08DEAD0Eu),
+                detail: $"SWI {number:X2} (Thumb={thumb}) altered LR_sys: 0x{machine.Cpu.GetRegister(index: 14):X8}"
+            );
+            for (var register = 4; (register <= 12); ++register) {
+                var expected = 0xCAFE0000u | ((uint)register);
+                var actual = machine.Cpu.GetRegister(index: register);
+
+                FirmwareSwiProbe.Require(
+                    condition: (actual == expected),
+                    detail: $"SWI {number:X2} (Thumb={thumb}) clobbered r{register}: got 0x{actual:X8}, expected 0x{expected:X8}"
+                );
+            }
+        }
     }
     private static void CheckCompression(bool thumb) {
         foreach (var (number, source, expected, vram) in new (byte, byte[], byte[], bool)[] {
@@ -219,6 +326,26 @@ internal sealed class BundledFirmwareStage : IPostStage<PostContext> {
                 detail: $"sqrt({input}) mismatch"
             );
         }
+        foreach (var (tangent, expected, tolerance) in new (int, int, int)[] {
+            (0, 0, 0),
+            (0x4000, 0x2000, 0),
+            (-0x4000, -0x2000, 0),
+            (0x2000, 0x12E4, 1),
+            (-0x2000, -0x12E4, 1),
+            (0x7FFF, 0x2D1C, 1),
+        }) {
+            using var core = FirmwareSwiProbe.Run(
+                number: 9,
+                thumb: thumb,
+                r0: unchecked((uint)tangent)
+            );
+            var actual = unchecked((int)core.Instance.Machine.Cpu.GetRegister(index: 0));
+
+            FirmwareSwiProbe.Require(
+                condition: (Math.Abs(value: (actual - expected)) <= tolerance),
+                detail: $"ArcTan(0x{tangent:X}) mismatch: got {actual} (0x{actual:X}), expected {expected} +/- {tolerance}"
+            );
+        }
         foreach (var (x, y, expected) in new (uint, uint, uint)[] { (1, 0, 0), (0, 1, 0x4000), (uint.MaxValue, 0, 0x8000), (0, uint.MaxValue, 0xC000), (1, 1, 0x2000) }) {
             using var core = FirmwareSwiProbe.Run(
                 number: 10,
@@ -232,6 +359,20 @@ internal sealed class BundledFirmwareStage : IPostStage<PostContext> {
                 detail: $"ArcTan2({x},{y}) mismatch"
             );
         }
+        foreach (var (x, y, expected) in new (int, int, int)[] { (1, 2, 0x2D1C), (-2, 1, 0x6D1C), (-1, -2, 0xAD1C), (2, -1, 0xED1C) }) {
+            using var core = FirmwareSwiProbe.Run(
+                number: 10,
+                thumb: thumb,
+                r0: unchecked((uint)x),
+                r1: unchecked((uint)y)
+            );
+            var actual = ((int)core.Instance.Machine.Cpu.GetRegister(index: 0));
+
+            FirmwareSwiProbe.Require(
+                condition: (Math.Abs(value: (actual - expected)) <= 2),
+                detail: $"ArcTan2({x},{y}) mismatch: got 0x{actual:X4}, expected 0x{expected:X4} +/- 2"
+            );
+        }
         using var checksum = FirmwareSwiProbe.Run(
             number: 13,
             thumb: thumb
@@ -240,6 +381,70 @@ internal sealed class BundledFirmwareStage : IPostStage<PostContext> {
         FirmwareSwiProbe.Require(
             condition: (checksum.Instance.Machine.Cpu.GetRegister(index: 0) == 0xBAAE187F),
             detail: "BIOS compatibility checksum mismatch"
+        );
+    }
+    private static void CheckNestedSwiInIrq(bool thumb) {
+        using var core = FirmwareSwiProbe.Run(
+            number: 5,
+            thumb: thumb,
+            setup: static machine => {
+                // Inside VBlankIntrWait (SWI 5), the user IRQ handler calls SWI 6 (Div)
+                // to verify the 4-word SP_svc frame handles nested SWIs without colliding
+                // with SP_irq.
+                uint[] handler = [
+                    0xE92D4001, 0xE3A00064, 0xE3A01007, 0xEF060000, 0xE59F2024, 0xE5820000,
+                    0xE8BD4001, 0xE59F201C, 0xE3A01001, 0xE1C210B0, 0xE59F2014, 0xE1D210B0,
+                    0xE3811001, 0xE1C210B0, 0xE12FFF1E,
+                    FirmwareSwiProbe.Destination, AgbAddresses.InterruptFlags, 0x03007FF8,
+                ];
+
+                for (var index = 0; (index < handler.Length); ++index) {
+                    machine.Bus.Write32(
+                        address: (0x03007000 + ((uint)(index * 4))),
+                        value: handler[index],
+                        access: BusAccessType.NonSequential
+                    );
+                }
+                machine.Bus.Write32(
+                    access: BusAccessType.NonSequential,
+                    address: FirmwareSwiProbe.Destination,
+                    value: 0
+                );
+                machine.Bus.Write32(
+                    access: BusAccessType.NonSequential,
+                    address: AgbAddresses.BiosInterruptVector,
+                    value: 0x03007000
+                );
+                machine.Bus.Write16(
+                    access: BusAccessType.NonSequential,
+                    address: AgbAddresses.DisplayStatus,
+                    value: 8
+                );
+                machine.Bus.Write16(
+                    access: BusAccessType.NonSequential,
+                    address: AgbAddresses.InterruptEnable,
+                    value: 1
+                );
+                machine.Bus.Write16(
+                    access: BusAccessType.NonSequential,
+                    address: AgbAddresses.InterruptMasterEnable,
+                    value: 1
+                );
+            }
+        );
+
+        FirmwareSwiProbe.Require(
+            condition: (core.Instance.Machine.Bus.Read32(
+                access: BusAccessType.NonSequential,
+                address: FirmwareSwiProbe.Destination
+            ) == 14),
+            detail: "nested SWI inside IRQ did not produce expected quotient"
+        );
+        FirmwareSwiProbe.Require(
+            condition: ((core.Instance.Machine.Cpu.Cpsr & 0x3F) == (thumb
+                ? 0x3Fu
+                : 0x1Fu)),
+            detail: "nested SWI inside IRQ lost caller execution mode"
         );
     }
     private static void CheckSound(bool thumb) {
@@ -407,6 +612,46 @@ internal sealed class BundledFirmwareStage : IPostStage<PostContext> {
             detail: "IntrWait did not consume only the requested pending bit"
         );
     }
+    private static byte[] CreateCalleeProbeRom() {
+        var rom = new byte[8192];
+
+        for (var number = 0; (number <= 0x2A); ++number) {
+            var arm = (number * 64);
+
+            BinaryPrimitives.WriteUInt32LittleEndian(
+                destination: rom.AsSpan(start: arm),
+                value: 0xEF000000u | (((uint)number) << 16)
+            );
+            BinaryPrimitives.WriteUInt32LittleEndian(
+                destination: rom.AsSpan(start: (arm + 4)),
+                value: 0xEAFFFFFEu
+            );
+
+            var thumb = (arm + 4096);
+
+            BinaryPrimitives.WriteUInt32LittleEndian(
+                destination: rom.AsSpan(start: thumb),
+                value: 0xE59FC000u
+            );
+            BinaryPrimitives.WriteUInt32LittleEndian(
+                destination: rom.AsSpan(start: (thumb + 4)),
+                value: 0xE12FFF1Cu
+            );
+            BinaryPrimitives.WriteUInt32LittleEndian(
+                destination: rom.AsSpan(start: (thumb + 8)),
+                value: ((AdvancedGamingBrickMachine.CartridgeEntryPoint + ((uint)thumb)) + 0x21u)
+            );
+            BinaryPrimitives.WriteUInt16LittleEndian(
+                destination: rom.AsSpan(start: (thumb + 0x20)),
+                value: ((ushort)(0xDF00 | number))
+            );
+            BinaryPrimitives.WriteUInt16LittleEndian(
+                destination: rom.AsSpan(start: (thumb + 0x22)),
+                value: 0xE7FE
+            );
+        }
+        return rom;
+    }
 
     public PostStageOutcome Run(PostContext context) {
         try {
@@ -420,8 +665,10 @@ internal sealed class BundledFirmwareStage : IPostStage<PostContext> {
                 CheckAffine(thumb: thumb);
                 CheckSound(thumb: thumb);
                 CheckIrqWait(thumb: thumb);
+                CheckCalleeSavedRegisters(thumb: thumb);
+                CheckNestedSwiInIrq(thumb: thumb);
             }
-            return PostStageOutcome.Pass(detail: "bundled image identity/copy isolation and fast-mode firmware retention; ARM and Thumb vectors for division, square root, angles, checksum, CpuSet/FastSet, LZ/RL/differential/Huffman decode, bit unpack, affine transforms, sound initialization/bias/MIDI octave and pending/VBlank interrupt waits; real IRQ dispatch and return; functional smoke only, not retail timing or full sound/multiboot conformance");
+            return PostStageOutcome.Pass(detail: "bundled image identity/copy isolation and fast-mode firmware retention; ARM and Thumb vectors for division, square root, ArcTan/ArcTan2 octants, checksum, CpuSet/FastSet, LZ/RL/differential/Huffman decode, bit unpack, affine transforms, sound initialization/bias/MIDI octave, pending/VBlank interrupt waits, callee-saved r4-r12 preservation, and nested SWI in IRQ; real IRQ dispatch and return; functional smoke only, not retail timing or full sound/multiboot conformance");
         } catch (InvalidOperationException exception) {
             return PostStageOutcome.Fail(detail: exception.Message);
         }

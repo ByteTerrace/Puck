@@ -593,6 +593,9 @@ public static partial class RuleCompiler {
             if (family.EffectiveDomain is StateDomain.Tally) {
                 throw Malformed(detail: $"folds tally '{fold.Family}', whose cells are the engine's table — read a count by key");
             }
+            if (family.EffectiveDomain is StateDomain.Window) {
+                throw Malformed(detail: $"folds window '{fold.Family}', whose cells are the engine's sliding aggregate — read its aggregate directly");
+            }
 
             var member = family.Kind;
 
@@ -705,7 +708,7 @@ public static partial class RuleCompiler {
                 operation: operation
             );
             var carrier = MatchKinds(operation, descriptor.Arity, descriptor.Signature switch {
-                ExpressionSignature.Fixed => CellKind.Fixed,
+                ExpressionSignature.Fixed or ExpressionSignature.FixedToInt => CellKind.Fixed,
                 ExpressionSignature.Int => CellKind.Int,
                 _ => fixedAt[current] ? CellKind.Fixed : null,
             });
@@ -722,6 +725,9 @@ public static partial class RuleCompiler {
             }
 
             depth -= (descriptor.Arity - 1);
+            if (descriptor.Signature == ExpressionSignature.FixedToInt) {
+                kinds[(depth - 1)] = CellKind.Int;
+            }
 
             return new CompiledExpressionToken(Operation: operation, CarrierKind: carrier);
         }

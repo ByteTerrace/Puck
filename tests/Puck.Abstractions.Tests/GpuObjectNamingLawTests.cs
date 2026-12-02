@@ -23,6 +23,7 @@ public sealed class GpuObjectNamingLawTests {
         ["IGpuBufferFactory.CreateHostVisible"] = (GpuObjectKind.Buffer, static (services, name) => _ = services.BufferFactory.CreateHostVisible(name: name, sizeBytes: 16, usage: GpuBufferUsage.Storage)),
         ["IGpuBufferFactory.CreateHostVisibleDeviceLocal"] = (GpuObjectKind.Buffer, static (services, name) => _ = services.BufferFactory.CreateHostVisibleDeviceLocal(name: name, sizeBytes: 16, usage: GpuBufferUsage.Storage)),
         ["IGpuBufferFactory.CreateHostVisible(data)"] = (GpuObjectKind.Buffer, static (services, name) => _ = services.BufferFactory.CreateHostVisible(data: new byte[16], name: name, usage: GpuBufferUsage.Vertex)),
+        ["IGpuBufferFactory.TryCreateMapped"] = (GpuObjectKind.Buffer, static (services, name) => _ = services.BufferFactory.TryCreateMapped(name: name, reservedBytes: 64UL, usage: GpuBufferUsage.Storage)),
         ["IGpuCommandPoolFactory.Create"] = (GpuObjectKind.CommandPool, static (services, name) => _ = services.CommandPoolFactory.Create(name: name)),
         ["IGpuImageFactory.Create"] = (GpuObjectKind.Image, static (services, name) => _ = services.ImageFactory.Create(format: GpuPixelFormat.R8G8B8A8Unorm, height: 4, name: name, usage: GpuImageUsage.Storage, width: 4)),
         ["IGpuImageFactory.CreateDepth"] = (GpuObjectKind.Image, static (services, name) => _ = services.ImageFactory.CreateDepth(attachment: new GpuDepthAttachment(ClearDepth: 0f, Format: GpuPixelFormat.D32Float, Load: GpuAttachmentLoad.Clear, Store: GpuAttachmentStore.Discard), height: 4, sampled: false, name: name, width: 4)),
@@ -58,7 +59,7 @@ public sealed class GpuObjectNamingLawTests {
     [Theory]
     public void NamesReachTheDeviceAtCreationThroughTheDecorators(string key) {
         var naming = new RecordingGpuObjectNaming(isEnabled: true);
-        var services = Decorated(gpu: new FakeGpuDevice(naming: naming));
+        var services = Decorated(gpu: new FakeGpuDevice(mappedBuffers: true, naming: naming));
 
         var (kind, create) = Creations()[key];
 
@@ -90,7 +91,7 @@ public sealed class GpuObjectNamingLawTests {
     [Theory]
     public void NoNameReachesTheDeviceWhenNamingIsOff(string key) {
         var naming = new RecordingGpuObjectNaming(isEnabled: false);
-        var services = Decorated(gpu: new FakeGpuDevice(naming: naming));
+        var services = Decorated(gpu: new FakeGpuDevice(mappedBuffers: true, naming: naming));
 
         Creations()[key].Create(
             arg1: services,
@@ -130,7 +131,7 @@ public sealed class GpuObjectNamingLawTests {
     [Fact]
     public void TheDefaultNameIsNeverApplied() {
         var naming = new RecordingGpuObjectNaming(isEnabled: true);
-        var services = Decorated(gpu: new FakeGpuDevice(naming: naming));
+        var services = Decorated(gpu: new FakeGpuDevice(mappedBuffers: true, naming: naming));
 
         foreach (var (_, create) in Creations().Values) {
             create(

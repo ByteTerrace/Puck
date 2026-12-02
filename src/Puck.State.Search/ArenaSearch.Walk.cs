@@ -375,6 +375,24 @@ public sealed partial class ArenaSearch {
             return SearchWork.Cursor;
         }
 
+        if (
+            (outcome == 0) &&
+            job.Judge.Scores &&
+            (job.Plan.ScoresOrdinal < 0) &&
+            !(hasScore && (((job.PassDepth - p) - 1) > 0)) &&
+            TryFoldClosedFormChance(
+                job: job,
+                totalWeight: out var closedWeight,
+                weightedSum: out var closedSum
+            )
+        ) {
+            level.ChanceSum = closedSum;
+            level.ChanceWeight = closedWeight;
+            level.Target = chance.Weights.Length;
+
+            return job.Plan.Work.Outcome;
+        }
+
         PushChanceScope(
             job: job,
             outcome: outcome

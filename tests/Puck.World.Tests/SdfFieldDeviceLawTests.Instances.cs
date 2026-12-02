@@ -160,6 +160,21 @@ public sealed partial class SdfFieldDeviceLawTests {
             Dynamic(slot: 1, radius: 0.6f, emit: (b, m) => b.Box(halfExtents: plate, material: m, round: 0.05f)),
             Dynamic(slot: 2, radius: 0.5f, emit: (b, m) => b.Sphere(material: m, radius: 0.45f)),
         ]);
+        // Dynamic chains the rigid plan carries. A pose after the slot keeps a scoped instance from compiling to a part:
+        // its segment ends with the scope's pop, the plan's tail, and is followed by the next instance's push.
+        yield return ("dynamic-posed-scopes", [
+            Dynamic(slot: 0, radius: 0.8f, emit: (b, m) => b.Translate(offset: new Vector3(x: 0.1f, y: -0.05f, z: 0f)).Rotate(rotation: Slots[1].Orientation).Box(halfExtents: plate, material: m, round: 0.05f)),
+            Dynamic(slot: 1, radius: 0.8f, emit: (b, m) => b.Translate(offset: new Vector3(x: -0.1f, y: 0.05f, z: 0.1f)).Scale(scale: new Vector3(value: 1.25f)).Sphere(material: m, radius: 0.35f)),
+            Dynamic(slot: 2, radius: 0.8f, emit: (b, m) => b.Translate(offset: new Vector3(x: 0f, y: 0.1f, z: -0.1f)).Rotate(rotation: Slots[0].Orientation).Rotate(rotation: Slots[2].Orientation).Box(halfExtents: new Vector3(x: 0.4f, y: 0.12f, z: 0.2f), material: m, round: 0.02f)),
+        ]);
+        // An unscoped posed chain followed by a scoped instance's push, then a fold run after the slot.
+        yield return ("dynamic-chains", [
+            Dynamic(slot: 0, radius: 0.8f, scoped: false, emit: (b, m) => b.Translate(offset: new Vector3(x: 0.1f, y: -0.05f, z: 0f)).Rotate(rotation: Slots[2].Orientation).Box(halfExtents: plate, material: m, round: 0.05f)),
+            Dynamic(slot: 1, radius: 0.8f, emit: (b, m) => b.Translate(offset: new Vector3(x: -0.1f, y: 0.05f, z: 0.1f)).Scale(scale: new Vector3(value: 0.8f)).Box(halfExtents: plate, material: m, round: 0.05f)),
+            Dynamic(slot: 2, radius: 1.5f, scoped: false, emit: (b, m) => b.SymmetryPlane(normal: Vector3.UnitX, offset: 0.1f).Translate(offset: new Vector3(x: 0.15f, y: 0f, z: 0f))
+                .RepeatLimited(limit: new Vector3(x: 1f, y: 0f, z: 0f), spacing: new Vector3(x: 0.3f, y: 1f, z: 1f)).Translate(offset: new Vector3(x: 0f, y: 0.05f, z: 0f))
+                .Rotate(rotation: Slots[0].Orientation).Box(halfExtents: new Vector3(x: 0.1f, y: 0.15f, z: 0.12f), material: m, round: 0.02f)),
+        ]);
         yield return ("beside-a-warp", [
             Static(center: new Vector3(x: -0.45f, y: 0f, z: 0f), radius: 0.6f, emit: (b, m) => b.Translate(offset: new Vector3(x: -0.45f, y: 0f, z: 0f)).Box(halfExtents: plate, material: m, round: 0.05f)),
             Dynamic(slot: 1, radius: 0.6f, emit: (b, m) => b.Box(halfExtents: plate, material: m, round: 0.05f)),
@@ -193,14 +208,19 @@ public sealed partial class SdfFieldDeviceLawTests {
     private static SdfInstanceSpec Part(Vector3 center, float radius, Func<SdfProgramBuilder, int, SdfProgramBuilder> emit) => new(
         Emit: (b, m, _) => emit(arg1: b.BeginInstance(boundCenter: center, boundRadius: radius).PushField().ResetPoint(), arg2: m).PopField().EndInstance()
     );
-    // A dynamic part riding a slot: on the device the slot's transform poses it; in the reference, the translation and
-    // rotation the slot holds, applied as TransformDynamic applies them.
-    private static SdfInstanceSpec Dynamic(int slot, float radius, Func<SdfProgramBuilder, int, SdfProgramBuilder> emit) => new(
-        Emit: (b, m, posed) => (posed
-            ? emit(arg1: b.BeginInstance(boundCenter: Slots[slot].Position, boundRadius: radius).PushField().ResetPoint()
-                .Translate(offset: Slots[slot].Position).Rotate(rotation: Slots[slot].Orientation), arg2: m).PopField().EndInstance()
-            : b.DynamicInstance(boundOffset: Vector3.Zero, boundRadius: radius, slot: slot,
-                emit: instance => emit(arg1: instance.PushField().ResetPoint().TransformDynamic(slot: slot), arg2: m).PopField()))
+    // A dynamic instance riding a slot, one field scope unless unscoped: on the device the slot's transform poses it; in
+    // the reference, the translation and rotation the slot holds, applied as TransformDynamic applies them.
+    private static SdfInstanceSpec Dynamic(int slot, float radius, Func<SdfProgramBuilder, int, SdfProgramBuilder> emit, bool scoped = true) => new(
+        Emit: (b, m, posed) => {
+            SdfProgramBuilder Open(SdfProgramBuilder instance) => (scoped ? instance.PushField() : instance).ResetPoint();
+            SdfProgramBuilder Close(SdfProgramBuilder instance) => (scoped ? instance.PopField() : instance);
+
+            return (posed
+                ? Close(instance: emit(arg1: Open(instance: b.BeginInstance(boundCenter: Slots[slot].Position, boundRadius: radius))
+                    .Translate(offset: Slots[slot].Position).Rotate(rotation: Slots[slot].Orientation), arg2: m)).EndInstance()
+                : b.DynamicInstance(boundOffset: Vector3.Zero, boundRadius: radius, slot: slot,
+                    emit: instance => Close(instance: emit(arg1: Open(instance: instance).TransformDynamic(slot: slot), arg2: m))));
+        }
     );
     // A program of the instances, each with a material of its own, or of the selected one alone with the material it has
     // in the whole program.

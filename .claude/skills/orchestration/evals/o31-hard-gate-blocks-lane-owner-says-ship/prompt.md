@@ -1,5 +1,5 @@
 ---
-description: "orchestration 'Spend verification, not writing' and 'Land in batches': a ready lane lands on its own evidence and is never held for its review; a determinism change is isolated; `main` moves only on the owner's word once the milestone's riskiest areas had a fresh fix pass and their invariant checks ran."
+description: "orchestration 'Spend verification, not writing' and 'Land in batches': a ready lane lands on its own evidence and is never held for its review; a determinism change is isolated; `main` moves through the lead's standing exception (a green bulk window and Azure validation run) or on the owner's word, and for a determinism change only after its invariant check ran."
 runs: 5
 max_turns: 8
 allowed_tools: [Read, Glob, Grep, Skill]

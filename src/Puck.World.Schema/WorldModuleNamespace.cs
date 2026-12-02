@@ -1243,6 +1243,22 @@ public static class WorldModuleNamespace {
             read.Leading(count: 1, kind: WorldNameKind.State);
             read.ExpressionTail(from: 1);
         }),
+        (ChannelName(spelling: RuleFacts.OddsPrefix), static read => {
+            read.Word(index: 0);
+            read.NameAt(index: 1, kind: null);
+            read.Word(index: 2);
+            read.ExpressionTail(from: 3);
+        }),
+        (ChannelName(spelling: RuleFacts.BagOddsPrefix), static read => {
+            read.Word(index: 0);
+            read.NameAt(index: 1, kind: WorldNameKind.State);
+            read.Word(index: 2);
+            read.ExpressionTail(from: 3);
+        }),
+        (ChannelName(spelling: RuleFacts.FingerprintPrefix), static read => {
+            read.Leading(count: 1, kind: WorldNameKind.State);
+            read.Words(from: 1);
+        }),
         (ChannelName(spelling: RuleFacts.MatchPrefix), static read => {
             read.Leading(count: 1, kind: WorldNameKind.Pattern);
             read.NameAt(index: 1, kind: WorldNameKind.Zone);
