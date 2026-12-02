@@ -23,7 +23,8 @@
 // lattice's; every other row is searched along its edge by a third kernel, sdf-mesh-bake-surface.comp.hlsl
 // (SDF_BAKE_SURFACE), through the edge-root search both readers lower from one definition (isa/sdf-edge-root.hlsli,
 // SdfFieldFormulas.EdgeRoot): the whole search runs there, one probe a field walk, so the host reads its root back in
-// one round trip, and the search's state stays out of the gradient kernel's registers.
+// one round trip. The search and the parts of its row that place a probe stay in workgroup memory while a probe walks,
+// so the surface kernel's walk holds no more registers than the gradient kernel's.
 //
 // Each lattice names its output base and fields in glyphs.w. Value and material planes are contiguous; after the value
 // plane, a gradient lattice's samples each write their gradient's three components, and a surface lattice's each write
@@ -42,10 +43,25 @@
 #include "../isa/sdf-edge-root.hlsli"
 #endif
 #ifdef SDF_BAKE_SURFACE
-// Each thread's search, in its workgroup's memory while a probe walks the field, so the walk keeps the gradient
-// kernel's registers rather than the search's two dozen values beside them. A thread reads and writes its own slot
-// (SV_GroupIndex) alone, so no barrier orders them.
+// Each thread's search and the parts of its row that place its probes, in its workgroup's memory while a probe walks
+// the field rather than in registers beside the walk's. A thread reads and writes its own slot (SV_GroupIndex) alone,
+// so nothing orders one thread's slot against another's. At six waves a SIMD, twelve workgroups share an RDNA WGP's
+// 128 KiB, so a workgroup's slots stay within about 10 KiB; a field more costs occupancy.
 groupshared SdfEdgeRoot sdfBakeRoots[64];
+struct SdfBakeSurfaceRow {
+    // The row's point, its edge's start, in the lattice's frame.
+    float3 Start;
+    // The edge's length, in units of the lattice's frame.
+    float Length;
+    // The translation of the slot's frame the lattice lies in, read only where Axis carries SDF_BAKE_SURFACE_FRAMED.
+    float3 Shift;
+    // The edge's axis (SDF_EDGE_ROOT_AXIS_MASK), plus SDF_BAKE_SURFACE_FRAMED where the lattice lies in a slot's frame.
+    uint Axis;
+    // The field's value at the probe walking, held from its first walk to its answer.
+    float Value;
+};
+groupshared SdfBakeSurfaceRow sdfBakeRows[64];
+#define SDF_BAKE_SURFACE_FRAMED 0x80000000u
 
 // A surface row's start moved a distance along its edge's axis: one addition to one component, as the host's search
 // moves it (SdfEdgeRoot.Search), so both readers probe the same point.
@@ -85,12 +101,10 @@ void sdfBakeSample(uint sample, uint count, uint slot) {
 #ifdef SDF_FIELD_DUAL
     if (mode != 3u) { return; }
     bool surface = ((dims.w >> 2u) & 1u) != 0u;
-    bool searched = false;
-    if (surface) { searched = any(sdfMeshBakePoints[dims.y + local] != 0.0); }
 #ifdef SDF_BAKE_SURFACE
-    if (!searched) { return; }
+    if (!surface) { return; }
 #else
-    if (searched) { return; }
+    if (surface && any(sdfMeshBakePoints[dims.y + local] != 0.0)) { return; }
 #endif
 #else
     if (mode == 3u) { return; }
@@ -100,7 +114,8 @@ void sdfBakeSample(uint sample, uint count, uint slot) {
     uint4 glyphs = passGroup.meshBakeLattices[rowBase + 4u];
     uint gridSample = local + (glyphs.z >> 1u);
     float3 cell = asfloat(cellRow.xyz);
-    float3 position;
+    float3 position = 0.0;
+#ifndef SDF_BAKE_SURFACE
     if (mode >= 2u) {
         position = sdfMeshBakePoints[sample].xyz;
     } else if (mode == 1u) {
@@ -119,6 +134,7 @@ void sdfBakeSample(uint sample, uint count, uint slot) {
         uint3 grid = uint3(gridSample % dims.x, (gridSample / dims.x) % dims.y, gridSample / (dims.x * dims.y) + plane);
         position = origin + float3(grid) * cell;
     }
+#endif
 
     uint4 poses = passGroup.meshBakeLattices[rowBase + 3u];
     sdfGlyphCell = asfloat(glyphs.x);
@@ -154,35 +170,43 @@ void sdfBakeSample(uint sample, uint count, uint slot) {
     sdfDualLocalSpacing = spacing;
     uint at = outputBase + samples + (surface ? SDF_EDGE_ROOT_ANSWER_WORDS : 3u) * local;
 #ifdef SDF_BAKE_SURFACE
+    // The row's edge and point are read once, here, and kept in workgroup memory: the compiler holds a read-only load
+    // in registers through every walk rather than load it again.
     float4 edge = sdfMeshBakePoints[dims.y + local];
+    if (all(edge == 0.0)) { return; }
     uint code = (uint)edge.w;
-    uint axis = code & SDF_EDGE_ROOT_AXIS_MASK;
     SdfEdgeRoot root = (SdfEdgeRoot)0;
     sdfEdgeRootStart(root, edge.x, edge.y, (code & SDF_EDGE_ROOT_START_MEASURED) != 0u, (code & SDF_EDGE_ROOT_END_MEASURED) != 0u);
-    float distance = sdfEdgeRootProbe(root, edge.z);
     sdfBakeRoots[slot] = root;
-    // The gradient the search keeps goes straight to the answer, so no copy of it is held through the walks.
-    meshBakeSamplesRW[at] = 0u;
-    meshBakeSamplesRW[at + 1u] = 0u;
-    meshBakeSamplesRW[at + 2u] = 0u;
+    SdfBakeSurfaceRow row;
+    row.Start = sdfMeshBakePoints[sample].xyz;
+    row.Length = edge.z;
+    row.Shift = translation;
+    row.Axis = (code & SDF_EDGE_ROOT_AXIS_MASK) | (framed ? SDF_BAKE_SURFACE_FRAMED : 0u);
+    row.Value = 0.0;
+    sdfBakeRows[slot] = row;
     float3 gradient = 0.0;
-    float value = 0.0;
     uint tap = 0u;
-    uint stencils = 0u;
     // Every probe is one walk in forward mode, or, where that walk keeps no derivatives, four more taps about it; the
-    // walks run through this loop's one call site, at most the search's probes' worth of them.
+    // walks run through this loop's one call site. The first take always keeps its probe's gradient (a final probe's is
+    // always kept, and the search's best step starts at the largest any probe's can be), so the answer's gradient words
+    // need no clearing first.
     [loop]
-    for (uint walk = 0u; walk < SDF_EDGE_ROOT_MOST_PROBES * (SDF_BAKE_GRADIENT_TAPS + 1u); walk++) {
+    for (;;) {
+        SdfEdgeRoot ahead = sdfBakeRoots[slot];
+        uint placing = sdfBakeRows[slot].Axis;
+        float3 probe = sdfBakeAlong(sdfBakeRows[slot].Start, placing & SDF_EDGE_ROOT_AXIS_MASK, sdfEdgeRootProbe(ahead, sdfBakeRows[slot].Length));
+        if ((placing & SDF_BAKE_SURFACE_FRAMED) != 0u) { probe = rotatePointByQuaternion(probe, orientation) + sdfBakeRows[slot].Shift; }
         // Sample in the field's frame, but difference along the lattice's axes for the contour.
-        float3 direction = sdfBakeTap(tap);
-        float3 probe = sdfBakeAlong(position, axis, distance);
-        if (framed) { probe = rotatePointByQuaternion(probe, orientation) + translation; }
-        if (tap != 0u) { probe += rotatePointByQuaternion(direction * spacing, orientation); }
+        if (tap != 0u) { probe += rotatePointByQuaternion(sdfBakeTap(tap) * spacing, orientation); }
         SdfHit hit = mapCore(probe, maskBase, false);
         sdfWorkSteps++;
+        // Orders this thread's workgroup-memory reads below after the walk, so the compiler reads the row back rather
+        // than forwarding what it read before the walk and holding that through it.
+        GroupMemoryBarrier();
         bool answered = false;
         if (tap == 0u) {
-            value = hit.distance;
+            sdfBakeRows[slot].Value = hit.distance;
             if (sdfFieldDualCovered) {
                 gradient = rotatePointByInverseQuaternion(hit.gradient, orientation);
                 answered = true;
@@ -191,35 +215,35 @@ void sdfBakeSample(uint sample, uint count, uint slot) {
                 tap = 1u;
             }
         } else {
-            gradient += direction * hit.distance;
+            gradient += sdfBakeTapTimes(tap, hit.distance);
             tap++;
             if (tap > SDF_BAKE_GRADIENT_TAPS) {
                 // The four taps sum to four times their spacing times the gradient.
                 gradient *= (0.25 / spacing);
-                stencils++;
+                sdfWorkGradients++;
+                tap = 0u;
                 answered = true;
             }
         }
         if (answered) {
-            tap = 0u;
+            uint axis = sdfBakeRows[slot].Axis & SDF_EDGE_ROOT_AXIS_MASK;
             SdfEdgeRoot state = sdfBakeRoots[slot];
-            precise float along = (axis == 0u) ? gradient.x : ((axis == 1u) ? gradient.y : gradient.z);
-            if (sdfEdgeRootTake(state, value, along, edge.z)) {
+            precise float slope = (axis == 0u) ? gradient.x : ((axis == 1u) ? gradient.y : gradient.z);
+            if (sdfEdgeRootTake(state, sdfBakeRows[slot].Value, slope, sdfBakeRows[slot].Length)) {
                 meshBakeSamplesRW[at] = asuint(gradient.x);
                 meshBakeSamplesRW[at + 1u] = asuint(gradient.y);
                 meshBakeSamplesRW[at + 2u] = asuint(gradient.z);
             }
-            distance = sdfEdgeRootProbe(state, edge.z);
             sdfBakeRoots[slot] = state;
-            if (state.Settled) { break; }
+            // sdfWorkSteps counts this thread's walks: the search settles within its most probes, and this bounds it
+            // should it not.
+            if (state.Settled || (sdfWorkSteps >= SDF_EDGE_ROOT_MOST_PROBES * (SDF_BAKE_GRADIENT_TAPS + 1u))) { break; }
         }
     }
     root = sdfBakeRoots[slot];
     meshBakeSamplesRW[word] = asuint(root.Value);
     meshBakeSamplesRW[at + 3u] = asuint(root.Position);
     meshBakeSamplesRW[at + 4u] = asuint(sdfEdgeRootFlags(root));
-    // Count the probes that fell back to the stencil.
-    sdfWorkGradients += stencils;
 #else
     // A surface lattice's plain sample answers as its search would: its point's value and gradient, at position zero
     // with no flags.
@@ -232,9 +256,8 @@ void sdfBakeSample(uint sample, uint count, uint slot) {
     [loop]
     for (uint tap = 0u; tap <= SDF_BAKE_GRADIENT_TAPS; tap++) {
         // Sample in the field's frame, but difference along the lattice's axes for the contour.
-        float3 direction = sdfBakeTap(tap);
         float3 probe = position;
-        if (tap != 0u) { probe += rotatePointByQuaternion(direction * spacing, orientation); }
+        if (tap != 0u) { probe += rotatePointByQuaternion(sdfBakeTap(tap) * spacing, orientation); }
         SdfHit hit = mapCore(probe, maskBase, false);
         sdfWorkSteps++;
         if (tap == 0u) {
@@ -245,7 +268,7 @@ void sdfBakeSample(uint sample, uint count, uint slot) {
                 break;
             }
         } else {
-            gradient += direction * hit.distance;
+            gradient += sdfBakeTapTimes(tap, hit.distance);
         }
     }
     // The four taps sum to four times their spacing times the gradient.
