@@ -171,10 +171,18 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         view.Residency.Retain();
 
         try {
-            await view.Residency.WaitReadyAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+            // The pass's on-demand pipelines start once the tables exist, beside the residency's up-front set: started after
+            // the residency is ready, a cold driver translates them only once the whole set is built, and the first frame
+            // waits for both in turn.
             if (OnDemandKernelsOf(context: context) is { Length: > 0 } kernels) {
+                await view.Residency.WaitTablesAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
                 Volatile.Write(location: ref m_onDemandSource, value: new OnDemandSource(Cache: context.Pipelines, Device: context.Device));
-                await view.Residency.Tables!.Pipelines.BuildOnDemandAsync(cache: context.Pipelines, device: context.Device, kernels: kernels, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+                await Task.WhenAll(
+                    view.Residency.Tables!.Pipelines.BuildOnDemandAsync(cache: context.Pipelines, device: context.Device, kernels: kernels, cancellationToken: cancellationToken),
+                    view.Residency.WaitReadyAsync(cancellationToken: cancellationToken)
+                ).ConfigureAwait(continueOnCapturedContext: false);
+            } else {
+                await view.Residency.WaitReadyAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
             }
         } catch {
             view.Residency.Release();
