@@ -90,6 +90,11 @@ public sealed partial class SdfProgramBuilder {
     /// <returns>The program builder.</returns>
     public SdfProgramBuilder NoiseDisplace(Vector3 frequency, float amplitude, int octaves = 4, float gain = 0.5f, float lacunarity = 2.0f, uint seed = 0u, IReadOnlyList<SdfReliefMask>? masks = null) {
         RequireFinite(
+            value: frequency,
+            paramName: nameof(frequency),
+            subject: "A noise frequency"
+        );
+        RequireFinite(
             value: amplitude,
             paramName: nameof(amplitude),
             subject: "A noise amplitude"
