@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 OR MIT
  * Copyright (c) 2026 ByteTerrace
- * Clean-room fixed-width integer algorithms for the public GBATEK math services.
+ * Fixed-width integer algorithms for the public GBATEK math services.
  * No original-ROM table or instruction bytes are included.
  */
 #include "puck.h"
