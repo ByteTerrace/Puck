@@ -1,0 +1,40 @@
+# Cold path wave
+
+This wave cuts what an author and a player wait for between a change and a settled frame. That means a cold boot's
+shader and pipeline work, the cold bake, and how far one edit's rebake reaches. It also asks whether the field should become one canonical expression graph.
+The owner chose it as a leap across all three machines. Each track below has one owner. Proof runs on
+`worlds/debug/gallery-root.puck` and the labs only (AGENTS.md, the quarantine).
+
+The evidence it starts from:
+
+- **A cold bake is not bound by its kernel.** The kernel is a few percent of the wall time
+  ([where a cold bake's wall time goes](field-programs/research-bake-time.md)). The rest goes to:
+  - the CPU stages, which allocate about 130 GB a cold bake and sit stopped for garbage collection about a sixth of the time;
+  - contention on the bake's own lock;
+  - floor bakes, about a quarter of the pool's work;
+  - an opening wait until every pipeline exists;
+  - a background GPU budget that starves the bake in a free-running boot.
+- **Per-creation bake specialization was measured and decided against.** It saves too little to repay its compile
+  ([field programs](field-programs.md#decided-against-for-now)). This wave does not reopen it.
+- **The RTX 2060's cold Vulkan boot waited up to 193 s on authored-shade specializations.** A warm boot hits both
+  the compile cache and the driver's pipeline cache. The 14 identities are distinct programs: one shade used with
+  different constants. On a cold boot, each Vulkan specialization took 100 to 193 s of SPIR-V compilation, because
+  each one compiles a whole views kernel, plus 9 to 22 s of pipeline creation.
+- **Bake grouping still depends on spelling** ([open items](open-items.md#bake-proportional-to-change)). That goes
+  against "ergonomic is optimal".
+
+## Tracks
+
+| Track | Owner | Outcome |
+|---|---|---|
+| `cold-shade` | RTX 2060 partner | A cold Vulkan specialization costs a fraction of what it does now, with the cost found in DXC, the compile turns or the driver. A warm boot provably runs no DXC (counted, not timed). A cold boot reaches its first frame and starts the bake without waiting for unrelated pipelines. Tier-2 shade arms carry their constants as literals. `world prepare` ships the units, so a player install's first boot runs no DXC. |
+| `bake-shape` | Steam Machine partner, lane 1 | GPU sampling takes one round trip a stage: root search and gradients run on the GPU from one source shared with `SdfSampledLattice`'s CPU root search ([the cold bake's steps](iteration.md#the-cold-bakes-steps), step 3, first candidate). |
+| `bake-pool` | Steam Machine partner, lane 2 | The bake's contouring, simplification and landing stages stop churning managed memory and contending on the bake's lock. A free-running boot's GPU budget no longer starves the bake. Stays out of the sampling path `bake-shape` reshapes. |
+| `field-ir` | Lead | A research round across Codex and Antigravity, then a synthesis, on whether the field becomes one canonical, hash-consed expression graph. The graph would be built through one door, as shade programs already are, with the GPU words, the CPU fixed-point, interval, affine and dual readings, and the single-source root search as lowerings. What it would buy: bake identity and grouping that follow meaning rather than spelling, authored field functions whose Lipschitz bound is certified automatically, and no op written twice. The build follows the synthesis, after the scatter rework that folds spatial programs into the shade IR lands. |
+| `field-small` | Lead, Claude lane | The rigid plan admits a uniform scale. The segment-merge instruction limit is re-examined. Field ops with zero amplitude emit nothing. |
+
+The Steam Machine partner first fixes the two instrument defects every reading of this wave depends on:
+- a cold route that arms at boot can never settle;
+- a summary's worst frame can read below its p99.
+
+Its remote-play defects stay queued for the networked-play work.
