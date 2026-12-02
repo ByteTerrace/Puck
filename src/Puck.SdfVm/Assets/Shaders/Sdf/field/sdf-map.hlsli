@@ -3,19 +3,21 @@
 #define FIELD_SDF_MAP_HLSLI
 // Only the mesh bake sets this, sampling one instance group's field without the segments no instance owns.
 static bool sdfMapOmitWorldSegments = false;
-// A folded rigid leaf's point: the pose before its fold run, then the run as written with the generic interpreter's
-// exact formulas (symmetry plane, repeat, limited repeat, and the translate/rotate/identity scale between them). The
-// point is a float3, or the gradient walk's SdfDual3 (SDF_FIELD_DUAL), whose formula overloads every step resolves to;
-// a malformed run answers a point of NaN either way.
+// A folded rigid leaf's point: the pose before its fold run (translate, rotate, uniform scale), then the run as written
+// with the generic interpreter's exact formulas (symmetry plane, repeat, limited repeat, and the translate/rotate/
+// identity scale between them). lanes is the extension's third vector (fold count, prefix scale, pose scale, distance
+// scale). The point is a float3, or the gradient walk's SdfDual3 (SDF_FIELD_DUAL), whose formula overloads every step
+// resolves to; a malformed run answers a point of NaN either way.
 template<typename TPoint>
-TPoint sdfRigidFoldPoint(TPoint p, uint extensionOffset, uint dataOffset) {
+TPoint sdfRigidFoldPoint(TPoint p, uint extensionOffset, uint4 lanes, uint dataOffset) {
     uint4 prefix = sdfProgramWord(extensionOffset);
     p = sdfTranslatePoint(p, asfloat(prefix.xyz));
     if ((prefix.w & SDF_RIGID_LEAF_IDENTITY_ROTATION) == 0u) {
         p = sdfRotatePoint(p, asfloat(sdfProgramWord(extensionOffset + 1u)));
     }
+    p = sdfScalePoint(p, asfloat(lanes.y).xxx);
     uint first = (prefix.w & SDF_RIGID_LEAF_SHAPE_MASK);
-    uint count = min(sdfProgramWord(extensionOffset + 2u).x, SDF_RIGID_LEAF_MAX_FOLD_RUN);
+    uint count = min(lanes.x, SDF_RIGID_LEAF_MAX_FOLD_RUN);
     bool malformed = ((first > sdfProgramLayout.instructionCount) || (count > (sdfProgramLayout.instructionCount - first)));
     // One return (field/sdf-blend.hlsli says why): a malformed run stops the loop and answers its NaN point after it.
     [loop]
@@ -307,9 +309,9 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
                     uint4 packedPose = sdfProgramWord(leafOffset);
                     uint packedShape = packedPose.w;
                     uint shapeIndex = (packedShape & SDF_RIGID_LEAF_SHAPE_MASK);
-                    bool folded = ((packedShape & SDF_RIGID_LEAF_FOLDED) != 0u);
+                    bool extended = ((packedShape & SDF_RIGID_LEAF_EXTENDED) != 0u);
 
-                    if (folded) {
+                    if (extended) {
                         leaf++; // the extension slot
                     }
 
@@ -330,9 +332,16 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
 
                     uint4 shapeHeader = sdfProgramWord(SDF_PROGRAM_HEADER_VECTORS + shapeIndex);
                     float3 leafBasePosition = rigidBasePosition;
+                    // An extended leaf's lanes: (fold count, prefix scale, pose scale, distance scale). The pose's
+                    // uniform scale divides the point and the chain's distance factor multiplies the candidate, as the
+                    // generic walk's SDF_OP_SCALE does.
+                    uint4 extensionLanes = uint4(0u, 0u, 0u, 0u);
 
-                    if (folded) {
-                        leafBasePosition = sdfRigidFoldPoint(rigidBasePosition, (leafOffset + 3u), dataOffset);
+                    if (extended) {
+                        extensionLanes = sdfProgramWord(leafOffset + 5u);
+                        if (extensionLanes.x != 0u) {
+                            leafBasePosition = sdfRigidFoldPoint(rigidBasePosition, (leafOffset + 3u), extensionLanes, dataOffset);
+                        }
                     }
 
                     float3 rigidPosition = (leafBasePosition - asfloat(packedPose.xyz));
@@ -340,10 +349,17 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
                     if ((packedShape & SDF_RIGID_LEAF_IDENTITY_ROTATION) == 0u) {
                         rigidPosition = rotatePointByInverseQuaternion(rigidPosition, asfloat(sdfProgramWord(leafOffset + 1u)));
                     }
+                    if (extended) {
+                        rigidPosition = sdfScalePoint(rigidPosition, asfloat(extensionLanes.z).xxx);
+                    }
 
                     float4 shapeData0 = sdfFieldData(dataOffset, shapeIndex, 0u);
                     float4 shapeData1 = sdfFieldData(dataOffset, shapeIndex, 1u);
                     float candidate = evaluateShape(SDF_INSTRUCTION_SHAPE(shapeHeader), rigidPosition, shapeData0, shapeData1);
+
+                    if (extended) {
+                        candidate = sdfScaleDistance(candidate, asfloat(extensionLanes.w));
+                    }
                     int material = (trackMaterial ? (int)SDF_INSTRUCTION_MATERIAL(shapeHeader) : 0);
 
                     sdfComposeCandidate(result, candidate, SDF_INSTRUCTION_BLEND(shapeHeader), material, segmentInstance, rigidSlot, shapeData1.x, 0.0, trackMaterial);

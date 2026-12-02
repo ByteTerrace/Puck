@@ -252,7 +252,7 @@ public static partial class SdfFieldOps {
         public override SdfChainLipschitzAction ChainLipschitz => SdfChainLipschitzAction.Scale;
         public override SdfSkipSphereAction SkipSphere => SdfSkipSphereAction.Scale;
         public override SdfDistanceGainAction DistanceGain => SdfDistanceGainAction.Scale;
-        public override SdfRigidPlanAction RigidPlan => SdfRigidPlanAction.IdentityScale;
+        public override SdfRigidPlanAction RigidPlan => SdfRigidPlanAction.Scale;
         public override SdfScopeClampAction ScopeClamp => SdfScopeClampAction.Ignore;
         public override SdfWarpBoundAction WarpBound => SdfWarpBoundAction.Ignore;
         public override SdfScopeReachAction ScopeReach => SdfScopeReachAction.None;

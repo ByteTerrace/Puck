@@ -110,11 +110,8 @@ public sealed partial class SdfProgram {
         var chainBoundable = true;
         var dynamicOffset = Vector3.Zero;
         var dynamicSlot = NoDynamicTransformSlot;
-        var position = Vector3.Zero;
-        var rotation = Quaternion.Identity;
-        // The chain's accumulated UNIFORM scale k: the forward map is world = position + rotation·(k·local), and every
-        // candidate reaches the blend as k·f(local) (mapCore's distanceScale). Exactly 1 until a non-identity Scale.
-        var scale = 1f;
+        // Every candidate reaches the blend as pose.Scale·f(local) (mapCore's distanceScale).
+        var pose = SdfChainPose.Identity;
         var segmentEligible = true;
         var firstShapeBound = shapeBounds.Count;
 
@@ -128,39 +125,18 @@ public sealed partial class SdfProgram {
                         break;
                     }
                 case SdfSkipSphereAction.Translate: {
-                        // The offset is authored in the scaled frame, so it reaches the chain's outer frame times k
-                        // (exact when k is 1, which keeps every scale-free chain's center bit-identical).
-                        position += Vector3.Transform(
-                            value: (new Vector3(
-                                x: instruction.Data0.X,
-                                y: instruction.Data0.Y,
-                                z: instruction.Data0.Z
-                            ) * scale),
-                            rotation: rotation
-                        );
+                        pose.Translate(data0: instruction.Data0);
                         break;
                     }
                 case SdfSkipSphereAction.Rotate: {
-                        // A uniform scale commutes with every rotation, so k stays a scalar beside the quaternion.
-                        rotation = Quaternion.Concatenate(
-                            value1: new Quaternion(
-                                w: instruction.Data0.W,
-                                x: instruction.Data0.X,
-                                y: instruction.Data0.Y,
-                                z: instruction.Data0.Z
-                            ),
-                            value2: rotation
-                        );
+                        pose.Rotate(data0: instruction.Data0);
                         break;
                     }
                 case SdfSkipSphereAction.Scale: {
-                        // mapCore divides the point by Data0.xyz and multiplies every later candidate by Data0.w (the min
-                        // axis). When the three axes and the min are one positive value s, the op is the similarity
-                        // q = s·q': a later shape's candidate is c(p) = k·s·f(q'), and for f >= |q' - c| - r (what
-                        // TryGetLocalBound promises) c(p) >= |p - C| - k·s·r with C the forward image of c. So the sphere
-                        // (C, k·s·r) bounds the candidate from below exactly as the unscaled sphere bounds f, and the skip
-                        // stays exact: Union keeps its min and material winner. Identity (s = 1) changes neither the point
-                        // nor the distance in float, so it leaves the walk bit-identical.
+                        // A uniform scale s is the similarity q = s·q': a later shape's candidate is c(p) = k·s·f(q'), and
+                        // for f >= |q' - c| - r (what TryGetLocalBound promises) c(p) >= |p - C| - k·s·r with C the
+                        // forward image of c. So the sphere (C, k·s·r) bounds the candidate from below exactly as the
+                        // unscaled sphere bounds f, and the skip stays exact: Union keeps its min and material winner.
                         //
                         // A NON-uniform scale keeps no sphere, by proof rather than caution: its candidate is
                         // min(s)·f(S⁻¹q), whose lower bound min(s)/max(s)·|q - Sc| - min(s)·r grows SLOWER than any sphere's
@@ -169,16 +145,7 @@ public sealed partial class SdfProgram {
                         // radius max(s)·r does contain the scaled shape, but containment is not what the skip needs.) The
                         // mirror (Data0.x = -1) is an isometry, but this walk keeps rotations as quaternions, which cannot
                         // carry a reflection, so it stops the chain too.
-                        var data0 = instruction.Data0;
-
-                        if (
-                            (data0.X > 0f) &&
-                            (data0.X == data0.Y) &&
-                            (data0.Y == data0.Z) &&
-                            (data0.Z == data0.W)
-                        ) {
-                            scale *= data0.W;
-                        } else {
+                        if (!pose.TryScale(data0: instruction.Data0)) {
                             chainBoundable = false;
                             segmentEligible = false;
                         }
@@ -191,15 +158,15 @@ public sealed partial class SdfProgram {
                         // be conservative and evaluate fully.
                         if (
                             (dynamicSlot != NoDynamicTransformSlot) ||
-                            !rotation.IsIdentity ||
-                            (scale != 1f)
+                            !pose.Rotation.IsIdentity ||
+                            (pose.Scale != 1f)
                         ) {
                             chainBoundable = false;
                             segmentEligible = false;
                         } else {
-                            dynamicOffset = position;
+                            dynamicOffset = pose.Position;
                             dynamicSlot = ((int)instruction.Data0.X);
-                            position = Vector3.Zero;
+                            pose.Position = Vector3.Zero;
                         }
 
                         break;
@@ -209,23 +176,16 @@ public sealed partial class SdfProgram {
                             chainBoundable &&
                             (ShapeStepScaleAt(instructionIndex: index) == 1f) &&
                             (((uint)SdfBlendOp.Union) == instruction.Blend) &&
-                            // Sweep and Path cap their local candidate at SDF_FAR_DISTANCE. The kernel's world-unit
-                            // far guard only protects that cap when the accumulated scale does not shrink it.
-                            ((scale >= 1f) || ((instruction.Shape != ((uint)SdfShapeType.Sweep)) && (instruction.Shape != ((uint)SdfShapeType.Path)))) &&
-                            TryGetLocalBound(
+                            TryGetScaledLocalBound(
                             center: out var localCenter,
-                            convexPolygonProfiles: m_convexPolygonProfiles,
                             instruction: instruction,
                             instructionIndex: index,
                             radius: out var localRadius,
-                            sweepCurves: m_sweepCurves
+                            scale: pose.Scale
                         )
                         ) {
-                            var chainCenter = (position + Vector3.Transform(
-                                rotation: rotation,
-                                value: (localCenter * scale)
-                            ));
-                            var chainRadius = (localRadius * scale);
+                            var chainCenter = pose.Apply(local: localCenter);
+                            var chainRadius = (localRadius * pose.Scale);
 
                             // Dynamic: the post-dynamic local geometry folds into the radius, so the entity's orientation
                             // can never move the shape outside offset + dynPos ± radius — rotation-free in the shader.
@@ -335,6 +295,27 @@ public sealed partial class SdfProgram {
             Slot: ((BoundModeDynamic == segmentMode)
             ? dynamicSlot
             : 0)
+        );
+    }
+    // A shape's local bound as a chain scaled by `scale` may skip it by: the segment's and per-shape skip spheres and the
+    // rigid plan's leaf spheres all ask here. Sweep and Path cap their local candidate at SDF_FAR_DISTANCE, and the
+    // kernels' world-unit far guard (result.distance <= SDF_FAR_DISTANCE) protects that cap only when the scale does
+    // not shrink it, so a shrunken one keeps no bound.
+    private bool TryGetScaledLocalBound(SdfInstruction instruction, int instructionIndex, float scale, out Vector3 center, out float radius) {
+        if ((scale < 1f) && ((instruction.Shape == ((uint)SdfShapeType.Sweep)) || (instruction.Shape == ((uint)SdfShapeType.Path)))) {
+            center = Vector3.Zero;
+            radius = 0f;
+
+            return false;
+        }
+
+        return TryGetLocalBound(
+            center: out center,
+            convexPolygonProfiles: m_convexPolygonProfiles,
+            instruction: instruction,
+            instructionIndex: instructionIndex,
+            radius: out radius,
+            sweepCurves: m_sweepCurves
         );
     }
     // The ONE definition of a segment, read by the directory (AnalyzeBounds, so by both HLSL walks) and by

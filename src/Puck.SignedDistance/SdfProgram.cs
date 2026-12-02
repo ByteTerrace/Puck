@@ -31,12 +31,13 @@ namespace Puck.SignedDistance;
 //                         segments), never O(all segments). See PackWorldSegments.
 //   [.. + 1 + worldSegmentCount ..) = the RIGID-LEAF execution plan, at the segment header's rigidPlanOffset: one
 //                         directory uvec4 per segment, followed by three uvec4s per compiled leaf slot (pose, quaternion,
-//                         tight sphere). Rigid Reset/Translate/Rotate/TransformDynamic/Shape chains are collapsed
-//                         host-side into a direct transform + shape record; mapCore executes these without its generic
-//                         per-op loop/switch. A static chain may carry one contiguous run of point folds (SymmetryPlane,
-//                         Repeat, RepeatLimited): its leaf is flagged folded and the NEXT slot holds the pose before the
-//                         folds (position + first fold instruction, quaternion, fold count). A zero leaf count retains the
-//                         full interpreter for that segment.
+//                         tight sphere). Rigid Reset/Translate/Rotate/uniform Scale/TransformDynamic/Shape chains are
+//                         collapsed host-side into a direct similarity + shape record; mapCore executes these without its
+//                         generic per-op loop/switch. A static chain may carry one contiguous run of point folds
+//                         (SymmetryPlane, Repeat, RepeatLimited). A leaf with a fold run or a non-unit scale is flagged
+//                         extended and the NEXT slot holds the pose before the folds (position + first fold instruction,
+//                         quaternion) and (fold count, that pose's scale, the leaf pose's scale, the distance factor); see
+//                         PackRigidPlan. A zero leaf count retains the full interpreter for that segment.
 //   [.. after rigid leaves ..) = the convex-polygon, sweep-curve and path side tables, then the part programs (each
 //                         located by an absolute offset its instruction or the instance header carries).
 //   [materialOffset ..) = the APPEARANCE section, after every table the field interpreter reads (FieldWords): the
