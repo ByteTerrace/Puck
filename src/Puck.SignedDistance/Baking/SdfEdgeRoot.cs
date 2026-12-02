@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Abstractions.Memory;
 
 namespace Puck.SignedDistance.Baking;
 
@@ -65,13 +66,15 @@ public partial struct SdfEdgeRoot {
             throw new ArgumentException(message: "A search holds one edge row per point row, and room for each row's value and answer.");
         }
 
-        var states = new SdfEdgeRoot[count];
-        var kept = new Vector3[count];
-        var live = new int[count];
-        var at = new Vector3[count];
-        var probed = new float[count];
-        var gradients = new Vector3[count];
-        var marks = new byte[count];
+        // A chunk's rows run to hundreds of thousands, so the search's workspace is native and leaves no garbage.
+        using var scope = new RentedScope();
+        Span<SdfEdgeRoot> states = scope.Buffer<SdfEdgeRoot>(clear: true, length: count);
+        Span<Vector3> kept = scope.Buffer<Vector3>(clear: true, length: count);
+        Span<int> live = scope.Buffer<int>(length: count);
+        Span<Vector3> at = scope.Buffer<Vector3>(length: count);
+        Span<float> probed = scope.Buffer<float>(length: count);
+        Span<Vector3> gradients = scope.Buffer<Vector3>(length: count);
+        Span<byte> marks = scope.Buffer<byte>(length: count);
         var probes = 0L;
 
         for (var row = 0; (row < count); row++) {
@@ -86,8 +89,8 @@ public partial struct SdfEdgeRoot {
 
                 at[index] = Along(axis: (((uint)edges[row].W) & AxisMask), distance: Probe(state: ref states[row], length: edges[row].Z), start: points[row]);
             }
-            marks.AsSpan(start: 0, length: searching).Clear();
-            probe(at.AsSpan(start: 0, length: searching), probed.AsSpan(start: 0, length: searching), gradients.AsSpan(start: 0, length: searching), marks.AsSpan(start: 0, length: searching));
+            marks[..searching].Clear();
+            probe(at[..searching], probed[..searching], gradients[..searching], marks[..searching]);
             probes += searching;
 
             var still = 0;

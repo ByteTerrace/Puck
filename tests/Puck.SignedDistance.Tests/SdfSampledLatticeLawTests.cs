@@ -460,13 +460,17 @@ public sealed class SdfSampledLatticeLawTests {
         Assert.Throws<ArgumentException>(testCode: () => SdfSampledLattice.SheetsBetween(cell: cell, dims: dims, values: plate.AsSpan(start: 1)));
     }
 
-    // A region refines the surface it holds though no sample asks it to: a sphere refines where a region names it.
+    // A region refines the surface it holds though no sample asks it to: a sphere refines where a region names it. Its
+    // radius turns faster than the lattice's cell contours smooth (RoundCell under Cell), since a region refines a cell no
+    // finer than its turn needs.
     [Fact]
     public void ARegionRefinesTheSurfaceItHolds() {
+        const float Radius = 0.1f;
         var values = new float[((Samples * Samples) * Samples)];
 
+        Assert.True(condition: (SdfSampledLattice.RoundCell(radius: Radius) < Cell));
         for (var index = 0; (index < values.Length); index++) {
-            values[index] = ((Origin + (new Vector3(x: (index % Samples), y: ((index / Samples) % Samples), z: (index / (Samples * Samples))) * Cell)).Length() - 0.15f);
+            values[index] = ((Origin + (new Vector3(x: (index % Samples), y: ((index / Samples) % Samples), z: (index / (Samples * Samples))) * Cell)).Length() - Radius);
         }
 
         SdfSampledLattice Lattice() => new(cell: new Vector3(value: Cell), materials: new int[values.Length], origin: Origin, samplesX: Samples, samplesY: Samples, samplesZ: Samples, values: values.ToArray());
@@ -475,7 +479,7 @@ public sealed class SdfSampledLatticeLawTests {
         var refined = Lattice();
 
         _ = plain.Refine(factor: Factor);
-        Assert.NotEmpty(collection: Xyz(refined.Refine(factor: Factor, regions: [new SdfLatticeRegion(High: new Vector3(value: 0.2f), Low: new Vector3(x: 0.1f, y: -0.2f, z: -0.2f))])));
+        Assert.NotEmpty(collection: Xyz(refined.Refine(factor: Factor, regions: [new SdfLatticeRegion(High: new Vector3(value: 0.2f), Low: new Vector3(x: 0.05f, y: -0.2f, z: -0.2f))])));
         Assert.True(condition: (refined.MeasuredCells > (plain.MeasuredCells + 50)), userMessage: $"{refined.MeasuredCells} cells measured with the region, {plain.MeasuredCells} without");
     }
 

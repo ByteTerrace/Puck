@@ -7,8 +7,9 @@ namespace Puck.SignedDistance.Tests;
 /// <summary>
 /// Laws over the edge-root search the host and the bake kernel both lower from one definition (<see cref="SdfEdgeRoot"/>),
 /// read through its host lowering: a root lands where the field changes sign along its edge, a smooth field's to within
-/// the search's tolerance; a search whose slopes give no Newton step still closes its bracket within its rounds; and a
-/// plain row probes its point once.
+/// the search's tolerance and with its value's residual within the convergence bound, thin sheets and roots at an end
+/// included; a search whose slopes give no Newton step still closes its bracket within its rounds; and a plain row
+/// probes its point once.
 /// </summary>
 public sealed class SdfEdgeRootLawTests {
     // The edge's length, along x from the origin.
@@ -30,14 +31,17 @@ public sealed class SdfEdgeRootLawTests {
     }
     private static Vector4 Edge(Func<float, float> field) => SdfEdgeRoot.EdgeRow(axis: 0, endMeasured: true, endValue: field(arg: Length), length: Length, startMeasured: true, startValue: field(arg: 0f));
 
-    // Smooth fields along an edge whose ends differ in sign: a plane, a steep step no distance (tanh) and a cubic with three
-    // roots on the edge, any of which is a root of the edge.
-    public static TheoryData<int> Smooth => [0, 1, 2];
+    // Smooth fields along an edge whose ends differ in sign: a plane, a steep step no distance (tanh), a cubic with three
+    // roots on the edge, a thin sheet (two roots a 500th of the edge apart near its start, then a third), and a root within
+    // a tolerance of the edge's end. Any root of the edge is an answer.
+    public static TheoryData<int> Smooth => [0, 1, 2, 3, 4];
 
     private static (Func<float, float> Field, Func<float, float> Slope) SmoothField(int shape) => shape switch {
         0 => (static x => (x - 0.0731f), static x => 1f),
         1 => (static x => MathF.Tanh(x: (40f * (x - 0.07f))), static x => (40f * (1f - (MathF.Tanh(x: (40f * (x - 0.07f))) * MathF.Tanh(x: (40f * (x - 0.07f))))))),
-        _ => (static x => (400f * (x - 0.03f) * (x - 0.11f) * (x - 0.2f)), static x => (400f * ((((x - 0.11f) * (x - 0.2f)) + ((x - 0.03f) * (x - 0.2f))) + ((x - 0.03f) * (x - 0.11f))))),
+        2 => (static x => (400f * (x - 0.03f) * (x - 0.11f) * (x - 0.2f)), static x => (400f * ((((x - 0.11f) * (x - 0.2f)) + ((x - 0.03f) * (x - 0.2f))) + ((x - 0.03f) * (x - 0.11f))))),
+        3 => (static x => (4000f * (x - 0.0100f) * (x - 0.0105f) * (x - 0.2f)), static x => (4000f * ((((x - 0.0105f) * (x - 0.2f)) + ((x - 0.0100f) * (x - 0.2f))) + ((x - 0.0100f) * (x - 0.0105f))))),
+        _ => (static x => (x - (Length - 0.00001f)), static x => 1f),
     };
 
     // A smooth root lands where the field changes sign within the search's tolerance of the edge, in at most its probes,
