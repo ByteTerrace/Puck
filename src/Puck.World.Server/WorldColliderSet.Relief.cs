@@ -233,11 +233,25 @@ public sealed partial class WorldColliderSet {
         WorldBootWork.Count(kind: WorldBootWork.ShapeBuilds);
         return builder.Build();
     }
+
     // One static copy's field collider: its frame is the world box's centre, unturned, so the program carries the stamp's
     // own translation less that centre, and its rotation. Null for a copy contact keeps no shape of.
     // `shared` holds the evaluators of one placement's copies, keyed by local frame (ReliefField); one placement's
     // document and margin are the same for every key it holds.
-    private static FixedStaticCollider? ReliefCollider(CreationDocument document, FixedCreationStampTransform transform, float margin, bool partitioned = true,
+    internal static FixedStaticCollider? CompileReliefCollider(CreationDocument document, float margin) =>
+        ReliefCollider(
+            document: document,
+            margin: margin,
+            partitioned: true,
+            shared: null,
+            transform: new FixedCreationStampTransform(
+                Origin: FixedVector3.Zero,
+                ReflectionNormal: null,
+                Rotation: FixedQuaternion.Identity,
+                Scale: FixedQ4816.One
+            )
+        );
+    internal static FixedStaticCollider? ReliefCollider(CreationDocument document, FixedCreationStampTransform transform, float margin, bool partitioned = true,
         Dictionary<FixedCreationStampTransform, SdfFieldEvaluator>? shared = null) {
         if (!CreationStampEmitter.EmitsContact(document: document)) {
             return null;

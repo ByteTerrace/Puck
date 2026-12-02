@@ -372,6 +372,11 @@ internal sealed class WorldSpatialLowering {
                 return LowerBinary(binary: binary, scope: scope);
 
             case ConditionalExpressionNode conditional:
+                if (TryStructuralLiteral(expression: conditional.Condition, literal: out var condLit, scope: scope) &&
+                    (condLit.Op == "literal") &&
+                    (condLit.Number is { } condNum)) {
+                    return LowerExpression(expression: ((condNum != 0f) ? conditional.WhenTrue : conditional.WhenFalse), scope: scope);
+                }
                 return new SdfSpatialExpression(Op: "select", Args: [
                     LowerExpression(expression: conditional.Condition, scope: scope),
                     LowerExpression(expression: conditional.WhenTrue, scope: scope),

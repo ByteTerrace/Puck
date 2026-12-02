@@ -28,8 +28,10 @@ public sealed partial class WorldRigidAssets {
     private double m_formClock;
     private bool m_formsArmed;
     private long m_formPlaysBegun;
+
     private readonly List<FormPlay> m_formPlays = [];
     private readonly List<SdfMeshInstance> m_remnants = [];
+
     private SdfFormBand[] m_formBands = [];
     private long m_formBandsSerial = -1L;
     private long m_formSerial;
@@ -45,11 +47,11 @@ public sealed partial class WorldRigidAssets {
         var bands = new List<SdfFormBand>(capacity: m_formPlays.Count);
 
         foreach (var play in m_formPlays) {
-            if (play.Surface is { } surface && !Equals(surface.MotionIdentity, play.SurfaceIdentity)) { continue; }
-            if ((play.Surface ?? play.Remnant ?? CopyOf(body: play.Body)) is not { FrameSlot: > 0 } copy) { continue; }
+            if ((play.Surface is { } surface) && !Equals(objA: surface.MotionIdentity, objB: play.SurfaceIdentity)) { continue; }
+            if ((play.Surface ?? (play.Remnant ?? CopyOf(body: play.Body))) is not { FrameSlot: > 0 } copy) { continue; }
 
             bands.Add(item: play.Play.Band(clock: m_formClock, firstSlot: copy.FrameSlot, slotCount: 1, origin: copy.Transform.Position, rotation: copy.Transform.Orientation, scale: copy.Scale,
-                side: play.Surface is null ? null : SdfFormBandSide.Whole));
+                side: ((play.Surface is null) ? null : SdfFormBandSide.Whole)));
         }
         m_formBands = [.. bands];
         m_formBandsSerial = m_formSerial;
@@ -65,20 +67,26 @@ public sealed partial class WorldRigidAssets {
         });
         m_formSerial++;
     }
+
     internal Func<System.Numerics.Vector3, float, float>? PixelsPerMetre { get; set; }
+
     private void NoteDetailChange(StaticCopy occurrence, SdfMeshInstance previous) {
-        if (!m_formsArmed || previous.Scale == occurrence.Scale || !Equals(previous.MotionIdentity, occurrence.MotionKey) ||
-            m_formPlays.Count >= SdfFormBand.MaxBands || PixelsPerMetre is null || m_staticDefinition is not { } definition) { return; }
-        var owner = WorldPlacementFrameCompilation.MovingSpaces(definition).GetValueOrDefault(occurrence.Placement.Id);
-        if (owner is null || WorldPlacementIndex.ById(definition.Placements)[owner].DetailEffect is not { } effect) { return; }
-        var reach = Metadata(occurrence.Asset.Creation).Reach;
-        var pixels = PixelsPerMetre(occurrence.Position, reach * occurrence.Scale);
-        if (pixels <= 0 || !float.IsFinite(pixels)) { return; }
-        var before = PixelsPerMetre(previous.Transform.Position, reach * previous.Scale);
-        if (SdfMeshTier.Of(1f / (before * previous.Scale)) == SdfMeshTier.Of(1f / (pixels * occurrence.Scale))) { return; }
-        m_formPlays.Add(new FormPlay {
+        if (!m_formsArmed || (previous.Scale == occurrence.Scale) || !Equals(objA: previous.MotionIdentity, objB: occurrence.MotionKey) ||
+            (m_formPlays.Count >= SdfFormBand.MaxBands) || (PixelsPerMetre is null) || (m_staticDefinition is not { } definition)) { return; }
+        var owner = WorldPlacementFrameCompilation.MovingSpaces(definition: definition).GetValueOrDefault(key: occurrence.Placement.Id);
+
+        if ((owner is null) || (WorldPlacementIndex.ById(placements: definition.Placements)[owner].DetailEffect is not { } effect)) { return; }
+        var reach = Metadata(creation: occurrence.Asset.Creation).Reach;
+        var pixels = PixelsPerMetre(occurrence.Position, (reach * occurrence.Scale));
+
+        if ((pixels <= 0) || !float.IsFinite(f: pixels)) { return; }
+        var before = PixelsPerMetre(previous.Transform.Position, (reach * previous.Scale));
+
+        if (SdfMeshTier.Of(pixel: (1f / (before * previous.Scale))) == SdfMeshTier.Of(pixel: (1f / (pixels * occurrence.Scale)))) { return; }
+        m_formPlays.Add(item: new FormPlay {
             Play = WorldFormEffects.Begin(effect, true, occurrence.Asset.Creation, -1, m_formPlaysBegun++, m_formClock),
-            Surface = previous, SurfaceIdentity = occurrence.MotionKey,
+            Surface = previous,
+            SurfaceIdentity = occurrence.MotionKey,
         });
         m_formSerial++;
     }
@@ -93,12 +101,21 @@ public sealed partial class WorldRigidAssets {
         BeginPlay(arriving: false, body: body, creation: creation, effect: leave, remnant: remnant);
         SeatRemnants();
     }
-    // Lays the remnants at the copies' tail, after the bodies and the static copies, and moves the copies' revision.
-    private void SeatRemnants() {
+    // Lays remnants and streamed procedural copies at the copies' tail, after bodies and static copies, and moves CopiesRevision.
+    private void SeatRemnants() => SeatTail();
+    private void SeatTail() {
         var fixedCopies = (m_bodies.Count + m_staticCopies.Count);
 
         if (m_copies.Count > fixedCopies) { m_copies.RemoveRange(index: fixedCopies, count: (m_copies.Count - fixedCopies)); }
         m_copies.AddRange(collection: m_remnants);
+
+        var proceduralCopies = m_procedural.Copies;
+
+        for (var i = 0; (i < proceduralCopies.Count); i++) {
+            m_copies.Add(item: proceduralCopies[i]);
+        }
+
+        m_tailCount = (m_remnants.Count + proceduralCopies.Count);
         CopiesChanged();
     }
     // Advances the copies' clock and ends the plays that have played, removing their remnants.
@@ -122,7 +139,7 @@ public sealed partial class WorldRigidAssets {
     // look's arrive effect, and the occupant it replaced at the same population slot leaves a remnant if its look plays a
     // leave effect. Called by PackBody before it rewrites the copy, which still holds the replaced occupant's row.
     private void NoteOccupant(RootMotion motion, WorldCreationInstances.BodyStamp body, WorldEntityAddress address, SdfMeshInstance copy) {
-        if (motion.Occupant is { } occupant && (occupant == address)) { return; }
+        if ((motion.Occupant is { } occupant) && (occupant == address)) { return; }
 
         if ((motion.Occupant is not null) && (motion.Occupied is { } before) && (before.Look.Transition?.Leave is { } leave)) {
             LeaveRemnant(body: before.BodyIndex, creation: before.Creation, held: copy, leave: leave);

@@ -155,12 +155,12 @@ public sealed partial class WorldPopulation {
                 throw new InvalidOperationException(message: $"the target/contact field could not compile the world's solids at boot: {reason}");
             }
         }
-        BindPlacementSpaces(definition);
+        BindPlacementSpaces(definition: definition);
         BuildNets(definition: definition);
         m_baseContactField = ResolveContactField(
             definition: definition,
-            solids: derivedSolids,
-            previousDefinition: previousDefinition
+            previousDefinition: previousDefinition,
+            solids: derivedSolids
         );
         if (MovingSolids is { } moving) { moving.Nets = m_nets; }
         MovingSolids?.CarrySamplesFrom(previous: previousMoving);
@@ -262,149 +262,16 @@ public sealed partial class WorldPopulation {
     /// <param name="document">The lattice composite.</param>
     /// <param name="program">The document's own compiled reaction program.</param>
     public static FieldLatticeInput CompileFieldLatticeInput(WorldFieldsSection document, WorldFieldProgram program) {
-        var fields = new FieldDescriptorInput[program.Fields.Count];
-
-        for (var index = 0; (index < fields.Length); index++) {
-            var descriptor = program.Fields[index];
-
-            fields[index] = new FieldDescriptorInput(
-                Name: descriptor.Name,
-                Initial: descriptor.Initial,
-                Minimum: descriptor.Minimum,
-                Maximum: descriptor.Maximum,
-                HeightScale: descriptor.HeightScale,
-                IsMedium: descriptor.IsMedium,
-                Color: document.Fields[index].Color,
-                SimulationOnly: document.Fields[index].SimulationOnly
-            );
-        }
-
-        var fieldsByName = new Dictionary<string, int>(comparer: StringComparer.Ordinal);
-
-        for (var index = 0; (index < fields.Length); index++) {
-            fieldsByName[fields[index].Name] = index;
-        }
-
-        static FieldScalarInput Scalar(WorldFieldScalarInput input) => new(
-            Literal: input.Literal,
-            State: input.State
-        );
-
-        var reactions = new FieldReactionInput[program.Nodes.Count];
-
-        for (var index = 0; (index < reactions.Length); index++) {
-            reactions[index] = program.Nodes[index] switch {
-                WorldFieldNode.Diffuse diffuse => new FieldReactionInput.Diffuse(
-                Field: diffuse.Field.Ordinal,
-                Rate: Scalar(input: diffuse.Rate)
-            ),
-                WorldFieldNode.Decay decay => new FieldReactionInput.Decay(
-                Field: decay.Field.Ordinal,
-                Rate: Scalar(input: decay.Rate)
-            ),
-                WorldFieldNode.Transform transform => new FieldReactionInput.Transform(
-                When: [.. transform.When.Select(selector: condition => new FieldConditionInput(
-                        condition.Field.Ordinal,
-                        condition.Comparison,
-                        Scalar(input: condition.Value)
-                    ))],
-                Then: [.. transform.Then.Select(selector: write => new FieldWriteInput(
-                        TakeFrom: write.TakeFrom?.Ordinal,
-                        Retain: ((write.Retain is { } retain) ? Scalar(input: retain) : null),
-                        Field: write.Field.Ordinal,
-                        Op: MapWriteOp(op: write.Op),
-                        Value: Scalar(input: write.Value)
-                    ))]
-            ),
-                WorldFieldNode.Emit emit => new FieldReactionInput.Emit(
-                emit.Tag,
-                emit.Field.Ordinal,
-                Scalar(input: emit.Amount)
-            ),
-                WorldFieldNode.Expose expose => new FieldReactionInput.Expose(
-                expose.Field.Ordinal,
-                expose.Comparison,
-                Scalar(input: expose.Value),
-                expose.Row
-            ),
-                WorldFieldNode.Flow flow => new FieldReactionInput.Flow(
-                flow.Field.Ordinal,
-                Scalar(input: flow.Rate),
-                [.. flow.Over.Select(selector: static over => over.Ordinal)],
-                flow.SpillRow
-            ),
-                _ => throw new InvalidOperationException(message: "fields.reactions carries an unknown reaction kind."),
-            };
-        }
-
-        var paint = new List<FieldFillInput>();
-
-        foreach (var fill in (document.Paint ?? [])) {
-            if (!fieldsByName.TryGetValue(
-                key: fill.Field,
-                value: out var field
-            )) {
-                throw new InvalidOperationException(message: $"fields: '{fill.Field}' is not a declared field.");
-            }
-
-            paint.Add(item: fill switch {
-                WorldLatticeFill.Rect rect => new FieldFillInput.Rect(
-                field,
-                FixedQ4816.FromDouble(value: rect.Value),
-                FixedQ4816.FromDouble(value: rect.MinX),
-                FixedQ4816.FromDouble(value: rect.MinZ),
-                FixedQ4816.FromDouble(value: rect.MaxX),
-                FixedQ4816.FromDouble(value: rect.MaxZ)
-            ),
-                WorldLatticeFill.Noise noise => new FieldFillInput.Noise(
-                field,
-                FixedQ4816.FromDouble(value: noise.Value),
-                noise.Frequency,
-                FixedQ4816.FromDouble(value: noise.Threshold),
-                noise.Octaves,
-                noise.Seed
-            ),
-                WorldLatticeFill.Scatter scatter => new FieldFillInput.Scatter(
-                field,
-                FixedQ4816.FromDouble(value: scatter.Value),
-                scatter.Spacing,
-                scatter.Radius,
-                scatter.Seed
-            ),
-                WorldLatticeFill.Draw => new FieldFillInput.DrawMarker(Field: field),
-                _ => throw new InvalidOperationException(message: "fields.paint carries an unknown fill kind."),
-            });
-        }
-
-        return new FieldLatticeInput(
-            Lattice: new FieldLatticeTopology(
-                Origin: FixedVector3.FromVector3(value: document.Lattice.Origin),
-                CellSize: FixedQ4816.FromDouble(value: document.Lattice.CellSize),
-                Width: document.Lattice.Width,
-                Depth: document.Lattice.Depth,
-                Layers: document.Lattice.Layers,
-                StepEveryTicks: document.Lattice.StepEveryTicks
-            ),
-            Fields: fields,
-            Reactions: reactions,
-            Paint: paint
-        );
+        ArgumentNullException.ThrowIfNull(argument: document);
+        return document.CompileLatticeInput(program: program);
     }
 
-    private static FieldWriteOp MapWriteOp(WorldFieldWriteOp op) => op switch {
-        WorldFieldWriteOp.Set => FieldWriteOp.Set,
-        WorldFieldWriteOp.Add => FieldWriteOp.Add,
-        _ => throw new ArgumentOutOfRangeException(
-        paramName: nameof(op),
-        actualValue: op,
-        message: null
-    ),
-    };
     private static FixedSpawnPoint[] CompileSeatSpawns(WorldDefinition definition) {
         var population = definition.Population;
         var compiled = new FixedSpawnPoint[population.LocalSeats];
+
         if (population.SeatPose is { } pose) {
-            Array.Fill(compiled, new FixedSpawnPoint(
+            Array.Fill(array: compiled, value: new FixedSpawnPoint(
                 Position: FixedVector3.FromVector3(value: pose.Position),
                 YawRadians: FixedQ4816.FromDegrees(degrees: pose.YawDegrees)));
             return compiled;
@@ -412,6 +279,7 @@ public sealed partial class WorldPopulation {
 
         var spawnPoints = definition.SpawnPoints;
         var seatSpawns = population.SeatSpawns;
+
         for (var index = 0; (index < compiled.Length); index++) {
             var point = WorldDefinitionRows.FindSpawnPoint(
                 spawnPoints: spawnPoints,
@@ -452,9 +320,9 @@ public sealed partial class WorldPopulation {
 
         m_contactField = (((m_adjacencyAuthority is { } authority) && (bands.Count > 0))
             ? new WorldAdjacencyContactField(
+                authority: authority,
                 inner: opened,
-                population: this,
-                authority: authority
+                population: this
             )
             : opened
         );
@@ -526,13 +394,13 @@ public sealed partial class WorldPopulation {
         return (ResolveKitOrNull(name: name)
             ?? throw new InvalidOperationException(message: $"No kit row named '{name}' in the world definition."));
     }
+
     // The kit row a population index actually runs: the row its own selector cell picks (kits.assignment.select), else
     // for a local seat (0..LocalSeatCount) or admitted remote human (IsRemoteHuman) the resolved seat kit (m_seatKit),
     // never its entry's own KitIndex — the seat kit can differ from an entry's assigned crowd row on a multi-kit world
     // — else the entry's KitIndex. Every seat-vs-peer kit read (recompile, producer-support checks, kit-replace safety,
     // and the runtime coherence door) shares this ONE resolver so they can never disagree.
     internal bool UsesSeatKit(int index) => ((index < LocalSeatCount) || m_entries[index].IsRemoteHuman);
-
     /// <summary>Returns everything a slot's kit resolves from, packed: its selected kit, its assigned kit, the seat
     /// kit when it is a seat or remote human, and whether it is active. Two equal answers under one definition resolve
     /// the same kit, committed (<see cref="ResolveKitIndex"/>) and candidate (<see cref="CandidateKitName"/>, given the
@@ -542,8 +410,9 @@ public sealed partial class WorldPopulation {
     internal long KitSignature(int index) {
         var entry = m_entries[index];
 
-        return ((((long)(entry.SelectedKit + 1)) << 32) | (((long)entry.KitIndex) << 16) | (((long)(UsesSeatKit(index: index) ? (m_seatKit + 1) : 0)) << 1) | (entry.Active ? 1L : 0L));
+        return (((long)(entry.SelectedKit + 1)) << 32) | (((long)entry.KitIndex) << 16) | (((long)(UsesSeatKit(index: index) ? (m_seatKit + 1) : 0)) << 1) | (entry.Active ? 1L : 0L);
     }
+
     private byte ResolveKitIndex(int index) => ((m_entries[index].SelectedKit >= 0)
         ? (byte)m_entries[index].SelectedKit
         : (UsesSeatKit(index: index)
@@ -654,6 +523,7 @@ public sealed partial class WorldPopulation {
 
         return true;
     }
+
     /// <summary>Configures (or clears) the adjacency source every live body's contact resolution consults inside an
     /// overlap — see
     /// <see cref="WorldServer.Adjacencies"/>, the one writer. Recomposes <see cref="m_contactField"/> immediately
@@ -661,13 +531,13 @@ public sealed partial class WorldPopulation {
     /// (or unreachable) never itself re-derives the world's own solid geometry.</summary>
     /// <param name="authority">The local identity, or <see langword="null"/> to use local geometry alone.</param>
     internal void ConfigureAdjacencies(string? authority) {
-        if (string.Equals(m_adjacencyAuthority, authority, StringComparison.Ordinal)) {
+        if (string.Equals(a: m_adjacencyAuthority, b: authority, comparisonType: StringComparison.Ordinal)) {
             return;
         }
 
         m_adjacencyAuthority = authority;
         m_adjacencyImageTick = null;
-        _ = HoldAdjacency(null);
+        _ = HoldAdjacency(read: null);
         ComposeContactField();
 
         // The composition root configures the runtime adjacency source after the boot seats already exist. Bodies retain
@@ -756,6 +626,7 @@ public sealed partial class WorldPopulation {
             BuiltFrom = recording.End();
         }
     }
+
     private void RebuildCore(WorldDefinition definition, WorldSolidField? solids) {
         var previousNavigation = m_navigation;
 
@@ -855,6 +726,7 @@ public sealed partial class WorldPopulation {
 
         m_revision++;
     }
+
     /// <summary>
     /// Resolves active local body pairs after every body has advanced, then solves the tick's rigid step. One broadphase
     /// and one narrowphase query per pair run over the awake solid bodies and the sleepers near them, in deterministic
@@ -880,8 +752,8 @@ public sealed partial class WorldPopulation {
                 continue;
             }
 
-            if (body.IsRigid && body.CarriedBy is null && m_rigidTickStepTicks != 0) {
-                body.PrepareRigidStep(index, m_rigidTickStepTicks);
+            if (body.IsRigid && (body.CarriedBy is null) && (m_rigidTickStepTicks != 0)) {
+                body.PrepareRigidStep(entityIndex: index, stepTicks: m_rigidTickStepTicks);
             }
 
             // A body reaches as far as it can move this step, plus half the rest band a pair keeps its contact within,
