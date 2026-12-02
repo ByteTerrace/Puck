@@ -134,7 +134,7 @@ from what you want the surface to *do*:
 | An organic wobble over the whole form | `warp` | a bounded sine warp of the point, each axis driven by the next |
 | Fine even relief: dimples, corrugation, a hammered skin | `displace` | a sine product added to the field, real geometry |
 | A rounded slab, a stadium, a capsule from any primitive | `elongate` | the cross-section swept over a box of half-extents, 1-Lipschitz |
-| Scattered, tumbled, recoloured copies | a `jitter` fold | a hashed repeat; render only |
+| Scattered, tumbled, recoloured copies | a `jitter` fold | a hashed repeat; on a solid placement it collides as drawn (`SdfJitterContactField`); a streamed placement-scale scatter is a placement's `scatter` block instead |
 | A form clothed in small parts: a leafy clump, a tuft | a `for` over points on it, in a creation placed many times | whole parts posed to the surface, one bake however many copies; a jitter clipped to a hull cuts its copies flush ([composition](references/composition.md#domain-folds)) |
 | Self-similar shells, a Droste zoom | a `logSphere` fold | render only |
 | Softened edges | `rounding` (curved) or `chamfer` (45° bevel) | never both on one shape |

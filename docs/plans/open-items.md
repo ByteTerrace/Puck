@@ -1611,12 +1611,20 @@ and qualification at the bars. The plan owns the assessment, the workload and
 the order; the visibility, bake, memory, terrain and job-system plans own the
 mechanisms.
 
-- [partial] Procedural scatter (`WorldPlacementScatter`, `FixedSpatialProgram`,
-  shared `terrainBandMask` / `terrainBandScatterDensity`, `field(...)` sampling,
-  background physics/render cell streaming, progressive thinning, multi-variant
-  `materialOffset`, `stateTable` overrides, and solid hashed `jitter`) is
-  implemented and proven in [the scatter lab](../../worlds/debug/labs/scatter.puck);
-  the terrain-following forest belt still uses compiled-in `scatterPoints` rows.
+- [partial] Procedural scatter (`WorldPlacementScatter` driven by a shade
+  expression, shared `terrainBandMask` / `terrainBandScatterDensity`,
+  `field(...)` sampling, one generator and store per world, a cell-indexed
+  contact source, job-pool presentation streaming around every view,
+  progressive thinning, multi-variant `materialOffset`, `stateTable` overrides,
+  and solid hashed `jitter`) is built in
+  [the scatter lab](../../worlds/debug/labs/scatter.puck), which awaits the
+  lead's run. The terrain-following forest belt still uses compiled-in
+  `scatterPoints` rows (`CreationStampSampling.ResolveScatter`, also behind the
+  unauthored `scatter` distribution region), which move onto streamed scatter
+  when the forest leaves the debug world.
+- [medium] A `stateTable` override has no gameplay path yet: a rule cannot learn
+  an instance's id, which only `world.view.pick` reports (`scatter=`). A pick or
+  contact that hands the id to a rule closes it. Owner: world authoring.
 
 - [medium] The bounded clearing relief adds real mesh and query work: scale it
   only with measured detail and visibility handling. Pattern filtering uses a
