@@ -49,16 +49,27 @@ public sealed class SdfSampledLatticeLawTests {
 
         return (gradient * (0.25f / spacing));
     }
-    // Answers a crossing round with each point's value and gradient, as the bake's gradient kernel does.
-    private static void AnswerCrossings(SdfSampledLattice lattice, Func<Vector3, float> field, Vector3[] points, float cell = Cell) {
-        var gradients = new float[(3 * points.Length)];
+    // Answers the lattice's surface rows as the bake's gradient kernel does, each probe's value and tetrahedral gradient
+    // searched by the one rule (SdfEdgeRoot.Search); returns the probes the searched rows took and the rounds of probes
+    // the slowest row took.
+    private static (long Probes, int Rounds) AnswerSurface(SdfSampledLattice lattice, Func<Vector3, float> field, float cell = Cell) {
+        var (rows, edges) = lattice.SurfaceRows();
+        var values = new float[rows.Length];
+        var answers = new float[(rows.Length * (int)SdfEdgeRoot.AnswerWords)];
+        var rounds = 0;
+        var probes = SdfEdgeRoot.Search(answers: answers, edges: edges.Span, points: rows.Span, values: values, probe: (points, probed, gradients, tapped) => {
+            rounds++;
+            for (var index = 0; (index < points.Length); index++) {
+                probed[index] = field(arg: points[index]);
+                gradients[index] = Gradient(cell: cell, field: field, point: points[index]);
+            }
+        });
+        var plain = 0;
 
-        for (var index = 0; (index < points.Length); index++) {
-            var gradient = Gradient(cell: cell, field: field, point: points[index]);
+        foreach (var edge in edges.Span) { plain += ((edge == Vector4.Zero) ? 1 : 0); }
+        lattice.AnswerSurface(answers: answers, first: 0, values: values);
 
-            (gradients[(3 * index)], gradients[((3 * index) + 1)], gradients[((3 * index) + 2)]) = (gradient.X, gradient.Y, gradient.Z);
-        }
-        lattice.AnswerCrossings(first: 0, gradients: gradients, values: [.. points.Select(selector: field)]);
+        return ((probes - plain), rounds);
     }
     private static SdfContour Bake(bool refine) => Bake(field: Field, refine: refine);
     private static SdfContour Bake(Func<Vector3, float> field, bool refine) => Bake(field: field, material: null, refine: refine, regions: []);
@@ -84,21 +95,7 @@ public sealed class SdfSampledLatticeLawTests {
             lattice.AnswerRefinement(first: 0, materials: [.. fine.Select(selector: point => (material?.Invoke(arg: point) ?? 0))], values: [.. fine.Select(selector: field)]);
         }
 
-        for (var crossings = Xyz(lattice.CrossingPoints()); (crossings.Length > 0); crossings = Xyz(lattice.CrossingPoints())) {
-            AnswerCrossings(field: field, lattice: lattice, points: crossings);
-        }
-
-        var points = Xyz(lattice.GradientPoints());
-        var gradients = new float[(3 * points.Length)];
-
-        for (var index = 0; (index < points.Length); index++) {
-            var gradient = Gradient(field: field, point: points[index]);
-
-            gradients[(3 * index)] = gradient.X;
-            gradients[((3 * index) + 1)] = gradient.Y;
-            gradients[((3 * index) + 2)] = gradient.Z;
-        }
-        lattice.AnswerGradients(first: 0, gradients: gradients, values: [.. points.Select(selector: field)]);
+        _ = AnswerSurface(field: field, lattice: lattice);
 
         return lattice.Contour();
     }
@@ -231,19 +228,7 @@ public sealed class SdfSampledLatticeLawTests {
 
         var lattice = new SdfSampledLattice(cell: new Vector3(value: FineCell), materials: new int[count], origin: fineOrigin, samplesX: FineSamples, samplesY: FineSamples, samplesZ: FineSamples, values: values);
 
-        for (var crossings = Xyz(lattice.CrossingPoints()); (crossings.Length > 0); crossings = Xyz(lattice.CrossingPoints())) {
-            AnswerCrossings(cell: FineCell, field: Union, lattice: lattice, points: crossings);
-        }
-
-        var points = Xyz(lattice.GradientPoints());
-        var gradients = new float[(3 * points.Length)];
-
-        for (var index = 0; (index < points.Length); index++) {
-            var gradient = Gradient(cell: FineCell, field: Union, point: points[index]);
-
-            (gradients[(3 * index)], gradients[((3 * index) + 1)], gradients[((3 * index) + 2)]) = (gradient.X, gradient.Y, gradient.Z);
-        }
-        lattice.AnswerGradients(first: 0, gradients: gradients, values: [.. points.Select(selector: p => Union(p))]);
+        _ = AnswerSurface(cell: FineCell, field: Union, lattice: lattice);
 
         var contour = lattice.Contour();
         var offCrease = 0;
@@ -581,20 +566,11 @@ public sealed class SdfSampledLatticeLawTests {
         }
 
         var lattice = new SdfSampledLattice(cell: new Vector3(value: Cell), materials: new int[count], origin: Origin, samplesX: Samples, samplesY: Samples, samplesZ: Samples, values: values);
-        var roots = 0;
-        var samples = 0;
-        var rounds = 0;
-
-        for (var crossings = Xyz(lattice.CrossingPoints()); (crossings.Length > 0); crossings = Xyz(lattice.CrossingPoints())) {
-            rounds++;
-            samples += crossings.Length;
-            AnswerCrossings(field: field, lattice: lattice, points: crossings);
-        }
-
+        var (samples, rounds) = AnswerSurface(field: field, lattice: lattice);
         var found = lattice.Roots();
         var measured = 0;
+        var roots = found.Length;
 
-        roots = found.Length;
         foreach (var root in found) {
             var point = new Vector3(x: root.X, y: root.Y, z: root.Z);
 
@@ -604,8 +580,9 @@ public sealed class SdfSampledLatticeLawTests {
 
         Assert.True(condition: (roots > 100), userMessage: $"only {roots} crossings were checked");
         Assert.True(condition: (measured >= (roots - (roots / 100))), userMessage: $"only {measured} of {roots} crossings kept a trial's gradient");
-        Assert.True(condition: (samples <= ((5 * roots) / 2)), userMessage: $"{roots} roots took {samples} dual samples");
-        // Each round is a readback round trip: no search takes more than eleven, where bisection took thirteen.
-        Assert.True(condition: (rounds <= 11), userMessage: $"the search took {rounds} rounds");
+        // A root no trial lies near takes one final probe at it; every other takes its trials alone.
+        Assert.True(condition: (samples <= (((5 * roots) / 2) + (roots - measured))), userMessage: $"{roots} roots took {samples} dual samples");
+        // The slowest search's probes, two a round of thirds and its final one: no search takes more than eleven rounds.
+        Assert.True(condition: (rounds <= (int)SdfEdgeRoot.MostProbes), userMessage: $"the search took {rounds} rounds of probes");
     }
 }

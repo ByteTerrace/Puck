@@ -27,17 +27,17 @@ internal static class SdfMeshContour {
         }
 
         var lattice = new SdfSampledLattice(cell: cell, materials: new int[count], origin: low, samplesX: samples, samplesY: samples, samplesZ: samples, values: values);
-        var points = lattice.GradientPoints().ToArray().Select(selector: static point => new Vector3(x: point.X, y: point.Y, z: point.Z)).ToArray();
-        var gradients = new float[3 * points.Length];
+        var (rows, edges) = lattice.SurfaceRows();
+        var rowValues = new float[rows.Length];
+        var answers = new float[rows.Length * (int)SdfEdgeRoot.AnswerWords];
 
-        for (var index = 0; (index < points.Length); index++) {
-            var gradient = SdfMeshAudit.Gradient(field: field, point: points[index], step: 0.001f);
-
-            gradients[3 * index] = gradient.X;
-            gradients[(3 * index) + 1] = gradient.Y;
-            gradients[(3 * index) + 2] = gradient.Z;
-        }
-        lattice.AnswerGradients(first: 0, gradients: gradients, values: [.. points.Select(selector: point => SdfMeshAudit.Distance(field: field, point: point))]);
+        _ = SdfEdgeRoot.Search(answers: answers, edges: edges.Span, points: rows.Span, values: rowValues, probe: (points, probed, gradients, tapped) => {
+            for (var index = 0; (index < points.Length); index++) {
+                probed[index] = SdfMeshAudit.Distance(field: field, point: points[index]);
+                gradients[index] = SdfMeshAudit.Gradient(field: field, point: points[index], step: 0.001f);
+            }
+        });
+        lattice.AnswerSurface(answers: answers, first: 0, values: rowValues);
 
         var contour = lattice.Contour();
         var positions = new Vector3[contour.VertexCount];

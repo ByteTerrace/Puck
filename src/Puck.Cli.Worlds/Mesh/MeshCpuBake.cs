@@ -149,6 +149,13 @@ public static class MeshCpuBake {
 
             first += lattice.OutputBytes;
             if (!fields.TryGetValue(key: lattice.Selector, value: out var program)) {
+                if (lattice.Searches) {
+                    _ = lattice.Search(output: bytes.AsSpan(start, lattice.OutputBytes), probe: static (points, values, gradients, tapped) => {
+                        values.Fill(value: Empty);
+                        gradients.Clear();
+                    });
+                    continue;
+                }
                 for (var local = 0; local < lattice.Samples; local++) {
                     lattice.WriteSample(bytes.AsSpan(start, lattice.OutputBytes), local, Empty, 0, default);
                 }

@@ -16,8 +16,17 @@
 // A final lattice's slab samples either every sample of its planes (mode 0) or only the blocks its interval bounds could
 // not prove the surface stays clear of (mode 1, SdfMeshPathBake.Bounds.cs); the host fills every skipped sample.
 //
-// Each lattice names its output base and fields in glyphs.w. Value and material planes are contiguous; gradient triples
-// follow the value plane, in the order the contour consumes them.
+// A surface lattice (a gradient lattice whose mode word sets bit 2, SdfMeshBakeBlock.WriteLattice) answers the rows the
+// contour reads (SdfSampledLattice.SurfaceRows): each row's point is its edge's start, and its edge row, from dims.y in
+// the point table, drives the edge-root search both readers lower from one definition (isa/sdf-edge-root.hlsli,
+// SdfFieldFormulas.EdgeRoot), so the whole search runs here, one probe a field walk, and the host reads its root back
+// in one round trip. A plain sample's edge row is zero, which the search answers with one probe at the point; every
+// other gradient lattice is read as rows of such samples.
+//
+// Each lattice names its output base and fields in glyphs.w. Value and material planes are contiguous; after the value
+// plane, a gradient lattice's samples each write their gradient's three components, and a surface lattice's each write
+// the search's answer (SDF_EDGE_ROOT_ANSWER_WORDS: the gradient, the root's position along the edge and its flags), in
+// the order the contour consumes them.
 #ifndef SDF_MESH_BAKE_STAGE_HLSLI
 #define SDF_MESH_BAKE_STAGE_HLSLI
 #define SDF_DYNAMIC_TRANSFORMS
@@ -28,6 +37,14 @@
 #include "sdf-bake-world.hlsli"
 #ifdef SDF_FIELD_DUAL
 #include "../isa/sdf-bake-taps.hlsli"
+#include "../isa/sdf-edge-root.hlsli"
+
+// A surface row's start moved a distance along its edge's axis: one addition to one component, as the host's search
+// moves it (SdfEdgeRoot.Search), so both readers probe the same point.
+float3 sdfBakeAlong(float3 start, uint axis, float distance) {
+    precise float3 moved = start + float3(axis == 0u ? distance : 0.0, axis == 1u ? distance : 0.0, axis == 2u ? distance : 0.0);
+    return moved;
+}
 #endif
 
 // The samples are packed in dispatch order (SdfMeshBakeBlock.Write). A partial final workgroup may run past the end.
@@ -96,11 +113,13 @@ void sdfBakeSample(uint sample, uint count) {
     sdfMapOmitWorldSegments = (cellRow.w != 0x80000000u);
 
     float4 orientation = float4(0.0, 0.0, 0.0, 1.0);
+    float3 translation = 0.0;
     int frame = asint(poses.w);
-    if (frame >= 0) {
+    bool framed = (frame >= 0);
+    if (framed) {
         uint pose = 3u * (uint)frame;
         orientation = sdfDynamicTransformRow(pose + 1u);
-        position = rotatePointByQuaternion(position, orientation) + sdfDynamicTransformRow(pose).xyz;
+        translation = sdfDynamicTransformRow(pose).xyz;
     }
 
     uint maskBase = worldInstanceMaskBase(lattice);
@@ -112,36 +131,70 @@ void sdfBakeSample(uint sample, uint count) {
     // A points lattice's cell row holds its tap spacing.
     float spacing = cell.x;
     sdfDualLocalSpacing = spacing;
+    bool surface = ((dims.w >> 2u) & 1u) != 0u;
+    float4 edge = surface ? sdfMeshBakePoints[dims.y + local] : 0.0;
+    uint code = (uint)edge.w;
+    uint axis = code & SDF_EDGE_ROOT_AXIS_MASK;
+    SdfEdgeRoot root = (SdfEdgeRoot)0;
+    sdfEdgeRootStart(root, edge.x, edge.y, (code & SDF_EDGE_ROOT_START_MEASURED) != 0u, (code & SDF_EDGE_ROOT_END_MEASURED) != 0u);
+    float3 probe = sdfBakeAlong(position, axis, sdfEdgeRootProbe(root, edge.z));
+    float3 kept = 0.0;
     float3 gradient = 0.0;
-    bool covered = false;
+    float value = 0.0;
+    uint tap = 0u;
+    uint stencils = 0u;
+    // Every probe is one walk in forward mode, or, where that walk keeps no derivatives, four more taps about it; the
+    // walks run through this loop's one call site, at most the search's probes' worth of them.
     [loop]
-    for (uint tap = 0u; tap <= SDF_BAKE_GRADIENT_TAPS; tap++) {
+    for (uint walk = 0u; walk < SDF_EDGE_ROOT_MOST_PROBES * (SDF_BAKE_GRADIENT_TAPS + 1u); walk++) {
         // Sample in the field's frame, but difference along the lattice's axes for the contour.
         float3 direction = sdfBakeTap(tap);
-        float3 at = position;
+        float3 at = probe;
+        if (framed) { at = rotatePointByQuaternion(at, orientation) + translation; }
         if (tap != 0u) { at += rotatePointByQuaternion(direction * spacing, orientation); }
         SdfHit hit = mapCore(at, maskBase, false);
         sdfWorkSteps++;
+        bool answered = false;
         if (tap == 0u) {
-            meshBakeSamplesRW[word] = asuint(hit.distance);
-            covered = sdfFieldDualCovered;
-            if (covered) {
+            value = hit.distance;
+            if (sdfFieldDualCovered) {
                 gradient = rotatePointByInverseQuaternion(hit.gradient, orientation);
-                break;
+                answered = true;
+            } else {
+                gradient = 0.0;
+                tap = 1u;
             }
         } else {
             gradient += direction * hit.distance;
+            tap++;
+            if (tap > SDF_BAKE_GRADIENT_TAPS) {
+                // The four taps sum to four times their spacing times the gradient.
+                gradient *= (0.25 / spacing);
+                stencils++;
+                answered = true;
+            }
+        }
+        if (answered) {
+            tap = 0u;
+            precise float along = (axis == 0u) ? gradient.x : ((axis == 1u) ? gradient.y : gradient.z);
+            if (sdfEdgeRootTake(root, value, along, edge.z)) { kept = gradient; }
+            if (root.Settled) { break; }
+            probe = sdfBakeAlong(position, axis, sdfEdgeRootProbe(root, edge.z));
         }
     }
-    // The four taps sum to four times their spacing times the gradient.
-    if (!covered) { gradient *= (0.25 / spacing); }
-    uint at = outputBase + samples + 3u * local;
-    meshBakeSamplesRW[at] = asuint(gradient.x);
-    meshBakeSamplesRW[at + 1u] = asuint(gradient.y);
-    meshBakeSamplesRW[at + 2u] = asuint(gradient.z);
-    // Count the samples that fell back to the stencil.
-    sdfWorkGradients += (covered ? 0u : 1u);
+    meshBakeSamplesRW[word] = asuint(root.Value);
+    uint at = outputBase + samples + (surface ? SDF_EDGE_ROOT_ANSWER_WORDS : 3u) * local;
+    meshBakeSamplesRW[at] = asuint(kept.x);
+    meshBakeSamplesRW[at + 1u] = asuint(kept.y);
+    meshBakeSamplesRW[at + 2u] = asuint(kept.z);
+    if (surface) {
+        meshBakeSamplesRW[at + 3u] = asuint(root.Position);
+        meshBakeSamplesRW[at + 4u] = asuint(sdfEdgeRootFlags(root));
+    }
+    // Count the probes that fell back to the stencil.
+    sdfWorkGradients += stencils;
 #else
+    if (framed) { position = rotatePointByQuaternion(position, orientation) + translation; }
     SdfHit hit = mapCore(position, maskBase, true);
     meshBakeSamplesRW[word] = outputMode == 2u ? asuint(hit.material) : asuint(hit.distance);
     if (outputMode == 1u) { meshBakeSamplesRW[word + samples] = asuint(hit.material); }

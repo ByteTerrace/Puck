@@ -48,19 +48,18 @@ public sealed class SdfMeshPathBakeSampledLawTests {
     private static byte[] Answer(SdfMeshBakeBatch batch, Func<Vector3, float> field) {
         var bytes = new byte[batch.OutputBytes];
         var offset = 0;
-        ReadOnlySpan<Vector3> taps = [new(x: 1f, y: -1f, z: -1f), new(x: -1f, y: -1f, z: 1f), new(x: -1f, y: 1f, z: -1f), new(x: 1f, y: 1f, z: 1f)];
 
         foreach (var lattice in batch.Lattices) {
             var spacing = lattice.TapSpacing;
 
+            if (lattice.Searches) {
+                _ = lattice.Search(output: bytes.AsSpan(offset, lattice.OutputBytes), probe: SdfMeshBakeTaps.Probe(field: field, spacing: spacing));
+                offset += lattice.OutputBytes;
+                continue;
+            }
             for (var local = 0; local < lattice.Samples; local++) {
                 var position = lattice.SampleAt(local: local);
-                var gradient = Vector3.Zero;
-
-                if (lattice.Gradients) {
-                    foreach (var tap in taps) { gradient += (tap * field(arg: (position + (tap * spacing)))); }
-                    gradient *= (0.25f / spacing);
-                }
+                var gradient = (lattice.Gradients ? SdfMeshBakeTaps.Gradient(field: field, point: position, spacing: spacing) : Vector3.Zero);
 
                 lattice.WriteSample(bytes.AsSpan(offset, lattice.OutputBytes), local, field(arg: position), 0, gradient);
             }

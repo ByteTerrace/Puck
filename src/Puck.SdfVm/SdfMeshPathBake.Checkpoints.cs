@@ -90,6 +90,7 @@ public sealed partial class SdfMeshPathBake {
         SdfMeshBakeBlock.WriteLattice(row, in request, first: 0, poseBase: 0, poseFirst: keys.PoseFirst, poseRowCount: keys.PoseRowCount);
         hash.Append(row);
         hash.Append(MemoryMarshal.AsBytes(request.TableRows.Span));
+        hash.Append(MemoryMarshal.AsBytes(request.Edges.Span));
         return hash.GetCurrentHashAsUInt128();
     }
 

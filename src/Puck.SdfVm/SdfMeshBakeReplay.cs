@@ -4,6 +4,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using Puck.Abstractions.Gpu;
 using Puck.Shaders;
+using Puck.SignedDistance.Baking;
 
 namespace Puck.SdfVm;
 
@@ -209,23 +210,30 @@ public static class SdfMeshBakeReplay {
             var latticeFirst = first;
 
             first += count;
-            if (!answered || (mode != 3)) { continue; }
+            if (!answered || ((mode & 3) != 3)) { continue; }
             if (first > taps.Length) { throw new InvalidDataException(message: $"The bake capture's '{SdfMeshBakeCapture.OracleTaps}' section holds {taps.Length} samples where its lattices hold at least {first}."); }
 
-            var bytes = (count * 4 * sizeof(float));
+            // A gradient lattice's samples each follow the value plane with their gradient; a surface lattice's (mode four
+            // set, SdfMeshBakeGpuWork.Capture) with their search's answer, which starts with the gradient at the root.
+            var stride = (((mode & 4) != 0) ? (int)SdfEdgeRoot.AnswerWords : 3);
+            var bytes = (count * (1 + stride) * sizeof(float));
             var device = MemoryMarshal.Cast<byte, float>(span: samples.AsSpan(start: offset, length: bytes));
             var cpu = MemoryMarshal.Cast<byte, float>(span: oracle.AsSpan(start: offset, length: bytes));
-            var deviceGradients = MemoryMarshal.Cast<float, Vector3>(span: device[count..]);
-            var cpuGradients = MemoryMarshal.Cast<float, Vector3>(span: cpu[count..]);
             var cpuTapped = taps.AsSpan(start: latticeFirst, length: count);
             var (missed, latticeTapped) = (0, 0);
             var (latticeWorst, worstAt) = (-1f, -1);
+            Vector3 GradientOf(ReadOnlySpan<float> words, int local) {
+                var at = (count + (stride * local));
+
+                return new Vector3(x: words[at], y: words[at + 1], z: words[at + 2]);
+            }
 
             for (var local = 0; (local < count); local++) {
+                var (deviceGradient, cpuGradient) = (GradientOf(words: device, local: local), GradientOf(words: cpu, local: local));
                 var distanceMiss = MathF.Abs(x: (device[local] - cpu[local]));
-                var axisMiss = Vector3.Distance(value1: Direction(gradient: deviceGradients[local]), value2: Direction(gradient: cpuGradients[local]));
-                var finite = (float.IsFinite(f: device[local]) && float.IsFinite(f: deviceGradients[local].X) && float.IsFinite(f: deviceGradients[local].Y) && float.IsFinite(f: deviceGradients[local].Z));
-                var error = ((BitConverter.SingleToUInt32Bits(value: device[local]) == 0U) && (deviceGradients[local] == Vector3.Zero) && (cpuGradients[local] != Vector3.Zero));
+                var axisMiss = Vector3.Distance(value1: Direction(gradient: deviceGradient), value2: Direction(gradient: cpuGradient));
+                var finite = (float.IsFinite(f: device[local]) && float.IsFinite(f: deviceGradient.X) && float.IsFinite(f: deviceGradient.Y) && float.IsFinite(f: deviceGradient.Z));
+                var error = ((BitConverter.SingleToUInt32Bits(value: device[local]) == 0U) && (deviceGradient == Vector3.Zero) && (cpuGradient != Vector3.Zero));
                 var exact = (cpuTapped[local] == 0);
                 var gradientMissed = (!finite || !(axisMiss <= (exact ? gradientTolerance : tappedTolerance)));
 
@@ -259,7 +267,7 @@ public static class SdfMeshBakeReplay {
                 var at = (((pointAt + 16) <= points.Length) ? MemoryMarshal.Read<Vector4>(source: points.AsSpan(start: pointAt)) : new Vector4(value: float.NaN));
 
                 line += string.Create(provider: CultureInfo.InvariantCulture,
-                    handler: $" worst: sample={worstAt} point={at} device=({device[worstAt]:G6}, {deviceGradients[worstAt]}) cpu=({cpu[worstAt]:G6}, {cpuGradients[worstAt]}) tapped={(cpuTapped[worstAt] != 0)}");
+                    handler: $" worst: sample={worstAt} point={at} device=({device[worstAt]:G6}, {GradientOf(words: device, local: worstAt)}) cpu=({cpu[worstAt]:G6}, {GradientOf(words: cpu, local: worstAt)}) tapped={(cpuTapped[worstAt] != 0)}");
             }
             lattices.Add(item: line);
         }

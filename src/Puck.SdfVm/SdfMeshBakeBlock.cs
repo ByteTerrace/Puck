@@ -60,13 +60,13 @@ public static class SdfMeshBakeBlock {
             var lattice = batch.Lattices[index];
             var (poseFirst, poseRows) = ((index < batch.Poses.Length) ? batch.Poses[index] : (0, ReadOnlyMemory<Vector4>.Empty));
             WriteLattice(block.Slice(MeshBakeLatticesOffset + (index * LatticeBytes), LatticeBytes), in lattice,
-                first, batch.PoseBase(lattice: index), poseFirst, poseRows.Length, outputWord);
+                first, batch.PoseBase(lattice: index), poseFirst, poseRows.Length, outputWord, edgeBase: (lattice.Searches ? batch.EdgeBase(lattice: index) : 0));
             outputWord += (uint)(lattice.OutputBytes / sizeof(uint));
             first += ((uint)lattice.Samples);
         }
     }
 
-    internal static void WriteLattice(Span<byte> block, in SdfMeshBakeRequest lattice, uint first, int poseBase, int poseFirst, int poseRowCount, uint outputWord = 0) {
+    internal static void WriteLattice(Span<byte> block, in SdfMeshBakeRequest lattice, uint first, int poseBase, int poseFirst, int poseRowCount, uint outputWord = 0, int edgeBase = 0) {
         WriteVector3(block: block, offset: 0, value: lattice.Origin);
         WriteUInt32(block: block, offset: 12, value: first);
         // A grid's spacing places its samples; a points lattice's samples come from the point table, so its second row
@@ -74,15 +74,17 @@ public static class SdfMeshBakeBlock {
         WriteVector3(block: block, offset: 16, value: (lattice.Points.IsEmpty ? lattice.Cell : new Vector3(value: lattice.TapSpacing)));
         WriteUInt32(block: block, offset: 28, value: unchecked((uint)lattice.Selector));
         WriteUInt32(block: block, offset: 32, value: ((uint)lattice.Dims.X));
-        WriteUInt32(block: block, offset: 36, value: ((uint)lattice.Dims.Y));
+        // A surface lattice's rows are one wide, so its height's word names the point table entry its edge rows start at.
+        WriteUInt32(block: block, offset: 36, value: (lattice.Searches ? ((uint)edgeBase) : ((uint)lattice.Dims.Y)));
         WriteUInt32(block: block, offset: 40, value: (uint)lattice.Samples);
         // The lattice's mode in the low two bits (three samples the point table with gradients, two without, one a block
-        // slab, zero a grid), above them a slab's first plane of its final lattice or a block slab's block depth, and, in
-        // the high half, the run of instances a static selector names.
+        // slab, zero a grid), above them a slab's first plane of its final lattice, a block slab's block depth or, for a
+        // gradient lattice, one where it searches its rows' edges (sdf-mesh-bake-stage.hlsli), and, in the high half, the
+        // run of instances a static selector names.
         if ((lattice.Slab >= MaxSlabPlanes) || (((uint)lattice.Instances) > ushort.MaxValue)) {
             throw new ArgumentException(message: $"A bake lattice names its first plane in 14 bits and its instance run in 16; this one names plane {lattice.Slab} and {lattice.Instances} instances.", paramName: nameof(lattice));
         }
-        var (mode, plane) = (!lattice.Points.IsEmpty ? ((lattice.Gradients ? 3u : 2u), 0u)
+        var (mode, plane) = (!lattice.Points.IsEmpty ? ((lattice.Gradients ? 3u : 2u), (lattice.Searches ? 1u : 0u))
             : !lattice.Blocks.IsEmpty ? (1u, ((uint)lattice.BlockDepth))
             : (0u, ((uint)Math.Max(val1: 0, val2: lattice.Slab))));
         WriteUInt32(block: block, offset: 44, value: mode | (plane << 2) | (((uint)lattice.Instances) << 16));
