@@ -136,7 +136,7 @@ public sealed partial class SdfWorldTables {
         var key = (frame.Program.Appearance, frame.ShadeDefault, m_shadeViewRevision, hostGlass, ready);
         if (m_glassSelectionKey != key) {
             var identities = GlassShadeIdentitiesCached(frame: frame, hostGlass: hostGlass);
-            m_glassSelection = Array.FindAll(ready, unit => unit.Holds(kernel: SdfKernel.Glass) && identities.Contains(unit.Request.Programs[0].Identity));
+            m_glassSelection = Array.FindAll(ready, unit => unit.Holds(kernel: SdfKernel.Glass) && unit.Request.Programs.Any(program => identities.Contains(program.Identity)));
             m_glassSelectionKey = key;
         }
         return m_glassSelection;
@@ -169,7 +169,7 @@ public sealed partial class SdfWorldTables {
     internal bool GlassSingleShade(SdfFrame frame, IReadOnlyList<SdfShadePipelines> selection) {
         if (selection.Count != 1) { return false; }
         var identities = GlassShadeIdentitiesCached(frame: frame, hostGlass: HostGlassRevision(frame: frame));
-        return (identities.Count == 1) && selection[0].Holds(kernel: SdfKernel.Glass) && identities.Contains(selection[0].Request.Programs[0].Identity);
+        return (identities.Count == 1) && selection[0].Holds(kernel: SdfKernel.Glass) && selection[0].Request.Programs.Any(program => identities.Contains(program.Identity));
     }
 
     internal void InvalidateShadeSelection() => m_programRevision++;
@@ -181,7 +181,9 @@ public sealed partial class SdfWorldTables {
         if (m_shadePublished == (frame.Program, selection)) { return; }
         m_shadePublished = (frame.Program, selection);
         var ready = new Dictionary<string, uint>(capacity: selection.Length, comparer: StringComparer.Ordinal);
-        foreach (var unit in selection) { ready[unit.Request.Programs[0].Identity] = unit.Ready; }
+        foreach (var unit in selection) {
+            foreach (var program in unit.Request.Programs) { ready[program.Identity] = unit.Ready; }
+        }
         uint ReadyOf(string identity) => (ready.TryGetValue(key: identity, value: out var bits) ? bits : 0u);
         m_shadeDefaultReady = ((frame.ShadeDefault is { } fallback) ? ReadyOf(identity: fallback.Identity) : 0u);
         var materialFirst = frame.Program.FieldWords[SdfProgram.ProgramMaterialOffsetLane];
