@@ -73,29 +73,6 @@ internal static class OddsQueryHelper {
             fractionBitCount: 16,
             numerator: ((Int128)numerator)
         )));
-    public static long RoundExpectedFixed(GeneratingFunction distribution) {
-        if (distribution.TotalWeight == 0UL) {
-            return 0L;
-        }
-
-        var coefficients = distribution.Coefficients;
-        var offset = distribution.Offset;
-        var numerator = Int128.Zero;
-
-        for (var i = 0; (i < coefficients.Length); ++i) {
-            var weight = coefficients[i];
-
-            if (weight != 0UL) {
-                numerator += (((Int128)(offset + i)) * weight);
-            }
-        }
-
-        return ((long)FixedPointRounding.RoundRational(
-            denominator: distribution.TotalWeight,
-            fractionBitCount: 16,
-            numerator: numerator
-        ));
-    }
     public static long Evaluate(GeneratingFunction distribution, OddsQuery query, long target) => query switch {
         OddsQuery.Count => ((long)distribution.CountAt(exponent: target)),
         OddsQuery.AtLeast => ((long)distribution.CountAtLeast(minimum: target)),
@@ -104,22 +81,18 @@ internal static class OddsQueryHelper {
         OddsQuery.Probability => RoundProbabilityFixed(numerator: distribution.CountAt(exponent: target), denominator: distribution.TotalWeight),
         OddsQuery.ProbabilityAtLeast => RoundProbabilityFixed(numerator: distribution.CountAtLeast(minimum: target), denominator: distribution.TotalWeight),
         OddsQuery.ProbabilityAtMost => RoundProbabilityFixed(numerator: distribution.CountAtMost(maximum: target), denominator: distribution.TotalWeight),
-        OddsQuery.Expected => RoundExpectedFixed(distribution: distribution),
+        OddsQuery.Expected => distribution.RoundedExpectedValue(fractionBitCount: 16),
         OddsQuery.ExpectedInt => distribution.RoundedExpectedValue(),
         _ => 0L,
     };
 }
 
 /// <summary>An exact generating-function query (<see cref="RuleFacts.OddsPrefix"/>) compiled once over a declared
-/// numeric generator. Prefix sums and expectation are precomputed at compile time, so every runtime read is O(1)
-/// with zero heap allocation.</summary>
+/// numeric generator. The distribution's running weights and first moment are measured when the operand is built,
+/// so every runtime read is O(1) with zero heap allocation.</summary>
 public sealed class OddsOperand : RuleOperand {
     private readonly OperandAddress[] m_addresses;
-    private readonly ulong[] m_prefixSums;
-    private readonly long m_offset;
-    private readonly ulong m_totalWeight;
-    private readonly long m_expectedFixedRaw;
-    private readonly long m_expectedInt;
+    private readonly GeneratingFunction m_distribution;
 
     /// <summary>Initializes the operand from a precomputed generating function.</summary>
     public OddsOperand(GeneratingFunction distribution, OddsQuery query, long target, CompiledProgram? targetProgram = null)
@@ -139,21 +112,9 @@ public sealed class OddsOperand : RuleOperand {
             first: TargetFrom,
             use: AddressUse.Index
         );
-        m_offset = distribution.Offset;
-        m_totalWeight = distribution.TotalWeight;
-        m_expectedFixedRaw = OddsQueryHelper.RoundExpectedFixed(distribution: distribution);
-        m_expectedInt = distribution.RoundedExpectedValue();
-
-        var coefficients = distribution.Coefficients;
-        var prefix = new ulong[(coefficients.Length + 1)];
-        var running = 0UL;
-
-        for (var i = 0; (i < coefficients.Length); ++i) {
-            running += coefficients[i];
-            prefix[(i + 1)] = running;
-        }
-
-        m_prefixSums = prefix;
+        m_distribution = distribution;
+        // Measures the running weights and first moment now, so no read is the one that allocates them.
+        _ = distribution.RoundedExpectedValue();
     }
 
     /// <inheritdoc/>
@@ -188,74 +149,10 @@ public sealed class OddsOperand : RuleOperand {
             target = keys[0].Index;
         }
 
-        var raw = Query switch {
-            OddsQuery.Total => ((long)m_totalWeight),
-            OddsQuery.Expected => m_expectedFixedRaw,
-            OddsQuery.ExpectedInt => m_expectedInt,
-            OddsQuery.Count => ((long)CountAt(exponent: target)),
-            OddsQuery.AtLeast => ((long)CountAtLeast(minimum: target)),
-            OddsQuery.AtMost => ((long)CountAtMost(maximum: target)),
-            OddsQuery.Probability => OddsQueryHelper.RoundProbabilityFixed(numerator: CountAt(exponent: target), denominator: m_totalWeight),
-            OddsQuery.ProbabilityAtLeast => OddsQueryHelper.RoundProbabilityFixed(numerator: CountAtLeast(minimum: target), denominator: m_totalWeight),
-            OddsQuery.ProbabilityAtMost => OddsQueryHelper.RoundProbabilityFixed(numerator: CountAtMost(maximum: target), denominator: m_totalWeight),
-            _ => 0L,
-        };
-
         return Fact.Finite(
             kind: ValueKind,
-            value: raw
+            value: OddsQueryHelper.Evaluate(distribution: m_distribution, query: Query, target: target)
         );
-    }
-
-    private ulong CountAt(long exponent) {
-        var span = (m_prefixSums.Length - 1);
-
-        if ((span <= 0) || (exponent < m_offset)) {
-            return 0UL;
-        }
-
-        var delta = (exponent - m_offset);
-
-        if (delta >= span) {
-            return 0UL;
-        }
-
-        var index = ((int)delta);
-
-        return (m_prefixSums[(index + 1)] - m_prefixSums[index]);
-    }
-    private ulong CountAtMost(long maximum) {
-        var span = (m_prefixSums.Length - 1);
-
-        if ((span <= 0) || (maximum < m_offset)) {
-            return 0UL;
-        }
-
-        var delta = (maximum - m_offset);
-
-        if (delta >= span) {
-            return m_totalWeight;
-        }
-
-        return m_prefixSums[(((int)delta) + 1)];
-    }
-    private ulong CountAtLeast(long minimum) {
-        var span = (m_prefixSums.Length - 1);
-
-        if (span <= 0) {
-            return 0UL;
-        }
-        if (minimum <= m_offset) {
-            return m_totalWeight;
-        }
-
-        var delta = (minimum - m_offset);
-
-        if (delta >= span) {
-            return 0UL;
-        }
-
-        return (m_totalWeight - m_prefixSums[((int)delta)]);
     }
 }
 
