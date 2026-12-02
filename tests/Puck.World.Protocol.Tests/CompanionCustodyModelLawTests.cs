@@ -926,17 +926,15 @@ public sealed class CompanionCustodyModelLawTests(ITestOutputHelper output) {
 
     private readonly record struct Exploration(int States, int Converged, int MaxDepth, long Milliseconds, long PeakMegabytes);
 
-    // Visited states are kept as 128-bit digests of their canonical text (two independent 64-bit folds), not the text.
+    // Visited states are kept as 128-bit digests of their canonical text, not the text.
     private static (ulong, ulong) Digest(string canon) {
-        var a = 14695981039346656037UL;
-        var b = 0x9E3779B97F4A7C15UL;
+        var builder = new Puck.Maths.IdentityKeyBuilder();
 
-        foreach (var c in canon) {
-            a = ((a ^ c) * 1099511628211UL);
-            b = (System.Numerics.BitOperations.RotateLeft(b ^ c, 27) * 0xBF58476D1CE4E5B9UL) + 0x94D049BB133111EBUL;
-        }
+        builder.Append(text: canon);
 
-        return (a, b);
+        var key = builder.Key();
+
+        return (((ulong)(key >>> 64)), ((ulong)key));
     }
 
     // Depth-first over the fault budget, so the frontier stays small while the visited set carries the breadth.

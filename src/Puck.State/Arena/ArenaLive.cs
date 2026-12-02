@@ -125,6 +125,24 @@ public sealed partial class StateArena {
         value = 0L;
         return false;
     }
+    /// <summary>Reads one key's live number exactly as <see cref="TryNextLiveNumber"/> visits it: a member of a linked
+    /// row is held whether or not its value is present (an absent value reads as its stored zero), where
+    /// <see cref="TryReadLiveNumber"/> answers only a present value.</summary>
+    /// <param name="rowOrdinal">The row's catalog ordinal.</param>
+    /// <param name="key">The cell key.</param>
+    /// <param name="time">The clocks the traits are evaluated against.</param>
+    /// <param name="value">The live raw value on success; otherwise zero.</param>
+    /// <returns><see langword="true"/> when the held-cell walk visits the key.</returns>
+    public bool TryReadHeldNumber(int rowOrdinal, CellKey key, in ArenaTime time, out long value) {
+        value = 0L;
+        if ((((uint)rowOrdinal) >= ((uint)m_layout.RowCount)) || !m_layout[rowOrdinal].IsStored || (m_layout[rowOrdinal].Kind is (CellKind.Text or CellKind.Vector)) ||
+            !TryCellSlot(key: key, rowOrdinal: rowOrdinal, slot: out var slot) || (KeyAtSlot(layout: in m_layout[rowOrdinal], slot: slot) != key) ||
+            (!UsesLinks(layout: in m_layout[rowOrdinal]) && (!BitWords.Contains(index: slot, words: m_presence) || ((slot - m_layout[rowOrdinal].CellStart) >= HeldExtent(rowOrdinal: rowOrdinal))))) {
+            return false;
+        }
+        value = LiveNumberAt(key: key, rowOrdinal: rowOrdinal, slot: slot, time: in time);
+        return true;
+    }
     /// <summary>Reads the live number at one position of a row — a pile position on an ordered row, a cell ordinal
     /// on a lattice, a ring slot, or a declaration position on an ordinary keyed row — without materializing a
     /// carrier.</summary>

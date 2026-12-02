@@ -111,10 +111,13 @@ public record struct SdfOccluder {
         }
 
         var center = (0.5f * (high + low));
-        // The axes from the longest half extent to the shortest.
+        // The axes from the longest half extent to the shortest: three compare-swaps, which keep equal extents in axis
+        // order.
         Span<int> order = [0, 1, 2];
 
-        order.Sort(comparison: (left, right) => half[right].CompareTo(value: half[left]));
+        if (half[order[1]] > half[order[0]]) { (order[0], order[1]) = (order[1], order[0]); }
+        if (half[order[2]] > half[order[1]]) { (order[1], order[2]) = (order[2], order[1]); }
+        if (half[order[1]] > half[order[0]]) { (order[0], order[1]) = (order[1], order[0]); }
 
         var longest = half[order[0]];
         var middle = half[order[1]];

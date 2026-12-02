@@ -66,6 +66,10 @@ internal abstract class ProgramNode {
     // How many nodes deep one evaluation of this node recurses at most, through every body it runs: the builder sets
     // it before the tree is published, and the machine stack an evaluation takes is proportional to it.
     internal int Depth { get; set; } = 1;
+    // Whether the node's answer is a function of the fold member alone: it reads no state, fact, clock or call
+    // argument through anything it runs, so a default (not live) frame answers it exactly. The builder sets it
+    // beside Depth from the node's kind and its operands' and body's own, and a node it never sets reads false.
+    internal bool ReadsOnlyMember { get; set; }
 
     // Answers the node's value, or stops the program through `context.Halt` and answers zero.
     internal abstract long Run(ref EvaluationFrame frame, ref ProgramContext context);
@@ -147,17 +151,26 @@ internal static class ProgramClosures {
         // Pushes a node built over its operands (and the body it runs), recording how deep it recurses.
         private static void Add(List<ProgramNode> stack, ProgramNode node, ReadOnlySpan<ProgramNode> operands = default, ProgramNode? body = null) {
             var deepest = (body?.Depth ?? 0);
+            var memberOnly = (ComputesFromOperands(node: node) && (body?.ReadsOnlyMember ?? true));
 
             if (node is ChainNode chain) {
                 operands = chain.Operands;
             }
             foreach (var operand in operands) {
                 deepest = Math.Max(val1: deepest, val2: operand.Depth);
+                memberOnly &= operand.ReadsOnlyMember;
             }
 
             node.Depth = (deepest + 1);
+            node.ReadsOnlyMember = memberOnly;
             stack.Add(item: node);
         }
+        // The nodes whose answer comes from their operands, their body and the member alone, never from the frame or
+        // a call's arguments. A read, an argument, a call (whose body reads its own arguments) and a fold (which reads
+        // a row) are not among them, nor is any node kind this list does not name.
+        private static bool ComputesFromOperands(ProgramNode node) => node is ConstantNode or MemberNode or FaultNode or IsAbsentNode or NotNode
+            or BodyTruthNode or ShortCircuitNode or CoalesceNode or ChainNode or IBinaryNode or UnaryNode or ClampNode or SelectNode or BitFieldNode
+            or BitInsertNode or BoardNode or BoardSlideNode or FunctionNode;
 
         public ProgramNode Program(ReadOnlySpan<CompiledExpressionToken> tokens, CellKind kind) {
             var root = Unbounded(kind: kind, tokens: tokens);
@@ -709,11 +722,13 @@ internal sealed class CoalesceNode(ProgramNode value, ProgramNode fallback) : Pr
 }
 // Every cell the family's member row holds is visited once, in the arena's own member order, so the reduction is
 // deterministic. The member body runs in the caller's context with the member bound, and the binding the caller had
-// is restored on every way out.
+// is restored on every way out. A body that reads only its member makes the fold a function of the row's numbers,
+// kept by their changes (FoldAggregate); the ordered walk answers whatever that aggregate cannot settle exactly.
 internal sealed class FoldNode(CompiledFold fold, ProgramNode body) : ProgramNode {
     private readonly ExpressionOp m_operation = fold.Operation;
     private readonly CellKind m_memberKind = fold.MemberKind;
     private readonly int m_rowOrdinal = fold.RowOrdinal;
+    private ArenaRowAggregate<FoldAggregate, FoldAnswer>? m_kept;
 
     internal override long Run(ref EvaluationFrame frame, ref ProgramContext context) {
         if (
@@ -721,6 +736,19 @@ internal sealed class FoldNode(CompiledFold fold, ProgramNode body) : ProgramNod
             (m_rowOrdinal < 0)
         ) {
             return Stop(context: ref context, halt: Halt.Domain);
+        }
+        if (body.ReadsOnlyMember) {
+            var kept = (Volatile.Read(location: ref m_kept) ?? Keep());
+            var answer = kept.Read(arena: frame.Arena, scratch: frame.Reader.Scratch, time: frame.Time);
+
+            switch (answer.Verdict) {
+                case FoldVerdict.Value:
+                    return answer.Value;
+                case FoldVerdict.Absent:
+                    return Stop(context: ref context, halt: Halt.Absent);
+                case FoldVerdict.Domain:
+                    return Stop(context: ref context, halt: Halt.Domain);
+            }
         }
 
         var outerMember = context.Member;
@@ -733,6 +761,14 @@ internal sealed class FoldNode(CompiledFold fold, ProgramNode body) : ProgramNod
         return answered;
     }
 
+    private ArenaRowAggregate<FoldAggregate, FoldAnswer> Keep() {
+        var created = new ArenaRowAggregate<FoldAggregate, FoldAnswer>(
+            create: () => new FoldAggregate(body: body, memberKind: m_memberKind, operation: m_operation),
+            rowOrdinal: m_rowOrdinal
+        );
+
+        return (Interlocked.CompareExchange(comparand: null, location1: ref m_kept, value: created) ?? created);
+    }
     private long Reduce(ref EvaluationFrame frame, ref ProgramContext context) {
         var operation = m_operation;
         var accumulator = ((operation == ExpressionOp.All)

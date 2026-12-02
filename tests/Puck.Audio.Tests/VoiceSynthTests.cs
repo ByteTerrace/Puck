@@ -106,7 +106,7 @@ public sealed class WorldVoiceSynthTests {
         var slots = new List<int>(capacity: syllableCount);
 
         for (var syllableIndex = 0; (syllableIndex < syllableCount); syllableIndex++) {
-            var seedHash = Fnv1aHash.Create();
+            var seedHash = ProbeHash.Create();
 
             seedHash.Add(value: identitySeed);
             seedHash.Add(value: utteranceOrdinal);

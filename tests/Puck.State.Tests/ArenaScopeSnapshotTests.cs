@@ -65,7 +65,7 @@ public sealed class ArenaScopeSnapshotTests {
     }
 
     private static ulong Hash(StateArena arena, params int[] rows) {
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         foreach (var row in rows) { arena.AddRowTo(hash: ref hash, rowOrdinal: row); }
         return hash.Value;

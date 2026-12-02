@@ -111,7 +111,7 @@ public sealed class FixedRigidBody {
     /// <summary>Folds the persistent simulation state into a running digest in a fixed order — linear velocity,
     /// angular velocity, then orientation — leaving the per-step accumulators outside the digest.</summary>
     /// <param name="digest">The running digest, advanced in place.</param>
-    public void Fold(ref Fnv1aHash digest) {
+    public void Fold(ref ProbeHash digest) {
         LinearVelocity.AppendHash(hash: ref digest);
         AngularVelocity.AppendHash(hash: ref digest);
         Orientation.AppendHash(hash: ref digest);

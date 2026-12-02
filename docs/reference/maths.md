@@ -39,7 +39,7 @@ graph LR
         Exact(["🧮 Exact fields · integers · square-root values"])
     end
     State -->|"one-way: nothing flows back"| Present(["🖥️ Presentation (double, display only)"])
-    State -->|"fold per tick with Fnv1aHash"| Replay(["📼 Replay / determinism check"])
+    State -->|"fold per tick with ProbeHash"| Replay(["📼 Replay / determinism check"])
 ```
 
 ## Deliberately not reproducible
@@ -65,7 +65,7 @@ process, within the ordinary `GetHashCode` contract. Hashes are for hash tables.
 Never use one as a replay fingerprint, a state hash, an ordering key or a
 snapshot field; use the value's own components, which *are* reproducible.
 
-Types that fold through `Fnv1aHash` instead—the algebra values among them—
+Types that fold through `ProbeHash` instead—the algebra values among them—
 happen to be stable across processes, but do not rely on that either: it is not
 a contract, and any of them may move to the framework fold. If you need a stable
 digest, take one explicitly.
@@ -177,7 +177,8 @@ for the detailed contract.
 | Cache-coherent tile/chunk ordering | `HilbertCurve` (locality-preserving) rather than Morton order | [Geometry](../../src/Puck.Maths/Geometry/README.md#hilbertcurve) |
 | A layered index space—rings, shells, shards | `LayerSequence`—constant-time index → layer, exact integer result | [Geometry](../../src/Puck.Maths/Geometry/README.md#layersequence) |
 | One algebraic relationship over several number types, or a proof that two number systems agree | `QuadraticAlgebra<TScalar>` and the rest of the configurable algebra types | [Algebra](../../src/Puck.Maths/Algebra/README.md) |
-| To fold a per-tick state hash for a determinism or replay check | `Fnv1aHash`—allocation-free, endianness-independent | [below](#root-level-types) |
+| To fold a per-tick state hash for a determinism or replay check | `ProbeHash`—allocation-free, endianness-independent | [below](#root-level-types) |
+| To key a persisted identity, cache entry or content address | `IdentityKeyBuilder`—XXH3-128, streamed; SHA-256 stays for trust | [below](#root-level-types) |
 | A restriction that can only narrow—a capability mask under AND, a quantity under minimum, or both paired as one value | `MeetMask64`, `MeetQuantity64`, `MeetProduct<TFirst, TSecond>` | [below](#root-level-types) |
 | Bit tricks, GCD, integer roots, pairing functions, prime factorization | `BinaryIntegerFunctions`, `UnsignedNumberFunctions`, `PrimeExtensions` | [below](#root-level-types) |
 | Primality over `ulong`, or the Nth prime and prime count within `uint` | `PrimeExtensions.IsPrime`, `NthPrime(uint)` / `PrimeCountingFunction(uint)` | [Prime exploration](prime-exploration.md) |
@@ -323,7 +324,8 @@ surface, including parameters, return values, and exceptions.
 | `Combinatorics` | Count subsets and permutations exactly, and give them dense integer identities; see [combination and permutation ranks](#combination-and-permutation-ranks). |
 | `MonotonicPartitioner` / `MonotonicPartitionerMetrics` | Route a value to one of 1–1024 buckets while minimizing movement when another bucket is added, and report when that value moves. |
 | `CyclicRotation` / `SymmetryLattice` / `SymmetryWord` | Provide a bit-exact rotation loop (the thirty-step table, or any order's root of unity), the fixed, symmetric node set behind it in eight dimensions with its exact root pairing and ring walks, and a word of its reflections baked to a permutation with a derived order and a constant-time counted power. |
-| `Fnv1aHash` | Accumulate an explicit, stable 64-bit digest for replay and determinism checks, or continue one an earlier accumulator produced (`Resume`). |
+| `ProbeHash` | Accumulate an explicit, stable 64-bit digest for replay and determinism checks, or continue one an earlier accumulator produced (`Resume`). Integers fold through `InvertibleBitMix`, spans through XXH3, and the order of folds is part of the value. |
+| `IdentityKeyBuilder` | Stream the parts of a persisted identity, cache or content key into one XXH3-128 key (`Append`, `AppendFramed` where two part lists must never key alike, `Hex`). |
 | `ExponentialBackoff` | Give the capped doubling wait of a retry or a deferred rebuild, in the caller's integer unit, from the previous wait (`Next`) or from a failure count (`After`). |
 | `LexicographicOrder` | Compare two records by a primary key and break a primary tie by a secondary key: the total order a deterministic sort needs. |
 | `IMeetSemilattice<TSelf>` / `MeetMask64` / `MeetQuantity64` / `MeetProduct<TFirst, TSecond>` | Combine restrictions so the result never grants more than either input, whether the restriction is a bit mask, a quantity, or a pair of both. |

@@ -93,12 +93,12 @@ public static class MachineStageTable {
     /// <param name="host">The host whose memory is read.</param>
     /// <param name="address">The window's first byte.</param>
     /// <param name="length">The window's length in bytes.</param>
-    /// <returns>The FNV-1a fingerprint, reinterpreted as a signed integer.</returns>
+    /// <returns>The <c>ProbeHash</c> fingerprint, reinterpreted as a signed integer.</returns>
     public static long ObserveMemory(IMachineMemoryPeek host, int address, int length) {
         Span<byte> window = stackalloc byte[length];
 
         host.PeekBytes(address: address, destination: window);
-        return unchecked((long)Puck.Maths.Fnv1aHash.Compute(values: window));
+        return unchecked((long)Puck.Maths.ProbeHash.Compute(values: window));
     }
 
     private static PostStageOutcome Outcome(QueuedHostProbeResult result) =>

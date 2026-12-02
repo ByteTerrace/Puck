@@ -43,10 +43,10 @@ public sealed partial class WorldScopedReplayRuntime {
     private bool m_active;
     private bool m_diverged;
 
-    private Fnv1aHash m_inputHash = Fnv1aHash.Create();
-    private Fnv1aHash m_recordHash = Fnv1aHash.Create();
-    private Fnv1aHash m_commandHash = Fnv1aHash.Create();
-    private Fnv1aHash m_intentHash = Fnv1aHash.Create();
+    private ProbeHash m_inputHash = ProbeHash.Create();
+    private ProbeHash m_recordHash = ProbeHash.Create();
+    private ProbeHash m_commandHash = ProbeHash.Create();
+    private ProbeHash m_intentHash = ProbeHash.Create();
 
     private int[] m_orderedRows = [];
 
@@ -160,9 +160,9 @@ public sealed partial class WorldScopedReplayRuntime {
     }
 
     // The scope's rows, each through the arena's own version-cached row digest.
-    private Fnv1aHash RowsHash() {
+    private ProbeHash RowsHash() {
         var arena = m_server.Arena;
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         foreach (var row in m_orderedRows) { hash.Add(value: arena.RowDigest(rowOrdinal: row)); }
         return hash;
@@ -316,9 +316,9 @@ public sealed partial class WorldScopedReplayRuntime {
         StopInput();
     }
     private void ClearTape() {
-        m_wordHash = Fnv1aHash.Create(); m_words.Clear(); m_inputs.Clear(); m_hashes.Clear(); m_commands.Clear(); m_intents.Clear();
-        m_recordHash = Fnv1aHash.Create(); m_inputHash = Fnv1aHash.Create();
-        m_commandHash = Fnv1aHash.Create(); m_intentHash = Fnv1aHash.Create();
+        m_wordHash = ProbeHash.Create(); m_words.Clear(); m_inputs.Clear(); m_hashes.Clear(); m_commands.Clear(); m_intents.Clear();
+        m_recordHash = ProbeHash.Create(); m_inputHash = ProbeHash.Create();
+        m_commandHash = ProbeHash.Create(); m_intentHash = ProbeHash.Create();
     }
 
     private string InputSource => ("$replay:" + Name);
@@ -385,7 +385,7 @@ public sealed partial class WorldScopedReplayRuntime {
         m_wordHash.Add(tick); m_wordHash.Add(word.Installation); m_wordHash.Add(word.Seed);
         m_wordHash.Add(word.Stream); m_wordHash.Add(word.Cursor); m_wordHash.Add(word.Value);
     }
-    private Fnv1aHash m_wordHash = Fnv1aHash.Create();
+    private ProbeHash m_wordHash = ProbeHash.Create();
     private void HashInput(int tick, WorldMutation mutation) {
         if (!WorldSubmissionCodec.TryEncodeCommittedMutation(bytes: out var bytes, failure: out var failure, mutation: mutation)) { throw new InvalidOperationException(message: failure.ToString()); }
         m_inputHash.Add(value: tick); m_inputHash.Add(values: bytes);
@@ -402,8 +402,8 @@ public sealed partial class WorldScopedReplayRuntime {
     }
 
     /// <summary>Folds the replay continuation without serializing the growing tape each tick.</summary>
-    public void AppendStateHash(ref Fnv1aHash hash) {
-        hash.Add(value: Fnv1aHash.Compute(values: Name.AsSpan())); hash.Add(value: m_startHash);
+    public void AppendStateHash(ref ProbeHash hash) {
+        hash.Add(value: ProbeHash.Compute(values: Name.AsSpan())); hash.Add(value: m_startHash);
         hash.Add(value: m_startImageHash);
         hash.Add(value: m_cursor); hash.Add(value: m_inputCursor); hash.Add(value: (m_recording ? 1 : 0)); hash.Add(value: (m_active ? 1 : 0)); hash.Add(value: (m_diverged ? 1 : 0));
         hash.Add(value: m_inputHash.Value); hash.Add(value: m_recordHash.Value);
@@ -422,14 +422,14 @@ public sealed partial class WorldScopedReplayRuntime {
         m_startRuleLatch = checkpoint.RuleGateHeld.ToArray(); m_startInteractionLatch = checkpoint.InteractionGateHeld.ToArray(); m_startGroups = checkpoint.RuleGroups.ToArray();
         m_startImageHash = ((checkpoint.Start is null) ? 0 : WorldAuthorityCheckpointCodec.HashScopedReplayStart(scope: checkpoint));
         CloseDrawInput();
-        m_wordHash = Fnv1aHash.Create(); m_words.Clear();
+        m_wordHash = ProbeHash.Create(); m_words.Clear();
         foreach (var (tick, word) in checkpoint.Words) { RecordWord(tick, word); }
         m_inputs.Clear(); m_inputs.AddRange(collection: checkpoint.Inputs); m_hashes.Clear(); m_hashes.AddRange(collection: checkpoint.Hashes);
         m_commands.Clear(); m_commands.AddRange(collection: checkpoint.Commands); m_intents.Clear(); m_intents.AddRange(collection: checkpoint.Intents);
         m_cursor = checkpoint.Cursor; m_inputCursor = checkpoint.InputCursor; m_recording = checkpoint.Recording;
         m_active = checkpoint.Active; m_diverged = checkpoint.Diverged;
-        m_inputHash = Fnv1aHash.Create(); m_recordHash = Fnv1aHash.Create();
-        m_commandHash = Fnv1aHash.Create(); m_intentHash = Fnv1aHash.Create();
+        m_inputHash = ProbeHash.Create(); m_recordHash = ProbeHash.Create();
+        m_commandHash = ProbeHash.Create(); m_intentHash = ProbeHash.Create();
         foreach (var (tick, mutation) in m_inputs) { HashInput(mutation: mutation, tick: tick); }
         foreach (var hash in m_hashes) { m_recordHash.Add(value: hash); }
         foreach (var (tick, command) in m_commands) { HashCommand(command: command, tick: tick); }

@@ -12,7 +12,7 @@ namespace Puck.State.Tests;
 /// no other row's fold.</summary>
 public sealed class ArenaRowFoldLawTests {
     private static ulong Fold(StateArena arena, int rowOrdinal) {
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         arena.AddRowTo(
             hash: ref hash,

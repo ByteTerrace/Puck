@@ -33,20 +33,20 @@ namespace Puck.Overlays;
 /// glyphs (non-Latin), not extend this one.
 /// </remarks>
 public sealed class OverlayGlyphSdfPack {
-    private const int PackHashBytes = 32;
+    private const int PackHashBytes = Puck.Maths.IdentityKeyBuilder.SizeInBytes;
     private const int HashStart = 32;
     private const int PackHeaderBytes = (((sizeof(uint) * 6) + (sizeof(float) * 2)) + (PackHashBytes * 3));
     // The pack is ~1.4 MiB of already-flattened cells (larger once a world appends icon glyphs), but building it
     // from the atlas decodes the WHOLE combined MTSDF PNG (4435x4440 RGBA ~79 MiB, >=150 MiB transient with the
     // decoder's scanlines) at every startup. The binary artifact below persists the finished pack beside the atlas,
-    // keyed by the SHA-256 of the source PNG bytes, the mono-layout JSON bytes, AND the appended codepoint list (in
+    // keyed by the identity key of the source PNG bytes, the mono-layout JSON bytes, AND the appended codepoint list (in
     // caller order — a different world's icon repertoire is a different pack), so a warm start with the SAME
     // repertoire reads 1.4-ish MiB and never touches the image decoder. Written on first run (a rebake changes the
     // key and rebuilds); OverlayGlyphAtlasSet.LoadOverlayPack orchestrates.
 
     // 'P','O','G','P' + format version; raise the version whenever the pack layout changes.
     private const uint PackMagic = 0x50474F50u;
-    private const uint PackVersion = 4u;
+    private const uint PackVersion = 5u;
 
     /// <summary>The number of glyphs in the ASCII block (printable ASCII 0x20-0x7E).</summary>
     public const int AsciiGlyphCount = (0x7F - 0x20);
@@ -104,9 +104,9 @@ public sealed class OverlayGlyphSdfPack {
     /// different format version or shape, or keyed to different source bytes (a rebaked atlas or a different appended
     /// codepoint list).</summary>
     /// <param name="path">The artifact path.</param>
-    /// <param name="pngHash">The SHA-256 of the current combined-atlas PNG bytes.</param>
-    /// <param name="jsonHash">The SHA-256 of the current mono layout JSON bytes.</param>
-    /// <param name="extraHash">The SHA-256 of the current appended codepoint list (32 zero bytes when none).</param>
+    /// <param name="pngHash">The identity key of the current combined-atlas PNG bytes.</param>
+    /// <param name="jsonHash">The identity key of the current mono layout JSON bytes.</param>
+    /// <param name="extraHash">The identity key of the current appended codepoint list (zero bytes when none).</param>
     internal static OverlayGlyphSdfPack? TryReadPack(string path, ReadOnlySpan<byte> pngHash, ReadOnlySpan<byte> jsonHash, ReadOnlySpan<byte> extraHash) {
         byte[] bytes;
 
@@ -192,9 +192,9 @@ public sealed class OverlayGlyphSdfPack {
     /// <summary>Writes this pack as the prepacked artifact (atomic temp-then-move, so a concurrent reader never sees
     /// a torn file). A write failure is narrated once and swallowed — the cache is an optimization, never a gate.</summary>
     /// <param name="path">The artifact path.</param>
-    /// <param name="pngHash">The SHA-256 of the source combined-atlas PNG bytes.</param>
-    /// <param name="jsonHash">The SHA-256 of the source mono layout JSON bytes.</param>
-    /// <param name="extraHash">The SHA-256 of the appended codepoint list (32 zero bytes when none).</param>
+    /// <param name="pngHash">The identity key of the source combined-atlas PNG bytes.</param>
+    /// <param name="jsonHash">The identity key of the source mono layout JSON bytes.</param>
+    /// <param name="extraHash">The identity key of the appended codepoint list (zero bytes when none).</param>
     internal void WritePack(string path, ReadOnlySpan<byte> pngHash, ReadOnlySpan<byte> jsonHash, ReadOnlySpan<byte> extraHash) {
         var bytes = new byte[(PackHeaderBytes + (m_words.Length * sizeof(uint)))];
         var span = bytes.AsSpan();

@@ -477,7 +477,7 @@ internal sealed class SdfWorldShadows : IDisposable {
     // entry's revision, the distant map's among them.
     private ulong ReadKeyOf(int view) {
         var at = m_viewAnchors[view];
-        var key = Puck.Maths.Fnv1aHash.Create();
+        var key = Puck.Maths.ProbeHash.Create();
 
         key.Add(value: (long)at);
         if (at >= 0) {

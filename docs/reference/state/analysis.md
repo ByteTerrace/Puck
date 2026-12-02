@@ -877,7 +877,9 @@ are the ones an in-place sweep would bind.
 Moves are pushed, not polled. Every committed change to a row's cells is
 described through one door in the arena, which names the cell whose value
 moved or, for any other change, the row whole
-(`StateArena.TryReadCellMoves`); every row version move passes it. Every
+(`StateArena.TryReadCellMoves`); every row version move passes it. A
+whole-row move also says why (`ArenaCellMoveKind`), which a due list reads
+alike: it asks only `ArenaCellMove.NamesCell`. Every
 reader follows the moves from its own place and is handed each one since; the
 host records each
 fact that moved

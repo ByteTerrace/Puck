@@ -120,7 +120,7 @@ public sealed partial class StateArena {
 
     private ulong Digest(bool cached) {
         if (cached) { PrepareDigestCache(); }
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
         var rows = m_layout.RowCount;
         var unowned = (cached ? m_unownedPositions : UnownedPositions(layout: m_layout));
 
@@ -171,7 +171,7 @@ public sealed partial class StateArena {
         return [.. positions];
     }
     private ulong FreshRowDigest(int rowOrdinal) {
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         AddRowTo(hash: ref hash, rowOrdinal: rowOrdinal);
         return hash.Value;
@@ -207,7 +207,7 @@ public sealed partial class StateArena {
     private ulong SegmentOfCachedRows(int segment) {
         var first = (segment * HashSegmentRows);
         var end = Math.Min(val1: (first + HashSegmentRows), val2: m_layout.RowCount);
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         for (var row = first; (row < end); row++) { hash.Add(value: m_rowDigests[row]); }
         return hash.Value;
@@ -215,7 +215,7 @@ public sealed partial class StateArena {
     private ulong FreshSegmentDigest(int segment) {
         var first = (segment * HashSegmentRows);
         var end = Math.Min(val1: (first + HashSegmentRows), val2: m_layout.RowCount);
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         for (var row = first; (row < end); row++) { hash.Add(value: FreshRowDigest(rowOrdinal: row)); }
         return hash.Value;
@@ -224,7 +224,7 @@ public sealed partial class StateArena {
     /// <param name="column">The column to fold.</param>
     /// <returns>The hash value.</returns>
     public ulong ComputeColumnHash(ArenaColumn column) {
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         FoldColumn(
             column: column,
@@ -249,7 +249,7 @@ public sealed partial class StateArena {
     /// it serves. The lane roster belongs to a lane rather than a row and is not folded.</para>
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="rowOrdinal"/> addresses no row.</exception>
-    public void AddRowTo(ref Fnv1aHash hash, int rowOrdinal) {
+    public void AddRowTo(ref ProbeHash hash, int rowOrdinal) {
         if (((uint)rowOrdinal) >= ((uint)m_layout.RowCount)) {
             throw new ArgumentOutOfRangeException(
                 actualValue: rowOrdinal,
@@ -323,7 +323,7 @@ public sealed partial class StateArena {
         }
     }
 
-    private void FoldColumn(ref Fnv1aHash hash, ArenaColumn column) {
+    private void FoldColumn(ref ProbeHash hash, ArenaColumn column) {
         if (IsLinkColumn(column: column)) { return; }
         if (ArenaColumns.Space(column: column) != ArenaIndexSpace.Cell) {
             var size = m_layout.Size(column: column);
@@ -376,7 +376,7 @@ public sealed partial class StateArena {
             }
         }
     }
-    private void FoldCell(ref Fnv1aHash hash, ArenaColumn column, in ArenaRowLayout layout, int slot) {
+    private void FoldCell(ref ProbeHash hash, ArenaColumn column, in ArenaRowLayout layout, int slot) {
         switch (column) {
             case ArenaColumn.MemberKey:
                 m_keys.AddNameTo(
@@ -386,7 +386,7 @@ public sealed partial class StateArena {
 
                 break;
             case ArenaColumn.Text:
-                // Fnv1aHash folds a string's length (or null's mark) first, so no two records present one run of
+                // ProbeHash folds a string's length (or null's mark) first, so no two records present one run of
                 // values by dividing it differently.
                 hash.Add(value: m_texts?[slot]);
 

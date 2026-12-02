@@ -1,3 +1,4 @@
+using Puck.Maths;
 using System.Buffers;
 using System.Globalization;
 using System.Numerics;
@@ -165,12 +166,12 @@ public static class ImageSourceSettings {
         return Encoding.UTF8.GetString(bytes: buffer.WrittenSpan);
     }
     /// <summary>Returns a short digest of a settings object's canonical form (<see cref="Canonical"/>): the first
-    /// <see cref="DigestLength"/> lowercase hexadecimal characters of its SHA-256, so equal settings digest alike and
+    /// <see cref="DigestLength"/> lowercase hexadecimal characters of its <see cref="IdentityKeyBuilder"/> key, so equal settings digest alike and
     /// settings that differ digest differently but for a 64-bit collision.</summary>
     /// <param name="settings">The settings object, or <see langword="null"/> for none.</param>
     /// <returns>The digest.</returns>
     /// <exception cref="ArgumentException">A member holds an undefined value.</exception>
-    public static string Digest(IReadOnlyDictionary<string, JsonElement>? settings) => ContentDigest.HexOfText(text: Canonical(settings: settings))[..DigestLength];
+    public static string Digest(IReadOnlyDictionary<string, JsonElement>? settings) => IdentityKeyBuilder.HexOfText(text: Canonical(settings: settings))[..DigestLength];
     /// <summary>Returns whether two settings objects have one canonical form (<see cref="Canonical"/>): the same members
     /// with equal values, whatever their order and spelling, an absent object equal to an empty one.</summary>
     /// <param name="left">The first settings object, or <see langword="null"/> for none.</param>

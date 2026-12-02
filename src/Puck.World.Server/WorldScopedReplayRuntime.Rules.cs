@@ -58,7 +58,7 @@ public sealed partial class WorldScopedReplayRuntime {
         }
         m_allRules = host.Rules; m_allInteractions = host.Interactions; m_allGroups = host.Groups;
     }
-    private void AppendRuleHash(ref Fnv1aHash hash) {
+    private void AppendRuleHash(ref ProbeHash hash) {
         BindRules();
         m_server.RuleHost.RuleGateHeld.AppendStateHash(ref hash, m_rules, m_server.Arena.Keys.Names);
         m_server.RuleHost.InteractionGateHeld.AppendStateHash(ref hash, m_interactions);
