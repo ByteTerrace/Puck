@@ -152,18 +152,18 @@ public static class CacheRetention {
         ArgumentOutOfRangeException.ThrowIfLessThan(value: bound.MaxEntries, other: 1, paramName: nameof(bound));
         ArgumentOutOfRangeException.ThrowIfNegative(value: bound.MaxBytes, paramName: nameof(bound));
 
-        var ordered = entries.ToList();
+        // Each entry's kept answer is read once, so the order below compares stored values.
+        var ordered = new List<(CacheEntry Entry, bool Kept)>();
 
-        ordered.Sort(comparison: (left, right) => {
-            var leftInUse = kept(arg: left);
-
-            if (leftInUse != kept(arg: right)) {
-                return (leftInUse ? -1 : 1);
+        foreach (var entry in entries) { ordered.Add(item: (entry, kept(arg: entry))); }
+        ordered.Sort(comparison: static (left, right) => {
+            if (left.Kept != right.Kept) {
+                return (left.Kept ? -1 : 1);
             }
 
-            var order = right.LastUsedUtc.CompareTo(value: left.LastUsedUtc);
+            var order = right.Entry.LastUsedUtc.CompareTo(value: left.Entry.LastUsedUtc);
 
-            return ((order != 0) ? order : string.CompareOrdinal(strA: left.Path, strB: right.Path));
+            return ((order != 0) ? order : string.CompareOrdinal(strA: left.Entry.Path, strB: right.Entry.Path));
         });
 
         var evictions = new List<CacheEntry>();
@@ -171,8 +171,8 @@ public static class CacheRetention {
         var bytes = 0L;
         var full = false;
 
-        foreach (var entry in ordered) {
-            if (kept(arg: entry)) {
+        foreach (var (entry, isKept) in ordered) {
+            if (isKept) {
                 count++;
                 bytes += entry.Bytes;
             } else if (!full && (count < bound.MaxEntries) && ((count < bound.MinEntries) || (entry.Bytes <= (bound.MaxBytes - bytes))) && ((usedSinceUtc is not { } since) || (entry.LastUsedUtc >= since))) {

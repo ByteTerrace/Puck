@@ -80,6 +80,10 @@ public static class HgbImage {
 
         return rangeR;
     }
+    // Orders colours by one channel's value.
+    private readonly record struct ChannelOrder(int Channel) : IComparer<Rgb> {
+        public int Compare(Rgb left, Rgb right) => ChannelValue(channel: Channel, colour: left).CompareTo(value: ChannelValue(channel: Channel, colour: right));
+    }
     private static int ChannelValue(Rgb colour, int channel) =>
         (channel switch {
             0 => colour.R,
@@ -293,13 +297,7 @@ public static class HgbImage {
 
                 var source = boxes[bestBox];
 
-                source.Sort(comparison: (left, right) => ChannelValue(
-                    channel: channel,
-                    colour: left
-                ).CompareTo(value: ChannelValue(
-                    channel: channel,
-                    colour: right
-                )));
+                System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: source).Sort(comparer: new ChannelOrder(Channel: channel));
 
                 var mid = (source.Count / 2);
 
