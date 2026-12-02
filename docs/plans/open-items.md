@@ -2318,8 +2318,6 @@ Remaining detailed findings and smaller cuts in this area:
   - a static group's detail follows the whole group's size, so authors split
     one object into prototypes to keep detail (`devices.puck`, `desktop.puck`,
     `gallery/gallery.puck`);
-  - a warped shape bakes alone and forces the next shape alone, so shape order
-    changes grouping (`WorldPlacementStamper`);
   - every text run bakes as its own group;
   - one non-union blend makes the whole creation one scope, refusing panels,
     trims and cells on every shape;

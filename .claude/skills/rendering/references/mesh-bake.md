@@ -482,8 +482,11 @@ laws exercise that boundary.
   the done line's `empty=[...]` says `bound clamped to the far distance`. A
   scratch world cut from a larger one keeps that world's
   `render.farDistance`, or its far terrain is no evidence about the bake.
-- **A static copy is one group.** Its shapes bake as their union
-  (`SdfInstanceRange.BakesWithPrevious`) on a cubic lattice past the per-axis
+- **A static copy is one group.** Its shapes bake as their union, declared by
+  membership (`SdfProgramBuilder.BeginBakeUnion`, which sets
+  `SdfInstanceRange.BakesWithPrevious` on each member after the first; the
+  field graph orders members that commute by content, so emission order picks
+  no group and no key) on a cubic lattice past the per-axis
   cap with per-shape refinement regions (`SdfMeshPathBake.UnionFinal`); its
   serial contour of about a million samples is the bake's long pole on a
   large world, so the plan lists unions first, which decides only among groups
@@ -1692,8 +1695,13 @@ laws exercise that boundary.
   mid-bake (`Place`, `Keeps`) carries on and is keyed again under that program,
   since its sealed geometry, and so its mesh, is the same under either. The keys hold the group's
   sample input (`SampleFieldInput`): its `Shape`,
-  which the geometry hashes before the tier and the operands' poses, the
-  program's packed field and step scale, its palette and its pose rows. A tier
+  which the geometry hashes before the tier and the operands' poses, its
+  palette and its pose rows. The closure is the group's own: no packed field,
+  program step scale (which clamps a march, never a bake sample) or static
+  run's place in the program joins it (`SampleInput` writes a run selector as
+  the run's first place), so an edit keys again only the groups whose geometry
+  reads what it changed, and one canonical field keys alike wherever a program
+  schedules it (`SdfFieldGraph`). A tier
   changes what a lattice samples only through those rows or the lattice's own
   row, so a detail tier takes its floor's coarse search and final slabs from the
   store when they sample alike. The take decides a probe under the gate from

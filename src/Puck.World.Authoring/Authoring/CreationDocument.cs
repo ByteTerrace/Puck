@@ -255,6 +255,13 @@ public sealed record ShapeDocument(
     public float SmoothRadius => ((Smooth?.Value is { } radius) && float.IsFinite(f: radius))
         ? Math.Clamp(value: radius, min: 0f, max: MaxSmooth)
         : 0f;
+    /// <summary>Gets the blend the field composes the shape by: <see cref="Blend"/>, a union when unauthored, at its
+    /// hard operator when its radius is a literal zero (<see cref="SdfFieldBlends.ZeroRadiusFormOf"/>), as the field
+    /// graph admits it. A radius a state cell binds keeps the authored blend, since the cell can move it off zero after
+    /// the document is admitted. Every decision an emitter takes from a shape's blend (a scope, a group bound) reads
+    /// this, so a zero radius spells the hard blend there too.</summary>
+    [JsonIgnore]
+    public SdfBlendOp ComposedBlend => (((Smooth?.Reference is null) && (SmoothRadius == 0f)) ? SdfFieldBlends.ZeroRadiusFormOf(value: (Blend ?? SdfBlendOp.Union)) : (Blend ?? SdfBlendOp.Union));
     /// <summary>Gets each member a shape row may omit and the canonical JSON text of the value its omission means, in
     /// document order. A row omitting <c>id</c> takes its own position in its list. Composition refines a basis row
     /// by naming only the members it changes, so an omitted member is completed once, where a document is read
@@ -852,7 +859,7 @@ public sealed record CreationDocument(
     /// <returns><see langword="true"/> when a glass shape blends other than by union.</returns>
     public bool GlassNeedsScope() {
         foreach (var shape in (Shapes ?? [])) {
-            if (IsGlassShape(shape: shape) && (SdfFieldBlends.SmoothFamilyOf(value: (shape.Blend ?? SdfBlendOp.Union)) is not (SdfBlendOp.Union or SdfBlendOp.SmoothUnion))) {
+            if (IsGlassShape(shape: shape) && (SdfFieldBlends.SmoothFamilyOf(value: shape.ComposedBlend) is not (SdfBlendOp.Union or SdfBlendOp.SmoothUnion))) {
                 return true;
             }
         }
