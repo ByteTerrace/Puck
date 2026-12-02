@@ -92,7 +92,7 @@ half of these rules on every command, with no exemptions.
 | [`puck artifacts`](#automation-commands) | capture, restore, and test the compiled-solution archive CI passes between jobs. |
 | [`puck azure`](../development/ci.md#azure-production-deployment) | build, deploy, publish, and verify Puck's Azure production; run from the repository root. |
 | [`puck baselines`](#puck-baselinestest-baselines) | records a committed test baseline (the browser parity hashes) from a fresh run of the test that holds it, or checks it with `--check`. |
-| [`puck benchmark`](#puck-benchmarkthe-route-benchmark) | plays a route (the `test` blocks of a `.puck` source) through a fresh paused World in real time on each backend and reports every chapter's frame statistics, hitches, GPU passes and counters; `--against` and `compare` compare reports and refuse unlike runs by name. |
+| [`puck benchmark`](#puck-benchmarkthe-route-benchmark) | plays a route (the `test` blocks of a `.puck` source) through a fresh paused World in real time on each backend and reports every chapter's frame statistics, hitches, GPU passes and counters; `--against` and `compare` compare reports and refuse unlike runs by name; `benchmark idle` reads the work and allocation a settled World does held still and what a one-cell and a one-shape edit cost beyond it. |
 | [`puck bench`](#puck-benchthe-puckmaths-microscope) | measurement lanes: `puck bench kernels` is the on-demand micro-benchmark microscope over the Maths, SDF, and state kernels, built on [BenchmarkDotNet](https://github.com/dotnet/BenchmarkDotNet); `puck bench world` measures the server tick path, `puck bench rules` measures what each quantity the rule work sheet prices costs on this machine and prints the device calibration admission converts the sheet to time with, `puck bench startup` measures real-process world readiness, `puck bench loops` times the edit loops (boot, a `.puck` edit, its revert and a restart), and `puck bench state-evidence` replays the cost schedule's instruction evidence or, with `--capture`, compiles the pinned reference lowerings and walks each kernel's maximum permitted path afresh. |
 | [`puck branding`](#puck-brandingmaintained-assets) | synchronize and check canonical product marks, icons, palette tokens, and their consumers. |
 | [`puck bundle`](#automation-commands) | create and verify deployment artifact manifests. |
@@ -3383,6 +3383,48 @@ puck benchmark compare <baseline report.json or directory> <candidate report.jso
 - **Exit status.** `0`: the run finished and the comparison, if asked, was made. `1`: the run did not finish, or every chapter
   of it (or of the comparison) is unavailable, so a run whose every chapter is off course or disturbed is a failure and never
   a completed comparison. `2`: a refusal, a usage error, a build or boot that failed.
+
+### `puck benchmark idle`—work that does not scale with change
+
+`puck benchmark idle` reads what a settled World does when nothing changes, and what a one-cell state edit and a
+one-shape edit cost beyond that. It is an instrument, never a gate: it records no ceiling or baseline, and its exit status
+says only whether every window was read (`0`), a window failed (`1`) or the reading was refused (`2`).
+
+```sh
+puck benchmark idle --world worlds/debug/labs/scatter.puck --backend vulkan \
+  --state-edit 'world.state.cell.set scatter_state 0 1' \
+  --shape-edit 'world.row.set creations scatter-ground document.shapes[name=rolling-hill].position [16,-2.7,-42]'
+puck benchmark idle --attach <World process id> --ticks 1200
+puck benchmark idle --headless --no-trace
+```
+
+- **The World.** It boots `--world` (default `worlds/debug/gallery-root.puck`) running, windowed unless `--headless`, at
+  the device profile's frame bar, applies `--profile`, runs each `--setup` line (a line that pins a running clock, say),
+  and waits for the [settled](../../.claude/skills/verification/SKILL.md#readings-and-measurement) stamp
+  (`world.benchmark settled`, at most ten minutes; a World still moving reads partial and names what stood).
+  `--attach <pid or attachment>` reads a running World as it stands, such as one `puck_world_start` started.
+- **A window** opens with `world.counters mark` (every count the World keeps recorded and every peak cleared; the first
+  window's `mark --json` answer is the world reference), `host.frames reset` and `host.frames ticks begin`, and closes
+  with `host.frames ticks end`, `world.counters since --json` and `host.frames`. Each window names its ticks, host
+  iterations, the frame thread's allocated bytes per iteration, its collections and the settled stamp at both ends.
+- **The still window** holds `--ticks` ticks (default 600). Every count that moved is listed with its source and its rate
+  per iteration and per tick, under `work` (should be empty), `cadence` (a count equal to the window's iterations or ticks)
+  or `timings` (a time unit). Unless `--no-trace`, the [`host allocations`](#puck-host-allocationswhat-another-process-allocates-by-stack) trace runs from just after the mark
+  to just after the window closes, and `allocations` names the top `--top` allocating stacks (`Paths`: engine frames from
+  the allocating site outward), sites, types and threads. A settled frame and tick should allocate nothing.
+- **The edit windows** (`--state-edit`, then `--shape-edit`, each a console line) begin a `world.iteration` loop for the
+  edit (live for the state edit), send it and hold until the loop settles (`world.wait iteration`, `--edit-seconds`), or
+  `--ticks` ticks headless. Each count that moved is judged: its expected work is the still rate times the edit window's
+  iterations (ticks headless), its excess the rest (a peak's value when above the still window's), and its world
+  reference the value the still window's mark recorded, the work the World did to build and settle the world (a peak's
+  largest step). An excess of a quarter of the reference or more is `world`: the edit redid a large part of the world's
+  work, where a proportional one-cell or one-shape edit costs that cell's or shape's few-percent share. Below it is
+  `edit`; a zero reference is `edit-only`; no excess is `steady`. GPU transfer ledgers' host writes and copies are
+  judged the same way. `scalesWithWorld` lists the `world` counts.
+- **The report.** `<output>/<run id>/report.json` is a `puck.bench.v1` report (verb `benchmark idle`) whose `benchmark`
+  holds the rule, the setup answers, `still` and `edits`, and whose `metrics` hold the still window's work count, the
+  frame thread's bytes per iteration, the sampled allocated bytes and each edit's world-scale count. The trace is kept
+  beside it as `still.nettrace`.
 
 `puck measure request ... -- benchmark --route ...` admits the verb, with `--metric /metrics/<name>/median` over the report's
 metric names (`/metrics/seams.directx.cold.the-lift-walk.frames.interval.p99/median`); the runner supplies

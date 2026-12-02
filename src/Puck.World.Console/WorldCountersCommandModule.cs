@@ -376,7 +376,7 @@ public sealed class WorldCountersCommandModule(IEnumerable<IWorkCounterSource> s
                 }
 
                 var begun = m_markTransfers.TryGetValue(key: totals.Domain, value: out var start);
-                var change = (begun ? Difference(end: totals.Recorded, start: start.Recorded) : totals.Recorded);
+                var change = (begun ? (totals.Recorded - start.Recorded) : totals.Recorded);
 
                 if (change != default) {
                     transfers.Add(item: (node.Name, totals.Domain, begun, change));
@@ -401,12 +401,6 @@ public sealed class WorldCountersCommandModule(IEnumerable<IWorkCounterSource> s
 
         return sources;
     }
-    private static GpuTransferCounts Difference(GpuTransferCounts end, GpuTransferCounts start) => new(
-        BufferCopyBytes: (end.BufferCopyBytes - start.BufferCopyBytes),
-        CopyOperations: (end.CopyOperations - start.CopyOperations),
-        HostWriteBytes: (end.HostWriteBytes - start.HostWriteBytes),
-        HostWriteOperations: (end.HostWriteOperations - start.HostWriteOperations)
-    );
     private static string WriteSinceJson(List<WorkCounterMove> moves, Dictionary<IWorkCounterSource, string> lifetimes, List<(string Node, long Domain, bool Begun, GpuTransferCounts Change)> transfers, string[] gone) {
         var buffer = new ArrayBufferWriter<byte>();
 
