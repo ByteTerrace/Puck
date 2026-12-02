@@ -31,3 +31,5 @@ PUCKFIELD002 | Puck.Field | Error | SdfFieldCatalogueGenerator, [Documentation n
 PUCKFIELD003 | Puck.Field | Error | SdfFieldCatalogueGenerator, [Documentation not provided]
 PUCKSYNTAX001 | Puck.Syntax | Error | SyntaxChildrenGenerator, [Documentation not provided]
 PUCKSCHEMA001 | Puck.Schema | Error | ModelShapeAnalyzer, [Documentation not provided]
+HASH001 | Puck.Hashing | Error | HashPurposeAnalyzer, [Documentation not provided]
+HASH002 | Puck.Hashing | Error | HashPurposeAnalyzer, [Documentation not provided]

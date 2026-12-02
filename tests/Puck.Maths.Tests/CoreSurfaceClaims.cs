@@ -619,80 +619,100 @@ internal static class CoreSurfaceClaims {
 
         return null;
     }
-    public static string? Fnv1aSurface() {
-        var bytes = Fnv1aHash.Create();
+    public static string? ProbeHashSurface() {
+        // The one-shot span hash is XxHash3: the published XXH3 64-bit digest of the empty input at seed zero, which is not
+        // zero and not the accumulator's own starting state.
+        Assert.Equal(expected: 0x2D06800538D394C2UL, actual: ProbeHash.Compute(values: ReadOnlySpan<byte>.Empty));
+        Assert.NotEqual(expected: 0UL, actual: ProbeHash.Create().Value);
+        Assert.NotEqual(expected: ProbeHash.Compute(values: ReadOnlySpan<byte>.Empty), actual: ProbeHash.Create().Value);
 
-        foreach (var value in "hello"u8) { bytes.Add(value: value); }
-        Assert.Equal(expected: 0xA430D84680AABD0BUL, actual: bytes.Value);
-
-        var packed32 = Fnv1aHash.Create();
+        // An integer folds as its value: the widths agree, and a signed value folds as its bit pattern.
+        var packed32 = ProbeHash.Create();
+        var widened32 = ProbeHash.Create();
 
         packed32.Add(value: 0x04030201U);
-        var individual32 = Fnv1aHash.Create();
+        widened32.Add(value: 0x04030201UL);
+        Assert.Equal(expected: widened32.Value, actual: packed32.Value);
 
-        foreach (var value in new byte[] { 1, 2, 3, 4 }) { individual32.Add(value: value); }
-        Assert.Equal(expected: individual32.Value, actual: packed32.Value);
-
-        var packed64 = Fnv1aHash.Create();
+        var packed64 = ProbeHash.Create();
+        var signed64 = ProbeHash.Create();
 
         packed64.Add(value: ulong.MaxValue);
-        var signed64 = Fnv1aHash.Create();
-
         signed64.Add(value: -1L);
         Assert.Equal(expected: packed64.Value, actual: signed64.Value);
 
-        // Compute, against the canonical published FNV-1a 64-bit vectors. The empty span must return the offset basis
-        // rather than zero, which is the one value a fold that forgot to prime itself would produce.
-        Assert.Equal(expected: 0xCBF29CE484222325UL, actual: Fnv1aHash.Compute(values: ReadOnlySpan<byte>.Empty));
-        Assert.Equal(expected: 0xAF63DC4C8601EC8CUL, actual: Fnv1aHash.Compute(values: "a"u8));
-        Assert.Equal(expected: 0xAF63DF4C8601F1A5UL, actual: Fnv1aHash.Compute(values: "b"u8));
-        Assert.Equal(expected: 0xAF63DE4C8601EFF2UL, actual: Fnv1aHash.Compute(values: "c"u8));
-        Assert.Equal(expected: 0x85944171F73967E8UL, actual: Fnv1aHash.Compute(values: "foobar"u8));
-        Assert.Equal(expected: 0xA430D84680AABD0BUL, actual: Fnv1aHash.Compute(values: "hello"u8));
+        // Order sensitivity: the same values folded in a different order digest differently, and a zero is not absent.
+        var forward = ProbeHash.Create();
+        var backward = ProbeHash.Create();
+        var withZero = ProbeHash.Create();
 
-        // Resume continues a digest an earlier accumulator produced, so folding the tail after it equals one fold of
-        // the whole sequence.
-        var resumed = Fnv1aHash.Resume(value: Fnv1aHash.Compute(values: "foo"u8));
+        forward.Add(value: 1U); forward.Add(value: 2U);
+        backward.Add(value: 2U); backward.Add(value: 1U);
+        withZero.Add(value: 1U); withZero.Add(value: 0U); withZero.Add(value: 2U);
+        Assert.NotEqual(expected: forward.Value, actual: backward.Value);
+        Assert.NotEqual(expected: forward.Value, actual: withZero.Value);
+        Assert.NotEqual(expected: ProbeHash.Compute(values: "ab"u8), actual: ProbeHash.Compute(values: "ba"u8));
 
-        resumed.Add(values: "bar"u8);
-        Assert.Equal(expected: 0x85944171F73967E8UL, actual: resumed.Value);
+        // Resume continues a digest an earlier accumulator produced.
+        var whole = ProbeHash.Create();
 
-        // The order sensitivity a published vector set of single characters cannot show on its own: two folds of the
-        // same multiset in different orders must differ, so a Compute that summed rather than folded is visible.
-        Assert.NotEqual(expected: Fnv1aHash.Compute(values: "ab"u8), actual: Fnv1aHash.Compute(values: "ba"u8));
+        whole.Add(value: 7UL);
+        whole.Add(value: 9UL);
 
-        // A char is a UTF-16 code unit widened to a little-endian uint, including zero and surrogate halves.
+        var resumed = ProbeHash.Resume(value: ProbeHash.Create().Value);
+
+        resumed.Add(value: 7UL);
+
+        var tail = ProbeHash.Resume(value: resumed.Value);
+
+        tail.Add(value: 9UL);
+        Assert.Equal(expected: whole.Value, actual: tail.Value);
+
+        // A span's length is part of its fold, so adjacent spans never read as their concatenation.
+        var joined = ProbeHash.Create();
+        var splitEarly = ProbeHash.Create();
+        var splitLate = ProbeHash.Create();
+
+        joined.Add(values: "abc"u8);
+        splitEarly.Add(values: "a"u8); splitEarly.Add(values: "bc"u8);
+        splitLate.Add(values: "ab"u8); splitLate.Add(values: "c"u8);
+        Assert.NotEqual(expected: splitEarly.Value, actual: splitLate.Value);
+        Assert.NotEqual(expected: joined.Value, actual: splitEarly.Value);
+
+        // A char span folds as its UTF-16 code units in little-endian bytes, surrogate halves and zeros included.
         var text = "\0A\u03a9\ud83d\ude80";
-        byte[] characterBytes = [0, 0, 0, 0, 0x41, 0, 0, 0, 0xa9, 3, 0, 0, 0x3d, 0xd8, 0, 0, 0x80, 0xde, 0, 0];
-        var characters = Fnv1aHash.Create();
+        byte[] characterBytes = [0, 0, 0x41, 0, 0xa9, 3, 0x3d, 0xd8, 0x80, 0xde];
 
-        characters.Add(values: text.AsSpan(length: 2, start: 0));
-        characters.Add(values: ReadOnlySpan<char>.Empty);
-        characters.Add(values: text.AsSpan(start: 2));
-        Assert.Equal(expected: Fnv1aHash.Compute(values: characterBytes), actual: characters.Value);
-        Assert.Equal(expected: characters.Value, actual: Fnv1aHash.Compute(values: text.AsSpan()));
+        Assert.Equal(expected: ProbeHash.Compute(values: characterBytes), actual: ProbeHash.Compute(values: text.AsSpan()));
 
-        // A float folds as its IEEE bit pattern, little-endian, so zero and negative zero differ; a vector, quaternion
-        // and matrix fold their components in declaration and row-major order.
+        var characters = ProbeHash.Create();
+        var characterBytesHash = ProbeHash.Create();
+
+        characters.Add(values: text.AsSpan());
+        characterBytesHash.Add(values: characterBytes);
+        Assert.Equal(expected: characterBytesHash.Value, actual: characters.Value);
+
+        // A float folds as its IEEE bit pattern, so zero and negative zero differ; a vector, quaternion and matrix fold
+        // their components in declaration and row-major order.
         float[] components = [0f, -0f, 1.5f, float.NaN, -3.25f, 7f, 8f, 9f, 10f, 11f, 12f, 13f, 14f, 15f, 16f, 17f];
-        var bits = Fnv1aHash.Create();
-        var littleEndian = new byte[components.Length * sizeof(float)];
+        var bits = ProbeHash.Create();
+        var words = ProbeHash.Create();
 
-        for (var index = 0; (index < components.Length); index++) {
-            bits.AddBits(value: components[index]);
-            System.Buffers.Binary.BinaryPrimitives.WriteSingleLittleEndian(destination: littleEndian.AsSpan(start: (index * sizeof(float))), value: components[index]);
+        foreach (var component in components) {
+            bits.AddBits(value: component);
+            words.Add(value: BitConverter.SingleToUInt32Bits(value: component));
         }
-        Assert.Equal(expected: Fnv1aHash.Compute(values: littleEndian), actual: bits.Value);
+        Assert.Equal(expected: words.Value, actual: bits.Value);
 
-        var zero = Fnv1aHash.Create();
-        var negativeZero = Fnv1aHash.Create();
+        var zero = ProbeHash.Create();
+        var negativeZero = ProbeHash.Create();
 
         zero.AddBits(value: 0f);
         negativeZero.AddBits(value: -0f);
         Assert.NotEqual(expected: zero.Value, actual: negativeZero.Value);
 
-        var composite = Fnv1aHash.Create();
-        var scalars = Fnv1aHash.Create();
+        var composite = ProbeHash.Create();
+        var scalars = ProbeHash.Create();
 
         composite.AddBits(value: new Vector3(x: components[0], y: components[1], z: components[2]));
         composite.AddBits(value: new Vector4(x: components[3], y: components[4], z: components[5], w: components[6]));
@@ -706,48 +726,77 @@ internal static class CoreSurfaceClaims {
         foreach (var component in components) { scalars.AddBits(value: component); }
         Assert.Equal(expected: scalars.Value, actual: composite.Value);
 
-        var framed = Fnv1aHash.Create();
+        var framed = ProbeHash.Create();
 
         framed.Add(value: ((uint)text.Length));
-        framed.Add(values: characterBytes);
-        var stringHash = Fnv1aHash.Create();
+        framed.Add(values: text.AsSpan());
+        var stringHash = ProbeHash.Create();
 
         stringHash.Add(value: text);
         Assert.Equal(expected: framed.Value, actual: stringHash.Value);
 
-        // The packed zero-lane reduction and chunked span walk must keep the scalar recurrence, including
-        // arbitrary incoming hashes, partial lanes, every split boundary, and a nonzero byte in any lane.
+        // A span's bytes are the whole input: a long run of zero bytes is not folded away, and the length is counted.
         var buffer = new byte[129];
+        var seen = new HashSet<ulong>();
 
         for (var length = 0; (length <= buffer.Length); length++) {
-            for (var position = -1; (position < length); position++) {
-                Array.Clear(array: buffer);
-                if (position >= 0) { buffer[position] = ((byte)(1 + (position % 255))); }
-                var expected = Fnv1aHash.Create();
+            var accumulator = ProbeHash.Create();
 
-                expected.Add(values: "prefix"u8);
-                foreach (var value in buffer.AsSpan(length: length, start: 0)) { expected.Add(value: value); }
-                var actual = Fnv1aHash.Create();
-
-                actual.Add(values: "prefix"u8);
-                actual.Add(values: buffer.AsSpan(length: length, start: 0));
-                Assert.Equal(expected: expected.Value, actual: actual.Value);
-                var split = ((position + 1) % (length + 1));
-                var partitioned = Fnv1aHash.Create();
-
-                partitioned.Add(values: "prefix"u8);
-                partitioned.Add(values: buffer.AsSpan(length: split, start: 0));
-                partitioned.Add(values: buffer.AsSpan(length: (length - split), start: split));
-                Assert.Equal(expected: expected.Value, actual: partitioned.Value);
-            }
+            accumulator.Add(values: buffer.AsSpan(length: length, start: 0));
+            Assert.True(condition: seen.Add(item: accumulator.Value));
         }
-        var zeroLanes = Fnv1aHash.Create();
 
-        zeroLanes.Add(value: 0U); zeroLanes.Add(value: 0UL);
-        var zeroBytes = Fnv1aHash.Create();
+        return null;
+    }
+    public static string? IdentityKeyBuilderSurface() {
+        // The one-shot key is XxHash128: the published XXH3 128-bit digest of the empty input at seed zero.
+        Assert.Equal(expected: "99aa06d3014798d86001c324468d497f", actual: IdentityKeyBuilder.HexOf(content: ReadOnlySpan<byte>.Empty));
+        Assert.Equal(expected: IdentityKeyBuilder.HexLength, actual: IdentityKeyBuilder.HexOf(content: "key"u8).Length);
 
-        for (var index = 0; (index < 12); index++) { zeroBytes.Add(value: ((byte)0)); }
-        Assert.Equal(expected: zeroBytes.Value, actual: zeroLanes.Value);
+        // Streaming equals one call, over any split of the bytes.
+        byte[] content = [.. Enumerable.Range(start: 0, count: 700).Select(selector: static index => ((byte)(index * 31)))];
+        var whole = IdentityKeyBuilder.HexOf(content: content);
+
+        for (var split = 0; (split <= content.Length); split += 37) {
+            var builder = new IdentityKeyBuilder();
+
+            builder.Append(content: content.AsSpan(length: split, start: 0));
+            builder.Append(content: content.AsSpan(start: split));
+            Assert.Equal(expected: whole, actual: builder.Hex());
+        }
+        Assert.Equal(expected: whole, actual: IdentityKeyBuilder.HexOf(content: new MemoryStream(buffer: content)));
+
+        // Text keys as its UTF-8 bytes, short or long, in one call or in pieces.
+        var text = string.Concat(values: Enumerable.Repeat(element: "aΩ🚀", count: 400));
+        var encoded = System.Text.Encoding.UTF8.GetBytes(s: text);
+        var pieces = new IdentityKeyBuilder();
+
+        pieces.Append(text: text.AsSpan(length: 5, start: 0));
+        pieces.Append(text: text.AsSpan(start: 5));
+        Assert.Equal(expected: IdentityKeyBuilder.HexOf(content: encoded), actual: IdentityKeyBuilder.HexOfText(text: text));
+        Assert.Equal(expected: IdentityKeyBuilder.HexOf(content: "aΩ"u8.ToArray()), actual: IdentityKeyBuilder.HexOfText(text: "aΩ"));
+
+        // Framed parts do not run into their neighbours; plain appends do.
+        var early = new IdentityKeyBuilder();
+        var late = new IdentityKeyBuilder();
+
+        early.AppendFramed(content: "a"u8); early.AppendFramed(content: "bc"u8);
+        late.AppendFramed(content: "ab"u8); late.AppendFramed(content: "c"u8);
+        Assert.NotEqual(expected: early.Hex(), actual: late.Hex());
+
+        var plainEarly = new IdentityKeyBuilder();
+        var plainLate = new IdentityKeyBuilder();
+
+        plainEarly.Append(content: "a"u8); plainEarly.Append(content: "bc"u8);
+        plainLate.Append(content: "ab"u8); plainLate.Append(content: "c"u8);
+        Assert.Equal(expected: plainEarly.Hex(), actual: plainLate.Hex());
+
+        // A key written to bytes is the hexadecimal key's digits, most significant first.
+        Span<byte> bytes = stackalloc byte[IdentityKeyBuilder.SizeInBytes];
+
+        plainEarly.KeyTo(destination: bytes);
+        Assert.Equal(expected: plainEarly.Hex(), actual: Convert.ToHexStringLower(bytes: bytes));
+        Assert.Equal(expected: plainEarly.Key(), actual: System.Buffers.Binary.BinaryPrimitives.ReadUInt128BigEndian(source: bytes));
 
         return null;
     }

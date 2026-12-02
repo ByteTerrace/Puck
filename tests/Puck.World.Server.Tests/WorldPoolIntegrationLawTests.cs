@@ -80,7 +80,7 @@ public sealed class WorldPoolIntegrationLawTests {
         var published = source.WithWorldState(rows: source.AuthoredState, pools: arena.ToPools());
 
         static ulong Hash(WorldDefinition definition) {
-            var hash = Fnv1aHash.Create();
+            var hash = ProbeHash.Create();
 
             WorldStateHashComposition.AppendDeclaration(hash: ref hash, state: definition.StateRaw);
             return hash.Value;

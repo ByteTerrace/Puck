@@ -158,7 +158,7 @@ public sealed partial class WorldTick : IWorldPersistedSection<WorldBoardEnforce
 
     // Folds the latch into the state hash, sorted by placement id, so two servers holding the same latch hash the
     // same regardless of insertion order.
-    void IWorldPersistedSection<WorldBoardEnforcementCheckpoint>.AppendStateHash(ref Fnv1aHash hash) {
+    void IWorldPersistedSection<WorldBoardEnforcementCheckpoint>.AppendStateHash(ref ProbeHash hash) {
         hash.Add(value: ((uint)m_boardVerdictLatch.Count));
 
         if (m_boardVerdictLatch.Count == 0) {
@@ -177,7 +177,7 @@ public sealed partial class WorldTick : IWorldPersistedSection<WorldBoardEnforce
         ));
 
         foreach (var (placementId, verdict) in entries) {
-            hash.Add(value: Fnv1aHash.Compute(values: placementId.AsSpan()));
+            hash.Add(value: ProbeHash.Compute(values: placementId.AsSpan()));
             hash.Add(value: verdict);
         }
     }

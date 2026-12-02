@@ -5,4 +5,4 @@ match: contains
 flags: i
 ---
 
-Fnv1aHash
+ProbeHash

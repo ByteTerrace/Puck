@@ -5,7 +5,7 @@ namespace Puck.AdvancedGamingBrick.Post;
 internal sealed partial class Diagnostics {
     /// <summary>
     /// Dispatches <c>--hash-divergence &lt;romA&gt; [romB]</c> — the per-tick hash-divergence localizer: step two
-    /// machines in lockstep, snapshot-hashing each (FNV-1a) every frame (or every scanline with <c>--fine</c>) and
+    /// machines in lockstep, snapshot-hashing each (<c>ProbeHash</c>) every frame (or every scanline with <c>--fine</c>) and
     /// comparing; on the first mismatch, full-state diff them to name the diverging component and byte offset.
     /// Self-check when <c>romB</c> is omitted (both machines boot <c>romA</c>; must never diverge). <c>--perturb-at
     /// &lt;frame&gt;</c> deliberately corrupts one EWRAM byte in machine B at that frame — a self-test of the tool,

@@ -1,5 +1,6 @@
 using Puck.Abstractions;
 using Puck.Abstractions.Gpu;
+using Puck.Maths;
 using Puck.Shaders;
 using Puck.SignedDistance;
 
@@ -42,7 +43,7 @@ public sealed class SdfShadeKernels {
         m_sourceRefusals = [.. Specialized.Select(selector: kernels.SourceRefusalOf)];
         Ready = (ready & AllReady);
         Interpreter = InterpreterOf(kernels: kernels);
-        Identity = ContentDigest.HexOfText(
+        Identity = IdentityKeyBuilder.HexOfText(
             text: $"{Interpreter}\n{SdfShadeOps.Fingerprint}\n{string.Join(separator: '\n', values: m_programs.Select(static p => p.Identity))}");
     }
 
@@ -77,13 +78,13 @@ public sealed class SdfShadeKernels {
     /// from (<see cref="SdfKernelSource.Key"/>), or that none is known. A set published under one identity specializes
     /// exactly the sources it names.</summary>
     /// <param name="kernels">The kernel set.</param>
-    /// <returns>The identity, 64 lowercase hexadecimal digits.</returns>
+    /// <returns>The identity, <see cref="IdentityKeyBuilder.HexLength"/> lowercase hexadecimal digits.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="kernels"/> is <see langword="null"/>.</exception>
     public static string InterpreterOf(SdfKernelSet kernels) {
         ArgumentNullException.ThrowIfNull(kernels);
 
         var bytecode = GpuPipelineCacheStore.ContentKeyOf(parts: [.. Specialized.Select(kernel => kernels[kernel])]);
-        return ContentDigest.HexOfText(
+        return IdentityKeyBuilder.HexOfText(
             text: $"{bytecode}\n{string.Join(separator: '\n', values: Specialized.Select(selector: kernel => (kernels.SourceOf(kernel: kernel)?.Key ?? "unknown")))}");
     }
     /// <summary>Reads the source of each specialized kernel from a kernel tree, for a build that compiles the tree's

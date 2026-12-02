@@ -6,7 +6,7 @@ public sealed partial class StateArena {
     /// <summary>Appends the retained key-name count and an order-independent digest sum in constant time.
     /// Names no row uses still affect admission of future mints.</summary>
     /// <param name="hash">The running hash.</param>
-    public void AddKeyLedgerTo(ref Fnv1aHash hash) => m_keys.AddLedgerTo(hash: ref hash);
+    public void AddKeyLedgerTo(ref ProbeHash hash) => m_keys.AddLedgerTo(hash: ref hash);
     /// <summary>Restores retained committed key names at a settled checkpoint boundary. Existing row keys keep
     /// their addresses; names absent from rows still consume the same distinct-name budget after restoration.</summary>
     /// <param name="names">The complete retained key ledger captured with the rows.</param>

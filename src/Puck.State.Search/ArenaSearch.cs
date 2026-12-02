@@ -903,7 +903,7 @@ public sealed partial class ArenaSearch {
     }
     // The arena's retained key ledger, byte total and layout: everything a check against the shared ceilings reads.
     private ulong LedgerFold() {
-        var ledger = Fnv1aHash.Create();
+        var ledger = ProbeHash.Create();
 
         m_arena.AddKeyLedgerTo(hash: ref ledger);
         ledger.Add(value: m_arena.Bytes);
@@ -977,7 +977,7 @@ public sealed partial class ArenaSearch {
             return job.StampValue;
         }
 
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         foreach (var ordinal in rows) {
             m_arena.AddRowTo(
@@ -1021,7 +1021,7 @@ public sealed partial class ArenaSearch {
             return stateStamp;
         }
 
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         hash.Add(value: stateStamp);
         hash.Add(value: m_tick);
@@ -1033,7 +1033,7 @@ public sealed partial class ArenaSearch {
     // reads, folded in a stable order. A chance draw does not advance that ply, so callers pass MovePly rather than
     // their structural level.
     private ulong PositionKey(Job job, int movePly) {
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         foreach (var ordinal in job.KeyRows) {
             m_arena.AddRowTo(

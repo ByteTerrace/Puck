@@ -3,7 +3,7 @@ using Puck.Maths;
 namespace Puck.Machines.Post;
 
 /// <summary>The core of the hash-divergence localizer shared by both bricks' probes: snapshot-hash two machines with
-/// FNV-1a, and on a mismatch print the one-line component/offset localization plus a short hex window of both sides.
+/// <c>ProbeHash</c>, and on a mismatch print the one-line component/offset localization plus a short hex window of both sides.
 /// Generic over any snapshot deriving from <see cref="MachineSnapshot{TSnapshot, TIdentity, TClock}"/>, so each
 /// probe supplies its machine operations and component descriptions.</summary>
 public static class HashDivergenceReport {
@@ -117,8 +117,8 @@ public static class HashDivergenceReport {
         where TSnapshot : MachineSnapshot<TSnapshot, TIdentity, TClock>
         where TIdentity : IEquatable<TIdentity>
         where TClock : IEquatable<TClock> {
-        var hashA = Fnv1aHash.Compute(values: snapshotA.Data);
-        var hashB = Fnv1aHash.Compute(values: snapshotB.Data);
+        var hashA = ProbeHash.Compute(values: snapshotA.Data);
+        var hashB = ProbeHash.Compute(values: snapshotB.Data);
 
         if (hashA == hashB) {
             return true;

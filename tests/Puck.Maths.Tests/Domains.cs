@@ -326,9 +326,9 @@ internal readonly record struct Domain(string Key, int Block, double EdgeFractio
     private static ulong MixSeed(ulong hash, long index) =>
         unchecked(hash ^ (((ulong)index) * 0x9E3779B97F4A7C15UL));
     private static ulong StableHash(string text) {
-        // The house 64-bit FNV-1a over the key's code units; deterministic and machine-independent, used only to derive
-        // seeds. Reuses Puck.Maths' accumulator rather than re-deriving the offset basis and prime here.
-        var hash = Fnv1aHash.Create();
+        // The probe accumulator over the key's code units; deterministic and machine-independent, used only to derive
+        // seeds.
+        var hash = ProbeHash.Create();
 
         foreach (var character in text) {
             hash.Add(value: ((uint)character));

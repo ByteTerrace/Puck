@@ -311,7 +311,7 @@ public static class WorldMachineRelay {
         return true;
     }
     /// <summary>Digests one runtime image: the value a replica compares with the authority's after the same tick.</summary>
-    public static ulong Digest(ReadOnlySpan<byte> runtimeState) => Fnv1aHash.Compute(values: runtimeState);
+    public static ulong Digest(ReadOnlySpan<byte> runtimeState) => ProbeHash.Compute(values: runtimeState);
 }
 
 /// <summary>

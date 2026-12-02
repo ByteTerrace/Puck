@@ -1,4 +1,4 @@
-using System.Security.Cryptography;
+using Puck.Maths;
 using Puck.Text;
 
 namespace Puck.Overlays;
@@ -80,10 +80,13 @@ public sealed class OverlayGlyphAtlasSet {
             );
         }
 
-        _ = SHA256.HashData(
-            destination: destination,
-            source: bytes
-        );
+        KeyOf(bytes: bytes, destination: destination);
+    }
+    private static void KeyOf(ReadOnlySpan<byte> bytes, Span<byte> destination) {
+        var key = new IdentityKeyBuilder();
+
+        key.Append(content: bytes);
+        key.KeyTo(destination: destination);
     }
     private FontAtlasImageData? TryDecodeCombinedImage() {
         var imagePath = Path.Combine(
@@ -186,22 +189,19 @@ public sealed class OverlayGlyphAtlasSet {
             );
         }
 
-        Span<byte> pngHash = stackalloc byte[SHA256.HashSizeInBytes];
-        Span<byte> jsonHash = stackalloc byte[SHA256.HashSizeInBytes];
-        Span<byte> extraHash = stackalloc byte[SHA256.HashSizeInBytes];
+        Span<byte> pngHash = stackalloc byte[IdentityKeyBuilder.SizeInBytes];
+        Span<byte> jsonHash = stackalloc byte[IdentityKeyBuilder.SizeInBytes];
+        Span<byte> extraHash = stackalloc byte[IdentityKeyBuilder.SizeInBytes];
 
         try {
             using (var image = File.OpenRead(path: imagePath)) {
-                _ = SHA256.HashData(
-                    destination: pngHash,
-                    source: image
-                );
+                var imageKey = new IdentityKeyBuilder();
+
+                imageKey.Append(content: image);
+                imageKey.KeyTo(destination: pngHash);
             }
 
-            _ = SHA256.HashData(
-                source: File.ReadAllBytes(path: jsonPath),
-                destination: jsonHash
-            );
+            KeyOf(bytes: File.ReadAllBytes(path: jsonPath), destination: jsonHash);
             HashExtraCodePoints(
                 codePoints: extraCodePoints,
                 destination: extraHash

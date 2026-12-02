@@ -27,7 +27,10 @@
         "type": "Project"
       },
       "ByteTerrace.Puck.Maths": {
-        "type": "Project"
+        "type": "Project",
+        "dependencies": {
+          "System.IO.Hashing": "[11.*, )"
+        }
       },
       "ByteTerrace.Puck.SignedDistance": {
         "type": "Project",

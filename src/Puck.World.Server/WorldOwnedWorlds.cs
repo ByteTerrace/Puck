@@ -599,7 +599,7 @@ public sealed class WorldOwnedWorlds : IDisposable {
     // The award id of one submission: a function of what it asks and when, so a world that re-runs the tick that sent it
     // (an image restored behind the account) sends the same id again.
     private static CellName AwardOf(WorldDocumentSubmission submission) {
-        var hash = Puck.Maths.Fnv1aHash.Create();
+        var hash = Puck.Maths.ProbeHash.Create();
 
         hash.Add(value: submission.SourceDocumentId);
         hash.Add(value: submission.OwnerDocumentId);

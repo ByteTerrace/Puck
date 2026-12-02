@@ -3,8 +3,6 @@ using Puck.Maths;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -25,27 +23,29 @@ public delegate BenchHostReading BenchHostSample();
 /// <summary>The build a measurement ran: what a before/after comparison reads to know which code each side measured.</summary>
 /// <param name="Path">The entry assembly whose directory supplied the measured engine assemblies.</param>
 /// <param name="Version">The build's version with the commit it was built at as build metadata, when it recorded one.</param>
-/// <param name="Sha256">The SHA-256 over the names and bytes of the engine assemblies (<c>Puck.*.dll</c>, the CLI's own
-/// excluded) in that directory, in ordinal name order.</param>
-public sealed record BenchBuild(string Path, string Version, string Sha256) {
+/// <param name="Identity">The identity key over the names and bytes of the engine assemblies (<c>Puck.*.dll</c>, the CLI's
+/// own excluded) in that directory, in ordinal name order.</param>
+public sealed record BenchBuild(string Path, string Version, string Identity) {
     /// <summary>Reads a build's identity from its entry assembly.</summary>
     /// <param name="entryAssembly">The entry assembly, such as <c>Puck.World.dll</c> or <c>Puck.Cli.dll</c>, whose
     /// runtime configuration carries the source revision.</param>
     /// <returns>The identity.</returns>
     public static BenchBuild Of(string entryAssembly) {
         var directory = System.IO.Path.GetDirectoryName(path: System.IO.Path.GetFullPath(path: entryAssembly))!;
-        using var hash = IncrementalHash.CreateHash(hashAlgorithm: HashAlgorithmName.SHA256);
+        var hash = new IdentityKeyBuilder();
 
         foreach (var file in EngineAssemblies(directory: directory)) {
-            hash.AppendData(data: Encoding.UTF8.GetBytes(s: (System.IO.Path.GetFileName(path: file) + "\n")));
-            hash.AppendData(data: File.ReadAllBytes(path: file));
+            hash.AppendFramed(text: System.IO.Path.GetFileName(path: file));
+            using var assembly = File.OpenRead(path: file);
+
+            hash.Append(content: assembly);
         }
 
         var version = (FileVersionInfo.GetVersionInfo(fileName: entryAssembly).ProductVersion ?? "0.0.0");
 
         return new BenchBuild(
             Path: PuckPaths.Normalize(path: System.IO.Path.GetFullPath(path: entryAssembly)),
-            Sha256: Convert.ToHexStringLower(inArray: hash.GetHashAndReset()),
+            Identity: hash.Hex(),
             Version: CliRevision.Describe(revision: Revision(entryAssembly: entryAssembly), version: version)
         );
     }

@@ -345,22 +345,22 @@ public sealed class CellKeyTable {
     );
 
     internal CellKey KeyAt(int ordinal) => m_keys[ordinal];
-    internal void AddNameTo(ref Fnv1aHash hash, int ordinal) {
+    internal void AddNameTo(ref ProbeHash hash, int ordinal) {
         hash.Add(value: ((ordinal < 0) ? AbsentNameDigest : m_nameDigests[ordinal]));
     }
 
     private static ulong NameDigest(string? name) {
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         hash.Add(value: ((name is null) ? 0UL : 1UL));
         if (name is not null) {
             hash.Add(value: ((ulong)name.Length));
-            hash.Add(value: Fnv1aHash.Compute(values: name.AsSpan()));
+            hash.Add(value: ProbeHash.Compute(values: name.AsSpan()));
         }
         return hash.Value;
     }
 
-    internal void AddLedgerTo(ref Fnv1aHash hash) {
+    internal void AddLedgerTo(ref ProbeHash hash) {
         // A Schwartz–Zippel multiset fingerprint makes the resource identity independent of allocation order with a
         // proven collision bound. Mint/release update only the affected name digests.
         hash.Add(value: ((ulong)m_names.Count));

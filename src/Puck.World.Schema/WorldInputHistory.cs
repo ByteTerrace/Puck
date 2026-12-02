@@ -69,7 +69,7 @@ public sealed record WorldInputCrossing(
 /// <param name="Music">The existing music clock at interval start, if declared.</param>
 public readonly record struct WorldInputInterval(ulong Tick, ulong EngineStart, ulong EngineDuration, WorldInputMusicClock? Music = null) {
     /// <summary>Folds the exact interval and its historical music coordinates.</summary>
-    public void AppendStateHash(ref Fnv1aHash hash) {
+    public void AppendStateHash(ref ProbeHash hash) {
         hash.Add(value: Tick); hash.Add(value: EngineStart); hash.Add(value: EngineDuration); hash.Add(value: ((byte)(Music.HasValue ? 1 : 0)));
         if (Music is { } music) { hash.Add(value: music.ElapsedTicks); hash.Add(value: music.TicksPerBeat); hash.Add(value: music.BeatsPerBar); }
     }

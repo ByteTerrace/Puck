@@ -66,7 +66,7 @@ public sealed partial class SdfWorldTables {
     // The hash of every material's wrap in table order: the surface pass reads it to decide which
     // pixels past a light's terminator query its cascades (sdfMaterialShadowDemand in passes/sdf-surface-stage.hlsli).
     private static ulong WrapSignatureOf(SdfProgram program) {
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         foreach (var material in program.Appearance.Materials) {
             hash.AddBits(value: material.Wrap);
@@ -78,7 +78,7 @@ public sealed partial class SdfWorldTables {
     // Cascades read each glass's extinction (its density and the colour it casts, material row 25); the surface pass reads
     // their optical terms. Palette-only uploads must invalidate both.
     private static ulong ShadowDensitySignatureOf(SdfProgram program) {
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
         foreach (var material in program.Appearance.Materials) {
             hash.AddBits(value: material.Glass?.ShadowDensity ?? 0f);
             hash.AddBits(value: (material.Glass?.ShadowColorExtinction(tint: material.Albedo) ?? Vector3.Zero));

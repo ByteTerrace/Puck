@@ -8,7 +8,8 @@ namespace Puck.Abstractions;
 /// <summary>
 /// The one SHA-256 digest of bytes and of text for every project that cannot reach <c>Puck.Assets</c>'s
 /// <c>ContentPin</c>, which is built on it. Text is hashed as its UTF-8 bytes through a stack buffer or, a bounded chunk
-/// at a time, a small pooled one, never a byte array of the whole text.
+/// at a time, a small pooled one, never a byte array of the whole text. It is the digest of trust and of content pins
+/// another machine compares; a persisted identity or cache key is an <c>IdentityKeyBuilder</c> key instead.
 /// </summary>
 public static class ContentDigest {
     /// <summary>The length, in bytes, of a SHA-256 digest.</summary>

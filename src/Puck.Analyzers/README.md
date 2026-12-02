@@ -35,6 +35,15 @@ address from configuration and defaults to loopback. Only the deployment sites
 in `AnyAddressBindAllowlist`, each named by assembly, file and member with its
 reason, may name the any-address.
 
+HASH001 refuses a SHA-256 computed outside the sites `HashPurposeAllowlist` names
+(`SHA256.HashData`, `SHA256.Create` and `IncrementalHash.CreateHash` over
+`HashAlgorithmName.SHA256`; an HMAC and a signature's algorithm name are trust uses and pass, and a
+test assembly is not inspected). A persisted identity, cache or content key is an
+`IdentityKeyBuilder` key and a probe or replay hash a `ProbeHash`
+([hash by purpose](../../.claude/skills/maths-usage/SKILL.md#hash-by-purpose)). HASH002
+refuses a private FNV accumulator: the 64-bit FNV offset basis or prime, the
+32-bit offset basis, or a type named `Fnv1a…`.
+
 GPU001 refuses a test class that reaches the host's GPU without
 `[Trait("Category", "Gpu")]`, the trait a test run beside a GPU leg leaves out
 with `--filter-not-trait Category=Gpu` and that runs the class in its suite's

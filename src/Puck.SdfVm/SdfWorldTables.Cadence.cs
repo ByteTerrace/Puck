@@ -129,6 +129,10 @@ public sealed partial class SdfWorldTables {
         public int SelectedLightCount;
         public int SelectedFrameLightCount;
         public UInt128 OccluderMask;
+        // The occluders region's revision and the mask the kept records' signature was taken at (OccluderRecordsSignatureOf).
+        public long OccluderRevision = -1;
+        public UInt128 OccluderRecordsMask;
+        public ulong OccluderRecords;
         public bool Built;
         public SdfPassValues Values;
         public long Exposures;
@@ -214,8 +218,16 @@ public sealed partial class SdfWorldTables {
     private static UInt128 Every(int count) => ((count <= 0) ? UInt128.Zero : ((count >= BitWords.MaskBits) ? ~UInt128.Zero : ((UInt128.One << count) - UInt128.One)));
     // The records of the occluders a view's mask keeps, which its shading reads: a view stands while every occluder it
     // shades stands, whatever the occluders it does not shade do.
-    private static ulong OccluderRecordsSignature(SdfOccluders occluders, UInt128 mask) {
-        var hash = Fnv1aHash.Create();
+    // The kept records are hashed again only when the occluders region's content revision (which moves when a write changes
+    // its bytes) or the view's mask moved since the view last hashed them.
+    private ulong OccluderRecordsSignatureOf(ViewInputs inputs, SdfOccluders occluders, UInt128 mask) {
+        var revision = m_occluderRegion.ContentRevision;
+
+        if ((inputs.OccluderRevision == revision) && (inputs.OccluderRecordsMask == mask)) {
+            return inputs.OccluderRecords;
+        }
+
+        var hash = ProbeHash.Create();
         var records = occluders.Records;
 
         foreach (var index in BitWords.Members(mask: mask)) {
@@ -223,6 +235,10 @@ public sealed partial class SdfWorldTables {
                 hash.Add(values: MemoryMarshal.AsBytes(span: records.Slice(start: index, length: 1)));
             }
         }
+
+        inputs.OccluderRevision = revision;
+        inputs.OccluderRecordsMask = mask;
+        inputs.OccluderRecords = hash.Value;
 
         return hash.Value;
     }
@@ -279,9 +295,9 @@ public sealed partial class SdfWorldTables {
         SdfFrameBlock.Write(block: block, frame: frame, height: 0u, occluderMask: occluderMask, tables: (values with { MeshDraws = Math.Min(val1: values.MeshDraws, val2: 1u) }), view: clamped, width: 0u);
         SdfFrameBlock.WriteMeshShadows(block: block, cascades: in cascades);
         NoteBlockMoves(inputs: inputs, block: block);
-        inputs.Whole = Fnv1aHash.Compute(values: block);
+        inputs.Whole = ProbeHash.Compute(values: block);
 
-        var owners = Fnv1aHash.Create();
+        var owners = ProbeHash.Create();
 
         AddShadowOwners(hash: ref owners, slots: frame.Lights.ShadowSlots);
         inputs.Owners = owners.Value;
@@ -290,23 +306,23 @@ public sealed partial class SdfWorldTables {
         var scratch = m_signatureBlock.AsSpan();
 
         block.CopyTo(destination: scratch);
-        var composite = Fnv1aHash.Create();
+        var composite = ProbeHash.Create();
 
         AddMembers(block: scratch, hash: ref composite, members: CompositeValues);
         inputs.Composite = composite.Value;
         ClearMembers(block: scratch, members: CompositeValues);
-        var lightingInputs = Fnv1aHash.Create();
+        var lightingInputs = ProbeHash.Create();
 
-        lightingInputs.Add(value: Fnv1aHash.Compute(values: scratch));
-        lightingInputs.Add(value: OccluderRecordsSignature(mask: occluderMask, occluders: frame.Occluders));
+        lightingInputs.Add(value: ProbeHash.Compute(values: scratch));
+        lightingInputs.Add(value: OccluderRecordsSignatureOf(inputs: inputs, mask: occluderMask, occluders: frame.Occluders));
         inputs.Lighting = lightingInputs.Value;
-        var shadow = Fnv1aHash.Create();
+        var shadow = ProbeHash.Create();
 
         AddMembers(block: scratch, hash: ref shadow, members: ShadowValues);
         inputs.Shadow = shadow.Value;
         ClearMembers(block: scratch, members: ShadowValues);
         ClearMembers(block: scratch, members: LightingValues);
-        inputs.Geometry = Fnv1aHash.Compute(values: scratch);
+        inputs.Geometry = ProbeHash.Compute(values: scratch);
         inputs.Values = values;
         inputs.Exposures = exposures;
         inputs.Shadows = shadows;
@@ -347,7 +363,7 @@ public sealed partial class SdfWorldTables {
     private ulong PassSignature(SdfFrame frame, int view, string part, long motion, long scopeLighting, out ulong motionless, out ulong lightless, bool still) {
         SdfCadenceWork.ProcessWork.Count(kind: SdfCadenceWork.Signatures);
         var inputs = InputsOf(frame: frame, view: view);
-        var lighting = Fnv1aHash.Create();
+        var lighting = ProbeHash.Create();
 
         lighting.Add(value: m_lightingSignature);
         // Submit records the environment before signatures are read; a sub-code candidate keeps this revision. The screens'
@@ -359,14 +375,14 @@ public sealed partial class SdfWorldTables {
         var unlit = lighting;
 
         lighting.Add(value: m_lightsRevision);
-        var shadow = Fnv1aHash.Create();
+        var shadow = ProbeHash.Create();
 
         shadow.Add(value: m_shadowSignature);
         shadow.Add(value: inputs.Owners);
         shadow.Add(value: inputs.Shadow);
         // What the world's shared layers hold, which no pass of the view draws.
         shadow.Add(value: unchecked((ulong)inputs.Shadows));
-        var geometry = Fnv1aHash.Create();
+        var geometry = ProbeHash.Create();
 
         geometry.Add(value: m_geometrySignature);
         geometry.Add(value: inputs.Geometry);
@@ -379,7 +395,7 @@ public sealed partial class SdfWorldTables {
     }
     // A pass's identity from its parts: the geometry first, then what the part reads of the shadows and the lighting.
     private ulong ComposeSignature(SdfFrame frame, int view, string part, in ViewInputs inputs, ulong lighting, ulong shadow, ulong geometry) {
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         hash.Add(value: geometry);
         switch (part) {
@@ -479,7 +495,7 @@ public sealed partial class SdfWorldTables {
     private static void ClearMembers(Span<byte> block, (int Offset, int Length)[] members) {
         foreach (var member in members) { block.Slice(length: member.Length, start: member.Offset).Clear(); }
     }
-    private static void AddMembers(ref Fnv1aHash hash, Span<byte> block, (int Offset, int Length)[] members) {
+    private static void AddMembers(ref ProbeHash hash, Span<byte> block, (int Offset, int Length)[] members) {
         foreach (var member in members) { hash.Add(values: block.Slice(length: member.Length, start: member.Offset)); }
     }
     // The sky environment projection a view of this frame samples, as a signature term: a projection the frame owes moves
@@ -488,7 +504,7 @@ public sealed partial class SdfWorldTables {
     // projection and moves nothing.
     private ulong SkyEnvironmentTerm => unchecked((ulong)(m_skyEnvironment.Publication.Renders + (m_skyEnvironment.Owes ? 1 : 0)));
 
-    /// <summary>Returns the 64-bit FNV-1a signature of what one view renders from in the frame the tables hold: the
+    /// <summary>Returns the 64-bit signature of what one view renders from in the frame the tables hold: the
     /// tables' signature (<see cref="UpdateTablesSignature"/>) folded with the view's pass block
     /// (<see cref="SdfFrameBlock"/>), written with no render extent and with the world's cascade set as the view reads it
     /// (<see cref="CascadesOf"/>), what it reads of the shared shadow layers (<see cref="SdfWorldShadows.ContentRevisionOf"/>), and
@@ -500,7 +516,7 @@ public sealed partial class SdfWorldTables {
     /// <returns>The signature.</returns>
     public ulong ViewSignature(SdfFrame frame, int view) {
         SdfCadenceWork.ProcessWork.Count(kind: SdfCadenceWork.Signatures);
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
         var inputs = InputsOf(frame: frame, view: view);
         var scopes = 0;
 
@@ -530,7 +546,7 @@ public sealed partial class SdfWorldTables {
         return hash.Value;
     }
 
-    private static void AddShadowOwners(ref Fnv1aHash hash, SdfShadowSlots slots) {
+    private static void AddShadowOwners(ref ProbeHash hash, SdfShadowSlots slots) {
         Span<int> ownerLength = stackalloc int[1];
 
         for (var slot = 0; (slot < SdfShadowSlots.MaxSlots); slot++) {
@@ -604,7 +620,7 @@ public sealed partial class SdfWorldTables {
         var handoffs = XxHash3.HashToUInt64(source: MemoryMarshal.AsBytes(span: m_shadowHandoffs.AsSpan(length: m_shadowHandoffCount, start: 0)));
         var screenSurfaces = unchecked((ulong)m_screenSurfaceRegion.ContentRevision);
         var screenMappings = unchecked((ulong)m_screenMappingRegion.ContentRevision);
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         Span<ulong> values = [
             m_programRevision,
@@ -633,15 +649,15 @@ public sealed partial class SdfWorldTables {
         values[2] = unchecked((ulong)m_staticDrawRevision);
         values[3] = 0UL;
         values[4] = Math.Min(val1: m_meshDrawCount, val2: 1u);
-        m_tablesStillSignature = Fnv1aHash.Compute(values: MemoryMarshal.AsBytes(span: values));
+        m_tablesStillSignature = ProbeHash.Compute(values: MemoryMarshal.AsBytes(span: values));
 
-        var geometry = Fnv1aHash.Create();
+        var geometry = ProbeHash.Create();
         Span<ulong> geometryValues = [m_programGeometryRevision, m_frameSampledRevision];
 
         geometry.Add(values: MemoryMarshal.AsBytes(span: geometryValues));
         m_geometrySignature = geometry.Value;
 
-        var lighting = Fnv1aHash.Create();
+        var lighting = ProbeHash.Create();
         ref var sky = ref m_skyRecord[0];
 
         lighting.Add(value: m_programRevision);
@@ -676,13 +692,13 @@ public sealed partial class SdfWorldTables {
         }
         m_lightingSignature = lighting.Value;
 
-        var lightTables = Fnv1aHash.Create();
+        var lightTables = ProbeHash.Create();
 
         lightTables.Add(value: lights);
         lightTables.Add(value: lightGrid);
         m_lightsRevision = lightTables.Value;
 
-        var shadow = Fnv1aHash.Create();
+        var shadow = ProbeHash.Create();
 
         shadow.Add(value: m_shadowDensitySignature);
         foreach (var light in m_lightRecords.AsSpan(start: 0, length: m_shadedLights.Count)) {
@@ -698,7 +714,7 @@ public sealed partial class SdfWorldTables {
         }
         m_shadowSignature = shadow.Value;
 
-        var visual = Fnv1aHash.Create();
+        var visual = ProbeHash.Create();
 
         visual.Add(value: skies);
         visual.Add(value: skyLayers);
@@ -716,7 +732,7 @@ public sealed partial class SdfWorldTables {
     internal ulong CaptureContentSignature(SdfFrame frame) {
         ArgumentNullException.ThrowIfNull(argument: frame);
 
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
         Span<ulong> values = [
             m_programRevision,
             m_dynamicTransformRevision,
@@ -730,6 +746,7 @@ public sealed partial class SdfWorldTables {
             unchecked((ulong)m_skyLayerRegion.ContentRevision),
             XxHash3.HashToUInt64(source: MemoryMarshal.AsBytes(span: m_shadowHandoffs.AsSpan(length: m_shadowHandoffCount, start: 0))),
             unchecked((ulong)m_screenSurfaceRegion.ContentRevision),
+            unchecked((ulong)m_occluderRegion.ContentRevision),
         ];
 
         hash.Add(values: MemoryMarshal.AsBytes(span: values));
@@ -737,8 +754,6 @@ public sealed partial class SdfWorldTables {
         hash.AddBits(value: SdfFrameBlock.WorldLanesOf(frame: frame));
         hash.Add(value: unchecked((uint)frame.Exposure.GetHashCode()));
         hash.Add(value: unchecked((uint)frame.Tone.GetHashCode()));
-        hash.Add(value: ((uint)frame.Occluders.Count));
-        hash.Add(values: MemoryMarshal.AsBytes(span: frame.Occluders.Records));
 
         return hash.Value;
     }

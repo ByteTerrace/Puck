@@ -787,31 +787,31 @@
     ]
   },
   {
-    "Id": "core.fnv1a-published-vector",
+    "Id": "core.probe-hash-surface",
     "Tier": "Default",
     "Members": [
       {
-        "Type": "Puck.Maths.Fnv1aHash",
+        "Type": "Puck.Maths.ProbeHash",
         "Name": "Add"
       },
       {
-        "Type": "Puck.Maths.Fnv1aHash",
+        "Type": "Puck.Maths.ProbeHash",
         "Name": "Create"
       },
       {
-        "Type": "Puck.Maths.Fnv1aHash",
+        "Type": "Puck.Maths.ProbeHash",
         "Name": "Resume"
       },
       {
-        "Type": "Puck.Maths.Fnv1aHash",
+        "Type": "Puck.Maths.ProbeHash",
         "Name": "Value"
       },
       {
-        "Type": "Puck.Maths.Fnv1aHash",
+        "Type": "Puck.Maths.ProbeHash",
         "Name": "Compute"
       },
       {
-        "Type": "Puck.Maths.Fnv1aHash",
+        "Type": "Puck.Maths.ProbeHash",
         "Name": "AddBits"
       }
     ],
@@ -819,25 +819,53 @@
       {
         "Kind": "Classical",
         "Flavor": "None",
-        "Subject": "Fnv1aHash over UTF-8 \u0027hello\u0027",
-        "Against": "0xa430d84680aabd0b",
+        "Subject": "ProbeHash.Compute over the EMPTY span; the suite carries no published XXH3 vector for UTF-8 text such as \u0027hello\u0027",
+        "Against": "0x2d06800538d394c2",
         "Shared": "",
-        "Citation": "the published FNV-1a 64-bit reference vector; packed integer folds are also compared with explicit little-endian byte folds",
-        "Absolute": ""
-      },
-      {
-        "Kind": "Classical",
-        "Flavor": "None",
-        "Subject": "Fnv1aHash.Compute over the EMPTY span and over UTF-8 a, b, c, foobar and hello",
-        "Against": "0xcbf29ce484222325, 0xaf63dc4c8601ec8c, 0xaf63df4c8601f1a5, 0xaf63de4c8601eff2, 0x85944171f73967e8 and 0xa430d84680aabd0b",
-        "Shared": "",
-        "Citation": "the canonical FNV-1a 64-bit reference vector set, authored outside this tree. FNV-1a is DEFINED by its offset basis, its prime and its exclusive-or-then-multiply recurrence, so any reference computed inside this suite would be the implementation restated and would prove nothing about it; the published vectors are the only evidence available here that is not a second spelling of the subject. The empty-span row is the load-bearing one — an accumulator that failed to prime itself returns zero there and the offset basis nowhere — and the three single-character rows differ only in the byte folded, so a fold that ignored its input agrees with none of them.",
+        "Citation": "the published XXH3 64-bit digest of the empty input at seed zero, authored outside this tree: the one-shot span hash is XxHash3, and the accumulator starts from a different, nonzero state",
         "Absolute": ""
       },
       {
         "Kind": "Structural",
         "Flavor": "None",
-        "Subject": "The fold is order-sensitive (ab differs from ba). Packed zero lanes and byte spans preserve the scalar byte fold anchored by the published vectors: lengths 0 through 129, an all-zero span or a nonzero byte at every position, a nonempty prefix, and every split boundary across that domain. Zero uint and ulong lanes equal twelve scalar zero bytes. Character spans, including zero, non-ASCII and surrogate code units, equal their explicit little-endian uint bytes across split and empty spans; strings prefix those same bytes with their uint length. AddBits folds a float's IEEE bits as their little-endian bytes (zero and negative zero differ, a NaN keeps its payload), and a vector, quaternion and matrix fold their components in declaration and row-major order.",
+        "Subject": "An integer folds as its value (uint and ulong widths agree, a signed value folds as its bit pattern), the fold is order-sensitive and a zero is not absent, Resume continues an earlier digest, and a span's length is part of its fold so adjacent spans never read as their concatenation. Character spans fold as their little-endian UTF-16 bytes (zero, non-ASCII and surrogate code units), and a string folds its uint length then those units. AddBits folds a float's IEEE bits as a 32-bit word (zero and negative zero differ, a NaN keeps its payload), and a vector, quaternion and matrix fold their components in declaration and row-major order. Spans of zero bytes of every length 0 through 129 digest distinctly.",
+        "Against": "",
+        "Shared": "",
+        "Citation": "",
+        "Absolute": ""
+      }
+    ]
+  },
+  {
+    "Id": "core.identity-key-builder-surface",
+    "Tier": "Default",
+    "Members": [
+      { "Type": "Puck.Maths.IdentityKeyBuilder", "Name": ".ctor" },
+      { "Type": "Puck.Maths.IdentityKeyBuilder", "Name": "SizeInBytes" },
+      { "Type": "Puck.Maths.IdentityKeyBuilder", "Name": "HexLength" },
+      { "Type": "Puck.Maths.IdentityKeyBuilder", "Name": "Of" },
+      { "Type": "Puck.Maths.IdentityKeyBuilder", "Name": "HexOf" },
+      { "Type": "Puck.Maths.IdentityKeyBuilder", "Name": "HexOfText" },
+      { "Type": "Puck.Maths.IdentityKeyBuilder", "Name": "Hex" },
+      { "Type": "Puck.Maths.IdentityKeyBuilder", "Name": "Append" },
+      { "Type": "Puck.Maths.IdentityKeyBuilder", "Name": "AppendFramed" },
+      { "Type": "Puck.Maths.IdentityKeyBuilder", "Name": "Key" },
+      { "Type": "Puck.Maths.IdentityKeyBuilder", "Name": "KeyTo" }
+    ],
+    "Legs": [
+      {
+        "Kind": "Classical",
+        "Flavor": "None",
+        "Subject": "IdentityKeyBuilder.HexOf over the EMPTY span",
+        "Against": "99aa06d3014798d86001c324468d497f",
+        "Shared": "",
+        "Citation": "the published XXH3 128-bit digest of the empty input at seed zero, authored outside this tree: the key is XxHash128",
+        "Absolute": ""
+      },
+      {
+        "Kind": "Structural",
+        "Flavor": "None",
+        "Subject": "Streaming equals one call over every split of 700 bytes and over a stream; a short and a long text (past the stack buffer) key as their UTF-8 bytes, in one call or pieces; framed parts never run into their neighbours while plain appends concatenate; KeyTo writes the key's digits most significant byte first.",
         "Against": "",
         "Shared": "",
         "Citation": "",
