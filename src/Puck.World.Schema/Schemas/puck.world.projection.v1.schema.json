@@ -4233,6 +4233,11 @@
             "$ref": "#/$defs/WorldFormEffect",
             "description": "The surface effect its descendants play through a change in their scale.",
             "default": null
+          },
+          "scatter": {
+            "$ref": "#/$defs/WorldPlacementScatter",
+            "description": "On-demand procedural scatter configuration; streams visual copies and collision cells from seed.",
+            "default": null
           }
         },
         "required": [
@@ -7322,7 +7327,8 @@
                             "UniformRange",
                             "WeightedNumeric",
                             "StreamDraw",
-                            "SymmetryOrbit"
+                            "SymmetryOrbit",
+                            "UniformPlane"
                           ],
                           "default": "Markov",
                           "title": "GeneratorSource",
@@ -7331,7 +7337,8 @@
                             "UniformRange": "One draw over the closed integer range [RangeMin, RangeMax] \u2014 reads only those two fields, writes an int or fixed value. The shared Maths rejection sampler makes every accepted value equally likely. The cursor counts all raw words, including rejected words. A result attempts at most MaxBoundedAttempts words, then refuses without a biased fallback.",
                             "WeightedNumeric": "One alias-table draw over Weighted\u0027s numeric outcomes \u2014 reads that field and Mode, writes an int or fixed value. Each outcome\u0027s probability is exactly its weight over the total. A draw takes two advances, plus the raw words of one exact wide draw on the one word in 2\u00B3\u00B2 that lands on a column\u0027s threshold; the result reports the advances consumed, and the Markov walk pays the same per token. Under an exhausting mode the outcomes are drawn through the site\u0027s one DrawnMasks mask, which is the numeric shuffle bag.",
                             "StreamDraw": "One raw, unshaped 32-bit draw off the site\u0027s own stream \u2014 no range, no weights \u2014 widened into the target\u0027s raw value as-is. One fixed-cost advance per draw. The unshaped-entropy primitive: no distribution is applied.",
-                            "SymmetryOrbit": "One uniform draw over an orbit of the symmetry lattice: the thirty nodes of Ring, or the nodes Node visits under Word (the lattice\u0027s own cycle when none is authored, so the node\u0027s ring) \u2014 reads those fields and Mode, writes the node index in the site\u0027s displayed unit (a fixed site stores node.0, the phase a cycle trait reads). The units are the orbit\u0027s nodes in walk order, equally weighted, drawn under an exhausting mode through the site\u0027s one DrawnMasks mask exactly as a weighted numeric source is; two advances per draw, plus the rare exact wide draw a weighted numeric source takes."
+                            "SymmetryOrbit": "One uniform draw over an orbit of the symmetry lattice: the thirty nodes of Ring, or the nodes Node visits under Word (the lattice\u0027s own cycle when none is authored, so the node\u0027s ring) \u2014 reads those fields and Mode, writes the node index in the site\u0027s displayed unit (a fixed site stores node.0, the phase a cycle trait reads). The units are the orbit\u0027s nodes in walk order, equally weighted, drawn under an exhausting mode through the site\u0027s one DrawnMasks mask exactly as a weighted numeric source is; two advances per draw, plus the rare exact wide draw a weighted numeric source takes.",
+                            "UniformPlane": "One two-dimensional point over the closed integer square [RangeMin, RangeMax]\u00B2, packed as an IntPair (read with pairX and pairY). Under WithReplacement it draws two independent uniform coordinates; under LowDiscrepancy it samples R2; under Stratified it samples the two-dimensional (0, m, 2)-net via SamplePlane and StratifiedShuffle."
                           }
                         },
                         "start": {
@@ -7425,14 +7432,18 @@
                           "enum": [
                             "WithReplacement",
                             "WithoutReplacement",
-                            "RestartOnExhaustion"
+                            "RestartOnExhaustion",
+                            "LowDiscrepancy",
+                            "Stratified"
                           ],
                           "default": "WithReplacement",
                           "title": "GeneratorMode",
                           "x-enumDescriptions": {
                             "WithReplacement": "Every sample leaves the entry set unchanged \u2014 the ordinary weighted draw.",
                             "WithoutReplacement": "Each entry may be drawn at most once per pass; a set whose entries are all drawn refuses the whole emission by name (never a silent stall, never a re-draw).",
-                            "RestartOnExhaustion": "Each entry may be drawn at most once per pass; a set whose entries are all drawn clears its mask and draws again from the full set, deterministically, in the same emission \u2014 the shuffle bag."
+                            "RestartOnExhaustion": "Each entry may be drawn at most once per pass; a set whose entries are all drawn clears its mask and draws again from the full set, deterministically, in the same emission \u2014 the shuffle bag.",
+                            "LowDiscrepancy": "Draws follow the deterministic low-discrepancy additive recurrence (R1 in one dimension, R2 in two dimensions), seeded from the site\u0027s seed and indexed by its persisted DrawCursor (one advance per draw, no drawn masks). By the Three-Distance Theorem, every weighted outcome or subinterval of probability p is hit with bounded gaps, eliminating long dry streaks while keeping exact marginal proportions.",
+                            "Stratified": "Draws follow the base-two Sobol digital (0, m, 2)-net (DigitalNetSampler) re-indexed by StratifiedShuffle with a site-derived digital shift, indexed by the site\u0027s persisted DrawCursor (one advance per draw, no drawn masks). Every aligned dyadic block of 2^m draws places exactly one point in every dyadic stratum of measure 2^-m."
                           }
                         },
                         "rangeMin": {
@@ -8423,6 +8434,52 @@
                 ],
                 "additionalProperties": false,
                 "title": "StateDomainTally"
+              },
+              {
+                "description": "A sliding-window aggregate over SlidingAggregate: rules push values with push row = value, empty the window with row = 0, and read its aggregate as a cell in constant amortised time per push. When Ticks is positive, entries older than Ticks simulation ticks expire automatically on both reads and pushes. All working state lives in indexed arena cells (StateWindow), so undo, hashing, checkpoints and replay cover it identically to ordinary state.",
+                "properties": {
+                  "$type": {
+                    "const": "window"
+                  },
+                  "capacity": {
+                    "description": "The most entries the window holds at once, from 1 to MaxCapacity.",
+                    "type": "integer"
+                  },
+                  "monoid": {
+                    "description": "Which associative summary (WindowMonoid) the window maintains.",
+                    "enum": [
+                      "Sum",
+                      "Min",
+                      "Max",
+                      "MinMax",
+                      "Summary"
+                    ],
+                    "title": "WindowMonoid",
+                    "x-enumDescriptions": {
+                      "Sum": "Running sum (SumMonoid\u00601).",
+                      "Min": "Running minimum (MinMonoid\u00601).",
+                      "Max": "Running maximum (MaxMonoid\u00601).",
+                      "MinMax": "Running minimum and maximum together (MinMaxMonoid\u00601).",
+                      "Summary": "Running count, sum, minimum, maximum and mean (SampleSummaryMonoid\u00601)."
+                    }
+                  },
+                  "ticks": {
+                    "description": "Optional tick-span length: when positive, only entries pushed within the last Ticks simulation ticks contribute to the aggregate; zero for an entry-count window.",
+                    "type": "integer",
+                    "default": 0
+                  },
+                  "empty": {
+                    "description": "The value read for min/max/primary aggregate while the window holds no live entries (default zero; count, sum and mean always read zero when empty).",
+                    "type": "integer",
+                    "default": 0
+                  }
+                },
+                "required": [
+                  "capacity",
+                  "monoid"
+                ],
+                "additionalProperties": false,
+                "title": "StateDomainWindow"
               }
             ],
             "title": "StateDomain"
@@ -15760,6 +15817,8 @@
         "SquareScale",
         "SquareTranslate",
         "GreatestCommonDivisor",
+        "SimplestFraction",
+        "SimplestRatio",
         "LeastCommonMultiple",
         "FloorModulo",
         "FloorDivide",
@@ -15794,7 +15853,10 @@
         "And",
         "Or",
         "Not",
-        "Hash"
+        "Hash",
+        "FingerprintAdd",
+        "FingerprintRemove",
+        "FingerprintUnion"
       ]
     },
     "ShapeNonNullable10": {
@@ -19073,6 +19135,548 @@
       "additionalProperties": false,
       "title": "WorldPlacementShift"
     },
+    "WorldScatterDomainKind": {
+      "description": "Sampling geometry for an on-demand procedural WorldPlacementScatter.",
+      "enum": [
+        "Planar",
+        "Volumetric",
+        "Radial"
+      ],
+      "title": "WorldScatterDomainKind",
+      "x-enumDescriptions": {
+        "Planar": "2D progressive blue noise over the X/Z plane inside Bounds.",
+        "Volumetric": "3D progressive blue noise inside the X/Y/Z box of Bounds.",
+        "Radial": "3D progressive blue noise sampled across surface patches around a sphere of Radius."
+      }
+    },
+    "WorldScatterBounds": {
+      "description": "Axis-aligned local spatial bounds for a WorldPlacementScatter.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "min": {
+          "$ref": "#/$defs/DocumentVector3",
+          "description": "Inclusive minimum corner relative to the placement frame, in metres."
+        },
+        "max": {
+          "$ref": "#/$defs/DocumentVector3",
+          "description": "Exclusive maximum corner relative to the placement frame, in metres."
+        }
+      },
+      "required": [
+        "min",
+        "max"
+      ],
+      "additionalProperties": false,
+      "title": "WorldScatterBounds"
+    },
+    "SdfPathSegmentNullable": {
+      "description": "A line, quadratic/cubic Bezier, or circular arc ending at End. An arc uses ArcCenter and Clockwise; Beziers use Control and optionally Control2. Controls are in the profile\u0027s local XY frame.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "end": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "control": {
+          "default": null,
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "control2": {
+          "default": null,
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "arcCenter": {
+          "default": null,
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "clockwise": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "end"
+      ],
+      "additionalProperties": false,
+      "title": "SdfPathSegment"
+    },
+    "SdfPathContourNullable": {
+      "description": "A continuous contour. Filled contours close implicitly; stroked contours remain open unless Closed.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "start": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "closed": {
+          "type": "boolean",
+          "default": false
+        },
+        "segments": {
+          "description": "Gets the contour\u0027s segments in order, each ending where the next begins. The list is owned.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SdfPathSegmentNullable"
+          }
+        }
+      },
+      "required": [
+        "start",
+        "segments"
+      ],
+      "additionalProperties": false,
+      "title": "SdfPathContour"
+    },
+    "SdfPathProfileNullable": {
+      "description": "A bounded presentation profile. Filled contours use even/odd fill, including holes. Curves are flattened once at composition, with a local-space geometric error at most Tolerance (apart from floating-point rounding). Strokes approximate the union of disks along the curve, including their varying radius, to the same tolerance. The emitted polygon/rounded-segment field is 1-Lipschitz; no margin moves its zero surface. At most 128 edges are emitted; exceeding that budget refuses instead of silently relaxing the requested tolerance.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "tolerance": {
+          "type": "number",
+          "default": 0.001
+        },
+        "stroke": {
+          "$ref": "#/$defs/SdfPathStroke",
+          "default": null
+        },
+        "shear": {
+          "$ref": "#/$defs/SdfPathShear",
+          "default": null
+        },
+        "contours": {
+          "description": "Gets the profile\u0027s contours, filled with even/odd fill. The list is owned, since Compile caches its edges by the profile.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SdfPathContourNullable"
+          }
+        }
+      },
+      "required": [
+        "contours"
+      ],
+      "additionalProperties": false,
+      "title": "SdfPathProfile"
+    },
+    "Vector2List": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "number"
+        },
+        "minItems": 2,
+        "maxItems": 2
+      }
+    },
+    "SdfPrismProfileNullable": {
+      "description": "Authored profile controls for a solid prism. The profile is extruded along local Z.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/SdfPrismProfileKind",
+          "description": "The profile family."
+        },
+        "cornerRadius": {
+          "description": "A fraction in [0, 1]: the profile\u0027s smaller half-extent for RoundedRectangle\u0027s corner radius or ChamferedRectangle\u0027s chamfer radius; the scaled polygon\u0027s conservative inradius (ConvexPolygonInradius) for Convex\u0027s uniform corner rounding, also clamped to the extrusion half-depth when extruded.",
+          "type": "number",
+          "default": 0
+        },
+        "sides": {
+          "description": "Polygon side count, from 3 through 32.",
+          "type": "integer",
+          "default": 6
+        },
+        "path": {
+          "$ref": "#/$defs/SdfPathProfileNullable",
+          "description": "Required only for Path; its points are normalized profile coordinates.",
+          "default": null
+        },
+        "vertices": {
+          "$ref": "#/$defs/Vector2List",
+          "description": "Gets, for Convex only, 3 to MaxConvexVertices local XY points, clockwise (X right, Y up \u2014 each turn\u0027s 2D cross product of consecutive edges strictly negative), no coincident or collinear vertices, and convex. Ignored by every other kind. The list is owned.",
+          "default": null
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false,
+      "title": "SdfPrismProfile"
+    },
+    "SdfShadeShapeNullable": {
+      "description": "A structural shape descriptor. Compilation uses the existing solid/paint emission and admission.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "type": {
+          "$ref": "#/$defs/SdfSolidPrimitive"
+        },
+        "x": {
+          "type": "number",
+          "default": 1
+        },
+        "y": {
+          "type": "number",
+          "default": 1
+        },
+        "z": {
+          "type": "number",
+          "default": 1
+        },
+        "taper": {
+          "type": "number",
+          "default": 0.5
+        },
+        "profile": {
+          "$ref": "#/$defs/SdfPrismProfileNullable",
+          "default": null
+        },
+        "lift": {
+          "$ref": "#/$defs/SdfLift",
+          "default": "Extrude"
+        },
+        "rounding": {
+          "type": "number",
+          "default": 0
+        },
+        "chamfer": {
+          "type": "number",
+          "default": 0
+        },
+        "exponent": {
+          "type": "number",
+          "default": 2
+        },
+        "curve": {
+          "$ref": "#/$defs/SdfSweepParameters",
+          "default": null
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false,
+      "title": "SdfShadeShape"
+    },
+    "SdfShadeExpressionNullable": {
+      "description": "An expression supplied to shade admission, never executable words. The compiler validates every field.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "op": {
+          "description": "An op-table spelling, or constant, parameter, or input.",
+          "type": "string"
+        },
+        "arguments": {
+          "$ref": "#/$defs/SdfShadeExpressionListNullable",
+          "default": null
+        },
+        "name": {
+          "description": "A stamp member or runtime parameter name.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "type": {
+          "$ref": "#/$defs/SdfShadeType",
+          "description": "The type of a literal, validated against its bits.",
+          "default": "Float"
+        },
+        "bits": {
+          "$ref": "#/$defs/Int32List",
+          "description": "32-bit literal components; integer components are never float converted.",
+          "default": null
+        },
+        "shape": {
+          "$ref": "#/$defs/SdfShadeShapeNullable",
+          "description": "The structural descriptor of a shape operation.",
+          "default": null
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "additionalProperties": false,
+      "title": "SdfShadeExpression"
+    },
+    "SdfShadeExpressionListNullable": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/SdfShadeExpressionNullable"
+      }
+    },
+    "SdfSpatialOutput": {
+      "description": "One named output of a SdfSpatialDefinition.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "name": {
+          "description": "The output\u0027s name: density, scale, yaw, tilt, variant, materialOffset or offset.",
+          "type": "string"
+        },
+        "value": {
+          "$ref": "#/$defs/SdfShadeExpressionNonNullable",
+          "description": "The expression computing it, in the shade IR over the spatial inputs."
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ],
+      "additionalProperties": false,
+      "title": "SdfSpatialOutput"
+    },
+    "SdfSpatialDefinition": {
+      "description": "A placement program as a document carries it: shade-IR expressions over SpatialInputs, which SdfSpatialProgram compiles for the fixed-point spatial evaluator.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "name": {
+          "description": "The program\u0027s label, excluded from what it computes.",
+          "type": "string"
+        },
+        "outputs": {
+          "description": "The assigned outputs; an omitted output keeps the placement\u0027s own rule.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SdfSpatialOutput"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "outputs"
+      ],
+      "additionalProperties": false,
+      "title": "SdfSpatialDefinition"
+    },
+    "WorldScatterPrototypeVariant": {
+      "description": "One creation variant emitted by a WorldPlacementScatter.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "prototypeId": {
+          "description": "Declared creation prototype identifier.",
+          "type": "string"
+        },
+        "weight": {
+          "description": "Relative selection weight among declared variants.",
+          "type": "number",
+          "default": 1
+        },
+        "scaleMin": {
+          "description": "Minimum deterministic scale multiplier for this variant.",
+          "type": "number",
+          "default": 1
+        },
+        "scaleMax": {
+          "description": "Maximum deterministic scale multiplier for this variant.",
+          "type": "number",
+          "default": 1
+        },
+        "materialOffset": {
+          "description": "Base additive material palette offset applied to copies of this variant.",
+          "type": "integer",
+          "default": 0
+        }
+      },
+      "required": [
+        "prototypeId"
+      ],
+      "additionalProperties": false,
+      "title": "WorldScatterPrototypeVariant"
+    },
+    "WorldPlacementScatter": {
+      "description": "Configures deterministic on-demand procedural scatter per spatial cell, streaming visuals and physics from a seed without materializing placement rows at boot.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "minSpacing": {
+          "description": "Minimum center-to-center spacing at density 1.0, in metres.",
+          "type": "number"
+        },
+        "domain": {
+          "$ref": "#/$defs/WorldScatterDomainKind",
+          "description": "Sampling geometry (Planar, Volumetric, or Radial).",
+          "default": "Planar"
+        },
+        "bounds": {
+          "$ref": "#/$defs/WorldScatterBounds",
+          "description": "Spatial bounds in placement-local coordinates for Planar and Volumetric domains.",
+          "default": null
+        },
+        "radius": {
+          "description": "Sphere radius in metres for the Radial domain.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
+        },
+        "altitudeMin": {
+          "description": "Optional minimum altitude offset above/below Radius for Radial.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
+        },
+        "altitudeMax": {
+          "description": "Optional maximum altitude offset above/below Radius for Radial.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
+        },
+        "cellSize": {
+          "description": "Streaming and collision partition edge length in metres (must not change instance IDs or positions).",
+          "type": "number",
+          "default": 32
+        },
+        "seed": {
+          "description": "Scatter seed folded with the world seed and placement id.",
+          "type": "integer",
+          "default": 0
+        },
+        "program": {
+          "$ref": "#/$defs/SdfSpatialDefinition",
+          "description": "Optional authored spatial program computing density, scale, yaw, tilt, variant, material offset, and local offset.",
+          "default": null
+        },
+        "variants": {
+          "description": "Optional prototype variants chosen deterministically per point; defaults to the placement\u0027s primary prototype.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/WorldScatterPrototypeVariant"
+          },
+          "default": null
+        },
+        "streamRadius": {
+          "description": "Distance, in metres, from any active view within which cells stream in on a presentation.",
+          "type": "number",
+          "default": 96
+        },
+        "thinFrom": {
+          "description": "Optional distance in metres where progressive-rank distance thinning begins.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
+        },
+        "thinTo": {
+          "description": "Optional distance in metres where density reaches zero (requires ThinFrom).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
+        },
+        "alignToSurface": {
+          "description": "Blend factor in [0, 1] aligning copy up axis with surface normal.",
+          "type": "number",
+          "default": 0
+        },
+        "randomYaw": {
+          "description": "The seeded yaw range, in degrees [0, 360], an instance turns through when the program writes no yaw; zero turns none.",
+          "type": "number",
+          "default": 0
+        },
+        "maxTiltDegrees": {
+          "description": "Maximum deterministic tilt from normal/up in degrees [0, 90].",
+          "type": "number",
+          "default": 0
+        },
+        "curvatureStep": {
+          "description": "Tap step in metres used when sampling CPU surface mean curvature.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
+        },
+        "stateTable": {
+          "description": "Optional keyed Int state row name storing sparse per-instance overrides (-1 harvested/removed, \u003E 0 variant override).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "maxPerCell": {
+          "description": "Hard ceiling on admitted instances per cell.",
+          "type": "integer",
+          "default": 256
+        }
+      },
+      "required": [
+        "minSpacing"
+      ],
+      "additionalProperties": false,
+      "title": "WorldPlacementScatter"
+    },
     "WorldSpeakerSourceNone": {
       "description": "No signal is bound \u2014 honest silence (the emitter holds its place; audio.emitters reads the state).",
       "properties": {
@@ -19685,178 +20289,6 @@
       ],
       "additionalProperties": false,
       "title": "PaletteSurfaceDocument"
-    },
-    "SdfPathSegmentNullable": {
-      "description": "A line, quadratic/cubic Bezier, or circular arc ending at End. An arc uses ArcCenter and Clockwise; Beziers use Control and optionally Control2. Controls are in the profile\u0027s local XY frame.",
-      "type": [
-        "object",
-        "null"
-      ],
-      "properties": {
-        "end": {
-          "type": "array",
-          "items": {
-            "type": "number"
-          },
-          "minItems": 2,
-          "maxItems": 2
-        },
-        "control": {
-          "default": null,
-          "type": "array",
-          "items": {
-            "type": "number"
-          },
-          "minItems": 2,
-          "maxItems": 2
-        },
-        "control2": {
-          "default": null,
-          "type": "array",
-          "items": {
-            "type": "number"
-          },
-          "minItems": 2,
-          "maxItems": 2
-        },
-        "arcCenter": {
-          "default": null,
-          "type": "array",
-          "items": {
-            "type": "number"
-          },
-          "minItems": 2,
-          "maxItems": 2
-        },
-        "clockwise": {
-          "type": "boolean",
-          "default": false
-        }
-      },
-      "required": [
-        "end"
-      ],
-      "additionalProperties": false,
-      "title": "SdfPathSegment"
-    },
-    "SdfPathContourNullable": {
-      "description": "A continuous contour. Filled contours close implicitly; stroked contours remain open unless Closed.",
-      "type": [
-        "object",
-        "null"
-      ],
-      "properties": {
-        "start": {
-          "type": "array",
-          "items": {
-            "type": "number"
-          },
-          "minItems": 2,
-          "maxItems": 2
-        },
-        "closed": {
-          "type": "boolean",
-          "default": false
-        },
-        "segments": {
-          "description": "Gets the contour\u0027s segments in order, each ending where the next begins. The list is owned.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/SdfPathSegmentNullable"
-          }
-        }
-      },
-      "required": [
-        "start",
-        "segments"
-      ],
-      "additionalProperties": false,
-      "title": "SdfPathContour"
-    },
-    "SdfPathProfileNullable": {
-      "description": "A bounded presentation profile. Filled contours use even/odd fill, including holes. Curves are flattened once at composition, with a local-space geometric error at most Tolerance (apart from floating-point rounding). Strokes approximate the union of disks along the curve, including their varying radius, to the same tolerance. The emitted polygon/rounded-segment field is 1-Lipschitz; no margin moves its zero surface. At most 128 edges are emitted; exceeding that budget refuses instead of silently relaxing the requested tolerance.",
-      "type": [
-        "object",
-        "null"
-      ],
-      "properties": {
-        "tolerance": {
-          "type": "number",
-          "default": 0.001
-        },
-        "stroke": {
-          "$ref": "#/$defs/SdfPathStroke",
-          "default": null
-        },
-        "shear": {
-          "$ref": "#/$defs/SdfPathShear",
-          "default": null
-        },
-        "contours": {
-          "description": "Gets the profile\u0027s contours, filled with even/odd fill. The list is owned, since Compile caches its edges by the profile.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/SdfPathContourNullable"
-          }
-        }
-      },
-      "required": [
-        "contours"
-      ],
-      "additionalProperties": false,
-      "title": "SdfPathProfile"
-    },
-    "Vector2List": {
-      "type": [
-        "array",
-        "null"
-      ],
-      "items": {
-        "type": "array",
-        "items": {
-          "type": "number"
-        },
-        "minItems": 2,
-        "maxItems": 2
-      }
-    },
-    "SdfPrismProfileNullable": {
-      "description": "Authored profile controls for a solid prism. The profile is extruded along local Z.",
-      "type": [
-        "object",
-        "null"
-      ],
-      "properties": {
-        "kind": {
-          "$ref": "#/$defs/SdfPrismProfileKind",
-          "description": "The profile family."
-        },
-        "cornerRadius": {
-          "description": "A fraction in [0, 1]: the profile\u0027s smaller half-extent for RoundedRectangle\u0027s corner radius or ChamferedRectangle\u0027s chamfer radius; the scaled polygon\u0027s conservative inradius (ConvexPolygonInradius) for Convex\u0027s uniform corner rounding, also clamped to the extrusion half-depth when extruded.",
-          "type": "number",
-          "default": 0
-        },
-        "sides": {
-          "description": "Polygon side count, from 3 through 32.",
-          "type": "integer",
-          "default": 6
-        },
-        "path": {
-          "$ref": "#/$defs/SdfPathProfileNullable",
-          "description": "Required only for Path; its points are normalized profile coordinates.",
-          "default": null
-        },
-        "vertices": {
-          "$ref": "#/$defs/Vector2List",
-          "description": "Gets, for Convex only, 3 to MaxConvexVertices local XY points, clockwise (X right, Y up \u2014 each turn\u0027s 2D cross product of consecutive edges strictly negative), no coincident or collinear vertices, and convex. Ignored by every other kind. The list is owned.",
-          "default": null
-        }
-      },
-      "required": [
-        "kind"
-      ],
-      "additionalProperties": false,
-      "title": "SdfPrismProfile"
     },
     "WorldFieldWriteOp": {
       "description": "How a transform writes a field cell.",
@@ -22013,6 +22445,11 @@
           "$ref": "#/$defs/WorldFormEffect",
           "description": "The surface effect its descendants play through a change in their scale.",
           "default": null
+        },
+        "scatter": {
+          "$ref": "#/$defs/WorldPlacementScatter",
+          "description": "On-demand procedural scatter configuration; streams visual copies and collision cells from seed.",
+          "default": null
         }
       },
       "required": [
@@ -22587,117 +23024,6 @@
         }
       ],
       "title": "ActionEffect"
-    },
-    "SdfShadeShapeNullable": {
-      "description": "A structural shape descriptor. Compilation uses the existing solid/paint emission and admission.",
-      "type": [
-        "object",
-        "null"
-      ],
-      "properties": {
-        "type": {
-          "$ref": "#/$defs/SdfSolidPrimitive"
-        },
-        "x": {
-          "type": "number",
-          "default": 1
-        },
-        "y": {
-          "type": "number",
-          "default": 1
-        },
-        "z": {
-          "type": "number",
-          "default": 1
-        },
-        "taper": {
-          "type": "number",
-          "default": 0.5
-        },
-        "profile": {
-          "$ref": "#/$defs/SdfPrismProfileNullable",
-          "default": null
-        },
-        "lift": {
-          "$ref": "#/$defs/SdfLift",
-          "default": "Extrude"
-        },
-        "rounding": {
-          "type": "number",
-          "default": 0
-        },
-        "chamfer": {
-          "type": "number",
-          "default": 0
-        },
-        "exponent": {
-          "type": "number",
-          "default": 2
-        },
-        "curve": {
-          "$ref": "#/$defs/SdfSweepParameters",
-          "default": null
-        }
-      },
-      "required": [
-        "type"
-      ],
-      "additionalProperties": false,
-      "title": "SdfShadeShape"
-    },
-    "SdfShadeExpressionNullable": {
-      "description": "An expression supplied to shade admission, never executable words. The compiler validates every field.",
-      "type": [
-        "object",
-        "null"
-      ],
-      "properties": {
-        "op": {
-          "description": "An op-table spelling, or constant, parameter, or input.",
-          "type": "string"
-        },
-        "arguments": {
-          "$ref": "#/$defs/SdfShadeExpressionListNullable",
-          "default": null
-        },
-        "name": {
-          "description": "A stamp member or runtime parameter name.",
-          "type": [
-            "string",
-            "null"
-          ],
-          "default": null
-        },
-        "type": {
-          "$ref": "#/$defs/SdfShadeType",
-          "description": "The type of a literal, validated against its bits.",
-          "default": "Float"
-        },
-        "bits": {
-          "$ref": "#/$defs/Int32List",
-          "description": "32-bit literal components; integer components are never float converted.",
-          "default": null
-        },
-        "shape": {
-          "$ref": "#/$defs/SdfShadeShapeNullable",
-          "description": "The structural descriptor of a shape operation.",
-          "default": null
-        }
-      },
-      "required": [
-        "op"
-      ],
-      "additionalProperties": false,
-      "title": "SdfShadeExpression"
-    },
-    "SdfShadeExpressionListNullable": {
-      "type": [
-        "array",
-        "null"
-      ],
-      "items": {
-        "$ref": "#/$defs/SdfShadeExpressionNullable"
-      }
     },
     "WorldProjectedBodyRegister": {
       "description": "One body or identity register as a visitor\u0027s client sees it: its name and storage kind, which map the ordinal slots of EntitySnapshot.State to $bodyState:\u003Cname\u003E bindings and bodies.scale without disclosing authority-only birth, reset-fact or write-envelope rules.",

@@ -248,12 +248,17 @@ in kernel speed, which this plan already settled.
   stays, with its segments, resets, rigid, part and root-frame plans, as a generated schedule. So do the CPU
   fixed-point, interval, affine and dual readers. Geometry identity and a particular execution schedule are
   separate decisions.
-- **Bake identity and grouping follow the graph, not the spelling.** A CPU probe on the current code confirmed
-  that reordering an equivalent hard union changes its bake key. The checkpoint key also reads the whole packed
-  field and its step scale (`SdfMeshPathBake.Checkpoints.cs`), so an unrelated edit invalidates every group's
-  checkpoints. A group plan is derived from canonical subfields and their interactions, replacing emission order.
-  That closes the open "static bake grouping depends on spelling" item
-  ([open items](open-items.md#bake-proportional-to-change)).
+- **Bake identity and grouping follow the graph, not the spelling.** `SdfFieldGraph.Admit` is the one door into
+  an `SdfProgram` (`SdfProgram.Of` takes only a graph). It keys every row with the side-table values it reads
+  (`SdfStructuralKey`, the core the shade compiler interns through too), rewrites the emission to its canonical
+  form, and generates the schedule from it: hard-union segments of one unbound material sorted by key, a bake
+  union's members (`SdfProgramBuilder.BeginBakeUnion`, membership rather than a flag on the next instance) placed
+  as the least ordering by key that keeps every non-commuting pair in source order, exact identities elided and a
+  zero blend radius hardened. A group's checkpoint and sample keys read only its own geometry, palette and pose
+  rows, never the packed field, the program's step scale or the place a static run stands at
+  (`SdfMeshPathBake.Checkpoints.cs`), so an edit keys again only the groups that read what it changed. Field reuse
+  compares the graph's root (`SdfProgram.FieldKey`). Still spelled by emission: a group's detail, text runs and
+  the creation-wide scope ([open items](open-items.md#bake-proportional-to-change)).
 - **Authored field functions earn their bounds.** The interval and affine readings bound an authored function's
   derivatives over a domain, which certifies an upper slope (safe stepping). A separate reach and lower-distance
   proof covers skip spheres and culls. A jump, a raw hash or an unbounded operation gets an unknown proof, never
@@ -262,25 +267,27 @@ in kernel speed, which this plan already settled.
 - **Still held:** pruning instructions per GPU brick (the outside survey's third idea) stays under
   [decided against for now](#decided-against-for-now) while the kernel is a few percent of a cold bake.
 
-The lead settled the two author-visible choices the probe raised, from the rulings they follow:
+The two author-visible choices the probe raised are settled as follows (the owner agreed with source order for ties):
 
 - **A smooth or chamfer radius of zero is a hard composition.** "Ergonomic is optimal" makes spelling cost
-  nothing, and an author who writes zero asks for the hard edge. Today the smooth families floor the radius to a
-  positive minimum, and a zero chamfer gave a different fixed-point distance from a hard union in the probe. The
-  graph admits zero as the hard operator, with that operator's material and distance rules. This is a correction
-  under rule 4, and the keys it moves are re-derived.
+  nothing, and an author who writes zero asks for the hard edge. The smooth and cubic families floor the radius
+  to a positive minimum, so they still round at zero, and a zero chamfer keeps the hard zero set but deepens the
+  field off it along the bevel plane. The graph admits zero as the hard operator (`SdfFieldBlends.ZeroRadiusFormOf`),
+  with that operator's material and distance rules: a correction under rule 4, whose moved keys are re-derived.
+  The groove and pipe families already equal their hard seam at zero; stairs, a scope-only blend, is hard at zero
+  by its own formula.
 - **Material ties in a union keep source order.** Order is meaning wherever two operands' surfaces can tie: a
   later shape painted onto an earlier one. The graph sorts union operands only where it proves no observable tie
-  (disjoint reach, or the same binding and every output equal), and keeps their order elsewhere.
+  (disjoint bound spheres, or one material with no slot, lane, sampled field or recolouring read), and keeps their
+  order elsewhere. A member's place-keyed facts (its object and bake joins, its part key) stay at the place.
 
 The build follows the code survey's order:
-1. The shared compiler with bake reuse and the group planner.
+1. The shared compiler with bake reuse and the group planner (built).
 2. Every analysis and reader consuming the one op semantics, taking the bake-shape lane's shared root search
-   when it lands.
+   when it lands. World segments then gain the disjoint-reach rule, which needs the bound analysis on the graph.
 3. Authored field functions in a lab.
 
-It starts once the scatter rework, which folds spatial programs into the shade IR, has landed. Another family
-reviews the design beside the first build lane.
+Another family reviews the design beside the build lanes.
 
 ## Build order
 

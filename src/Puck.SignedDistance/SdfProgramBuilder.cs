@@ -202,6 +202,8 @@ public sealed partial class SdfProgramBuilder {
         m_displacementScope = null;
         m_objectInstances = -1;
         m_objectKey = 0UL;
+        m_bakeUnionMembers = -1;
+        m_bakeUnionEnd = 0;
         m_shapeCount = 0;
     }
 
@@ -341,6 +343,10 @@ public sealed partial class SdfProgramBuilder {
 
         if (m_fieldScopes is { Count: > 0 }) {
             throw new InvalidOperationException(message: "BeginInstance/BeginInstanceDynamic was called with a field scope open (PushField without its PopField). A scope must sit entirely inside one instance or entirely in the world set, never crossing an instance boundary.");
+        }
+
+        if (isDynamic && (m_bakeUnionMembers >= 0)) {
+            throw new InvalidOperationException(message: "A dynamic instance bakes in its slot's group, never in a bake union; end the union before beginning it.");
         }
 
         m_openInstanceFirst = m_instructions.Count;
@@ -1138,6 +1144,10 @@ public sealed partial class SdfProgramBuilder {
             throw new InvalidOperationException(message: "Build was called with a material scope still open (BeginMaterialScope without disposing the returned scope).");
         }
 
+        if (m_bakeUnionMembers >= 0) {
+            throw new InvalidOperationException(message: "Build was called with a bake union still open (BeginBakeUnion without its EndBakeUnion).");
+        }
+
         // THE PALETTE GATE. A shape's material id indexes the packed palette on the GPU through sdfMaterialLoad, and
         // the shader CLAMPS an out-of-range id to row 0 rather than faulting — so an id past the palette is not a
         // crash, it is a shape silently wearing the wrong material, which is exactly the failure an author will not
@@ -1236,19 +1246,20 @@ public sealed partial class SdfProgramBuilder {
             }
         }
 
-        return SdfProgram.Of(
+        var field = SdfFieldGraph.Admit(
             appearance: new SdfAppearance(materials: m_materials, screenSurfaces: m_screenSurfaces, emitterFaces: m_emitterFaces),
-            convexPolygonProfiles: m_convexPolygonProfiles,
-            glyphAtlas: m_glyphAtlas.Value,
-            glyphStroke: (float.IsFinite(f: m_glyphStroke) ? m_glyphStroke : 0f),
-            instances: m_instances,
-            instructions: m_instructions,
-            paths: m_paths,
-            replaces: replaces,
-            sampledBindings: m_sampledBindings,
-            reservedPathWords: m_reservedPathWords,
-            storage: storage,
-            sweepCurves: m_sweepCurves
+            emission: new SdfFieldEmission(Instructions: m_instructions) {
+                ConvexPolygonProfiles = m_convexPolygonProfiles,
+                GlyphAtlas = m_glyphAtlas.Value,
+                GlyphStroke = (float.IsFinite(f: m_glyphStroke) ? m_glyphStroke : 0f),
+                Instances = m_instances,
+                Paths = m_paths,
+                ReservedPathWords = m_reservedPathWords,
+                SampledBindings = m_sampledBindings,
+                SweepCurves = m_sweepCurves,
+            }
         );
+
+        return SdfProgram.Of(field: field, replaces: replaces, storage: storage);
     }
 }

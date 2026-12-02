@@ -11,9 +11,25 @@ public enum SdfShadeOp {
     Pow, Exp2, Log2, Sin, Cos, Tan, Asin, Acos, Atan, Sqrt,
     Dot, Cross, Normalize, Length, Rotate, InverseRotate, Quantize, Hash,
     Lattice, LatticeGradient, Lines, Reflect, Refract, Tilt, ToLayer, ToWorld, DrawDirection, Shape, Xor, Atan2, Cells, CellsGradient, CellBorder, CellBorderGradient, Round,
+    Unit, Field,
+}
+/// <summary>The evaluators an op has an implementation in: the presentation stage (binary32 on the GPU, the shade
+/// program's interpreter and straight-line arms) and the spatial tier (Q48.16 on the CPU, <see cref="SdfSpatialProgram"/>,
+/// which places and scatters for the authority and the client alike). One formula tree reaches both; each compiler
+/// refuses an op its evaluator lacks.</summary>
+[Flags]
+public enum SdfShadeEvaluators {
+    /// <summary>No evaluator.</summary>
+    None = 0,
+    /// <summary>The GPU shade stage.</summary>
+    Presentation = 1,
+    /// <summary>The deterministic fixed-point spatial tier.</summary>
+    Spatial = 2,
+    /// <summary>Both evaluators.</summary>
+    Both = Presentation | Spatial,
 }
 /// <summary>One op's complete description. Template placeholders are a, b, c and result, never author text.</summary>
-public sealed record SdfShadeOpInfo(SdfShadeOp Op, string Name, int Arity, uint Work, string Template, bool Commutative = false);
+public sealed record SdfShadeOpInfo(SdfShadeOp Op, string Name, int Arity, uint Work, string Template, bool Commutative = false, SdfShadeEvaluators Evaluators = SdfShadeEvaluators.Both);
 /// <summary>One stamp field, with its phase availability, type and cadence dependencies.</summary>
 public sealed record SdfShadeInput(string Name, SdfShadeType Type, SdfShadePhase? Phase = null, SdfShadeReads Reads = SdfShadeReads.None, bool AfterSurface = false);
 /// <summary>The one shade vocabulary and semantics. Every intermediate is binary32 or uint32; only exact IEEE
@@ -68,22 +84,36 @@ public static class SdfShadeOps {
         D(SdfShadeOp.Quantize, "quantize", 1, 2, "asuint(floor(a))"),
         D(SdfShadeOp.Hash, "hash", 1, 48, "sdfPcg3d(a)"),
         D(SdfShadeOp.Lattice, "lattice", 2, 512, "sdfLatticeNoise3(a, b)"),
-        D(SdfShadeOp.LatticeGradient, "latticeGradient", 2, 640, "sdfLatticeNoiseGradient3(a, b)"),
-        D(SdfShadeOp.Lines, "lines", 3, 128, "sdfLineCoverage(a, b, c)"),
+        D(SdfShadeOp.LatticeGradient, "latticeGradient", 2, 640, "sdfLatticeNoiseGradient3(a, b)", evaluators: Gpu),
+        D(SdfShadeOp.Lines, "lines", 3, 128, "sdfLineCoverage(a, b, c)", evaluators: Gpu),
         D(SdfShadeOp.Reflect, "reflect", 2, 12, "reflect(a, b)"),
-        D(SdfShadeOp.Refract, "refract", 3, 32, "refract(a, b, c)"),
-        D(SdfShadeOp.Tilt, "tilt", 3, 128, "sdfShadeTilt(a, b, c)"),
-        D(SdfShadeOp.ToLayer, "toLayer", 1, 30, "sdfShadeToLayer(stamp, a)"),
-        D(SdfShadeOp.ToWorld, "toWorld", 1, 30, "sdfShadeToWorld(stamp, a)"),
-        D(SdfShadeOp.DrawDirection, "drawDirection", 1, 48, "sdfShadeDrawDirection(stamp, a)"),
-        D(SdfShadeOp.Shape, "shape", 1, 0, "sdfShadeShape(slice, immediate, a, asfloat(sdfShadeInput(stamp, SDF_SHADE_INPUT_SURFACE_FOOTPRINT)).x)"),
+        D(SdfShadeOp.Refract, "refract", 3, 32, "refract(a, b, c)", evaluators: Gpu),
+        D(SdfShadeOp.Tilt, "tilt", 3, 128, "sdfShadeTilt(a, b, c)", evaluators: Gpu),
+        D(SdfShadeOp.ToLayer, "toLayer", 1, 30, "sdfShadeToLayer(stamp, a)", evaluators: Gpu),
+        D(SdfShadeOp.ToWorld, "toWorld", 1, 30, "sdfShadeToWorld(stamp, a)", evaluators: Gpu),
+        D(SdfShadeOp.DrawDirection, "drawDirection", 1, 48, "sdfShadeDrawDirection(stamp, a)", evaluators: Gpu),
+        D(SdfShadeOp.Shape, "shape", 1, 0, "sdfShadeShape(slice, immediate, a, asfloat(sdfShadeInput(stamp, SDF_SHADE_INPUT_SURFACE_FOOTPRINT)).x)", evaluators: Gpu),
         D(SdfShadeOp.Xor, "xor", 2, 1, "(a ^ b)", true),
         D(SdfShadeOp.Atan2, "atan2", 2, 16, "atan2(a, b)"),
-        D(SdfShadeOp.Cells, "cells", 2, 900, "sdfShadeCells(a, b)"),
-        D(SdfShadeOp.CellsGradient, "cellsGradient", 2, 920, "sdfShadeCellsGradient(a, b, immediate)"),
-        D(SdfShadeOp.CellBorder, "cellBorder", 2, 2400, "sdfShadeCellBorder(a, b)"),
-        D(SdfShadeOp.CellBorderGradient, "cellBorderGradient", 2, 2440, "sdfShadeCellBorderGradient(a, b)"),
+        D(SdfShadeOp.Cells, "cells", 2, 900, "sdfShadeCells(a, b)", evaluators: Gpu),
+        D(SdfShadeOp.CellsGradient, "cellsGradient", 2, 920, "sdfShadeCellsGradient(a, b, immediate)", evaluators: Gpu),
+        D(SdfShadeOp.CellBorder, "cellBorder", 2, 2400, "sdfShadeCellBorder(a, b)", evaluators: Gpu),
+        D(SdfShadeOp.CellBorderGradient, "cellBorderGradient", 2, 2440, "sdfShadeCellBorderGradient(a, b)", evaluators: Gpu),
         D(SdfShadeOp.Round, "round", 1, 1, "round(a)"),
+        // An unsigned word as a number in [0, 1): the one conversion from bits to a value, a hash to a chance.
+        D(SdfShadeOp.Unit, "unit", 1, 2, "(float(a) * 2.3283064365386963e-10)"),
+        // A field-lattice row sampled at a point, the row named by the expression; the GPU stage binds no lattice.
+        D(SdfShadeOp.Field, "field", 1, 64, "0.0", evaluators: SdfShadeEvaluators.Spatial),
+    });
+    /// <summary>The spatial tier's fixed inputs (<see cref="SdfSpatialProgram"/>): the candidate sample and the ground a
+    /// placement projected it onto. Indices are generated from this table, never supplied as author addresses.</summary>
+    public static IReadOnlyList<SdfShadeInput> SpatialInputs { get; } = Array.AsReadOnly(array: new[] {
+        I("sample.position", SdfShadeType.Float3), I("sample.localPosition", SdfShadeType.Float3),
+        I("sample.cellId", SdfShadeType.UInt3), I("sample.rank"), I("sample.seed", SdfShadeType.UInt),
+        I("surface.position", SdfShadeType.Float3), I("surface.layerPosition", SdfShadeType.Float3),
+        I("surface.normal", SdfShadeType.Float3), I("surface.up", SdfShadeType.Float3),
+        I("surface.slope"), I("surface.altitude"), I("surface.curvature"), I("surface.depth"),
+        I("surface.material"), I("surface.footprint"),
     });
     /// <summary>The fixed stamp. Indices are generated from this table, never supplied as author addresses.</summary>
     public static IReadOnlyList<SdfShadeInput> Inputs { get; } = Array.AsReadOnly(array: new[] {
@@ -157,7 +187,7 @@ public static class SdfShadeOps {
     private static string DescribeFingerprint() {
         var text = new StringBuilder(value: "shade:binary32-rne-precise:uint32:quantize-floor-bitcast:sanitize-stage:v1\n");
 
-        foreach (var op in Table) { text.Append(System.Globalization.CultureInfo.InvariantCulture, $"{((uint)op.Op)}|{op.Name}|{op.Arity}|{op.Work}|{op.Template}|{op.Commutative}\n"); }
+        foreach (var op in Table) { text.Append(System.Globalization.CultureInfo.InvariantCulture, $"{((uint)op.Op)}|{op.Name}|{op.Arity}|{op.Work}|{op.Template}|{op.Commutative}|{((int)op.Evaluators)}\n"); }
         foreach (var input in Inputs) { text.Append(System.Globalization.CultureInfo.InvariantCulture, $"{input.Name}|{((int)input.Type)}|{input.Phase}|{((uint)input.Reads)}|{input.AfterSurface}\n"); }
         var assembly = typeof(SdfShadeOps).Assembly;
 
@@ -171,6 +201,9 @@ public static class SdfShadeOps {
         text.Append(value: SdfFieldShapes.GenerateFormulasHlsl()).Append(value: SdfFieldBlends.GenerateFormulasHlsl());
         return ContentDigest.HexOfText(text: text);
     }
-    private static SdfShadeOpInfo D(SdfShadeOp op, string name, int arity, uint work, string template, bool commutative = false) => new(Arity: arity, Commutative: commutative, Name: name, Op: op, Template: template, Work: checked((work + DispatchWork)));
+    private const SdfShadeEvaluators Gpu = SdfShadeEvaluators.Presentation;
+
+    private static SdfShadeOpInfo D(SdfShadeOp op, string name, int arity, uint work, string template, bool commutative = false, SdfShadeEvaluators evaluators = SdfShadeEvaluators.Both) =>
+        new(Arity: arity, Commutative: commutative, Evaluators: evaluators, Name: name, Op: op, Template: template, Work: checked((work + DispatchWork)));
     private static SdfShadeInput I(string name, SdfShadeType type = SdfShadeType.Float, SdfShadePhase? phase = null, SdfShadeReads reads = SdfShadeReads.None) => new(name, type, phase, reads);
 }

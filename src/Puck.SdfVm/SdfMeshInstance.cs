@@ -8,7 +8,6 @@ namespace Puck.SdfVm;
 /// <param name="InstanceCount">The number of program instances in the template.</param>
 public readonly record struct SdfMeshTemplateRange(int FirstInstance, int InstanceCount) {
 }
-
 /// <summary>A copy of one local baked geometry asset: a row its producer keeps for as long as the copy lives and rewrites
 /// in place when anything about the copy changes (<see cref="Update"/>), so a moving body's pose allocates nothing. Its
 /// pose and host identity never enter the field program. A consumer that remembers a copy remembers its
@@ -27,15 +26,19 @@ public sealed class SdfMeshInstance(int AssetSlot, object Identity, DynamicTrans
     private float m_scale = Scale;
     // The root matrix at m_transform and m_scale, composed whenever either is written, so its readers (the dresser's
     // draws, the bake's demand reading of a shared geometry's copies) never compose two products and a rotation again.
-    private Matrix4x4 m_matrix = Transform.ToMatrix(Scale);
+    private Matrix4x4 m_matrix = Transform.ToMatrix(scale: Scale);
     private bool m_isDynamic = IsDynamic;
+
     private object? m_motionIdentity;
     private SdfMeshTemplateRange? m_templateRange;
     private byte m_audience;
+
     private bool m_usesRootMaterialFrame = true;
     private IReadOnlyList<int> m_otherAssetSlots = [];
+
     private SdfMesh? m_mesh;
     private int m_material;
+    private int m_materialOffset;
     private SdfSlotClip? m_clip;
 
     /// <summary>Gets the count of rewrites that changed what the copy's draws hold, zero for one never rewritten: every
@@ -51,7 +54,7 @@ public sealed class SdfMeshInstance(int AssetSlot, object Identity, DynamicTrans
         get => m_transform;
         init {
             m_transform = value;
-            m_matrix = value.ToMatrix(m_scale);
+            m_matrix = value.ToMatrix(scale: m_scale);
         }
     }
     /// <summary>Gets the uniform size of the copy.</summary>
@@ -59,7 +62,7 @@ public sealed class SdfMeshInstance(int AssetSlot, object Identity, DynamicTrans
         get => m_scale;
         init {
             m_scale = value;
-            m_matrix = m_transform.ToMatrix(value);
+            m_matrix = m_transform.ToMatrix(scale: value);
         }
     }
     /// <summary>Gets whether the surface can move or deform; fixed copies may enter static irradiance geometry.</summary>
@@ -82,14 +85,14 @@ public sealed class SdfMeshInstance(int AssetSlot, object Identity, DynamicTrans
     public SdfMesh? Mesh { get => m_mesh; init => m_mesh = value; }
     /// <summary>Gets the authored mesh's shared program material.</summary>
     public int Material { get => m_material; init => m_material = value; }
-
+    /// <summary>Gets or initializes the non-negative palette offset added to this instance's surface materials without re-baking geometry.</summary>
+    public int MaterialOffset { get => m_materialOffset; init => m_materialOffset = value; }
     /// <summary>Gets the portal plane the copy straddles, before its frame slot is assigned.</summary>
     public SdfSlotClip? Clip { get => m_clip; init => m_clip = value; }
     /// <summary>Gets the frame's root slot, assigned after the program's articulated slots.</summary>
     public int FrameSlot { get; internal set; }
     /// <summary>Gets the copy's root matrix at its current <see cref="Transform"/>.</summary>
     public Matrix4x4 Matrix => m_matrix;
-
 
     /// <summary>Rewrites the copy in place, moving <see cref="Revision"/> when any value differs from the one it holds;
     /// the frame-assigned <see cref="FrameSlot"/> is not the producer's and stays. The producer calls it on the frame
@@ -108,14 +111,15 @@ public sealed class SdfMeshInstance(int AssetSlot, object Identity, DynamicTrans
     /// <param name="usesRootMaterialFrame">Whether material layers use the copy root rather than the world frame.</param>
     /// <param name="templateRange">The static instance range that supplies local geometry, or <see langword="null"/>.</param>
     /// <param name="audience">The draw tag every draw of the copy carries (<see cref="SdfMeshAudience"/>).</param>
+    /// <param name="materialOffset">The non-negative palette offset added to this instance's surface materials.</param>
     /// <returns>Whether the copy changed, its pose included.</returns>
-    public bool Update(int assetSlot, object identity, object? motionIdentity, DynamicTransform transform, float scale, bool isDynamic, SdfSlotClip? clip, SdfMesh? mesh, int material, IReadOnlyList<int> otherAssetSlots, bool usesRootMaterialFrame = true, SdfMeshTemplateRange? templateRange = null, byte audience = SdfMeshAudience.Neutral) {
+    public bool Update(int assetSlot, object identity, object? motionIdentity, DynamicTransform transform, float scale, bool isDynamic, SdfSlotClip? clip, SdfMesh? mesh, int material, IReadOnlyList<int> otherAssetSlots, bool usesRootMaterialFrame = true, SdfMeshTemplateRange? templateRange = null, byte audience = SdfMeshAudience.Neutral, int materialOffset = 0) {
         var moved = (m_transform != transform);
 
-        if (Holds(assetSlot, identity, motionIdentity, scale, isDynamic, clip, mesh, material, otherAssetSlots, usesRootMaterialFrame, templateRange, audience)) {
+        if (Holds(assetSlot: assetSlot, audience: audience, clip: clip, identity: identity, isDynamic: isDynamic, material: material, materialOffset: materialOffset, mesh: mesh, motionIdentity: motionIdentity, otherAssetSlots: otherAssetSlots, scale: scale, templateRange: templateRange, usesRootMaterialFrame: usesRootMaterialFrame)) {
             if (!moved) { return false; }
             m_transform = transform;
-            m_matrix = transform.ToMatrix(scale);
+            m_matrix = transform.ToMatrix(scale: scale);
             if (!isDynamic) { Revision++; }
             return true;
         }
@@ -128,16 +132,18 @@ public sealed class SdfMeshInstance(int AssetSlot, object Identity, DynamicTrans
         m_clip = clip;
         m_mesh = mesh;
         m_material = material;
+        m_materialOffset = materialOffset;
         m_otherAssetSlots = otherAssetSlots;
         m_usesRootMaterialFrame = usesRootMaterialFrame;
         m_templateRange = templateRange;
         m_audience = audience;
-        m_matrix = transform.ToMatrix(scale);
+        m_matrix = transform.ToMatrix(scale: scale);
         Revision++;
         return true;
     }
-    private bool Holds(int assetSlot, object identity, object? motionIdentity, float scale, bool isDynamic, SdfSlotClip? clip, SdfMesh? mesh, int material, IReadOnlyList<int> otherAssetSlots, bool usesRootMaterialFrame, SdfMeshTemplateRange? templateRange, byte audience) {
-        if ((AssetSlot != assetSlot) || !Equals(objA: Identity, objB: identity) || !Equals(objA: MotionIdentity, objB: motionIdentity) || (Scale != scale) || (IsDynamic != isDynamic) || (Clip != clip) || !ReferenceEquals(objA: Mesh, objB: mesh) || (Material != material) || (OtherAssetSlots.Count != otherAssetSlots.Count) || (UsesRootMaterialFrame != usesRootMaterialFrame) || (TemplateRange != templateRange) || (Audience != audience)) { return false; }
+
+    private bool Holds(int assetSlot, object identity, object? motionIdentity, float scale, bool isDynamic, SdfSlotClip? clip, SdfMesh? mesh, int material, IReadOnlyList<int> otherAssetSlots, bool usesRootMaterialFrame, SdfMeshTemplateRange? templateRange, byte audience, int materialOffset) {
+        if ((AssetSlot != assetSlot) || !Equals(objA: Identity, objB: identity) || !Equals(objA: MotionIdentity, objB: motionIdentity) || (Scale != scale) || (IsDynamic != isDynamic) || (Clip != clip) || !ReferenceEquals(objA: Mesh, objB: mesh) || (Material != material) || (MaterialOffset != materialOffset) || (OtherAssetSlots.Count != otherAssetSlots.Count) || (UsesRootMaterialFrame != usesRootMaterialFrame) || (TemplateRange != templateRange) || (Audience != audience)) { return false; }
         for (var index = 0; (index < OtherAssetSlots.Count); index++) {
             if (OtherAssetSlots[index] != otherAssetSlots[index]) { return false; }
         }

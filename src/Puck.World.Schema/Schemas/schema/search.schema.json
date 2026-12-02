@@ -361,6 +361,11 @@
               "atDepth": {
                 "description": "Negamax: the absolute ply (0 = root) whose move choice is replaced, 0..depth-1. Tree: the 1-based playout ply the chance draw replaces.",
                 "type": "integer"
+              },
+              "draws": {
+                "description": "How many draws from Row\u0027s generator are summed into a single-cell chance row through GeneratingFunction (default 1: bake each cell\u0027s cross product as-is; greater than 1: collapse the sum distribution of Draws draws into one cell\u0027s exact weighted outcomes).",
+                "type": "integer",
+                "default": 1
               }
             },
             "required": [

@@ -55,6 +55,21 @@ public static class RuleFacts {
     /// own cells. Reads acceptance 1 or 0, or under a facet the longest accepted prefix, accepting directions, or
     /// the start/length of a selected non-empty occurrence.</summary>
     public const string MatchPrefix = "$match:";
+    /// <summary>The prefix; <c>$odds:&lt;query&gt;:&lt;generator&gt;:&lt;draws&gt;[:&lt;target&gt;]</c> reads an exact
+    /// discrete distribution property computed through <see cref="Puck.Maths.GeneratingFunction"/> over a declared
+    /// numeric generator (<c>uniformRange</c> or <c>weightedNumeric</c>). Queries without a target: <c>total</c>
+    /// (Int), <c>expected</c> (Fixed Q48.16, single-rounded), <c>expectedInt</c> (Int, ties to even). Queries with a
+    /// target integer expression: <c>count</c>, <c>atLeast</c>, <c>atMost</c> (Int), and <c>prob</c>,
+    /// <c>probAtLeast</c>, <c>probAtMost</c> (Fixed Q48.16, single-rounded).</summary>
+    public const string OddsPrefix = "$odds:";
+    /// <summary>The prefix; <c>$bagOdds:&lt;query&gt;:&lt;row&gt;:&lt;draws&gt;[:&lt;target&gt;]</c> reads an exact
+    /// without-replacement draw distribution computed through <see cref="Puck.Maths.GeneratingFunction.FromBagDraw(ReadOnlySpan{long}, int, Puck.Maths.NumberTheoreticTransformPlan?, long)"/>
+    /// over a live keyed integer row's current elements. Supports the same queries as <see cref="OddsPrefix"/>.</summary>
+    public const string BagOddsPrefix = "$bagOdds:";
+    /// <summary>The prefix; <c>$fingerprint:&lt;row&gt;[:&lt;seed&gt;]</c> computes the exact Schwartz–Zippel
+    /// multiset fingerprint (<see cref="Puck.Maths.MultisetFingerprint"/>) of a live keyed integer row's current
+    /// elements over <see cref="Puck.Maths.MultisetFingerprint.DefaultField"/> at the seeded evaluation point.</summary>
+    public const string FingerprintPrefix = "$fingerprint:";
     /// <summary>The prefix; <c>$reduce:&lt;op&gt;:&lt;row&gt;</c> aggregates every cell a keyed (or slot) row
     /// declares — <c>max</c>/<c>min</c>/<c>sum</c> read the row's own <c>CellKind</c>, <c>count</c> is always
     /// integer (the number of cells present, regardless of what they hold), and <c>arrangementRank</c> is an ordered

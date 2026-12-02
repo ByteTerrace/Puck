@@ -61,9 +61,11 @@ public sealed class FieldLattice {
     private static readonly WorkKind Steps = new("physics.fields.steps", "count", WorkClass.Deterministic);
     private static readonly WorkKind CellVisits = new("physics.fields.cell-visits", "count", WorkClass.Deterministic);
     private static readonly WorkKind BodyVisits = new("physics.fields.body-visits", "count", WorkClass.Deterministic);
+
     /// <summary>Executed lattice steps and kernel visits, outside simulation state and checkpoints. Readers take
     /// differences of these process totals for a work window; skipped cadence ticks spend no lattice step.</summary>
-    public static WorkCounterSet ProcessWork { get; } = new("physics.fields", [Steps, CellVisits, BodyVisits]);
+    public static WorkCounterSet ProcessWork { get; } = new(kinds: [Steps, CellVisits, BodyVisits], name: "physics.fields");
+
     private readonly FixedQ4816 m_bodyCouplingCeiling;
     private readonly FixedQ4816 m_cellSize;
     private readonly bool[][] m_deltaDirty;
@@ -190,14 +192,14 @@ public sealed class FieldLattice {
         m_reactionSets = CompileReactionSets(reactions: input.Reactions);
         RecomputePassCounts();
 
-        Reseed(worldSeed);
+        Reseed(worldSeed: worldSeed);
     }
 
     /// <summary>Restarts cells from the installed initial values and authored paints. The host reapplies draw fills
     /// afterwards. Live program edits and checkpoint restoration do not call this whole-world restart operation.</summary>
     public void Reseed(ulong worldSeed) {
-        for (var field = 0; field < m_values.Length; field++) {
-            Array.Fill(m_values[field], m_input.Fields[field].Initial);
+        for (var field = 0; (field < m_values.Length); field++) {
+            Array.Fill(array: m_values[field], value: m_input.Fields[field].Initial);
             m_valueRevisions[field]++;
         }
         foreach (var fill in m_input.Paint) {
@@ -258,7 +260,7 @@ public sealed class FieldLattice {
         );
         var one = FixedQ4816.One;
         var span = (one - fill.Threshold);
-        var seed = (fill.Seed ^ PackedIntPair.FoldXor(value: worldSeed));
+        var seed = fill.Seed ^ PackedIntPair.FoldXor(value: worldSeed);
 
         for (var z = 0; (z < m_depth); z++) {
             for (var x = 0; (x < m_width); x++) {
@@ -371,7 +373,7 @@ public sealed class FieldLattice {
             field: field,
             value: fill.Value
         );
-        var seed = (fill.Seed ^ PackedIntPair.FoldXor(value: worldSeed));
+        var seed = fill.Seed ^ PackedIntPair.FoldXor(value: worldSeed);
         var spacing = System.Math.Max(
             val1: 2,
             val2: fill.Spacing
@@ -520,24 +522,24 @@ public sealed class FieldLattice {
             if (write.Retain.HasValue && !write.TakeFrom.HasValue) {
                 throw new ArgumentException(message: "A retained donor floor requires a transfer.", paramName: nameof(transform));
             }
-            if (write.TakeFrom is { } source && ((write.Op != FieldWriteOp.Add) || (source == write.Field))) {
+            if ((write.TakeFrom is { } source) && ((write.Op != FieldWriteOp.Add) || (source == write.Field))) {
                 throw new ArgumentException(message: "A transfer requires Add and a distinct donor field.", paramName: nameof(transform));
             }
         }
-        var donors = transform.Then.Where(static write => write.TakeFrom.HasValue).Select(static write => write.TakeFrom!.Value);
+        var donors = transform.Then.Where(predicate: static write => write.TakeFrom.HasValue).Select(selector: static write => write.TakeFrom!.Value);
         var fieldReads = transform.When
             .Select(selector: static condition => condition.Field)
             .Concat(second: transform.Then
                 .Where(predicate: static write => (write.Op == FieldWriteOp.Add))
-                .Select(selector: static write => write.Field)).Concat(donors);
+                .Select(selector: static write => write.Field)).Concat(second: donors);
         var stateReads = transform.When.Select(selector: static condition => condition.Value)
             .Concat(second: transform.Then.Select(selector: static write => write.Value))
-            .Concat(transform.Then.Where(static write => write.Retain.HasValue).Select(static write => write.Retain!.Value));
+            .Concat(second: transform.Then.Where(predicate: static write => write.Retain.HasValue).Select(selector: static write => write.Retain!.Value));
 
         return new ReactionSets(
             true,
             CanonicalFields(fields: fieldReads),
-            CanonicalFields(fields: transform.Then.Select(selector: static write => write.Field).Concat(donors)),
+            CanonicalFields(fields: transform.Then.Select(selector: static write => write.Field).Concat(second: donors)),
             CanonicalStates(inputs: stateReads),
             []
         );
@@ -853,7 +855,7 @@ public sealed class FieldLattice {
         var field = reaction.Field;
         var values = m_values[field];
 
-        ProcessWork.Add(CellVisits, 3L * CellCount);
+        ProcessWork.Add(CellVisits, (3L * CellCount));
 
         Array.Copy(
             sourceArray: values,
@@ -883,7 +885,7 @@ public sealed class FieldLattice {
         var hasSpill = reaction.SpillRow.IsValid;
 
         FixedQ4816 FairShare(int donorCell) => FixedQ4816.FromRawBits(value: FixedSaturate.ToInt64(
-            value: (((Int128)m_scratch[donorCell].Value - m_min[field].Value) / m_flowDirections)));
+            value: ((((Int128)m_scratch[donorCell].Value) - m_min[field].Value) / m_flowDirections)));
 
         void Pair(int a, int b) {
             if (m_flowHeights[a] == m_flowHeights[b]) {
@@ -911,22 +913,24 @@ public sealed class FieldLattice {
                 );
             }
 
-            var available = (Int128)m_scratch[donor].Value + m_flowDelta[donor] - m_min[field].Value;
-            var capacity = (Int128)m_max[field].Value - m_scratch[receiver].Value - m_flowDelta[receiver];
-            var flux = Int128.Max(0, Int128.Min((capped * rate).Value, Int128.Min(available, capacity)));
+            var available = ((((Int128)m_scratch[donor].Value) + m_flowDelta[donor]) - m_min[field].Value);
+            var capacity = ((((Int128)m_max[field].Value) - m_scratch[receiver].Value) - m_flowDelta[receiver]);
+            var flux = Int128.Max(x: 0, y: Int128.Min(x: (capped * rate).Value, y: Int128.Min(x: available, y: capacity)));
 
             m_flowDelta[donor] -= flux;
             m_flowDelta[receiver] += flux;
         }
 
         void Spill(int cell) {
-            var available = Int128.Max(0, (Int128)m_scratch[cell].Value + m_flowDelta[cell] - m_min[field].Value);
-            var offered = FixedQ4816.FromRawBits(FixedSaturate.ToInt64(Int128.Min(available, (FairShare(cell) * rate).Value)));
+            var available = Int128.Max(x: 0, y: ((((Int128)m_scratch[cell].Value) + m_flowDelta[cell]) - m_min[field].Value));
+            var offered = FixedQ4816.FromRawBits(value: FixedSaturate.ToInt64(value: Int128.Min(x: available, y: (FairShare(donorCell: cell) * rate).Value)));
+
             if (offered == FixedQ4816.Zero) { return; }
             // The bounded destination commits first and returns its actual credit. Refused supply stays here.
             var accepted = host.AddScalar(reaction.SpillRow, offered, tick);
+
             if ((accepted < FixedQ4816.Zero) || (accepted > offered)) {
-                throw new InvalidOperationException("A scalar spill store accepted an amount outside its offer.");
+                throw new InvalidOperationException(message: "A scalar spill store accepted an amount outside its offer.");
             }
             m_flowDelta[cell] -= accepted.Value;
         }
@@ -1039,9 +1043,9 @@ public sealed class FieldLattice {
             );
         }
         for (var index = 0; (index < reaction.Then.Count); index++) {
-            retainedValues[index] = reaction.Then[index].Retain is { } retain
+            retainedValues[index] = ((reaction.Then[index].Retain is { } retain)
                 ? Resolve(host: host, input: retain, tick: tick)
-                : FixedQ4816.MinValue;
+                : FixedQ4816.MinValue);
             thenValues[index] = Resolve(
                 host: host,
                 input: reaction.Then[index].Value,
@@ -1075,15 +1079,16 @@ public sealed class FieldLattice {
                     // One transfer door: both values remain inside their envelopes, and exactly the same raw
                     // quantity leaves the donor and enters the destination. No rounded product or clamped write
                     // can create or discard mass; a stale requested amount can only exhaust this finite store.
-                    var floor = Math.Max(m_min[source].Value, retainedValues[index].Value);
-                    var available = (Int128)m_values[source][cell].Value - floor;
-                    var capacity = (Int128)m_max[write.Field].Value - m_values[write.Field][cell].Value;
-                    var amount = Int128.Max(0, Int128.Min(thenValues[index].Value, Int128.Min(available, capacity)));
+                    var floor = Math.Max(val1: m_min[source].Value, val2: retainedValues[index].Value);
+                    var available = (((Int128)m_values[source][cell].Value) - floor);
+                    var capacity = (((Int128)m_max[write.Field].Value) - m_values[write.Field][cell].Value);
+                    var amount = Int128.Max(x: 0, y: Int128.Min(x: thenValues[index].Value, y: Int128.Min(x: available, y: capacity)));
+
                     if (amount == 0) { continue; }
                     Write(field: source, cell: cell,
-                        value: FixedQ4816.FromRawBits((long)((Int128)m_values[source][cell].Value - amount)));
+                        value: FixedQ4816.FromRawBits(value: ((long)(((Int128)m_values[source][cell].Value) - amount))));
                     Write(field: write.Field, cell: cell,
-                        value: FixedQ4816.FromRawBits((long)((Int128)m_values[write.Field][cell].Value + amount)));
+                        value: FixedQ4816.FromRawBits(value: ((long)(((Int128)m_values[write.Field][cell].Value) + amount))));
                     continue;
                 }
 
@@ -1240,9 +1245,11 @@ public sealed class FieldLattice {
 
         return best;
     }
+
     // A field raises solid columns when it bears height and is no medium (a medium provides immersion, not contact).
     // ColumnHeight and BodyReadRevision read this one predicate, so contact and the stamp of what contact reads agree.
     private bool IsSolidField(int field) => (!m_input.Fields[field].SimulationOnly && !m_isMedium[field] && (m_heightScale[field] != FixedQ4816.Zero));
+
     /// <summary>Describes the lattice for a console read-back.</summary>
     /// <returns>One line.</returns>
     public string Describe() {
@@ -1732,7 +1739,7 @@ public sealed class FieldLattice {
         }
 
         ArgumentNullException.ThrowIfNull(argument: host);
-        ProcessWork.Add(Steps, 1);
+        ProcessWork.Add(amount: 1, kind: Steps);
 
         for (var reactionIndex = 0; (reactionIndex < m_input.Reactions.Count); reactionIndex++) {
             var reaction = m_input.Reactions[reactionIndex];
@@ -1766,22 +1773,22 @@ public sealed class FieldLattice {
                     );
                     break;
                 case FieldReactionInput.Emit emit: {
-                    ProcessWork.Add(BodyVisits, bodyCount);
-                    // A body write moves field values, never a state row, so the amount holds for the whole pass.
-                    var amount = Resolve(host: host, input: emit.Amount, tick: tick);
+                        ProcessWork.Add(amount: bodyCount, kind: BodyVisits);
+                        // A body write moves field values, never a state row, so the amount holds for the whole pass.
+                        var amount = Resolve(host: host, input: emit.Amount, tick: tick);
 
-                    for (var body = 0; (body < bodyCount); body++) {
-                        if (
-                            (host.BodyPosition(body: body) is not { } position) ||
-                            !TryBodyCellOf(cell: out var cell, position: in position) ||
-                            (host.ReadTag(row: emit.Tag, body: body, tick: tick) == 0L)
-                        ) {
-                            continue;
+                        for (var body = 0; (body < bodyCount); body++) {
+                            if (
+                                (host.BodyPosition(body: body) is not { } position) ||
+                                !TryBodyCellOf(cell: out var cell, position: in position) ||
+                                (host.ReadTag(row: emit.Tag, body: body, tick: tick) == 0L)
+                            ) {
+                                continue;
+                            }
+                            Write(cell: cell, field: emit.Field, value: AddClamped(field: emit.Field, x: m_values[emit.Field][cell], y: amount));
                         }
-                        Write(cell: cell, field: emit.Field, value: AddClamped(field: emit.Field, x: m_values[emit.Field][cell], y: amount));
+                        break;
                     }
-                    break;
-                }
                 case FieldReactionInput.Flow flow:
                     StepFlow(
                         reaction: flow,
@@ -1795,17 +1802,17 @@ public sealed class FieldLattice {
                     );
                     break;
                 case FieldReactionInput.Expose expose: {
-                    ProcessWork.Add(BodyVisits, bodyCount);
-                    // The value reads a row's slot cell and the pass writes body-keyed cells, so it holds for the pass.
-                    var expected = Resolve(host: host, input: expose.Value, tick: tick);
+                        ProcessWork.Add(amount: bodyCount, kind: BodyVisits);
+                        // The value reads a row's slot cell and the pass writes body-keyed cells, so it holds for the pass.
+                        var expected = Resolve(host: host, input: expose.Value, tick: tick);
 
-                    // A body outside this lattice is another region's to expose, or the host's to clear.
-                    for (var body = 0; (body < bodyCount); body++) {
-                        if ((host.BodyPosition(body: body) is not { } position) || !TryBodyCellOf(cell: out var cell, position: in position)) { continue; }
-                        host.WriteTag(body: body, row: expose.Row, tick: tick, value: (expose.Comparison.Holds(expected: expected, value: m_values[expose.Field][cell]) ? 1L : 0L));
+                        // A body outside this lattice is another region's to expose, or the host's to clear.
+                        for (var body = 0; (body < bodyCount); body++) {
+                            if ((host.BodyPosition(body: body) is not { } position) || !TryBodyCellOf(cell: out var cell, position: in position)) { continue; }
+                            host.WriteTag(body: body, row: expose.Row, tick: tick, value: (expose.Comparison.Holds(expected: expected, value: m_values[expose.Field][cell]) ? 1L : 0L));
+                        }
+                        break;
                     }
-                    break;
-                }
             }
         }
     }
@@ -1868,12 +1875,15 @@ public sealed class FieldLattice {
 
         return taken;
     }
+
     private Delta[] m_taken = [];
+
     // The take's scratch, grown to hold count deltas.
     private Span<Delta> Taken(int count) {
         ArrayCapacity.EnsureScratch(ref m_taken, count);
-        return m_taken.AsSpan(start: 0, length: count);
+        return m_taken.AsSpan(length: count, start: 0);
     }
+
     /// <summary>Resolves the cell a BODY couples to for the <see cref="FieldReactionInput.Emit"/>/
     /// <see cref="FieldReactionInput.Expose"/> reactions: the column under the body, with Y admitted up to the
     /// lattice's derived coupling ceiling (the volume's top plus the tallest surface any height-bearing field can
@@ -1976,6 +1986,135 @@ public sealed class FieldLattice {
 
         return (field >= 0);
     }
+    /// <summary>Bilinearly samples a field column over X/Z cell centers at a fixed layer in pure Q48.16 fixed point.</summary>
+    /// <param name="field">The declared field ordinal.</param>
+    /// <param name="x">The world X coordinate.</param>
+    /// <param name="z">The world Z coordinate.</param>
+    /// <param name="value">The interpolated field scalar in Q48.16 units.</param>
+    /// <param name="layer">The lattice layer ordinal (clamped to <c>[0, Layers - 1]</c>).</param>
+    /// <returns><see langword="true"/> when <paramref name="field"/> is valid and <c>(x, z)</c> falls within the lattice footprint.</returns>
+    public bool TrySampleBilinear(int field, FixedQ4816 x, FixedQ4816 z, out FixedQ4816 value, int layer = 0) {
+        if (
+            (((uint)field) >= ((uint)m_values.Length)) ||
+            (m_width <= 0) ||
+            (m_depth <= 0) ||
+            (m_layers <= 0) ||
+            (m_cellSize <= FixedQ4816.Zero)
+        ) {
+            value = FixedQ4816.Zero;
+            return false;
+        }
+
+        var localX = (((Int128)x.Value) - m_origin.X.Value);
+        var localZ = (((Int128)z.Value) - m_origin.Z.Value);
+        var spanX = (((Int128)m_cellSize.Value) * m_width);
+        var spanZ = (((Int128)m_cellSize.Value) * m_depth);
+
+        if ((localX < Int128.Zero) || (localZ < Int128.Zero) || (localX > spanX) || (localZ > spanZ)) {
+            value = FixedQ4816.Zero;
+            return false;
+        }
+
+        var cellRaw = m_cellSize.Value;
+        var uRaw = (((localX << FixedQ4816.FractionBitCount) / cellRaw) - 32768L);
+        var vRaw = (((localZ << FixedQ4816.FractionBitCount) / cellRaw) - 32768L);
+        var maxURaw = (((Int128)(m_width - 1)) << FixedQ4816.FractionBitCount);
+        var maxVRaw = (((Int128)(m_depth - 1)) << FixedQ4816.FractionBitCount);
+        var clampedURaw = ((long)Int128.Clamp(value: uRaw, min: Int128.Zero, max: maxURaw));
+        var clampedVRaw = ((long)Int128.Clamp(value: vRaw, min: Int128.Zero, max: maxVRaw));
+        var x0 = ((int)(clampedURaw >> FixedQ4816.FractionBitCount));
+        var z0 = ((int)(clampedVRaw >> FixedQ4816.FractionBitCount));
+        var x1 = Math.Min(val1: (m_width - 1), val2: (x0 + 1));
+        var z1 = Math.Min(val1: (m_depth - 1), val2: (z0 + 1));
+        var fx = FixedQ4816.FromRawBits(value: (clampedURaw - (((long)x0) << FixedQ4816.FractionBitCount)));
+        var fz = FixedQ4816.FromRawBits(value: (clampedVRaw - (((long)z0) << FixedQ4816.FractionBitCount)));
+        var clampedLayer = Math.Clamp(max: (m_layers - 1), min: 0, value: layer);
+        var values = m_values[field];
+        var c00 = values[CellIndex(x: x0, y: clampedLayer, z: z0)];
+        var c10 = values[CellIndex(x: x1, y: clampedLayer, z: z0)];
+        var c01 = values[CellIndex(x: x0, y: clampedLayer, z: z1)];
+        var c11 = values[CellIndex(x: x1, y: clampedLayer, z: z1)];
+        var row0 = (c00 + ((c10 - c00) * fx));
+        var row1 = (c01 + ((c11 - c01) * fx));
+
+        value = (row0 + ((row1 - row0) * fz));
+        return true;
+    }
+    /// <summary>Bounds what <see cref="TrySampleBilinear(int, in FixedVector3, out FixedQ4816)"/> answers anywhere in a
+    /// world box: the least and greatest value of every cell a bilinear sample in the box can weigh, since each sample is
+    /// a convex combination of four of them, joined with zero where part of the box lies outside the footprint (a sample
+    /// there answers zero).</summary>
+    /// <param name="field">The declared field ordinal.</param>
+    /// <param name="box">The world box.</param>
+    /// <returns>An interval holding every sample in <paramref name="box"/>; the entire line for an empty box or an
+    /// unknown field.</returns>
+    public FixedInterval Bounds(int field, in FixedAabb box) {
+        if ((((uint)field) >= ((uint)m_values.Length)) || box.IsEmpty || (m_width <= 0) || (m_depth <= 0) || (m_layers <= 0) || (m_cellSize <= FixedQ4816.Zero)) {
+            return FixedInterval.Entire;
+        }
+        var cellRaw = m_cellSize.Value;
+        var spanX = (((Int128)cellRaw) * m_width);
+        var spanZ = (((Int128)cellRaw) * m_depth);
+        var lowX = (((Int128)box.Minimum.X.Value) - m_origin.X.Value);
+        var highX = (((Int128)box.Maximum.X.Value) - m_origin.X.Value);
+        var lowZ = (((Int128)box.Minimum.Z.Value) - m_origin.Z.Value);
+        var highZ = (((Int128)box.Maximum.Z.Value) - m_origin.Z.Value);
+        var outside = ((lowX < Int128.Zero) || (lowZ < Int128.Zero) || (highX > spanX) || (highZ > spanZ));
+
+        if ((highX < Int128.Zero) || (highZ < Int128.Zero) || (lowX > spanX) || (lowZ > spanZ)) {
+            return FixedInterval.FromPoint(value: FixedQ4816.Zero);
+        }
+        // The cell a clamped coordinate's sample weighs first, as TrySampleBilinear computes it, and the one after it.
+        int Cell(Int128 local, int count) {
+            var inside = Int128.Clamp(value: local, min: Int128.Zero, max: (((Int128)cellRaw) * count));
+            var u = Int128.Clamp(value: (((inside << FixedQ4816.FractionBitCount) / cellRaw) - 32768L), min: Int128.Zero, max: (((Int128)(count - 1)) << FixedQ4816.FractionBitCount));
+
+            return (int)(u >> FixedQ4816.FractionBitCount);
+        }
+        int Layer(long y) {
+            if ((m_layers <= 1) || (y <= m_origin.Y.Value)) { return 0; }
+            return (int)Int128.Clamp(value: ((((Int128)y) - m_origin.Y.Value) / cellRaw), min: Int128.Zero, max: (m_layers - 1));
+        }
+
+        var x0 = Cell(local: lowX, count: m_width);
+        var x1 = Math.Min(val1: (m_width - 1), val2: (Cell(local: highX, count: m_width) + 1));
+        var z0 = Cell(local: lowZ, count: m_depth);
+        var z1 = Math.Min(val1: (m_depth - 1), val2: (Cell(local: highZ, count: m_depth) + 1));
+        var y0 = Layer(y: box.Minimum.Y.Value);
+        var y1 = Layer(y: box.Maximum.Y.Value);
+        var values = m_values[field];
+        var least = values[CellIndex(x: x0, y: y0, z: z0)];
+        var most = least;
+
+        for (var y = y0; (y <= y1); y++) {
+            for (var z = z0; (z <= z1); z++) {
+                for (var x = x0; (x <= x1); x++) {
+                    var value = values[CellIndex(x: x, y: y, z: z)];
+
+                    least = FixedQ4816.Min(x: least, y: value);
+                    most = FixedQ4816.Max(x: most, y: value);
+                }
+            }
+        }
+        if (outside) {
+            least = FixedQ4816.Min(x: least, y: FixedQ4816.Zero);
+            most = FixedQ4816.Max(x: most, y: FixedQ4816.Zero);
+        }
+        return new FixedInterval(lower: least, upper: most);
+    }
+    /// <summary>Bilinearly samples a field column in pure Q48.16 fixed point at <paramref name="worldPosition"/> (clamping Y onto declared layers).</summary>
+    public bool TrySampleBilinear(int field, in FixedVector3 worldPosition, out FixedQ4816 value) {
+        var layer = 0;
+
+        if ((m_layers > 1) && (m_cellSize > FixedQ4816.Zero)) {
+            var localY = (((Int128)worldPosition.Y.Value) - m_origin.Y.Value);
+
+            if (localY > Int128.Zero) {
+                layer = ((int)Math.Clamp(value: ((long)(localY / m_cellSize.Value)), min: 0L, max: ((long)(m_layers - 1))));
+            }
+        }
+        return TrySampleBilinear(field: field, layer: layer, value: out value, x: worldPosition.X, z: worldPosition.Z);
+    }
     /// <summary>Validates that a checkpoint has this lattice's shape and declared value ranges.</summary>
     /// <param name="checkpoint">The checkpoint.</param>
     public void ValidateCheckpoint(Checkpoint checkpoint) {
@@ -2026,6 +2165,7 @@ public sealed class FieldLattice {
         }
         return revision;
     }
+
     /// <summary>Gets the box outside which no body reads this lattice, in world units: the coupling volume
     /// <see cref="TryBodyCellOf"/> resolves a body in (so every position <see cref="MediumSurface"/> answers for), from
     /// the cell under the origin where a solid column's box starts up to the tallest surface a field can raise, grown on

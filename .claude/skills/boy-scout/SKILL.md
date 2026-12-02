@@ -1,6 +1,6 @@
 ---
 name: boy-scout
-description: "Scopes cleanup when finishing a Puck change: stale citations, links, comments and docs after a rename or move, typos, unrelated bugs found, formatter sweeps. Owed, in-passing or recorded."
+description: "Scopes cleanup when finishing a Puck change: stale citations, links, comments and docs after a rename or move, typos, unrelated bugs found, formatter sweeps. Owed, in-passing or found."
 ---
 
 # Boy scout
@@ -19,12 +19,15 @@ did my change create it, reveal it, or merely walk past it?
 |---|---|---|
 | **Owed** | Staleness your change creates or reveals: a line citation your insertion moved, a doc, skill, comment or test that states the behavior you changed, a link or anchor your rename breaks, a name your deletion orphans | Fix it in the same change, wherever it lives, even outside the directory you started in |
 | **In passing** | A small wrongness in a file you are already editing whose fix changes no behavior: a typo in prose you touch, a comment contradicted by the line beside it, a dead link | Fix it in the same change when it is a line or two |
-| **Recorded** | Everything else: a defect in another area, dead code elsewhere, a stale document you are not touching, anything whose fix would change observable behavior | Leave it, and record it in the final report with its file and line |
+| **Found** | Everything else: a defect in another area, dead code elsewhere, a stale document you are not touching, anything whose fix would change observable behavior | Fix it in this change when it is within reach, as its own commit when it is outside the change's subject. When it is out of reach (too large, another lane's files, a behavior change in an area you do not own), hand it back as work with its file, line and failing case, which the lead routes to a lane the same session |
 
-The test is ownership, not effort: a one-line fix to a file outside your change
-is still recorded, not fixed. A finding recorded nowhere was dropped, not left.
+A defect is a problem whoever introduced it, and "pre-existing" excuses nothing
+(AGENTS.md). The tiers decide where a fix goes, never whether a defect within
+reach is left: a one-line fix to a file outside your change is made, in its own
+commit. A note alone drops the finding, so a finding is fixed or handed back
+as work, never only noted.
 
-Two kinds of finding are exceptions to the recorded tier:
+Two kinds of finding have a fixed rule beyond the Found tier:
 
 - **Duplicate code**, by AGENTS.md's vigilance against duplication: a second
   implementation, copied logic or parallel helper you read or touch is
@@ -62,7 +65,8 @@ symbol, `puck references`, see `symbol-analysis`):
 Update the authoritative home and let other surfaces link to it. A
 behavior-preserving private refactor can finish the audit with no
 documentation diff; do not touch nearby docs to show you looked, and keep no
-persistent checklist.
+persistent checklist. The evidence for the audit goes in the commit message or
+the hand-back, never in a file kept for it.
 
 ## What a fix owes
 
@@ -77,14 +81,16 @@ persistent checklist.
   run, or passes an enumeration file the lead recorded and handed it.
 - **A fix that changes observable behavior is never incidental.** Exception
   types, return values, accepted inputs and formatted output are their own
-  change. When a comment and the code disagree, correct the comment to the code
-  only if the code's current behavior is the contract; otherwise report the
-  discrepancy and route the behavior fix to its owner as a separate change.
+  change, in a commit of their own. When a comment and the code disagree,
+  correct the comment to the code only if the code's current behavior is the
+  contract; otherwise fix the behavior in its own change or hand the
+  discrepancy back as work for its owner, with file, line and failing case.
 - **Every fact you remove keeps a home or is recorded stale.** Before deleting
   or moving text, check that each claim it makes still lives somewhere true;
   search for incoming links and anchors to what you moved.
-- A documentation-only task does not authorize code changes, and nothing here
-  authorizes a commit the user did not ask for.
+- A documentation-only task does not authorize code changes. A lane commits
+  its work as [`delegate`](../delegate/SKILL.md) says; outside a lane, nothing
+  here authorizes a commit the user did not ask for.
 
 ## Boundaries
 
@@ -96,7 +102,8 @@ persistent checklist.
 - A formatting sweep is its own change. Format touched files with
   `puck format --file-list <json>`, a JSON array of paths.
 - Before any fix outside the owed tier, ask: would the reviewer of the primary
-  change wonder why this edit is here? If yes, record it instead.
+  change wonder why this edit is here? If yes, make it its own commit (or hand
+  it back as work), never part of the primary change's diff.
 
 ## Related skills
 

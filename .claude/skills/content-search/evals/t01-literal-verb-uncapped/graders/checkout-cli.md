@@ -5,4 +5,4 @@ match: contains
 flags: i
 ---
 
-dotnet\s+(?!["']?src/Puck\.Cli/bin)["']?[^\s"']*Puck\.Cli\.dll["']?\s+search\b|dotnet\s+["']?\$\{?\w+\}?["']?\s+search\b
+src/Puck\.Cli/bin/\S+/Puck\.Cli\.(exe|dll)["']?\s+search\b|(dotnet\s+)?["']?\$\{?\w+\}?[^\s"']*["']?\s+search\b|<cli>\s+search\b

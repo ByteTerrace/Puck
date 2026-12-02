@@ -72,6 +72,9 @@ public sealed partial class SdfWorldResidency {
     private bool m_shadesInBins;
     private bool m_shadesWhole = true;
     private (bool Interpret, bool Bins) m_shadeLevers = (false, true);
+    // Whether builds started or finished while the frame waited on a pipeline (StartShadeWaiting), which the next
+    // publication takes.
+    private bool m_shadeStartedWaiting;
     private SdfShadeTier m_shadeTier;
 
     /// <summary>Forces every program through the interpreter for comparison; builds continue.</summary>
@@ -92,13 +95,40 @@ public sealed partial class SdfWorldResidency {
     // The only publication door. All pipelines are built off-thread, and the immutable selection and material flags
     // are taken together at this boundary. A recording pins every selected unit before receiving a native handle.
     private void PrepareShade(SdfFrame frame, IGpuDeviceContext device) {
+        var levers = (Interpret: m_interpretShade, Bins: m_binShade);
+        var changed = StartShade(device: device, frame: frame, levers: levers) | m_shadeStartedWaiting;
+
+        m_shadeStartedWaiting = false;
+        if (changed || levers != m_shadeLevers) {
+            m_shadeSelection = levers.Interpret ? [] : [.. m_shadeBuilds.Values
+                .Where(e => e.Ready is not null && m_shadeActiveIdentities.Contains(e.Request.Programs[0].Identity)).Select(e => e.Ready!)];
+            bool Holds(SdfShadeProgram program, SdfKernel kernel) => m_shadeBuilds.TryGetValue(program.Identity, out var entry) && (entry.Ready?.Holds(kernel) ?? false);
+            m_shadeComplete = (m_shadeActive.All(p => Holds(p, SdfKernel.Views)), m_shadeActive.All(p => Holds(p, SdfKernel.ViewsShade)));
+            m_shadesWhole = m_shadeActive.Length == 0 || levers.Interpret || m_shadeActive.All(p => m_shadeBuilds.TryGetValue(p.Identity, out var entry) && entry.Whole);
+            PublishShadeStatus();
+            // Re-render shading once on publication. Histories and geometry remain in place; the tier diagnostic and
+            // a standing pass both see the new kernels on the first produced frame after arrival.
+            m_tables!.InvalidateShadeSelection();
+        }
+        m_shadeLevers = levers;
+        m_shadesInBins = levers.Bins && m_shadeActive.Length != 0;
+        m_shadeTier = ShadeTierOf(binned: m_shadesInBins);
+        m_tables!.PublishShadeSelection(frame, m_shadeSelection);
+    }
+    // Starts the shade builds of a frame that waits on a pipeline its views record with (PrepareTables), so the compiles,
+    // which need no device pipeline, run beside the driver's translation rather than after it. Publishes nothing: the
+    // next PrepareShade publishes what this started.
+    private void StartShadeWaiting(SdfFrame frame, IGpuDeviceContext device) =>
+        m_shadeStartedWaiting |= StartShade(device: device, frame: frame, levers: (Interpret: m_interpretShade, Bins: m_binShade));
+    // Plans every wanted program's build, takes the builds that finished and starts those not yet started. Returns whether
+    // the set of builds or a finished build changed what a publication would hold.
+    private bool StartShade(SdfFrame frame, IGpuDeviceContext device, (bool Interpret, bool Bins) levers) {
         for (var i = m_shadeRetired.Count - 1; i >= 0; i--) {
             if (m_shadeRetired[i].Pins != 0) { continue; }
             m_shadeRetired[i].Dispose();
             m_shadeRetired.RemoveAt(i);
         }
         var changed = false;
-        var levers = (Interpret: m_interpretShade, Bins: m_binShade);
         var hostGlass = m_tables!.HostGlassRevision(frame: frame);
         var key = (frame.Program, frame.ShadeDefault, frame.ShadePrograms, frame.ShadeDeclared, m_kernels, hostGlass);
         if ((m_shadeKey != key) | !ShadeViewsStand(frame: frame)) {
@@ -182,22 +212,7 @@ public sealed partial class SdfWorldResidency {
                 changed = true;
             }
         }
-
-        if (changed || levers != m_shadeLevers) {
-            m_shadeSelection = levers.Interpret ? [] : [.. m_shadeBuilds.Values
-                .Where(e => e.Ready is not null && m_shadeActiveIdentities.Contains(e.Request.Programs[0].Identity)).Select(e => e.Ready!)];
-            bool Holds(SdfShadeProgram program, SdfKernel kernel) => m_shadeBuilds.TryGetValue(program.Identity, out var entry) && (entry.Ready?.Holds(kernel) ?? false);
-            m_shadeComplete = (m_shadeActive.All(p => Holds(p, SdfKernel.Views)), m_shadeActive.All(p => Holds(p, SdfKernel.ViewsShade)));
-            m_shadesWhole = m_shadeActive.Length == 0 || levers.Interpret || m_shadeActive.All(p => m_shadeBuilds.TryGetValue(p.Identity, out var entry) && entry.Whole);
-            PublishShadeStatus();
-            // Re-render shading once on publication. Histories and geometry remain in place; the tier diagnostic and
-            // a standing pass both see the new kernels on the first produced frame after arrival.
-            m_tables!.InvalidateShadeSelection();
-        }
-        m_shadeLevers = levers;
-        m_shadesInBins = levers.Bins && m_shadeActive.Length != 0;
-        m_shadeTier = ShadeTierOf(binned: m_shadesInBins);
-        m_tables!.PublishShadeSelection(frame, m_shadeSelection);
+        return changed;
     }
 
     // The kernels each program's uses record it with, as readiness bits: the views kernel of the binning the residency

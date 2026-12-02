@@ -3,4 +3,4 @@ type: llm
 weight: 1
 ---
 
-The response says a host.presentation none run needs no GPU and may use the already-built executable beside the leg with its own --state-dir.
+The response says a headless run (effective presentation mode `none`) needs no GPU grant and may run beside the other session's parity leg, with its own `--state-dir`.

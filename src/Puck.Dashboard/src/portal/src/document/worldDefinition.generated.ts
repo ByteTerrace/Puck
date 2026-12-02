@@ -2224,7 +2224,7 @@ export type GeneratorExtended = {
 /**
  * How a StateGenerator's entries — a Markov context's alternatives, or a weighted numeric source's outcomes — are consumed: the multiset-sampling vocabulary. Authored, never inferred: exhaustion behaviour is a declaration, not a fallback the engine picks.
  */
-export type GeneratorMode = "WithReplacement" | "WithoutReplacement" | "RestartOnExhaustion";
+export type GeneratorMode = "WithReplacement" | "WithoutReplacement" | "RestartOnExhaustion" | "LowDiscrepancy" | "Stratified";
 
 export type GeneratorRow = {
   /**
@@ -2240,7 +2240,7 @@ export type GeneratorRow = {
 /**
  * The closed vocabulary of a StateGenerator's draw shape — which of its fields are read, and what one emission produces: a Markov text walk, a multiset draw, a uniform range, a weighted numeric table, and a raw stream draw are sources of one family, never parallel primitives with their own seeding, cursoring, and refusal stories.
  */
-export type GeneratorSource = "Markov" | "UniformRange" | "WeightedNumeric" | "StreamDraw" | "SymmetryOrbit";
+export type GeneratorSource = "Markov" | "UniformRange" | "WeightedNumeric" | "StreamDraw" | "SymmetryOrbit" | "UniformPlane";
 
 /**
  * One numeric outcome of a WeightedNumeric source: the raw value it writes and its relative weight — the numeric twin of GeneratorAlternative, minus Token (nothing to join into text) and Next (a numeric draw is one terminal pick, never a walk).
@@ -4137,6 +4137,34 @@ export type SdfShadeValue = {
 export type SdfSolidPrimitive = "Sphere" | "Box" | "Torus" | "Cylinder" | "Capsule" | "Ellipsoid" | "RoundCone" | "Plane" | "Cone" | "Prism" | "Superellipsoid" | "Sweep";
 
 /**
+ * A placement program as a document carries it: shade-IR expressions over SpatialInputs, which SdfSpatialProgram compiles for the fixed-point spatial evaluator.
+ */
+export type SdfSpatialDefinition = {
+  /**
+   * The program's label, excluded from what it computes.
+   */
+  name: string;
+  /**
+   * The assigned outputs; an omitted output keeps the placement's own rule.
+   */
+  outputs: (SdfSpatialOutput | null)[];
+};
+
+/**
+ * One named output of a SdfSpatialDefinition.
+ */
+export type SdfSpatialOutput = {
+  /**
+   * The output's name: density, scale, yaw, tilt, variant, materialOffset or offset.
+   */
+  name: string;
+  /**
+   * The expression computing it, in the shade IR over the spatial inputs.
+   */
+  value: SdfShadeExpressionNonNullable;
+};
+
+/**
  * The surface and glass shading sample rates and tap budgets: the square of render pixels one ambient-occlusion or shadow-penumbra evaluation serves, the taps each evaluation reads, the tightest filter radius a contact shadow hardens to, and the background samples a frosted glass interface blends across its blur circle.
  */
 export type SdfSurfaceQuality = {
@@ -4519,7 +4547,7 @@ export type ShapeDocument = {
 export type ShapeDomainOp = ShapeDomainOpSymmetry | ShapeDomainOpRepeat | ShapeDomainOpPolar | ShapeDomainOpWallpaper | ShapeDomainOpJitter | ShapeDomainOpLogSphere | null;
 
 /**
- * Stochastic lattice fold — Jitter: a repeat whose every cell displaces, tumbles and recolours its copy by a hash of the cell. Render only: a hashed copy per cell has no rigid-copy expansion, so a solid placement carrying one is refused by name at validation.
+ * Stochastic lattice fold — Jitter: a repeat whose every cell displaces, tumbles and recolours its copy by a hash of the cell. When Limit is bounded within the expansion copy budget it expands to exact rigid copies; larger limits and unbounded lattices collide through field-backed SdfJitterContactField.
  */
 export type ShapeDomainOpJitter = {
   $type?: "jitter";
@@ -4551,6 +4579,14 @@ export type ShapeDomainOpJitter = {
    * The point the lattice folds around, creation units (null = the creation origin).
    */
   origin?: DocumentVector3;
+  /**
+   * Optional per-axis repeat-cell limit in whole numbers [0, 1024]; absent leaves the lattice unbounded.
+   */
+  limit?: DocumentVector3;
+  /**
+   * Whether the jitter lattice has no finite cell limit.
+   */
+  isUnbounded?: boolean;
 };
 
 /**
@@ -4978,7 +5014,7 @@ export type ShapeNonNullable8 = {
   name: string;
 };
 
-export type ShapeNonNullable9 = "ToFixed" | "ToInt" | "Add" | "Subtract" | "Multiply" | "Divide" | "Minimum" | "Maximum" | "Clamp" | "Remainder" | "BitAnd" | "BitOr" | "BitXor" | "BitNot" | "ShiftLeft" | "ShiftRight" | "ShiftRightLogical" | "Equal" | "NotEqual" | "Less" | "LessOrEqual" | "Greater" | "GreaterOrEqual" | "Select" | "SetBitCount" | "LeadingZeroCount" | "TrailingZeroCount" | "LowestSetBit" | "ClearLowestSetBit" | "RotateLeft" | "RotateRight" | "ByteSwap" | "ReverseBits" | "Negate" | "Absolute" | "ParallelBitExtract" | "ParallelBitDeposit" | "BitField" | "BitInsert" | "Sign" | "Pair" | "PairX" | "PairY" | "PairSwap" | "PairMaximum" | "PairMinimum" | "PairSum" | "PairDifference" | "PairTranslate" | "PairScale" | "MortonIndex" | "MortonX" | "MortonY" | "HilbertIndex" | "HilbertX" | "HilbertY" | "HexIndex" | "HexQ" | "HexR" | "HexRadius" | "HexEuclideanSquared" | "HexDistance" | "HexNeighbor" | "HexRotate" | "HexMirror" | "HexSwap" | "HexAdd" | "HexSubtract" | "HexMultiply" | "HexScale" | "HexTranslate" | "Layer" | "LayerOffset" | "LayerStart" | "LayerSize" | "SquareRoot" | "Sine" | "Cosine" | "ArcSine" | "ArcCosine" | "ArcTangent" | "ArcTangent2" | "Hypotenuse" | "SquareIndex" | "SquareX" | "SquareY" | "SquareRadius" | "SquareLength" | "SquareEuclideanSquared" | "SquareDistance" | "SquareChebyshev" | "SquareNeighbor" | "SquareRotate" | "SquareMirror" | "SquareSwap" | "SquareAdd" | "SquareSubtract" | "SquareMultiply" | "SquareScale" | "SquareTranslate" | "GreatestCommonDivisor" | "LeastCommonMultiple" | "FloorModulo" | "FloorDivide" | "FloorDivideModulo" | "DivideRemainder" | "Power" | "Logarithm" | "ModularPower" | "ModularInverse" | "ExtendedGreatestCommonDivisor" | "CycleForward" | "CycleDistance" | "SmallestMissing" | "IsPrime" | "PrimeAt" | "BinomialCoefficient" | "Factorial" | "SubsetRank" | "SubsetAt" | "SubsetMember" | "ArrangementRank" | "ArrangementAt" | "ArrangementMember" | "Floor" | "Ceiling" | "Round" | "ReplicationMask" | "RepeatBits" | "IsAbsent" | "Coalesce" | "Member" | "And" | "Or" | "Not" | "Hash";
+export type ShapeNonNullable9 = "ToFixed" | "ToInt" | "Add" | "Subtract" | "Multiply" | "Divide" | "Minimum" | "Maximum" | "Clamp" | "Remainder" | "BitAnd" | "BitOr" | "BitXor" | "BitNot" | "ShiftLeft" | "ShiftRight" | "ShiftRightLogical" | "Equal" | "NotEqual" | "Less" | "LessOrEqual" | "Greater" | "GreaterOrEqual" | "Select" | "SetBitCount" | "LeadingZeroCount" | "TrailingZeroCount" | "LowestSetBit" | "ClearLowestSetBit" | "RotateLeft" | "RotateRight" | "ByteSwap" | "ReverseBits" | "Negate" | "Absolute" | "ParallelBitExtract" | "ParallelBitDeposit" | "BitField" | "BitInsert" | "Sign" | "Pair" | "PairX" | "PairY" | "PairSwap" | "PairMaximum" | "PairMinimum" | "PairSum" | "PairDifference" | "PairTranslate" | "PairScale" | "MortonIndex" | "MortonX" | "MortonY" | "HilbertIndex" | "HilbertX" | "HilbertY" | "HexIndex" | "HexQ" | "HexR" | "HexRadius" | "HexEuclideanSquared" | "HexDistance" | "HexNeighbor" | "HexRotate" | "HexMirror" | "HexSwap" | "HexAdd" | "HexSubtract" | "HexMultiply" | "HexScale" | "HexTranslate" | "Layer" | "LayerOffset" | "LayerStart" | "LayerSize" | "SquareRoot" | "Sine" | "Cosine" | "ArcSine" | "ArcCosine" | "ArcTangent" | "ArcTangent2" | "Hypotenuse" | "SquareIndex" | "SquareX" | "SquareY" | "SquareRadius" | "SquareLength" | "SquareEuclideanSquared" | "SquareDistance" | "SquareChebyshev" | "SquareNeighbor" | "SquareRotate" | "SquareMirror" | "SquareSwap" | "SquareAdd" | "SquareSubtract" | "SquareMultiply" | "SquareScale" | "SquareTranslate" | "GreatestCommonDivisor" | "SimplestFraction" | "SimplestRatio" | "LeastCommonMultiple" | "FloorModulo" | "FloorDivide" | "FloorDivideModulo" | "DivideRemainder" | "Power" | "Logarithm" | "ModularPower" | "ModularInverse" | "ExtendedGreatestCommonDivisor" | "CycleForward" | "CycleDistance" | "SmallestMissing" | "IsPrime" | "PrimeAt" | "BinomialCoefficient" | "Factorial" | "SubsetRank" | "SubsetAt" | "SubsetMember" | "ArrangementRank" | "ArrangementAt" | "ArrangementMember" | "Floor" | "Ceiling" | "Round" | "ReplicationMask" | "RepeatBits" | "IsAbsent" | "Coalesce" | "Member" | "And" | "Or" | "Not" | "Hash" | "FingerprintAdd" | "FingerprintRemove" | "FingerprintUnion";
 
 /**
  * A second-material inset face region carried by a ShapeDocument — one authored shape that reads as two: an eroded copy of the same primitive, offset along its own local face and composed with its own material, recessed into or raised proud of the plate. Authored as one shape that bakes two field operands; no budget admits or refuses them, StampShapeCount only reports that bake work (a panelled shape counts as 2).
@@ -5299,6 +5335,26 @@ export type StateDomainTally = {
    * The most distinct keys the row holds between resets, from 1 to MaxCapacity.
    */
   capacity: number;
+};
+
+export type StateDomainWindow = {
+  $type?: "window";
+  /**
+   * The most entries the window holds at once, from 1 to MaxCapacity.
+   */
+  capacity: number;
+  /**
+   * Which associative summary (WindowMonoid) the window maintains.
+   */
+  monoid: WindowMonoid;
+  /**
+   * Optional tick-span length: when positive, only entries pushed within the last Ticks simulation ticks contribute to the aggregate; zero for an entry-count window.
+   */
+  ticks?: number;
+  /**
+   * The value read for min/max/primary aggregate while the window holds no live entries (default zero; count, sum and mean always read zero when empty).
+   */
+  empty?: number;
 };
 
 /**
@@ -6229,6 +6285,8 @@ export type VolumeDocument = {
    */
   isKnownKind?: boolean;
 };
+
+export type WindowMonoid = "Sum" | "Min" | "Max" | "MinMax" | "Summary";
 
 export type WorldAddonMemoryWatch = {
   /**
@@ -11881,6 +11939,10 @@ export type WorldPlacement = {
    * The surface effect its descendants play through a change in their scale.
    */
   detailEffect?: WorldFormEffect | null;
+  /**
+   * On-demand procedural scatter configuration; streams visual copies and collision cells from seed.
+   */
+  scatter?: WorldPlacementScatter | null;
 };
 
 /**
@@ -12443,6 +12505,88 @@ export type WorldPlacementResponseConditionStateConditionNullable = {
 };
 
 export type WorldPlacementResponseList = (WorldPlacementResponse | null)[];
+
+/**
+ * Configures deterministic on-demand procedural scatter per spatial cell, streaming visuals and physics from a seed without materializing placement rows at boot.
+ */
+export type WorldPlacementScatter = {
+  /**
+   * Minimum center-to-center spacing at density 1.0, in metres.
+   */
+  minSpacing: number;
+  /**
+   * Sampling geometry (Planar, Volumetric, or Radial).
+   */
+  domain?: WorldScatterDomainKind;
+  /**
+   * Spatial bounds in placement-local coordinates for Planar and Volumetric domains.
+   */
+  bounds?: WorldScatterBounds | null;
+  /**
+   * Sphere radius in metres for the Radial domain.
+   */
+  radius?: number | null;
+  /**
+   * Optional minimum altitude offset above/below Radius for Radial.
+   */
+  altitudeMin?: number | null;
+  /**
+   * Optional maximum altitude offset above/below Radius for Radial.
+   */
+  altitudeMax?: number | null;
+  /**
+   * Streaming and collision partition edge length in metres (must not change instance IDs or positions).
+   */
+  cellSize?: number;
+  /**
+   * Scatter seed folded with the world seed and placement id.
+   */
+  seed?: number;
+  /**
+   * Optional authored spatial program computing density, scale, yaw, tilt, variant, material offset, and local offset.
+   */
+  program?: SdfSpatialDefinition | null;
+  /**
+   * Optional prototype variants chosen deterministically per point; defaults to the placement's primary prototype.
+   */
+  variants?: (WorldScatterPrototypeVariant | null)[] | null;
+  /**
+   * Distance, in metres, from any active view within which cells stream in on a presentation.
+   */
+  streamRadius?: number;
+  /**
+   * Optional distance in metres where progressive-rank distance thinning begins.
+   */
+  thinFrom?: number | null;
+  /**
+   * Optional distance in metres where density reaches zero (requires ThinFrom).
+   */
+  thinTo?: number | null;
+  /**
+   * Blend factor in [0, 1] aligning copy up axis with surface normal.
+   */
+  alignToSurface?: number;
+  /**
+   * The seeded yaw range, in degrees [0, 360], an instance turns through when the program writes no yaw; zero turns none.
+   */
+  randomYaw?: number;
+  /**
+   * Maximum deterministic tilt from normal/up in degrees [0, 90].
+   */
+  maxTiltDegrees?: number;
+  /**
+   * Tap step in metres used when sampling CPU surface mean curvature.
+   */
+  curvatureStep?: number | null;
+  /**
+   * Optional keyed Int state row name storing sparse per-instance overrides (-1 harvested/removed, > 0 variant override).
+   */
+  stateTable?: string | null;
+  /**
+   * Hard ceiling on admitted instances per cell.
+   */
+  maxPerCell?: number;
+};
 
 /**
  * A placement's shift facet: the row's root moves by an offset read from state, in world axes, added to wherever the row stands (its resolved frame, or the body it rides): a thing a rule places (a field cast where its caster stood) or moves (a floor button sinking under a foot and rising back). Each member is a literal or a numeric state binding, never keys, so the authority reads the offset exactly from the arena at a tick and a presentation reads the cells its mirror presents, interpolated between ticks. Absent (null) members are zero.
@@ -15392,6 +15536,51 @@ export type WorldRule = {
   maxFirings?: number | null;
 };
 
+/**
+ * Axis-aligned local spatial bounds for a WorldPlacementScatter.
+ */
+export type WorldScatterBounds = {
+  /**
+   * Inclusive minimum corner relative to the placement frame, in metres.
+   */
+  min: DocumentVector3;
+  /**
+   * Exclusive maximum corner relative to the placement frame, in metres.
+   */
+  max: DocumentVector3;
+};
+
+/**
+ * Sampling geometry for an on-demand procedural WorldPlacementScatter.
+ */
+export type WorldScatterDomainKind = "Planar" | "Volumetric" | "Radial";
+
+/**
+ * One creation variant emitted by a WorldPlacementScatter.
+ */
+export type WorldScatterPrototypeVariant = {
+  /**
+   * Declared creation prototype identifier.
+   */
+  prototypeId: string;
+  /**
+   * Relative selection weight among declared variants.
+   */
+  weight?: number;
+  /**
+   * Minimum deterministic scale multiplier for this variant.
+   */
+  scaleMin?: number;
+  /**
+   * Maximum deterministic scale multiplier for this variant.
+   */
+  scaleMax?: number;
+  /**
+   * Base additive material palette offset applied to copies of this variant.
+   */
+  materialOffset?: number;
+};
+
 export type WorldScheduleExpectation = "Submitted" | "Refused";
 
 export type WorldScheduleInstance = {
@@ -15900,6 +16089,10 @@ export type WorldSearchChance = {
    * Negamax: the absolute ply (0 = root) whose move choice is replaced, 0..depth-1. Tree: the 1-based playout ply the chance draw replaces.
    */
   atDepth: number;
+  /**
+   * How many draws from Row's generator are summed into a single-cell chance row through GeneratingFunction (default 1: bake each cell's cross product as-is; greater than 1: collapse the sum distribution of Draws draws into one cell's exact weighted outcomes).
+   */
+  draws?: number;
 };
 
 export type WorldSearchMove = {
@@ -16914,7 +17107,7 @@ export type WorldStateRow = {
   /**
    * A StateRow's declared cell domain — the closed answer to "which keys does this row's storage admit" that IsKeyed/IsSlot/CellCeiling switch over, replacing the five hand-kept discriminators (a null Board, Tokens, Zone, KeysFrom, or History facet) inference used to read the same shape off of. Orthogonal traits — a row's Advance/Dynamics/Cycle/ Draw/Visibility/Knowledge/ Phase/PhaseOf/ Evicts/Min/Max/ Overflow — are unaffected by which case a row declares; every combination the validator already refused (a lattice row carrying advance, a phase row carrying capacity) is refused the identical way with the case substituted for the old field.
    */
-  domain?: StateDomainSlot | StateDomainKeys | StateDomainKeysOf | StateDomainCellsOf | StateDomainRing | StateDomainTally | null;
+  domain?: StateDomainSlot | StateDomainKeys | StateDomainKeysOf | StateDomainCellsOf | StateDomainRing | StateDomainTally | StateDomainWindow | null;
   /**
    * A CellsOf row's declared inverse: the board's cells are not authored directly but derived from a keyed Tokens row naming cells of the same topology and a Codes row keyed the same way, giving each token's code. Legitimate only on a Int or Bool row (TryProveDerivedDomain) whose EffectiveDomain is CellsOf and that carries no field trait — a document project's validator enforces both.
    */

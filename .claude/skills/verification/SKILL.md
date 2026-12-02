@@ -1,6 +1,6 @@
 ---
 name: verification
-description: "Verifies Puck changes: landing bar, builds, stale DLLs, flaky tests, GPU/heavy leases, coverage, source-scan or regex laws versus type/compiler enforcement, and writing tests."
+description: "Verifies Puck changes: landing bar, ancestry checks, builds, stale DLLs, flake or failure, GPU/heavy leases, coverage exclusions, source-scan laws vs compiler enforcement, which CLI to run, tests."
 ---
 
 # Verification
@@ -115,129 +115,14 @@ gets, and when, is
 [review-passes](../review-passes/SKILL.md#when-a-lane-gets-a-review)'s, and no
 review blocks a landing.
 
-### Running `puck test`
+### Running `puck test` and coverage
 
 `puck test` boots a World, so it is the lead's:
 `puck test <source> --filter '<test-name-or-glob>' --reproduce --jobs 1`.
-Repeat `--filter` for alternatives; generated world names and authored test
-names both match, and the verb reports the skipped count. The same selection
-governs `--record` and `--compare`. The lead runs full suites once per batch.
-`puck sweep` does not run while the debug world is not validated: its only
-plan, `worlds/debug/sweep.json`, runs the debug world's tools and its
-`worlds/debug/*-tests.puck` scenarios whatever `--world` names, so no sweep
-exists for the gallery until a gallery plan does.
-
-A change to simulation state stays deterministic. `puck test --reproduce` shows
-recorded input reproduces every authority from its checkpoint in the same
-worker, including per-tick authoritative hashes, final machine cores and
-canonical exports. A differing trace names its first sampled tick and instance.
-The authoritative hash folds arena rows from digests cached by `RowVersion`, so
-`--reproduce` also checks every replayed tick, and the first `--workers` count
-every recorded tick, against a full recompute, and every authority hash samples
-one row and one segment of the cache (`[world.state.hash: stale digest ...]`,
-which fails a probed leg). `differs from its full recompute in Arena` or a stale
-digest means a write changed a row without moving its version, or a refold left
-its segment stale; move the version at that write rather than widening the
-recompute. Body continuations encode every fold; nothing caches them. Use the
-test preparation and work counts beside wall time when measuring it on a shared
-machine; build-lease waits are contention, and exported authority ticks exclude
-the extra shutdown ticks.
-
-`puck test` keeps a worker process alive across its scenarios and boots every
-scenario in a fresh native host with its own state directory: no scenario
-inherits an arena, rule latch, session allocator or input producer from the one
-before it, and no document comparison decides what to share. The process's first
-boot pays the one-time start-up that later boots skip, which is what the warm
-worker saves. Never rewrite singleton lifetimes to reuse a provider: that
-changes captive-dependency validation, caller-owned instance disposal and
-child-scope singleton identity. Arbitrary factories and extensions require the
-native container. `WorldTestHostLawTests` preserves the three native-container
-witnesses. `TestCommandLawTests.EveryScenarioStartsPristineInItsOwnHost` checks
-one host boot per scenario, replay, and that equal scenarios in one worker export
-equal bytes.
-
-`--reproduce` restores each probe's starting checkpoint into the same authority
-(`WorldPersistence.RestoreReplayStart`). Drive grants and presentation clock
-seeds are rebound before the restore delivers to attached sinks, and the restore
-rebuilds geometry and population when the run edited their configuration.
-Checkpoint restoration discards replay-only departure rollback bodies: a
-committed departure otherwise keeps its source-scoped transfer id and falsely
-refuses the replay as a duplicate. Session epochs reset only in this replay-start
-path; a live load preserves retired epochs. A population restore rebuilds the
-`placement:<id>` table from the restored entries (`WorldPopulation.Restore`),
-so a companion that left with its owner after the checkpoint is named again.
-The replay reads a copy of the account as it stood when its probe started. A
-traveller always lands as the projection it carried
-(`WorldTransferEscrow.ArrivingProfile`), so a destination never writes an owned
-identity a seat at home also holds: such a write reaches home's state with no
-input home recorded, and home's replay diverges in `BodyActionState` and
-`BodyContinuation` on the seat that stayed. Home takes the traveller's writes
-through its adoption when it returns (`AdoptHomeProfiles`).
-
-The default bounds concurrent workers at two (one on fewer than four logical
-CPUs); a run beside heavy work passes `--jobs 1`.
-Workers share the per-user device caches. `puck test --cache-dir <scratch-root>`
-redirects only those worker caches (reuse that root across a lane's paired runs):
-the `puck test` process itself still persists compiles to the per-user
-`compilations` directory (`WorldsRoot.Start`), so the compile, compiled-world and
-mesh caches stay per-user until [that open item](../../../docs/plans/open-items.md#test-runner-and-replay) lands.
-An ordinary scheduled boot has no replay probe or `reproduction.json`; a fresh-process
-hash comparison runs `puck test --reproduce` in a separate worker so its proof actually
-compares the recorded ticks.
-
-An interrupted run with completed preparation under `--keep` leaves runnable
-generated documents. For a self-contained scenario prepared from the head being
-verified, let the preparing process exit, then run `puck test
-<kept>/generated/<scenario>/<source>.world.json --reproduce --jobs 1`. This uses
-the same schedule and verdicts without retaining source preparation beside the
-worker; keep the whole scenario directory for its companion documents and
-assets. Use the authored source for tests with sibling-world expectations:
-`TestWorld.ForDocument` does not carry `WorldTestForeign` metadata, whereas
-`TestCommand.TryGenerateWorlds` does. Generated documents remain scratch output.
-
-Each leg's `timing.json` separates boot, arming, authored time, export and replay;
-export is included in authored time. `firstTickMilliseconds` measures the authored
-phase through its first completed tick, including host-service startup on a fresh
-boot. Read it beside the tick count before calling a short scenario's cost fixed.
-
-When profiling a sweep, sample the coordinator and the simultaneous sum of its
-descendants' working sets; report private bytes separately. Do not add individual
-process peaks that occurred at different times. Record the full run's world count,
-authority ticks, host boots and wall time, and compare all exports and manifests when
-changing only the runner. Preparation can dominate coordinator memory: staged
-roots used once must not retain a composed image and a scalar-origin snapshot.
-Generated test compiles share persisted entries but use a source-local memory cache,
-so the process-wide cache cannot retain every staged test's bytes.
-Shared imports keep their origins for correct path relocation. Logs stream to
-disk, and verdict reading holds only the current world's export. Replay captures
-external inputs; it checks deterministic continuation from those inputs, rather
-than sampling external sources twice. Keep nondeterministic negative controls in
-scratch worlds, never in engine simulation logic.
-
-### Coverage
-
-The owner's coverage target is suspended with the other test requirements
-([AGENTS.md](../../../AGENTS.md#puck-is-pre-release)). The `coverage` job in
-`azure.yml` still reports on every push to `main`, outside what deploy waits
-for, and a red result is not a stop. The standing target, when the owner
-restores it: the smallest set of tests that reaches 100% line coverage of live
-`src/` from the CPU suites (`puck artifacts coverage`), plus a short keep-list
-of invariant tests the owner approves. Dead internals, duplicates and ledgers
-that nothing reaches are deleted, not tested; a product capability that nothing
-calls yet is wired in, not deleted ("Unreached" is not "unwanted", AGENTS.md).
-
-Code only real hardware reaches (a GPU, or a session's real mouse and
-foreground window) goes, as a thin seam of hardware calls whose decisions are
-tested apart, in `build/CoverageHardwareOnly.txt`, the one exclusion list. To
-see a suite's coverage locally, run it as
-`dotnet <suite>.dll --filter-not-trait Category=Gpu --coverage --coverage-output-format cobertura --coverage-output <dir>/<suite>.cobertura.xml --coverage-settings build/CodeCoverage.config`
-and merge with `puck artifacts coverage --results <dir>`. A line counts where a
-sequence point starts: a branch body, a lambda body on a line of its own and a
-switch-expression arm are lines of their own, and a method ending in a
-null-conditional call (`x?.M();`) or returning from inside a `foreach` can
-leave its closing brace unhit. Code that keeps its device work in a listed file
-reaches it from the CPU side through one expression (a conditional or `&&` over
-a helper there), not a guarded statement.
+A change to simulation state stays deterministic, and `--reproduce` shows it.
+The worker model, the replay restore, `--keep`, `timing.json`, sweep profiling
+and the coverage procedure are in
+[test-running.md](references/test-running.md#running-puck-test).
 
 ## Readings and measurement
 
@@ -301,45 +186,11 @@ whole definition every tick; one allocation reading per tick shows it.
 ### Timing requests
 
 A lane names a timing question in its hand-back, and the lead files it with
-`puck measure request`: frozen before and after
-World artifacts, given explicit `--before-input-tree` and `--after-input-tree`
-roots (or commits, which freeze their whole trees), the bench world, startup,
-frames or sweep command, numeric JSON-pointer metrics and `--decides`. `puck
-measure list` shows the queue; the lead's `puck measure run` takes quiet once
-and drains it with ABAB pairs, reporting median, IQR and paired differences
-from those existing measurement harnesses. `bench frames` reads windowed boot
-history or selected sweep-tour stops through the existing World launch and
-control session; select GPU passes explicitly with `--gpu-pass` and use the
-exact `world.gpu-timing` node and pass names. Its full-window check reads the
-required sample count from that console answer, and every stop rearms timing so
-the previous view cannot supply its samples. Filing uses the same stop and pass
-selection as execution and refuses unsupported pointers before freezing. See the
-[measurement reference](../../../docs/reference/cli.md#puck-measurequeued-measurement-windows).
-
-Choose a metric that tracks the change. `bench frames`' boot window is fixed in
-ticks, so a change that makes a tick cheaper finishes it in fewer frames, and
-its one-off boot hitches then weigh more in `boot.frames.avg` and `p99`: a
-per-tick cost change is decided on the tick and simulate percentiles of the
-same `host.frames` rows (or a headless `bench world` idle tick), never on boot
-frame averages. A request freezes builds the harness can still boot: a frozen
-build older than the harness's readiness probe can satisfy is refused before
-any sample, so file a pair that both pass a plain `bench frames` first. Under
-Git Bash, export `MSYS_NO_PATHCONV=1` before `--metric /...`, or MSYS rewrites
-the pointer into a Windows path and the request is refused.
-
-A queued World build can outlive a cancelled start. Do not change a checkout's
-sources until its build has finished. The artifact resolver checks the source
-key after build admission and after compilation, and discards a build if either
-check changed; a capture run must still confirm its implementation through live
-counters before accepting measurements.
-
-Retain each prepared `WorldArtifact` lease until its last comparison leg exits.
-Stopping a preparation World releases that lease, and other lanes' normal cache
-retention can evict the build while a GPU batch queues. Keep builds outside the
-GPU hold, and give capture tours a separate bounded leg when frame-budget
-sampling and timing would consume their deadline. Preflight console recipes
-after integration: memory compaction is `host.memory collect`; renderer-only
-probe help is absent in a headless World.
+`puck measure request` (frozen before and after World artifacts, the command,
+numeric JSON-pointer metrics and `--decides`) and runs it in its quiet window.
+Choosing a metric that tracks the change, the build-lease and artifact-retention
+rules and the Git Bash pointer hazard are in
+[timing-requests.md](references/timing-requests.md).
 
 ### Settling and counter scope
 
@@ -410,8 +261,10 @@ palette pass) does not land on relative improvement alone.
 
 Build `src/Puck.Cli` in Release in your worktree, copy
 `src/Puck.Cli/bin/Release/net11.0/` to a directory only your lane uses
-(`<worktree>/.claude/scratch/<lane>-cli/`), and run `dotnet <copy>/Puck.Cli.dll <verb>` from
-the worktree root. Never run the globally installed `puck` on PATH: it is
+(`<worktree>/.claude/scratch/<lane>-cli/`), and run its `Puck.Cli.exe <verb>` (or `dotnet
+<copy>/Puck.Cli.dll <verb>`) from the worktree root, writing the program's literal path out
+(AGENTS.md; the build's own `Puck.Cli.exe` sits in that output directory), never computed.
+Never run the globally installed `puck` on PATH: it is
 another build of another head. Refresh the copy after a change the CLI reaches
 and after every merge of the integration tip: a copy older than the merge
 rejects documents that use new schema members, and one that accepts them can
@@ -455,7 +308,7 @@ stderr lines, and `puck_world_stop` ends it and releases the lease. Without
 `--devices none` the World opens the owner's pads and reads the owner's
 keyboard and mouse through its window, so the owner's presses drive your run. The ruling, what the
 flag does and the verbs that pass it themselves are in
-[the `puck-world` skill](../puck-world/SKILL.md#an-agents-world-opens-no-physical-device).
+[the `puck-world` skill](../puck-world/references/running.md#an-agents-world-opens-no-physical-device).
 Drive a verification World with scripted input only (`player.signal`, `body.*`,
 schedule rows); a stderr naming a `[gamepad]` or `[gameinput]` device means the
 flag was missed.
@@ -529,50 +382,17 @@ Prefer type enforcement when the compiler can hold the contract: a required,
 non-null parameter checks every call site, where a law that scans source with a
 regular expression misses some. When a scan law misses a real site, replace it
 with the type and delete the scan; a law that cannot fail at a real site pins
-nothing.
-
-A law over the device-free SDF residency, tables or irradiance volume never waits
-for wall time to land background work: the rig builds its fake device on a
-`VirtualClock` (`FakeGpuDevice(clock:)`, `UploadModelGpu(clock:)`, `SdfMeshIrradiance.Time`)
-and advances it `VirtualClock.Frame` for each frame it drives, so frame counts decide
-what the budget, the upload rate and the lighting grants release. A wait for work on
-the thread pool (a build, a trace's worker) is `TestLiveness`, in real time.
-
-In xUnit v3, `Assert.Throws`, `Xunit.Record.Exception` and their async forms rethrow
-the skip exception, so a test that wraps a call which can skip reports
-**Skipped** instead of failing; catch it with `try`/`catch` and assert on it.
-
-The practices that keep a law honest (its own falsifier, a control that changes
-one variable, `AllocationWindow`, teardown that waits for workers) are in
-[contributing](../../../docs/development/contributing.md#verification-practices).
+nothing. The virtual clock for device-free residency laws, the xUnit v3 skip
+exception, the honesty practices and the scratch-repository rule are in
+[test-running.md](references/test-running.md#writing-a-test).
 
 ## The companion custody model check
 
-`CompanionCustodyModelLawTests` (`tests/Puck.World.Protocol.Tests`) is the
-executable model of the companion custody protocol
-([the specification](../../../docs/plans/companion-redesign.md#8-the-model)). Its
-named traces and small scopes run with the ordinary suite; its large scopes
-(over about 100,000 states each, several minutes by machine load and a few hundred megabytes in
-all) are explicit tests carrying `Category=ModelCheck`:
-
-```text
-dotnet test --project tests/Puck.World.Protocol.Tests/Puck.World.Protocol.Tests.csproj -c Release --no-build --explicit on --filter-trait Category=ModelCheck
-```
-
-A change to the protocol (the model, its specification, or the engine code that
-implements a transition) is made in the model first, and the model check is the
-evidence a protocol invariant holds, so use it for a protocol change that
-running the engine cannot demonstrate, or when the brief asks. Nothing makes it
-a gate while the campaign suspends test requirements. Without `--explicit on`
-the filter selects nothing.
-
-The engine's half of that evidence is `CompanionCustodyRefinementLawTests`
-(`tests/Puck.World.Server.Tests`, ordinary suite, under a minute): real
-authorities run every single-fault schedule while the model follows, and every
-peer call or crossing-log append the model does not enable is a failure. When a
-change to an engine transition needs the model's evidence, run it beside the
-model check (`--filter-class "*CompanionCustodyRefinementLawTests"`); a move it
-reports as deferred is a protocol step the engine has not built.
+A change to the companion custody protocol (the model, its specification, or an engine
+transition) is made in the model first, and `CompanionCustodyModelLawTests` with
+`CompanionCustodyRefinementLawTests` are its evidence when the brief asks or running cannot show it.
+The explicit `Category=ModelCheck` command and the refinement filter are in
+[the leases and leaks reference](references/leases-and-leaks.md#the-companion-custody-model-check).
 
 ## What uses the GPU
 
@@ -613,106 +433,20 @@ A windowed World driven by a stdin script spells its backend `--backend directx`
 ### Leases and admission
 
 The [lease reference](../../../docs/reference/cli.md#puck-leaseshared-machine-work)
-owns how leases queue, share slots and admit a start against the machine's
-memory, disk, GPU and CPU headroom; this section is what an agent does with
-them.
+owns how leases queue, share slots and admit a start. What an agent needs on every run:
 
-- Use the lead's CLI copy's `puck lease gpu --holder <leg> --wait 1200 -- <command...>`
-  for one of the lead's GPU legs, and `puck lease heavy --holder <leg> --wait 7200 -- <command...>`
-  for a heavy suite: a deep queue can take more than an hour. Run the request
-  in the background and keep working. Both accept `--kind Step` for bounded
-  focused checks, which selects a small expected peak. `--exclusive` waits for
-  every other holder to finish and keeps the lease to itself, for a run that
-  must not share the machine (a timing leg; the bench verbs request it
-  themselves). `puck lease gpu --cold` says the command boots an empty mesh
-  store, whose cold bake peaks far higher.
-- A windowed World started with `puck_world_start` takes the same GPU lease
-  itself (`holder`: the leg's name) and releases it when `puck_world_stop` ends
-  the World or the World exits; `timeoutSeconds` bounds the whole admitted
-  start, lease and admission waits included, and the pending stage names what
-  it waits for (`waiting for memory headroom: ...`).
-- Every World process the CLI starts goes through one launch, `WorldLaunch`,
-  which admits the start before taking its lease. A lane never adds a memory
-  check or a GPU lease around a verb that boots a World; a wait prints `gate:
-  waiting for host capacity before <verb> ...` with a heartbeat, is bounded,
-  and refuses the start when it does not return. A start that could never fit
-  the machine is refused at once, by name. `puck host load` prints the same
-  readings and each profile's expected peak, so read a refusal against it.
-- A CPU-heavy test suite started by hand (`dotnet test`, a built test assembly)
-  still needs `puck lease heavy`. A focused GPU law with a bounded small fixture
-  and no World boot uses `puck lease gpu --kind Step` alone; do not reserve a
-  heavy suite's peak for a small device check. Broader GPU suites that also do
-  heavy CPU or memory work take both leases.
-- Without `--wait` a held lease refuses at once, so a script that runs its next
-  step regardless (a boot after a build) must check the lease's exit code, or
-  it measures a stale binary. Read a leased command's exit code and its first
-  lines, never only a filtered tail: a lease refusal (a missing `--holder`, an
-  old protocol) prints once at the top and runs nothing, and a build piped
-  through a filter looked finished while it had been refused.
-- Sequence the lead's windowed starts and manually started GPU laws. Do not
-  queue a heavy or GPU test behind your own pending windowed start: the test
-  can reserve its heavy peak while waiting for the GPU, taking headroom the
-  World needs. Finish the capture World before queuing the law, or finish the
-  law before queuing the World.
-- Keep each of the lead's GPU legs within its time box (at most 20 minutes for
-  a GPU lease).
-- A verb that builds the World (`puck test`, `canary`, `sweep`, `parity`,
-  `counters`, `docs citations`) and the MCP start wait for the `build` lease up
-  to two hours (`CliLease.DefaultWait`) with the queue position on stderr, and
-  the build then has its own thirty-minute limit, so a deep queue is not a
-  reason to pass `--world-artifact` or to build privately; the flag is for
-  booting a build made some other way.
-- `gate` and `affected` hold the heavy lease through each heavy suite, and
-  `puck test` holds it whenever it runs more than one world; a single world
-  stays unleased. A child of a process that already holds a lease is admitted
-  beside its parent's slot, so a run does not wait on itself.
-- A GPU lease does not reserve CPU or memory. Parallel headless replay workers
-  can starve startup and decoding while no other windowed World owns the GPU.
-  Keep such a functional boot separate from a performance comparison: require
-  readiness, settled bakes and completed timestamp windows, and record
-  concurrent work when a quiet measurement is unavailable.
-- The exclusive `.guard` handle proves lease ownership; holder metadata is
-  diagnostic, and a Windows reader can leave an exited World's PID in it. Let
-  the verb recover; never unlink the guard or infer ownership from the absence
-  of a World alone.
+- A lane adds no memory check or GPU lease around a verb that boots a World: every World the CLI starts
+  goes through one launch that admits the start, waits boundedly and refuses what can never fit.
+- A CPU-heavy suite started by hand needs `puck lease heavy --holder <leg> --wait 7200 -- <command...>`,
+  once per suite run and never a batch under one hold. A focused GPU law on a small fixture takes
+  `puck lease gpu --kind Step` alone.
+- Without `--wait` a held lease refuses at once and runs nothing, so read a leased command's exit code and
+  its first lines, never only a filtered tail.
+- A timing measurement is the lead's, under `puck lease quiet`.
 
-Take the heavy lease once per suite run: one `puck test` invocation (or one
-suite) per `puck lease heavy` acquisition, never a batch of runs under one hold,
-so the queue rotates between lanes. Keep each hold to about 30 minutes; a run
-that genuinely needs longer (`--reproduce` with its full recompute) holds it
-alone and releases before the next. A script of several runs wraps each run in
-its own `puck lease heavy` call.
-
-Focused CPU-only laws with small fixtures can run directly; the heavy lease is
-for memory-heavy or broad suite runs, not every invocation of a test assembly.
-A whole class of rig laws is a suite run, however it is started: each law of
-`SdfWorldPassesLawTests` builds a residency and an irradiance volume on the
-fake device, and the class run as one process (`--filter-class` on the test
-assembly) holds many gigabytes with no lease to admit it. Name one law by
-`--filter-method`, or run the class under `puck lease heavy`.
-
-A timing measurement runs under
-`puck lease quiet --holder <lane> --wait 600 --settle 30 -- <command...>`, which
-queues a priority reservation, lets current holders finish, drains and holds
-heavy, build and GPU, and runs the command once `puck host load`'s readings
-show an idle machine for `--settle` seconds; `puck sweep` and Worlds nest inside
-it, and `puck measure run` uses the same window for the lead's queued
-questions ([quiet](../../../docs/reference/cli.md#puck-lease-quieta-settle-window)).
-
-A copy whose `CliLease.Protocol` is below the lease root's recorded protocol
-refuses to queue, naming both protocols: merge the tip, rebuild and refresh the copy.
-A lane that raises the protocol never runs its own copy's lease verbs against the
-shared root before landing, since that stamps the root and stops every other lane's
-copy: it checks against a private root instead, a scratch Git repository holding an
-empty `Puck.slnx` (the file the CLI finds its checkout by), run from that directory.
-
-In PowerShell, quote every forwarded colon-bearing switch after `--`
-([toolchain caution](../../../docs/development/contributing.md#hardware-and-toolchain-cautions)).
-The lease starts its child without a shell, so on Windows a forwarded bare `bash`
-resolves through `PATH` to WSL's `bash.exe`, which cannot see `D:/` paths, has no
-.NET 11 and exits 127, and only after the queued lease was finally granted.
-To hold one lease across several commands, forward Git Bash by its full path
-(`"C:/Program Files/Git/usr/bin/bash.exe" <script>`) and run them from the script.
+[The leases and leaks reference](references/leases-and-leaks.md#leases-and-admission) holds the full
+procedure: the GPU and heavy lease commands, the build lease wait, time boxes, protocol refusals and
+forwarding a script through a lease on Windows.
 
 ## Flake or failure
 
@@ -734,61 +468,11 @@ owner-only [machine setup](../../../docs/development/contributing.md#setting-up-
 
 ## Checking for a leak
 
-A leak shows as memory that climbs across repetitions of one action, read after
-a full collection; a long session is not needed and proves less, since its
-working set mixes warm-up, caches and garbage. The owner's method, run by the
-lead:
-
-1. Boot one World (windowed for a GPU leak, under `puck lease gpu`, stopped
-   within 10 minutes by its PID) and drive it from a stdin script, so every
-   repetition is the same and no round trip spaces the cycles.
-2. Warm up (`world.wait bakes <s>`, then some ticks), then `host.memory collect`
-   as the baseline: a full blocking collection that compacts the large object
-   heap, then process working set, private bytes and the managed heap by
-   generation.
-3. Repeat the cycle 10 to 20 times and run `host.memory collect` every few
-   cycles.
-4. Compare checkpoints. The managed heap after collection must stay flat. Read
-   native growth as private bytes less the GC's committed bytes, so a native
-   leak cannot hide behind a falling managed heap; a page-level probe
-   (`VirtualQueryEx` over the process, split by private, write-combined and
-   mapped pages) separates upload heaps from native heap.
-5. A one-off rise over the first cycles that then holds is warm-up, not a leak.
-   A rise every cycle is a leak: bisect the cycle by dropping actions from the
-   script and repeating, then fix the action's cause. The managed heap read
-   between collections shows each action's garbage, which bisects churn the
-   same way.
-6. Private bytes lag the GC: after a collection the GC reports its freed
-   regions released, but the process holds them for a while, so a single
-   private reading can sit several GB above the floor. Compare the floor
-   across samples, never one reading.
-7. Private bytes count the device's own heaps too. NVIDIA's Direct3D 12
-   driver maps every device-local allocation into the process as
-   write-combined private pages that are never in the working set, and
-   charges them to the system commit one for one: a device-local byte costs a
-   private byte and a commit byte but no RAM, so the device's peak is part of
-   the private-byte peak `puck host load` admits a windowed World against.
-   Host-visible buffers are write-combined too, but resident. `host.memory`'s
-   walk prints these views as `driver-mapped` with their resident part and
-   keeps them out of the host rows; read system memory as the working set.
-   The same driver maps its shader disk cache (`NVIDIA/DXCache/*.nvph`)
-   whole into every Direct3D 12 process and touches most of it at device
-   creation, so a few hundred megabytes to a gigabyte of a windowed World's
-   mapped working set is that file's clean pages.
-8. Name the native and runtime rows before chasing them. mimalloc keeps a heap and its statistics per thread, so its
-   own committed figure trails its arenas by gigabytes and a thread's freed pages go back only on that thread:
-   `host.memory`'s `allocator-arenas` reads the arenas by their pages (an arena whose pages are all free still reads
-   as unnamed private memory in `private-largest`, a 1 GiB reservation without `,allocator`), `nt-heaps` names
-   HeapAlloc's share of runtime-and-driver, and `host.memory names` sums the thousands of small owners (one per
-   published mesh payload) that `owners` never lists. A worker that allocates native workspace returns its heap's
-   free pages as it goes idle (`MemoryAccount.ReturnThreadMemory`).
-9. Attribute managed holders by walking the heap, not by a sampled dump:
-   `dotnet-gcdump report` samples a multi-GB heap and its per-type totals do
-   not add up to it. A scratch ClrMD program (`Microsoft.Diagnostics.Runtime`
-   4.x reads .NET 11; attach with `suspend: true`, since a snapshot of a large
-   World fails) that sums live arrays by their referrer chain names the
-   holders exactly. A suspended World shows the pause as one long frame in
-   `host.frames`, so never attach during a frame-time reading.
+A leak shows as memory that climbs across repetitions of one action, read after a full collection
+(`host.memory collect`), never from a long session's working set. The lead drives one World from a
+stdin script, warms up, repeats the cycle 10 to 20 times, and compares the floor across checkpoints.
+The nine-step method, with the driver-mapped memory, allocator and heap-walk readings, is in
+[the leases and leaks reference](references/leases-and-leaks.md#checking-for-a-leak).
 
 ## Branches
 
@@ -797,14 +481,6 @@ about where B branched or whether A is an ancestor of B: a lane cut from an
 older tip and one cut from the current tip can list the same commits. Check a
 base with `git merge-base --is-ancestor <base> <head>` and its exit status, and
 count how far behind it is with `git rev-list --count <base>..<integration tip>`.
-
-## Tests that create a repository
-
-A test that creates a scratch git repository disables automatic maintenance in
-it (`git config maintenance.auto false` and `git config gc.auto 0`). Commands
-in the scratch repository start background `git maintenance` or `gc --auto`
-that outlives the test, and through alternates or a shared object store it can
-prune or repack objects another worktree on the machine still reads.
 
 ## Route adjacent work
 

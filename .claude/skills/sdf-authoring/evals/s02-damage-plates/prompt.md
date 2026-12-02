@@ -1,9 +1,11 @@
 ---
 max_turns: 10
 allowed_tools: [Read, Glob, Grep, Skill]
+tags: [capability]
+description: "sdf-authoring: staged damage on armor plates through authored parameters and paints, not duplicated shapes."
 ---
 
-i want these chest plates to come apart as the character takes damage - scuffs and scratches showing up first, then the plates crumbling and falling off one at a time from the bottom up, and underneath you just see the black undersuit thats already there. theres an hp cell in the world state (Int, starts at 100) and the player's body wears this look. heres the file (damage-plates.puck), prototype 'subject'. how do i author that?
+No checkout is mounted in this session. i want these chest plates to come apart as the character takes damage - scuffs and scratches showing up first, then the plates crumbling and falling off one at a time from the bottom up, and underneath you just see the black undersuit thats already there. theres an hp cell in the world state (Int, starts at 100) and the player's body wears this look. heres the file (damage-plates.puck), prototype 'subject'. how do i author that?
 
 ```puck
 schema: "puck.world.definition.v1"

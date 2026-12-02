@@ -483,7 +483,8 @@ internal static partial class SdfFieldFormulas {
 
     // === Blends =======================================================================================================
     // Each composes the candidate into the running field. The smooth family floors its radius at SmoothRadiusMin; the
-    // chamfer and round-seam families floor theirs at zero, so a zero bevel is exactly the hard seam.
+    // chamfer and round-seam families floor theirs at zero. No zero radius reaches these: the field graph admits it as the
+    // hard operator (SdfFieldBlends.ZeroRadiusFormOf).
 
     internal static readonly SdfFormula<SdfScalar> Union = Blend("sdfBlendUnion", static (f, current, candidate) => Min(current, candidate));
     internal static readonly SdfFormula<SdfScalar> Subtraction = Blend("sdfBlendSubtraction", static (f, current, candidate) => Max(current, -candidate));

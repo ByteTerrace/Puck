@@ -16,5 +16,6 @@
     </ItemGroup>
     <ItemGroup>
         <Compile Include="../Shared/TestRecords.cs" Link="TestRecords.cs" />
+        <Compile Include="../Shared/ShippedWorldDocuments.cs" Link="ShippedWorldDocuments.cs" />
     </ItemGroup>
 </Project>

@@ -1,22 +1,80 @@
+using System.Text;
 using Puck.Abstractions.Counting;
 using Puck.Commands;
 using Puck.World.Protocol;
+using Puck.World.Transpiler;
 using Xunit;
 
 namespace Puck.World.Games.Tests;
 
 /// <summary>
-/// Locks the debug world's granary board to its contract: a board facet over a 4 by 4 grid with a seated engage block, a
-/// deal template over the feed's account rows whose variants choose a piece by kind, sixteen tiles whose influence
-/// channels code the cell a piece stands on, and two staged coverage providers; and locks the deal's sweep to allocate
-/// nothing on a quiet tick. What the board does with a feed (the cells, the coverage, the inspected piece, the offline
-/// line) runs in <c>worlds/debug/granaries-tests.puck</c>.
+/// Locks the granary board (<c>worlds/debug/granaries.puck</c>, composed over <c>worlds/debug/stage.puck</c>) to its
+/// contract: a board facet over a 4 by 4 grid with a seated engage block, a deal template over the feed's account rows
+/// whose variants choose a piece by kind, sixteen tiles whose influence channels code the cell a piece stands on, and
+/// two staged coverage providers; and locks the deal's sweep to allocate nothing on a quiet tick.
 /// </summary>
 [Collection(AllocationCollection.Name)]
 public sealed class GranaryContentLawTests(ITestOutputHelper output) {
-    private const string Debug = "worlds/debug/debug.puck";
+    private const string StageGranariesSource = """
+        schema: "puck.world.definition.v1"
+        basis: "stage"
+        import "granaries"
+        """;
 
-    private static WorldDefinition Court => AuthoredGameFixtures.Load(relativePath: Debug);
+    private static readonly Lazy<WorldDefinition> CourtOnce = new(valueFactory: LoadStageGranaries);
+
+    private static WorldDefinition Court => CourtOnce.Value;
+
+    private static WorldDefinition LoadStageGranaries() {
+        var path = Path.Combine(
+            path1: AuthoredGameFixtures.Root,
+            path2: "worlds",
+            path3: "debug",
+            path4: "granaries-law.puck"
+        );
+        var compilation = WorldCompileSession.Shared.Compile(
+            includeTests: false,
+            source: StageGranariesSource,
+            sourcePath: path
+        );
+
+        Assert.False(
+            condition: compilation.Diagnostics.HasErrors,
+            userMessage: compilation.Diagnostics.ToString()
+        );
+
+        var catalog = TestMachines.Catalog();
+        var rootBytes = Encoding.UTF8.GetBytes(s: compilation.Json!.ToJsonString());
+
+        Assert.True(
+            condition: WorldCompileSession.Shared.TryCompose(
+                catalog: catalog,
+                composed: out var composed,
+                reason: out var composeReason,
+                rootBytes: rootBytes,
+                rootResolvedPath: path
+            ),
+            userMessage: composeReason
+        );
+
+        var neighbours = new WorldFileNeighbourResolver(baseDirectory: () => (Path.GetDirectoryName(path: path) ?? AuthoredGameFixtures.Root));
+
+        Assert.True(
+            condition: WorldDefinitionLoader.TryLoadForAdmission(
+                admission: out var admission,
+                catalog: catalog,
+                documentDirectory: WorldDocumentPaths.DirectoryOf(documentPath: path),
+                instanceIdentity: WorldDefinitionLoader.BootInstanceName,
+                neighbours: neighbours,
+                reason: out var reason,
+                sourceName: path,
+                utf8: Encoding.UTF8.GetBytes(s: composed!.ToJsonString())
+            ),
+            userMessage: reason
+        );
+
+        return admission!.Definition;
+    }
     private static WorldPlacement Placement(string id) => Assert.Single(
         collection: Court.Placements,
         predicate: placement => (placement.Id == id)
@@ -153,20 +211,20 @@ public sealed class GranaryContentLawTests(ITestOutputHelper output) {
         var template = Placement(id: "granaryStores");
         var board = Fixtures.BuildDocument() with {
             Text = source.Text,
-            CreationsRaw = [.. source.Creations.Where(predicate: row => (row.Id.ToString().StartsWith(value: "granaryPiece", comparisonType: StringComparison.Ordinal) || (row.Id == "granaryTable")))],
+            CreationsRaw = [.. source.Creations.Where(predicate: row => (row.Id.ToString().StartsWith(comparisonType: StringComparison.Ordinal, value: "granaryPiece") || (row.Id == "granaryTable")))],
             PlacementRowsRaw = [table, template],
             StateRaw = new WorldStateSection(World: [.. source.State.Where(predicate: static row => (row.Name.Value is "granaryNames" or "granaryKinds"))]),
         };
         var seed = new WorldMutation.Batch(
             Principal: Principal.Console,
-            Mutations: [.. new[] { "bytrcstp001", "bytrcstp002", "bytrcstp003" }.Select(selector: static key => (WorldMutation)new WorldMutation.UpsertStateCell(
+            Mutations: [.. new[] { "bytrcstp001", "bytrcstp002", "bytrcstp003" }.Select(selector: static key => ((WorldMutation)new WorldMutation.UpsertStateCell(
                 Principal: Principal.Console,
                 Row: "granaryNames",
                 Key: key,
                 Value: 0L,
                 Kind: WorldDocumentWriteKind.Set,
                 Text: key
-            ))]
+            )))]
         );
         var dealt = Measure(
             definition: board,

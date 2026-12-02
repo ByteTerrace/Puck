@@ -42,6 +42,10 @@ internal static class WorldDocumentCorpus {
             }
         }
 
+        foreach (var target in ShippedWorldDocuments.QuarantinedImportTargets(directory: RepositoryPaths.Resolve(relativePath: ShippedWorldDocuments.WorldDirectory))) {
+            _ = composed.Add(item: RelativePath(path: target));
+        }
+
         return composed;
     });
 
@@ -57,8 +61,10 @@ internal static class WorldDocumentCorpus {
             searchPattern: "canary.json"
         )) {
             foreach (var world in WorldMembers(node: JsonNode.Parse(utf8Json: File.ReadAllBytes(path: manifest)))) {
-                // A manifest also names the documents a leg writes during its run; only a checked-in world boots.
-                if (File.Exists(path: RepositoryPaths.Resolve(relativePath: world))) {
+                var resolved = RepositoryPaths.Resolve(relativePath: world);
+
+                // A manifest also names the documents a leg writes during its run; only an unquarantined checked-in world boots.
+                if (File.Exists(path: resolved) && !ShippedWorldDocuments.IsQuarantined(path: resolved)) {
                     yield return world;
                 }
             }

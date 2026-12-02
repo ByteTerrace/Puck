@@ -818,7 +818,7 @@ request (AGENTS.md, "Code first, verification after"). The by-hand boot recipe
 [puck-world](../../.claude/skills/puck-world/SKILL.md#running-it).
 
 Every World an agent boots passes `--devices none`
-([the ruling](../../.claude/skills/puck-world/SKILL.md#an-agents-world-opens-no-physical-device)).
+([the ruling](../../.claude/skills/puck-world/references/running.md#an-agents-world-opens-no-physical-device)).
 
 Use `Puck.World` for game verification. Do not add a `--validate-*` mode or
 an `experimental/Puck.Post` stage for game-specific behavior unless explicitly requested.

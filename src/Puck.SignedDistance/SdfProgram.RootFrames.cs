@@ -71,7 +71,7 @@ public sealed partial class SdfProgram {
 
     private static bool IsRootFrameTransform(SdfInstruction instruction) => SdfFieldOps.RigidPlanOf(value: instruction.Op) switch {
         SdfRigidPlanAction.Translate or SdfRigidPlanAction.Rotate or SdfRigidPlanAction.TransformDynamic => true,
-        SdfRigidPlanAction.IdentityScale => (MathF.Abs(x: instruction.Data0.X) == MathF.Abs(x: instruction.Data0.Y)) &&
+        SdfRigidPlanAction.Scale =>(MathF.Abs(x: instruction.Data0.X) == MathF.Abs(x: instruction.Data0.Y)) &&
             (MathF.Abs(x: instruction.Data0.X) == MathF.Abs(x: instruction.Data0.Z)),
         _ => false,
     };

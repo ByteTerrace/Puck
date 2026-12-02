@@ -31,6 +31,9 @@ public sealed class GpuPassPipelineCache {
     /// <summary>The name a counters report heads <see cref="Work"/>'s section with, and the owner every object the cache
     /// creates is named by.</summary>
     public const string WorkSourceName = "gpu.pass-pipelines";
+    /// <summary>The seconds at or past which a creation is logged to standard error by name: longer than a driver cache
+    /// hit takes, shorter than any translation.</summary>
+    public const double SlowCreationSeconds = 0.05;
 
     private readonly GpuBuildCache<GpuPassPipelineKey, GpuPassPipeline> m_entries = new(
         build: static (request, cancellationToken) => Build(
@@ -103,6 +106,7 @@ public sealed class GpuPassPipelineCache {
             part: key.Name
         );
         var built = new GpuPassPipeline();
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
 
         try {
             cancellationToken.ThrowIfCancellationRequested();
@@ -145,6 +149,12 @@ public sealed class GpuPassPipelineCache {
             built.Dispose();
 
             throw;
+        }
+
+        // A creation the driver's cache answered takes milliseconds; one it translated is the cold path's cost, named so
+        // a boot's log orders it against the first frame and the bake (host.log's seconds).
+        if (System.Diagnostics.Stopwatch.GetElapsedTime(startingTimestamp: started) is { TotalSeconds: >= SlowCreationSeconds } elapsed) {
+            Console.Error.WriteLine(value: $"[gpu.pass-pipelines] created {key.Name} seconds={elapsed.TotalSeconds:F3}");
         }
 
         return built;

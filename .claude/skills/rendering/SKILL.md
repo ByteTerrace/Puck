@@ -1,6 +1,6 @@
 ---
 name: rendering
-description: "Maps Puck's SDF renderer and GPU code: mapCore, mesh bake, HLSL kernels, sdf-isa.hlsli, SdfOp, C#/HLSL layouts, world.shaders.reload, field scopes, GPU cost and occupancy. Sculpting: sdf-authoring."
+description: "Maps Puck's SDF renderer and GPU code: mapCore, mesh bake, HLSL kernels, SdfOp, Vulkan vs D3D12, SdfWorldTables, dynamic transforms, shader reload, field scopes, GPU cost. Sculpting: sdf-authoring."
 ---
 
 # Rendering
@@ -113,8 +113,12 @@ Each rule below is stated in full, with its reason, under
 - **Index local arrays by constants only.** NVIDIA's Vulkan compiler keeps a
   dynamically indexed local array in per-thread local memory; unroll and guard,
   or pick the element by comparison.
-- **No signed `%` of a value that can be negative.** Lift it to non-negative and
-  wrap it as `uint`, as `sdfMeshIrradianceSlot` does.
+- **No signed `%` of a value that can be negative.** This is a driver hazard,
+  not the kernel's logic bug: NVIDIA's Vulkan driver answers a signed remainder
+  (`OpSRem`, which DXC emits for `%` on `int`) of a negative operand wrongly
+  where Direct3D 12 answers it right, so tiles are right on D3D12 and scrambled
+  on the negative side under Vulkan. Lift the value to non-negative and wrap it
+  as `uint`, as `sdfMeshIrradianceSlot` does.
 - **Bindings are generated.** No kernel declares a binding or register by hand;
   a new resource is a member of `SdfKernelInterfaces`.
 - **A hit read from GPU data goes through `sdfMeshResolveHit`**, and mesh words
@@ -215,6 +219,15 @@ bars").
   set before the first tick, with exposure pinned (`world.exposure pin`). Flicker,
   ghosting and trails show only in a presented capture
   (`puck_capture_frame` with `mode: "presented"`).
+- **See a surface value through the existing views, never a new debug mode.**
+  `world.debug-view <mode>` lists the modes (`ao`, `shadow`, `depth`,
+  `material-id`, `motion`, `proximity`, `rates`, `colliders`, `contacts`);
+  `world.ao` toggles the occlusion live, and `world.slice.live` is the field
+  views' slicing plane, which shows distance bands and `|grad d|` through the
+  field pass (`passes/sdf-world-field.comp.hlsl`, entered only while a field view
+  shows). The shading kernels walk no field, so a per-pixel distance is read
+  there, never by calling `mapCore` from `surface` or `views`
+  ([field views](../../../docs/reference/commands.md#field-views)).
 - **Device-free suites.** `tests/Puck.SignedDistance.Tests` (ISA packing,
   Lipschitz, bakes) and `tests/Puck.Shaders.Tests`.
 

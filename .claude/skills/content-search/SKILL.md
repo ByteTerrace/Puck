@@ -1,6 +1,6 @@
 ---
 name: content-search
-description: "Searches Puck repo text with puck search: files or lines mentioning a verb, flag or key, regex, contains-A-not-B, counts, uncapped file lists. C# usages go to symbol-analysis and .puck names go to puck-dsl."
+description: "Searches Puck repo text with puck search: files or lines mentioning a verb, flag or key, regex, contains-A-not-B, counts, file lists. C# usages go to symbol-analysis, .puck names to puck-dsl."
 ---
 
 # Content search
@@ -14,8 +14,10 @@ uses. Use `symbol-analysis` when the question is semantic rather than textual.
 
 ## Start the CLI from a clean checkout
 
-Run `dotnet <lane>-cli/Puck.Cli.dll search <pattern> [path] [options]` from
-the repository root, through your own copy of the checkout's CLI build
+Run `src/Puck.Cli/bin/Release/net11.0/Puck.Cli.exe search <pattern> [path] [options]`
+from the repository root, or the same verb through your own copy of the
+checkout's CLI build, naming that copy's `Puck.Cli.exe` (or `dotnet
+<copy>/Puck.Cli.dll`) by its literal path, never through a variable
 ([verification](../verification/SKILL.md#run-verbs-from-your-own-cli-copy)
 says how and why). `dotnet run` on the project locks its build output, so it is
 not a substitute for the copy.
@@ -34,6 +36,10 @@ host tool.
   an uncertain filename with `--files`, or search an existing directory with `-g`;
   `src/Puck.World*` is not a family of search roots.
 - Use `-F` for literal text; otherwise the pattern is the Puck regex dialect.
+- A line that contains A but not B is the complement form
+  `search -i -n -M 0 '^(.*A.*&~(.*B.*))$' src`: the `^...$` is required, and `~(...)`
+  is complement. A leading `(?!...)` (as in `^(?!.*B).*A`) is not supported and is
+  refused, so never write it.
 - Add `-M 0` when all results are required; the default result cap is 250 and
   only a stderr line reports a truncation. `-l` lists files, `-c` counts matching lines per file,
   and `-s` matches across whole-file text and prints line ranges.
@@ -54,7 +60,8 @@ host tool.
   `puck references puck <file> <name>`. Use `puck eval <file> "<expression>"`
   for a compile-time value in that scope. See [puck-dsl](../puck-dsl/SKILL.md).
 - Quote patterns for the active shell; do not silently rewrite regex syntax.
-- The walk reads `.puck` DSL sources by default. Cartridge JSON twins are never
+- The walk also reads `.puck` DSL sources by default, beside the other text files
+  it admits. Cartridge JSON twins are never
   committed (AGENTS.md, derived products are caches): search the authored source
   and its imported modules. If the question concerns lowered defaults or expanded values, compile
   into a lane scratch directory and inspect that fresh output explicitly; ignored

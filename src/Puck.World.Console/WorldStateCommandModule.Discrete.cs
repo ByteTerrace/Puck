@@ -352,6 +352,9 @@ public sealed partial class WorldStateCommandModule {
             val2: ring.Capacity
         )}",
             StateDomain.Tally tally => $"domain=tally capacity={tally.Capacity}",
+            StateDomain.Window window => ((window.Ticks > 0L)
+                ? $"domain=window capacity={window.Capacity} monoid={window.Monoid} ticks={window.Ticks} empty={window.Empty}"
+                : $"domain=window capacity={window.Capacity} monoid={window.Monoid} empty={window.Empty}"),
             var other => throw new InvalidOperationException(message: $"unknown state domain '{other.GetType().Name}'"),
         };
 

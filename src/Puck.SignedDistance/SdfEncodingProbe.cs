@@ -51,6 +51,10 @@ public static class SdfEncodingProbe {
         Call(name: "translate", inputs: [0.31f, 0.37f, 0.41f], emit: static (b, m, v) => Shape(b: b.ResetPoint().Translate(offset: new Vector3(x: v[0], y: v[1], z: v[2])), material: m));
         Call(name: "rotate", inputs: [0.4f, 0.5f, 0.6f, 0.7f], emit: static (b, m, v) => Shape(b: b.ResetPoint().Rotate(rotation: new Quaternion(w: v[3], x: v[0], y: v[1], z: v[2])), material: m));
         Call(name: "scale", inputs: [1.25f, 1.5f, 1.75f], emit: static (b, m, v) => Shape(b: b.ResetPoint().Scale(scale: new Vector3(x: v[0], y: v[1], z: v[2])), material: m));
+        // A uniform scale is a similarity the rigid plan composes into its leaf's pose (an extended leaf), unlike the
+        // non-uniform one above; the second call carries a scale on each side of a fold run.
+        Call(name: "scale-uniform", inputs: [1.25f, 0.31f, 0.37f, 0.41f], emit: static (b, m, v) => Shape(b: b.ResetPoint().Scale(scale: new Vector3(value: v[0])).Translate(offset: new Vector3(x: v[1], y: v[2], z: v[3])), material: m));
+        Call(name: "scale-uniform-folded", inputs: [1.25f, 0.15f, 1.5f, 0.31f], emit: static (b, m, v) => Shape(b: b.ResetPoint().Scale(scale: new Vector3(value: v[0])).SymmetryPlane(normal: Vector3.UnitX, offset: v[1]).Scale(scale: new Vector3(value: v[2])).Translate(offset: new Vector3(x: v[3], y: 0f, z: 0f)), material: m));
         Call(name: "transform-dynamic", inputs: [3f], emit: static (b, m, v) => Shape(b: b.ResetPoint().TransformDynamic(slot: ((int)v[0])), material: m));
         foreach (var plane in Enum.GetValues<SdfPlane>()) {
             foreach (var driver in Enum.GetValues<SdfAxis>()) {

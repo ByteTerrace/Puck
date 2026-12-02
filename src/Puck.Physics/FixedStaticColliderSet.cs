@@ -192,6 +192,41 @@ public sealed class FixedStaticColliderSet {
         m_count = count;
         m_compiled = Math.Max(val1: m_compiled, val2: count);
     }
+    /// <summary>Replaces the colliders of a set that owns its storage with other sets' in order, taking each collider's
+    /// bounds, certificate and group as compiled there, so composing computes no bound again.</summary>
+    /// <param name="parts">The sets to concatenate; none may be this set.</param>
+    /// <exception cref="InvalidOperationException">The set was compiled over a caller's array.</exception>
+    /// <exception cref="ArgumentException">One of <paramref name="parts"/> is this set.</exception>
+    public void Compose(ReadOnlySpan<FixedStaticColliderSet> parts) {
+        if (!m_refreshable) { throw new InvalidOperationException(message: "A collider set compiled over a caller's array is fixed."); }
+        var total = 0;
+
+        foreach (var part in parts) {
+            if (ReferenceEquals(objA: part, objB: this)) { throw new ArgumentException(message: "A collider set cannot compose itself.", paramName: nameof(parts)); }
+            total += part.m_count;
+        }
+        Reserve(count: total);
+
+        var count = 0;
+        var groups = 0;
+
+        foreach (var part in parts) {
+            part.m_colliders.AsSpan(start: 0, length: part.m_count).CopyTo(destination: m_colliders.AsSpan(start: count));
+            part.m_boxes.AsSpan(start: 0, length: part.m_count).CopyTo(destination: m_boxes.AsSpan(start: count));
+            part.m_frames.AsSpan(start: 0, length: part.m_count).CopyTo(destination: m_frames.AsSpan(start: count));
+            for (var group = 0; (group < part.m_groupCount); group++) {
+                m_groupStarts[groups] = (count + part.m_groupStarts[group]);
+                m_groupKeys[groups] = part.m_groupKeys[group];
+                m_groupBoxes[groups] = part.m_groupBoxes[group];
+                groups++;
+            }
+            count += part.m_count;
+        }
+        m_groupStarts[groups] = count;
+        m_groupCount = groups;
+        m_count = count;
+        m_compiled = Math.Max(val1: m_compiled, val2: count);
+    }
     /// <summary>Lists the colliders whose bounds meet a region grown by the contact skin, ascending and distinct, for a
     /// query whose body stays inside <paramref name="region"/>: a group whose box misses the region is passed over
     /// whole. The solver checks every collider once the body's bounds leave the region, so the region trades only

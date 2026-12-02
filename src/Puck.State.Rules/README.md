@@ -2,7 +2,9 @@
 
 Puck.State.Rules compiles authored rules against a state catalog and runs them
 over a state arena. It holds the rule compiler, the evaluator, rule groups, the
-latch, every state transform, and rule analysis and work budgets.
+latch, every state transform (including Fisher–Yates uniform shuffles and
+spread dealer shuffles), sliding-window push/read/reset effects, and rule
+analysis and work budgets.
 
 ## Documentation
 

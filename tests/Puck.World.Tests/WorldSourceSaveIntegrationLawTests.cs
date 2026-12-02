@@ -55,7 +55,8 @@ public sealed class WorldSourceSaveIntegrationLawTests {
                 compilations: Path.Join(path1: files.RootPath, path2: "compilations"),
                 compiledWorlds: Path.Join(path1: files.RootPath, path2: "compiled-worlds"),
                 meshes: Path.Join(path1: files.RootPath, path2: "meshes"),
-                pipelines: Path.Join(path1: files.RootPath, path2: "pipelines")
+                pipelines: Path.Join(path1: files.RootPath, path2: "pipelines"),
+                shaders: Path.Join(path1: files.RootPath, path2: "shaders")
             ),
             Extensions: extensions,
             HostSettings: WorldHostSettings.Resolve(

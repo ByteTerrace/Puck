@@ -226,6 +226,17 @@ public enum ExpressionOp : byte {
     SquareTranslate,
     /// <summary>The greatest common divisor of two integers' magnitudes; gcd(dx, dy) == 1 is a lattice line with no interior point.</summary>
     GreatestCommonDivisor,
+    /// <summary>The simplest fraction <c>(numerator, denominator)</c> (packed as an Int <see cref="Pair"/>, read with
+    /// <c>pairX</c>/<c>pairY</c>) within an open tolerance of a Fixed probability: <c>simplestFraction(probability, tolerance)</c>
+    /// locates the minimal-denominator fraction in <c>(probability − tolerance, probability + tolerance)</c> via
+    /// <see cref="Puck.Maths.SimplestRational.InOpenInterval"/> (or the exact reduced Q48.16 fraction when tolerance is zero).</summary>
+    SimplestFraction,
+    /// <summary>The simplest fraction <c>(numerator, denominator)</c> (packed as an Int <see cref="Pair"/>, read with
+    /// <c>pairX</c>/<c>pairY</c>) within an open rational tolerance of an exact integer ratio:
+    /// <c>simplestRatio(numerator, denominator, toleranceNumerator, toleranceDenominator)</c> locates the minimal-denominator
+    /// fraction in <c>(num/den − tolNum/tolDen, num/den + tolNum/tolDen)</c> via
+    /// <see cref="Puck.Maths.SimplestRational.InOpenInterval"/> (or the exact reduced ratio when <c>toleranceNumerator</c> is zero).</summary>
+    SimplestRatio,
     /// <summary>The least common multiple of two integers' magnitudes.</summary>
     LeastCommonMultiple,
     /// <summary>The floored remainder of a by m: for a positive m the value in [0, m) congruent to a, whatever a's sign.</summary>
@@ -332,4 +343,16 @@ public enum ExpressionOp : byte {
     /// <summary>Folds a family, pushing the member whose subprogram is greatest, as <see cref="ArgMinimum"/> chooses
     /// the least.</summary>
     ArgMaximum,
+    /// <summary>Adds an element into a Schwartz–Zippel multiset fingerprint over
+    /// <see cref="Puck.Maths.MultisetFingerprint.DefaultField"/>: <c>fingerprintAdd(fp, element, seed)</c> multiplies
+    /// <c>fp</c> by <c>(r − element) mod p</c> at the seeded point <c>r</c> (Int).</summary>
+    FingerprintAdd,
+    /// <summary>Removes an element from a Schwartz–Zippel multiset fingerprint over
+    /// <see cref="Puck.Maths.MultisetFingerprint.DefaultField"/>: <c>fingerprintRemove(fp, element, seed)</c>
+    /// multiplies <c>fp</c> by <c>(r − element)⁻¹ mod p</c>; refuses when <c>element ≡ r (mod p)</c> (Int).</summary>
+    FingerprintRemove,
+    /// <summary>Combines two Schwartz–Zippel multiset fingerprints evaluated at the same seeded point over
+    /// <see cref="Puck.Maths.MultisetFingerprint.DefaultField"/>: <c>fingerprintUnion(left, right)</c> computes
+    /// <c>(left · right) mod p</c> (Int).</summary>
+    FingerprintUnion,
 }

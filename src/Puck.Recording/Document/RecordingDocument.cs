@@ -93,20 +93,12 @@ public sealed record RecordingDocument(
     [JsonExtensionData]
     public IDictionary<string, JsonElement>? Extensions { get; set; }
 
-    /// <summary>Builds the baked default: mic + loopback mixed to one track, the av1 to h264 ladder, no overlays.</summary>
+    /// <summary>Builds the baked default: wall clock, the av1 to h264 ladder, no audio capture, and no overlays.</summary>
     /// <returns>The default document.</returns>
     public static RecordingDocument CreateDefault() {
         return new RecordingDocument(
-            Audio: [
-                new RecordingAudioRow(
-                    Id: "microphone",
-                    Kind: RecordingAudioKind.Microphone
-                ),
-                new RecordingAudioRow(
-                    Id: "loopback",
-                    Kind: RecordingAudioKind.Loopback
-                ),
-            ],
+            Audio: null,
+            Overlays: null,
             Video: new RecordingVideo(CodecLadder: ["av1", "h264"])
         );
     }

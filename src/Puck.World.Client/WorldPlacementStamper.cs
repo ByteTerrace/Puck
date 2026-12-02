@@ -33,7 +33,6 @@ public static partial class WorldPlacementStamper {
         hash.Add(value: ordinal);
         return ((hash.Value == 0UL) ? 1UL : hash.Value);
     }
-
     /// <summary>Retains the static placements the contact evaluator can read. An unsupported placement excludes only
     /// itself, so a render-only fold cannot disable surface probes throughout the world.</summary>
     /// <param name="definition">The world supplying prototypes and placement frames.</param>
@@ -103,6 +102,7 @@ public static partial class WorldPlacementStamper {
     // The instance-bound slack past a creation's own reach (a contract of the tile cull, not a policy: a too-tight
     // bound CLIPS real geometry at masked tile edges; a fat one only costs a rare extra evaluation).
     private const float PlacementBoundMargin = 0.4f;
+
     // Probe instances are spaced far apart so the program's segment-merge pass can never collapse consecutive probe
     // segments — a merged probe would under-reserve the segment directory a real scattered world needs (contract).
 
@@ -385,7 +385,7 @@ public static partial class WorldPlacementStamper {
     // exactly two triangles that run it in opposite directions, and the volume they enclose is not zero. Triangles
     // reversed as a whole (a negative volume) are flipped. Null for an open, nonmanifold or inconsistently wound mesh.
     private static uint[]? ClosedOutward(IReadOnlyList<uint> indices, Vector3[] positions) {
-        var canonical = SdfMesh.WeldSites(positions);
+        var canonical = SdfMesh.WeldSites(positions: positions);
 
         var edges = new Dictionary<(int From, int To), int>();
         var volume = 0.0;
@@ -585,7 +585,6 @@ public static partial class WorldPlacementStamper {
     }
     // A warped field stays separate from its neighbours under the existing static bake partition.
     internal static bool BakesAlone(ShapeDocument shape) => ShapePointOps.NeedsScope(shape: shape);
-
     // The finest authored shape detail shared by static and root-bound instances.
     internal static float CreationDetail(CreationDocument document, float scale, bool[]? hidden = null) {
         var detail = float.PositiveInfinity;
@@ -608,6 +607,7 @@ public static partial class WorldPlacementStamper {
 
         return ((relief <= 0f) ? detail : ((detail <= 0f) ? relief : MathF.Min(x: detail, y: relief)));
     }
+
     // One static placement's instances: its volumes and mesh draws, then either one tight instance per shape or one
     // instance holding the whole creation. A struct the lattice walk calls by reference, so a placement allocates no
     // closure and the walk advances its copy count.
@@ -615,6 +615,7 @@ public static partial class WorldPlacementStamper {
         // The copies of the placement visited so far, which names each copy's object (ObjectKey) by its place in the
         // placement's lattice rather than by where it stands, so a moved placement keeps its objects.
         private int m_copies;
+
         // The creation's glass shapes, one static instance of their own after the opaque shapes and text: their own
         // group, so they never bake with an opaque shape, carve or are carved by one, and draw in the glass pass. They
         // take a field scope of their own only when one of them composes by something other than a union, so a hollow
@@ -672,7 +673,6 @@ public static partial class WorldPlacementStamper {
                 textLayouts: textLayouts
             );
         }
-
         // One source tile: an instance bounded by the tile's box whose scope holds the shapes reaching it and the relief,
         // cut by the box (an intersection inside the scope, so it cuts nothing outside it). The closing face lies inside
         // the neighbour's solid, so it takes the material of the tile's first solid shape and is never seen.
@@ -717,6 +717,7 @@ public static partial class WorldPlacementStamper {
             Emit(instance: instance);
             _ = builder.EndObject();
         }
+
         private void Emit(CreationStampInstance instance) {
             AppendStaticVolumes(
                 creation: creation,
@@ -746,13 +747,25 @@ public static partial class WorldPlacementStamper {
                     ReflectionNormal: instance.ReflectionNormal
                 );
 
-                var emitted = 0;
-                var previousWarped = false;
+                // The copy's shapes keep their tight instances but bake as one mesh, their union, so two plates that share
+                // a face draw it once rather than fighting over it. A warped shape bakes alone: its scope divides its field
+                // by its warp's bound, so beside an exact neighbour the union's field sags below a distance, and the bake
+                // reads the sag as a sheet it closes into slabs across the neighbour. The union is declared by membership
+                // (a bake union), so where a warped shape stands among the copy's shapes changes no group: the first pass
+                // emits the union's members, the second each warped shape alone.
+                var shapeCount = creation.Shapes!.Count;
+                var union = false;
 
-                for (var shapeIndex = 0; (shapeIndex < creation.Shapes!.Count); shapeIndex++) {
+                for (var step = 0; (step < (2 * shapeCount)); step++) {
+                    var alone = (step >= shapeCount);
+                    var shapeIndex = (step % shapeCount);
                     var shape = creation.Shapes[shapeIndex];
 
-                    if ((hiddenOpaque is not null) && hiddenOpaque[shapeIndex]) {
+                    if (alone && union) {
+                        _ = builder.EndBakeUnion();
+                        union = false;
+                    }
+                    if (((hiddenOpaque is not null) && hiddenOpaque[shapeIndex]) || (BakesAlone(shape: shape) != alone)) {
                         continue;
                     }
                     // A fold's copies leave any shape-local sphere, so a domain-bearing shape keeps the
@@ -766,21 +779,17 @@ public static partial class WorldPlacementStamper {
                         )
                     );
 
-                    // The copy's shapes keep their tight instances but bake as one mesh, their union, so two plates
-                    // that share a face draw it once rather than fighting over it. The copy's first emitted shape opens
-                    // the union, so a hidden first shape never joins this copy to the previous one. A warped shape bakes
-                    // alone, and so does the shape after it: its scope divides its field by its warp's bound, so beside an
-                    // exact neighbour the union's field sags below a distance, and the bake reads the sag as a sheet it
-                    // closes into slabs across the neighbour.
-                    var warped = BakesAlone(shape: shape);
                     var box = CreationStampEmitter.ShapeStampBox(document: creation, shapeIndex: shapeIndex, transform: stampTransform);
                     var margin = new Vector3(value: PlacementBoundMargin);
 
+                    if (!alone && !union) {
+                        _ = builder.BeginBakeUnion();
+                        union = true;
+                    }
                     _ = builder.BeginInstance(
-                        bakesWithPrevious: ((emitted++ > 0) && !warped && !previousWarped),
                         boundCenter: boundCenter,
                         boundRadius: (boundRadius + PlacementBoundMargin),
-                        detail: WorldShapeDetail.Of(shape: shape, scale: scale),
+                        detail: WorldShapeDetail.Of(scale: scale, shape: shape),
                         box: ((box is { } tight) ? ((tight.Low - margin), (tight.High + margin)) : null)
                     );
                     CreationStampEmitter.EmitShapeStamp(
@@ -796,8 +805,8 @@ public static partial class WorldPlacementStamper {
                         paletteIds: paletteIds
                     );
                     _ = builder.EndInstance();
-                    previousWarped = warped;
                 }
+                if (union) { _ = builder.EndBakeUnion(); }
 
                 // Embossed text bakes as a group of its own, refined to its glyphs' detail: inside the shapes' union its
                 // relief falls below the union's lattice and perturbs the contour of every shape it bakes with.
@@ -828,7 +837,7 @@ public static partial class WorldPlacementStamper {
                     Scale: scale,
                     ReflectionNormal: instance.ReflectionNormal
                 );
-                var bound = (instance.Origin - new Vector3(value: reach), instance.Origin + new Vector3(value: reach));
+                var bound = ((instance.Origin - new Vector3(value: reach)), (instance.Origin + new Vector3(value: reach)));
 
                 // A relieved creation larger than one tile, with no text among its shapes, bakes as source tiles
                 // (SourceTilesOf), each its own group with its own tiers.
@@ -1115,7 +1124,7 @@ public static partial class WorldPlacementStamper {
     /// <param name="placement">The placement row.</param>
     /// <param name="creation">The placement's resolved creation.</param>
     public static bool IsStaticStamp(WorldPlacement placement, WorldPrototype creation) =>
-        (!IsAnimated(creation: creation) && (placement.Inhabit is null) && !placement.MovesRoot && (placement.Deal is null));
+        (!IsAnimated(creation: creation) && (placement.Inhabit is null) && !placement.MovesRoot && (placement.Deal is null) && (placement.Scatter is null));
     /// <summary>The total static stamp instances of a placement set (animated rows ride the constant replay pool and
     /// charge nothing here) — the apply-time measure's placement charge unit.</summary>
     /// <param name="definition">The world supplying canonical placement and surface dependencies.</param>

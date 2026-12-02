@@ -12,7 +12,76 @@ namespace Puck.State;
 /// <param name="Outcomes">Every outcome's per-cell values, flattened outcome-major
 /// (<c>outcome * CellCount + cell</c>).</param>
 /// <param name="Weights">Every outcome's relative weight, one per stride of <paramref name="Outcomes"/>.</param>
-public sealed record ArenaSearchChancePlan(int RowOrdinal, int AtDepth, int CellCount, long[] Outcomes, ulong[] Weights);
+public sealed record ArenaSearchChancePlan(int RowOrdinal, int AtDepth, int CellCount, long[] Outcomes, ulong[] Weights) {
+    private ulong m_totalWeight;
+    private Int128[]? m_expectedCellNumerators;
+    private long[]? m_minCellValues;
+    private long[]? m_maxCellValues;
+
+    /// <summary>Gets the exact sum of <see cref="Weights"/> across all outcomes.</summary>
+    public ulong TotalWeight {
+        get {
+            EnsureMoments();
+            return m_totalWeight;
+        }
+    }
+    /// <summary>Gets the exact weighted cell-value sum <c>sum_i Outcomes[i * CellCount + c] * Weights[i]</c> per cell
+    /// in <see cref="Int128"/>, for closed-form linear expectation folding.</summary>
+    public ReadOnlySpan<Int128> ExpectedCellNumerators {
+        get {
+            EnsureMoments();
+            return Volatile.Read(location: ref m_expectedCellNumerators)!;
+        }
+    }
+    /// <summary>Gets the minimum value each cell takes across every outcome, a zero-weight one included, since a walk
+    /// that enumerates the outcomes applies and scores each of them.</summary>
+    public ReadOnlySpan<long> MinCellValues {
+        get {
+            EnsureMoments();
+            return m_minCellValues!;
+        }
+    }
+    /// <summary>Gets the maximum value each cell takes across every outcome, a zero-weight one included.</summary>
+    public ReadOnlySpan<long> MaxCellValues {
+        get {
+            EnsureMoments();
+            return m_maxCellValues!;
+        }
+    }
+
+    private void EnsureMoments() {
+        if (Volatile.Read(location: ref m_expectedCellNumerators) is not null) { return; }
+
+        var cells = CellCount;
+        var numerators = new Int128[cells];
+        var mins = new long[cells];
+        var maxs = new long[cells];
+        var total = 0UL;
+
+        mins.AsSpan().Fill(value: long.MaxValue);
+        maxs.AsSpan().Fill(value: long.MinValue);
+
+        for (var i = 0; (i < Weights.Length); ++i) {
+            var w = Weights[i];
+            var baseIndex = (i * cells);
+
+            total += w;
+
+            for (var c = 0; (c < cells); ++c) {
+                var v = Outcomes[(baseIndex + c)];
+
+                numerators[c] += (((Int128)v) * w);
+                mins[c] = Math.Min(val1: mins[c], val2: v);
+                maxs[c] = Math.Max(val1: maxs[c], val2: v);
+            }
+        }
+
+        m_totalWeight = total;
+        m_minCellValues = mins;
+        m_maxCellValues = maxs;
+        Volatile.Write(location: ref m_expectedCellNumerators, value: numerators);
+    }
+}
 /// <summary>One search job's plan addressed against a <see cref="StateCatalog"/>: every row it reads or writes is a
 /// catalog ordinal and every cell a <see cref="CellKey"/>, so the walk resolves no name while it runs. The candidate
 /// shapes stay <see cref="SearchShapePlan"/>s, whose enumeration order and per-shape candidate count the walk reads

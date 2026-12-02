@@ -70,6 +70,30 @@ public readonly partial record struct FixedQ4816 {
             ),
             cosine: false
         ));
+    /// <summary>Computes the tangent of <paramref name="angle"/>, given in fixed-point radians.</summary>
+    /// <param name="angle">The angle in radians.</param>
+    /// <returns>The sine over the cosine of one <see cref="SinCos"/>, or zero where the cosine is exactly zero.</returns>
+    public static FixedQ4816 Tan(FixedQ4816 angle) {
+        var (sin, cos) = SinCos(angle: angle);
+
+        return ((cos.Value == 0L) ? Zero : (sin / cos));
+    }
+    /// <summary>Computes the arcsine of <paramref name="value"/>, clamped to <c>[−1, 1]</c> first.</summary>
+    /// <param name="value">The sine.</param>
+    /// <returns>The angle in radians, in <c>[−π/2, π/2]</c>: <see cref="Atan2"/> of the sine over its cosine.</returns>
+    public static FixedQ4816 Asin(FixedQ4816 value) {
+        var sine = Clamp(value: value, minimum: -One, maximum: One);
+
+        return Atan2(x: Sqrt(value: Max(x: Zero, y: (One - (sine * sine)))), y: sine);
+    }
+    /// <summary>Computes the arccosine of <paramref name="value"/>, clamped to <c>[−1, 1]</c> first.</summary>
+    /// <param name="value">The cosine.</param>
+    /// <returns>The angle in radians, in <c>[0, π]</c>: <see cref="Atan2"/> of its sine over the cosine.</returns>
+    public static FixedQ4816 Acos(FixedQ4816 value) {
+        var cosine = Clamp(value: value, minimum: -One, maximum: One);
+
+        return Atan2(x: cosine, y: Sqrt(value: Max(x: Zero, y: (One - (cosine * cosine)))));
+    }
     /// <summary>Computes the sine and cosine of <paramref name="angle"/> in one pass.</summary>
     /// <param name="angle">The angle in radians; any representable value is accepted.</param>
     /// <returns>The pair <c>(Sin, Cos)</c>, each in <c>[−1, 1]</c>.</returns>

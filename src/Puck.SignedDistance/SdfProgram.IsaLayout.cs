@@ -61,9 +61,10 @@ public sealed partial class SdfProgram {
     public const uint BoundModeDynamicLocal = 3;
     /// <summary>The bound mode of a record whose bound center is fixed (<c>SDF_BOUND_STATIC</c>).</summary>
     public const uint BoundModeStatic = 1;
-    /// <summary>The second-highest bit of a rigid leaf's shape index: the leaf rides a fold run, described by the slot
-    /// that follows it (<c>SDF_RIGID_LEAF_FOLDED</c>).</summary>
-    public const uint RigidLeafFoldedFlag = 0x40000000u;
+    /// <summary>The second-highest bit of a rigid leaf's shape index: the leaf is extended by the slot that follows it,
+    /// which carries its pose before a fold run, the run, and the pose's uniform scale and distance factor
+    /// (<c>SDF_RIGID_LEAF_EXTENDED</c>).</summary>
+    public const uint RigidLeafExtendedFlag = 0x40000000u;
     /// <summary>The high bit of a rigid leaf's shape index: the host-collapsed local rotation is identity, so the kernel
     /// neither loads nor applies it (<c>SDF_RIGID_LEAF_IDENTITY_ROTATION</c>).</summary>
     public const uint RigidLeafIdentityRotationFlag = 0x80000000u;
@@ -71,8 +72,8 @@ public sealed partial class SdfProgram {
     /// runs stay on the generic interpreter (<c>SDF_RIGID_LEAF_MAX_FOLD_RUN</c>).</summary>
     public const int RigidLeafMaxFoldRun = 8;
     /// <summary>The bits of a rigid leaf's shape index below its two flags, <see cref="RigidLeafIdentityRotationFlag"/>
-    /// and <see cref="RigidLeafFoldedFlag"/> (<c>SDF_RIGID_LEAF_SHAPE_MASK</c>).</summary>
-    public const uint RigidLeafShapeMask = ~(RigidLeafIdentityRotationFlag | RigidLeafFoldedFlag);
+    /// and <see cref="RigidLeafExtendedFlag"/> (<c>SDF_RIGID_LEAF_SHAPE_MASK</c>).</summary>
+    public const uint RigidLeafShapeMask = ~(RigidLeafIdentityRotationFlag | RigidLeafExtendedFlag);
     /// <summary>The low byte of a segment's bound-mode word, which holds the bound mode beside
     /// <see cref="SegmentRigidPlanFlag"/> (<c>SDF_SEGMENT_BOUND_MASK</c>).</summary>
     public const uint SegmentBoundModeMask = 0xFFu;

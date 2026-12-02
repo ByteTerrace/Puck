@@ -54,8 +54,8 @@ public sealed class SdfMeshGeometryBuilder(bool dynamic) {
     // What a transform's slot lane hashes as: the group's own slot, any other, whose pose is hashed beside it, or an
     // operand's, whose snapped pose AppendOperands hashes.
     private const float OwnSlot = -1f;
-    private const float OtherSlot = -2f;
     private const float OperandSlot = -3f;
+    private const float OtherSlot = -2f;
     // The bytes before each fact's payload: its kind, then the payload's length in bytes.
     private const int FactHeaderBytes = (sizeof(byte) + sizeof(int));
     // The bounds on the hashers sealed builders keep for later ones: every group of a plan takes two, a program restart
@@ -79,9 +79,9 @@ public sealed class SdfMeshGeometryBuilder(bool dynamic) {
     private UInt128 m_sealedForm;
 
     private readonly List<int> m_materials = [];
+
     // Whether a point of the field can read a material m_materials does not hold (MaterialsClosed).
     private bool m_materialsOpen;
-
     // Made by the first kept pose: most static groups keep none.
     private SortedDictionary<int, DynamicTransform>? m_poses;
     // Made by the first sampled instruction: each handle the group reads, with the snapshot its geometry hashed.
@@ -99,11 +99,13 @@ public sealed class SdfMeshGeometryBuilder(bool dynamic) {
 
     // The group's own slot, -1 for a group in world space.
     private int m_ownSlot = -1;
+
     // The operands the instance being appended declares, each slot with the reach of its cutters from the slot's origin
     // in that slot's units; null under none.
     private Dictionary<int, float>? m_instanceOperands;
     // Each operand slot the appended instructions read, with its cutters' reach, until AppendOperands keys its pose.
     private SortedDictionary<int, float>? m_operandReads;
+
     // Each operand AppendOperands keyed: its slot, and the steps and rounded pose its geometry hashed.
     private int[] m_operandSlots = [];
     private OperandKey[] m_operandKeys = [];
@@ -136,7 +138,7 @@ public sealed class SdfMeshGeometryBuilder(bool dynamic) {
 
         foreach (var (slot, reach) in m_operandReads) {
             var positionSteps = (1f / cell);
-            var orientationSteps = Math.Clamp(value: ((2f * reach) / cell), min: 1f, max: OrientationSteps);
+            var orientationSteps = Math.Clamp(max: OrientationSteps, min: 1f, value: ((2f * reach) / cell));
             var pose = RelativePose(orientationSteps: orientationSteps, ownSlot: m_ownSlot, positionSteps: positionSteps, slot: slot, transforms: transforms);
             var key = new OperandKey(offset: (slot - m_ownSlot), orientationSteps: orientationSteps, pose: pose, positionSteps: positionSteps);
 
@@ -185,6 +187,7 @@ public sealed class SdfMeshGeometryBuilder(bool dynamic) {
 
         return hash.Value;
     }
+
     /// <summary>Gets each operand slot the geometry keyed (<see cref="AppendOperands"/>), ascending, with its pose in the
     /// group's frame as snapped and the cell its position snapped to.</summary>
     public IEnumerable<(int Slot, DynamicTransform Pose, float Cell)> Operands {
@@ -196,6 +199,7 @@ public sealed class SdfMeshGeometryBuilder(bool dynamic) {
             }
         }
     }
+
     /// <summary>Fixes the geometry and form appended so far, which <see cref="Geometry"/> and <see cref="Form"/> then
     /// answer, and hands the hashers they were taken with to the builders made after it. Nothing is appended after it;
     /// a second call does nothing.</summary>
@@ -218,7 +222,7 @@ public sealed class SdfMeshGeometryBuilder(bool dynamic) {
         var outstanding = Interlocked.Increment(location: ref OutstandingHashers);
 
         for (var most = Volatile.Read(location: ref MostOutstandingHashers); (outstanding > most); most = Volatile.Read(location: ref MostOutstandingHashers)) {
-            if (Interlocked.CompareExchange(location1: ref MostOutstandingHashers, value: outstanding, comparand: most) == most) { break; }
+            if (Interlocked.CompareExchange(comparand: most, location1: ref MostOutstandingHashers, value: outstanding) == most) { break; }
         }
         if (SpareHashers.TryDequeue(result: out var hasher)) {
             _ = Interlocked.Decrement(location: ref SpareHasherCount);
@@ -259,8 +263,8 @@ public sealed class SdfMeshGeometryBuilder(bool dynamic) {
     public IReadOnlyList<int> Materials => m_materials;
     /// <summary>Gets whether every point of the geometry's field reads one of <see cref="Materials"/>: no shape was
     /// appended from the world's segments (<see cref="AppendInstruction"/>), whose materials the geometry does not number,
-    /// and no render warp adds a cell's stride to the materials after it (a polar repeat's, a wallpaper fold's or a cell
-    /// jitter's, which carry the stride in their material).</summary>
+    /// and no unhandled render warp adds an unrecorded stride to the materials after it (instances' polar repeats,
+    /// wallpaper folds and cell jitters close all reachable variant materials into <see cref="Materials"/>).</summary>
     public bool MaterialsClosed => !m_materialsOpen;
     /// <summary>Gets each slot the appended instructions read, with its pose in the group's frame and its lanes as the
     /// geometry hashed them, rounded: the group's own slot at the identity, any other slot where it stood in the frame the
@@ -413,22 +417,47 @@ public sealed class SdfMeshGeometryBuilder(bool dynamic) {
             }
         }
 
+        var recolor = new PositionalRecolorReach();
+
         for (var index = range.First; (index < range.End); index++) {
             var instruction = program.Instructions[index];
 
+            recolor.Advance(instruction: in instruction);
             if (instruction.Op == SdfOp.ShapeBlend) {
                 var material = ((int)instruction.Material);
-                var place = m_materials.IndexOf(item: material);
+                var place = RegisterMaterial(material: material);
+                var variants = recolor.VariantsOf(shape: in instruction);
 
-                if (place < 0) {
-                    place = m_materials.Count;
-                    m_materials.Add(item: material);
+                for (var step = 1L; (step <= variants); step++) {
+                    var variantPlace = RegisterMaterial(material: checked((int)(material + (step * recolor.Stride))));
+
+                    Hash(fact: Fact.MaterialVariant, source: MemoryMarshal.AsBytes(span: new ReadOnlySpan<int>(reference: in variantPlace)));
                 }
                 instruction = (instruction with { Material = ((uint)place) });
             }
-            Append(index: index, instruction: instruction, ownSlot: ownSlot, program: program, sampled: sampled, transforms: transforms);
+            Append(
+                index: index,
+                instruction: instruction,
+                ownSlot: ownSlot,
+                program: program,
+                sampled: sampled,
+                trackOpenMaterials: (instruction.Op is not (SdfOp.CellJitter or SdfOp.RepeatPolar or SdfOp.WallpaperFold)),
+                transforms: transforms
+            );
         }
     }
+
+    private int RegisterMaterial(int material) {
+        var place = m_materials.IndexOf(item: material);
+
+        if (place < 0) {
+            place = m_materials.Count;
+            m_materials.Add(item: material);
+        }
+
+        return place;
+    }
+
     /// <summary>Appends the reach a group's box is clamped to: a group whose bound passes the frame's far distance, or the
     /// group of the segments no instance owns, bakes over a box that reach wide, so the same instructions under another
     /// reach mesh another surface.</summary>
@@ -448,7 +477,6 @@ public sealed class SdfMeshGeometryBuilder(bool dynamic) {
     /// units, to the geometry and its form. A group whose rungs are zero appends none.</summary>
     /// <param name="rungs">The rungs.</param>
     public void AppendScaleRungs(int rungs) => Hash(fact: Fact.ScaleRungs, source: MemoryMarshal.AsBytes(span: new ReadOnlySpan<int>(reference: in rungs)));
-
     /// <summary>Appends one instruction of a program as it stands, its material included, with the world-space pose of a
     /// slot it reads.</summary>
     /// <param name="program">The program.</param>
@@ -466,21 +494,23 @@ public sealed class SdfMeshGeometryBuilder(bool dynamic) {
         var instruction = program.Instructions[index];
 
         m_materialsOpen |= (instruction.Op == SdfOp.ShapeBlend);
-        Append(index: index, instruction: instruction, ownSlot: -1, program: program, sampled: sampled, transforms: transforms);
+        Append(index: index, instruction: instruction, ownSlot: -1, program: program, sampled: sampled, trackOpenMaterials: true, transforms: transforms);
     }
 
     // Appends an instruction: a transform into the group's own slot by that role and into another slot with that slot's
     // pose in the group's frame, a lane erosion with the lanes it reads, a side-table entry's values for its offset, and a
     // sampled field's snapshot for its handle.
-    private void Append(SdfProgram program, int index, SdfInstruction instruction, int ownSlot, IReadOnlyList<DynamicTransform> transforms, SdfSampledSet sampled) {
+    private void Append(SdfProgram program, int index, SdfInstruction instruction, int ownSlot, IReadOnlyList<DynamicTransform> transforms, SdfSampledSet sampled, bool trackOpenMaterials = true) {
         // A glyph's instruction holds its cell's UVs; the pixels under them are the program's one bound atlas, keyed once a
         // group by their content, and so is the stroke the bake's lettering stroke rule takes its glyphs to have.
         var resources = SdfFieldOps.ResourcesOf(instruction: instruction);
 
-        m_materialsOpen |= SdfFieldOps.TexturesMaterials(instruction: instruction);
+        if (trackOpenMaterials) {
+            m_materialsOpen |= SdfFieldOps.TexturesMaterials(instruction: instruction);
+        }
 
         if ((instruction.Op == SdfOp.ShapeBlend) && (program.ShapeStepScaleAt(instructionIndex: index) is < 1f and var scale)) {
-            Hash(fact: Fact.ShapeStepScale, source: MemoryMarshal.AsBytes(new ReadOnlySpan<float>(in scale)));
+            Hash(fact: Fact.ShapeStepScale, source: MemoryMarshal.AsBytes(span: new ReadOnlySpan<float>(reference: in scale)));
         }
         if (((resources & SdfFieldResource.GlyphAtlas) != 0) && !ContainsGlyph) {
             var atlas = program.GlyphAtlas;
@@ -644,6 +674,7 @@ public sealed class SdfMeshGeometryBuilder(bool dynamic) {
         GlyphStroke,
         ShapeStepScale,
         ScaleRungs,
+        MaterialVariant,
     }
     // An operand's key as the bytes the geometry hashes: its slot's offset from the group's own, the steps its pose
     // rounds to, and that pose rounded.

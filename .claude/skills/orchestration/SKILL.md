@@ -268,7 +268,7 @@ waiting on it.
   untrustworthy readings is added to what the report records, never to a note.
 - **Every lane's claims are checked against the code, whatever its family.** The lead reads them at
   landing and checks them in the batch pass. A brief fits the work to the lane's environment
-  ([the roster](#select-models-and-route-findings)), not to a past verdict.
+  ([the roster](references/models.md#the-claude-roster)), not to a past verdict.
 - **Batch, including unrelated areas.** Several lanes work independent areas at once and the lead
   verifies them together, which also shows breakage in partner systems
   ([decision](../../../docs/decisions/engine-design.md#the-debug-world-is-the-engines-instrument)).
@@ -358,633 +358,63 @@ is routed: filed in its owning packet, sent to a running lane, or dismissed with
 merge report. "Pre-existing" is never that reason (AGENTS.md): a defect a lane reports as older
 than its change is routed exactly as a new one is.
 
-**Worktrees.** Keep a merged lane's worktree until its invariant review, if it has one, is back: most
-review highs go back to the lane that wrote the code, which resumes in place (`SendMessage`) with its
-context. Prune after the review's findings are routed, and delete the lane branch once its fix round
-is merged. `puck worktree-report --into <integration branch>`
-([reference](../../../docs/reference/cli.md#puck-worktree-reportremoval-report)) lists each local branch
-and worktree with whether its work landed and what blocks its removal; it changes nothing. Never
-remove a worktree a running review or lane still reads, and never chain a removal after its merge in
-one command: remove it only after its merge commit exists.
-
-**The batch's proof.** The sweep (`puck sweep --tour --baseline <previous report.json>`,
-[CLI reference](../../../docs/reference/cli.md#puck-sweepthe-debug-worlds-sweep)) is the batch's proof
-when the debug world is validated
-([decision](../../../docs/decisions/engine-design.md#the-debug-world-is-the-engines-instrument)). Its
-only plan, `worlds/debug/sweep.json`, runs the debug world's tools and `worlds/debug/*-tests.puck`
-scenarios, many with basis `"debug"`, so `--world <gallery root>` does not make it a gallery sweep:
-until a gallery plan exists the sweep does not run, and the batch's proof is the headless boot, the
-windowed boots and the gallery-based test worlds. The full replay of those test worlds is the next
-heavy job after a batch lands, never beside another heavy job and never a condition of landing (the
-owner's ruling: the point is efficiency); what it finds is ordinary work for the next lane.
-
-**The queue.** The open items are the batches' queue
-([work packets](../../../docs/plans/open-items.md#work-packets)):
-
-- each batch's lanes take the top packets of [Next](../../../docs/plans/open-items.md#next), one packet
-  a lane, any high finding first;
-- the lead re-ranks Next at each batch by payoff, folding in what landed and what the batch's checks
-  and reviews found, and checks at each landing that the top of Next has lanes on it;
-- a finished packet or sub-point is deleted, not ticked, once its durable fact is in its owning home
-  (AGENTS.md rule 9);
-- a programme's phase-scale work stays in its plan's open items, and a packet points at it.
-
-**Pushed history.** A pushed commit is never amended: force-pushing is the owner's on every branch,
-so a fix goes in a new commit. A hotfix cherry-picked onto `main` builds `Puck.slnx` in Release in
-its worktree before it is pushed, because it can name a helper only the integration branch has, and
-CI's payload build compiles every project.
+**After the merge.** Worktree pruning, the batch's proof, the queue and pushed history are in
+[landing.md](references/landing.md#after-the-merge-worktrees-the-batchs-proof-the-queue-and-pushed-history).
 
 ### A look change at landing
 
-The visual bar and the probe rule are AGENTS.md's ("The bars", "Puck's purpose");
-[verification](../verification/SKILL.md#a-look-change) holds how a look is read from the world.
-
-- The lead reads a lane's captures and sends a milestone or a doubtful case to `look-critic` when
-  fresh eyes pay, at most twice per creation per wave. While the owner pairs on a place's looks, the
-  owner is its critic and no `look-critic` round runs for it (the owner's ruling); the pair loop is
-  [gallery pair sessions](../../../docs/plans/iteration/gallery-pair.md).
-- A change is judged on what it owns: a failure the critic attributes to a filed world-wide item (the
-  night lighting, a backend colour defect, another creation's defect) holds that item, not the
-  change, once the lead has checked the attribution and the item has a lane or a packet line. An
-  engine gap is never only filed.
-- The lead never shows the owner a result it knows fails, and never frames one as progress with
-  caveats.
-- At the close of every session that touched a place, and at least once per milestone across places,
-  the lead publishes current captures beside their reference panels with the critic's verdicts and
-  queues a look lane for the worst place. Every bulk window also takes a few captures focused on
-  something chosen at random; each flaw goes to the visual bar packet or a running look lane.
-- A look lane gets geometry right on `puck mesh preview` (seconds, no GPU) before the lead's windowed
-  slot, which then serves lamps, palette, motion and lighting only. A creation whose parts live in
-  separate documents is split into lanes by document. A creation with no reference sheet gets one
-  first, as a durable doc with its proportions, per-view silhouette targets and cited sources.
-- A finding capture names its settle state (AGENTS.md: a capture before settling is partial and
-  carries no verdict).
+How the lead judges a look at landing: the critic's rounds, what a change owns, the session-close
+captures and the look lane's order of work are in
+[landing.md](references/landing.md#a-look-change-at-landing).
 
 ### The main checkout
 
-The main checkout tracks the integration branch (the owner's ruling). Claude Code loads
-`.claude/agents/`, hooks and unscoped skills from the project root, the main checkout, so a lane runs
-whatever agent definitions and skills the main checkout holds. After each push of the integration
-branch the lead fast-forwards the main checkout's branch to it: leave the worktree with
-`ExitWorktree` (`keep`), confirm the main checkout is clean, run
-`git merge --ff-only <integration branch>` there, and return with `EnterWorktree` (`path`). The main
-checkout keeps its own branch name, because the lead's worktree has the integration branch checked
-out; it never carries work of its own.
-
-Before each fan-out, and after each fast-forward, run
-`puck agents provenance --project-root <the session's project root>` from the lead's checkout
-([CLI reference](../../../docs/reference/cli.md#puck-agents-linknative-skill-discovery)). It compares
-`.claude/agents`, `.claude/skills`, `.claude/hooks`, `.claude/settings.json` and `AGENTS.md` across
-the lead's checkout, the project root and the main checkout, and exits 1 naming each differing path.
-On a mismatch the lead dispatches nothing until the main checkout is fast-forwarded or the session
-restarts from the integration checkout. The SessionStart hook runs the same check. A session rooted
-at the main checkout lists a worktree's skills only as directory-scoped variants
-(`.claude/worktrees/lead-next:orchestration`), and the bare name loads the main checkout's copy.
+The main checkout tracks the integration branch and the lead fast-forwards it after each push;
+`puck agents provenance` shows a mismatch before a fan-out. The procedure is in
+[landing.md](references/landing.md#the-main-checkout).
 
 ### Coding lanes and the integration lane
 
-Heavy verification runs in one place, one job at a time: concurrent whole-solution builds exhaust a
-machine's memory (the owner's direction).
-
-- **Coding lanes.** Within AGENTS.md's cap, the lead watches measured load (available memory, commit
-  charge, CPU, live compilers and Worlds) and holds the next start when memory runs low. Admission
-  holds every heavy and World start to commit headroom by itself
-  ([verification](../verification/SKILL.md#what-uses-the-gpu),
-  [admission](../../../docs/reference/cli.md#puck-host-loadadmission-lines-for-the-machine)), and
-  `puck host load` explains a refusal numerically.
-- **Reaping.** Claude Code reaps background jobs when memory runs critically low. The lead saves a
-  reaped lane's tree as a WIP commit, removes the cause and restarts it with a continuation note. A
-  second reap of the same lane stops it; it goes into its packet with what was running.
-- **The integration lane** (or the lead acting as it) takes ready branches in the order the lead
-  names, batches unrelated changes on purpose, merges each batch onto its own staging branch, and
-  resolves generated-file conflicts by running their generators ([below](#launch-capabilities)). It
-  runs once, on the merged result, the builds and suites [the merge touched](#land-in-batches) and
-  the workloads the batch's changes declare, reports green or red per batch, and splits a red batch
-  to find the culprit. The lead fast-forwards the integration branch to each green staging head and
-  decides any conflict that needs judgement.
-- **Counters per batch.** Busy timings hide regressions and inflate gains, so every batch that
-  touches the World compares load-independent per-tick counters (body advances, contact queries,
-  rules evaluations, draw records changed) against the previous tip's. While the debug world is not
-  validated, the lead reads `world.counters physics` and `world.counters state` from a headless boot
-  of a gallery root at this tip and at the previous one (`puck sweep --no-scenarios` would run the
-  debug world's tools). It also compares the frame thread's allocated bytes per iteration from
-  `host.frames` on the same boots. It reports every counter that moved more than 10%, naming the lane
-  that owns each move, and bisects a jump over the batch. A sweep report stores each signal's rule
-  colour (`status`) apart from its baseline comparison (`comparison`), so a tip report taken with or
-  without `--baseline` serves equally; the lead keeps the tip's report under the main checkout's
-  ignored scratch directory (a `tip-sweep` folder) while the sweep runs.
-- **Boot before pushing.** Before pushing a batch whose merges change code a World runs (the
-  authority, the schema, rules, state, search, input), the lead boots its tip headless once from its
-  own shell and asks it `body.where`; a failed boot is bisected over the batch. A compile proves the
-  document, not the boot. A batch that touches GPU or rendering code also gets a short windowed boot
-  on Direct3D 12 (with `--debug-layers`) and on Vulkan, which never holds a push back (the owner's
-  ruling): the lead pushes after every few merges as its backup, and that boot runs on the pushed tip.
-  A clean stderr is not a clean boot: the boot also waits for bakes, searches the bake log for
-  `empty=` groups, and takes a still in the gallery.
-- **Mesh equality is a narrow tool**, evidence only for a change meant to change nothing (AGENTS.md
-  rule 4).
-- **A lease protocol change is a fleet event.** Lease, admission and GPU-classification files are
-  shared by every CLI copy on the machine, so a change to their meaning raises `CliLease.Protocol`.
-  The lead lands it promptly, then tells every lane to merge the tip and rebuild its CLI copy; a copy
-  below the lease root's recorded protocol refuses to queue. The lane that raises the protocol never
-  runs its own CLI's leased verbs on the shared lease root before it lands (the first run stamps the
-  root and refuses every other copy); its brief says so, and it proves the change with laws over a
-  private lease directory.
-- **The lead's own binaries.** Run every lead verb from a CLI built at the tip, and reinstall the
-  global `puck` tool ([publishing](../../../docs/reference/cli.md#publishing)) once `puck --version`
-  warns that it is stale. A single-project `Puck.World` build carries no SPIR-V, so a Vulkan boot
-  follows a solution build or `-p:PuckShaderSpirvEnabled=true`; the Direct3D 12 backend is named
-  `directx`.
-- **Workflows are a standing permission (the owner's ruling)** within the lane cap: the lead runs the
-  Workflow tool whenever one pays for itself (a pipeline of write then verify), without asking. Its
-  agents count toward the cap. A wider fan-out (a wave, parallel reviews or research) waits for the
-  owner to ask for one, and a follow-on wave much larger than the last is stated to the owner in one
-  sentence, with its cost, before it launches. A workflow agent does not take its agent type's
-  `isolation`, so every writing agent passes `isolation: 'worktree'` in its `agent()` options (one
-  without it edited and switched branches in the lead's main checkout), and its prompt asks for the
-  full deliverable in its return value.
-- **A wave** fans many small fixes out as writers and one integrator: a scout pass inventories, the
-  lead triages into file-disjoint batches (each names its items, the files it may touch, and which
-  batch alone owns the shared generated files), the writers build only what they touched, and one
-  integration agent merges every writer branch and validates once. Write the triage under
-  `.claude/scratch/` before launching writers, because a Workflow resumes only within its session. A
-  scout that runs `puck` verbs uses a CLI built from the head it inventories.
-
-Gates, parity, canaries and counters checks run when the owner asks for a qualification, on the head
-the owner names. Investigating a failure is a lane of its own.
-[Verification](../verification/SKILL.md#what-uses-the-gpu) holds GPU grants, lease acquisition, time
-boxes and flake handling.
+Heavy verification runs in one place, one job at a time. Coding-lane admission and reaping, the
+integration lane, per-batch counters, the boot before pushing, a lease protocol change as a fleet
+event, the lead's own binaries, workflows and waves are in
+[landing.md](references/landing.md#coding-lanes-and-the-integration-lane).
 
 ### Launch capabilities
 
-The table describes configured capabilities and known launch behaviour; a grant is not proof a
-command succeeded, so record runtime probes in the landing commit. The partner machines have only
-Claude.
-
-| Launch | Network | Git writes | Push | GPU | MCP | Hooks | Skills |
-|---|---|---|---|---|---|---|---|
-| Claude worktree agent | Harness permissions | Own-branch commits; own-tree isolation | Refused | None for a lane | Shared `puck` server | Project registration | `.claude/skills` |
-| Antigravity `agy -p` | Web search (summaries) only; no page reader, no terminal network | Own-branch commits | Refused by git-safety | None for a lane | Workspace plugin registration (server `puck_operator`) | `.agents/hooks.json`; hooks start in `.agents/` | `.agents/skills.json` |
-| Native `codex exec` | Configured on | Own-branch commits; checkout and common Git directory granted by profile | Refused for a lane | None for a lane | Project `puck` registration | Current definitions trusted through `/hooks` | `.agents/skills` link |
-| Codex companion `task --write` | Sandbox has no network | `workspace-write` excludes Git; lead commits | Refused | No sandbox GPU | Project `puck` registration | Same per-user trust, on supported tool paths | Same link |
-
-Codex and Antigravity resolve hooks, skills and rules from the worktree they run in, so before
-handing an old branch to any lane the lead merges the integration tip into it, leaving conflicts for
-the lane. Claude Code runs the main session's `${CLAUDE_PROJECT_DIR}/.claude/hooks` for every
-worktree agent, whatever the agent's branch holds.
-
-The lead drives Worlds through the `puck` MCP tools (`puck_world_start`, `puck_exec`,
-`puck_world_stop`): they take the GPU lease for a windowed World, tie its lifetime to the session,
-and need no stdin script. A lane starts no World; it may read and capture the live World through the
-same server.
-
-The lead's local agents can build on an unpushed lane head, so a dependent lane starts there before
-the first lands; merge the landed head into it afterwards. Partners cannot see unpushed lanes: when a
-partner designs against code that exists only on the lead's machine, send it those lanes' contracts
-and answer its contract questions from the local code.
-
-The lead runs any merge an agent is denied. Agents resolve conflicts in generated files by running
-their generators, never by hand-merging: the world schemas, the portal's TypeScript, the model table
-and the name registry (`puck schema --bootstrap`, one run for all four), the vocabulary page
-(`puck vocabulary`), the console verb catalog (`puck verbs`, which boots a headless and a windowed
-World over the gallery root, so a lane with a conflicted catalog asks the lead for it) and
-`packages.lock.json` (`puck locks`). Work reaches `main` only under AGENTS.md's standing exception or
-when the owner asks, never on a lane's request
-([lane branch procedures](references/lane-work.md#branches-commits-and-pushes)).
+What each launch route (Claude worktree agent, `agy -p`, `codex exec`, the Codex companion) can do,
+how generated-file conflicts are resolved and which merges the lead runs are in
+[lane-launch.md](references/lane-launch.md#launch-capabilities).
 
 ### Antigravity lanes
 
-AGENTS.md sets Antigravity's place beside Claude's agents and Codex. Its models are
-[below](#the-antigravity-models).
-
-- **Launch.** `agy -p "$(cat <brief>)" --model <slug> --effort <level> --settings
-  '{"enableTerminalSandbox":false}' --output-format stream-json`, from a worktree the lead creates
-  at `.claude/worktrees/<lane>`, as for any lane, writing to the lane log. With the terminal sandbox on no lane
-  can build ([contributing](../../../docs/development/contributing.md#antigravity-user-settings)). Pass
-  no `--mode`: headless flag validation rejects `--mode auto` before sign-in, and the user-level
-  `agentMode: "auto"` applies afterwards. Set `DOTNET_CLI_TELEMETRY_OPTOUT=1`, since `dotnet` can die
-  reading its telemetry device id. The launch goes in a reviewed script file that takes the lane,
-  worktree, model and effort as arguments, because the worktree guard cannot read a
-  `"$(cat <brief>)"` argument statically.
-- **The owner's own session.** The lead can send a turn into the owner's open interactive Antigravity
-  conversation, which the owner keeps open to watch the work (the owner's ruling): find its id with
-  `agy conversations list` (status `active`), then run
-  `agy --conversation <id> --print-timeout 60m -p "<message>"` (the timeout is a duration with its unit;
-  a bare `3600` is refused). The `-p` goes last, because `-p`
-  takes the next argument as its prompt. The reply comes back on stdout. The session's own context
-  carries over, so it suits continuing work it already holds; it counts as a non-Claude lane on this
-  machine.
-- **Builds run outside the sandbox.** On Windows the terminal sandbox runs in every headless run,
-  whatever `enableTerminalSandbox` says (auto mode turns it on), and inside it `dotnet` can neither
-  write `obj/` nor read the user's NuGet.Config. A command an allow rule matches runs outside the
-  sandbox without a prompt, but on Windows only `command(*)` matches
-  ([antigravity-cli#619](https://github.com/google-antigravity/antigravity-cli/issues/619)), so the
-  user settings carry it ([contributing](../../../docs/development/contributing.md#antigravity-user-settings)).
-  Without it every build falls to a sandbox-bypass request that the CLI's safety monitor allows or
-  refuses unpredictably, and a refusal's text tells the lane to stop with its work uncommitted. So
-  every Antigravity coding brief says to run builds and tests with `BypassSandbox: true`, and to
-  commit as it goes. An Antigravity lane may boot a World when its work needs one (the owner's
-  ruling): the workspace plugin gives it the `puck_operator` tools (`puck_world_start` with its
-  worktree as `checkout`, `puck_exec`, `puck_world_stop`), headless unless the brief grants a GPU
-  leg, and a probe lane booted and stopped the rules lab that way with no refusal.
-- **The log.** `stream-json` writes one NDJSON line per step, so `puck lanes` sees progress through a
-  long read phase. The final `result` event's `response` is the hand-back (in PowerShell,
-  `Get-Content <log> | Where-Object { $_ -match '"event":"result"' } | ConvertFrom-Json |
-  ForEach-Object { $_.result.response }`). A coding brief asks for a short edit plan written to the
-  worktree in its first steps, then edits. The lead counts edit tool calls in the log and applies
-  the Antigravity stall threshold ([no bad loops](#no-bad-loops)).
-  A run can also stall with its process alive and its log empty, so the lead watches the worktree for
-  writes.
-- **Commands.** Auto mode ignores the ask list; git-safety refuses pushes and shared-state Git
-  operations. A headless run executes only commands its user-level allow list names; the
-  owner-approved list allows every command
-  ([contributing](../../../docs/development/contributing.md#antigravity-user-settings)), and on a
-  machine whose list is narrower the run auto-denies the rest and ends with no output, so a brief that
-  deletes files there says to use `git rm`. A headless run also ends when the agent goes idle waiting
-  on a background task of its own, leaving its edits uncommitted, so a brief tells it to build in the
-  foreground.
-- **Files.** Reading outside the workspace is auto-denied in headless mode, so the lead copies any
-  shared brief, findings or facts into the lane's worktree, and the brief names workspace-relative
-  paths only. The lead pre-builds the lane's CLI, copies it to `<worktree>/.tmp/puck-cli/` and names
-  that path in the brief. A findings-only lane writes its file under its worktree's `.claude/scratch/`
-  and leaves it uncommitted (a brief that says to commit it gets a force-add the next merge carries
-  into the tree). The lead copies the file out before removing the worktree, because
-  `git worktree remove` deletes ignored files without asking. Shared inputs that live only in ignored
-  scratch are lost to another machine, so while lanes consume them the lead pushes them to a
-  temporary `backup/` branch, deleted once the work lands.
-- **Worlds.** No brief grants an Antigravity lane a World while AGENTS.md holds that a lane boots no
-  World; whether the owner's earlier agreement to grant renderer lanes one returns is the owner's
-  call. Should it return, the brief says to read each `puck_operator` tool's input schema
-  (`<appDataDir>/mcp/puck_operator/<toolName>.json`) before its first `call_mcp_tool`, to pass `world`
-  on every call, and to wait for a start with `puck_world_start_wait` `timeoutMs` 60000 or more.
-- **Setup.** The home policy is the block contributing records; login and trust material stay local.
-  The workspace plugin exposes the MCP configuration because a bare `.agents/mcp_config.json` is not
-  a discovery root.
+The rules a brief for an Antigravity lane carries are in
+[lane-launch.md](references/lane-launch.md#antigravity-lanes); the launch itself is in
+[the partner launch reference](references/partner-launch.md#antigravity-lanes).
 
 ### Codex lanes
 
-A Codex coding lane is native `codex exec`, never the companion's `task` helper, whose sandbox cannot
-write Git ([review-passes](../review-passes/SKILL.md#before-launching) holds the companion's use for a
-review-and-fix pass). Its models are [below](#codex-models).
-
-- **Launch.** Build and copy the lane's CLI as
-  [verification](../verification/SKILL.md#run-verbs-from-your-own-cli-copy) describes and run
-  `dotnet <lane>-cli/Puck.Cli.dll agents link` in the worktree the lead created for it. Then launch
-  `codex exec --cd <worktree> -m <model> -c model_reasoning_effort='"<effort>"' "$(cat <brief>)" < /dev/null`
-  from a reviewed script file, keeping the output in a lane-named log. Without `< /dev/null` a
-  background launch can stop at "Reading additional input from stdin..." and never start.
-- **Permissions.** A native lane commits directly; git-safety and git.rules guard shared state.
-  Linked worktrees need a grant to their common Git directory and the main checkout's shared lease
-  directory; discover them rather than assuming one machine's paths. An untrusted Codex hook is
-  skipped: review and trust each current definition, and re-review changed ones
-  ([machine setup](../../../docs/development/contributing.md#setting-up-a-machine)). A worktree another
-  agent created can deny a Codex lane its `.git/worktrees/<name>` writes, so the lead creates it. A
-  resumed Codex session keeps its launch sandbox: after changing permissions, start a fresh
-  continuation instead of `--resume-last`.
-- **World tools.** A lane that needs the `puck` tools launches without `--sandbox` or with
-  `--sandbox workspace-write`; under `--sandbox read-only` it sees no `mcp__puck__*` tools. The
-  repository's `.codex/config.toml` starts the same `puck` MCP launcher.
-- **Decide design questions in the brief.** Codex lanes have stopped with `Brief: … blocked: how
-  should …` on design questions. When a step's next move is an invariant-bearing design, the lead
-  decides it in the brief (the rule, the invariant and its one door) or routes the design step to a
-  Claude judgement lane; a second design-question stop in the same area changes the family.
-- **Word a review brief for what it is.** Codex's safety filter can refuse a brief framed as an
-  "adversarial security review" that asks it to "attack" a change, and can end a session that builds
-  attack probes. A review of Puck's own access-control or disclosure code is a correctness review:
-  say what the code intends, ask whether it does it, keep "attack" and "exploit" out, and ask for the
-  findings file to be written as it goes. A session the filter ends hands its probes and log to a
-  Claude lane rather than a rerun.
-- **Capacity and stopping.** A run that ends `Selected model is at capacity` is retried once a few
-  minutes later, then goes to Antigravity. Stopping a Codex lane means stopping its `codex.exe`
-  process tree and the builds it started; stopping the background task that launched it leaves them
-  running.
-- The owner's own Codex Desktop thread holds a writer lock while it is open, so the lead never resumes
-  it with `codex exec resume`; the lead and that thread talk through the owner or a file both read.
+A Codex coding lane is native `codex exec`, never the companion's `task` helper. The rules a brief
+carries are in [lane-launch.md](references/lane-launch.md#codex-lanes).
 
 ## Schedule machines
 
-The GPU, the machine's commit and quiet time are one shared resource, and the lead schedules the
-whole rather than letting each lane take it (the owner's direction): otherwise the same expensive
-boots, bakes and timings run once per lane and collide.
-
-- **One GPU leg per GPU at a time.** A second GPU leg waits or goes to another GPU. CPU work, builds
-  included, runs beside it: a correctness leg's verdict does not depend on load, and a leg that times
-  out under load is re-run once alone and reported as a flake
-  ([verification](../verification/SKILL.md#flake-or-failure)). Booting a windowed `Puck.World` is a
-  GPU leg even when only its startup is measured; a headless one is not. A wrong value under load is
-  a failure whatever ran beside it, and deliberate CPU contention (a burner for a flake proof) is CPU
-  work like any other.
-- **Allocate by fixed capability** (CPU class, GPU, RAM, OS, network), mapped once and checked every
-  turn. Free-memory and free-disk snapshots fluctuate and do not define a machine's capability.
-- **Read lease pressure** with `puck lease list` (each of build, gpu and heavy with its holder, lane
-  and hold time, then its queue in admission order) before starting a GPU or heavy leg and while
-  draining for a window, and `puck lanes` for the same queues per lane. The lease's holder is the one
-  record of who owns the GPU; a GPU that looks idle is not a grant.
-- **The lead's GPU legs are batched and short.** One warm boot on the integration head checks several
-  lanes' verification requests. `puck lease gpu` shares its slots between windowed Worlds while host
-  admission covers each one's measured need and video memory is not full; a timing leg takes the
-  lease `--exclusive`. A windowed leg is a boot, the place a request names, a presented burst while
-  moving and the counters, then the World stops; two backends are two short runs. A windowed World
-  holds a large share of memory within a minute of boot (`host.memory` reads it), so tune on a
-  headless World. The lead's verification window outranks lane legs, and a red result goes back to
-  the lane that owns it. A check that needs the owner present (their hardware, their eyes on a
-  window) goes ahead of the GPU queue for a minute or two, and any timing it overlapped is
-  discounted.
-- **The benchmark runs once per batch** on the merged tip, never once per lane
-  ([what the lead runs](../../../docs/plans/benchmark.md#what-the-lead-runs)). The standing set
-  (`puck benchmark` with no `--world` or `--route`) plays the debug world, so it waits while the
-  debug world is not validated. The gallery root has no `routes` row yet, so the batch plays a lab's
-  own route, such as `puck lease quiet --wait 600 -- puck benchmark --world
-  worlds/debug/labs/tree.puck --route tree-walk` (the tunnel lab's `tunnel-walk` and the climbing
-  lab's `climb-wall` are the others). Its report is the reading for what it ran and no more: every
-  frame-bar verdict names the device, size, topology and route, and the legs it lists unrun with
-  their reasons. A landing never waits for it.
-- **Fix the scheduler before working around it.** An admission, lease or harness defect that stalls
-  work is a top fix, briefed the day it is found, never a wait every lane absorbs.
-- **Measure the process as the engine is measured.** At each window, record in the window's commit
-  message each lane's wall time, its time blocked on a lease or admission, and the time from its
-  hand-back to its landing. A change to this process is an experiment with a success line set in
-  advance (lanes landed per day, hand-back to landing, lane-hours lost to waiting), kept only if it
-  wins.
-
-**Settle windows** clear the machine for timing, scheduled by state, not the clock. Timings are owed,
-not skipped: while lanes keep the machine busy every wall-clock reading is indicative, and the lead
-keeps a list of the quiet-window readings owed. When to weave a window in is the lead's call alone,
-never an owner question (the owner's ruling).
-
-- **Trigger:** a wave of related lanes has landed, a decision waits on a measurement, or a few hours
-  have passed. Never wait for the machine to go quiet on its own.
-- **Size it to the decision.** A binary bar (a cold bake against its forcing figure) needs one or two
-  samples of the candidate, not A/B pairs; a per-pass GPU question is a same-World lever toggle read
-  from `world.gpu-timing` at a few stops, which needs only the GPU lease; the full quiet A/B window is
-  for frame-time or CPU timing claims where noise could flip the verdict. A window that would idle the
-  lanes for hours to sharpen a decision already clear is cut. Bounded `--window-seconds` slices keep
-  one window from starving others; they are not a way to overlap lanes.
-- **Drain:** launch no new lanes and let running ones reach a stopping point; their builds queue.
-- **Hold:** `puck lease quiet --holder lead -- <recipe>` takes the build, GPU and heavy leases
-  together and waits for `puck host load` to report idle.
-- **Measure:** one fixed recipe so windows compare. While the debug world is not validated, that is
-  a lab route's benchmark, windowed boots of a gallery root on both backends, and a gallery root's
-  cold bake per backend, plus the measurement of the moment.
-- **Record and release:** the numbers go in the commit message of the change the window measured; the
-  owning plan says only whether its bar is met and what comes next, with no reading, date or SHA.
-  Then the leases return. A reading the window could not take is the lead's to retry or route. A
-  display found off is the one interruption: the lead sends the owner a push notification at once
-  (the owner's ruling).
-- **Sweep the corpus:** a wave's closing window also sweeps the documentation
-  ([keep documents from rotting](../../../docs/development/documentation.md#keep-documents-from-rotting)).
-  1. Run `puck docs links` over every hand-written page.
-  2. Split the corpus into areas, one reader each, and give the least reliable reader's area a second
-     full reader.
-  3. Each reader sorts every page and large section into keep, shrink (with a target size), merge or
-     delete before writing fix findings.
-  4. Every finding is checked against the code by the lead, or by a second reader of another family
-     where one pays and the foundation's no-standing-review ruling allows it.
-  5. One lane applies the result; the lead reviews its diff.
-
-  The report states each area's reader count, because consensus on findings is not coverage of pages.
-
-**The load governor.** On any machine that hosts many agents, `puck host load` samples the machine's
-load and names its state; under a watcher, `puck host load --watch` prints one line per transition
-(`CAPACITY`, `LOADED`, `PRESSURE`, `GPU busy`, `GPU idle`):
-
-- On capacity, admit the next job. Heavy and GPU jobs share the machine by measured headroom
-  ([verification](../verification/SKILL.md#what-uses-the-gpu)); `puck gate` and `puck affected`
-  acquire a heavy slot around each heavy suite, and a run that must not share the machine passes
-  `--exclusive`.
-- On pressure, admit nothing: admission waits rather than letting a running agent be killed. The
-  thresholds scale with the machine and the code is their source of truth (`HostLoadThresholds.For`,
-  [CLI reference](../../../docs/reference/cli.md#puck-host-loadadmission-lines-for-the-machine)).
-- On GPU idle, start the next GPU leg. A device test host counts as GPU work.
-- Lease admission rotates between lanes: the lease goes to the oldest ticket of the lane that held it
-  least recently. A lane is the first word of `--holder` (or `--lane`), so start every holder with
-  its lane's name (`--holder "bars-and-pick timing"`); `puck_world_start` takes the same `holder` and
-  `lane`. A killed waiter leaves a ticket the next waiter drops
-  ([CLI reference](../../../docs/reference/cli.md#puck-leaseshared-machine-work)). CLI copies of
-  different ages can disagree on the scheduling policy and leave a resource unclaimed: stop the old
-  queued caller (`puck lease gpu --help` states the policy).
-
-**Processes.** An agent stops only the processes it started, by the PIDs it recorded at launch, never
-by a command-line pattern: a filter on a common string matches other lanes' builds and tests, which
-then fail with verdicts that are not evidence, and must re-run their failed legs alone. A brief that
-starts background work says to record each PID and stop only those. The lead may stop a hung process
-that belongs to one of this repository's worktrees (the owner's ruling): when `puck lease list` shows
-waiters stuck on "waiting for host capacity" with the lease idle and `puck host load` names an idle
-`start … ready=False` row, the lead stops it, tells the owning lane, and treats the hang as that
-lane's finding.
-
-Every `dotnet build`, `msbuild`, restore, pack and publish passes `-nodeReuse:false`, in every
-family's brief, because a reused MSBuild node outlives the build and holds memory. `dotnet test`
-never takes it ([verification](../verification/SKILL.md#build-before-you-test)).
+One GPU leg per GPU at a time, allocation by fixed capability, lease pressure read with
+`puck lease list`, the benchmark once per batch, settle windows and their recipe, the corpus sweep,
+the load governor and process hygiene are in [machines.md](references/machines.md).
 
 ## Select models and route findings
 
-**Default to the cheapest model that does the job well** (the owner's ruling, after seeing Opus picked by
-default even for parsing). Reading, parsing, searching, tallying, fetching pages, reading logs and captures,
-mechanical edits and specified implementation go to Haiku (`scout`), Sonnet (`implementer`) or the web-fetch
-agent. A partner session follows the same rule. Opus is chosen only for a named reason: an unknown cause, an
-invariant, or a design call. A brief names that reason in its family line, and a lane that turns out simpler
-than its brief is finished on a cheaper model.
-
-**Cheap models first, strong ones for the hard parts, the other families liberally** (the owner's
-ruling): a cheap model (Sonnet `implementer`, Haiku `scout`, Antigravity's Hydrogen) does whatever it
-does well; Opus (`specialist`) and Antigravity's Carbon take the hard coding problems, bugs and the
-work that needs the strongest judgement; Codex and Antigravity are used liberally beside them for
-diagnosis, second opinions and implementation. AGENTS.md sets the lead machine's cap and how its
-non-Claude slots alternate between Codex and Antigravity, and which models are not routed.
-
-Every family implements. Choose the model and effort per lane by the factors that matter for it
-(AGENTS.md, "Models are chosen intelligently, never religiously"), and state the one-line reason in
-the brief:
-
-- how hard and open the work is;
-- what an undetected error costs;
-- cost and speed per task rather than per token;
-- a reviewer from another family than the author;
-- the environment the work needs;
-- measured results on that kind of task.
-
-**A lane's caveat is not a landing condition the lead accepts on the owner's behalf.** When a
-hand-back names a failure mode the change introduces (a rate limit, a cliff, a race), the lead fixes
-it in the same wave or holds the change. A caveat that would break a bar or the hosted world under
-ordinary operation is a defect. A finding is never reclassified to let a lane land: the lead checks a
-reported defect against the current files and rules on it itself, whatever a peer recommends.
-
-**An optimization found is dispatched at once** (AGENTS.md). Every hand-back's Found list and every
-research hunt is read for optimizations the same session, and each goes to a lane before the next
-wave: a specified one (an index rebuilt per call, a hand-rolled helper with a shared home, a copy, an
-allocation in a loop) to a cheap model, batched by area; one whose correctness rests on an invariant
-(GPU retirement, determinism, a cache's invalidation) to Opus, Codex Sol or Antigravity's Neon or
-Carbon. The lead's scratch list holds one only between waves.
-
-**Concept art and other image generation** go to Codex as the primary artist and judge (the owner's
-ruling): its `image_generation` tool makes the images and its verdicts decide which to keep, and a
-Claude partner writes the brief and checks verifiable constraints, overruling only a hard-constraint
-violation. On a machine without Codex, art goes to Antigravity or a Claude lane. A feature that needs
-visual reference gets an art lane beside it, its pack under `docs/game/art/` written before or while
-the feature lane builds. Every panel passes the written audit in
-[concept art review](../../../docs/game/art/README.md#concept-art-review), and the lead reviews every
-panel before merging.
-
-### The Claude roster
-
-Delegating to subagents needs no one's permission. When the owner pairs with the lead, the lead stays
-free for that conversation and subagents do the work. The lead writes briefs, inspects results, merges, runs the verification and reports. Each
-agent under `.claude/agents/` has a description saying what it takes and what it does not, and the
-lead routes by those descriptions; the table holds what they leave out:
-
-| Agent | Model | Effort | Worktree | Preloads |
-|---|---|---|---|---|
-| `scout` | Haiku 5.5 | medium | none | `content-search`, `symbol-analysis` |
-| `implementer` | Sonnet 5.5 | high | own | `delegate` |
-| `reviewer` | Opus 5.5 | high | none | `delegate`, `review-passes`, `content-search`, `symbol-analysis` |
-| `look-critic` | Opus 5.5 | high | none | none |
-| `specialist` | Opus 5.5 | high | own | `delegate` |
-| `principal` | Fable 5.2 | high | own | `delegate` (not routed for now, AGENTS.md) |
-
-- A brief with a known cause or a specified result goes to `implementer` even when it is large;
-  length alone is no reason for a stronger role.
-- The work where the strongest judgement changes the outcome (a design, an architecture, a design
-  review, breaking a spiral, a hard diagnosis) goes to `specialist` at `xhigh` or `max` effort, or to
-  Antigravity's Carbon, and the brief says why.
-- Escalate when quality or progress calls for it: a stalled lane moves to a stronger role or another
-  family, never to a third attempt on the same footing.
-- Spread implementation across `implementer` and the other families so ready work never waits for a free slot, and
-  give the other families specialist work whenever a slot is free (a diagnosis, an invariant-heavy
-  implementation), not only the leftovers.
-
-Pass `effort` on the Agent call to move one lane up or down: `xhigh` for long agentic coding on a hard
-lane, `max` only when correctness outweighs cost. Opus 5.5 and Haiku 5.5 run at `medium` when nothing
-sets an effort, which is why each agent file names one. Pass `model` only to put a role on another
-model.
-
-Writers run in their own worktree (`isolation: worktree`), branched from the lead's HEAD
-(`worktree.baseRef` in `.claude/settings.json`), so their edits never touch the checkout the owner is
-pairing in. A Claude agent writes only inside its own worktree; to continue a branch another lane
-holds, brief the agent to fast-forward its own branch to that branch first. The harness removes a
-Claude lane's worktree the moment it ends, so a document deliverable travels in full in its
-hand-back, and the lead saves it to the main checkout's `.claude/scratch/` on arrival
-([lane work](references/lane-work.md#delegated-work)).
-
-Every agent reaches the live World through the session's `puck` MCP server. That World runs the main
-checkout's build, so a lane's edits run only after the lead merges and reloads, or in a World the lead
-starts for the lane's worktree with `puck_world_start` (`checkout`: the worktree's absolute path; it
-builds that worktree's sources first when needed) and ends with `puck_world_stop`, never with a
-hand-written boot line or a PID kill. The tool passes `--devices none`, its own state directory and
-`--control`, and a `windowed: true` start holds the GPU lease until the World exits. Reads and
-captures of the live World are always allowed; a brief names any live mutation a lane may make. The
-machine belongs to the agents (the owner's ruling): the lead boots a World for a check and stops it
-when the check ends, and leaves one running only when the owner asks to play or pair in it.
-
-### Codex models
-
-Codex runs any model but Astra (`gpt-6.2-astra`, not routed for now, AGENTS.md); Sol (`gpt-6.2-sol`)
-is the default, a peer of `specialist` and `implementer` for implementation, diagnosis,
-invariant-heavy work and review. Pass the model and effort on every launch
-([review-passes](../review-passes/SKILL.md#before-launching)). Sol takes `low` to `max`, defaults to
-`medium`, and refuses `none` and `minimal`. The companion's `--effort` stops at `xhigh`; `max` needs
-`codex exec -c model_reasoning_effort='"max"'`. Raising effort never supplies a missing file, tool or
-permission; fix the brief first.
-
-### The Antigravity models
-
-Antigravity runs Google's Gemini 4 models ([its launch](#antigravity-lanes)). Every launch names its
-model and effort (`--model <slug> --effort <level>`), so the home default never decides a lane;
-`agy models` lists the slugs the signed-in plan offers. Google positions them as follows
-(blog.google's launch posts, and antigravity.google/docs/models for tiers, efforts and the
-Orchestrator):
-
-| Model | Slug stem | Role | Effort |
-|---|---|---|---|
-| Carbon | `gemini-4-carbon` | The frontier model: long-horizon coding, security work, hard diagnosis, a design critic | `low` to `high` |
-| Neon | `gemini-4-neon` | The default, peer of Opus and Sol: implementation, review, a synthesis voice; it costs less than Argon and leads it on Google's published scores | `low` to `xhigh` |
-| Argon | `gemini-4-argon` | The previous default, more efficient per turn than Carbon; use it where a lane's measured record favours it | `low` to `high` |
-| Hydrogen | `gemini-4-hydrogen` | The fast tier, peer of Sonnet: specified implementation, UI prototyping, computer-use and multimodal work | `low` to `xhigh` |
-
-The family is strong at repository issue fixing, app and UI generation, security remediation and
-large-context analysis (about a million tokens through the API; Antigravity's docs give Neon up to
-512K inside the tool).
-
-The Orchestrator models (`gemini-pro-orchestrator-neon`, `gemini-pro-orchestrator` for Carbon,
-`gemini-pro-orchestrator-argon`) keep one agent: the named model plans read-only, Hydrogen edits and
-runs the tests, and control returns to the planner when the executor meets friction. It works
-headless, takes no `--effort`, and fits a lane because it is one agent; Antigravity's parallel modes
-(`/swarm`, subagents, Boost, Teamwork) start sub-agents, which a lane never does, and a brief says so.
-Whether an Orchestrator lane beats a single model on Puck's work is unmeasured, so a lane whose
-measured checkpoint regresses is given a decision there (fix it within a stated budget, or split the
-losing part out and land the rest), and the [stall table](#no-bad-loops) sets how long an Orchestrator
-lane goes without a measured commit.
-
-What its sandbox cannot do is an environment fact; a run's `init` event lists the tools it declares,
-so check it rather than this paragraph. A headless run has web search (`search_web`, summaries naming
-their pages), no terminal network and no GPU. So a brief tells it it may search, copies any page whose
-exact text matters into its workspace (or pairs it with a lane that opens pages), asks it to cite only
-what it opened and quoted and to mark search-summary facts as such, labels hypotheses, and sends cost
-questions with a measurement attached or to the lead. Its reviews have quoted text no revision held,
-so a review brief asks it to paste each quotation from the `view_file` output that showed it, and the
-lead reopens every quotation a finding rests on.
-
-A run that ends `RESOURCE_EXHAUSTED` ("Individual quota reached … Resets in …") stops every
-Antigravity lane on that account within minutes, mid-edit and uncommitted. The lead commits each
-stopped tree as a WIP commit on its lane branch, copies out any findings file, and hands the work to
-another family with the WIP commit and the original brief. A review whose findings file has every
-section is complete as it stands. Relaunch nothing on Antigravity before the named reset, and spread
-a wave across families so one quota cannot stop it all.
-
-### Family balance and review routing
-
-**No model is punished for a few failures (the owner's ruling).** A failure is first read as a
-prompt, setup or assignment problem and fixed there; a family is kept from a kind of work only after
-a long, established record of failing at it. Lessons from incidents are setup fixes and verification
-habits, never standing verdicts, and they are re-tested with a fair, well-briefed assignment of the
-same kind compared against the other families. Several models on one idea are valuable even when one
-writes poor code: divergent proposals, a third critic on a design, a large-context read of a whole
-subsystem, a second synthesis voice. Every family's citations, `file:line` claims and cost claims are
-checked by another reader before a plan relies on them.
-
-Judge the family balance lane by lane. It is not a quota and not a reason to reassign work under way,
-and owner steering adjusts judgement without hardening into a rule. At each batch, ask whether its
-Antigravity-fit work (portal or UI work, a synthesis voice, the reviews and audits that run) went to
-Antigravity, and name the reason when it did not.
-
-The lead rules on what a review raises: a scoped fix, an open item in its
-[work packet](../../../docs/plans/open-items.md#work-packets) with a severity and one owner, or a
-dismissal with its reason. There is no second round. A pushed branch can be reviewed from any
-machine's session; a local-only lane needs the lead's own slots, so when they are full, reviews of
-pushed branches go to partners.
+Default to the cheapest model that does the job well, and state the one-line reason in the brief.
+The factors, the Claude roster (`scout`, `implementer`, `reviewer`, `look-critic`, `specialist`,
+`principal`), the Codex and Antigravity models, family balance and how the lead rules on what a
+review raises are in [models.md](references/models.md); the roster is under
+[the Claude roster](references/models.md#the-claude-roster).
 
 ## Audit the process before the owner does
 
-The lead's job is throughput of landed, correct code; a process defect the owner has to point out is
-a lead failure. Measure what the owner cares about, not machine load alone:
-
-- time from a lane's last commit to its landing on the integration branch;
-- lane slots not implementing right now;
-- each family's implementation and review turns in the current wave (a reading, not a quota);
-- the board's age against the newest lane change.
-
-Read lane state with `puck lanes` ([reference](../../../docs/reference/cli.md#puck-lanesone-line-per-worktree)),
-never an ad hoc scan of the worktrees: one line per worktree with its commits ahead, changed files,
-last commit, newest write, log exit, lease state and a `STALL` mark. Run `puck lanes --watch 0`
-(until cancelled; a timed watch ends and misses later finishes) as the one background monitor: it
-prints only a lane finishing, stalling or resuming, a lease changing, or a lane appearing or leaving.
-Re-arm it only after the previous watcher has ended or been stopped (`TaskStop`), and still run
-`puck lanes` for `done` rows at every hand-back and before every status report. A findings-only
-lane's launch writes `<worktree>/.claude/scratch/<lane>.task` holding `mode: findings-only` and
-`report: <its findings path>`, so `puck lanes` judges it by its log and report, and tells a delivered
-report (`reported`) from a process that exited without one (`exited`). A review that writes findings
-as it goes reads as `reported` before it ends, so act on its file only after its process has exited.
-
-Arm the recurring audit as a background monitor, which reports while the lead is busy; a session
-cron fires only when the lead is idle and misses the drift it exists for. On each audit, act on what
-degraded in the same turn: a ready lane waiting more than an hour for a batch, an idle slot with
-ready work, a lane held for anything but the next batch, a stalled lane, or a stale board.
-
-When an owner correction reveals a process rule, change the skill that drives the behaviour (this
-one, `review-passes`, `verification`, `delegate`) in the same turn. Generalize it first (the owner's
-ruling): name the behaviour the correction points at, write the principle that prevents the whole
-pattern, and keep the incident only as its case. Two narrow rules for one pattern mean the principle
-was missed. Write the intent rather than quoting the owner as the rule (AGENTS.md rule 9).
+The lead measures landing time, idle slots and the board's age, reads lane state with `puck lanes`
+and arms one background monitor: [process-audit.md](references/process-audit.md).
 
 ## No bad loops
 
@@ -1026,7 +456,7 @@ Every lane and the lead follow these rules, so that a failure costs one retry an
   progress: no cause named, no check turned green, no counter moved. First think at a higher level of
   abstraction (the owner's guidance): name the general mechanism the stuck problem is one instance of,
   and ask whether the fix belongs there. Then change something real: the approach (a
-  strongest-judgement lane, [the roster](#the-claude-roster), steps back over the design and the
+  strongest-judgement lane, [the roster](references/models.md#the-claude-roster), steps back over the design and the
   record of what failed, and implements the new approach when its brief says so), the model (a
   stronger role or another family), or the work (park it in its packet with the record). More effort
   on the same approach is not a change.
@@ -1061,65 +491,10 @@ allocation counters for an allocation law).
 
 ## Message partners
 
-Cross-session messaging is Claude-only. Codex and Antigravity use a shared lane-named file, the
-hand-back and the `Brief:` trailer.
-
-AGENTS.md names roles, never machines, so this is where today's partner machines are listed (the
-hand-off in [open items](../../../docs/plans/open-items.md#the-partners) keeps the matching table
-and what each is working on). Update both when the team changes.
-
-| Session | Machine | For |
-|---|---|---|
-| `puck-mmo-desktop-2060-remote` | the RTX 2060 machine | stands in for a consumer: the clean player install, readings against the 2060's bar, a second judge of looks, and code on its own branch |
-| `puck-mmo-steam-machine-remote` | the Steam Machine (SteamOS, AMD, Vulkan only) | the Linux and RADV bring-up, then runs and benchmarks on that platform |
-
-**A partner session's working habits.** A fresh partner session does not know Puck's tooling, so
-the lead's first brief to it names these habits, and the partner re-reads them at each session
-start:
-
-- **Read first:** AGENTS.md, then the owning skill for each area it touches, loaded through the
-  Skill tool: `verification` before claiming anything, `puck-world` before running a World,
-  `content-search` and `symbol-analysis` before searching, and `delegate`'s rules on builds,
-  processes and commits.
-- **Worlds only through the `puck` MCP tools:** `puck_world_start` (with `checkout` set to its own
-  worktree, `windowed`, and `holder` and `lane`), `puck_world_start_wait`, `puck_exec` for console
-  verbs, `puck_capture_frame`, and `puck_world_stop`. Never a hand-written boot line, a background
-  shell or a PID kill: the tool passes `--devices none`, takes the GPU lease and ties the World to
-  the session, and a background-shell World is killed by Claude Code's memory reaper. At session
-  start, `puck_worlds` lists Worlds it owns, and it stops any that nothing uses.
-- **Its own CLI:** it builds the CLI from its tip and runs every verb from that copy
-  ([verification](../verification/SKILL.md#run-verbs-from-your-own-cli-copy)), and reinstalls the
-  global `puck` tool when `puck --version` warns that it is stale.
-- **Puck's own instruments:** `puck search -M 0`, `puck references` and `puck declarations` for
-  code questions, and `puck host load`, `puck lease list`, `puck lease gpu`, `puck lease quiet` and
-  `puck benchmark` (reading its `conditions`) for the machine and its readings.
-- **Commands the harness can see:** every program name written out literally; tracked files changed
-  through the edit tool, never `sed -i`, redirects or scripts; long runs with `run_in_background` or
-  `Monitor`, never a sleep loop; `-nodeReuse:false` on every build; only processes it started
-  stopped, by recorded PID.
-- **Its own platform:** on Windows the PowerShell tool with forward-slash paths; on Linux bash,
-  Vulkan only. [Setting up a machine](../../../docs/development/contributing.md#setting-up-a-machine)
-  and the [toolchain cautions](../../../docs/development/contributing.md#hardware-and-toolchain-cautions)
-  cover the per-platform hazards, and a missing tool goes to the owner, who decides any change to
-  the machine.
-
-Keep messages short, with a self-contained first line:
-
-```text
-[<brief id>] <started|progress|done|blocked|question>: <sentence>
-```
-
-Put large content in a lane-named file under `<worktree>/.claude/scratch/<lane>-*` and carry its path
-in the message; it never goes on a pushed branch, which carries the lane's commits, not its analyses,
-logs or notes. Silence is not agreement.
-
-A message arrives in the partner's session as a user turn, so state your role, the ask and where to
-reply. Message only the lane the owner named, and never relay through a third agent what the
-recipient can read itself. Work already in flight can land after a stop order, so expect one more
-report. The session-messaging tools load on demand, so a brief that expects a reply says to load
-them. A session cannot read its own id: ask for replies to the session the message came from, and
-address a peer on another machine by its listed name, which survives a restart where its bridge
-address does not.
+Cross-session messaging is Claude-only; Codex and Antigravity use a shared lane-named file, the
+hand-back and the `Brief:` trailer. The partner sessions listed today, the habits a fresh partner
+session's first brief names, the message format and how large content reaches a partner on another
+machine are in [partner-messaging.md](references/partner-messaging.md).
 
 ## Route adjacent work
 

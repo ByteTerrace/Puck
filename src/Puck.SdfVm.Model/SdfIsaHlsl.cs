@@ -210,8 +210,8 @@ public static class SdfIsaHlsl {
             value: SdfProgram.RigidLeafIdentityRotationFlag
         );
         declarations.Bits(
-            name: "SDF_RIGID_LEAF_FOLDED",
-            value: SdfProgram.RigidLeafFoldedFlag
+            name: "SDF_RIGID_LEAF_EXTENDED",
+            value: SdfProgram.RigidLeafExtendedFlag
         );
         declarations.Bits(
             name: "SDF_RIGID_LEAF_SHAPE_MASK",
