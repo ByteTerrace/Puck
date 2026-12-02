@@ -716,10 +716,10 @@ public interface IWorldInhabitants {
 /// consumer that sizes the row's drawn form, colliders, faces, net, region, board or anchored light reads that, never
 /// this local value. An attached or inhabited row has no static frame, so its own scale is its whole one.</param>
 /// <param name="Distribution">The placement distribution, or <see langword="null"/> for a single copy. Static
-/// placements accept a Lattice, Noise, or Scatter region, each with a <c>none</c> fill — Lattice materializes a
-/// regular two-axis grid (<see cref="WorldPlacementStamp.PatternFor"/>); Noise and Scatter materialize a
+/// placements accept a Lattice or Noise region, each with a <c>none</c> fill — Lattice materializes a
+/// regular two-axis grid (<see cref="WorldPlacementStamp.PatternFor"/>); Noise materializes a
 /// deterministic hash-sampled instance set instead (<see cref="WorldPlacementStamp.SampledFixedOffsetsFor"/>), the
-/// placement twin of the field lattice's own Noise/Scatter fills. Refused together with <paramref name="Attach"/>.</param>
+/// placement twin of the field lattice's own Noise fill. Refused together with <paramref name="Attach"/>.</param>
 /// <param name="Mirror">The authored local reflection plane, or <see langword="null"/> for no reflected copy. Refused
 /// together with <paramref name="Attach"/>.</param>
 /// <param name="Emission">The placement's emission facet (a synth voice the stamp itself makes — see
@@ -892,7 +892,7 @@ public sealed record WorldPlacement(
 /// <summary>Adapts placement document facets to the shared creation-stamp vocabulary.</summary>
 public static partial class WorldPlacementStamp {
     /// <summary>The worst-case, seed-independent materialized copy count a placement's distribution could ever
-    /// produce — a Lattice's exact CountA x CountB, a Scatter's exact block count, a Noise grid's worst case
+    /// produce — a Lattice's exact CountA x CountB, a Noise grid's worst case
     /// (Width x Depth, since actual admission needs the world seed and is not paid for during validation), or 1 for
     /// no distribution — mirror-doubled and saturated at <paramref name="ceiling"/>. The seed-independent ceiling
     /// the document validator bounds an authored grid against; see <see cref="SampledFixedOffsetsFor"/> for the
@@ -912,18 +912,6 @@ public static partial class WorldPlacementStamp {
                 val1: CreationStampSampling.NoiseInstanceCeiling(
                     width: noise.Width,
                     depth: noise.Depth
-                ),
-                val2: ceiling
-            ),
-            mirror: mirror,
-            ceiling: ceiling
-        ),
-            WorldDistributionRegion.Scatter scatter => WithMirror(
-            copies: Math.Min(
-                val1: CreationStampSampling.ScatterInstanceCeiling(
-                    width: scatter.Width,
-                    depth: scatter.Depth,
-                    spacing: scatter.Spacing
                 ),
                 val2: ceiling
             ),
@@ -986,7 +974,7 @@ public static partial class WorldPlacementStamp {
         StepB: lattice.StepB,
         CountB: lattice.CountB
     );
-    /// <summary>Resolves a Noise/Scatter distribution's placement-local offsets in fixed point — the deterministic,
+    /// <summary>Resolves a Noise distribution's placement-local offsets in fixed point — the deterministic,
     /// Q48.16-only instance decision (see <see cref="CreationStampSampling"/>). <see langword="null"/> when the
     /// placement carries no distribution or a Lattice/none region (<see cref="PatternFor"/> governs those instead).</summary>
     /// <param name="placement">The placement row.</param>
@@ -1000,15 +988,6 @@ public static partial class WorldPlacementStamp {
         threshold: FixedQ4816.FromDouble(value: noise.Threshold),
         octaves: noise.Octaves,
         seed: noise.Seed,
-        worldSeed: worldSeed
-    ),
-        WorldDistributionRegion.Scatter scatter => CreationStampSampling.ResolveScatter(
-        cellSize: FixedQ4816.FromDouble(value: scatter.CellSize),
-        width: scatter.Width,
-        depth: scatter.Depth,
-        spacing: scatter.Spacing,
-        radius: scatter.Radius,
-        seed: scatter.Seed,
         worldSeed: worldSeed
     ),
         _ => null,

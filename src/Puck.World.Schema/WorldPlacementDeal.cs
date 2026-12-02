@@ -49,7 +49,7 @@ namespace Puck.World;
 /// <para>Refused alongside <see cref="WorldPlacement.Inhabit"/>, <see cref="WorldPlacement.Attach"/>,
 /// <see cref="WorldPlacement.Respond"/>, <see cref="WorldPlacement.Mirror"/>, and
 /// <see cref="WorldPlacement.FaceSources"/>; requires a <see cref="WorldPlacement.Distribution"/> whose region
-/// materializes a fixed instance count (Lattice, Noise, Scatter — never Disc or Points), at least the dealt row's
+/// materializes a fixed instance count (Lattice, Noise — never Disc or Points), at least the dealt row's
 /// capacity. An authored placement id spelling <see cref="ChildSeparator"/> is refused by name: only the sweep mints
 /// one.</para>
 /// </remarks>
@@ -268,7 +268,7 @@ public sealed record WorldPlacementDeal(
 
     /// <summary>Returns the placement-local offsets a template's region deals, in deal order — the identical set and order a
     /// static distribution of the same row materializes (<see cref="WorldPlacementStamp.SampledFixedOffsetsFor"/> for
-    /// Noise/Scatter; a Lattice's A-major, B-minor grid, matching <c>CreationStampLattice.ForEachFixedInstance</c>).
+    /// Noise; a Lattice's A-major, B-minor grid, matching <c>CreationStampLattice.ForEachFixedInstance</c>).
     /// Empty when the template carries no distribution or a region that materializes no fixed count. Derived once per
     /// literal distribution row and seed; state-bound lattice steps derive from their current values on each read.</summary>
     /// <param name="template">The template placement row.</param>
@@ -335,17 +335,12 @@ public sealed record WorldPlacementDeal(
     }
     /// <summary>Returns the number of instances a template's region deals: the length of <see cref="Offsets"/>, the one
     /// count the dealt row's capacity is bounded by, the deal sweep and the re-deal read, and <c>world.budget</c> folds
-    /// into the placement census. A lattice and a scatter state it without deriving their offsets, from the same
-    /// definitions the derivation walks; a noise region resolves its offsets for it (seed-resolved).</summary>
+    /// into the placement census. A lattice states it without deriving its offsets, from the same
+    /// definition the derivation walks; a noise region resolves its offsets for it (seed-resolved).</summary>
     /// <param name="template">The template placement row.</param>
     /// <param name="worldSeed">The world's reroll seed (<c>generation.worldSeed</c>).</param>
     public static int InstanceCount(WorldPlacement template, ulong worldSeed) => template.Distribution?.Region switch {
         WorldDistributionRegion.Lattice lattice => LatticeInstanceCount(lattice: lattice),
-        WorldDistributionRegion.Scatter scatter => checked((int)CreationStampSampling.ScatterInstanceCeiling(
-        width: scatter.Width,
-        depth: scatter.Depth,
-        spacing: scatter.Spacing
-    )),
         WorldDistributionRegion.Noise => Offsets(
         template: template,
         worldSeed: worldSeed

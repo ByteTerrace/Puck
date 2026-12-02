@@ -740,7 +740,7 @@ attached row.
 `Deal` (`WorldPlacementDeal`) makes the row a template whose instances are
 dealt from a keyed `state.world` row of any cell kind: one child placement per
 cell, named `<template>/<cellKey>`, parented to the template at an offset of
-the template's own `Distribution` region (Lattice, Noise, or Scatter—a Disc
+the template's own `Distribution` region (Lattice or Noise—a Disc
 or Points region is refused by name; the region must materialize at least the
 row's capacity, refused quoting both), carrying the template's prototype,
 `Solid`, `Grip`, `Region`, and `Emission`. `deal.variants` names a second keyed

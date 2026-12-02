@@ -4,67 +4,12 @@ using Puck.Maths;
 using Puck.Transpiler.Ast;
 using Puck.Transpiler.Diagnostics;
 using Puck.Transpiler.Lowering;
-using Puck.World.Authoring;
 
 namespace Puck.World.Transpiler.Lowering;
 
-// The same seeded fixed-point sampler as a placement's Scatter region, exposed before ordinary map/filter
-// lowering so authors can express masks, species and variation without writing another point generator.
+// Seeded fixed-point blue-noise point sets, exposed before ordinary map/filter lowering so authors can express
+// masks, species and variation without writing another point generator.
 internal static class WorldDocumentSampling {
-    private static readonly string[] Arguments = ["cellSize", "width", "depth", "spacing", "radius", "seed", "worldSeed"];
-
-    public static JsonArray Scatter(CallExpressionNode call, DocumentScope scope) {
-        var values = new JsonNode?[Arguments.Length];
-        var supplied = new bool[Arguments.Length];
-        var positional = 0;
-
-        DocumentEvaluationException Invalid(string message) => new($"scatterPoints: {message}", call.Span, PuckDiagnosticCodes.InvalidValue);
-        foreach (var argument in call.Arguments) {
-            var index = ((argument.Name is null) ? positional++ : Array.IndexOf(array: Arguments, value: argument.Name));
-
-            if ((index < 0) || (index >= Arguments.Length) || supplied[index]) {
-                throw Invalid(message: $"unknown or repeated argument '{(argument.Name ?? index.ToString(provider: CultureInfo.InvariantCulture))}'.");
-            }
-            supplied[index] = true;
-            values[index] = DocumentLowering.EvaluateValue(argument.Value, scope);
-        }
-        for (var i = 0; (i < 4); i++) { if (!supplied[i]) { throw Invalid(message: $"'{Arguments[i]}' is required."); } }
-        long Whole(int index, long fallback) {
-            if (!supplied[index]) { return fallback; }
-            if (!long.TryParse(values[index]?.ToJsonString(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var n)) {
-                throw Invalid(message: $"'{Arguments[index]}' must be a whole number.");
-            }
-            return n;
-        }
-        if (!double.TryParse(values[0]?.ToJsonString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var cell) ||
-            !float.IsFinite(f: ((float)cell)) || (cell <= 0)) { throw Invalid(message: "cellSize must be positive and finite."); }
-        var width = Whole(fallback: 0, index: 1); var depth = Whole(fallback: 0, index: 2); var spacing = Whole(fallback: 0, index: 3); var radius = Whole(fallback: 1, index: 4); var seed = Whole(fallback: 0, index: 5);
-
-        if ((width < 0) || (depth < 0) || (width > int.MaxValue) || (depth > int.MaxValue) || (spacing < 2) || (spacing > int.MaxValue) ||
-            (radius < 1) || (radius > (spacing / 2)) || (seed < 0) || (seed > uint.MaxValue) || ((Math.Max(val1: width, val2: depth) + spacing) > int.MaxValue)) {
-            throw Invalid(message: "width/depth must be nonnegative cells, spacing at least 2, radius in 1..spacing/2 and seed in the unsigned 32-bit range.");
-        }
-        var worldSeed = 0UL;
-
-        if (supplied[6] && !ulong.TryParse(values[6]?.ToJsonString(), NumberStyles.None, CultureInfo.InvariantCulture, out worldSeed)) {
-            throw Invalid(message: "worldSeed must be an unsigned 64-bit integer.");
-        }
-        var edge = FixedQ4816.FromDouble(value: ((float)cell));
-
-        if (edge <= FixedQ4816.Zero) { throw Invalid(message: "cellSize must be representable as a positive fixed-point edge."); }
-        var count = CreationStampSampling.ScatterInstanceCeiling(depth: ((int)depth), spacing: ((int)spacing), width: ((int)width));
-
-        scope.Budget.Collection(count: count, span: call.Span);
-        var points = CreationStampSampling.ResolveScatter(cellSize: edge, depth: ((int)depth), radius: ((int)radius),
-            seed: ((uint)seed), spacing: ((int)spacing), width: ((int)width), worldSeed: worldSeed);
-        var result = new JsonArray();
-
-        foreach (var point in points) {
-            result.AppendNode(item: new JsonArray(JsonValue.Create(((double)point.X)), JsonValue.Create(0), JsonValue.Create(((double)point.Z))));
-        }
-        return result;
-    }
-
     private static readonly string[] BlueNoise2DArguments = ["width", "depth", "minSpacing", "seed", "worldSeed"];
     private static readonly string[] BlueNoise3DArguments = ["width", "height", "depth", "minSpacing", "seed", "worldSeed"];
 

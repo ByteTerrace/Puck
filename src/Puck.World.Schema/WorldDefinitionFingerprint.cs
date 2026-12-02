@@ -107,7 +107,7 @@ public static class WorldDefinitionFingerprint {
     /// <summary>Computes the canonical census for one bounded spatial read. The census includes every authored
     /// spatial volume whose conservative envelope intersects the region, plus all of those rows'
     /// parent frames. That makes a new or enlarged obstacle entering the region a negative dependency while edits
-    /// wholly outside it remain independent. The world seed is included because it positions Noise/Scatter
+    /// wholly outside it remain independent. The world seed is included because it positions Noise
     /// distributions and dealt slots even when the selected census stays equal.</summary>
     /// <param name="definition">The document being observed.</param>
     /// <param name="region">The finite fixed-point world XYZ read bounds.</param>
@@ -122,7 +122,7 @@ public static class WorldDefinitionFingerprint {
             writer.WriteNumberValue(value: region.Maximum.Z.Value);
             writer.WriteNumberValue(value: region.Minimum.Y.Value);
             writer.WriteNumberValue(value: region.Maximum.Y.Value);
-            // Noise/Scatter offsets (including a dealt child's slot) and distributed footprints read this input.
+            // Noise offsets (including a dealt child's slot) and distributed footprints read this input.
             writer.WriteNumberValue(value: (definition.Generation?.WorldSeed ?? 0UL));
 
             var stateRows = new HashSet<string>(comparer: StringComparer.Ordinal);

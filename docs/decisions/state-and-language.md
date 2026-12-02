@@ -211,7 +211,7 @@ separately and never chooses authoritative prices from the executing host.
 sized by a topology's cell count, a token count, or an expression's length
 times its nesting; 4,096 cells is 96 KiB on the stack and sixteen times that
 is 1.5 MiB. Scratch is leased from the arena's own growing buffers
-(`ArenaScratch`), returned in order so a nested evaluation never writes over its
+(`ArenaScratch`, a `ScratchContext`), returned in order so a nested evaluation never writes over its
 caller's, and is covered by the allocation laws after warm-up. It is the
 arena's own rather than `ArrayPool<T>.Shared` because leases nest by element
 type: an expression that calls a function or folds a family rents a second

@@ -68,6 +68,43 @@
     ]
   },
   {
+    "Id": "bit-words.combine-bit-oracle",
+    "Tier": "Default",
+    "Members": [
+      { "Type": "Puck.Maths.BitWords", "Name": "And" },
+      { "Type": "Puck.Maths.BitWords", "Name": "Or" },
+      { "Type": "Puck.Maths.BitWords", "Name": "AndNot" },
+      { "Type": "Puck.Maths.BitWords", "Name": "Xor" },
+      { "Type": "Puck.Maths.BitWords", "Name": "Intersects" },
+      { "Type": "Puck.Maths.BitSpan", "Name": ".ctor" },
+      { "Type": "Puck.Maths.BitSpan", "Name": "Words" },
+      { "Type": "Puck.Maths.BitSpan", "Name": "Capacity" },
+      { "Type": "Puck.Maths.BitSpan", "Name": "Contains" },
+      { "Type": "Puck.Maths.BitSpan", "Name": "Add" },
+      { "Type": "Puck.Maths.BitSpan", "Name": "Remove" },
+      { "Type": "Puck.Maths.BitSpan", "Name": "Clear" },
+      { "Type": "Puck.Maths.BitSpan", "Name": "Count" },
+      { "Type": "Puck.Maths.BitSpan", "Name": "NextMember" },
+      { "Type": "Puck.Maths.BitSpan", "Name": "IntersectWith" },
+      { "Type": "Puck.Maths.BitSpan", "Name": "UnionWith" },
+      { "Type": "Puck.Maths.BitSpan", "Name": "ExceptWith" },
+      { "Type": "Puck.Maths.BitSpan", "Name": "SymmetricExceptWith" },
+      { "Type": "Puck.Maths.BitSpan", "Name": "Overlaps" },
+      { "Type": "Puck.Maths.BitSpan", "Name": "GetEnumerator" }
+    ],
+    "Legs": [
+      {
+        "Kind": "Classical",
+        "Flavor": "None",
+        "Subject": "And, Or, AndNot and Xor over seeded spans of zero to eleven words at three densities, into a separate destination and in place over the left and over the right operand (a right operand one word longer, whose last word must stay untouched), the same combinations through a BitSpan, Intersects both ways, the BitSpan's capacity, count, members, next member, add, remove, overlap and clear, and the refusal of an operand shorter than the destination.",
+        "Against": "A bit-by-bit combination of the raw words by shift and mask, which calls no BitWords member: each result bit is the boolean operation of the two operand bits, overlap is any position set in both, and the members are the ascending set positions.",
+        "Shared": "",
+        "Citation": "",
+        "Absolute": ""
+      }
+    ]
+  },
+  {
     "Id": "bit-words.span-moves-bit-oracle",
     "Tier": "Default",
     "Members": [

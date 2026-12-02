@@ -78,10 +78,12 @@ internal sealed class WorldScatterContact {
         public int Identity(int index) => ((index < BaseCount) ? index : Identities[(index - BaseCount)]);
     }
 
+    // Reads an override as the presentation's mirror does (WorldStateMirror.TryReadInt): an integer cell under a key the
+    // arena already holds, so the authority and every view keep and drop the same instances.
     private sealed class StateReader(WorldScatterContact owner) : IWorldScatterState {
-        public bool TryRead(string row, string key, out long value) =>
-            WorldStateReader.TryReadWhole(arena: owner.m_arena, definition: owner.m_definition, engineTick: owner.m_engineTick, key: key, rowName: row,
-                tick: owner.m_tick, whole: out value);
+        public bool TryRead(string row, ReadOnlySpan<char> key, out long value) =>
+            Puck.State.StateReader.TryReadInteger(arena: (owner.m_arena ?? WorldStateReader.Arena(definition: owner.m_definition)), key: key, rowName: row,
+                time: ArenaTime.At(engineTick: owner.m_engineTick, tick: owner.m_tick), value: out value);
     }
 
     [ThreadStatic] private static Composed? ContactMemo;
