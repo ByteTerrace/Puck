@@ -45,7 +45,6 @@ can act from this section and [Next](#next) alone.
 
 **To continue where the last lead stopped**, in order:
 
-<<<<<<< HEAD
 1. Read AGENTS.md, then load the orchestration skill. Fast-forward the main
    checkout to `origin/lead/winter` (the session-start provenance hook names a
    mismatch), and work from a worktree on `lead/winter`.
