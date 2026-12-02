@@ -65,7 +65,7 @@ public sealed record WorldPlacementScatter(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? AltitudeMax = null,
     float CellSize = 32f,
     uint Seed = 0u,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfSpatialProgramDefinition? Program = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfSpatialDefinition? Program = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldScatterPrototypeVariant>? Variants = null,
     float StreamRadius = 96f,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? ThinFrom = null,

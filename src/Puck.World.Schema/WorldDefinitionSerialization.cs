@@ -47,9 +47,8 @@ namespace Puck.World;
 /// </summary>
 [JsonSerializable(typeof(WorldDefinition))]
 [JsonSerializable(typeof(Puck.SignedDistance.SdfShadeDefinition))]
-[JsonSerializable(typeof(Puck.SignedDistance.SdfSpatialProgramDefinition))]
+[JsonSerializable(typeof(Puck.SignedDistance.SdfSpatialDefinition))]
 [JsonSerializable(typeof(Puck.SignedDistance.SdfSpatialOutput))]
-[JsonSerializable(typeof(Puck.SignedDistance.SdfSpatialExpression))]
 [JsonSerializable(typeof(WorldPlacementScatter))]
 [JsonSerializable(typeof(CellValueJsonConverter.IntShape))]
 [JsonSerializable(typeof(CellValueJsonConverter.FixedShape))]
@@ -517,8 +516,8 @@ public sealed class WorldJsonContext : IJsonTypeInfoResolver {
     public JsonTypeInfo<WorldRule> WorldRule => For<WorldRule>();
     /// <summary>Gets the type info for <see cref="WorldScreen"/>.</summary>
     public JsonTypeInfo<WorldScreen> WorldScreen => For<WorldScreen>();
-    /// <summary>Gets the type info for <see cref="Puck.SignedDistance.SdfSpatialProgramDefinition"/>.</summary>
-    public JsonTypeInfo<Puck.SignedDistance.SdfSpatialProgramDefinition> SdfSpatialProgramDefinition => For<Puck.SignedDistance.SdfSpatialProgramDefinition>();
+    /// <summary>Gets the type info for <see cref="Puck.SignedDistance.SdfSpatialDefinition"/>.</summary>
+    public JsonTypeInfo<Puck.SignedDistance.SdfSpatialDefinition> SdfSpatialDefinition => For<Puck.SignedDistance.SdfSpatialDefinition>();
     /// <summary>Gets the type info for <see cref="WorldSeatCameraFeel"/>.</summary>
     public JsonTypeInfo<WorldSeatCameraFeel> WorldSeatCameraFeel => For<WorldSeatCameraFeel>();
     /// <summary>Gets the type info for <see cref="WorldSeatViewControl"/>.</summary>

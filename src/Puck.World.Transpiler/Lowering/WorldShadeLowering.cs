@@ -43,6 +43,22 @@ internal sealed class WorldShadeLowering {
     private readonly Dictionary<JsonNode, string> m_localSlots = new(comparer: ReferenceEqualityComparer.Instance);
     private readonly HashSet<JsonNode> m_loopLocals = new(comparer: ReferenceEqualityComparer.Instance);
 
+    // The evaluator the program is written for: a shade program reads the stamp (SdfShadeOps.Inputs) and runs on the GPU
+    // stage; a spatial program (a placement's scatter program) reads the candidate sample and its ground
+    // (SdfShadeOps.SpatialInputs) and runs on the fixed-point spatial tier, its document values entering as constants.
+    private readonly SdfShadeEvaluators m_evaluator;
+    private readonly IReadOnlyList<SdfShadeInput> m_inputs;
+    private readonly List<SdfSpatialOutput> m_spatialOutputs = [];
+    private string m_spatialName = "spatial";
+
+    private WorldShadeLowering(SdfShadeEvaluators evaluator = SdfShadeEvaluators.Presentation) {
+        m_evaluator = evaluator;
+        m_inputs = ((evaluator == SdfShadeEvaluators.Spatial) ? SdfShadeOps.SpatialInputs : SdfShadeOps.Inputs);
+    }
+
+    private bool Spatial => (m_evaluator == SdfShadeEvaluators.Spatial);
+    private bool IsInput(string name) => m_inputs.Any(predicate: i => (i.Name == name));
+
     private int m_nextParameter;
     // A composed program (`shade: [a, b]`) lowers its elements in order into one program. While a later element lowers,
     // this holds the surface outputs every earlier element wrote, which its surface phase reads as its material
@@ -152,6 +168,109 @@ internal sealed class WorldShadeLowering {
             scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.ShadeOperand, message: error.Message, span: expression.Span);
             return null;
         }
+    }
+
+    /// <summary>Lowers a placement's spatial program written as a value (<c>program: { density: ... }</c>, a function
+    /// returning one, or a scalar standing for the density) into a serialized <see cref="SdfSpatialDefinition"/>.</summary>
+    /// <param name="expression">The program as written.</param>
+    /// <param name="scope">The scope it is lowered in.</param>
+    /// <returns>The definition's JSON, or <see langword="null"/> after reporting a diagnostic.</returns>
+    public static JsonNode? LowerSpatial(ExpressionNode expression, DocumentScope scope) =>
+        SpatialProgram(scope: scope, span: expression.Span, lower: lowering => {
+            if (TryAdmittedSpatial(expression: expression, scope: scope) is { } admitted) { return admitted; }
+            lowering.SpatialRoot(expression: expression, scope: scope);
+            return null;
+        });
+    /// <summary>Lowers a placement's spatial program written as a block (<c>program { let ...; density: ... }</c>).</summary>
+    /// <param name="block">The block.</param>
+    /// <param name="scope">The scope it is lowered in.</param>
+    /// <returns>The definition's JSON, or <see langword="null"/> after reporting a diagnostic.</returns>
+    public static JsonNode? LowerSpatialBlock(BlockNode block, DocumentScope scope) =>
+        SpatialProgram(scope: scope, span: block.Span, lower: lowering => {
+            if (!string.IsNullOrWhiteSpace(value: block.Name)) { lowering.m_spatialName = block.Name!; }
+            var local = scope.WithConstants(scope.Constants.Derive());
+
+            foreach (var statement in block.Statements) {
+                switch (statement) {
+                    case LetNode let: lowering.BindLet(let: let, scope: local); break;
+                    case PropertyNode property: lowering.SpatialOutput(property: property, scope: local); break;
+                    default:
+                        throw new DocumentEvaluationException(code: PuckDiagnosticCodes.InvalidValue, span: statement.Span, message: DiagnosticText.Compose(
+                            fix: "Keep a spatial program to 'let' bindings and its outputs (density, scale, yaw, tilt, variant, materialOffset, offset)",
+                            problem: "A spatial program block holds a statement it does not admit"));
+                }
+            }
+            return null;
+        });
+    private static JsonNode? SpatialProgram(DocumentScope scope, SourceSpan span, Func<WorldShadeLowering, JsonNode?> lower) => DocumentLowering.At(context: null, scope: scope, lower: () => {
+        try {
+            var lowering = new WorldShadeLowering(evaluator: SdfShadeEvaluators.Spatial);
+            var node = lower(arg: lowering);
+
+            if (node is null) {
+                if (scope.Diagnostics.HasErrors) { return null; }
+                var definition = new SdfSpatialDefinition(Name: lowering.m_spatialName, Outputs: lowering.m_spatialOutputs.ToArray());
+
+                _ = SdfSpatialProgram.Of(definition: definition);
+                node = JsonSerializer.SerializeToNode(value: definition, jsonTypeInfo: WorldJsonContext.Default.SdfSpatialDefinition)!;
+            }
+            scope.Budget.Spend(charge: DocumentEvaluationBudget.Measure(value: node.DeepClone()), span: span);
+            return scope.Budget.Adopt(span: span, value: node);
+        } catch (SdfShadeException error) {
+            scope.Diagnostics.ReportError(code: error.Code, message: error.Message, span: span);
+            return null;
+        } catch (DocumentEvaluationException error) {
+            scope.Diagnostics.Report(diagnostic: error.ToDiagnostic());
+            return null;
+        }
+    });
+    // A program already in its document form (`{ name, outputs: [...] }`, as a decompiled document writes it): admitted as written.
+    private static JsonNode? TryAdmittedSpatial(ExpressionNode expression, DocumentScope scope) {
+        if ((expression is not ObjectExpressionNode written) || !written.Properties.Any(predicate: static p => (p.Name == "outputs"))) { return null; }
+        var value = DocumentLowering.EvaluateValue(expression, scope);
+        var definition = value.Deserialize(jsonTypeInfo: WorldJsonContext.Default.SdfSpatialDefinition)
+            ?? throw new SdfShadeException(code: "PUCK127", message: "A spatial program written as data needs a name and outputs.");
+
+        _ = SdfSpatialProgram.Of(definition: definition);
+        return value;
+    }
+    // A program value: a binding of one, a function returning one, a record of outputs, or a scalar standing for the density.
+    private void SpatialRoot(ExpressionNode expression, DocumentScope scope) {
+        using var evaluation = scope.Budget.Enter(span: expression.Span);
+
+        switch (expression) {
+            case DocumentBoundExpression bound:
+                SpatialRoot(expression: bound.Source, scope: bound.Scope);
+                return;
+            case IdentifierExpressionNode id when scope.TryGetExpression(id.Name, out var declared, out var lexical):
+                if (!m_resolving.Add(item: declared!)) { throw new SdfShadeException(code: "PUCK128", message: $"The spatial binding '{id.Name}' reads itself."); }
+                try { SpatialRoot(expression: declared!, scope: lexical); } finally { m_resolving.Remove(item: declared!); }
+                return;
+            case ObjectExpressionNode outputs:
+                foreach (var property in outputs.Properties) { SpatialOutput(property: property, scope: scope); }
+                return;
+            case CallExpressionNode { IsBuiltin: false } call when ((DocumentLowering.CallableNamed(call.Name, scope, ShadeBuiltin) is { Builtin: null } callee) &&
+                (DocumentLowering.BindCall(call, callee, scope, static (argument, lexical) => new Bound(Scope: lexical, Source: argument)) is { } body)):
+                _ = DocumentLowering.InlineCall(call, callee, scope, () => { SpatialRoot(expression: callee.Body, scope: body); return true; }, false);
+                return;
+            default:
+                m_spatialOutputs.Add(item: new SdfSpatialOutput(Name: "density", Value: Expression(expression, scope, SdfShadeType.Float)));
+                return;
+        }
+    }
+    private void SpatialOutput(PropertyNode property, DocumentScope scope) {
+        if (property.Name == "name") {
+            if ((DocumentLowering.EvaluateValue(property.Value, scope) is JsonValue label) && label.TryGetValue<string>(value: out var text) && !string.IsNullOrWhiteSpace(value: text)) {
+                m_spatialName = text;
+                return;
+            }
+            throw new DocumentEvaluationException(code: PuckDiagnosticCodes.InvalidValue, span: property.Span, message: "A spatial program's 'name' is a non-empty string.");
+        }
+        if (!SdfSpatialProgram.TryOutput(name: property.Name, kind: out _, type: out var type)) {
+            throw new DocumentEvaluationException(code: PuckDiagnosticCodes.InvalidValue, span: property.Span,
+                message: $"Unknown spatial program output '{property.Name}'. Expected density, scale, yaw, tilt, variant, materialOffset or offset.");
+        }
+        m_spatialOutputs.Add(item: new SdfSpatialOutput(Name: property.Name, Value: Expression(property.Value, scope, type)));
     }
 
     // A program expression's identity in this compilation, everything its lowering reads (Program): a shade template
@@ -418,6 +537,8 @@ internal sealed class WorldShadeLowering {
     // A runtime slot of the parameter block, one a parameter and type it is read as.
     private SdfShadeExpression Slot(string parameter, SdfShadeType? expected) {
         var literal = Literal(m_values[parameter], expected);
+
+        if (Spatial) { return literal; }
         var key = (parameter, literal.Type);
 
         if (!m_typedParameters.TryGetValue(key: key, value: out var typedName)) {
@@ -433,7 +554,8 @@ internal sealed class WorldShadeLowering {
     // as a template's runtime argument does: rows that differ only in such data share one program and one specialized
     // kernel. Each local takes one slot however often it is read.
     private SdfShadeExpression Local(JsonNode? local, SdfShadeType? expected) {
-        if ((local is null) || m_loopLocals.Contains(item: local)) { return Literal(expected: expected, node: local); }
+        // A spatial program has no parameter block: every document value it reads is a constant of its tape.
+        if ((local is null) || Spatial || m_loopLocals.Contains(item: local)) { return Literal(expected: expected, node: local); }
         if (!m_localSlots.TryGetValue(key: local, value: out var name)) {
             _ = Literal(local);
             name = $"p{m_nextParameter++}";
@@ -542,7 +664,7 @@ internal sealed class WorldShadeLowering {
                 }
                 // The language's named constants (`pi`) are the numbers a document reads them as; a binding of the name hides one.
                 if (DocumentBuiltins.NamedConstants.TryGetValue(key: id.Name, value: out var named)) { return Literal(expected: expected, node: JsonValue.Create(value: named)); }
-                if (!SdfShadeOps.Inputs.Any(predicate: i => (i.Name == id.Name)) &&
+                if (!IsInput(name: id.Name) &&
                     (QualifiedName.Parse(text: id.Name) is { IsQualified: true, IsWellFormed: true } path) &&
                     (scope.Locals.ContainsKey(key: path.Head) || scope.TryGetExpression(path.Head, out _, out _)) &&
                     TryStructuralLiteral(expected: expected, expression: id, literal: out var dotted, scope: scope)) {
@@ -550,7 +672,7 @@ internal sealed class WorldShadeLowering {
                 }
                 return Read(at: id, name: id.Name);
             case MemberAccessExpressionNode member:
-                if ((Qualified(node: member) is { } qualified) && SdfShadeOps.Inputs.Any(predicate: i => (i.Name == qualified))) { return Read(at: member, name: qualified); }
+                if ((Qualified(node: member) is { } qualified) && IsInput(name: qualified)) { return Read(at: member, name: qualified); }
                 if (TryStructuralLiteral(expected: expected, expression: member, literal: out var record, scope: scope)) { return record; }
                 if (DocumentLowering.TryComponentIndex(member: member.Member, index: out var component)) {
                     return LowerIndex(
@@ -665,9 +787,27 @@ internal sealed class WorldShadeLowering {
     private SdfShadeExpression Operation(CallExpressionNode call, DocumentScope scope, SdfShadeType? expected) {
         var name = (Spellings.TryGetValue(key: call.Name, value: out var spelled) ? spelled : call.Name);
 
-        if (!SdfShadeOps.Table.Any(predicate: o => (o.Name == name))) { throw UnknownOperation(call: call, scope: scope); }
+        if (SdfShadeOps.Table.FirstOrDefault(predicate: o => (o.Name == name)) is not { } info) { throw UnknownOperation(call: call, scope: scope); }
+        if (!info.Evaluators.HasFlag(flag: m_evaluator)) {
+            throw new SdfShadeException(code: "PUCK126", message: (Spatial
+                ? $"'{name}'{Where(expression: call)} is a presentation operation; a placement program cannot read it."
+                : $"'{name}'{Where(expression: call)} is a placement operation; a shade program cannot read it."));
+        }
+        // `field(row, point)` or `field(region, row, point)`: the row is named where the program compiles, the point at run time.
+        if (info.Op == SdfShadeOp.Field) {
+            if (call.Arguments.Count is not (2 or 3)) {
+                throw new SdfShadeException(code: "PUCK127", message: DiagnosticText.Compose(example: "'field(\"moisture\", surface.position)'", fix: "Name the row (and optionally its region first), then the point", problem: $"A 'field' read{Where(expression: call)} takes two or three operands"));
+            }
+            var names = call.Arguments.Take(count: (call.Arguments.Count - 1)).Select(selector: a =>
+                ((DocumentLowering.EvaluateValue(RequireStructural(expression: a.Value, scope: scope), scope) is JsonValue text) && text.TryGetValue<string>(value: out var named) && !string.IsNullOrWhiteSpace(value: named))
+                    ? named
+                    : throw new SdfShadeException(code: "PUCK127", message: $"A 'field' read{Where(expression: call)} names its region and row with text known when the program compiles.")).ToArray();
+
+            return new("field", [Expression(call.Arguments[^1].Value, scope, SdfShadeType.Float3)], Name: string.Join(separator: '/', value: names));
+        }
         return new(name, call.Arguments.Select(selector: (a, i) => Expression(a.Value, scope,
             ((name == "hash") ? SdfShadeType.UInt3 :
+            ((name == "xor") && (expected == SdfShadeType.UInt3)) ? SdfShadeType.UInt3 :
             ((((name is "lattice" or "latticeGradient" or "lines" or "cells" or "cellBorder" or "cellBorderGradient") && (i == 1)) || (name == "xor")) ? SdfShadeType.UInt :
             (((name == "select") && (i > 0)) ? expected : null))))).ToArray());
     }
@@ -771,7 +911,7 @@ internal sealed class WorldShadeLowering {
     // evaluates to, or answers false when the expression reads anything the program supplies at run time.
     private bool TryStructuralLiteral(ExpressionNode expression, DocumentScope scope, SdfShadeType? expected, out SdfShadeExpression literal) {
         literal = null!;
-        if ((Qualified(node: expression) is { } name) && SdfShadeOps.Inputs.Any(predicate: i => i.Name.StartsWith(comparisonType: StringComparison.Ordinal, value: name))) { return false; }
+        if ((Qualified(node: expression) is { } name) && m_inputs.Any(predicate: i => i.Name.StartsWith(comparisonType: StringComparison.Ordinal, value: name))) { return false; }
         JsonNode? value;
         // The probe is speculative: whatever it reports, through this scope or a template's own lexical one, is dropped,
         // since a read of the program's own values is no error of the document.
@@ -806,12 +946,12 @@ internal sealed class WorldShadeLowering {
     };
     private SdfShadeExpression Read(string name, ExpressionNode? at = null) {
         if (ReadComposed(name: name, phase: m_phase) is { } written) { return written; }
-        var input = SdfShadeOps.Inputs.FirstOrDefault(predicate: i => (i.Name == name));
+        var input = m_inputs.FirstOrDefault(predicate: i => (i.Name == name));
         var where = ((at is null) ? string.Empty : Where(expression: at));
 
         if (input is null) {
             throw new SdfShadeException(code: (name.Contains(comparisonType: StringComparison.Ordinal, value: '.') ? "PUCK126" : "PUCK128"),
-                message: $"Unknown shade input or undefined register '{name}'{where}.{DocumentNearestNames.Suggestion(name, SdfShadeOps.Inputs.Select(selector: i => i.Name))}");
+                message: $"Unknown shade input or undefined register '{name}'{where}.{DocumentNearestNames.Suggestion(name, m_inputs.Select(selector: i => i.Name))}");
         }
         // A surface read in the surface phase is the material's: what the row wrote, or what earlier programs of a shade list did.
         if (input.AfterSurface && (m_phase == SdfShadePhase.Surface)) {

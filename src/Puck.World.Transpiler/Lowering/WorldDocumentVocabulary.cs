@@ -83,8 +83,8 @@ public sealed class WorldDocumentVocabulary(WorldConstructTable? constructs = nu
             value = WorldShadeLowering.Lower(expression: expression, scope: scope);
             return true;
         }
-        if ((DocumentLowering.MemberContext(scope: scope) is Type spatialType) && (spatialType == typeof(Puck.SignedDistance.SdfSpatialProgramDefinition))) {
-            value = WorldSpatialLowering.Lower(expression: expression, scope: scope);
+        if ((DocumentLowering.MemberContext(scope: scope) is Type spatialType) && (spatialType == typeof(Puck.SignedDistance.SdfSpatialDefinition))) {
+            value = WorldShadeLowering.LowerSpatial(expression: expression, scope: scope);
             return true;
         }
         if (expression is CallExpressionNode { Name: "scatterPoints" } sampled) {

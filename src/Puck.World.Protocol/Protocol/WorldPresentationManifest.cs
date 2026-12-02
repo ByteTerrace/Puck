@@ -224,11 +224,10 @@ public sealed class WorldPresentationManifest {
         WorldBootWork.Count(amount: builder.PartsReplayed, kind: WorldBootWork.ManifestPartsReplayed);
         foreach (var region in definition.FieldRegions) { builder.AddFields(fields: region); }
         foreach (var placement in definition.Placements) {
-            if ((placement?.Scatter?.Program is { } scatterProgram) &&
-                Puck.SignedDistance.FixedSpatialProgram.TryCompile(definition: scatterProgram, program: out var compiledScatter, reason: out _)) {
-                foreach (var (_, columnName) in compiledScatter!.ReferencedFields) {
+            if (placement?.Scatter?.Program is { } scatterProgram) {
+                foreach (var field in Puck.SignedDistance.SdfSpatialProgram.Of(definition: scatterProgram).Fields) {
                     builder.Add(
-                        binding: new StateBinding(Key: null, Row: columnName, Target: false),
+                        binding: new StateBinding(Key: null, Row: Puck.SignedDistance.SdfSpatialProgram.SplitField(field: field).Row, Target: false),
                         conversion: WorldStateConversion.Row
                     );
                 }

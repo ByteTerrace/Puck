@@ -66,7 +66,6 @@ public sealed class WorldSolidField : IContactField {
     // scale, in world units; the contact skin is added per tuning.
     private readonly FixedQ4816 m_kitReach;
     private readonly IReadOnlyList<WorldFieldRegion> m_regions;
-    private readonly WorldProceduralColliderCache? m_procedural;
     private readonly SdfProgram m_program;
     private readonly IWorldQuery m_query;
     private readonly IFieldEvaluator m_queryField;
@@ -87,9 +86,8 @@ public sealed class WorldSolidField : IContactField {
     /// (<see cref="WorldDocumentReads"/>); a field re-wrapped with new regions or tuning keeps its program's.</summary>
     public WorldDocumentInputs BuiltFrom { get; private set; }
 
-    private WorldSolidField(SdfProgram program, SdfFieldEvaluator evaluator, SdfDistanceGrid? grid, FixedQ4816 kitReach, IReadOnlyList<WorldFieldRegion> regions, long placementShapeCount, WorldContactCensus census, FixedWorldCollision tuning, bool[] holdableMaterials, bool[] holdableGrantedByOverride, bool defaultGrip, WorldColliderSet movingSolids, IReadOnlyList<IFieldEvaluator> extraFields, IReadOnlyList<IFieldBounds> extraBounds, WorldProceduralColliderCache? procedural = null) {
+    private WorldSolidField(SdfProgram program, SdfFieldEvaluator evaluator, SdfDistanceGrid? grid, FixedQ4816 kitReach, IReadOnlyList<WorldFieldRegion> regions, long placementShapeCount, WorldContactCensus census, FixedWorldCollision tuning, bool[] holdableMaterials, bool[] holdableGrantedByOverride, bool defaultGrip, WorldColliderSet movingSolids, IReadOnlyList<IFieldEvaluator> extraFields, IReadOnlyList<IFieldBounds> extraBounds) {
         MovingSolids = movingSolids;
-        m_procedural = procedural;
         m_program = program;
         m_evaluator = evaluator;
         m_extraFields = extraFields;
@@ -490,8 +488,8 @@ public sealed class WorldSolidField : IContactField {
         }
 
         foreach (var placement in definition.Placements) {
-            // A dealt template collides with nothing itself; its solid facet is what its dealt children carry. A procedural
-            // scatter placement streams on demand through WorldProceduralColliderCache rather than compiling at boot.
+            // A dealt template collides with nothing itself; its solid facet is what its dealt children carry. A scatter
+            // placement streams through the moving set's WorldScatterContact, never into the static program.
             if (
                 (placement.Scatter is not null) ||
                 (placement.Solid is not { } solid) ||
@@ -592,24 +590,6 @@ public sealed class WorldSolidField : IContactField {
             placementShapeCount += (creation.Document.Shapes?.Count ?? 0);
         }
 
-        WorldProceduralColliderCache? procedural = null;
-
-        if (HasSolidScatter(definition: definition)) {
-            procedural = new WorldProceduralColliderCache(
-                defaultGrip: defaultGrip,
-                definition: definition,
-                materialIdBase: holdableMaterials.Count,
-                regions: regions
-            );
-
-            foreach (var (holdable, grantedByOverride, matId) in procedural.EnumerateSolidGrips()) {
-                RecordGrip(grantedByOverride: grantedByOverride, holdable: holdable, material: matId);
-            }
-
-            extraFields.Add(item: procedural.SolidField);
-            extraBounds.Add(item: ((IFieldBounds)procedural.SolidField));
-        }
-
         var program = builder.Build();
 
         WorldBootWork.Count(kind: WorldBootWork.ShapeBuilds);
@@ -649,22 +629,10 @@ public sealed class WorldSolidField : IContactField {
             movingSolids: moving,
             tuning: tuning,
             extraFields: extraFields,
-            extraBounds: extraBounds,
-            procedural: procedural
+            extraBounds: extraBounds
         );
 
         return true;
-    }
-    private static bool HasSolidScatter(WorldDefinition definition) {
-        for (var i = 0; (i < definition.Placements.Count); i++) {
-            var placement = definition.Placements[i];
-
-            if ((placement is not null) && (placement.Scatter is not null) && (placement.Solid is not null)) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /// <inheritdoc/>
@@ -717,28 +685,12 @@ public sealed class WorldSolidField : IContactField {
             up: out up
         );
     /// <summary>Reuses immutable authored solids with the population's live physical regions.</summary>
-    public WorldSolidField WithRegions(IReadOnlyList<WorldFieldRegion> regions, FixedWorldCollision tuning, WorldColliderSet? movingSolids = null) {
-        m_procedural?.SyncLiveState(arena: null, definition: null, engineTick: 0UL, regions: regions, tick: 0UL);
-        return new(
+    public WorldSolidField WithRegions(IReadOnlyList<WorldFieldRegion> regions, FixedWorldCollision tuning, WorldColliderSet? movingSolids = null) =>
+        new(
             program: m_program, evaluator: m_evaluator, grid: m_banded?.Grid, kitReach: m_kitReach, regions: regions,
             placementShapeCount: PlacementShapeCount, census: Census, tuning: tuning, holdableMaterials: m_holdableMaterials,
             holdableGrantedByOverride: m_holdableGrantedByOverride, defaultGrip: m_defaultGrip, movingSolids: (movingSolids ?? MovingSolids),
-            extraFields: m_extraFields, extraBounds: m_extraBounds, procedural: m_procedural) { BuiltFrom = BuiltFrom };
-    }
-
-    internal void SyncProcedural(
-        IReadOnlyList<WorldFieldRegion>? regions,
-        WorldDefinition? definition,
-        StateArena? arena,
-        ulong tick,
-        ulong engineTick
-    ) => m_procedural?.SyncLiveState(
-        arena: arena,
-        definition: definition,
-        engineTick: engineTick,
-        regions: regions,
-        tick: tick
-    );
+            extraFields: m_extraFields, extraBounds: m_extraBounds) { BuiltFrom = BuiltFrom };
 
     /// <summary>Re-wraps this field's already-compiled program with fresh solver scalars, reusing the wrapped
     /// <see cref="SdfFieldEvaluator"/> (safe to share by reference — it holds only an immutable instruction array) and
@@ -770,7 +722,6 @@ public sealed class WorldSolidField : IContactField {
             movingSolids: MovingSolids,
             tuning: tuning,
             extraFields: m_extraFields,
-            extraBounds: m_extraBounds,
-            procedural: m_procedural
+            extraBounds: m_extraBounds
         ) { BuiltFrom = BuiltFrom };
 }

@@ -753,11 +753,11 @@ public static partial class WorldDocumentEmitter {
             return;
         }
 
-        if ((position is Type spatialType) && (spatialType == typeof(Puck.SignedDistance.SdfSpatialProgramDefinition))) {
+        if ((position is Type spatialType) && (spatialType == typeof(Puck.SignedDistance.SdfSpatialDefinition))) {
             var oldPointerSpatial = scope.CurrentPointer;
 
             scope.CurrentPointer = blockPointer;
-            var spatialJson = WorldSpatialLowering.LowerBlock(block: block, scope: scope);
+            var spatialJson = WorldShadeLowering.LowerSpatialBlock(block: block, scope: scope);
 
             scope.CurrentPointer = oldPointerSpatial;
             DocumentLowering.AssignMember(

@@ -1,0 +1,472 @@
+using System.Globalization;
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using Puck.Abstractions;
+using Puck.Maths;
+using Puck.Physics;
+using Puck.Physics.Fields;
+using Puck.SignedDistance;
+using Puck.SignedDistance.Queries;
+using Puck.World.Authoring;
+
+namespace Puck.World.Server;
+
+/// <summary>
+/// The solid scatter placements of a world as a cell-indexed contact source beside a <see cref="WorldColliderSet"/>'s
+/// attached colliders. Cells come from the world's one <see cref="WorldScatterStore"/>, shared with every presentation in
+/// the process; each cell's colliders and fields are compiled once into an immutable <see cref="Cell"/> held against the
+/// generated cell and its state stamp, so every read is lock-free. An analytic query composes the cells its bounds can
+/// reach after the attached set, copying their compiled bounds (<see cref="FixedStaticColliderSet.Compose"/>), and a
+/// thread keeps its last composition while the cells and the attached set stand. A field query visits the cells whose
+/// instances can reach the point, each instance culled by its certified bounds. Scatter takes no part in a provider's
+/// static geometry, so navigation never bakes against cells that stream.
+/// </summary>
+internal sealed class WorldScatterContact {
+    private static readonly FixedQ4816 FarDistance = FixedQ4816.FromInteger(value: 1_000_000_000L);
+    private static readonly FixedQ4816 Half = FixedQ4816.FromDouble(value: 0.5);
+    private static readonly FixedQ4816 DefaultGradientEpsilon = FixedQ4816.FromDouble(value: 0.01);
+
+    private sealed class Variant {
+        public required CreationDocument Document;
+        public required bool Emits;
+        public required bool AsField;
+        public required FixedStaticCollider? Relief;
+        public required FixedQ4816 Margin;
+        // The contact field as a field collider at the creation's own frame, placed per instance.
+        public required FixedStaticCollider? Surface;
+    }
+    private sealed class Entry {
+        public required int Placement;
+        public required int Material;
+        public required bool Holdable;
+        public required bool GrantedByOverride;
+        public required Variant[] Variants;
+        public required string? StateRow;
+        public required FixedQ4816 CellSize;
+        // Written only by Sync, on the stepping thread, between solves.
+        public int StateOrdinal = -1;
+        public ulong StateStamp;
+    }
+    /// <summary>One generated cell's compiled contact: immutable once published.</summary>
+    internal sealed class Cell {
+        public required WorldScatterCell Source;
+        public required ulong StateStamp;
+        public required int Placement;
+        public required bool GrantedByOverride;
+        public required FixedStaticColliderSet Colliders;
+        // Each collider's identity, from its instance's 64-bit id and its ordinal within the instance, never an index
+        // that depends on which cells a query composed: a hold compares two probes by it.
+        public required int[] Identities;
+        public required Fielded[] Instances;
+    }
+    /// <summary>One instance's posed contact field, with the certified world box that holds it.</summary>
+    internal readonly record struct Fielded(FixedStaticCollider Collider, FixedAabb Bounds, int Material);
+    /// <summary>A thread's last composition of the attached set and the scatter cells a query reached.</summary>
+    internal sealed class Composed {
+        public readonly FixedStaticColliderSet Set = new();
+        public readonly List<Cell> Cells = [];
+        public readonly List<int> Identities = [];
+        public readonly List<bool> Grips = [];
+        public WorldScatterContact? Owner;
+        public FixedStaticColliderSet? Base;
+        public ulong BaseVersion;
+        public int BaseCount;
+
+        /// <summary>Returns a collider's identity: its index for an attached collider, its stable scatter identity after.</summary>
+        /// <param name="index">The collider's index in <see cref="Set"/>.</param>
+        /// <returns>The identity.</returns>
+        public int Identity(int index) => ((index < BaseCount) ? index : Identities[(index - BaseCount)]);
+    }
+
+    private sealed class StateReader(WorldScatterContact owner) : IWorldScatterState {
+        public bool TryRead(string row, ulong id, out long value) =>
+            WorldStateReader.TryReadWhole(arena: owner.m_arena, definition: owner.m_definition, engineTick: owner.m_engineTick,
+                key: id.ToString(provider: CultureInfo.InvariantCulture), rowName: row, tick: owner.m_tick, whole: out value);
+    }
+
+    [ThreadStatic] private static Composed? ContactMemo;
+    [ThreadStatic] private static Composed? HoldableMemo;
+    [ThreadStatic] private static List<Cell>? CellScratch;
+    [ThreadStatic] private static List<WorldScatterCellKey>? KeyScratch;
+    [ThreadStatic] private static List<FixedStaticColliderSet>? PartScratch;
+
+    private readonly WorldScatterStore m_store;
+    private readonly Entry[] m_entries;
+    private readonly int m_materialBase;
+    private readonly CodeDerivedTable<WorldScatterCell, Cell> m_cells = new();
+    private readonly StateReader m_state;
+    private WorldDefinition m_definition;
+    private StateArena? m_arena;
+    private ulong m_tick;
+    private ulong m_engineTick;
+    private IReadOnlyList<WorldFieldRegion>? m_regions;
+    private WorldScatterFields m_fields;
+
+    private WorldScatterContact(WorldDefinition definition, WorldScatterStore store, Entry[] entries, int materialBase) {
+        m_definition = definition;
+        m_store = store;
+        m_entries = entries;
+        m_materialBase = materialBase;
+        m_state = new StateReader(owner: this);
+        m_fields = WorldScatterFields.Initial(definition: definition);
+        StepScale = FixedQ4816.One;
+        foreach (var entry in entries) {
+            foreach (var variant in entry.Variants) {
+                if (variant.Surface is { } surface) { StepScale = FixedQ4816.Min(x: StepScale, y: surface.Field!.Field.Capabilities.StepScale); }
+            }
+        }
+        Field = new ScatterField(owner: this);
+    }
+
+    /// <summary>Gets the smallest step scale any variant's contact field declares.</summary>
+    public FixedQ4816 StepScale { get; }
+    /// <summary>Gets the scatter cells as one field, for a field provider's moving union.</summary>
+    public IFieldEvaluator Field { get; }
+
+    /// <summary>Compiles a definition's solid scatter placements, or returns <see langword="null"/> when it declares none.</summary>
+    /// <param name="definition">The world definition.</param>
+    /// <param name="defaultGrip">The world's default hold policy.</param>
+    /// <param name="materialBase">The first moving-material slot the placements take: each one's contact material is
+    /// <c>-(materialBase + ordinal) - 1</c>.</param>
+    /// <returns>The source.</returns>
+    public static WorldScatterContact? Of(WorldDefinition definition, bool defaultGrip, int materialBase) {
+        if (!WorldScatterGenerator.Declares(definition: definition, solidOnly: true)) { return null; }
+        var store = WorldScatterStore.Of(definition: definition);
+        var generator = store.Generator;
+        var entries = new List<Entry>();
+        var variants = new Dictionary<(string Prototype, float Margin), Variant>();
+
+        foreach (var index in generator.Placements) {
+            var placement = generator.Placement(placement: index);
+
+            if (placement.Solid is not { } solid) { continue; }
+            var shown = generator.Variants(placement: index);
+            var compiled = new Variant[shown.Count];
+
+            for (var v = 0; (v < shown.Count); v++) {
+                var key = (shown[v].PrototypeId, solid.Margin);
+
+                if (!variants.TryGetValue(key: key, value: out var variant)) {
+                    var creation = WorldDefinitionRows.FindCreation(creations: definition.Creations, id: shown[v].PrototypeId)!;
+
+                    variants[key] = variant = CompileVariant(document: creation.EngineDocument, margin: solid.Margin);
+                }
+                compiled[v] = variant;
+            }
+            entries.Add(item: new Entry {
+                CellSize = FixedQ4816.FromDouble(value: placement.Scatter!.CellSize),
+                GrantedByOverride = (placement.Grip is not null),
+                Holdable = (placement.Grip?.Holdable ?? defaultGrip),
+                Material = (-(materialBase + entries.Count) - 1),
+                Placement = index,
+                StateRow = generator.StateTable(placement: index),
+                Variants = compiled,
+            });
+        }
+        return ((entries.Count == 0) ? null : new WorldScatterContact(definition: definition, entries: [.. entries], materialBase: materialBase, store: store));
+    }
+
+    /// <summary>Returns whether a moving-material slot is one of these placements, and its hold policy.</summary>
+    /// <param name="slot">The slot, <c>-material - 1</c>.</param>
+    /// <param name="holdable">Whether the placement is holdable.</param>
+    /// <param name="grantedByOverride">Whether a placement grip, rather than the world default, decided it.</param>
+    /// <returns><see langword="true"/> when the slot is a scatter placement's.</returns>
+    public bool TryHoldable(int slot, out bool holdable, out bool grantedByOverride) {
+        var ordinal = (slot - m_materialBase);
+
+        if (((uint)ordinal) >= ((uint)m_entries.Length)) {
+            holdable = grantedByOverride = false;
+            return false;
+        }
+        holdable = m_entries[ordinal].Holdable;
+        grantedByOverride = m_entries[ordinal].GrantedByOverride;
+        return true;
+    }
+    /// <summary>Takes the tick's live inputs: the field lattices the programs read and the state the overrides read.
+    /// Called on the stepping thread before any solve of the tick.</summary>
+    /// <param name="definition">The authority's live definition.</param>
+    /// <param name="regions">The live field regions.</param>
+    /// <param name="tick">The authority tick.</param>
+    /// <param name="engineTick">The engine-time boundary of the tick.</param>
+    /// <param name="changed">The box an override change can have moved contact in, grown over each placement whose
+    /// overrides changed; the field values' own changes the contact field's version already carries.</param>
+    public void Sync(WorldDefinition definition, IReadOnlyList<WorldFieldRegion> regions, ulong tick, ulong engineTick, ref WorldColliderBox changed) {
+        var arena = WorldStateReader.Arena(definition: definition);
+
+        if (!ReferenceEquals(objA: regions, objB: m_regions)) {
+            m_regions = regions;
+            m_fields = ((regions.Count == 0)
+                ? WorldScatterFields.Initial(definition: definition)
+                : new WorldScatterFields(regions: [.. regions.Select(static region => (region.Name, region.Lattice))]));
+        }
+        foreach (var entry in m_entries) {
+            if (entry.StateRow is not { } row) { continue; }
+            if (!ReferenceEquals(objA: arena, objB: m_arena)) {
+                entry.StateOrdinal = (arena.Catalog.TryResolve(handle: out var handle, lane: StateLane.Document, name: row) ? handle.Ordinal : -1);
+            }
+            // A new arena is new state even at an equal row version, so the stamp folds the arena's identity in.
+            var version = ((entry.StateOrdinal >= 0) ? arena.RowVersion(rowOrdinal: entry.StateOrdinal) : 0UL);
+            var stamp = InvertibleBitMix.Mix64(value: (version ^ (((ulong)(uint)RuntimeHelpers.GetHashCode(o: arena)) << 32)));
+
+            if (stamp != entry.StateStamp) {
+                entry.StateStamp = stamp;
+                changed.Fold(m_store.Generator.Extent(placement: entry.Placement));
+            }
+        }
+        (m_definition, m_arena, m_tick, m_engineTick) = (definition, arena, tick, engineTick);
+    }
+    /// <summary>Composes a base set with the scatter colliders a query's bounds can reach, or returns
+    /// <see langword="null"/> when no cell reaches them.</summary>
+    /// <param name="bounds">The world box the query's body stays inside.</param>
+    /// <param name="baseSet">The attached set the composition starts with.</param>
+    /// <param name="baseVersion">A value that changes whenever <paramref name="baseSet"/>'s content may have.</param>
+    /// <param name="baseGrips">The base set's grip overrides, parallel to it, for a holdable query; otherwise <see langword="null"/>.</param>
+    /// <returns>The thread's composition, valid until its next call.</returns>
+    public Composed? Query(in FixedAabb bounds, FixedStaticColliderSet baseSet, ulong baseVersion, IReadOnlyList<bool>? baseGrips = null) {
+        if (bounds.IsEmpty) { return null; }
+        var holdable = (baseGrips is not null);
+        var cells = (CellScratch ??= []);
+        var keys = (KeyScratch ??= []);
+
+        cells.Clear();
+        foreach (var entry in m_entries) {
+            if (holdable && !entry.Holdable) { continue; }
+            var stamp = m_store.Generator.Stamp(fields: m_fields, placement: entry.Placement);
+
+            keys.Clear();
+            m_store.Generator.CellsTouching(box: in bounds, destination: keys, placement: entry.Placement);
+            foreach (var key in keys) {
+                var cell = CellOf(entry: entry, key: key, stamp: stamp);
+
+                if ((cell.Colliders.Count > 0) && cell.Source.Bounds.Intersects(other: in bounds)) { cells.Add(item: cell); }
+            }
+        }
+        if (cells.Count == 0) { return null; }
+        var memo = (holdable ? (HoldableMemo ??= new Composed()) : (ContactMemo ??= new Composed()));
+
+        if (ReferenceEquals(objA: memo.Owner, objB: this) && ReferenceEquals(objA: memo.Base, objB: baseSet) && (memo.BaseVersion == baseVersion) && Same(a: memo.Cells, b: cells)) {
+            return memo;
+        }
+        var parts = (PartScratch ??= []);
+
+        parts.Clear();
+        parts.Add(item: baseSet);
+        memo.Cells.Clear();
+        memo.Identities.Clear();
+        memo.Grips.Clear();
+        if (baseGrips is not null) {
+            foreach (var grip in baseGrips) { memo.Grips.Add(item: grip); }
+        }
+        foreach (var cell in cells) {
+            parts.Add(item: cell.Colliders);
+            memo.Cells.Add(item: cell);
+            memo.Identities.AddRange(collection: cell.Identities);
+            for (var index = 0; holdable && (index < cell.Identities.Length); index++) { memo.Grips.Add(item: cell.GrantedByOverride); }
+        }
+        memo.Set.Compose(parts: CollectionsMarshal.AsSpan(list: parts));
+        (memo.Owner, memo.Base, memo.BaseVersion, memo.BaseCount) = (this, baseSet, baseVersion, baseSet.Count);
+        WorldScatterWork.Composed();
+        return memo;
+    }
+
+    private static bool Same(List<Cell> a, List<Cell> b) {
+        if (a.Count != b.Count) { return false; }
+        for (var index = 0; (index < a.Count); index++) {
+            if (!ReferenceEquals(objA: a[index], objB: b[index])) { return false; }
+        }
+        return true;
+    }
+    private Cell CellOf(Entry entry, WorldScatterCellKey key, ulong stamp) {
+        var source = m_store.Get(fields: m_fields, key: key, stamp: stamp);
+
+        return m_cells.GetValue(key: source, state: (Owner: this, Entry: entry), derive: static (cell, state) => state.Owner.Build(entry: state.Entry, source: cell),
+            holds: static (held, _, state) => (held.StateStamp == state.Entry.StateStamp));
+    }
+    private Cell Build(Entry entry, WorldScatterCell source) {
+        var colliders = new List<FixedStaticCollider>();
+        var groups = new List<int>();
+        var identities = new List<int>();
+        var fielded = new List<Fielded>();
+        var instances = source.Instances;
+        var generator = m_store.Generator;
+        var instance = -1;
+        var id = 0UL;
+        var ordinal = 0;
+        var margin = FixedQ4816.Zero;
+
+        void Add(FixedStaticCollider collider) {
+            colliders.Add(item: collider);
+            // One group an instance, so a composed query culls instance by instance through the group's box.
+            groups.Add(item: (-2 - instance));
+            identities.Add(item: Identity(id: id, ordinal: ordinal++));
+        }
+        var visit = (Action<FixedCreationStampPrimitiveCopy>)(copy => Add(collider: WorldColliderSet.CompilePrimitiveCollider(copy: in copy, margin: margin)));
+
+        for (instance = 0; (instance < instances.Length); instance++) {
+            ref readonly var occurrence = ref instances[instance];
+
+            if (!generator.TryOverride(instance: in occurrence, placement: entry.Placement, state: m_state, variant: out var shown)) { continue; }
+            var variant = entry.Variants[shown];
+
+            if (!variant.Emits) { continue; }
+            (id, ordinal, margin) = (occurrence.Id, 0, variant.Margin);
+            if (variant.Surface is { } surface) {
+                fielded.Add(item: new Fielded(Bounds: occurrence.Bounds, Material: entry.Material,
+                    Collider: surface.Placed(origin: occurrence.Position, rotation: occurrence.Rotation, scale: occurrence.Scale)));
+            }
+            if (variant.AsField) {
+                if (variant.Relief is { } relief) { Add(collider: relief.Placed(origin: occurrence.Position, rotation: occurrence.Rotation, scale: occurrence.Scale)); }
+                continue;
+            }
+            CreationStampEmitter.VisitFixedPrimitiveCopies(document: variant.Document, visitor: visit,
+                transform: new FixedCreationStampTransform(Origin: occurrence.Position, ReflectionNormal: null, Rotation: occurrence.Rotation, Scale: occurrence.Scale));
+        }
+        var set = new FixedStaticColliderSet();
+
+        set.Refresh(colliders: CollectionsMarshal.AsSpan(list: colliders), groups: CollectionsMarshal.AsSpan(list: groups));
+        WorldScatterWork.ContactCellBuilt();
+        return new Cell {
+            Colliders = set, GrantedByOverride = entry.GrantedByOverride, Identities = [.. identities], Instances = [.. fielded],
+            Placement = entry.Placement, Source = source, StateStamp = entry.StateStamp,
+        };
+    }
+    // A negative identity no attached index takes, from the instance's id and the collider's ordinal within it.
+    private static int Identity(ulong id, int ordinal) =>
+        (-1 - (int)(InvertibleBitMix.Mix64(value: (id + (((ulong)(uint)ordinal) * 0x9E3779B97F4A7C15UL))) & 0x7FFFFFFFUL));
+    private static Variant CompileVariant(CreationDocument document, float margin) {
+        var fixedMargin = FixedQ4816.FromDouble(value: margin);
+
+        if (!CreationStampEmitter.EmitsContact(document: document)) {
+            return new Variant { AsField = false, Document = document, Emits = false, Margin = fixedMargin, Relief = null, Surface = null };
+        }
+        var identity = new FixedCreationStampTransform(Origin: FixedVector3.Zero, ReflectionNormal: null, Rotation: FixedQuaternion.Identity, Scale: FixedQ4816.One);
+        var asField = WorldColliderSet.CollidesAsField(document: document);
+        var hasJitter = CreationStampEmitter.HasFieldBackedJitter(document: document);
+        IFieldEvaluator? field = null;
+        IFieldBounds? bounds = null;
+
+        if (CreationStampEmitter.EmitsNonFieldJitterContact(document: document)) {
+            var builder = new SdfProgramBuilder();
+            var material = builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One));
+
+            CreationStampEmitter.EmitContact(applyRelief: true, builder: builder, document: document, margin: margin, material: material, omitFieldBackedJitter: hasJitter, transform: identity);
+            var sdf = new SdfFieldEvaluator(program: builder.Build());
+
+            field = sdf;
+            bounds = new SdfBoundsCache(field: sdf);
+        }
+        if (hasJitter) {
+            foreach (var jitter in CreationStampEmitter.BuildFieldBackedJitterFields(document: document, margin: margin, materialId: 0, transform: identity, unbounded: out _, worldBounds: out _)) {
+                field = ((field is null) ? jitter : new UnionField(a: field, b: jitter));
+                bounds = ((bounds is null) ? jitter : new FieldBoundsUnion(a: bounds, b: jitter));
+            }
+        }
+        var reach = CreationStampEmitter.ContactReach(document: document, margin: margin);
+
+        return new Variant {
+            AsField = asField,
+            Document = document,
+            Emits = true,
+            Margin = fixedMargin,
+            Relief = (asField ? WorldColliderSet.CompileReliefCollider(document: document, margin: margin) : null),
+            Surface = ((field is null) ? null : FixedStaticCollider.FieldSurface(center: FixedVector3.Zero, field: new FixedColliderField(field: field, gradientStep: FixedColliderField.DefaultGradientStep) { Bounds = bounds },
+                halfExtent: new FixedVector3(X: reach, Y: reach, Z: reach), rotation: FixedQuaternion.Identity)),
+        };
+    }
+
+    // The fielded cells near a box: every cell whose instances can reach the box grown by one cell's half-width, and in
+    // `unvisited` a distance every instance of every other cell lies beyond, since its certified bounds miss the grown box.
+    private void CellsNear(in FixedAabb box, List<Cell> destination, out FixedQ4816 unvisited) {
+        var keys = (KeyScratch ??= []);
+
+        destination.Clear();
+        unvisited = FarDistance;
+        foreach (var entry in m_entries) {
+            var reach = (entry.CellSize * Half);
+            var stamp = m_store.Generator.Stamp(fields: m_fields, placement: entry.Placement);
+            var extent = m_store.Generator.Extent(placement: entry.Placement);
+
+            unvisited = FixedQ4816.Min(x: unvisited, y: FixedQ4816.Max(x: reach, y: extent.DistanceTo(other: in box)));
+            keys.Clear();
+            m_store.Generator.CellsTouching(box: box.Grow(margin: reach), destination: keys, placement: entry.Placement);
+            foreach (var key in keys) {
+                var cell = CellOf(entry: entry, key: key, stamp: stamp);
+
+                if (cell.Instances.Length > 0) { destination.Add(item: cell); }
+            }
+        }
+    }
+
+    private sealed class ScatterField(WorldScatterContact owner) : IFieldEvaluator, IFieldBounds {
+        public FieldEvaluatorCapabilities Capabilities => new(StepScale: owner.StepScale, WarpFree: true);
+        public FixedQ4816 StepScale => owner.StepScale;
+
+        public bool TryDistance(FixedPosition position, out FixedQ4816 distance, out int material) {
+            distance = FarDistance;
+            material = 0;
+            if (!position.TryDelta(delta: out var point, origin: FixedPosition.Zero)) { return false; }
+            var nearest = Nearest(point: in point, best: out var best, outside: out var outside);
+
+            (distance, material) = ((nearest is { } found) && (best <= outside)) ? (best, found.Material) : (outside, 0);
+            return true;
+        }
+        public bool TryFieldGradient(FixedPosition position, out FixedVector3 gradient) => TryFieldGradient(epsilon: FixedQ4816.Zero, gradient: out gradient, position: position);
+        public bool TryFieldGradient(FixedPosition position, FixedQ4816 epsilon, out FixedVector3 gradient) {
+            gradient = FixedVector3.Zero;
+            if (!position.TryDelta(delta: out var point, origin: FixedPosition.Zero)) { return false; }
+            if ((Nearest(point: in point, best: out var best, outside: out var outside) is { } found) && (best <= outside) &&
+                WorldPosedField.TryGradient(collider: found.Collider, epsilon: ((epsilon > FixedQ4816.Zero) ? epsilon : DefaultGradientEpsilon), gradient: out var world, point: in point) &&
+                (world.LengthSquared > FixedQ4816.Zero)) {
+                gradient = world.Normalize();
+                return true;
+            }
+            return false;
+        }
+        public bool TryDistanceBounds(FixedPosition lower, FixedPosition upper, out FixedInterval distance) {
+            distance = FixedInterval.FromPoint(value: FixedQ4816.Zero);
+            if (!lower.TryDelta(delta: out var min, origin: FixedPosition.Zero) || !upper.TryDelta(delta: out var max, origin: FixedPosition.Zero)) { return false; }
+            if ((min.X > max.X) || (min.Y > max.Y) || (min.Z > max.Z)) {
+                throw new ArgumentException(message: $"The box's lower corner {min} exceeds its upper corner {max}.", paramName: nameof(lower));
+            }
+            var box = new FixedAabb(Maximum: max, Minimum: min);
+            var cells = (CellScratch ??= []);
+            var best = new FixedInterval(lower: FarDistance, upper: FarDistance);
+            var found = false;
+
+            owner.CellsNear(box: in box, destination: cells, unvisited: out var outside);
+            foreach (var cell in cells) {
+                foreach (ref readonly var instance in cell.Instances.AsSpan()) {
+                    if (found && (instance.Bounds.DistanceTo(other: in box) >= best.Lower)) { continue; }
+                    if (!WorldPosedField.TryBounds(collider: instance.Collider, distance: out var value, lower: in min, upper: in max) || value.IsUnbounded) { return false; }
+                    best = (found ? FixedInterval.Min(first: best, second: value) : value);
+                    found = true;
+                }
+            }
+            var far = new FixedInterval(lower: outside, upper: FarDistance);
+
+            distance = (found ? FixedInterval.Min(first: best, second: far) : far);
+            return true;
+        }
+
+        // The instance nearest a point among the cells near it, its distance, and the distance every unvisited instance
+        // lies beyond.
+        private Fielded? Nearest(in FixedVector3 point, out FixedQ4816 best, out FixedQ4816 outside) {
+            var cells = (CellScratch ??= []);
+            Fielded? winner = null;
+
+            best = FarDistance;
+            owner.CellsNear(box: FixedAabb.Around(center: point, radius: FixedQ4816.Zero), destination: cells, unvisited: out outside);
+            foreach (var cell in cells) {
+                foreach (ref readonly var instance in cell.Instances.AsSpan()) {
+                    if (instance.Bounds.DistanceTo(point: point) >= best) { continue; }
+                    if (WorldPosedField.TryDistance(collider: instance.Collider, distance: out var found, material: out _, point: in point) && (found < best)) {
+                        best = found;
+                        winner = instance;
+                    }
+                }
+            }
+            return winner;
+        }
+    }
+}

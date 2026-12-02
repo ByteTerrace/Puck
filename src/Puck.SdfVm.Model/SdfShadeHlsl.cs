@@ -121,7 +121,7 @@ public static partial class SdfShadeHlsl {
         // enumerate and compile the unused overloads of the entire language for every program set and kernel.
         var used = programs?.SelectMany(static program => program.Straight.Phases.SelectMany(static phase => phase)).ToLookup(static value => value.Op);
 
-        foreach (var info in SdfShadeOps.Table.Where(predicate: o => ((o.Arity > 0) && (o.Op != SdfShadeOp.Component)))) {
+        foreach (var info in SdfShadeOps.Table.Where(predicate: o => ((o.Arity > 0) && (o.Op != SdfShadeOp.Component) && o.Evaluators.HasFlag(flag: SdfShadeEvaluators.Presentation)))) {
             var admitted = new List<(SdfShadeType[], SdfShadeType)>();
 
             var candidates = used is null ? Signatures(count: info.Arity)
