@@ -9,14 +9,19 @@ import "terrain"
 function scatterBounds(min, max) = { min: min, max: max }
 
 // Weighted prototype variant entry accepted in a scatter block's `variants` list, with optional per-variant scale
-// range, zero-bake palette `materialOffset`, and grip override.
-function scatterVariant(prototype, weight = 1, scaleRange = [1, 1], materialOffset = 0, grip = null) = {
+// range and zero-bake palette `materialOffset`.
+function scatterVariant(prototype, weight = 1, scaleRange = [1, 1], materialOffset = 0) = {
   prototypeId: prototype
   weight: weight
   scaleMin: scaleRange[0]
   scaleMax: scaleRange[1]
   materialOffset: materialOffset
-} with (grip == null ? {} : { grip: grip })
+}
+
+// A seeded number in [0, 1) for the sample a scatter program is evaluating: one hash of the sample's id and its
+// placement's seed, offset by `stream`, so each stream (a scale, a yaw, a palette pick) draws independently and the
+// authority and every presentation draw the same value.
+function scatterRandom(stream = 0) = unit(hash(xor(sample.cellId, quantize([stream, 0, 0]))).x)
 
 // Evaluates a `terrainBand` record (slope, periodic altitude, curvature, and breakup) as a spatial density mask in
 // [0, 1], matching `terrainMaterial` so placement and ground appearance share one authored rule.

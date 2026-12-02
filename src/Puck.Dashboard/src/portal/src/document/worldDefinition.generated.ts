@@ -4137,110 +4137,31 @@ export type SdfShadeValue = {
 export type SdfSolidPrimitive = "Sphere" | "Box" | "Torus" | "Cylinder" | "Capsule" | "Ellipsoid" | "RoundCone" | "Plane" | "Cone" | "Prism" | "Superellipsoid" | "Sweep";
 
 /**
- * An expression node in an authored CPU/deterministic spatial program (for example a procedural placement density, scale, orientation, or material-variant mask).
+ * A placement program as a document carries it: shade-IR expressions over SpatialInputs, which SdfSpatialProgram compiles for the fixed-point spatial evaluator.
  */
-export type SdfSpatialExpression = {
+export type SdfSpatialDefinition = {
   /**
-   * The spatial operation name.
+   * The program's label, excluded from what it computes.
    */
-  op: string;
-  args?: SdfSpatialExpressionList | null;
+  name: string;
   /**
-   * Named input or component selector.
+   * The assigned outputs; an omitted output keeps the placement's own rule.
    */
-  name?: string | null;
-  /**
-   * Scalar floating-point literal compiled to fixed point.
-   */
-  number?: number | null;
-  /**
-   * Unsigned 32-bit integer literal.
-   */
-  uInt?: number | null;
-  /**
-   * Vector literal (2 to 4 components).
-   */
-  vector?: DoubleList | null;
-  /**
-   * Optional field region topology name when reading a field lattice.
-   */
-  fieldName?: string | null;
-  /**
-   * Referenced field row name when reading a field lattice.
-   */
-  columnName?: string | null;
-};
-
-export type SdfSpatialExpressionList = (SdfSpatialExpression | null)[];
-
-/**
- * An expression node in an authored CPU/deterministic spatial program (for example a procedural placement density, scale, orientation, or material-variant mask).
- */
-export type SdfSpatialExpressionNonNullable = {
-  /**
-   * The spatial operation name.
-   */
-  op: string;
-  /**
-   * Child operand expressions.
-   */
-  args?: SdfSpatialExpressionList | null;
-  /**
-   * Named input or component selector.
-   */
-  name?: string | null;
-  /**
-   * Scalar floating-point literal compiled to fixed point.
-   */
-  number?: number | null;
-  /**
-   * Unsigned 32-bit integer literal.
-   */
-  uInt?: number | null;
-  /**
-   * Vector literal (2 to 4 components).
-   */
-  vector?: DoubleList | null;
-  /**
-   * Optional field region topology name when reading a field lattice.
-   */
-  fieldName?: string | null;
-  /**
-   * Referenced field row name when reading a field lattice.
-   */
-  columnName?: string | null;
+  outputs: (SdfSpatialOutput | null)[];
 };
 
 /**
- * One named output expression in an SdfSpatialProgramDefinition.
+ * One named output of a SdfSpatialDefinition.
  */
 export type SdfSpatialOutput = {
   /**
-   * Spatial program output name (density, scale, yaw, tilt, variant, materialOffset, or offset).
+   * The output's name: density, scale, yaw, tilt, variant, materialOffset or offset.
    */
   name: string;
   /**
-   * The expression computing that output.
+   * The expression computing it, in the shade IR over the spatial inputs.
    */
-  value: SdfSpatialExpressionNonNullable;
-};
-
-/**
- * A serialized deterministic spatial program definition, compiled by FixedSpatialProgram for pure fixed-point evaluation at placement, scatter, and query time.
- */
-export type SdfSpatialProgramDefinition = {
-  /**
-   * Authored spatial program label.
-   */
-  name: string;
-  /**
-   * Named output expressions.
-   */
-  outputs: (SdfSpatialOutput | null)[];
-  /**
-   * Instruction execution ceiling per sample evaluation.
-   */
-  maxSteps?: number;
+  value: SdfShadeExpressionNonNullable;
 };
 
 /**
@@ -12624,13 +12545,13 @@ export type WorldPlacementScatter = {
   /**
    * Optional authored spatial program computing density, scale, yaw, tilt, variant, material offset, and local offset.
    */
-  program?: SdfSpatialProgramDefinition | null;
+  program?: SdfSpatialDefinition | null;
   /**
    * Optional prototype variants chosen deterministically per point; defaults to the placement's primary prototype.
    */
   variants?: (WorldScatterPrototypeVariant | null)[] | null;
   /**
-   * Distance from active viewer within which cells stream in on the client.
+   * Distance, in metres, from any active view within which cells stream in on a presentation.
    */
   streamRadius?: number;
   /**
@@ -12646,7 +12567,7 @@ export type WorldPlacementScatter = {
    */
   alignToSurface?: number;
   /**
-   * Maximum random yaw range in degrees [0, 360].
+   * The seeded yaw range, in degrees [0, 360], an instance turns through when the program writes no yaw; zero turns none.
    */
   randomYaw?: number;
   /**
