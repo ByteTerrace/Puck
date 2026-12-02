@@ -59,7 +59,7 @@ public sealed class WorldScatterCell {
     /// <summary>Gets the union of the instances' bounds; empty for an empty cell.</summary>
     public FixedAabb Bounds { get; }
     /// <summary>Gets the bytes the cell holds, the weight residency charges it.</summary>
-    public long Bytes => (64L + (((long)Instances.Length) * Marshal.SizeOf<WorldScatterInstance>()));
+    public long Bytes => (64L + (((long)Instances.Length) * System.Runtime.CompilerServices.Unsafe.SizeOf<WorldScatterInstance>()));
 }
 /// <summary>Reads the per-instance overrides a scatter placement's <see cref="WorldPlacementScatter.StateTable"/> holds:
 /// <c>-1</c> removes an instance and a positive value picks variant <c>value - 1</c>.</summary>
