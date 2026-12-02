@@ -470,6 +470,9 @@ public static class SdfMeshCollapse {
         private List<(int Sample, int Other, double Distance)> m_lineChoices = null!;
         private List<double> m_strays = null!;
         private List<Source> m_sources = null!;
+        // The samples ListSources' first phase passed over (each one's sample, fan index, vertex and place), in listing
+        // order, which its second phase lists without walking the fan's sample chains again.
+        private List<(int Sample, int Index, int Vertex, int Place)> m_deferred = null!;
 
         private int m_source;
         private int m_sourcesListed;
@@ -522,6 +525,7 @@ public static class SdfMeshCollapse {
             public readonly List<(int Sample, int Other, double Distance)> LineChoices = [];
             public readonly List<double> Strays = [];
             public readonly List<Source> Sources = [];
+            public readonly List<(int Sample, int Index, int Vertex, int Place)> Deferred = [];
             public int[] RingCorner = new int[16];
             public int[] RingNext = new int[16];
             public int[] RingAfter = new int[16];
@@ -549,8 +553,9 @@ public static class SdfMeshCollapse {
                 LineChoices.Clear();
                 Strays.Clear();
                 Sources.Clear();
+                Deferred.Clear();
             }
-            public bool Kept => ((Sources.Capacity <= MostKept) && (Samples.Capacity <= MostKept) && (Choices.Capacity <= MostKept) && (Measured.Length <= MostKept) && (ReverseEdges.Count <= MostKept));
+            public bool Kept => ((Sources.Capacity <= MostKept) && (Deferred.Capacity <= MostKept) && (Samples.Capacity <= MostKept) && (Choices.Capacity <= MostKept) && (Measured.Length <= MostKept) && (ReverseEdges.Count <= MostKept));
         }
 
         private static readonly SharedPool<Workspace> Workspaces = new(create: static () => new Workspace());
@@ -560,7 +565,7 @@ public static class SdfMeshCollapse {
             m_work.Empty();
             (m_making, m_otherCopies, m_reverseEdges) = (m_work.Making, m_work.OtherCopies, m_work.ReverseEdges);
             (m_from, m_neighbours, m_to, m_targetPlaces, m_features, m_seams) = (m_work.From, m_work.Neighbours, m_work.To, m_work.TargetPlaces, m_work.Features, m_work.Seams);
-            (m_samples, m_choices, m_lineNeighbours, m_lineChoices, m_strays, m_sources) = (m_work.Samples, m_work.Choices, m_work.LineNeighbours, m_work.LineChoices, m_work.Strays, m_work.Sources);
+            (m_samples, m_choices, m_lineNeighbours, m_lineChoices, m_strays, m_sources, m_deferred) = (m_work.Samples, m_work.Choices, m_work.LineNeighbours, m_work.LineChoices, m_work.Strays, m_work.Sources, m_work.Deferred);
             (m_ringCorner, m_ringNext, m_ringAfter) = (m_work.RingCorner, m_work.RingNext, m_work.RingAfter);
             (m_fanCorner, m_fanNext, m_fanAfter, m_fanTwin) = (m_work.FanCorner, m_work.FanNext, m_work.FanAfter, m_work.FanTwin);
             (m_measured, m_previous, m_laid) = (m_work.Measured, m_work.Previous, m_work.Laid);
@@ -1144,9 +1149,7 @@ public static class SdfMeshCollapse {
 
             foreach (var (_, target) in Prices(place)) {
                 if (m_touched[target] == m_pass) { quiet = false; continue; }
-                if (Refused(place, target)) {
-                    _ = m_rejected.TryGetValue(key: PackedIntPair.Pack(high: place, low: target), value: out var rejected);
-
+                if (Refused(from: place, rejected: out var rejected, to: target)) {
                     var low = PackedIntPair.Low(value: rejected);
 
                     quiet &= (low < 0);
@@ -1211,8 +1214,9 @@ public static class SdfMeshCollapse {
             return m_prices.GetSpan().Slice(run.Start, run.Count);
         }
 
-        private bool Refused(int from, int to) {
-            if (!m_rejected.TryGetValue(key: PackedIntPair.Pack(high: from, low: to), value: out var rejected) || (PackedIntPair.High(value: rejected) != m_revisions[from])) { return false; }
+        // Whether a kept refusal of the edge still stands, with the word it was kept by.
+        private bool Refused(int from, int to, out long rejected) {
+            if (!m_rejected.TryGetValue(key: PackedIntPair.Pack(high: from, low: to), value: out rejected) || (PackedIntPair.High(value: rejected) != m_revisions[from])) { return false; }
 
             var low = PackedIntPair.Low(value: rejected);
 
@@ -1560,6 +1564,7 @@ public static class SdfMeshCollapse {
             m_linesListed = false;
             m_sourcesListed = 0;
             m_sources.Clear();
+            m_deferred.Clear();
             m_source = place;
 
             if (m_measured.Length < fan.Count) {
@@ -1604,33 +1609,43 @@ public static class SdfMeshCollapse {
         // then every other. Most refusals are decided by the removed vertex's own samples, so the rest are listed only
         // once a measure has passed all of those, in the order a whole listing gives.
         private void ListSources() {
+            if (m_sourcesListed++ > 0) {
+                foreach (var (sample, index, vertex, at) in m_deferred) { AddSource(at: at, index: index, sample: sample, vertex: vertex); }
+                return;
+            }
+
             var fan = m_from;
             var place = m_source;
-            var phase = m_sourcesListed++;
 
             for (var index = 0; (index < fan.Count); index++) {
                 for (var sample = m_tracked[fan[index]]; (sample >= 0); sample = m_sampleNext[sample]) {
                     var vertex = m_sampleVertex[sample];
                     var at = m_placeOf[vertex];
 
-                    if ((at == place) != (phase == 0)) { continue; }
-                    var own = m_normals[vertex];
-
-                    m_listedSamples++;
-                    m_sources.Add(item: new Source {
-                        Sample = sample,
-                        Index = index,
-                        Vertex = vertex,
-                        Px = m_point[at].X,
-                        Py = m_point[at].Y,
-                        Pz = m_point[at].Z,
-                        Own = own,
-                        OwnLength = Math.Sqrt(d: (((own.X * ((double)own.X)) + (own.Y * ((double)own.Y))) + (own.Z * ((double)own.Z)))),
-                        Material = m_sampleMaterial[sample],
-                        Feature = (m_waivesNormals ? m_feature[at] : double.PositiveInfinity),
-                    });
+                    if (at == place) {
+                        AddSource(at: at, index: index, sample: sample, vertex: vertex);
+                    } else {
+                        m_deferred.Add(item: (sample, index, vertex, at));
+                    }
                 }
             }
+        }
+        private void AddSource(int sample, int index, int vertex, int at) {
+            var own = m_normals[vertex];
+
+            m_listedSamples++;
+            m_sources.Add(item: new Source {
+                Sample = sample,
+                Index = index,
+                Vertex = vertex,
+                Px = m_point[at].X,
+                Py = m_point[at].Y,
+                Pz = m_point[at].Z,
+                Own = own,
+                OwnLength = Math.Sqrt(d: (((own.X * ((double)own.X)) + (own.Y * ((double)own.Y))) + (own.Z * ((double)own.Z)))),
+                Material = m_sampleMaterial[sample],
+                Feature = (m_waivesNormals ? m_feature[at] : double.PositiveInfinity),
+            });
         }
 
         // A source fan triangle as it stands: its geometry, face normal and its length, its longest edge squared, its face
