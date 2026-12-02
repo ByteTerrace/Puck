@@ -1162,7 +1162,7 @@ public static class SdfMeshCollapse {
             // candidate stands never depends on which other places are listed (a woken place's turn, Wake).
             var keys = m_candidateKeys.GetSpan()[..count];
 
-            keys.Sort();
+            keys.Sort(comparer: default(ItemThenIndexOrder<double>));
             for (var at = 0; (at < count); at++) { m_candidatePlaces[at] = keys[at].Place; }
 
             var taken = 0;
@@ -1440,7 +1440,7 @@ public static class SdfMeshCollapse {
                     var target = m_targetPlaces[index];
                     prices[index] = (Cost(place, target), target);
                 }
-                prices.Sort();
+                prices.Sort(comparer: default(ItemThenIndexOrder<double>));
                 run.Count = count;
                 run.Ready = true;
             }
@@ -1716,25 +1716,13 @@ public static class SdfMeshCollapse {
                 ref readonly var old = ref original.Surface;
 
                 var (ax, ay, az, bx, by, bz, cx, cy, cz) = (old.Ax, old.Ay, old.Az, old.Bx, old.By, old.Bz, old.Ex, old.Ey, old.Ez);
-                var oldLongest = Math.Max(
-                    val1: ((((bx - ax) * (bx - ax)) + ((by - ay) * (by - ay))) + ((bz - az) * (bz - az))),
-                    val2: Math.Max(
-                        val1: ((((cx - bx) * (cx - bx)) + ((cy - by) * (cy - by))) + ((cz - bz) * (cz - bz))),
-                        val2: ((((ax - cx) * (ax - cx)) + ((ay - cy) * (ay - cy))) + ((az - cz) * (az - cz)))
-                    )
-                );
+                var oldLongest = original.Longest;
                 var (ox, oy, oz) = original.Face;
                 var moved = (corner - (3 * triangle));
 
                 if (moved == 0) { (ax, ay, az) = (tx, ty, tz); } else if (moved == 1) { (bx, by, bz) = (tx, ty, tz); } else { (cx, cy, cz) = (tx, ty, tz); }
 
-                var newLongest = Math.Max(
-                    val1: ((((bx - ax) * (bx - ax)) + ((by - ay) * (by - ay))) + ((bz - az) * (bz - az))),
-                    val2: Math.Max(
-                        val1: ((((cx - bx) * (cx - bx)) + ((cy - by) * (cy - by))) + ((cz - bz) * (cz - bz))),
-                        val2: ((((ax - cx) * (ax - cx)) + ((ay - cy) * (ay - cy))) + ((az - cz) * (az - cz)))
-                    )
-                );
+                var newLongest = LongestSquared(ax: ax, ay: ay, az: az, bx: bx, by: by, bz: bz, cx: cx, cy: cy, cz: cz);
                 var (nx, ny, nz) = Cross(ax: ax, ay: ay, az: az, bx: bx, by: by, bz: bz, cx: cx, cy: cy, cz: cz);
                 var oldLength = original.Length;
                 var newLength = Math.Sqrt(d: (((nx * nx) + (ny * ny)) + (nz * nz)));
@@ -1748,23 +1736,22 @@ public static class SdfMeshCollapse {
                 // The face keeps the side of its vertices' normals it had, or the opaque pass, which culls back faces,
                 // would leave a hole where the shading faces the camera, and does not roll into a curved-surface sliver
                 // whose geometric face normal parts from its corners' shading normals.
-                var before = original.NormalSum;
                 var after = Vector3.Zero;
 
                 for (var other = (3 * triangle); (other < ((3 * triangle) + 3)); other++) {
                     after += Normal(vertex: ((other == corner) ? Map(vertex: vertex) : m_corners[other]));
                 }
 
-                var dotBefore = (((ox * before.X) + (oy * before.Y)) + (oz * before.Z));
+                var dotBefore = original.DotBefore;
                 var dotAfter = (((nx * after.X) + (ny * after.Y)) + (nz * after.Z));
 
                 if ((dotBefore > 0.0) != (dotAfter > 0.0)) { return Refusal(outcome: Outcome.Refused); }
                 if (dotBefore > 0.0) {
-                    var beforeLen = before.Length();
+                    var beforeLen = original.NormalSumLength;
                     var afterLen = after.Length();
 
                     if ((beforeLen > 1e-12) && (afterLen > 1e-12)) {
-                        var alignBefore = (dotBefore / (oldLength * beforeLen));
+                        var alignBefore = original.AlignBefore;
                         var alignAfter = (dotAfter / (newLength * afterLen));
                         var alignFloor = Math.Min(val1: 0.9659, val2: cosine);
 
@@ -1830,11 +1817,19 @@ public static class SdfMeshCollapse {
                 m_neighbours.Add(item: next);
                 m_neighbours.Add(item: after);
                 for (var at = (3 * triangle); (at < ((3 * triangle) + 3)); at++) { sum += Normal(vertex: m_corners[at]); }
+
+                var length = Math.Sqrt(d: (((face.Item1 * face.Item1) + (face.Item2 * face.Item2)) + (face.Item3 * face.Item3)));
+                var dotBefore = (((face.Item1 * sum.X) + (face.Item2 * sum.Y)) + (face.Item3 * sum.Z));
+                var sumLength = sum.Length();
+
                 m_previous[index] = new OriginalTriangle {
                     Surface = new Candidate { Ax = ax, Ay = ay, Az = az, Bx = bx, By = by, Bz = bz, Ex = ex, Ey = ey, Ez = ez, Material = m_materials[triangle], Triangle = triangle },
                     Face = face,
-                    Length = Math.Sqrt(d: (((face.Item1 * face.Item1) + (face.Item2 * face.Item2)) + (face.Item3 * face.Item3))),
-                    NormalSum = sum,
+                    Length = length,
+                    Longest = LongestSquared(ax: ax, ay: ay, az: az, bx: bx, by: by, bz: bz, cx: ex, cy: ey, cz: ez),
+                    DotBefore = dotBefore,
+                    NormalSumLength = sumLength,
+                    AlignBefore = (dotBefore / (length * sumLength)),
                     Corner = corner,
                     Next = next,
                     After = after,
@@ -1875,15 +1870,25 @@ public static class SdfMeshCollapse {
             }
         }
 
-        // A source fan triangle as it stands: its geometry, face normal and its length, its corners' normal sum, and the
-        // collapsing place's corner in it with the places after that corner in winding order.
+        // A source fan triangle as it stands: its geometry, face normal and its length, its longest edge squared, its face
+        // normal's dot with its corners' normal sum, that sum's length and their alignment (the dot over both lengths), and
+        // the collapsing place's corner in it with the places after that corner in winding order. Every neighbour TryCollapse
+        // tries reads them unchanged, so PrepareFrom computes them once a source fan.
         private struct OriginalTriangle {
             public Candidate Surface;
             public (double X, double Y, double Z) Face;
-            public double Length;
-            public Vector3 NormalSum;
+            public double Length, Longest, DotBefore, AlignBefore;
+            public float NormalSumLength;
             public int Corner, Next, After;
         }
+        // The square of a triangle's longest edge.
+        private static double LongestSquared(double ax, double ay, double az, double bx, double by, double bz, double cx, double cy, double cz) => Math.Max(
+            val1: ((((bx - ax) * (bx - ax)) + ((by - ay) * (by - ay))) + ((bz - az) * (bz - az))),
+            val2: Math.Max(
+                val1: ((((cx - bx) * (cx - bx)) + ((cy - by) * (cy - by))) + ((cz - bz) * (cz - bz))),
+                val2: ((((ax - cx) * (ax - cx)) + ((ay - cy) * (ay - cy))) + ((az - cz) * (az - cz)))
+            )
+        );
 
         // Bounds how far each triangle Measure laid out strays from the mesh's own surface: its centroid's and its edge
         // midpoints' distance to the nearest triangle of its material about the collapsing place as it stands, plus that

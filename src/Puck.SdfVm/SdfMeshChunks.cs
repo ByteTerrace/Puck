@@ -27,19 +27,37 @@ public static class SdfMeshChunks {
     /// <returns>The merged mesh, holding independently levelled chunks when larger than one chunk.</returns>
     /// <param name="allocator">The native allocator the merge's, the binning's and each collapse's lists come from, so a background bake's scratch never reaches the collector, or <see langword="null"/> to rent them.</param>
     public static SdfMesh Bake(SdfMesh mesh, bool preserveFeatures = false, IAllocationObserver? owner = null, IAllocator? allocator = null) {
+        var pieces = Split(allocator: allocator, mesh: mesh, owner: owner);
+
+        PoolFork.Run(partitions: pieces.Count, body: part => pieces.Level(allocator: allocator, owner: owner, part: part, preserveFeatures: preserveFeatures));
+
+        return pieces.Join();
+    }
+
+    /// <summary>Merges a static group's planar regions and cuts the merged surface into the pieces <see cref="Bake"/>
+    /// levels, without levelling any: a caller levels each piece (<see cref="Pieces.Level"/>), on whatever thread, then
+    /// joins them (<see cref="Pieces.Join"/>), and the joined mesh is <see cref="Bake"/>'s, whichever order the pieces
+    /// were levelled in.</summary>
+    /// <param name="mesh">The contour, with its actual bake cell.</param>
+    /// <param name="owner">The workspace owner charged for the merge's and the binning's tables, or <see langword="null"/>
+    /// for none.</param>
+    /// <param name="allocator">The native allocator the merge's and the binning's lists come from, or
+    /// <see langword="null"/> to rent them.</param>
+    /// <returns>The pieces: one, the whole merged surface, for a mesh no larger than one chunk, empty, or filling one bin;
+    /// else one a filled bin, in the order the bins were met.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="mesh"/> is <see langword="null"/>.</exception>
+    public static Pieces Split(SdfMesh mesh, IAllocationObserver? owner = null, IAllocator? allocator = null) {
         ArgumentNullException.ThrowIfNull(mesh);
         // A split introduces open edges that must remain fixed for independent levels. Merge the original planar
         // surface first, so a flat face does not retain an artificial row of contour vertices at every spatial seam.
         mesh = SdfMeshPlanarMerge.Merge(allocator: allocator, mesh: mesh, owner: owner);
-        if (mesh.TriangleCount == 0) { return mesh; }
+        if (mesh.TriangleCount == 0) { return new Pieces(whole: mesh); }
         using var held = mesh.Hold();
         var positions = held.Positions.Span;
         var low = mesh.PositionLow;
         var size = (mesh.PositionHigh - low);
 
-        if (MathF.Max(x: size.X, y: MathF.Max(x: size.Y, y: size.Z)) <= Side) {
-            return SdfMeshCollapse.Levels(allocator: allocator, mesh: mesh, preserveFeatures: preserveFeatures, owner: owner);
-        }
+        if (MathF.Max(x: size.X, y: MathF.Max(x: size.Y, y: size.Z)) <= Side) { return new Pieces(whole: mesh); }
 
         using var scope = new RentedScope(allocator: allocator, owner: owner);
         var triangleCount = mesh.TriangleCount;
@@ -80,7 +98,7 @@ public static class SdfMeshChunks {
             }
             if (filled) { break; }
         }
-        if (bins.Count == 1) { return SdfMeshCollapse.Levels(allocator: allocator, mesh: mesh, preserveFeatures: preserveFeatures, owner: owner); }
+        if (bins.Count == 1) { return new Pieces(whole: mesh); }
 
         // Each bin's triangles, in triangle order: its first triangle's place in `order` is starts[bin].
         var parts = bins.Count;
@@ -158,16 +176,64 @@ public static class SdfMeshChunks {
             vertexBase += count;
             triangleBase += binTriangles;
         }
-        PoolFork.Run(partitions: chunks.Length, body: part => {
-            chunks[part] = SdfMeshCollapse.Levels(chunks[part], preserveFeatures, owner, allocator) with { BakedSites = null };
-        });
-        // A chunk whose levels made vertices holds them past its own, and a clustered chunk holds its own triangles in its
-        // clusters' order (SdfMeshCollapse), so the joined mesh is joined again from the chunks, keeping them views of its
-        // attributes in order.
-        for (var part = 0; (part < parts); part++) {
-            if ((chunks[part].VertexCount != vertexCounts[part]) || (chunks[part].Clusters is not null)) { return Join(chunks: chunks, products: mesh.Products); }
+        return new Pieces(chunks: chunks, joined: new SdfMesh(joinedPositions, joinedIndices, joinedNormals, joinedMaterials) { Products = mesh.Products, BakeCell = mesh.BakeCell });
+    }
+
+    /// <summary>A merged surface cut into pieces that are levelled independently (<see cref="Split"/>): each piece's open
+    /// edges stay fixed through its collapse, so the pieces' levels meet edge for edge whichever thread levels each and in
+    /// whatever order. A piece is levelled once (<see cref="Level"/>); the pieces are joined once every one is
+    /// (<see cref="Join"/>). Distinct pieces may be levelled on different threads at once.</summary>
+    public sealed class Pieces {
+        private readonly SdfMesh[] m_pieces;
+        // The pieces' merged surface as one mesh, whose attributes the pieces view in order and which takes the levelled
+        // pieces as its chunks; null for one whole piece.
+        private readonly SdfMesh? m_joined;
+        private readonly int[] m_vertexCounts;
+
+        internal Pieces(SdfMesh whole) {
+            m_pieces = [whole];
+            m_vertexCounts = [whole.VertexCount];
         }
-        return new SdfMesh(joinedPositions, joinedIndices, joinedNormals, joinedMaterials) { Products = mesh.Products, BakeCell = mesh.BakeCell, Chunks = chunks };
+        internal Pieces(SdfMesh[] chunks, SdfMesh joined) {
+            m_pieces = chunks;
+            m_joined = joined;
+            m_vertexCounts = [.. chunks.Select(selector: static chunk => chunk.VertexCount)];
+        }
+
+        /// <summary>Gets the number of pieces, at least one.</summary>
+        public int Count => m_pieces.Length;
+
+        /// <summary>Gets a piece's triangle count, before or after it is levelled (levels keep a piece's own triangles).</summary>
+        /// <param name="part">The piece, from zero below <see cref="Count"/>.</param>
+        /// <returns>The triangle count.</returns>
+        public int TriangleCount(int part) => m_pieces[part].TriangleCount;
+
+        /// <summary>Levels one piece in place (<see cref="SdfMeshCollapse.Levels"/>).</summary>
+        /// <param name="part">The piece, from zero below <see cref="Count"/>; each is levelled once.</param>
+        /// <param name="preserveFeatures">Whether coarser levels limit crease and material-edge error to the largest bake-cell
+        /// dimension divided by 8.</param>
+        /// <param name="owner">The workspace owner charged for the collapse's tables, or <see langword="null"/> for none.</param>
+        /// <param name="allocator">The native allocator the collapse's lists come from, or <see langword="null"/> to rent
+        /// them.</param>
+        public void Level(int part, bool preserveFeatures = false, IAllocationObserver? owner = null, IAllocator? allocator = null) {
+            var levelled = SdfMeshCollapse.Levels(allocator: allocator, mesh: m_pieces[part], owner: owner, preserveFeatures: preserveFeatures);
+
+            m_pieces[part] = ((m_joined is null) ? levelled : (levelled with { BakedSites = null }));
+        }
+
+        /// <summary>Returns the levelled surface: the whole piece itself, or the chunks as one mesh whose
+        /// <see cref="SdfMesh.Chunks"/> are the pieces in order. Called once every piece is levelled.</summary>
+        /// <returns>The levelled mesh.</returns>
+        public SdfMesh Join() {
+            if (m_joined is not { } joined) { return m_pieces[0]; }
+            // A chunk whose levels made vertices holds them past its own, and a clustered chunk holds its own triangles in
+            // its clusters' order (SdfMeshCollapse), so the joined mesh is joined again from the chunks, keeping them views
+            // of its attributes in order.
+            for (var part = 0; (part < m_pieces.Length); part++) {
+                if ((m_pieces[part].VertexCount != m_vertexCounts[part]) || (m_pieces[part].Clusters is not null)) { return SdfMeshChunks.Join(chunks: m_pieces, products: joined.Products); }
+            }
+            return (joined with { Chunks = m_pieces });
+        }
     }
 
     /// <summary>Joins chunks' merged surfaces for whole-group queries. Only chunks are stored and drawn; the joined

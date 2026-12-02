@@ -427,7 +427,12 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
   (`SdfSampledLattice.CloseSheets`): left to their samples they hole, fray into
   slivers where they thin, and their two faces cross. An acute wedge reads as a
   sheet along a line near its tip; a line a few fine steps beside it inside for
-  two steps tells it apart (`Thickens`), or its rim closes into lumps. Only
+  two steps tells it apart (`Thickens`), or its rim closes into lumps. The second
+  slit pass visits only the measured samples within a step of a first-pass
+  closing (`Revisit`): a closing only turns samples inside, which only makes
+  `Sheet` false, so a face with no closed corner reads as it did. A new test in
+  `Sheet` or the face loop that a closing can turn true breaks that and must
+  widen the revisited set. Only
   features and single-face cells read crossing normals: elsewhere (a fillet
   under the cell) they smudge flat faces, so other vertices keep the
   interpolated gradients. Such a vertex on a fillet under the cell carries the
@@ -734,6 +739,21 @@ laws exercise that boundary.
   decode joins their indices for whole-group queries (the audit), and a published (native) parent keeps none, since the
   region, the irradiance scene and the store all read the chunks. Dynamic groups and glass stay whole; glass skips collapse because its pass always draws level
   zero. The existing per-draw box cull and detail selector apply to each chunk without shader changes.
+- **A chunked mesh lands on the bake's pool, a stage a chunk.** `SdfMeshPathBake.Land`
+  merges and bins the contour (`SdfMeshChunks.Split`), then queues each chunk's
+  collapse as a stage of the group (`LandPieces`, `LandPiece`), largest first; the
+  workers take them by the group's rank like its other stages, and among work of
+  equal rank the larger piece first (`TakeWork`, the queued stage's size). The worker
+  that levels the last chunk joins them (`SdfMeshChunks.Pieces.Join`, in chunk order)
+  and publishes the mesh, so the result is independent of which workers ran which
+  chunk; a chunk's exception is rethrown there as the lowest-numbered one, as
+  `PoolFork` rethrows a fork's. No worker waits on a join, and no chunk runs on the
+  runtime's thread pool beside the bake's own workers, where it ran unaccounted
+  (`stages=[land …]` times only the thread that runs a stage) and above the
+  workers' priority. `SdfMeshChunks.Bake`, which forks the chunks through
+  `PoolFork`, stays for callers off the pool (the far product, laws). The bake
+  workers are the bake's job pool: `JobPool` belongs to the frame and the tick,
+  whose workers a stage of seconds must not take (`PoolFork`'s summary).
 - **A glass instance is a group of its own** (`SdfMeshBakeGroup.Glass`, from
   `SdfProgram.IsGlassRange`): it never joins a static run and no instance joins
   it, whatever either declares, and a dynamic group is glass only while every
@@ -1741,8 +1761,8 @@ laws exercise that boundary.
   `SdfMeshBakeClosure` supplies the bake's roots and transport boundaries, while
   compiled-world chunks and generated machine images use the same walker with their own roots.
   The closure starts from production entry methods. The contour walk stops at
-  `SdfMeshPathBake.SimplificationStage.Run` and the simplification walk starts
-  there. The sampling walk starts from the batch methods that pack the dispatch inputs. The final closure reaches group/geometry planning, lattice refinement,
+  `SdfMeshPathBake.SimplificationStage` and the simplification walk starts at
+  every method of it (`Split`, `Level`, `Join`, `Run`). The sampling walk starts from the batch methods that pack the dispatch inputs. The final closure reaches group/geometry planning, lattice refinement,
   contours, material cuts, skin and levels. It follows every call, delegate and override of a type the bake constructs
   across the `Puck` assemblies `Puck.SdfVm` references; a call through an abstract or interface member reaches only the
   implementations the walk constructs, since the call runs on an instance some code made (a lane the bake posts its
