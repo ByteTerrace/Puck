@@ -67,8 +67,8 @@ public static partial class BenchmarkCommand {
             `world.counters since --json` and `host.frames`; it names its ticks, host iterations, the frame thread's
             allocated bytes per iteration and its collections, and the settled stamp at both ends.
             The still window holds --ticks ticks with nothing sent but world.wait. Every count that moved is listed with
-            its source and rate per iteration and per tick, sorted into work (should be zero), cadence (a count equal to the
-            window's iterations or ticks: it counts frames or ticks themselves) and timings (a time unit). Unless
+            its source and rate per iteration and per tick, sorted into work (should be zero), cadence (a count within one of
+            the window's iterations or ticks: it counts frames or ticks themselves) and timings (a time unit). Unless
             --no-trace, `host allocations`' trace (the runtime's allocation samples with stacks) runs from just after the
             mark until the tick window closes, and the reading names the top allocating stacks, sites, types and threads,
             or says unreadable when the trace held no samples it could have.
@@ -481,7 +481,7 @@ public static partial class BenchmarkCommand {
 
             if (TimeUnits.Contains(entry.Unit, StringComparer.Ordinal)) {
                 timings.Add(item: line);
-            } else if (!entry.Peak && (((iterations > 0) && (entry.Change == iterations)) || ((ticks > 0) && (entry.Change == ticks)))) {
+            } else if (!entry.Peak && (Paces(change: entry.Change, span: iterations) || Paces(change: entry.Change, span: ticks))) {
                 cadence.Add(item: line);
             } else {
                 work.Add(item: line);
@@ -509,6 +509,10 @@ public static partial class BenchmarkCommand {
 
         return judged;
     }
+
+    // A count paces the window, rather than doing work in it, when it moved once per iteration or once per tick: within
+    // one either way, since the counters are read one console command away from each of the window's edges.
+    private static bool Paces(long change, long span) => ((span > 0) && (Math.Abs(change - span) <= 1L));
 
     // The sampling distances a frame thread allocates before a trace that sampled none of it is judged unreadable; the
     // chance of drawing no sample across ten distances is below one in ten thousand.

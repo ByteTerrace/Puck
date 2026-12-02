@@ -3413,8 +3413,8 @@ puck benchmark idle --headless --no-trace
   with `host.frames ticks end`, `world.counters since --json` and `host.frames`. Each window names its ticks, host
   iterations, the frame thread's allocated bytes per iteration, its collections and the settled stamp at both ends.
 - **The still window** holds `--ticks` ticks (default 600). Every count that moved is listed with its source and its rate
-  per iteration and per tick, under `work` (should be empty), `cadence` (a count equal to the window's iterations or
-  ticks) or `timings` (a time unit). Unless
+  per iteration and per tick, under `work` (should be empty), `cadence` (a count within one of the window's iterations or
+  ticks, since the counters are read one console command from each edge) or `timings` (a time unit). Unless
   `--no-trace`, the [`host allocations`](#puck-host-allocationswhat-another-process-allocates-by-stack) trace runs from
   just after the mark until the tick window closes, and `allocations` names the sampler it read and the top `--top`
   allocating stacks (`Paths`: engine frames from the allocating site outward), sites, types and threads. It says
