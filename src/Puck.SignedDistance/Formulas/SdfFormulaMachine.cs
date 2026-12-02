@@ -174,12 +174,12 @@ internal sealed class SdfFormulaProcedure {
     internal SdfValue<T> ParameterOf<T>(string name) where T : struct, ISdfFormulaType {
         if (m_steps.Count > 0) { throw new InvalidOperationException($"Procedure {Name} declares parameter {name} after a step."); }
         m_parameters.Add((SdfValue<T>.Kind, name));
-        return new(new SdfFormulaNode(SdfFormulaOp.Name, SdfValue<T>.Kind, name, []));
+        return SdfFormula.Reference<T>(name);
     }
 
     internal SdfValue<T> Bind<T>(string name, SdfValue<T> value) where T : struct, ISdfFormulaType {
         Append(new Step(name, null, value.Node, null));
-        return new(new SdfFormulaNode(SdfFormulaOp.Name, SdfValue<T>.Kind, name, []));
+        return SdfFormula.Reference<T>(name);
     }
 
     internal void Set<T>(SdfValue<T> field, SdfValue<T> value, SdfValue<SdfCondition>? when = null) where T : struct, ISdfFormulaType {

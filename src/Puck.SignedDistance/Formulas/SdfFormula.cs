@@ -95,7 +95,7 @@ internal partial class SdfFormula {
 
     private string NameIn(bool shader) => shader ? Name : char.ToUpperInvariant(Name[0]) + Name.Substring(1);
 
-    private static SdfValue<T> Reference<T>(string name) where T : struct, ISdfFormulaType =>
+    internal static SdfValue<T> Reference<T>(string name) where T : struct, ISdfFormulaType =>
         new(new SdfFormulaNode(SdfFormulaOp.Name, SdfValue<T>.Kind, name, []));
 
     // A catalogue formula's input, bound to an instruction operand.

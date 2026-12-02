@@ -258,7 +258,7 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
   interpolated end says it does (a coarse cell's corners interpolate the two
   wedges of an XOR's pinch as one solid), and the search then ends against
   that end, off the surface: a crossing whose bracket still ends at an
-  interpolated value (the search's flags lack `SdfEdgeRoot.BracketedFlag`) and
+  interpolated value (the flags of `SdfEdgeRoot`'s answer lack `BracketedFlag`) and
   whose field there does not read zero gives no plane
   (`Lattice.TryCrossingNormal`). Its measured
   gradient is the nearer face's, and a plane through the lattice point along it
