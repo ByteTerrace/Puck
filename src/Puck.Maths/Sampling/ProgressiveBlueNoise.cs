@@ -92,66 +92,28 @@ public static class ProgressiveBlueNoise {
         List<ProgressiveBlueNoiseSample2D> destination
     ) {
         ArgumentNullException.ThrowIfNull(argument: destination);
-
+        foreach (var sample in Region2D(maxRank: maxRank, maxX: maxX, maxZ: maxZ, minX: minX, minZ: minZ, seed: seed, spacing: spacing)) {
+            destination.Add(item: sample);
+        }
+    }
+    /// <summary>Returns the 2D progressive blue-noise points inside <c>[min, max)</c> whose rank is strictly below
+    /// <paramref name="maxRank"/>, generated as they are enumerated, tile by tile in ascending z then x, each tile's
+    /// points in ascending rank: the points <see cref="SampleRegion2D(FixedQ4816, FixedQ4816, FixedQ4816, FixedQ4816, FixedQ4816, uint, FixedQ4816, List{ProgressiveBlueNoiseSample2D})"/>
+    /// lists, in the same order, with nothing stored.</summary>
+    /// <param name="minX">The box's least X, inclusive.</param>
+    /// <param name="minZ">The box's least Z, inclusive.</param>
+    /// <param name="maxX">The box's greatest X, exclusive.</param>
+    /// <param name="maxZ">The box's greatest Z, exclusive.</param>
+    /// <param name="spacing">The average point spacing; strictly positive.</param>
+    /// <param name="seed">The pattern's seed.</param>
+    /// <param name="maxRank">The rank every point lies strictly below; one or more is full density.</param>
+    /// <returns>The points, enumerated without allocation.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="spacing"/> is not strictly positive.</exception>
+    public static RegionSamples2D Region2D(FixedQ4816 minX, FixedQ4816 minZ, FixedQ4816 maxX, FixedQ4816 maxZ, FixedQ4816 spacing, uint seed, FixedQ4816 maxRank) {
         if (spacing <= FixedQ4816.Zero) {
             throw new ArgumentOutOfRangeException(paramName: nameof(spacing), message: "Sampling spacing must be strictly positive.");
         }
-
-        if ((maxX <= minX) || (maxZ <= minZ) || (maxRank <= FixedQ4816.Zero)) {
-            return;
-        }
-
-        var tileSpanRaw = (((Int128)spacing.Value) * MacroScale2D);
-        var txMin = FloorDiv(numerator: minX.Value, denominator: tileSpanRaw);
-        var txMax = FloorDiv(numerator: (((Int128)maxX.Value) - 1), denominator: tileSpanRaw);
-        var tzMin = FloorDiv(numerator: minZ.Value, denominator: tileSpanRaw);
-        var tzMax = FloorDiv(numerator: (((Int128)maxZ.Value) - 1), denominator: tileSpanRaw);
-        var rankCeiling = ((maxRank > FixedQ4816.One) ? FixedQ4816.One : maxRank);
-
-        for (var tz = tzMin; (tz <= tzMax); tz++) {
-            for (var tx = txMin; (tx <= txMax); tx++) {
-                // Use shared seam coordinates for every boundary: (tx, tz) vertical seam at x=tx and (tx, tz) horizontal at z=tz.
-                var west = EdgeColor2D(a: tx, b: tz, seed: seed, stream: EdgeVerticalStream);
-                var east = EdgeColor2D(a: (tx + 1L), b: tz, seed: seed, stream: EdgeVerticalStream);
-                var southEdge = EdgeColor2D(a: tx, b: tz, seed: seed, stream: EdgeHorizontalStream);
-                var northEdge = EdgeColor2D(a: tx, b: (tz + 1L), seed: seed, stream: EdgeHorizontalStream);
-                var tileIndex = (northEdge << 3) | (east << 2) | (southEdge << 1) | west;
-                var tile = Tiles2D[tileIndex];
-
-                var tileOriginX = (((Int128)tx) * tileSpanRaw);
-                var tileOriginZ = (((Int128)tz) * tileSpanRaw);
-
-                for (var index = 0; (index < tile.Length); index++) {
-                    var pt = tile[index];
-
-                    if (pt.Rank >= rankCeiling) {
-                        break;
-                    }
-
-                    var xRaw = (tileOriginX + ((pt.X * tileSpanRaw) >> 16));
-                    var zRaw = (tileOriginZ + ((pt.Z * tileSpanRaw) >> 16));
-
-                    if ((xRaw < minX.Value) || (xRaw >= maxX.Value) || (zRaw < minZ.Value) || (zRaw >= maxZ.Value)) {
-                        continue;
-                    }
-
-                    var canonicalId = HashCanonical2D(seed: seed, tx: tx, tz: tz, pointIndex: pt.SourceIndex);
-                    var hash = Pcg3dLatticeNoise.Hash01(
-                        x: unchecked(((uint)tx) ^ seed),
-                        y: unchecked(((uint)tz) ^ (seed * Pcg3dLatticeNoise.HashStreamA)),
-                        z: unchecked(((uint)pt.SourceIndex) ^ (seed * Pcg3dLatticeNoise.HashStreamB))
-                    );
-
-                    destination.Add(item: new ProgressiveBlueNoiseSample2D(
-                        X: FixedQ4816.FromRawBits(value: ((long)xRaw)),
-                        Z: FixedQ4816.FromRawBits(value: ((long)zRaw)),
-                        Rank: pt.Rank,
-                        CanonicalId: canonicalId,
-                        Hash: hash
-                    ));
-                }
-            }
-        }
+        return new RegionSamples2D(maxRank: maxRank, maxX: maxX, maxZ: maxZ, minX: minX, minZ: minZ, seed: seed, spacing: spacing);
     }
     /// <summary>Emits 3D progressive blue-noise points inside the half-open box <c>[min, max)</c> at full density.</summary>
     public static void SampleRegion3D(
@@ -178,79 +140,226 @@ public static class ProgressiveBlueNoise {
         List<ProgressiveBlueNoiseSample3D> destination
     ) {
         ArgumentNullException.ThrowIfNull(argument: destination);
-
+        foreach (var sample in Region3D(max: max, maxRank: maxRank, min: min, seed: seed, spacing: spacing)) {
+            destination.Add(item: sample);
+        }
+    }
+    /// <summary>Returns the 3D progressive blue-noise points inside <c>[min, max)</c> whose rank is strictly below
+    /// <paramref name="maxRank"/>, generated as they are enumerated, tile by tile in ascending z, then y, then x, each
+    /// tile's points in ascending rank: the points
+    /// <see cref="SampleRegion3D(FixedVector3, FixedVector3, FixedQ4816, uint, FixedQ4816, List{ProgressiveBlueNoiseSample3D})"/>
+    /// lists, in the same order, with nothing stored.</summary>
+    /// <param name="min">The box's least corner, inclusive.</param>
+    /// <param name="max">The box's greatest corner, exclusive.</param>
+    /// <param name="spacing">The average point spacing; strictly positive.</param>
+    /// <param name="seed">The pattern's seed.</param>
+    /// <param name="maxRank">The rank every point lies strictly below; one or more is full density.</param>
+    /// <returns>The points, enumerated without allocation.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="spacing"/> is not strictly positive.</exception>
+    public static RegionSamples3D Region3D(FixedVector3 min, FixedVector3 max, FixedQ4816 spacing, uint seed, FixedQ4816 maxRank) {
         if (spacing <= FixedQ4816.Zero) {
             throw new ArgumentOutOfRangeException(paramName: nameof(spacing), message: "Sampling spacing must be strictly positive.");
         }
+        return new RegionSamples3D(max: max, maxRank: maxRank, min: min, seed: seed, spacing: spacing);
+    }
 
-        if ((max.X <= min.X) || (max.Y <= min.Y) || (max.Z <= min.Z) || (maxRank <= FixedQ4816.Zero)) {
-            return;
+    /// <summary>The 2D points of one region, generated tile by tile as they are enumerated
+    /// (<see cref="Region2D"/>).</summary>
+    public struct RegionSamples2D {
+        private readonly Int128 m_tileSpan;
+        private readonly long m_minX;
+        private readonly long m_minZ;
+        private readonly long m_maxX;
+        private readonly long m_maxZ;
+        private readonly long m_txMin;
+        private readonly long m_txMax;
+        private readonly long m_tzMax;
+        private readonly FixedQ4816 m_rankCeiling;
+        private readonly uint m_seed;
+        private long m_tx;
+        private long m_tz;
+        private Int128 m_originX;
+        private Int128 m_originZ;
+        private TilePoint2D[]? m_tile;
+        private int m_index;
+        private bool m_done;
+
+        internal RegionSamples2D(FixedQ4816 minX, FixedQ4816 minZ, FixedQ4816 maxX, FixedQ4816 maxZ, FixedQ4816 spacing, uint seed, FixedQ4816 maxRank) {
+            m_tileSpan = (((Int128)spacing.Value) * MacroScale2D);
+            (m_minX, m_minZ, m_maxX, m_maxZ, m_seed) = (minX.Value, minZ.Value, maxX.Value, maxZ.Value, seed);
+            m_rankCeiling = ((maxRank > FixedQ4816.One) ? FixedQ4816.One : maxRank);
+            m_done = ((maxX <= minX) || (maxZ <= minZ) || (maxRank <= FixedQ4816.Zero));
+            if (m_done) { return; }
+            m_txMin = FloorDiv(numerator: minX.Value, denominator: m_tileSpan);
+            m_txMax = FloorDiv(numerator: (((Int128)maxX.Value) - 1), denominator: m_tileSpan);
+            m_tzMax = FloorDiv(numerator: (((Int128)maxZ.Value) - 1), denominator: m_tileSpan);
+            m_tx = m_txMin;
+            m_tz = FloorDiv(numerator: minZ.Value, denominator: m_tileSpan);
         }
 
-        var tileSpanRaw = (((Int128)spacing.Value) * MacroScale3D);
-        var txMin = FloorDiv(numerator: min.X.Value, denominator: tileSpanRaw);
-        var txMax = FloorDiv(numerator: (((Int128)max.X.Value) - 1), denominator: tileSpanRaw);
-        var tyMin = FloorDiv(numerator: min.Y.Value, denominator: tileSpanRaw);
-        var tyMax = FloorDiv(numerator: (((Int128)max.Y.Value) - 1), denominator: tileSpanRaw);
-        var tzMin = FloorDiv(numerator: min.Z.Value, denominator: tileSpanRaw);
-        var tzMax = FloorDiv(numerator: (((Int128)max.Z.Value) - 1), denominator: tileSpanRaw);
-        var rankCeiling = ((maxRank > FixedQ4816.One) ? FixedQ4816.One : maxRank);
+        /// <summary>Gets the point the enumeration stands on.</summary>
+        public ProgressiveBlueNoiseSample2D Current { readonly get; private set; }
 
-        for (var tz = tzMin; (tz <= tzMax); tz++) {
-            for (var ty = tyMin; (ty <= tyMax); ty++) {
-                for (var tx = txMin; (tx <= txMax); tx++) {
-                    var xn = FaceColor3D(a: tx, b: ty, c: tz, seed: seed, stream: FaceXStream);
-                    var xp = FaceColor3D(a: (tx + 1L), b: ty, c: tz, seed: seed, stream: FaceXStream);
-                    var yn = FaceColor3D(a: tx, b: ty, c: tz, seed: seed, stream: FaceYStream);
-                    var yp = FaceColor3D(a: tx, b: (ty + 1L), c: tz, seed: seed, stream: FaceYStream);
-                    var zn = FaceColor3D(a: tx, b: ty, c: tz, seed: seed, stream: FaceZStream);
-                    var zp = FaceColor3D(a: tx, b: ty, c: (tz + 1L), seed: seed, stream: FaceZStream);
-                    var tileIndex = (zp << 5) | (zn << 4) | (yp << 3) | (yn << 2) | (xp << 1) | xn;
-                    var tile = Tiles3D[tileIndex];
+        /// <summary>Returns this enumeration, so a region is read with <see langword="foreach"/>.</summary>
+        /// <returns>The enumeration.</returns>
+        public readonly RegionSamples2D GetEnumerator() => this;
+        /// <summary>Advances to the next point in the region.</summary>
+        /// <returns><see langword="true"/> when <see cref="Current"/> holds a point; <see langword="false"/> past the last.</returns>
+        public bool MoveNext() {
+            while (!m_done) {
+                if (m_tile is { } tile) {
+                    while (m_index < tile.Length) {
+                        var pt = tile[m_index++];
 
-                    var tileOriginX = (((Int128)tx) * tileSpanRaw);
-                    var tileOriginY = (((Int128)ty) * tileSpanRaw);
-                    var tileOriginZ = (((Int128)tz) * tileSpanRaw);
+                        // A tile's points are sorted by rank, so the first at or above the ceiling ends the tile.
+                        if (pt.Rank >= m_rankCeiling) { break; }
 
-                    for (var index = 0; (index < tile.Length); index++) {
-                        var pt = tile[index];
+                        var xRaw = (m_originX + ((pt.X * m_tileSpan) >> 16));
+                        var zRaw = (m_originZ + ((pt.Z * m_tileSpan) >> 16));
 
-                        if (pt.Rank >= rankCeiling) {
-                            break;
-                        }
+                        if ((xRaw < m_minX) || (xRaw >= m_maxX) || (zRaw < m_minZ) || (zRaw >= m_maxZ)) { continue; }
+                        Current = new ProgressiveBlueNoiseSample2D(
+                            X: FixedQ4816.FromRawBits(value: ((long)xRaw)),
+                            Z: FixedQ4816.FromRawBits(value: ((long)zRaw)),
+                            Rank: pt.Rank,
+                            CanonicalId: HashCanonical2D(seed: m_seed, tx: m_tx, tz: m_tz, pointIndex: pt.SourceIndex),
+                            Hash: Pcg3dLatticeNoise.Hash01(
+                                x: unchecked(((uint)m_tx) ^ m_seed),
+                                y: unchecked(((uint)m_tz) ^ (m_seed * Pcg3dLatticeNoise.HashStreamA)),
+                                z: unchecked(((uint)pt.SourceIndex) ^ (m_seed * Pcg3dLatticeNoise.HashStreamB))
+                            )
+                        );
+                        return true;
+                    }
+                    m_tile = null;
+                    if (m_tx < m_txMax) {
+                        m_tx++;
+                    } else if (m_tz < m_tzMax) {
+                        (m_tx, m_tz) = (m_txMin, (m_tz + 1L));
+                    } else {
+                        m_done = true;
+                        break;
+                    }
+                }
+                // Shared seam coordinates for every boundary: (tx, tz) vertical seam at x=tx and horizontal at z=tz.
+                var west = EdgeColor2D(a: m_tx, b: m_tz, seed: m_seed, stream: EdgeVerticalStream);
+                var east = EdgeColor2D(a: (m_tx + 1L), b: m_tz, seed: m_seed, stream: EdgeVerticalStream);
+                var south = EdgeColor2D(a: m_tx, b: m_tz, seed: m_seed, stream: EdgeHorizontalStream);
+                var north = EdgeColor2D(a: m_tx, b: (m_tz + 1L), seed: m_seed, stream: EdgeHorizontalStream);
 
-                        var xRaw = (tileOriginX + ((pt.X * tileSpanRaw) >> 16));
-                        var yRaw = (tileOriginY + ((pt.Y * tileSpanRaw) >> 16));
-                        var zRaw = (tileOriginZ + ((pt.Z * tileSpanRaw) >> 16));
+                m_tile = Tiles2D[(north << 3) | (east << 2) | (south << 1) | west];
+                m_originX = (((Int128)m_tx) * m_tileSpan);
+                m_originZ = (((Int128)m_tz) * m_tileSpan);
+                m_index = 0;
+            }
+            return false;
+        }
+    }
+    /// <summary>The 3D points of one region, generated tile by tile as they are enumerated
+    /// (<see cref="Region3D"/>).</summary>
+    public struct RegionSamples3D {
+        private readonly Int128 m_tileSpan;
+        private readonly FixedVector3 m_min;
+        private readonly FixedVector3 m_max;
+        private readonly long m_txMin;
+        private readonly long m_txMax;
+        private readonly long m_tyMin;
+        private readonly long m_tyMax;
+        private readonly long m_tzMax;
+        private readonly FixedQ4816 m_rankCeiling;
+        private readonly uint m_seed;
+        private long m_tx;
+        private long m_ty;
+        private long m_tz;
+        private Int128 m_originX;
+        private Int128 m_originY;
+        private Int128 m_originZ;
+        private TilePoint3D[]? m_tile;
+        private int m_index;
+        private bool m_done;
 
-                        if (
-                            (xRaw < min.X.Value) || (xRaw >= max.X.Value) ||
-                            (yRaw < min.Y.Value) || (yRaw >= max.Y.Value) ||
-                            (zRaw < min.Z.Value) || (zRaw >= max.Z.Value)
-                        ) {
+        internal RegionSamples3D(FixedVector3 min, FixedVector3 max, FixedQ4816 spacing, uint seed, FixedQ4816 maxRank) {
+            m_tileSpan = (((Int128)spacing.Value) * MacroScale3D);
+            (m_min, m_max, m_seed) = (min, max, seed);
+            m_rankCeiling = ((maxRank > FixedQ4816.One) ? FixedQ4816.One : maxRank);
+            m_done = ((max.X <= min.X) || (max.Y <= min.Y) || (max.Z <= min.Z) || (maxRank <= FixedQ4816.Zero));
+            if (m_done) { return; }
+            m_txMin = FloorDiv(numerator: min.X.Value, denominator: m_tileSpan);
+            m_txMax = FloorDiv(numerator: (((Int128)max.X.Value) - 1), denominator: m_tileSpan);
+            m_tyMin = FloorDiv(numerator: min.Y.Value, denominator: m_tileSpan);
+            m_tyMax = FloorDiv(numerator: (((Int128)max.Y.Value) - 1), denominator: m_tileSpan);
+            m_tzMax = FloorDiv(numerator: (((Int128)max.Z.Value) - 1), denominator: m_tileSpan);
+            (m_tx, m_ty) = (m_txMin, m_tyMin);
+            m_tz = FloorDiv(numerator: min.Z.Value, denominator: m_tileSpan);
+        }
+
+        /// <summary>Gets the point the enumeration stands on.</summary>
+        public ProgressiveBlueNoiseSample3D Current { readonly get; private set; }
+
+        /// <summary>Returns this enumeration, so a region is read with <see langword="foreach"/>.</summary>
+        /// <returns>The enumeration.</returns>
+        public readonly RegionSamples3D GetEnumerator() => this;
+        /// <summary>Advances to the next point in the region.</summary>
+        /// <returns><see langword="true"/> when <see cref="Current"/> holds a point; <see langword="false"/> past the last.</returns>
+        public bool MoveNext() {
+            while (!m_done) {
+                if (m_tile is { } tile) {
+                    while (m_index < tile.Length) {
+                        var pt = tile[m_index++];
+
+                        // A tile's points are sorted by rank, so the first at or above the ceiling ends the tile.
+                        if (pt.Rank >= m_rankCeiling) { break; }
+
+                        var xRaw = (m_originX + ((pt.X * m_tileSpan) >> 16));
+                        var yRaw = (m_originY + ((pt.Y * m_tileSpan) >> 16));
+                        var zRaw = (m_originZ + ((pt.Z * m_tileSpan) >> 16));
+
+                        if ((xRaw < m_min.X.Value) || (xRaw >= m_max.X.Value) || (yRaw < m_min.Y.Value) || (yRaw >= m_max.Y.Value) ||
+                            (zRaw < m_min.Z.Value) || (zRaw >= m_max.Z.Value)) {
                             continue;
                         }
-
-                        var canonicalId = HashCanonical3D(seed: seed, tx: tx, ty: ty, tz: tz, pointIndex: pt.SourceIndex);
-                        var hash = Pcg3dLatticeNoise.Hash01(
-                            x: unchecked(((uint)tx) ^ seed ^ (((uint)(tx >> 32)) * Pcg3dLatticeNoise.HashStreamB)),
-                            y: unchecked(((uint)ty) ^ (seed * Pcg3dLatticeNoise.HashStreamA)),
-                            z: unchecked(((uint)tz) ^ (((uint)pt.SourceIndex) * 0x9E3779B9U))
-                        );
-
-                        destination.Add(item: new ProgressiveBlueNoiseSample3D(
+                        Current = new ProgressiveBlueNoiseSample3D(
                             Position: new FixedVector3(
                                 X: FixedQ4816.FromRawBits(value: ((long)xRaw)),
                                 Y: FixedQ4816.FromRawBits(value: ((long)yRaw)),
                                 Z: FixedQ4816.FromRawBits(value: ((long)zRaw))
                             ),
                             Rank: pt.Rank,
-                            CanonicalId: canonicalId,
-                            Hash: hash
-                        ));
+                            CanonicalId: HashCanonical3D(seed: m_seed, tx: m_tx, ty: m_ty, tz: m_tz, pointIndex: pt.SourceIndex),
+                            Hash: Pcg3dLatticeNoise.Hash01(
+                                x: unchecked(((uint)m_tx) ^ m_seed ^ (((uint)(m_tx >> 32)) * Pcg3dLatticeNoise.HashStreamB)),
+                                y: unchecked(((uint)m_ty) ^ (m_seed * Pcg3dLatticeNoise.HashStreamA)),
+                                z: unchecked(((uint)m_tz) ^ (((uint)pt.SourceIndex) * 0x9E3779B9U))
+                            )
+                        );
+                        return true;
+                    }
+                    m_tile = null;
+                    if (m_tx < m_txMax) {
+                        m_tx++;
+                    } else if (m_ty < m_tyMax) {
+                        (m_tx, m_ty) = (m_txMin, (m_ty + 1L));
+                    } else if (m_tz < m_tzMax) {
+                        (m_tx, m_ty, m_tz) = (m_txMin, m_tyMin, (m_tz + 1L));
+                    } else {
+                        m_done = true;
+                        break;
                     }
                 }
+                var xn = FaceColor3D(a: m_tx, b: m_ty, c: m_tz, seed: m_seed, stream: FaceXStream);
+                var xp = FaceColor3D(a: (m_tx + 1L), b: m_ty, c: m_tz, seed: m_seed, stream: FaceXStream);
+                var yn = FaceColor3D(a: m_tx, b: m_ty, c: m_tz, seed: m_seed, stream: FaceYStream);
+                var yp = FaceColor3D(a: m_tx, b: (m_ty + 1L), c: m_tz, seed: m_seed, stream: FaceYStream);
+                var zn = FaceColor3D(a: m_tx, b: m_ty, c: m_tz, seed: m_seed, stream: FaceZStream);
+                var zp = FaceColor3D(a: m_tx, b: m_ty, c: (m_tz + 1L), seed: m_seed, stream: FaceZStream);
+
+                m_tile = Tiles3D[(zp << 5) | (zn << 4) | (yp << 3) | (yn << 2) | (xp << 1) | xn];
+                m_originX = (((Int128)m_tx) * m_tileSpan);
+                m_originY = (((Int128)m_ty) * m_tileSpan);
+                m_originZ = (((Int128)m_tz) * m_tileSpan);
+                m_index = 0;
             }
+            return false;
         }
     }
 

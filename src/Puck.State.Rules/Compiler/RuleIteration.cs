@@ -16,7 +16,7 @@ public abstract record RuleIteration(int Capacity) {
     public virtual bool Versioned => false;
 
     /// <summary>Gets a value indicating whether every key the sweep binds is a body's index key (the key
-    /// <see cref="CellKeyTable.TryResolveIndex"/> gives that index), bound in ascending index order. A due list then
+    /// <see cref="CellKeyTable.TryResolveIndex(long, out CellKey)"/> gives that index), bound in ascending index order. A due list then
     /// visits such a sweep per body, as it visits <c>forEach: $bodies</c>: a move of one body's fact, or of the cell a
     /// body's key names, reaches that body's binding alone, and only a move of the set itself
     /// (<see cref="TrySchedule"/>) reaches every binding.</summary>

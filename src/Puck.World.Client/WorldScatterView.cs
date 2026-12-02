@@ -71,7 +71,6 @@ public sealed class WorldScatterView {
 
     private readonly Dictionary<WorldScatterCellKey, Shown> m_shown = [];
     private readonly HashSet<WorldScatterCellKey> m_wanted = [];
-    private readonly List<WorldScatterCellKey> m_touching = [];
     private readonly List<WorldScatterCellKey> m_order = [];
     private readonly List<WorldScatterCellKey> m_evict = [];
     private readonly List<WorldScatterCell> m_retain = [];
@@ -279,9 +278,7 @@ public sealed class WorldScatterView {
                 var radius = m_streamRadii[cell.Placement];
 
                 m_streamedCells.Add(item: cell);
-                m_touching.Clear();
-                generator.CellsTouching(box: box.Grow(margin: radius), destination: m_touching, placement: cell.Placement);
-                foreach (var key in m_touching) {
+                foreach (var key in generator.CellsTouching(box: box.Grow(margin: radius), placement: cell.Placement)) {
                     if (generator.CellBox(key: key).DistanceTo(other: in box) <= radius) { _ = m_wanted.Add(item: key); }
                 }
             }
