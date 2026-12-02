@@ -86,7 +86,6 @@ public sealed class WorldScatterView {
     private WorldScatterStore? m_store;
     private WorldScatterFields m_fields = WorldScatterFields.None;
     private DeliveredLattice[] m_lattices = [];
-    private ulong[] m_stamps = [];
     private ulong[] m_overrideVersions = [];
     private ScatterTemplate?[] m_templates = [];
     private bool m_thins;
@@ -135,9 +134,7 @@ public sealed class WorldScatterView {
         }
         var generator = store.Generator;
 
-        if (SyncFields(mirror: mirror)) {
-            foreach (var placement in generator.Placements) { m_stamps[placement] = generator.Stamp(fields: m_fields, placement: placement); }
-        }
+        SyncFields(mirror: mirror);
         if (m_viewers.Count == 0) { m_viewers.Add(item: fallbackViewer); }
         cellsMoved |= Stream(generator: generator, store: store);
         cellsMoved |= OpenGeneration(jobs: jobs, store: store);
@@ -188,21 +185,18 @@ public sealed class WorldScatterView {
             m_lattices[index] = new DeliveredLattice(lattice: lattices[index].Lattice, region: definition.FieldRegions[index]);
         }
         m_fields = new WorldScatterFields(regions: lattices);
-        m_stamps = new ulong[definition.Placements.Count];
         m_overrideVersions = new ulong[definition.Placements.Count];
         m_thins = false;
         foreach (var placement in generator.Placements) {
             var scatter = generator.Placement(placement: placement).Scatter!;
 
-            m_stamps[placement] = generator.Stamp(fields: m_fields, placement: placement);
             m_thins |= ((scatter.ThinFrom is { } from) && (scatter.ThinTo is { } to) && (to > from));
         }
     }
-    // Restores every lattice one of whose delivered rows moved since it was last restored; true when any did. Runs only
-    // while no generation reads the lattices.
-    private bool SyncFields(WorldStateMirror? mirror) {
-        if (mirror is null) { return false; }
-        var moved = false;
+    // Restores every lattice one of whose delivered rows moved since it was last restored, which moves the stamps of
+    // only the cells whose footprints read a value that changed. Runs only while no generation reads the lattices.
+    private void SyncFields(WorldStateMirror? mirror) {
+        if (mirror is null) { return; }
 
         foreach (var delivered in m_lattices) {
             var lattice = delivered.Lattice;
@@ -225,9 +219,7 @@ public sealed class WorldScatterView {
             }
             if (!restore) { continue; }
             lattice.Restore(checkpoint: delivered.Checkpoint);
-            moved = true;
         }
-        return moved;
     }
     // Chooses the cells within each placement's stream radius of any view, keeps a drawn cell until it is a cell beyond,
     // and takes each wanted cell at its current stamp from the store when it is resident there; the rest are queued for the
@@ -254,7 +246,7 @@ public sealed class WorldScatterView {
             }
         }
         foreach (var key in m_wanted) {
-            var stamp = m_stamps[key.Placement];
+            var stamp = generator.Stamp(fields: m_fields, key: key);
 
             if (m_shown.TryGetValue(key: key, value: out var shown) && (shown.Cell.Stamp == stamp)) { continue; }
             if (store.TryPeek(cell: out var resident, key: key, stamp: stamp)) {
