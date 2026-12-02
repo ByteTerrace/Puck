@@ -569,7 +569,8 @@ AGENTS.md sets Antigravity's place beside Claude's agents and Codex. Its models 
 - **The owner's own session.** The lead can send a turn into the owner's open interactive Antigravity
   conversation, which the owner keeps open to watch the work (the owner's ruling): find its id with
   `agy conversations list` (status `active`), then run
-  `agy --conversation <id> --print-timeout <limit> -p "<message>"`. The `-p` goes last, because `-p`
+  `agy --conversation <id> --print-timeout 60m -p "<message>"` (the timeout is a duration with its unit;
+  a bare `3600` is refused). The `-p` goes last, because `-p`
   takes the next argument as its prompt. The reply comes back on stdout. The session's own context
   carries over, so it suits continuing work it already holds; it counts as a non-Claude lane on this
   machine.
