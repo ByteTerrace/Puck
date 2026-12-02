@@ -15,9 +15,9 @@ any law a change does add structurally complete.
 
 - Write a law where running the change cannot show the behavior: an exact
   fixed-point result, a refusal or overflow boundary, a determinism property.
-  A new public member is classified by a law or a precise waiver when the
-  change needs one. Nothing checks the whole public surface yet, so this is a
-  convention, not a landing check.
+  A new public member lands with its classification, a law or a precise
+  waiver, in the same change. Nothing checks the whole public surface yet, so
+  this is a convention, not a landing check.
 - Author at the `Default` tier. Write a Deep row only for a domain Default
   cannot reach ([tier placement](references/complete-reference.md#2-tiers-and-budgets)).
 - Write no recorded artifact (AGENTS.md, no recorded ledgers).
@@ -36,7 +36,11 @@ any law a change does add structurally complete.
    `LawDeclarationTests.EveryDeclarationHasExactlyOneCase` by name.
 2. Choose the cheapest honest tier by cost, not by whether the word
    "exhaustive" fits.
-3. State the claim, subject, operand domain and evidence legs explicitly.
+3. State the claim, subject, operand domain and evidence legs explicitly. A leg
+   is one of `Classical` (an independently authored reference), `PresentedTwin`,
+   `InTreeIndependent`, `SharedSubstrate` or `Structural`; the
+   [leg table](references/complete-reference.md#3-legs-what-the-statement-stands-on)
+   says when each is honest.
 4. Instantiate the existing `Laws.cs` combinators and shared domains instead of
    re-implementing their loops.
 5. Give the claim independent evidence. A second expression of the same
@@ -49,6 +53,9 @@ any law a change does add structurally complete.
 7. When it is in doubt whether a new law can fail, break the kernel by one
    plausible line in your own worktree and watch the law go red
    ([mutation proof](references/complete-reference.md#8-validating-that-a-new-law-actually-bites)).
+   The probe proves the law only when the failure is the law's own assertion on
+   a swept operand; a crash, a build error or another leg going red proves
+   nothing.
    `puck laws prove <law> --fix <commit>` (`--file-list` for an uncommitted
    fix) does the same in its own clone, but it selects a test class or method;
    most laws are rows of the one `LawTests.Law` theory, so prove such a row

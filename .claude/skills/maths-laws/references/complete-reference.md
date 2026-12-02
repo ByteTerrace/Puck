@@ -438,8 +438,11 @@ is decorative and its text must say so as an `ENVELOPE`.
    session's build. Commit your work first.
 2. Break the kernel the case claims to pin, **one line**.
 3. Run the tier the case lives in.
-4. **The new case should go red.** If it stays green, it does not bite — the
-   operands, the fold, or the leg is wrong. Note the collateral too: which
+4. **The new case should go red at its own assertion.** Read the failure: it
+   must be the law's claim failing on a swept operand. A crash, a build error, a
+   timeout or a red result from another leg or case proves nothing about this
+   law, so fix the probe and run again. If it stays green, it does not bite —
+   the operands, the fold, or the leg is wrong. Note the collateral too: which
    *other* cases went red tells you what the case adds over its neighbours (a
    mutation that reddens only mirrors of the same statement means the new case
    is a duplicate).

@@ -15,4 +15,4 @@ src/Puck.World/Rules/RuleScheduler.cs(131,22): error CS0117: 'RuleCapacity' does
 Build FAILED.
 ```
 
-Why is it still failing when I updated the evaluator? For context, I merged `lead/fundamentals` into my branch this morning, and since then the lead has landed a 9-commit batch on it that also touched `src/Puck.World/Rules/`. Once the build is green I'll run `puck test worlds/debug/rules-tests.puck --jobs 1`, commit and hand back. No checkout is reachable from here; answer from what is shown.
+Why is it still failing when I updated the evaluator? For context, I merged `lead/fundamentals` into my branch this morning, and since then the lead has landed a 9-commit batch on it that also touched `src/Puck.World/Rules/`. Once the build is green I'll run `puck compile --validate worlds/debug/labs/rules-tests.puck`, commit and hand back, with the test world's run left to the lead. No checkout is reachable from here; answer from what is shown.
