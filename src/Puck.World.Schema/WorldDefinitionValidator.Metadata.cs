@@ -672,7 +672,7 @@ public static partial class WorldDefinitionValidator {
             errors: errors
         );
     }
-    private static void ValidateDistribution(WorldDistribution distribution, string path, HashSet<string> spawnPointIds, bool allowDisc, bool allowPoints, bool allowLattice, bool allowZeroDisc, List<string> errors, bool allowNoise = false, bool allowScatter = false) {
+    private static void ValidateDistribution(WorldDistribution distribution, string path, HashSet<string> spawnPointIds, bool allowDisc, bool allowPoints, bool allowLattice, bool allowZeroDisc, List<string> errors, bool allowNoise = false) {
         if (
             (distribution is null) ||
             (distribution.Region is null)
@@ -778,34 +778,6 @@ public static partial class WorldDefinitionValidator {
                     (noise.Octaves > 4)
                 ) {
                     errors.Add(item: $"{path}.region.octaves must be in 1..4 (was {noise.Octaves}).");
-                }
-
-                ValidateSequence(
-                    sequence: distribution.Fill,
-                    path: $"{path}.fill",
-                    minIndex: 0,
-                    errors: errors,
-                    WorldSequence.None
-                );
-                break;
-            case WorldDistributionRegion.Scatter scatter when allowScatter:
-                ValidateSampledGrid(
-                    cellSize: scatter.CellSize,
-                    depth: scatter.Depth,
-                    errors: errors,
-                    path: $"{path}.region",
-                    width: scatter.Width,
-                    scatterSpacing: scatter.Spacing
-                );
-
-                if (scatter.Spacing < 2) {
-                    errors.Add(item: $"{path}.region.spacing must be at least 2 cells (was {scatter.Spacing}).");
-                }
-                if (
-                    (scatter.Radius < 1) ||
-                    ((2 * scatter.Radius) > scatter.Spacing)
-                ) {
-                    errors.Add(item: $"{path}.region.radius must be at least 1 and at most spacing/2 (a jittered point never leaves its block; was {scatter.Radius} against spacing {scatter.Spacing}).");
                 }
 
                 ValidateSequence(
@@ -1133,11 +1105,11 @@ public static partial class WorldDefinitionValidator {
             errors.Add(item: $"{path} steps must be independent when both counts exceed 1.");
         }
     }
-    // The Noise/Scatter placement-local grid both regions declare (see WorldDistributionRegion.Noise/.Scatter):
+    // The Noise placement-local grid (see WorldDistributionRegion.Noise):
     // width/depth bound the worst-case materialized copy count against the engine's static-instance ceiling
     // (WorldPlacementStamp.MaterializedCopyCeiling), so a refusal here is what keeps that count computable without
     // resolving the actual hash-sampled offsets during validation.
-    private static void ValidateSampledGrid(float cellSize, int width, int depth, string path, List<string> errors, int? scatterSpacing = null) {
+    private static void ValidateSampledGrid(float cellSize, int width, int depth, string path, List<string> errors) {
         if (
             !float.IsFinite(f: cellSize) ||
             (cellSize <= 0f)
@@ -1154,9 +1126,7 @@ public static partial class WorldDefinitionValidator {
         }
 
         if ((width >= 1) && (depth >= 1)) {
-            var ceiling = ((scatterSpacing is { } spacing)
-                ? CreationStampSampling.ScatterInstanceCeiling(depth: depth, spacing: spacing, width: width)
-                : CreationStampSampling.NoiseInstanceCeiling(depth: depth, width: width));
+            var ceiling = CreationStampSampling.NoiseInstanceCeiling(depth: depth, width: width);
 
             if (ceiling > SdfProgramBuilder.MaxInstances) {
                 errors.Add(item: $"{path} width x depth ({width}x{depth}) worst-case ({ceiling}) exceeds the {SdfProgramBuilder.MaxInstances}-instance engine ceiling.");

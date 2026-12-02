@@ -40,7 +40,7 @@
           },
           "distribution": {
             "$ref": "./common.schema.json#/$defs/WorldDistribution",
-            "description": "The placement distribution, or null for a single copy. Static placements accept a Lattice, Noise, or Scatter region, each with a none fill \u2014 Lattice materializes a regular two-axis grid (PatternFor); Noise and Scatter materialize a deterministic hash-sampled instance set instead (SampledFixedOffsetsFor), the placement twin of the field lattice\u0027s own Noise/Scatter fills. Refused together with Attach.",
+            "description": "The placement distribution, or null for a single copy. Static placements accept a Lattice or Noise region, each with a none fill \u2014 Lattice materializes a regular two-axis grid (PatternFor); Noise materializes a deterministic hash-sampled instance set instead (SampledFixedOffsetsFor), the placement twin of the field lattice\u0027s own Noise fill. Refused together with Attach.",
             "default": null
           },
           "mirror": {

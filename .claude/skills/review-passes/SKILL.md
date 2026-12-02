@@ -109,7 +109,7 @@ copies, the lead's GPU legs and heavy-work leases.
   the job runs the local Codex configuration's default model and effort.
   `--effort` takes `none`, `minimal`, `low`, `medium`, `high` or `xhigh`, but
   Sol refuses `none` and `minimal`, so pass `low` through `xhigh`
-  ([Codex models](../orchestration/SKILL.md#codex-models)).
+  ([Codex models](../orchestration/references/models.md#codex-models)).
   Pass the brief with `--prompt-file <path>`, an absolute path because it
   resolves against `--cwd`, never as command-line prompt text. `task` has no
   `--help`: `task --help` is sent to the model as a prompt.
@@ -128,7 +128,7 @@ copies, the lead's GPU legs and heavy-work leases.
   with `task --resume-last`, and tighten later briefs so the pass settles that
   kind of question itself.
 - Launch a Claude pass as a project agent (the roster is in
-  [`orchestration`](../orchestration/SKILL.md#the-claude-roster)). A
+  [`orchestration`](../orchestration/references/models.md#the-claude-roster)). A
   findings-only pass is `reviewer`, which runs in the lead's checkout with no
   worktree; its brief names the base and head commits and the findings path. A
   review-and-fix pass is `specialist`, which runs in a worktree of its own,

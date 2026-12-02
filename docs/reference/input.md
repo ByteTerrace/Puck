@@ -98,7 +98,7 @@ this project.
 before a seat sees them, so a World started for a test or an agent is never
 driven by the person at the machine; scripted input still reaches every seat. It
 is the flag agents and the `puck` verbs boot Worlds with
-([the ruling](../../.claude/skills/puck-world/SKILL.md#an-agents-world-opens-no-physical-device)).
+([the ruling](../../.claude/skills/puck-world/references/running.md#an-agents-world-opens-no-physical-device)).
 
 ## The gamepad pipeline
 

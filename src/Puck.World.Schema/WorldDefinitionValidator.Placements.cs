@@ -1810,7 +1810,6 @@ public static partial class WorldDefinitionValidator {
                     allowLattice: true,
                     allowNoise: true,
                     allowPoints: false,
-                    allowScatter: true,
                     allowZeroDisc: false,
                     distribution: distribution,
                     errors: errors,
@@ -2200,7 +2199,7 @@ public static partial class WorldDefinitionValidator {
                 errors.Add(item: $"{dealPath} requires {path}.distribution — the region is what lays the dealt children out.");
 
                 break;
-            case WorldDistributionRegion.Lattice or WorldDistributionRegion.Noise or WorldDistributionRegion.Scatter:
+            case WorldDistributionRegion.Lattice or WorldDistributionRegion.Noise:
                 instanceCount = WorldPlacementDeal.InstanceCount(
                     template: placement,
                     worldSeed: (definition.Generation?.WorldSeed ?? 0UL)
@@ -2208,7 +2207,7 @@ public static partial class WorldDefinitionValidator {
 
                 break;
             case { } region:
-                errors.Add(item: $"{dealPath} requires a distribution whose region materializes a fixed instance count (lattice, noise, scatter); '{region.GetType().Name.ToLowerInvariant()}' does not.");
+                errors.Add(item: $"{dealPath} requires a distribution whose region materializes a fixed instance count (lattice, noise); '{region.GetType().Name.ToLowerInvariant()}' does not.");
 
                 break;
         }

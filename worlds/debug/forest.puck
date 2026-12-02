@@ -2,9 +2,6 @@
 import "forest-layout"
 import "forest-surface-views"
 import "../standard/camera"
-import "forest-canopy"
-import "forest-understory"
-import "forest-floor"
 import "forest-clearings"
 
 let forestLogs = [

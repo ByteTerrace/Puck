@@ -136,13 +136,13 @@ public sealed class WorldPlacementSurfaceLawTests {
         Assert.Throws<InvalidOperationException>(testCode: () => WorldPlacementStamp.Resolve(world, root));
     }
     [Fact]
-    public void TheCanonicalScatterPlanUsesTheExistingSeededSamplerAndFixedOrientation() {
+    public void TheCanonicalNoisePlanUsesTheExistingSeededSamplerAndFixedOrientation() {
         var row = new WorldPlacement("sampled", "marker", new Vector3(x: 3, y: 0, z: -5), 37, 1,
-            Distribution: new WorldDistribution(new WorldDistributionRegion.Scatter(CellSize: .25f, Depth: 24, Radius: 1, Seed: 317, Spacing: 8, Width: 32),
+            Distribution: new WorldDistribution(new WorldDistributionRegion.Noise(CellSize: .25f, Width: 32, Depth: 24, Frequency: 4, Threshold: .4f, Octaves: 2, Seed: 317),
                 new WorldSequence(Name: WorldSequence.None, Offset: 0, Step: 0)));
         var world = World(row) with { Generation = new WorldGenerationDefaults(WorldSeed: 517) };
         var plan = WorldPlacementStamp.Resolve(world, row);
-        var points = CreationStampSampling.ResolveScatter(FixedQ4816.FromDouble(value: .25), 32, 24, 8, 1, 317, 517);
+        var points = CreationStampSampling.ResolveNoise(FixedQ4816.FromDouble(value: .25f), 32, 24, 4, FixedQ4816.FromDouble(value: .4f), 2, 317, 517);
 
         Assert.Equal(points.Length, plan.Count);
         for (var i = 0; (i < points.Length); i++) {

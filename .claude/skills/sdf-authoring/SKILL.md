@@ -118,7 +118,7 @@ a `for` can be edited live, but `world.save` refuses it by name: edit the
 template or loop, or save to a JSON target whose `basis` names the source.
 
 `world.screenshot` only arms a capture and announces the file on stderr
-([puck-world](../puck-world/SKILL.md#habits-that-keep-a-run-honest)). The verb
+([puck-world](../puck-world/references/running.md#habits-that-keep-a-run-honest)). The verb
 surface, the offscreen recipe, and the sculpting library are in
 `references/loop.md`.
 

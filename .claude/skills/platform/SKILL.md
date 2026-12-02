@@ -117,7 +117,7 @@ means:
   buttons.
 - **An agent's World opens no physical device.** `--devices none` drops every
   OS event before a seat; never inject real input to test
-  ([puck-world](../puck-world/SKILL.md#an-agents-world-opens-no-physical-device)).
+  ([puck-world](../puck-world/references/running.md#an-agents-world-opens-no-physical-device)).
 - **A device or OS protocol is independent work** (AGENTS.md, "Puck is
   independent work"): consult several independent sources (vendor
   documentation, kernel drivers, other open implementations), never one library
