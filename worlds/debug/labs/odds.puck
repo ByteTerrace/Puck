@@ -209,23 +209,18 @@ rule "odds-fingerprint-verify" {
     fingerprintAdd(
       fingerprintAdd(
         fingerprintAdd(
-          fingerprintAdd(
-            fingerprintAdd(
-              fingerprintAdd(
-                fingerprintAdd(1, 17, 42),
-                99, 42
-              ),
-              1, 42
-            ),
-            10, 42
-          ),
-          5, 42
+          fingerprintAdd(fingerprintAdd(fingerprintAdd(fingerprintAdd(1, 17, 42), 99, 42), 1, 42), 10, 42),
+          5,
+          42
         ),
-        10, 42
+        10,
+        42
       ),
-      3, 42
+      3,
+      42
     ),
-    99, 42
+    99,
+    42
   )
   when $tick >= 0 and fpResult.allMatch == 0
   mode: Level

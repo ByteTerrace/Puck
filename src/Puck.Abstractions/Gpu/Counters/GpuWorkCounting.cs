@@ -266,6 +266,19 @@ file sealed class CountingRecorder(IGpuRecorder inner, GpuWorkLedger ledger) : C
             column: GpuWork.PushConstantBytesColumn
         );
     }
+    public void PushIndex(nint commandBufferHandle, GpuBindPoint bindPoint, nint pipelineLayoutHandle, GpuShaderStage stageFlags, uint index) {
+        inner.PushIndex(
+            bindPoint: bindPoint,
+            commandBufferHandle: commandBufferHandle,
+            index: index,
+            pipelineLayoutHandle: pipelineLayoutHandle,
+            stageFlags: stageFlags
+        );
+        Tally(
+            amount: sizeof(uint),
+            column: GpuWork.PushConstantBytesColumn
+        );
+    }
     public void BindVertexBuffer(nint commandBufferHandle, nint bufferHandle, ulong sizeBytes, uint strideBytes) =>
         inner.BindVertexBuffer(
             bufferHandle: bufferHandle,

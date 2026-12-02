@@ -30,7 +30,7 @@ public sealed record ArenaSearchChancePlan(int RowOrdinal, int AtDepth, int Cell
     public ReadOnlySpan<Int128> ExpectedCellNumerators {
         get {
             EnsureMoments();
-            return m_expectedCellNumerators!;
+            return Volatile.Read(location: ref m_expectedCellNumerators)!;
         }
     }
     /// <summary>Gets the minimum value each cell takes across positive-weight outcomes.</summary>
@@ -62,7 +62,7 @@ public sealed record ArenaSearchChancePlan(int RowOrdinal, int AtDepth, int Cell
     }
 
     private void EnsureMoments() {
-        if (m_expectedCellNumerators is not null) { return; }
+        if (Volatile.Read(location: ref m_expectedCellNumerators) is not null) { return; }
 
         var cells = CellCount;
         var numerators = new Int128[cells];
@@ -100,7 +100,7 @@ public sealed record ArenaSearchChancePlan(int RowOrdinal, int AtDepth, int Cell
         m_totalWeight = total;
         m_minCellValues = mins;
         m_maxCellValues = maxs;
-        m_expectedCellNumerators = numerators;
+        Volatile.Write(location: ref m_expectedCellNumerators, value: numerators);
     }
 }
 /// <summary>One search job's plan addressed against a <see cref="StateCatalog"/>: every row it reads or writes is a

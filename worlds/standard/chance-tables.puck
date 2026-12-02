@@ -566,7 +566,9 @@ template spreadLootTableState(prefix, uniformGen, ldGen, stratGen, spawnGen, dea
     name: $"{prefix}CardTokens"
     kind: "Int"
     capacity: 16
-    domain { $type: "keys" }
+    domain {
+      $type: "keys"
+    }
     cells: map(range(0, 16), i => { key: $"c{i}", value: floor(i / 4) })
   }
   row {

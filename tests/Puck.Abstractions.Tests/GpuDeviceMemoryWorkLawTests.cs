@@ -265,6 +265,7 @@ public sealed class GpuDeviceMemoryWorkLawTests {
                 ("gpu.memory.admission-refusals", "count", WorkClass.Pacing),
                 ("gpu.memory.over-limit-grants", "count", WorkClass.Pacing),
                 ("gpu.memory.device-refusals", "count", WorkClass.Pacing),
+                ("gpu.memory.prioritized", "bytes", WorkClass.Pacing),
             ],
             actual: [.. work.WorkKinds.ToArray().Select(selector: static kind => (kind.Name, kind.Unit, kind.Class))]
         );

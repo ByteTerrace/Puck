@@ -104,7 +104,7 @@ state {
 
 // ---- Table 1: Entry-bounded rolling windows with undo & replay + tick-bounded burst window ----
 
-workflow winTurn undo({ rows ["winBest", "winStreak", "winStats", "winRound"] depth: 16 }) {
+workflow winTurn undo({ rows ["winBest", "winStreak", "winStats", "winRound"], depth: 16 }) {
   step record {
     local score = winScores[winRound]
     local hot = (score >= 15) ? 1 : 0
@@ -150,11 +150,14 @@ rule "win-verify-undo-and-start-replay" {
   winTrace.sumAfterUndo = winStats.sum
   winTrace.meanAfterUndo = winStats.mean
   winTrace.undoMatched = (
-    winBest == winTrace.bestAtMid and
-    winStreak == winTrace.streakAtMid and
-    winStats.sum == winTrace.sumAtMid and
-    winStats.mean == winTrace.meanAtMid
-  ) ? 1 : 0
+    (
+      winBest == winTrace.bestAtMid and
+      winStreak == winTrace.streakAtMid and
+      winStats.sum == winTrace.sumAtMid and
+      winStats.mean == winTrace.meanAtMid
+    ) ? 1 :
+    0
+  )
   winCtrl.phase = 2
 }
 
@@ -166,11 +169,14 @@ rule "win-verify-replay-and-finish" {
   winTrace.sumAfterReplay = winStats.sum
   winTrace.meanAfterReplay = winStats.mean
   winTrace.replayMatched = (
-    winBest == winTrace.bestAtEnd and
-    winStreak == winTrace.streakAtEnd and
-    winStats.sum == winTrace.sumAtEnd and
-    winStats.mean == winTrace.meanAtEnd
-  ) ? 1 : 0
+    (
+      winBest == winTrace.bestAtEnd and
+      winStreak == winTrace.streakAtEnd and
+      winStats.sum == winTrace.sumAtEnd and
+      winStats.mean == winTrace.meanAtEnd
+    ) ? 1 :
+    0
+  )
   winCtrl.phase = 3
 }
 
