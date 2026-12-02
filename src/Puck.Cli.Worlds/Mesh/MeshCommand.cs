@@ -246,7 +246,7 @@ public static class MeshCommand {
     // many the rigid plan carries; then the generic entries grouped by their instruction pattern, most common first, which
     // names the shapes of chain the plan leaves to the generic loop, each with the owner of its first entry.
     private static void WriteProgramCoverage(StringBuilder output, RestScene scene) {
-        const int Patterns = 8;
+        const int Patterns = 16;
         const int PatternOps = 12;
         var program = scene.Program;
         var entries = program.SkipSegmentCount;

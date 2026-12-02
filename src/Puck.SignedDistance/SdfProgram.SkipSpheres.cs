@@ -97,7 +97,8 @@ public sealed partial class SdfProgram {
         var chainBoundable = true;
         var dynamicOffset = Vector3.Zero;
         var dynamicSlot = NoDynamicTransformSlot;
-        // Every candidate reaches the blend as pose.Scale·f(local) (mapCore's distanceScale).
+        // While the pose is a similarity, every candidate reaches the blend as pose.Magnitude·f(local) (mapCore's
+        // distanceScale).
         var pose = SdfChainPose.Identity;
         var segmentEligible = true;
         var firstShapeBound = shapeBounds.Count;
@@ -116,7 +117,8 @@ public sealed partial class SdfProgram {
                         break;
                     }
                 case SdfSkipSphereAction.Rotate: {
-                        pose.Rotate(data0: instruction.Data0);
+                        // A stretched pose refuses the rotation; its chain is already unboundable.
+                        _ = pose.TryRotate(data0: instruction.Data0);
                         break;
                     }
                 case SdfSkipSphereAction.Scale: {
@@ -129,10 +131,11 @@ public sealed partial class SdfProgram {
                         // min(s)·f(S⁻¹q), whose lower bound min(s)/max(s)·|q - Sc| - min(s)·r grows SLOWER than any sphere's
                         // |q - Sc| - R. Far along the long axis the candidate falls below every finite sphere's bound, so a
                         // skip there could drop the winning candidate and change the field, whatever R is. (The sphere of
-                        // radius max(s)·r does contain the scaled shape, but containment is not what the skip needs.) The
-                        // mirror (Data0.x = -1) is an isometry, but this walk keeps rotations as quaternions, which cannot
-                        // carry a reflection, so it stops the chain too.
-                        if (!pose.TryScale(data0: instruction.Data0)) {
+                        // radius max(s)·r does contain the scaled shape, but containment is not what the skip needs.) A
+                        // mirror is an isometry, which the pose carries as a sign (SdfChainPose), so it keeps the sphere.
+                        pose.Rescale(data0: instruction.Data0);
+
+                        if (!pose.IsSimilarity) {
                             chainBoundable = false;
                             segmentEligible = false;
                         }
@@ -146,7 +149,7 @@ public sealed partial class SdfProgram {
                         if (
                             (dynamicSlot != NoDynamicTransformSlot) ||
                             !pose.Rotation.IsIdentity ||
-                            (pose.Scale != 1f)
+                            (pose.Scale != Vector3.One)
                         ) {
                             chainBoundable = false;
                             segmentEligible = false;
@@ -168,11 +171,11 @@ public sealed partial class SdfProgram {
                             instruction: instruction,
                             instructionIndex: index,
                             radius: out var localRadius,
-                            scale: pose.Scale
+                            scale: pose.Magnitude
                         )
                         ) {
                             var chainCenter = pose.Apply(local: localCenter);
-                            var chainRadius = (localRadius * pose.Scale);
+                            var chainRadius = (localRadius * pose.Magnitude);
 
                             // Dynamic: the post-dynamic local geometry folds into the radius, so the entity's orientation
                             // can never move the shape outside offset + dynPos ± radius — rotation-free in the shader.
