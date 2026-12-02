@@ -62,10 +62,9 @@ public static class StateWindow {
 
     /// <summary>Returns how many 64-bit cells one aggregate value of <paramref name="monoid"/> occupies.</summary>
     public static int AggregateWidth(WindowMonoid monoid) => monoid switch {
-        WindowMonoid.Sum or WindowMonoid.Min or WindowMonoid.Max => 1,
-        WindowMonoid.MinMax => 2,
-        WindowMonoid.Summary => 4,
-        _ => 1,
+        WindowMonoid.MinMax => MinMaxCodec.Width,
+        WindowMonoid.Summary => SummaryCodec.Width,
+        _ => SumCodec.Width,
     };
     /// <summary>Returns how many 64-bit cells one two-stack slot occupies (including the timestamp cell when
     /// <paramref name="timed"/> is <see langword="true"/>).</summary>
@@ -280,15 +279,9 @@ public static class StateWindow {
             return EmptyReading(window: window);
         }
 
-        var timed = (window.Ticks > 0L);
+        var operation = new ReadOperation(arena: arena, back: back, front: front, rowOrdinal: rowOrdinal, time: time, window: window);
 
-        if (!timed) {
-            return ReadUntimed(arena: arena, back: back, front: front, rowOrdinal: rowOrdinal, time: in time, window: window);
-        }
-
-        var minTick = MinLiveTick(currentTick: checked((long)time.Tick), ticks: window.Ticks);
-
-        return ReadTimed(arena: arena, back: back, front: front, minTick: minTick, rowOrdinal: rowOrdinal, time: in time, window: window);
+        return Dispatch<ReadOperation, WindowReading>(monoid: window.Monoid, operation: ref operation);
     }
 
     /// <summary>Pushes <paramref name="value"/> into the window at <paramref name="time"/> through
@@ -314,12 +307,10 @@ public static class StateWindow {
         }
 
         consistent = true;
-        var timed = (window.Ticks > 0L);
 
-        return (timed
-            ? PushTimed(arena: arena, back: back, front: front, rowOrdinal: rowOrdinal, time: in time, value: value, window: window, writeCell: writeCell)
-            : PushUntimed(arena: arena, back: back, front: front, rowOrdinal: rowOrdinal, time: in time, value: value, window: window, writeCell: writeCell)
-        );
+        var operation = new PushOperation(arena: arena, back: back, front: front, rowOrdinal: rowOrdinal, time: time, value: value, window: window, writeCell: writeCell);
+
+        return Dispatch<PushOperation, bool>(monoid: window.Monoid, operation: ref operation);
     }
 
     /// <summary>Empties a window row by resetting its stack depths to zero; returns <see langword="false"/> only if
@@ -377,133 +368,88 @@ public static class StateWindow {
             ? value
             : 0L);
 
-    // ---- Untimed reads & pushes (delegate directly to Puck.Maths.SlidingAggregate) ----
+    // ---- One generic body per operation over SlidingAggregate; the window's monoid picks the instantiation ----
 
-    private static WindowReading ReadUntimed(StateArena arena, int rowOrdinal, StateDomain.Window window, int front, int back, in ArenaTime time) {
-        var count = (front + back);
+    // What a monoid's aggregate occupies in a row's cells, and how it reads as a WindowReading.
+    private interface IWindowCodec<TAggregate> {
+        static abstract int Width { get; }
+        static abstract TAggregate Read(StateArena arena, int rowOrdinal, int cellStart, in ArenaTime time);
+        static abstract bool Write(WindowCellWriter writeCell, int cellStart, TAggregate value);
+        static abstract WindowReading Reading(int count, TAggregate value, long oldestTick);
+    }
+    private interface IWindowOperation<TResult> {
+        TResult Run<TMonoid, TAggregate, TCodec>()
+            where TMonoid : struct, IAggregateMonoid<long, TAggregate>
+            where TCodec : struct, IWindowCodec<TAggregate>;
+    }
+    private static TResult Dispatch<TOperation, TResult>(WindowMonoid monoid, ref TOperation operation)
+        where TOperation : struct, IWindowOperation<TResult> => monoid switch {
+            WindowMonoid.Sum => operation.Run<SumMonoid<long>, long, SumCodec>(),
+            WindowMonoid.Min => operation.Run<MinMonoid<long>, long, MinCodec>(),
+            WindowMonoid.Max => operation.Run<MaxMonoid<long>, long, MaxCodec>(),
+            WindowMonoid.MinMax => operation.Run<MinMaxMonoid<long>, MinMax<long>, MinMaxCodec>(),
+            _ => operation.Run<SampleSummaryMonoid<long>, SampleSummary<long>, SummaryCodec>(),
+        };
 
-        switch (window.Monoid) {
-            case WindowMonoid.Sum: {
-                    var store = new ScalarStore(arena: arena, capacity: window.Capacity, header: HeaderCells(window.Monoid, false), rowOrdinal: rowOrdinal, time: in time, write: null);
-                    var backAgg = ((back == 0) ? SumMonoid<long>.Empty : ReadRaw(arena: arena, cell: BackAggregateStart, rowOrdinal: rowOrdinal, time: in time));
-                    var sum = SlidingAggregate.Aggregate<SumMonoid<long>, long, long, ScalarStore>(backAggregate: backAgg, front: front, store: ref store);
+    private struct ReadOperation(StateArena arena, int rowOrdinal, StateDomain.Window window, int front, int back, ArenaTime time) : IWindowOperation<WindowReading> {
+        public WindowReading Run<TMonoid, TAggregate, TCodec>()
+            where TMonoid : struct, IAggregateMonoid<long, TAggregate>
+            where TCodec : struct, IWindowCodec<TAggregate> {
+            var timed = (window.Ticks > 0L);
+            var header = HeaderCells(monoid: window.Monoid, timed: timed);
 
-                    return new(Count: count, Maximum: 0L, Minimum: 0L, Sum: sum, Valid: true, Value: sum);
-                }
-            case WindowMonoid.Min: {
-                    var store = new ScalarStore(arena: arena, capacity: window.Capacity, header: HeaderCells(window.Monoid, false), rowOrdinal: rowOrdinal, time: in time, write: null);
-                    var backAgg = ((back == 0) ? MinMonoid<long>.Empty : ReadRaw(arena: arena, cell: BackAggregateStart, rowOrdinal: rowOrdinal, time: in time));
-                    var min = SlidingAggregate.Aggregate<MinMonoid<long>, long, long, ScalarStore>(backAggregate: backAgg, front: front, store: ref store);
+            if (!timed) {
+                var store = new CellStore<TAggregate, TCodec>(arena: arena, capacity: window.Capacity, header: header, rowOrdinal: rowOrdinal, time: time, write: null);
+                var backAggregate = ((back == 0) ? TMonoid.Empty : TCodec.Read(arena: arena, cellStart: BackAggregateStart, rowOrdinal: rowOrdinal, time: in time));
+                var value = SlidingAggregate.Aggregate<TMonoid, long, TAggregate, CellStore<TAggregate, TCodec>>(backAggregate: backAggregate, front: front, store: ref store);
 
-                    return new(Count: count, Maximum: 0L, Minimum: min, Sum: 0L, Valid: true, Value: min);
-                }
-            case WindowMonoid.Max: {
-                    var store = new ScalarStore(arena: arena, capacity: window.Capacity, header: HeaderCells(window.Monoid, false), rowOrdinal: rowOrdinal, time: in time, write: null);
-                    var backAgg = ((back == 0) ? MaxMonoid<long>.Empty : ReadRaw(arena: arena, cell: BackAggregateStart, rowOrdinal: rowOrdinal, time: in time));
-                    var max = SlidingAggregate.Aggregate<MaxMonoid<long>, long, long, ScalarStore>(backAggregate: backAgg, front: front, store: ref store);
+                return TCodec.Reading(count: (front + back), oldestTick: 0L, value: value);
+            }
 
-                    return new(Count: count, Maximum: max, Minimum: 0L, Sum: 0L, Valid: true, Value: max);
-                }
-            case WindowMonoid.MinMax: {
-                    var store = new MinMaxStore(arena: arena, capacity: window.Capacity, header: HeaderCells(window.Monoid, false), rowOrdinal: rowOrdinal, time: in time, write: null);
-                    var backAgg = ((back == 0) ? MinMaxMonoid<long>.Empty : ReadMinMax(arena: arena, cellStart: BackAggregateStart, rowOrdinal: rowOrdinal, time: in time));
-                    var pair = SlidingAggregate.Aggregate<MinMaxMonoid<long>, long, MinMax<long>, MinMaxStore>(backAggregate: backAgg, front: front, store: ref store);
+            var timedStore = new TimedCellStore<TAggregate, TCodec>(arena: arena, capacity: window.Capacity, header: header, rowOrdinal: rowOrdinal, time: time, write: null);
+            var timedBack = ((back == 0)
+                ? TimestampedMonoid<TMonoid, long, TAggregate>.Empty
+                : ReadTimedSlot<TAggregate, TCodec>(arena: arena, cellStart: BackAggregateStart, rowOrdinal: rowOrdinal, time: in time));
+            var since = SlidingAggregate.AggregateSince<TMonoid, long, TAggregate, TimedCellStore<TAggregate, TCodec>>(
+                back: back,
+                backAggregate: timedBack,
+                front: front,
+                liveCount: out var live,
+                minTickInclusive: MinLiveTick(currentTick: checked((long)time.Tick), ticks: window.Ticks),
+                store: ref timedStore
+            );
 
-                    return new(Count: count, Maximum: pair.Maximum, Minimum: pair.Minimum, Sum: 0L, Valid: true, Value: pair.Minimum);
-                }
-            default: {
-                    var store = new SummaryStore(arena: arena, capacity: window.Capacity, header: HeaderCells(window.Monoid, false), rowOrdinal: rowOrdinal, time: in time, write: null);
-                    var backAgg = ((back == 0) ? SampleSummaryMonoid<long>.Empty : ReadSummary(arena: arena, cellStart: BackAggregateStart, rowOrdinal: rowOrdinal, time: in time));
-                    var summary = SlidingAggregate.Aggregate<SampleSummaryMonoid<long>, long, SampleSummary<long>, SummaryStore>(backAggregate: backAgg, front: front, store: ref store);
-
-                    return new(Count: ((int)summary.Count), Maximum: summary.Maximum, Minimum: summary.Minimum, Sum: summary.Sum, Valid: true, Value: summary.Sum);
-                }
+            return ((live == 0) ? EmptyReading(window: window) : TCodec.Reading(count: live, oldestTick: since.OldestTick, value: since.Value));
         }
     }
+    // A timed push evicts the entries that have expired before it pushes, so a full window drops its oldest only when
+    // every entry is still live.
+    private struct PushOperation(StateArena arena, int rowOrdinal, StateDomain.Window window, int front, int back, long value, ArenaTime time, WindowCellWriter writeCell) : IWindowOperation<bool> {
+        public bool Run<TMonoid, TAggregate, TCodec>()
+            where TMonoid : struct, IAggregateMonoid<long, TAggregate>
+            where TCodec : struct, IWindowCodec<TAggregate> {
+            var timed = (window.Ticks > 0L);
+            var header = HeaderCells(monoid: window.Monoid, timed: timed);
+            var depthFront = front;
+            var depthBack = back;
 
-    private static bool PushUntimed(StateArena arena, int rowOrdinal, StateDomain.Window window, int front, int back, long value, in ArenaTime time, WindowCellWriter writeCell) {
-        var header = HeaderCells(monoid: window.Monoid, timed: false);
+            if (!timed) {
+                var store = new CellStore<TAggregate, TCodec>(arena: arena, capacity: window.Capacity, header: header, rowOrdinal: rowOrdinal, time: time, write: writeCell);
+                var backAggregate = ((depthBack == 0) ? TMonoid.Empty : TCodec.Read(arena: arena, cellStart: BackAggregateStart, rowOrdinal: rowOrdinal, time: in time));
 
-        switch (window.Monoid) {
-            case WindowMonoid.Sum: {
-                    var store = new ScalarStore(arena: arena, capacity: window.Capacity, header: header, rowOrdinal: rowOrdinal, time: in time, write: writeCell);
-                    var backAgg = ((back == 0) ? SumMonoid<long>.Empty : ReadRaw(arena: arena, cell: BackAggregateStart, rowOrdinal: rowOrdinal, time: in time));
+                SlidingAggregate.Push<TMonoid, long, TAggregate, CellStore<TAggregate, TCodec>>(back: ref depthBack, backAggregate: ref backAggregate, front: ref depthFront, store: ref store, value: value);
+                return (!store.Refused && writeCell(FrontCell, depthFront) && writeCell(BackCell, depthBack) && TCodec.Write(cellStart: BackAggregateStart, value: backAggregate, writeCell: writeCell));
+            }
 
-                    SlidingAggregate.Push<SumMonoid<long>, long, long, ScalarStore>(back: ref back, backAggregate: ref backAgg, front: ref front, store: ref store, value: value);
-                    return (!store.Refused && writeCell(FrontCell, front) && writeCell(BackCell, back) && writeCell(BackAggregateStart, backAgg));
-                }
-            case WindowMonoid.Min: {
-                    var store = new ScalarStore(arena: arena, capacity: window.Capacity, header: header, rowOrdinal: rowOrdinal, time: in time, write: writeCell);
-                    var backAgg = ((back == 0) ? MinMonoid<long>.Empty : ReadRaw(arena: arena, cell: BackAggregateStart, rowOrdinal: rowOrdinal, time: in time));
+            var tick = checked((long)time.Tick);
+            var timedStore = new TimedCellStore<TAggregate, TCodec>(arena: arena, capacity: window.Capacity, header: header, rowOrdinal: rowOrdinal, time: time, write: writeCell);
+            var timedBack = ((depthBack == 0)
+                ? TimestampedMonoid<TMonoid, long, TAggregate>.Empty
+                : ReadTimedSlot<TAggregate, TCodec>(arena: arena, cellStart: BackAggregateStart, rowOrdinal: rowOrdinal, time: in time));
 
-                    SlidingAggregate.Push<MinMonoid<long>, long, long, ScalarStore>(back: ref back, backAggregate: ref backAgg, front: ref front, store: ref store, value: value);
-                    return (!store.Refused && writeCell(FrontCell, front) && writeCell(BackCell, back) && writeCell(BackAggregateStart, backAgg));
-                }
-            case WindowMonoid.Max: {
-                    var store = new ScalarStore(arena: arena, capacity: window.Capacity, header: header, rowOrdinal: rowOrdinal, time: in time, write: writeCell);
-                    var backAgg = ((back == 0) ? MaxMonoid<long>.Empty : ReadRaw(arena: arena, cell: BackAggregateStart, rowOrdinal: rowOrdinal, time: in time));
-
-                    SlidingAggregate.Push<MaxMonoid<long>, long, long, ScalarStore>(back: ref back, backAggregate: ref backAgg, front: ref front, store: ref store, value: value);
-                    return (!store.Refused && writeCell(FrontCell, front) && writeCell(BackCell, back) && writeCell(BackAggregateStart, backAgg));
-                }
-            case WindowMonoid.MinMax: {
-                    var store = new MinMaxStore(arena: arena, capacity: window.Capacity, header: header, rowOrdinal: rowOrdinal, time: in time, write: writeCell);
-                    var backAgg = ((back == 0) ? MinMaxMonoid<long>.Empty : ReadMinMax(arena: arena, cellStart: BackAggregateStart, rowOrdinal: rowOrdinal, time: in time));
-
-                    SlidingAggregate.Push<MinMaxMonoid<long>, long, MinMax<long>, MinMaxStore>(back: ref back, backAggregate: ref backAgg, front: ref front, store: ref store, value: value);
-                    return (!store.Refused && writeCell(FrontCell, front) && writeCell(BackCell, back) && WriteMinMax(writeCell, BackAggregateStart, backAgg));
-                }
-            default: {
-                    var store = new SummaryStore(arena: arena, capacity: window.Capacity, header: header, rowOrdinal: rowOrdinal, time: in time, write: writeCell);
-                    var backAgg = ((back == 0) ? SampleSummaryMonoid<long>.Empty : ReadSummary(arena: arena, cellStart: BackAggregateStart, rowOrdinal: rowOrdinal, time: in time));
-
-                    SlidingAggregate.Push<SampleSummaryMonoid<long>, long, SampleSummary<long>, SummaryStore>(back: ref back, backAggregate: ref backAgg, front: ref front, store: ref store, value: value);
-                    return (!store.Refused && writeCell(FrontCell, front) && writeCell(BackCell, back) && WriteSummary(writeCell, BackAggregateStart, backAgg));
-                }
-        }
-    }
-
-    // ---- Timed reads & pushes (delegate directly to Puck.Maths.SlidingAggregate + TimestampedMonoid) ----
-
-    private static WindowReading ReadTimed(StateArena arena, int rowOrdinal, StateDomain.Window window, int front, int back, long minTick, in ArenaTime time) {
-        var header = HeaderCells(monoid: window.Monoid, timed: true);
-
-        switch (window.Monoid) {
-            case WindowMonoid.Sum: {
-                    var store = new TimedScalarStore(arena: arena, capacity: window.Capacity, header: header, rowOrdinal: rowOrdinal, time: in time, write: null);
-                    var backAgg = ((back == 0) ? TimestampedMonoid<SumMonoid<long>, long, long>.Empty : ReadTimedScalar(arena, rowOrdinal, BackAggregateStart, in time));
-                    var res = SlidingAggregate.AggregateSince<SumMonoid<long>, long, long, TimedScalarStore>(back: back, backAggregate: backAgg, front: front, liveCount: out var live, minTickInclusive: minTick, store: ref store);
-
-                    return ((live == 0) ? EmptyReading(window) : new(Count: live, OldestTick: res.OldestTick,Maximum: 0L, Minimum: 0L, Sum: res.Value, Valid: true, Value: res.Value));
-                }
-            case WindowMonoid.Min: {
-                    var store = new TimedScalarStore(arena: arena, capacity: window.Capacity, header: header, rowOrdinal: rowOrdinal, time: in time, write: null);
-                    var backAgg = ((back == 0) ? TimestampedMonoid<MinMonoid<long>, long, long>.Empty : ReadTimedScalar(arena, rowOrdinal, BackAggregateStart, in time));
-                    var res = SlidingAggregate.AggregateSince<MinMonoid<long>, long, long, TimedScalarStore>(back: back, backAggregate: backAgg, front: front, liveCount: out var live, minTickInclusive: minTick, store: ref store);
-
-                    return ((live == 0) ? EmptyReading(window) : new(Count: live, OldestTick: res.OldestTick,Maximum: 0L, Minimum: res.Value, Sum: 0L, Valid: true, Value: res.Value));
-                }
-            case WindowMonoid.Max: {
-                    var store = new TimedScalarStore(arena: arena, capacity: window.Capacity, header: header, rowOrdinal: rowOrdinal, time: in time, write: null);
-                    var backAgg = ((back == 0) ? TimestampedMonoid<MaxMonoid<long>, long, long>.Empty : ReadTimedScalar(arena, rowOrdinal, BackAggregateStart, in time));
-                    var res = SlidingAggregate.AggregateSince<MaxMonoid<long>, long, long, TimedScalarStore>(back: back, backAggregate: backAgg, front: front, liveCount: out var live, minTickInclusive: minTick, store: ref store);
-
-                    return ((live == 0) ? EmptyReading(window) : new(Count: live, OldestTick: res.OldestTick,Maximum: res.Value, Minimum: 0L, Sum: 0L, Valid: true, Value: res.Value));
-                }
-            case WindowMonoid.MinMax: {
-                    var store = new TimedMinMaxStore(arena: arena, capacity: window.Capacity, header: header, rowOrdinal: rowOrdinal, time: in time, write: null);
-                    var backAgg = ((back == 0) ? TimestampedMonoid<MinMaxMonoid<long>, long, MinMax<long>>.Empty : ReadTimedMinMax(arena, rowOrdinal, BackAggregateStart, in time));
-                    var res = SlidingAggregate.AggregateSince<MinMaxMonoid<long>, long, MinMax<long>, TimedMinMaxStore>(back: back, backAggregate: backAgg, front: front, liveCount: out var live, minTickInclusive: minTick, store: ref store);
-
-                    return ((live == 0) ? EmptyReading(window) : new(Count: live, OldestTick: res.OldestTick,Maximum: res.Value.Maximum, Minimum: res.Value.Minimum, Sum: 0L, Valid: true, Value: res.Value.Minimum));
-                }
-            default: {
-                    var store = new TimedSummaryStore(arena: arena, capacity: window.Capacity, header: header, rowOrdinal: rowOrdinal, time: in time, write: null);
-                    var backAgg = ((back == 0) ? TimestampedMonoid<SampleSummaryMonoid<long>, long, SampleSummary<long>>.Empty : ReadTimedSummary(arena, rowOrdinal, BackAggregateStart, in time));
-                    var res = SlidingAggregate.AggregateSince<SampleSummaryMonoid<long>, long, SampleSummary<long>, TimedSummaryStore>(back: back, backAggregate: backAgg, front: front, liveCount: out var live, minTickInclusive: minTick, store: ref store);
-
-                    return ((live == 0) ? EmptyReading(window) : new(Count: live, OldestTick: res.OldestTick,Maximum: res.Value.Maximum, Minimum: res.Value.Minimum, Sum: res.Value.Sum, Valid: true, Value: res.Value.Sum));
-                }
+            EvictExpired<TMonoid, long, TAggregate, TimedCellStore<TAggregate, TCodec>>(back: ref depthBack, backAgg: ref timedBack, front: ref depthFront, minTick: MinLiveTick(currentTick: tick, ticks: window.Ticks), store: ref timedStore);
+            SlidingAggregate.Push<TimestampedMonoid<TMonoid, long, TAggregate>, (long, long), TimestampedAggregate<TAggregate>, TimedCellStore<TAggregate, TCodec>>(back: ref depthBack, backAggregate: ref timedBack, front: ref depthFront, store: ref timedStore, value: (tick, value));
+            return (!timedStore.Refused && writeCell(FrontCell, depthFront) && writeCell(BackCell, depthBack) && WriteTimedSlot<TAggregate, TCodec>(cellStart: BackAggregateStart, value: timedBack, writeCell: writeCell));
         }
     }
 
@@ -532,150 +478,83 @@ public static class StateWindow {
         }
     }
 
-    private static bool PushTimed(StateArena arena, int rowOrdinal, StateDomain.Window window, int front, int back, long value, in ArenaTime time, WindowCellWriter writeCell) {
-        var header = HeaderCells(monoid: window.Monoid, timed: true);
-        var minTick = MinLiveTick(currentTick: checked((long)time.Tick), ticks: window.Ticks);
-        var entry = (checked((long)time.Tick), value);
-
-        switch (window.Monoid) {
-            case WindowMonoid.Sum: {
-                    var store = new TimedScalarStore(arena: arena, capacity: window.Capacity, header: header, rowOrdinal: rowOrdinal, time: in time, write: writeCell);
-                    var backAgg = ((back == 0) ? TimestampedMonoid<SumMonoid<long>, long, long>.Empty : ReadTimedScalar(arena, rowOrdinal, BackAggregateStart, in time));
-
-                    EvictExpired<SumMonoid<long>, long, long, TimedScalarStore>(back: ref back, backAgg: ref backAgg, front: ref front, minTick: minTick, store: ref store);
-                    SlidingAggregate.Push<TimestampedMonoid<SumMonoid<long>, long, long>, (long, long), TimestampedAggregate<long>, TimedScalarStore>(back: ref back, backAggregate: ref backAgg, front: ref front, store: ref store, value: entry);
-                    return (!store.Refused && writeCell(FrontCell, front) && writeCell(BackCell, back) && WriteTimedScalar(writeCell, BackAggregateStart, backAgg));
-                }
-            case WindowMonoid.Min: {
-                    var store = new TimedScalarStore(arena: arena, capacity: window.Capacity, header: header, rowOrdinal: rowOrdinal, time: in time, write: writeCell);
-                    var backAgg = ((back == 0) ? TimestampedMonoid<MinMonoid<long>, long, long>.Empty : ReadTimedScalar(arena, rowOrdinal, BackAggregateStart, in time));
-
-                    EvictExpired<MinMonoid<long>, long, long, TimedScalarStore>(back: ref back, backAgg: ref backAgg, front: ref front, minTick: minTick, store: ref store);
-                    SlidingAggregate.Push<TimestampedMonoid<MinMonoid<long>, long, long>, (long, long), TimestampedAggregate<long>, TimedScalarStore>(back: ref back, backAggregate: ref backAgg, front: ref front, store: ref store, value: entry);
-                    return (!store.Refused && writeCell(FrontCell, front) && writeCell(BackCell, back) && WriteTimedScalar(writeCell, BackAggregateStart, backAgg));
-                }
-            case WindowMonoid.Max: {
-                    var store = new TimedScalarStore(arena: arena, capacity: window.Capacity, header: header, rowOrdinal: rowOrdinal, time: in time, write: writeCell);
-                    var backAgg = ((back == 0) ? TimestampedMonoid<MaxMonoid<long>, long, long>.Empty : ReadTimedScalar(arena, rowOrdinal, BackAggregateStart, in time));
-
-                    EvictExpired<MaxMonoid<long>, long, long, TimedScalarStore>(back: ref back, backAgg: ref backAgg, front: ref front, minTick: minTick, store: ref store);
-                    SlidingAggregate.Push<TimestampedMonoid<MaxMonoid<long>, long, long>, (long, long), TimestampedAggregate<long>, TimedScalarStore>(back: ref back, backAggregate: ref backAgg, front: ref front, store: ref store, value: entry);
-                    return (!store.Refused && writeCell(FrontCell, front) && writeCell(BackCell, back) && WriteTimedScalar(writeCell, BackAggregateStart, backAgg));
-                }
-            case WindowMonoid.MinMax: {
-                    var store = new TimedMinMaxStore(arena: arena, capacity: window.Capacity, header: header, rowOrdinal: rowOrdinal, time: in time, write: writeCell);
-                    var backAgg = ((back == 0) ? TimestampedMonoid<MinMaxMonoid<long>, long, MinMax<long>>.Empty : ReadTimedMinMax(arena, rowOrdinal, BackAggregateStart, in time));
-
-                    EvictExpired<MinMaxMonoid<long>, long, MinMax<long>, TimedMinMaxStore>(back: ref back, backAgg: ref backAgg, front: ref front, minTick: minTick, store: ref store);
-                    SlidingAggregate.Push<TimestampedMonoid<MinMaxMonoid<long>, long, MinMax<long>>, (long, long), TimestampedAggregate<MinMax<long>>, TimedMinMaxStore>(back: ref back, backAggregate: ref backAgg, front: ref front, store: ref store, value: entry);
-                    return (!store.Refused && writeCell(FrontCell, front) && writeCell(BackCell, back) && WriteTimedMinMax(writeCell, BackAggregateStart, backAgg));
-                }
-            default: {
-                    var store = new TimedSummaryStore(arena: arena, capacity: window.Capacity, header: header, rowOrdinal: rowOrdinal, time: in time, write: writeCell);
-                    var backAgg = ((back == 0) ? TimestampedMonoid<SampleSummaryMonoid<long>, long, SampleSummary<long>>.Empty : ReadTimedSummary(arena, rowOrdinal, BackAggregateStart, in time));
-
-                    EvictExpired<SampleSummaryMonoid<long>, long, SampleSummary<long>, TimedSummaryStore>(back: ref back, backAgg: ref backAgg, front: ref front, minTick: minTick, store: ref store);
-                    SlidingAggregate.Push<TimestampedMonoid<SampleSummaryMonoid<long>, long, SampleSummary<long>>, (long, long), TimestampedAggregate<SampleSummary<long>>, TimedSummaryStore>(back: ref back, backAggregate: ref backAgg, front: ref front, store: ref store, value: entry);
-                    return (!store.Refused && writeCell(FrontCell, front) && writeCell(BackCell, back) && WriteTimedSummary(writeCell, BackAggregateStart, backAgg));
-                }
-        }
-    }
-
     // ---- Cell codecs and ISlidingAggregateStore structs ----
 
-    private static MinMax<long> ReadMinMax(StateArena arena, int rowOrdinal, int cellStart, in ArenaTime time) => new(
-        Minimum: ReadRaw(arena, rowOrdinal, cellStart, in time),
-        Maximum: ReadRaw(arena, rowOrdinal, (cellStart + 1), in time)
-    );
-    private static bool WriteMinMax(WindowCellWriter writeCell, int cellStart, MinMax<long> value) =>
-        (writeCell(cellStart, value.Minimum) && writeCell((cellStart + 1), value.Maximum));
+    // A timed slot is its aggregate's cells followed by the oldest entry's tick.
+    private static TimestampedAggregate<TAggregate> ReadTimedSlot<TAggregate, TCodec>(StateArena arena, int rowOrdinal, int cellStart, in ArenaTime time)
+        where TCodec : struct, IWindowCodec<TAggregate> => new(
+            HasValue: true,
+            OldestTick: ReadRaw(arena: arena, cell: (cellStart + TCodec.Width), rowOrdinal: rowOrdinal, time: in time),
+            Value: TCodec.Read(arena: arena, cellStart: cellStart, rowOrdinal: rowOrdinal, time: in time)
+        );
+    private static bool WriteTimedSlot<TAggregate, TCodec>(WindowCellWriter writeCell, int cellStart, TimestampedAggregate<TAggregate> value)
+        where TCodec : struct, IWindowCodec<TAggregate> =>
+        (TCodec.Write(cellStart: cellStart, value: value.Value, writeCell: writeCell) && writeCell((cellStart + TCodec.Width), value.OldestTick));
 
-    private static SampleSummary<long> ReadSummary(StateArena arena, int rowOrdinal, int cellStart, in ArenaTime time) => new(
-        Count: ReadRaw(arena, rowOrdinal, cellStart, in time),
-        Sum: ReadRaw(arena, rowOrdinal, (cellStart + 1), in time),
-        Minimum: ReadRaw(arena, rowOrdinal, (cellStart + 2), in time),
-        Maximum: ReadRaw(arena, rowOrdinal, (cellStart + 3), in time)
-    );
-    private static bool WriteSummary(WindowCellWriter writeCell, int cellStart, SampleSummary<long> value) =>
-        (writeCell(cellStart, value.Count) && writeCell((cellStart + 1), value.Sum) &&
-         writeCell((cellStart + 2), value.Minimum) && writeCell((cellStart + 3), value.Maximum));
+    private readonly struct SumCodec : IWindowCodec<long> {
+        public static int Width => 1;
+        public static long Read(StateArena arena, int rowOrdinal, int cellStart, in ArenaTime time) => ReadRaw(arena: arena, cell: cellStart, rowOrdinal: rowOrdinal, time: in time);
+        public static bool Write(WindowCellWriter writeCell, int cellStart, long value) => writeCell(cellStart, value);
+        public static WindowReading Reading(int count, long value, long oldestTick) =>
+            new(Count: count, Maximum: 0L, Minimum: 0L, OldestTick: oldestTick, Sum: value, Valid: true, Value: value);
+    }
+    private readonly struct MinCodec : IWindowCodec<long> {
+        public static int Width => SumCodec.Width;
+        public static long Read(StateArena arena, int rowOrdinal, int cellStart, in ArenaTime time) => SumCodec.Read(arena: arena, cellStart: cellStart, rowOrdinal: rowOrdinal, time: in time);
+        public static bool Write(WindowCellWriter writeCell, int cellStart, long value) => SumCodec.Write(cellStart: cellStart, value: value, writeCell: writeCell);
+        public static WindowReading Reading(int count, long value, long oldestTick) =>
+            new(Count: count, Maximum: 0L, Minimum: value, OldestTick: oldestTick, Sum: 0L, Valid: true, Value: value);
+    }
+    private readonly struct MaxCodec : IWindowCodec<long> {
+        public static int Width => SumCodec.Width;
+        public static long Read(StateArena arena, int rowOrdinal, int cellStart, in ArenaTime time) => SumCodec.Read(arena: arena, cellStart: cellStart, rowOrdinal: rowOrdinal, time: in time);
+        public static bool Write(WindowCellWriter writeCell, int cellStart, long value) => SumCodec.Write(cellStart: cellStart, value: value, writeCell: writeCell);
+        public static WindowReading Reading(int count, long value, long oldestTick) =>
+            new(Count: count, Maximum: value, Minimum: 0L, OldestTick: oldestTick, Sum: 0L, Valid: true, Value: value);
+    }
+    private readonly struct MinMaxCodec : IWindowCodec<MinMax<long>> {
+        public static int Width => 2;
+        public static MinMax<long> Read(StateArena arena, int rowOrdinal, int cellStart, in ArenaTime time) => new(
+            Minimum: ReadRaw(arena: arena, cell: cellStart, rowOrdinal: rowOrdinal, time: in time),
+            Maximum: ReadRaw(arena: arena, cell: (cellStart + 1), rowOrdinal: rowOrdinal, time: in time)
+        );
+        public static bool Write(WindowCellWriter writeCell, int cellStart, MinMax<long> value) =>
+            (writeCell(cellStart, value.Minimum) && writeCell((cellStart + 1), value.Maximum));
+        public static WindowReading Reading(int count, MinMax<long> value, long oldestTick) =>
+            new(Count: count, Maximum: value.Maximum, Minimum: value.Minimum, OldestTick: oldestTick, Sum: 0L, Valid: true, Value: value.Minimum);
+    }
+    private readonly struct SummaryCodec : IWindowCodec<SampleSummary<long>> {
+        public static int Width => 4;
+        public static SampleSummary<long> Read(StateArena arena, int rowOrdinal, int cellStart, in ArenaTime time) => new(
+            Count: ReadRaw(arena: arena, cell: cellStart, rowOrdinal: rowOrdinal, time: in time),
+            Sum: ReadRaw(arena: arena, cell: (cellStart + 1), rowOrdinal: rowOrdinal, time: in time),
+            Minimum: ReadRaw(arena: arena, cell: (cellStart + 2), rowOrdinal: rowOrdinal, time: in time),
+            Maximum: ReadRaw(arena: arena, cell: (cellStart + 3), rowOrdinal: rowOrdinal, time: in time)
+        );
+        public static bool Write(WindowCellWriter writeCell, int cellStart, SampleSummary<long> value) =>
+            (writeCell(cellStart, value.Count) && writeCell((cellStart + 1), value.Sum) &&
+             writeCell((cellStart + 2), value.Minimum) && writeCell((cellStart + 3), value.Maximum));
+        public static WindowReading Reading(int count, SampleSummary<long> value, long oldestTick) =>
+            new(Count: count, Maximum: value.Maximum, Minimum: value.Minimum, OldestTick: oldestTick, Sum: value.Sum, Valid: true, Value: value.Sum);
+    }
 
-    private static TimestampedAggregate<long> ReadTimedScalar(StateArena arena, int rowOrdinal, int cellStart, in ArenaTime time) => new(
-        HasValue: true,
-        OldestTick: ReadRaw(arena, rowOrdinal, (cellStart + 1), in time),
-        Value: ReadRaw(arena, rowOrdinal, cellStart, in time)
-    );
-    private static bool WriteTimedScalar(WindowCellWriter writeCell, int cellStart, TimestampedAggregate<long> value) =>
-        (writeCell(cellStart, value.Value) && writeCell((cellStart + 1), value.OldestTick));
-
-    private static TimestampedAggregate<MinMax<long>> ReadTimedMinMax(StateArena arena, int rowOrdinal, int cellStart, in ArenaTime time) => new(
-        HasValue: true,
-        OldestTick: ReadRaw(arena, rowOrdinal, (cellStart + 2), in time),
-        Value: ReadMinMax(arena, rowOrdinal, cellStart, in time)
-    );
-    private static bool WriteTimedMinMax(WindowCellWriter writeCell, int cellStart, TimestampedAggregate<MinMax<long>> value) =>
-        (WriteMinMax(writeCell, cellStart, value.Value) && writeCell((cellStart + 2), value.OldestTick));
-
-    private static TimestampedAggregate<SampleSummary<long>> ReadTimedSummary(StateArena arena, int rowOrdinal, int cellStart, in ArenaTime time) => new(
-        HasValue: true,
-        OldestTick: ReadRaw(arena, rowOrdinal, (cellStart + 4), in time),
-        Value: ReadSummary(arena, rowOrdinal, cellStart, in time)
-    );
-    private static bool WriteTimedSummary(WindowCellWriter writeCell, int cellStart, TimestampedAggregate<SampleSummary<long>> value) =>
-        (WriteSummary(writeCell, cellStart, value.Value) && writeCell((cellStart + 4), value.OldestTick));
-
-    private struct ScalarStore(StateArena arena, int rowOrdinal, int header, int capacity, in ArenaTime time, WindowCellWriter? write) : ISlidingAggregateStore<long> {
-        private readonly ArenaTime m_time = time;
+    private struct CellStore<TAggregate, TCodec>(StateArena arena, int rowOrdinal, int header, int capacity, ArenaTime time, WindowCellWriter? write) : ISlidingAggregateStore<TAggregate>
+        where TCodec : struct, IWindowCodec<TAggregate> {
         public bool Refused { get; private set; }
         public readonly int Capacity => capacity;
-        public readonly long Read(int index) => ReadRaw(arena, rowOrdinal, (header + index), in m_time);
-        public void Write(int index, long value) {
-            if (!Refused && (write is not null) && !write((header + index), value)) { Refused = true; }
+        public readonly TAggregate Read(int index) => TCodec.Read(arena: arena, cellStart: (header + (index * TCodec.Width)), rowOrdinal: rowOrdinal, time: in time);
+        public void Write(int index, TAggregate value) {
+            if (!Refused && (write is not null) && !TCodec.Write(cellStart: (header + (index * TCodec.Width)), value: value, writeCell: write)) { Refused = true; }
         }
     }
-    private struct MinMaxStore(StateArena arena, int rowOrdinal, int header, int capacity, in ArenaTime time, WindowCellWriter? write) : ISlidingAggregateStore<MinMax<long>> {
-        private readonly ArenaTime m_time = time;
+    private struct TimedCellStore<TAggregate, TCodec>(StateArena arena, int rowOrdinal, int header, int capacity, ArenaTime time, WindowCellWriter? write) : ISlidingAggregateStore<TimestampedAggregate<TAggregate>>
+        where TCodec : struct, IWindowCodec<TAggregate> {
         public bool Refused { get; private set; }
         public readonly int Capacity => capacity;
-        public readonly MinMax<long> Read(int index) => ReadMinMax(arena, rowOrdinal, (header + (index * 2)), in m_time);
-        public void Write(int index, MinMax<long> value) {
-            if (!Refused && (write is not null) && !WriteMinMax(write, (header + (index * 2)), value)) { Refused = true; }
-        }
-    }
-    private struct SummaryStore(StateArena arena, int rowOrdinal, int header, int capacity, in ArenaTime time, WindowCellWriter? write) : ISlidingAggregateStore<SampleSummary<long>> {
-        private readonly ArenaTime m_time = time;
-        public bool Refused { get; private set; }
-        public readonly int Capacity => capacity;
-        public readonly SampleSummary<long> Read(int index) => ReadSummary(arena, rowOrdinal, (header + (index * 4)), in m_time);
-        public void Write(int index, SampleSummary<long> value) {
-            if (!Refused && (write is not null) && !WriteSummary(write, (header + (index * 4)), value)) { Refused = true; }
-        }
-    }
-    private struct TimedScalarStore(StateArena arena, int rowOrdinal, int header, int capacity, in ArenaTime time, WindowCellWriter? write) : ISlidingAggregateStore<TimestampedAggregate<long>> {
-        private readonly ArenaTime m_time = time;
-        public bool Refused { get; private set; }
-        public readonly int Capacity => capacity;
-        public readonly TimestampedAggregate<long> Read(int index) => ReadTimedScalar(arena, rowOrdinal, (header + (index * 2)), in m_time);
-        public void Write(int index, TimestampedAggregate<long> value) {
-            if (!Refused && (write is not null) && !WriteTimedScalar(write, (header + (index * 2)), value)) { Refused = true; }
-        }
-    }
-    private struct TimedMinMaxStore(StateArena arena, int rowOrdinal, int header, int capacity, in ArenaTime time, WindowCellWriter? write) : ISlidingAggregateStore<TimestampedAggregate<MinMax<long>>> {
-        private readonly ArenaTime m_time = time;
-        public bool Refused { get; private set; }
-        public readonly int Capacity => capacity;
-        public readonly TimestampedAggregate<MinMax<long>> Read(int index) => ReadTimedMinMax(arena, rowOrdinal, (header + (index * 3)), in m_time);
-        public void Write(int index, TimestampedAggregate<MinMax<long>> value) {
-            if (!Refused && (write is not null) && !WriteTimedMinMax(write, (header + (index * 3)), value)) { Refused = true; }
-        }
-    }
-    private struct TimedSummaryStore(StateArena arena, int rowOrdinal, int header, int capacity, in ArenaTime time, WindowCellWriter? write) : ISlidingAggregateStore<TimestampedAggregate<SampleSummary<long>>> {
-        private readonly ArenaTime m_time = time;
-        public bool Refused { get; private set; }
-        public readonly int Capacity => capacity;
-        public readonly TimestampedAggregate<SampleSummary<long>> Read(int index) => ReadTimedSummary(arena, rowOrdinal, (header + (index * 5)), in m_time);
-        public void Write(int index, TimestampedAggregate<SampleSummary<long>> value) {
-            if (!Refused && (write is not null) && !WriteTimedSummary(write, (header + (index * 5)), value)) { Refused = true; }
+        public readonly TimestampedAggregate<TAggregate> Read(int index) =>
+            ReadTimedSlot<TAggregate, TCodec>(arena: arena, cellStart: (header + (index * (TCodec.Width + 1))), rowOrdinal: rowOrdinal, time: in time);
+        public void Write(int index, TimestampedAggregate<TAggregate> value) {
+            if (!Refused && (write is not null) && !WriteTimedSlot<TAggregate, TCodec>(cellStart: (header + (index * (TCodec.Width + 1))), value: value, writeCell: write)) { Refused = true; }
         }
     }
 }
