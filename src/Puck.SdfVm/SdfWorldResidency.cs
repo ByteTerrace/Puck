@@ -66,6 +66,8 @@ public sealed partial class SdfWorldResidency : IDisposable {
     // reset replaces only a completed source, so every wait begun before the next build sees it complete; its
     // continuations run on the thread pool, never on the frame thread that completes it.
     private TaskCompletionSource m_ready = new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
+    // Completed while the residency holds tables (EnsureTables), reset when it lets them go (ReleaseDeviceObjects).
+    private TaskCompletionSource m_tablesBuilt = new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
     // The image-view handle each screen index was bound to by the latest recorded frame.
     // The image each screen identity was last bound to, grown on the pack thread (BindScreens) to every identity it
     // wanted, before any recording of the frame writes it.
@@ -519,6 +521,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
         m_probeTables = null;
         ForgetContent();
         ResetReady();
+        Reset(source: ref m_tablesBuilt);
         CancelShaderReload(reason: (deviceLost ? "the device was lost" : "the residency was released"));
         ReleaseShadePipelines();
         m_pipelines.Release(retired: m_pipelines.Catalog.RetiredBuilds);
@@ -551,6 +554,13 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// <returns>The task, canceled with <paramref name="cancellationToken"/>.</returns>
     public Task WaitReadyAsync(CancellationToken cancellationToken) =>
         Volatile.Read(location: ref m_ready).Task.WaitAsync(cancellationToken: cancellationToken);
+    /// <summary>Returns a task that completes once the residency holds its tables (<see cref="Tables"/>), which exist once
+    /// the bake's kernels are built and before the frame's other pipelines are, so a build that adds pipelines of its own
+    /// starts them beside the rest rather than after them. It never completes on the frame thread's stack.</summary>
+    /// <param name="cancellationToken">Cancels the wait.</param>
+    /// <returns>The task, canceled with <paramref name="cancellationToken"/>.</returns>
+    public Task WaitTablesAsync(CancellationToken cancellationToken) =>
+        Volatile.Read(location: ref m_tablesBuilt).Task.WaitAsync(cancellationToken: cancellationToken);
     /// <summary>Blocks, on the frame thread between frames, until the pipeline builds the residency's frames started have
     /// finished, successfully or not: its pipeline set's, its region-copy and mesh pass pipelines', and a kernel reload's.
     /// It takes nothing and starts nothing, so the next frame (<see cref="Prepare"/>) builds the tables, refuses a failed
@@ -872,6 +882,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
                 m_pendingFrame = frame;
                 m_frame = (m_packedFrame ?? frame);
                 ResetReady();
+                StartShadeWaiting(device: resolved, frame: frame);
                 return false;
             }
             if (m_programPending) {
@@ -1571,6 +1582,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
         m_programPending = false;
         ForgetContent();
         Array.Clear(array: m_renderedSignatures);
+        _ = Volatile.Read(location: ref m_tablesBuilt).TrySetResult();
 
         return true;
     }
@@ -1591,13 +1603,14 @@ public sealed partial class SdfWorldResidency : IDisposable {
     // The tables the probes' background work was last added to (EnsureProbeWork).
     private SdfWorldTables? m_probeTables;
 
-    private void ResetReady() {
-        var ready = Volatile.Read(location: ref m_ready);
+    private void ResetReady() => Reset(source: ref m_ready);
+    private static void Reset(ref TaskCompletionSource source) {
+        var current = Volatile.Read(location: ref source);
 
-        if (ready.Task.IsCompleted) {
+        if (current.Task.IsCompleted) {
             _ = Interlocked.CompareExchange(
-                comparand: ready,
-                location1: ref m_ready,
+                comparand: current,
+                location1: ref source,
                 value: new TaskCompletionSource(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously)
             );
         }

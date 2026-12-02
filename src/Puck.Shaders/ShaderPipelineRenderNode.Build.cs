@@ -545,8 +545,10 @@ public sealed partial class ShaderPipelineRenderNode {
 
         // Builds every pass's modules and pipelines, then the preview's. Safe on any thread: it only creates objects on
         // the device, counted through the node's wrapped services, and awaits every pipeline lease and package build, so
-        // it holds no thread while it waits. The token is checked before each pass and the preview, and a build that
-        // fails or is canceled releases what it created.
+        // it holds no thread while it waits. Every pass's build starts at once and they are awaited together: a package
+        // pass that waits for its host (a residency's readiness) would otherwise hold back the passes after it, and a
+        // cold driver would translate their pipelines only once it ends. The token is checked before the passes start and
+        // before the preview, and a build that fails or is canceled releases what it created once every pass has ended.
         public static async Task<GraphBuild> CreateAsync(BuildRequest request, CancellationToken cancellationToken) {
             var pipeline = request.Key.Pipeline!;
             var plan = pipeline.Plan;
@@ -554,20 +556,24 @@ public sealed partial class ShaderPipelineRenderNode {
             var build = new GraphBuild(passCount: plan.Passes.Count);
 
             try {
-                foreach (var planned in plan.Passes) {
-                    cancellationToken.ThrowIfCancellationRequested();
+                var passes = new Task[plan.Passes.Count];
 
+                // Checked once before any starts: a throw between starts would release passes still building.
+                cancellationToken.ThrowIfCancellationRequested();
+                for (var index = 0; (index < passes.Length); index++) {
+                    var planned = plan.Passes[index];
                     var objects = new PassObjects();
 
                     build.Passes[planned.Index] = objects;
-                    await objects.CreateAsync(
+                    passes[index] = objects.CreateAsync(
                         cancellationToken: cancellationToken,
                         compiled: pipeline.Shaders.GetValueOrDefault(key: planned.Name),
                         planned: planned,
                         request: request,
                         specs: specs
-                    ).ConfigureAwait(continueOnCapturedContext: false);
+                    );
                 }
+                await Task.WhenAll(tasks: passes).ConfigureAwait(continueOnCapturedContext: false);
 
                 await build.StateRegionsAsync(
                     cancellationToken: cancellationToken,
