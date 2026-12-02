@@ -45,7 +45,6 @@ can act from this section and [Next](#next) alone.
 
 **To continue where the last lead stopped**, in order:
 
-<<<<<<< HEAD
 1. Read AGENTS.md, then load the orchestration skill. Fast-forward the main
    checkout to `origin/lead/winter` (the session-start provenance hook names a
    mismatch), and work from a worktree on `lead/winter`.
@@ -275,7 +274,6 @@ authority serves instead. A deploy recovers from whatever its predecessor left
    ([the player channel](../development/ci.md#the-player-channel) has the two
    commands). Without new sets the `player` job holds its publish and names
    what to run.
-<<<<<<< HEAD
 2. Start a validation run on the head:
    `gh workflow run azure.yml --ref lead/winter -f deploy=false`.
 3. When that run is green, push `lead/winter` to `main` and
