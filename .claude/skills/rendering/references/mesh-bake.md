@@ -123,8 +123,8 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
   threads only while `helpersIdle` says so (`SdfMeshPathBake.WorkersIdle` in
   the bake): each run writes only its own vertices' slots and keeps its tangent
   planes and handoffs in lists of its own, joined in run order, so the surface
-  is the serial one whichever thread placed which run. `Place` reads the
-  lattice only, never `FineInside`'s sign cache, whose writes are not atomic.
+  is the serial one whichever thread placed which run. `Place` reads values
+  and crossings, not `FineInside`'s sign cache.
   Adjacent fine cells in an X row reuse their common face's four sign bits. The
   row reads its first face, then one new face per cell, after `CloseSheets` has
   fixed every sign; it retains the original cell and edge enumeration order.
@@ -324,6 +324,22 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
   `CloseSample` keeps a closed sample's), and the contour's corner masks,
   `CrossingEdges`, `SurfaceRows` and `CloseSheets`' line scans and face tests
   read signs through it; a value is computed only where its magnitude is used.
+  One word holds 64 samples' bits and `PrimeSigns`' partitions read it from
+  several threads, so a bit is published with `Interlocked.Or`, the sign before
+  the known bit, and read with `Volatile.Read`; the cache is sized on one
+  thread before any of them (`SignCache`).
+- **The crossings walk only the cells a crossing may lie in.**
+  `SdfSampledLattice.MarkCells` keeps three planes of a bit per coarse cell
+  (crossed corners, refined, and of a refined cell, mixed), and
+  `CrossingEdges`, `ListGradientSamples` and `PrimeSigns` walk their set bits
+  in cell order, so their lists are those of a whole-lattice walk. A refined
+  cell is mixed unless every value its fine samples are built from (its coarse
+  corners and the measured samples in or on its box) lies below `SureInside`
+  or none lies below zero, because each fine value is a measured one or a sum
+  of those by weights of one sign summing to one; a value that is not finite
+  marks every refined cell, since a zero weight times it is not zero.
+  `CloseSample` marks the cells about each sample it closes, so the plane
+  stays a superset through `CloseSheets`.
 - **Features are placed and shaded as features.** A vertex whose crossings'
   planes all meet within `FeatureResidual` and turn by over 30 degrees is a
   feature: it lies on the crease, inside its cell (a point past the cell folds

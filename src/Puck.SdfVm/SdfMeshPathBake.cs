@@ -2889,7 +2889,7 @@ public sealed partial class SdfMeshPathBake {
     // kernel, and the gradients of the samples about it. An off-edge normal projection of a linear estimate can instead
     // land on a different face of a corner, supplying the contour with the wrong plane.
     private static ReadOnlyMemory<Vector4> ChooseSurfaceRows(FinalLattice final) {
-        var (points, edges) = final.Sampled!.SurfaceRows();
+        var (points, edges) = final.Sampled!.SurfaceRows(helpersIdle: WorkersIdle);
 
         final.Stage = FinalStage.Surface;
         final.Edges = edges;
