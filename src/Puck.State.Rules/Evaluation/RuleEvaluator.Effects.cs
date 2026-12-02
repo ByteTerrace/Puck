@@ -610,6 +610,10 @@ public sealed partial class RuleEvaluator {
                 return FireTallyAdd(effect: tally, firing: in firing, moved: out moved, strict: strict);
             case TallyResetEffect reset:
                 return FireTallyReset(effect: reset, firing: in firing, moved: out moved);
+            case WindowPushEffect windowPush:
+                return FireWindowPush(effect: windowPush, firing: in firing, moved: out moved);
+            case WindowResetEffect windowReset:
+                return FireWindowReset(effect: windowReset, firing: in firing, moved: out moved);
             case IStateWriteEffect write:
                 return FireWrite(
                     effect: effect,
@@ -1139,6 +1143,93 @@ public sealed partial class RuleEvaluator {
         return ((step == Step.Done)
             ? WriteTallyCell(rowOrdinal: rowOrdinal, cell: StateTally.EntriesCell, effect: effect, firing: in firing, moved: ref moved, value: 0L)
             : step);
+    }
+    private Step FireWindowPush(WindowPushEffect effect, in EffectFiring firing, out bool moved) {
+        moved = false;
+
+        if (!TrySelectedRow(effect: effect, firing: in firing, live: effect.RowFrom, own: effect.RowOrdinal, rowOrdinal: out var rowOrdinal, step: out var selected)) {
+            return selected;
+        }
+        if (!TryReadValue(effect: effect, firing: in firing, kind: effect.RowKind, raw: out var raw, source: effect.Source, step: out var read)) {
+            return read;
+        }
+
+        var time = m_host.Time;
+        var failedStep = Step.Done;
+        var wrote = false;
+        var effectFiring = firing;
+
+        bool WriteCell(int cell, long value) {
+            var step = WriteTallyCell(cell: cell, effect: effect, firing: in effectFiring, moved: ref wrote, rowOrdinal: rowOrdinal, value: value);
+
+            if (step != Step.Done) {
+                failedStep = step;
+                return false;
+            }
+
+            return true;
+        }
+
+        var ok = StateWindow.TryPush(
+            arena: m_host.Arena,
+            consistent: out var consistent,
+            rowOrdinal: rowOrdinal,
+            time: in time,
+            value: raw,
+            window: effect.Window,
+            writeCell: WriteCell
+        );
+
+        moved = wrote;
+        if (ok) {
+            return Step.Done;
+        }
+        if (!consistent) {
+            ReportRefusal(
+                detail: "the window's cells hold a table no window write leaves (a raw write reached them); reset the window",
+                effect: effect.Describe,
+                refusal: RuleEffectRefusal.MutationRejected,
+                ruleName: firing.RuleName,
+                tick: firing.Tick
+            );
+            return Step.Refused;
+        }
+
+        return failedStep;
+    }
+    private Step FireWindowReset(WindowResetEffect effect, in EffectFiring firing, out bool moved) {
+        moved = false;
+
+        if (!TrySelectedRow(effect: effect, firing: in firing, live: effect.RowFrom, own: effect.RowOrdinal, rowOrdinal: out var rowOrdinal, step: out var selected)) {
+            return selected;
+        }
+
+        var time = m_host.Time;
+        var failedStep = Step.Done;
+        var wrote = false;
+        var effectFiring = firing;
+
+        bool WriteCell(int cell, long value) {
+            var step = WriteTallyCell(cell: cell, effect: effect, firing: in effectFiring, moved: ref wrote, rowOrdinal: rowOrdinal, value: value);
+
+            if (step != Step.Done) {
+                failedStep = step;
+                return false;
+            }
+
+            return true;
+        }
+
+        var ok = StateWindow.TryReset(
+            arena: m_host.Arena,
+            moved: out _,
+            rowOrdinal: rowOrdinal,
+            time: in time,
+            writeCell: WriteCell
+        );
+
+        moved = wrote;
+        return (ok ? Step.Done : failedStep);
     }
     // The row a firing writes: its fixed row, or the row its live selection names this firing. A selection that names
     // none refuses the firing: the author wrote a value and it would go nowhere. One whose index faulted faults it.

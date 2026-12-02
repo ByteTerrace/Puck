@@ -39,6 +39,21 @@ public interface IArenaSearchJudge {
     /// <returns>The score as a finite answer; an absence scores zero where the search reads it, and a fault leaves the
     /// step it met deciding nothing.</returns>
     Outcome Score(in ArenaSearchView view);
+    /// <summary>Attempts to fold a leaf chance ply's exact weighted score sum in closed form when the judge's scalar
+    /// <see cref="Score"/> is symbolically affine in the cells of <paramref name="chance"/> at the current arena state,
+    /// avoiding per-outcome arena writes and enumeration while producing the bit-for-bit identical <see cref="Int128"/>
+    /// weighted sum.</summary>
+    /// <param name="view">The scoped arena and tick pair as of the chance ply.</param>
+    /// <param name="chance">The resolved chance plan with precomputed cell-expectation numerators.</param>
+    /// <param name="chanceKeys">The chance row's cell keys in outcome-table order.</param>
+    /// <param name="weightedSum">On success, the exact weighted sum <c>sum_i Weights[i] * Score(outcome_i)</c>.</param>
+    /// <param name="totalWeight">On success, <c>sum_i Weights[i]</c>.</param>
+    /// <returns><see langword="true"/> when the chance ply was folded exactly in closed form.</returns>
+    bool TryFoldChance(in ArenaSearchView view, ArenaSearchChancePlan chance, ReadOnlySpan<CellKey> chanceKeys, out Int128 weightedSum, out ulong totalWeight) {
+        weightedSum = Int128.Zero;
+        totalWeight = 0UL;
+        return false;
+    }
     /// <summary>Decides whether the host behind this judge may run one plan's rules.</summary>
     /// <param name="plan">The plan being installed.</param>
     /// <param name="refusal">Why the plan was refused, or empty on admission.</param>

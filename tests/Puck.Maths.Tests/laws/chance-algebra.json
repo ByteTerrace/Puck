@@ -1,0 +1,208 @@
+[
+  {
+    "Id": "chance.gf-dice-power-vs-brute-force",
+    "Tier": "Default",
+    "Members": [
+      { "Type": "Puck.Maths.GeneratingFunction", "Name": "Uniform" },
+      { "Type": "Puck.Maths.GeneratingFunction", "Name": "Pow" },
+      { "Type": "Puck.Maths.GeneratingFunction", "Name": "Multiply" },
+      { "Type": "Puck.Maths.GeneratingFunction", "Name": "op_Multiply" },
+      { "Type": "Puck.Maths.GeneratingFunction", "Name": "Coefficients" },
+      { "Type": "Puck.Maths.GeneratingFunction", "Name": "Offset" },
+      { "Type": "Puck.Maths.GeneratingFunction", "Name": "MinExponent" },
+      { "Type": "Puck.Maths.GeneratingFunction", "Name": "MaxExponent" },
+      { "Type": "Puck.Maths.GeneratingFunction", "Name": "SpanLength" },
+      { "Type": "Puck.Maths.GeneratingFunction", "Name": "TotalWeight" },
+      { "Type": "Puck.Maths.GeneratingFunction", "Name": "Item" },
+      { "Type": "Puck.Maths.GeneratingFunction", "Name": "CountAt" },
+      { "Type": "Puck.Maths.GeneratingFunction", "Name": "CountAtLeast" },
+      { "Type": "Puck.Maths.GeneratingFunction", "Name": "CountAtMost" },
+      { "Type": "Puck.Maths.GeneratingFunction", "Name": "CountBetween" },
+      { "Type": "Puck.Maths.GeneratingFunction", "Name": "Probability" },
+      { "Type": "Puck.Maths.GeneratingFunction", "Name": "ProbabilityAtLeast" },
+      { "Type": "Puck.Maths.GeneratingFunction", "Name": "ProbabilityAtMost" },
+      { "Type": "Puck.Maths.GeneratingFunction", "Name": "ProbabilityBetween" },
+      { "Type": "Puck.Maths.GeneratingFunction", "Name": "ExpectedValue" },
+      { "Type": "Puck.Maths.GeneratingFunction", "Name": "RoundedExpectedValue" }
+    ],
+    "Legs": [
+      {
+        "Kind": "Classical",
+        "Flavor": "None",
+        "Subject": "GeneratingFunction.Uniform, Pow, Multiply, cumulative counts, exact Rational probabilities and expected values on multi-die sums (1d6..5d6, 2d8, 3d4, signed dice Uniform(-2, 3))",
+        "Against": "Independent brute-force recursive outcome enumeration accumulated in BigInteger dictionaries, sharing no code with NumberTheoreticTransform or GeneratingFunction",
+        "Shared": "",
+        "Citation": "",
+        "Absolute": ""
+      },
+      {
+        "Kind": "Structural",
+        "Flavor": "None",
+        "Subject": "Pow(k) with and without an explicit NumberTheoreticTransformPlan agrees bit-for-bit with repeated Multiply and operator *, and CountAtLeast + CountAtMost - CountAt == TotalWeight across every outcome",
+        "Against": "",
+        "Shared": "",
+        "Citation": "",
+        "Absolute": ""
+      }
+    ]
+  },
+  {
+    "Id": "chance.gf-weighted-and-algebra-vs-oracle",
+    "Tier": "Default",
+    "Members": [
+      { "Type": "Puck.Maths.GeneratingFunction", "Name": "Zero" },
+      { "Type": "Puck.Maths.GeneratingFunction", "Name": "One" },
+      { "Type": "Puck.Maths.GeneratingFunction", "Name": "IsZero" },
+      { "Type": "Puck.Maths.GeneratingFunction", "Name": "Term" },
+      { "Type": "Puck.Maths.GeneratingFunction", "Name": "FromCoefficients" },
+      { "Type": "Puck.Maths.GeneratingFunction", "Name": "FromWeighted" },
+      { "Type": "Puck.Maths.GeneratingFunction", "Name": "Add" },
+      { "Type": "Puck.Maths.GeneratingFunction", "Name": "op_Addition" },
+      { "Type": "Puck.Maths.GeneratingFunction", "Name": "Shift" },
+      { "Type": "Puck.Maths.GeneratingFunction", "Name": "Truncate" },
+      { "Type": "Puck.Maths.GeneratingFunction", "Name": "MultiplyTruncated" },
+      { "Type": "Puck.Maths.GeneratingFunction", "Name": "PowTruncated" }
+    ],
+    "Legs": [
+      {
+        "Kind": "Classical",
+        "Flavor": "None",
+        "Subject": "GeneratingFunction weighted construction, addition, shift, truncation, MultiplyTruncated and PowTruncated over signed exponents and arbitrary weights",
+        "Against": "Independent BigInteger-valued sparse polynomial dictionary arithmetic (exact convolution, truncation and repeated squaring), sharing no code with NumberTheoreticTransform",
+        "Shared": "",
+        "Citation": "",
+        "Absolute": ""
+      },
+      {
+        "Kind": "Structural",
+        "Flavor": "None",
+        "Subject": "Additive and multiplicative identities (Zero, One), structural equality (Equals, GetHashCode, ==, !=) after trimming zero boundaries, and non-empty ToString formatting",
+        "Against": "",
+        "Shared": "",
+        "Citation": "",
+        "Absolute": ""
+      }
+    ]
+  },
+  {
+    "Id": "chance.gf-bag-draw-vs-brute-force",
+    "Tier": "Default",
+    "Members": [
+      { "Type": "Puck.Maths.GeneratingFunction", "Name": "FromBagDraw" }
+    ],
+    "Legs": [
+      {
+        "Kind": "Classical",
+        "Flavor": "None",
+        "Subject": "GeneratingFunction.FromBagDraw(ReadOnlySpan<long>, int) and FromBagDraw(ReadOnlySpan<(long, int)>, int) on mixed bags with duplicates, negative values, boundary draw counts (0, 1, n), and a 52-card value deck",
+        "Against": "Independent brute-force C(n, k) subset enumeration in BigInteger plus exact combinatoric closed forms on the 52-card deck",
+        "Shared": "",
+        "Citation": "",
+        "Absolute": ""
+      },
+      {
+        "Kind": "Structural",
+        "Flavor": "None",
+        "Subject": "Flat-bag and multiplicity-bag overloads produce identical distributions, TotalWeight equals C(n, k) exactly, and explicit NumberTheoreticTransformPlan reuse agrees bit-for-bit with default plans",
+        "Against": "",
+        "Shared": "",
+        "Citation": "",
+        "Absolute": ""
+      }
+    ]
+  },
+  {
+    "Id": "chance.gf-refusals-and-overflow",
+    "Tier": "Default",
+    "Members": [
+      { "Type": "Puck.Maths.GeneratingFunction", "Name": "Pow" },
+      { "Type": "Puck.Maths.GeneratingFunction", "Name": "FromBagDraw" },
+      { "Type": "Puck.Maths.GeneratingFunction", "Name": "FromWeighted" },
+      { "Type": "Puck.Maths.GeneratingFunction", "Name": "Uniform" },
+      { "Type": "Puck.Maths.GeneratingFunction", "Name": "ExpectedValue" },
+      { "Type": "Puck.Maths.GeneratingFunction", "Name": "RoundedExpectedValue" }
+    ],
+    "Legs": [
+      {
+        "Kind": "Structural",
+        "Flavor": "None",
+        "Subject": "GeneratingFunction refuses exactness overflow (>= NumberTheoreticTransform.Modulus) with OverflowException instead of wrapping modulo p, refuses invalid bounds and negative draw/power counts with ArgumentOutOfRangeException, and refuses ExpectedValue on Zero with InvalidOperationException",
+        "Against": "",
+        "Shared": "",
+        "Citation": "",
+        "Absolute": ""
+      }
+    ]
+  },
+  {
+    "Id": "sampling.multiset-fingerprint-vs-oracle",
+    "Tier": "Default",
+    "Members": [
+      { "Type": "Puck.Maths.MultisetFingerprint", "Name": "DefaultField" },
+      { "Type": "Puck.Maths.MultisetFingerprint", "Name": "Field" },
+      { "Type": "Puck.Maths.MultisetFingerprint", "Name": "Point" },
+      { "Type": "Puck.Maths.MultisetFingerprint", "Name": "Product" },
+      { "Type": "Puck.Maths.MultisetFingerprint", "Name": "ZeroCount" },
+      { "Type": "Puck.Maths.MultisetFingerprint", "Name": "Count" },
+      { "Type": "Puck.Maths.MultisetFingerprint", "Name": "Value" },
+      { "Type": "Puck.Maths.MultisetFingerprint", "Name": "SamplePoint" },
+      { "Type": "Puck.Maths.MultisetFingerprint", "Name": "Empty" },
+      { "Type": "Puck.Maths.MultisetFingerprint", "Name": "EmptyAt" },
+      { "Type": "Puck.Maths.MultisetFingerprint", "Name": "Add" },
+      { "Type": "Puck.Maths.MultisetFingerprint", "Name": "AddRange" },
+      { "Type": "Puck.Maths.MultisetFingerprint", "Name": "Remove" },
+      { "Type": "Puck.Maths.MultisetFingerprint", "Name": "RemoveRange" },
+      { "Type": "Puck.Maths.MultisetFingerprint", "Name": "Union" }
+    ],
+    "Legs": [
+      {
+        "Kind": "Classical",
+        "Flavor": "None",
+        "Subject": "MultisetFingerprint.Value across Add, Remove, AddRange, RemoveRange and Union over both DefaultField and custom prime fields, including elements equal to the evaluation point r",
+        "Against": "Independent BigInteger modular product prod((r - a_i) mod p) mod p computed directly from the multiset without Montgomery arithmetic",
+        "Shared": "",
+        "Citation": "",
+        "Absolute": ""
+      },
+      {
+        "Kind": "Structural",
+        "Flavor": "None",
+        "Subject": "Order independence across permutations, exact Add/Remove round-trip including zero-factor multiplicity tracking (ZeroCount), batch AddRange/RemoveRange agreement with scalar ops, signed long mapping consistency, and Union associativity/commutativity",
+        "Against": "",
+        "Shared": "",
+        "Citation": "",
+        "Absolute": ""
+      }
+    ]
+  },
+  {
+    "Id": "sampling.multiset-fingerprint-schwartz-zippel",
+    "Tier": "Default",
+    "Members": [
+      { "Type": "Puck.Maths.MultisetFingerprint", "Name": "SamplePoint" },
+      { "Type": "Puck.Maths.MultisetFingerprint", "Name": "EmptyAt" },
+      { "Type": "Puck.Maths.MultisetFingerprint", "Name": "Remove" },
+      { "Type": "Puck.Maths.MultisetFingerprint", "Name": "Union" }
+    ],
+    "Legs": [
+      {
+        "Kind": "Classical",
+        "Flavor": "None",
+        "Subject": "Exhaustive collision count over all r in F_101 for distinct multisets A != B of max cardinality n (n = 1, 2, 3, 5, 8)",
+        "Against": "The Schwartz–Zippel lemma: the nonzero degree-<=n polynomial prod(x - a_i) - prod(x - b_j) over F_p has at most n roots in F_p, so exact collisions across all p points are <= n",
+        "Shared": "",
+        "Citation": "",
+        "Absolute": ""
+      },
+      {
+        "Kind": "Structural",
+        "Flavor": "None",
+        "Subject": "SamplePoint determinism and range (< Modulus), and refusal contracts on uninitialized default, out-of-range point, mismatched Union field/point, and Remove from empty or absent zero-factor",
+        "Against": "",
+        "Shared": "",
+        "Citation": "",
+        "Absolute": ""
+      }
+    ]
+  }
+]

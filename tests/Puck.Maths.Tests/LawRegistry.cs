@@ -857,6 +857,7 @@ internal static partial class LawRegistry {
         .. PresentedStructureCases(),
         .. MeetCases(),
         .. NttCases(),
+        .. ChanceAlgebraCases(),
         .. FftCases(),
         .. WhtCases(),
         .. DctCases(),

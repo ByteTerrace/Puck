@@ -891,9 +891,12 @@ public static partial class RuleCompiler {
             ruleName: ruleName
         );
 
-        // A tally's cells are its engine-owned table: a reduction, a board or a pattern over them reads no count.
+        // A tally's or window's cells are its engine-owned table: a reduction, a board or a pattern over them reads no aggregate.
         if (row.EffectiveDomain is StateDomain.Tally) {
             throw new RuleException(detail: $"'{channel}' reads tally '{name}' whole — a tally is read one count at a time, '{name}[key]'", refusal: malformed, ruleName: ruleName);
+        }
+        if (row.EffectiveDomain is StateDomain.Window) {
+            throw new RuleException(detail: $"'{channel}' reads window '{name}' whole — read the window's aggregate directly", refusal: malformed, ruleName: ruleName);
         }
 
         return row;

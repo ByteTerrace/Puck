@@ -439,7 +439,7 @@ public static partial class WorldDefinitionValidator {
 
         if (
             !StateGenerator.Exhausts(source: generator.Source) ||
-            (generator.Mode == GeneratorMode.WithReplacement)
+            !StateGenerator.IsExhausting(mode: generator.Mode)
         ) {
             errors.Add(item: $"{path} carries {masks.Count} drawn mask(s) but the site's source never exhausts (source={StateSpelling.GeneratorSource(source: generator.Source)}, mode={generator.Mode}) — clear drawnMasks when re-authoring a site to a non-exhausting source.");
 
@@ -783,9 +783,15 @@ public static partial class WorldDefinitionValidator {
         // non-nullable field can distinguish, and exactly the set of values that could mislead.
         if (
             !StateGenerator.Exhausts(source: generator.Source) &&
-            (generator.Mode != GeneratorMode.WithReplacement)
+            StateGenerator.IsExhausting(mode: generator.Mode)
         ) {
-            errors.Add(item: $"{path}.source={StateSpelling.GeneratorSource(source: generator.Source)} declares mode={generator.Mode.ToString().ToLowerInvariant()} — only markov, weightedNumeric and symmetryOrbit exhaust; uniformRange and streamDraw have no entry set to draw from.");
+            errors.Add(item: $"{path}.source={StateSpelling.GeneratorSource(source: generator.Source)} declares mode={generator.Mode.ToString().ToLowerInvariant()} — only markov, weightedNumeric and symmetryOrbit exhaust; uniformRange, uniformPlane and streamDraw have no entry set to draw from.");
+        }
+        if (
+            (generator.Source == GeneratorSource.Markov) &&
+            StateGenerator.IsSpread(mode: generator.Mode)
+        ) {
+            errors.Add(item: $"{path}.source=markov declares mode={generator.Mode.ToString().ToLowerInvariant()} — low-discrepancy and stratified modes apply to numeric sources, not Markov text walks.");
         }
 
         if (generator.Source != GeneratorSource.Markov) {
@@ -846,6 +852,43 @@ public static partial class WorldDefinitionValidator {
 
                 if (rangeMin > rangeMax) {
                     errors.Add(item: $"{path}.rangeMin {rangeMin} exceeds rangeMax {rangeMax}.");
+                }
+
+                return;
+            case GeneratorSource.UniformPlane:
+                if (declaresMarkovFields) {
+                    errors.Add(item: $"{path} declares source=uniformPlane beside start/contexts, which belong to source=markov.");
+                }
+
+                if (declaresWeighted) {
+                    errors.Add(item: $"{path} declares source=uniformPlane beside 'weighted', which belongs to source=weightedNumeric.");
+                }
+
+                if (
+                    (generator.RangeMin is not { } planeMin) ||
+                    (generator.RangeMax is not { } planeMax)
+                ) {
+                    errors.Add(item: $"{path} declares source=uniformPlane without both rangeMin and rangeMax — a coordinate square is authored as a pair or not at all.");
+
+                    return;
+                }
+
+                if (
+                    (planeMin < -ExpressionArithmetic.MaxPairComponent) ||
+                    (planeMin > ExpressionArithmetic.MaxPairComponent)
+                ) {
+                    errors.Add(item: $"{path}.rangeMin {planeMin} must be between {-ExpressionArithmetic.MaxPairComponent} and {ExpressionArithmetic.MaxPairComponent}.");
+                }
+
+                if (
+                    (planeMax < -ExpressionArithmetic.MaxPairComponent) ||
+                    (planeMax > ExpressionArithmetic.MaxPairComponent)
+                ) {
+                    errors.Add(item: $"{path}.rangeMax {planeMax} must be between {-ExpressionArithmetic.MaxPairComponent} and {ExpressionArithmetic.MaxPairComponent}.");
+                }
+
+                if (planeMin > planeMax) {
+                    errors.Add(item: $"{path}.rangeMin {planeMin} exceeds rangeMax {planeMax}.");
                 }
 
                 return;
@@ -945,6 +988,25 @@ public static partial class WorldDefinitionValidator {
                     ((rangeMin < domainLow) || (rangeMax > domainHigh))
                 ) {
                     errors.Add(item: $"{path} draws {rangeMin}..{rangeMax}, which is outside the site's admissible domain {domainLow}..{domainHigh}.");
+                }
+
+                break;
+            case GeneratorSource.UniformPlane:
+                if (
+                    (generator.RangeMin is { } planeMin) &&
+                    (generator.RangeMax is { } planeMax) &&
+                    (planeMin <= planeMax) &&
+                    (planeMin >= -ExpressionArithmetic.MaxPairComponent) &&
+                    (planeMax <= ExpressionArithmetic.MaxPairComponent)
+                ) {
+                    var maxAbs = Math.Max(val1: Math.Abs(value: planeMin), val2: Math.Abs(value: planeMax));
+
+                    if (
+                        ExpressionArithmetic.TryPair(pair: out var cornerMax, x: -maxAbs, y: -maxAbs) &&
+                        ((domainLow > 0L) || (domainHigh < cornerMax))
+                    ) {
+                        errors.Add(item: $"{path} draws paired coordinates over {planeMin}..{planeMax} (codes 0..{cornerMax}), which is outside the site's admissible domain {domainLow}..{domainHigh}.");
+                    }
                 }
 
                 break;
@@ -1563,6 +1625,9 @@ public static partial class WorldDefinitionValidator {
         );
         if ((row.EffectiveDomain is StateDomain.Tally) && !StateTally.TryValidate(reason: out var tallyRefusal, row: row)) {
             errors.Add(item: $"{path} ('{row.Name}') {tallyRefusal}.");
+        }
+        if ((row.EffectiveDomain is StateDomain.Window) && !StateWindow.TryValidate(reason: out var windowRefusal, row: row)) {
+            errors.Add(item: $"{path} ('{row.Name}') {windowRefusal}.");
         }
         ValidateAdvance(
             errors: errors,

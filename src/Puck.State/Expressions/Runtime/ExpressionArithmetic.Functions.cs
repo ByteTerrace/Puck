@@ -5,7 +5,8 @@ namespace Puck.State;
 public static partial class ExpressionArithmetic {
     // The shell walk z·(z+1)+… over folded components with z = max stays inside a signed 64-bit cell while z ≤
     // 3,037,000,498; a component folds to 2|c| or 2|c| − 1, so a signed component admits this magnitude.
-    private const long MaxPairComponent = 1_518_500_249L;
+    /// <summary>The greatest absolute component magnitude <see cref="TryPair"/> admits without overflowing a signed 64-bit cell.</summary>
+    public const long MaxPairComponent = 1_518_500_249L;
     // All admitted folded pairs fill complete shells through (2·max + 1)² − 1.
     private const ulong MaxPairCode = ((((2UL * MaxPairComponent) + 1UL) * ((2UL * MaxPairComponent) + 1UL)) - 1UL);
     private const long MaxMortonComponent = ((1L << 31) - 1L);
@@ -633,6 +634,22 @@ public static partial class ExpressionArithmetic {
                     ) { return false; }
                     value = arguments[0].GreatestCommonDivisor(other: arguments[1]);
                     return true;
+                case ExpressionOp.SimplestFraction:
+                    return TrySimplestRational(
+                        denominator: FixedQ4816.One.Value,
+                        numerator: arguments[0],
+                        pair: out value,
+                        toleranceDenominator: FixedQ4816.One.Value,
+                        toleranceNumerator: arguments[1]
+                    );
+                case ExpressionOp.SimplestRatio:
+                    return TrySimplestRational(
+                        denominator: arguments[1],
+                        numerator: arguments[0],
+                        pair: out value,
+                        toleranceDenominator: arguments[3],
+                        toleranceNumerator: arguments[2]
+                    );
                 case ExpressionOp.LeastCommonMultiple: {
                         if (
                             (arguments[0] == long.MinValue) ||
@@ -918,6 +935,62 @@ public static partial class ExpressionArithmetic {
                         value = unchecked((long)packed);
                         return true;
                     }
+                case ExpressionOp.FingerprintAdd: {
+                        var field = MultisetFingerprint.DefaultField;
+                        var fp = arguments[0];
+
+                        if ((fp < 0L) || (((ulong)fp) >= field.Modulus)) { return false; }
+
+                        var point = MultisetFingerprint.SamplePoint(seed: unchecked((ulong)arguments[2]));
+                        var factor = field.Subtract(
+                            left: point,
+                            right: field.Reduce(value: arguments[1])
+                        );
+
+                        value = ((long)field.Multiply(
+                            left: ((ulong)fp),
+                            right: factor
+                        ));
+                        return true;
+                    }
+                case ExpressionOp.FingerprintRemove: {
+                        var field = MultisetFingerprint.DefaultField;
+                        var fp = arguments[0];
+
+                        if ((fp < 0L) || (((ulong)fp) >= field.Modulus)) { return false; }
+
+                        var point = MultisetFingerprint.SamplePoint(seed: unchecked((ulong)arguments[2]));
+                        var factor = field.Subtract(
+                            left: point,
+                            right: field.Reduce(value: arguments[1])
+                        );
+
+                        if (factor == 0UL) { return false; }
+
+                        value = ((long)field.Multiply(
+                            left: ((ulong)fp),
+                            right: field.Inverse(value: factor)
+                        ));
+                        return true;
+                    }
+                case ExpressionOp.FingerprintUnion: {
+                        var field = MultisetFingerprint.DefaultField;
+                        var left = arguments[0];
+                        var right = arguments[1];
+
+                        if (
+                            (left < 0L) ||
+                            (((ulong)left) >= field.Modulus) ||
+                            (right < 0L) ||
+                            (((ulong)right) >= field.Modulus)
+                        ) { return false; }
+
+                        value = ((long)field.Multiply(
+                            left: ((ulong)left),
+                            right: ((ulong)right)
+                        ));
+                        return true;
+                    }
                 default:
                     return false;
             }
@@ -937,7 +1010,9 @@ public static partial class ExpressionArithmetic {
     private const int NibbleSlots = 16;
 
     // The zigzag fold 0, −1, 1, −2, 2, … ↦ 0, 1, 2, 3, 4, … lets the shell walk over the naturals pair signed components.
-    private static bool TryPair(long x, long y, out long pair) {
+    /// <summary>Packs two signed integers within <c>[-MaxPairComponent, MaxPairComponent]</c> into one non-negative
+    /// paired code inverted by <c>pairX</c>/<c>pairY</c>.</summary>
+    public static bool TryPair(long x, long y, out long pair) {
         // Shifting the admitted range [−max, max] onto [0, 2·max] makes one unsigned comparison test both ends.
         if (
             (unchecked((ulong)(x + MaxPairComponent)) > (2UL * MaxPairComponent)) ||
@@ -961,6 +1036,48 @@ public static partial class ExpressionArithmetic {
         x = foldedX.ZigZagDecode<long, ulong>();
         y = foldedY.ZigZagDecode<long, ulong>();
         return true;
+    }
+    private static bool TrySimplestRational(long numerator, long denominator, long toleranceNumerator, long toleranceDenominator, out long pair) {
+        pair = 0L;
+
+        if ((denominator <= 0L) || (toleranceDenominator <= 0L) || (toleranceNumerator < 0L)) {
+            return false;
+        }
+
+        System.Numerics.BigInteger bestNum;
+        System.Numerics.BigInteger bestDen;
+
+        if (toleranceNumerator == 0L) {
+            var num = new System.Numerics.BigInteger(value: numerator);
+            var den = new System.Numerics.BigInteger(value: denominator);
+            var divisor = System.Numerics.BigInteger.GreatestCommonDivisor(left: System.Numerics.BigInteger.Abs(value: num), right: den);
+
+            bestNum = (num / divisor);
+            bestDen = (den / divisor);
+        } else {
+            var num = new System.Numerics.BigInteger(value: numerator);
+            var den = new System.Numerics.BigInteger(value: denominator);
+            var tolNum = new System.Numerics.BigInteger(value: toleranceNumerator);
+            var tolDen = new System.Numerics.BigInteger(value: toleranceDenominator);
+            var commonDen = (den * tolDen);
+            var center = (num * tolDen);
+            var radius = (tolNum * den);
+            var low = RealQuadratic.Rational(numerator: (center - radius), denominator: commonDen);
+            var high = RealQuadratic.Rational(numerator: (center + radius), denominator: commonDen);
+
+            (bestNum, bestDen) = SimplestRational.InOpenInterval(low: low, high: high);
+        }
+
+        if (
+            (bestNum < -MaxPairComponent) ||
+            (bestNum > MaxPairComponent) ||
+            (bestDen < 1) ||
+            (bestDen > MaxPairComponent)
+        ) {
+            return false;
+        }
+
+        return TryPair(pair: out pair, x: ((long)bestNum), y: ((long)bestDen));
     }
     private static bool TryLong(ulong count, out long value) {
         value = unchecked((long)count);

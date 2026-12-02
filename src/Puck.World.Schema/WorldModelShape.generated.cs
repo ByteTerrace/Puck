@@ -1249,7 +1249,7 @@ public static partial class WorldModelShape {
             ],
             []),
         T(typeof(global::Puck.State.StateDomain), true, JsonTypeInfoKind.Object, null,
-            [A("slot", typeof(global::Puck.State.StateDomain.Slot)), A("keys", typeof(global::Puck.State.StateDomain.Keys)), A("keysOf", typeof(global::Puck.State.StateDomain.KeysOf)), A("cellsOf", typeof(global::Puck.State.StateDomain.CellsOf)), A("ring", typeof(global::Puck.State.StateDomain.Ring)), A("tally", typeof(global::Puck.State.StateDomain.Tally))],
+            [A("slot", typeof(global::Puck.State.StateDomain.Slot)), A("keys", typeof(global::Puck.State.StateDomain.Keys)), A("keysOf", typeof(global::Puck.State.StateDomain.KeysOf)), A("cellsOf", typeof(global::Puck.State.StateDomain.CellsOf)), A("ring", typeof(global::Puck.State.StateDomain.Ring)), A("tally", typeof(global::Puck.State.StateDomain.Tally)), A("window", typeof(global::Puck.State.StateDomain.Window))],
             [],
             []),
         T(typeof(global::Puck.State.StateDomain.CellsOf), true, JsonTypeInfoKind.Object, null,
@@ -1285,6 +1285,15 @@ public static partial class WorldModelShape {
             [],
             [
                 M("capacity", typeof(global::System.Int32), typeof(global::Puck.State.StateDomain.Tally), "Capacity", Read | Write | Required, static value => ((global::Puck.State.StateDomain.Tally)value).Capacity),
+            ],
+            []),
+        T(typeof(global::Puck.State.StateDomain.Window), true, JsonTypeInfoKind.Object, null,
+            [],
+            [
+                M("capacity", typeof(global::System.Int32), typeof(global::Puck.State.StateDomain.Window), "Capacity", Read | Write | Required, static value => ((global::Puck.State.StateDomain.Window)value).Capacity),
+                M("monoid", typeof(global::Puck.State.WindowMonoid), typeof(global::Puck.State.StateDomain.Window), "Monoid", Read | Write | Required, static value => ((global::Puck.State.StateDomain.Window)value).Monoid),
+                M("ticks", typeof(global::System.Int64), typeof(global::Puck.State.StateDomain.Window), "Ticks", Read | Write, static value => ((global::Puck.State.StateDomain.Window)value).Ticks),
+                M("empty", typeof(global::System.Int64), typeof(global::Puck.State.StateDomain.Window), "Empty", Read | Write, static value => ((global::Puck.State.StateDomain.Window)value).Empty),
             ],
             []),
         T(typeof(global::Puck.State.StateDynamics), true, JsonTypeInfoKind.Object, null,
@@ -7084,6 +7093,7 @@ public static partial class WorldModelShape {
             [
                 M("row", typeof(global::System.String), typeof(global::Puck.World.WorldSearchChance), "Row", Read | Write | Required, static value => ((global::Puck.World.WorldSearchChance)value).Row, kind: WorldNameKind.State, role: WorldNameRole.Names, facet: WorldExportFacet.Read),
                 M("atDepth", typeof(global::System.Int32), typeof(global::Puck.World.WorldSearchChance), "AtDepth", Read | Write | Required, static value => ((global::Puck.World.WorldSearchChance)value).AtDepth),
+                M("draws", typeof(global::System.Int32), typeof(global::Puck.World.WorldSearchChance), "Draws", Read | Write, static value => ((global::Puck.World.WorldSearchChance)value).Draws),
             ],
             []),
         T(typeof(global::Puck.World.WorldSearchMove), true, JsonTypeInfoKind.Object, null,

@@ -286,6 +286,12 @@ public static class RuleDataflow {
             case HistoryOperand { AgeFrom: { Program: { } age } }:
                 CollectExpressionFacts(includeKeyDependencies: includeKeyDependencies, into: into, tokens: age);
                 break;
+            case OddsOperand { TargetFrom: { Program: { } target } }:
+                CollectExpressionFacts(includeKeyDependencies: includeKeyDependencies, into: into, tokens: target);
+                break;
+            case BagOddsOperand { TargetFrom: { Program: { } target } }:
+                CollectExpressionFacts(includeKeyDependencies: includeKeyDependencies, into: into, tokens: target);
+                break;
             case MemberOperand chosen:
                 foreach (var member in chosen.Members) {
                     CollectOperandFacts(includeKeyDependencies: includeKeyDependencies, into: into, operand: member);

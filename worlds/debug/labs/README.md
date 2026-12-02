@@ -583,3 +583,52 @@ instead of a second rule behind the same gate.
 
 `ConstraintLabTests` (`tests/Puck.World.Transpiler.Tests`) drives the same rows
 headlessly.
+
+### Odds
+
+[odds.puck](odds.puck): exact chance algebra (`GeneratingFunction` via NTT and
+`MultisetFingerprint` via Schwartz–Zippel) proved at four tables built from
+[chance-tables.puck](../../standard/chance-tables.puck) on a studio floor under
+a held midday:
+
+- `dice`: exact 3d6 counts, tail probabilities and expected value (`odds(...)`)
+  beside 2,400 seeded 3d6 trials drawn from the same `d6` generator;
+- `deck`: exact 52-card 2-card hand odds without replacement (`odds(...)` over
+  `valueDeck`), live 6-card bag odds (`bagOdds(...)` over `deckLiveBag`), and
+  150 seeded without-replacement hands;
+- `search`: an `ArenaSearch` job (`wagerExpectation`) with `chance { row:
+  wagerRoll, atDepth: 1, draws: 4 }` collapsing 4d6 (1,296 tuples -> 21 sums)
+  and folding its affine expectation in closed form to choose the roll (14) over
+  a guaranteed 13;
+- `fingerprint`: Schwartz–Zippel multiset fingerprints (`fingerprint(...)`,
+  `fingerprintAdd`, `fingerprintRemove`, `fingerprintUnion`) agreeing across
+  forward order, reverse order, disjoint-half union, and add/remove round-trip.
+
+Places: `hero` / `odds` facing all four tables, plus `dice`, `deck`, `search`
+and `fingerprint` (`debug.go <place>`).
+
+### Chance
+
+[chance.puck](chance.puck): sliding-window aggregates (`StateDomain.Window` over
+`SlidingAggregate`), evenly spread draws (`LowDiscrepancy`, `Stratified`,
+`UniformPlane`, and spread dealer shuffles), and display fractions
+(`simplestFraction` / `simplestRatio` over `SimplestRational`) proved at three
+tables built from [chance-tables.puck](../../standard/chance-tables.puck) on a
+studio floor under a held midday:
+
+- `windows`: 12 scored rounds pushed into entry-bounded `Max`, `Sum`, and
+  `Summary` windows of capacity 5 inside an undo-enabled staged workflow
+  (`winTurn`), rewound 5 turns via `rewindGroup(winTurn)` and replayed forward
+  to confirm exact undo and replay agreement, beside a 10-tick burst window
+  (`winBurst`) that expires automatically without further pushes;
+- `spread`: 1,000 seeded 10%-rare loot draws comparing plain uniform
+  (`WithReplacement`) against `LowDiscrepancy` and `Stratified` (recording hits
+  and longest dry streak in each), 16 stratified 2D `UniformPlane` spawn points
+  covering all 16 cells of a 4x4 grid, and a 16-card 4-suit deck shuffled with
+  a `Stratified` dealer stream;
+- `fractions`: `simplestFraction` and `simplestRatio` paired with `odds(...)`
+  and `bagOdds(...)`, bound onto the `chance-display` HUD panel ("1 in 6 (5 to
+  1)", "1 in 11 (10 to 1)", "2 in 5 (3 to 2)").
+
+Places: `hero` / `chance` facing all three tables, plus `windows`, `spread` and
+`fractions` (`debug.go <place>`).

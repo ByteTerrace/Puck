@@ -273,6 +273,8 @@ namespace Puck.World;
 // sharing the simple name "Ring" (see SYSLIB1031).
 [JsonSerializable(typeof(StateDomain.Ring), TypeInfoPropertyName = "WorldStateDomainRing")]
 [JsonSerializable(typeof(StateDomain.Tally), TypeInfoPropertyName = "WorldStateDomainTally")]
+[JsonSerializable(typeof(StateDomain.Window), TypeInfoPropertyName = "WorldStateDomainWindow")]
+[JsonSerializable(typeof(WindowMonoid))]
 [JsonSerializable(typeof(StateTransform))]
 [JsonSerializable(typeof(WorldObservedRow[]))]
 [JsonSerializable(typeof(StatePhase))]
