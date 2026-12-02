@@ -1072,6 +1072,36 @@ and what each is working on). Update both when the team changes.
 | `puck-mmo-desktop-2060-remote` | the RTX 2060 machine | stands in for a consumer: the clean player install, readings against the 2060's bar, a second judge of looks, and code on its own branch |
 | `puck-mmo-steam-machine-remote` | the Steam Machine (SteamOS, AMD, Vulkan only) | the Linux and RADV bring-up, then runs and benchmarks on that platform |
 
+**A partner session's working habits.** A fresh partner session does not know Puck's tooling, so
+the lead's first brief to it names these habits, and the partner re-reads them at each session
+start:
+
+- **Read first:** AGENTS.md, then the owning skill for each area it touches, loaded through the
+  Skill tool: `verification` before claiming anything, `puck-world` before running a World,
+  `content-search` and `symbol-analysis` before searching, and `delegate`'s rules on builds,
+  processes and commits.
+- **Worlds only through the `puck` MCP tools:** `puck_world_start` (with `checkout` set to its own
+  worktree, `windowed`, and `holder` and `lane`), `puck_world_start_wait`, `puck_exec` for console
+  verbs, `puck_capture_frame`, and `puck_world_stop`. Never a hand-written boot line, a background
+  shell or a PID kill: the tool passes `--devices none`, takes the GPU lease and ties the World to
+  the session, and a background-shell World is killed by Claude Code's memory reaper. At session
+  start, `puck_worlds` lists Worlds it owns, and it stops any that nothing uses.
+- **Its own CLI:** it builds the CLI from its tip and runs every verb from that copy
+  ([verification](../verification/SKILL.md#run-verbs-from-your-own-cli-copy)), and reinstalls the
+  global `puck` tool when `puck --version` warns that it is stale.
+- **Puck's own instruments:** `puck search -M 0`, `puck references` and `puck declarations` for
+  code questions, and `puck host load`, `puck lease list`, `puck lease gpu`, `puck lease quiet` and
+  `puck benchmark` (reading its `conditions`) for the machine and its readings.
+- **Commands the harness can see:** every program name written out literally; tracked files changed
+  through the edit tool, never `sed -i`, redirects or scripts; long runs with `run_in_background` or
+  `Monitor`, never a sleep loop; `-nodeReuse:false` on every build; only processes it started
+  stopped, by recorded PID.
+- **Its own platform:** on Windows the PowerShell tool with forward-slash paths; on Linux bash,
+  Vulkan only. [Setting up a machine](../../../docs/development/contributing.md#setting-up-a-machine)
+  and the [toolchain cautions](../../../docs/development/contributing.md#hardware-and-toolchain-cautions)
+  cover the per-platform hazards, and a missing tool goes to the owner, who decides any change to
+  the machine.
+
 Keep messages short, with a self-contained first line:
 
 ```text
