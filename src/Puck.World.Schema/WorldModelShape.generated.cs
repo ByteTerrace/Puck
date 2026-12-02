@@ -2305,6 +2305,8 @@ public static partial class WorldModelShape {
                 M("materialVariants", typeof(global::System.Nullable<global::System.Int32>), typeof(global::Puck.World.Authoring.ShapeDomainOp.Jitter), "MaterialVariants", Read | Write, static value => ((global::Puck.World.Authoring.ShapeDomainOp.Jitter)value).MaterialVariants),
                 M("flavor", typeof(global::System.Nullable<global::Puck.SignedDistance.SdfNoiseFlavor>), typeof(global::Puck.World.Authoring.ShapeDomainOp.Jitter), "Flavor", Read | Write, static value => ((global::Puck.World.Authoring.ShapeDomainOp.Jitter)value).Flavor),
                 M("origin", typeof(global::Puck.Assets.Documents.DocumentVector3), typeof(global::Puck.World.Authoring.ShapeDomainOp.Jitter), "Origin", Read | Write, static value => ((global::Puck.World.Authoring.ShapeDomainOp.Jitter)value).Origin, kind: WorldNameKind.State, role: WorldNameRole.Binding, facet: WorldExportFacet.Binding),
+                M("limit", typeof(global::Puck.Assets.Documents.DocumentVector3), typeof(global::Puck.World.Authoring.ShapeDomainOp.Jitter), "Limit", Read | Write, static value => ((global::Puck.World.Authoring.ShapeDomainOp.Jitter)value).Limit, kind: WorldNameKind.State, role: WorldNameRole.Binding, facet: WorldExportFacet.Binding),
+                M("isUnbounded", typeof(global::System.Boolean), typeof(global::Puck.World.Authoring.ShapeDomainOp.Jitter), "IsUnbounded", Read, static value => ((global::Puck.World.Authoring.ShapeDomainOp.Jitter)value).IsUnbounded),
             ],
             []),
         T(typeof(global::Puck.World.Authoring.ShapeDomainOp.LogSphere), true, JsonTypeInfoKind.Object, null,

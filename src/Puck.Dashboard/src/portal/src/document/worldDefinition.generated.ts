@@ -4519,7 +4519,7 @@ export type ShapeDocument = {
 export type ShapeDomainOp = ShapeDomainOpSymmetry | ShapeDomainOpRepeat | ShapeDomainOpPolar | ShapeDomainOpWallpaper | ShapeDomainOpJitter | ShapeDomainOpLogSphere | null;
 
 /**
- * Stochastic lattice fold — Jitter: a repeat whose every cell displaces, tumbles and recolours its copy by a hash of the cell. Render only: a hashed copy per cell has no rigid-copy expansion, so a solid placement carrying one is refused by name at validation.
+ * Stochastic lattice fold — Jitter: a repeat whose every cell displaces, tumbles and recolours its copy by a hash of the cell. When Limit is bounded within the expansion copy budget it expands to exact rigid copies; larger limits and unbounded lattices collide through field-backed SdfJitterContactField.
  */
 export type ShapeDomainOpJitter = {
   $type?: "jitter";
@@ -4551,6 +4551,14 @@ export type ShapeDomainOpJitter = {
    * The point the lattice folds around, creation units (null = the creation origin).
    */
   origin?: DocumentVector3;
+  /**
+   * Optional per-axis repeat-cell limit in whole numbers [0, 1024]; absent leaves the lattice unbounded.
+   */
+  limit?: DocumentVector3;
+  /**
+   * Whether the jitter lattice has no finite cell limit.
+   */
+  isUnbounded?: boolean;
 };
 
 /**

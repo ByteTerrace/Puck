@@ -13607,7 +13607,7 @@
       }
     },
     "ShapeDomainOpJitter": {
-      "description": "Stochastic lattice fold \u2014 Jitter: a repeat whose every cell displaces, tumbles and recolours its copy by a hash of the cell. Render only: a hashed copy per cell has no rigid-copy expansion, so a solid placement carrying one is refused by name at validation.",
+      "description": "Stochastic lattice fold \u2014 Jitter: a repeat whose every cell displaces, tumbles and recolours its copy by a hash of the cell. When Limit is bounded within the expansion copy budget it expands to exact rigid copies; larger limits and unbounded lattices collide through field-backed SdfJitterContactField.",
       "properties": {
         "$type": {
           "const": "jitter"
@@ -13653,6 +13653,15 @@
           "$ref": "#/$defs/DocumentVector3",
           "description": "The point the lattice folds around, creation units (null = the creation origin).",
           "default": null
+        },
+        "limit": {
+          "$ref": "#/$defs/DocumentVector3",
+          "description": "Optional per-axis repeat-cell limit in whole numbers [0, 1024]; absent leaves the lattice unbounded.",
+          "default": null
+        },
+        "isUnbounded": {
+          "description": "Whether the jitter lattice has no finite cell limit.",
+          "type": "boolean"
         }
       },
       "required": [
