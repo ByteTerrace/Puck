@@ -16,6 +16,7 @@ namespace Puck.Physics.Fields;
 /// <param name="Z0">The first depth index.</param>
 /// <param name="Z1">The last depth index.</param>
 public readonly record struct FieldCellRange(int X0, int X1, int Y0, int Y1, int Z0, int Z1);
+
 /// <summary>The body-position and state-row seam a <see cref="FieldLattice.Step"/> reaches through — implemented
 /// once by the owning host so a step reaches body state through a plain interface call rather than allocating fresh
 /// delegates every tick. Every method receives the stepping tick explicitly since the interface itself carries none.</summary>
