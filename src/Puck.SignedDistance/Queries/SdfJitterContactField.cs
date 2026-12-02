@@ -4,13 +4,19 @@ namespace Puck.SignedDistance.Queries;
 
 /// <summary>Deterministic Q48.16 <see cref="IFieldEvaluator"/> and certified <see cref="IFieldBounds"/> provider for
 /// solid <see cref="SdfOp.CellJitter"/> shapes whose copy count exceeds rigid expansion (large limits or unbounded
-/// lattices). Evaluates the exact 3×3×3 neighborhood of hashed cell transforms around each query point so collision
-/// matches the rendered copies cell for cell.</summary>
+/// lattices). Evaluates the hashed copies of the block of cells around each query point that every copy able to touch
+/// the nearest cell falls in, so collision matches the rendered copies cell for cell, and clamps the answer by the
+/// distance to any copy beyond the block, so a distance far from the copies stays a certified lower bound.</summary>
 public sealed class SdfJitterContactField : IFieldEvaluator, IFieldBounds {
     private static readonly FixedQ4816 DefaultGradientEpsilon = FixedQ4816.FromDouble(value: 0.01);
     private static readonly FixedQ4816 Half = FixedQ4816.FromRawBits(value: (FixedQ4816.One.Value >> 1));
     private static readonly FixedQ4816 Two = FixedQ4816.FromInteger(value: 2L);
     private static readonly FixedQ4816 LinearSlack = FixedQ4816.FromRawBits(value: 8L);
+    // sqrt(3) / 2 rounded up, so a reach built on it never falls short.
+    private static readonly FixedQ4816 HalfRootThree = FixedQ4816.FromRawBits(value: 56756L);
+    // The widest block a query evaluates, in cells either side of the nearest: a copy that reaches further than this is
+    // answered over the block alone, and its distance is no longer certified beyond it.
+    private const long MaxBlock = 4L;
 
     private readonly SdfFieldEvaluator m_inner;
     private readonly FixedVector3 m_stampOrigin;
@@ -33,6 +39,11 @@ public sealed class SdfJitterContactField : IFieldEvaluator, IFieldBounds {
     private readonly FixedQ4816 m_innerLocalRadius;
     private readonly int m_materialId;
     private readonly bool m_canPruneBySphere;
+    // How far, in jitter space, any copy's surface reaches from its cell's centre: its largest jitter offset plus the
+    // shape's extent about the copy's centre. The block of cells a query evaluates reaches m_block cells either side of
+    // the nearest, the fewest that keep every copy beyond it at a positive distance from the nearest cell.
+    private readonly FixedQ4816 m_reach;
+    private readonly (long X, long Y, long Z) m_block;
 
     /// <summary>Creates a field evaluator for one stamped occurrence of a jittered shape.</summary>
     public SdfJitterContactField(
@@ -80,6 +91,12 @@ public sealed class SdfJitterContactField : IFieldEvaluator, IFieldBounds {
         m_innerLocalRadius = FixedQ4816.Max(x: innerLocalRadius, y: FixedQ4816.Zero);
         m_materialId = materialId;
         m_canPruneBySphere = (canPruneBySphere && (innerEvaluator.Capabilities.StepScale == FixedQ4816.One) && innerEvaluator.Capabilities.WarpFree);
+        // An offset is (r - 1/2) * amount per axis with r in [0, 1), so its length is at most amount * sqrt(3) / 2.
+        m_reach = ((m_amount * HalfRootThree) + (innerLocalCenter - jitterOrigin).Length + m_innerLocalRadius + LinearSlack);
+        m_block = (Block(spacing: m_spacing.X), Block(spacing: m_spacing.Y), Block(spacing: m_spacing.Z));
+
+        // The least k with (k + 1/2) * spacing beyond the reach: a copy k + 1 cells away then lies past the nearest cell.
+        long Block(FixedQ4816 spacing) => Math.Clamp(value: ((FixedQ4816.Floor(value: ((m_reach / spacing) - Half)).Value >> FixedQ4816.FractionBitCount) + 1L), min: 1L, max: MaxBlock);
     }
 
     /// <inheritdoc/>
@@ -111,12 +128,9 @@ public sealed class SdfJitterContactField : IFieldEvaluator, IFieldBounds {
             cNearZ = Math.Clamp(max: m_limitZ, min: -m_limitZ, value: cNearZ);
         }
 
-        var cxMin = (m_hasLimit ? Math.Max(val1: -m_limitX, val2: (cNearX - 1L)) : (cNearX - 1L));
-        var cxMax = (m_hasLimit ? Math.Min(val1: m_limitX, val2: (cNearX + 1L)) : (cNearX + 1L));
-        var cyMin = (m_hasLimit ? Math.Max(val1: -m_limitY, val2: (cNearY - 1L)) : (cNearY - 1L));
-        var cyMax = (m_hasLimit ? Math.Min(val1: m_limitY, val2: (cNearY + 1L)) : (cNearY + 1L));
-        var czMin = (m_hasLimit ? Math.Max(val1: -m_limitZ, val2: (cNearZ - 1L)) : (cNearZ - 1L));
-        var czMax = (m_hasLimit ? Math.Min(val1: m_limitZ, val2: (cNearZ + 1L)) : (cNearZ + 1L));
+        var (cxMin, cxMax) = Span(near: cNearX, block: m_block.X, limit: m_limitX);
+        var (cyMin, cyMax) = Span(near: cNearY, block: m_block.Y, limit: m_limitY);
+        var (czMin, czMax) = Span(near: cNearZ, block: m_block.Z, limit: m_limitZ);
 
         var bestDist = FixedQ4816.MaxValue;
         var found = false;
@@ -173,9 +187,36 @@ public sealed class SdfJitterContactField : IFieldEvaluator, IFieldBounds {
             return false;
         }
 
+        // A copy beyond the block may be nearer than every copy in it once the point stands far from them all, so the
+        // answer is the lesser of the two: exact near the copies, a certified lower bound past them.
+        var beyond = Beyond(lower: pJ, upper: pJ, xMax: cxMax, xMin: cxMin, yMax: cyMax, yMin: cyMin, zMax: czMax, zMin: czMin);
+
+        if ((beyond > FixedQ4816.Zero) && (beyond < bestDist)) {
+            bestDist = beyond;
+        }
         distance = (bestDist * m_stampScale);
 
         return true;
+    }
+    // The cells a query evaluates along one axis: the block either side of the nearest, clipped to the lattice's limit.
+    private (long Min, long Max) Span(long near, long block, int limit) => (m_hasLimit
+        ? (Math.Max(val1: -limit, val2: (near - block)), Math.Min(val1: limit, val2: (near + block)))
+        : ((near - block), (near + block)));
+    // The least distance, in jitter space, from a box to the surface of any copy in a cell outside the evaluated span
+    // [min, max] on each axis: the nearest outside cell centre along an axis, less every copy's reach. MaxValue when the
+    // lattice holds no cell outside the span.
+    private FixedQ4816 Beyond(in FixedVector3 lower, in FixedVector3 upper, long xMin, long xMax, long yMin, long yMax, long zMin, long zMax) {
+        var nearest = FixedQ4816.MaxValue;
+
+        Axis(min: xMin, max: xMax, low: lower.X, high: upper.X, spacing: m_spacing.X, limit: m_limitX);
+        Axis(min: yMin, max: yMax, low: lower.Y, high: upper.Y, spacing: m_spacing.Y, limit: m_limitY);
+        Axis(min: zMin, max: zMax, low: lower.Z, high: upper.Z, spacing: m_spacing.Z, limit: m_limitZ);
+        return ((nearest == FixedQ4816.MaxValue) ? nearest : (nearest - m_reach));
+
+        void Axis(long min, long max, FixedQ4816 low, FixedQ4816 high, FixedQ4816 spacing, int limit) {
+            if (!m_hasLimit || ((min - 1L) >= -limit)) { nearest = FixedQ4816.Min(x: nearest, y: (low - (spacing * FixedQ4816.FromInteger(value: (min - 1L))))); }
+            if (!m_hasLimit || ((max + 1L) <= limit)) { nearest = FixedQ4816.Min(x: nearest, y: ((spacing * FixedQ4816.FromInteger(value: (max + 1L))) - high)); }
+        }
     }
     /// <inheritdoc/>
     public bool TryFieldGradient(FixedPosition position, out FixedVector3 gradient) =>
@@ -242,12 +283,12 @@ public sealed class SdfJitterContactField : IFieldEvaluator, IFieldBounds {
         var cellMin = FixedVector3.Round(value: FixedVector3.Multiply(left: pJMin, right: m_inverseSpacing));
         var cellMax = FixedVector3.Round(value: FixedVector3.Multiply(left: pJMax, right: m_inverseSpacing));
 
-        var cxMin = ((cellMin.X.Value >> FixedQ4816.FractionBitCount) - 1L);
-        var cxMax = ((cellMax.X.Value >> FixedQ4816.FractionBitCount) + 1L);
-        var cyMin = ((cellMin.Y.Value >> FixedQ4816.FractionBitCount) - 1L);
-        var cyMax = ((cellMax.Y.Value >> FixedQ4816.FractionBitCount) + 1L);
-        var czMin = ((cellMin.Z.Value >> FixedQ4816.FractionBitCount) - 1L);
-        var czMax = ((cellMax.Z.Value >> FixedQ4816.FractionBitCount) + 1L);
+        var cxMin = ((cellMin.X.Value >> FixedQ4816.FractionBitCount) - m_block.X);
+        var cxMax = ((cellMax.X.Value >> FixedQ4816.FractionBitCount) + m_block.X);
+        var cyMin = ((cellMin.Y.Value >> FixedQ4816.FractionBitCount) - m_block.Y);
+        var cyMax = ((cellMax.Y.Value >> FixedQ4816.FractionBitCount) + m_block.Y);
+        var czMin = ((cellMin.Z.Value >> FixedQ4816.FractionBitCount) - m_block.Z);
+        var czMax = ((cellMax.Z.Value >> FixedQ4816.FractionBitCount) + m_block.Z);
 
         if (m_hasLimit) {
             cxMin = Math.Clamp(max: m_limitX, min: -m_limitX, value: cxMin);
@@ -263,7 +304,7 @@ public sealed class SdfJitterContactField : IFieldEvaluator, IFieldBounds {
         var spanZ = ((czMax - czMin) + 1L);
         var cellCount = ((((Int128)spanX) * spanY) * spanZ);
 
-        if (cellCount <= 27) {
+        if (cellCount <= ((((Int128)((2L * m_block.X) + 1L)) * ((2L * m_block.Y) + 1L)) * ((2L * m_block.Z) + 1L))) {
             var anyCell = false;
             var best = FixedInterval.FromPoint(value: FixedQ4816.MaxValue);
 
@@ -324,6 +365,11 @@ public sealed class SdfJitterContactField : IFieldEvaluator, IFieldBounds {
                 return false;
             }
 
+            var beyond = Beyond(lower: pJMin, upper: pJMax, xMax: cxMax, xMin: cxMin, yMax: cyMax, yMin: cyMin, zMax: czMax, zMin: czMin);
+
+            if (beyond < best.Lower) {
+                best = new FixedInterval(lower: beyond, upper: best.Upper);
+            }
             var scaled = (best * FixedInterval.FromPoint(value: m_stampScale));
 
             if (scaled.IsUnbounded) {
