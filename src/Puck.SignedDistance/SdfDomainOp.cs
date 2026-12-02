@@ -79,7 +79,9 @@ public abstract record SdfDomainOp {
     /// <param name="MaterialVariants">The hashed palette rows a copy's material strides over (0 = geometric only).</param>
     /// <param name="Flavor">How the displacement is distributed over the cell.</param>
     /// <param name="Origin">The point the lattice folds around, as <see cref="Repeat.Origin"/>.</param>
-    public sealed record Jitter(Vector3 Spacing, float Amount, uint Seed = 0u, float Tumble = 0f, int MaterialVariants = 0, SdfNoiseFlavor Flavor = SdfNoiseFlavor.White, Vector3 Origin = default) : SdfDomainOp;
+    /// <param name="Limit">Optional per-axis repeat-cell limit in whole numbers <c>[0, 1024]</c>; null leaves the
+    /// lattice unbounded.</param>
+    public sealed record Jitter(Vector3 Spacing, float Amount, uint Seed = 0u, float Tumble = 0f, int MaterialVariants = 0, SdfNoiseFlavor Flavor = SdfNoiseFlavor.White, Vector3 Origin = default, Vector3? Limit = null) : SdfDomainOp;
     /// <summary>Log-spherical shell fold — <see cref="SdfProgramBuilder.LogSphere"/>: space tiled into self-similar
     /// shells about the origin, each a scaled copy of the prototype shell.</summary>
     /// <param name="ShellRatio">The ratio between neighbouring shells' radii, above 1.</param>
@@ -112,7 +114,7 @@ public static class SdfDomainOps {
         var planeU = relative[u];
         var planeV = relative[v];
         var angle = (((planeU != 0f) || (planeV != 0f))
-            ? (MathF.Atan2(y: planeV, x: planeU) * ((polar.Axis is SdfAxis.X or SdfAxis.Z) ? 1f : -1f))
+            ? (MathF.Atan2(x: planeU, y: planeV) * ((polar.Axis is SdfAxis.X or SdfAxis.Z) ? 1f : -1f))
             : 0f);
         var turned = (angle != 0f);
         var axis = polar.Axis switch {
@@ -123,7 +125,7 @@ public static class SdfDomainOps {
 
         chain = chain.Translate(offset: polar.Origin);
         if (turned) {
-            chain = chain.Rotate(rotation: Quaternion.CreateFromAxisAngle(axis: axis, angle: angle));
+            chain = chain.Rotate(rotation: Quaternion.CreateFromAxisAngle(angle: angle, axis: axis));
         }
         chain = chain.RepeatPolar(
             axis: polar.Axis,
@@ -132,7 +134,7 @@ public static class SdfDomainOps {
             mirror: polar.Mirror
         );
         if (turned) {
-            chain = chain.Rotate(rotation: Quaternion.CreateFromAxisAngle(axis: axis, angle: -angle));
+            chain = chain.Rotate(rotation: Quaternion.CreateFromAxisAngle(angle: -angle, axis: axis));
         }
 
         return chain.Translate(offset: -polar.Origin);
@@ -147,6 +149,7 @@ public static class SdfDomainOps {
             )
             .Translate(offset: -centre);
     }
+
     /// <summary>Returns the point a repeat's fold centres its middle cell on: the centre of the cell, on the lattice of
     /// cells about <see cref="SdfDomainOp.Repeat.Origin"/>, that holds <see cref="SdfDomainOp.Repeat.Subject"/>. It
     /// moves the origin by whole spacings only, so the cell walls stay where the origin puts them, and a subject within
@@ -167,8 +170,9 @@ public static class SdfDomainOps {
         var spacing = SdfDerivedLanes.RepeatSpacing(spacing: repeat.Spacing);
         var cells = ((subject - repeat.Origin) / spacing);
 
-        return (repeat.Origin + (spacing * Vector3.Round(vector: cells, mode: MidpointRounding.AwayFromZero)));
+        return (repeat.Origin + (spacing * Vector3.Round(mode: MidpointRounding.AwayFromZero, vector: cells)));
     }
+
     private static SdfProgramBuilder ApplyOne(SdfProgramBuilder chain, SdfDomainOp op) {
         return op switch {
             SdfDomainOp.Symmetry symmetry => chain.SymmetryPlane(

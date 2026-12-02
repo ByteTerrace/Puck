@@ -46,23 +46,22 @@ interface, not a package API.
 
 ## Provenance and compatibility scope
 
-The exception/IRQ foundation was adapted from the MIT-licensed
-[Cult-of-GBA/BIOS](https://github.com/Cult-of-GBA/BIOS/tree/a30e9a96df083628b650724b7d4d7112b4070b98);
-its copyright notice is retained. The C implementations are original code using the public contracts
-in [GBATEK](https://mgba-emu.github.io/gbatek/#biosfunctions), the independently
+The assembly entry vectors, exception/IRQ dispatch, and C service implementations
+are clean-room ByteTerrace code authored from the public contracts in
+[GBATEK](https://mgba-emu.github.io/gbatek/#biosfunctions), the independently
 documented [M4A song format](https://github.com/ipatix/m4a2s/blob/master/sappy%20(by%20Bregalad).txt),
 and player-management facts from the [GBA BIOS Reference](https://retrointernals.github.io/gba-bios-reference/).
 Ambiguous legacy layouts are checked by running caller-authored fixtures against
 an explicitly supplied retail image and inspecting returned registers and RAM;
 the harness reports only returned values and caller-owned memory. It neither
 exports the retail image nor disassembles its instructions.
-The ArcTan polynomial coefficients are mathematical compatibility data
-documented by that MIT implementation. Sine and equal-tempered pitch tables
-are generated from their formulas, not extracted from ROM bytes.
+The ArcTan polynomial is derived from a degree-11 odd Chebyshev series scaled to
+the documented fixed-point range, with reciprocal reduction when `|u| > 1`.
+Sine and equal-tempered pitch tables are generated from their formulas, not
+extracted from ROM bytes.
 
-No upstream boot artwork is used. Upstream files explicitly described as
-retail-BIOS decompilations (audio, BitUnpack, and Huffman) were not imported.
-No GPL emibios code or Nintendo firmware image is included. This is a source
+No third-party BIOS code, upstream boot artwork, retail-BIOS decompilations, GPL
+emibios code, or Nintendo firmware image is included. This is a source
 provenance statement, not a legal determination about every distribution.
 
 This replacement does not claim retail instruction timing or undocumented

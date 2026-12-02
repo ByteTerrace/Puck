@@ -131,12 +131,12 @@ public sealed class SdfMeshLibraryLawTests {
         library.Store(geometry: first, materials: [], mesh: mesh).Release();
         library.Store(geometry: recent, materials: [], mesh: mesh).Release();
         library.Store(geometry: incoming, materials: [], mesh: mesh).Release();
-        Assert.False(condition: Takes(library: library, geometry: first));
-        Assert.True(condition: Takes(library: library, geometry: recent));
-        Assert.True(condition: Takes(library: library, geometry: incoming));
+        Assert.False(condition: Takes(geometry: first, library: library));
+        Assert.True(condition: Takes(geometry: recent, library: library));
+        Assert.True(condition: Takes(geometry: incoming, library: library));
         Assert.Equal((2 * mesh.StorageBytes), library.RetainedBytes);
         library.Store(geometry: first, materials: [], mesh: mesh).Release();
-        Assert.True(condition: Takes(library: library, geometry: first));
+        Assert.True(condition: Takes(geometry: first, library: library));
         Assert.Equal(2, library.Count);
     }
     [Fact]
@@ -169,10 +169,10 @@ public sealed class SdfMeshLibraryLawTests {
 
         SdfMeshBakeGroup Plan(Quaternion turn) => SdfMeshBakeGroup.Plan(
             program, [new DynamicTransform(Vector3.Zero, turn)], 40,
-            static (selector, dynamic) => new SdfMeshBakeGroup(selector, dynamic)).Single();
+            static (selector, dynamic) => new SdfMeshBakeGroup(dynamic: dynamic, selector: selector)).Single();
 
-        var forward = Plan(Quaternion.Identity);
-        var turned = Plan(Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI / 2));
+        var forward = Plan(turn: Quaternion.Identity);
+        var turned = Plan(turn: Quaternion.CreateFromAxisAngle(Vector3.UnitY, (MathF.PI / 2)));
 
         Assert.NotEqual(forward.PlannedLow, turned.PlannedLow);
         Assert.NotEqual(forward.Sealed, turned.Sealed);
@@ -326,7 +326,7 @@ public sealed class SdfMeshLibraryLawTests {
     // key a bake of the program takes a stored mesh under.
     private static (SdfMeshGeometry Geometry, int[] Materials) Planned(SdfProgram program, IReadOnlyList<DynamicTransform> transforms, Func<SdfMeshBakeGroup, bool> which) {
         var group = SdfMeshBakeGroup.Plan(
-            create: static (selector, dynamic) => new SdfMeshBakeGroup(selector, dynamic),
+            create: static (selector, dynamic) => new SdfMeshBakeGroup(dynamic: dynamic, selector: selector),
             farDistance: SdfFrame.DefaultFarDistance,
             program: program,
             tier: MeshBakeTestRun.PlannedTier,
@@ -469,7 +469,6 @@ public sealed class SdfMeshLibraryLawTests {
         taken.Release();
         stored.Release();
     }
-
     // The entry numbers materials by place, so a mesh whose group's ids are not its places (a decode for a taking group,
     // a bake's published copy) carries ids the entry does not: a restore writes its triangle materials, its levels'
     // included, in the ids it carries, never the entry's.
@@ -502,7 +501,6 @@ public sealed class SdfMeshLibraryLawTests {
         Assert.Equal(expected: (stored ? [20u] : [40u]), actual: mesh.LevelMaterials(level: 1).ToArray());
         mesh.Release();
     }
-
     // A published mesh whose entry the store can no longer answer turns lost on whichever take first holds it: a take
     // that would renumber it (a retier's replacement in another program's ids) is a counted miss, never a throw, and the
     // library forgets the geometry so its groups read the store again or bake.
@@ -602,10 +600,280 @@ public sealed class SdfMeshLibraryLawTests {
         BakeCell = new Vector3(value: 0.05f),
         Levels = [new SdfMeshLevel(Error: 0.1f, Indices: new uint[] { 0, 1, 3 }, TriangleMaterials: new uint[] { second })],
     };
-
     private static SdfMesh Mesh(uint[] materials) => new(
         indices: new uint[] { 0, 1, 2, 0, 2, 1, 1, 2, 0 },
         positions: new Vector3[] { Vector3.Zero, Vector3.UnitX, Vector3.UnitY },
         triangleMaterials: materials
     );
+
+    [InlineData("cell-jitter")]
+    [InlineData("repeat-polar")]
+    [InlineData("wallpaper-square")]
+    [InlineData("wallpaper-hex")]
+    [Theory]
+    public void APositionallyRecoloredGroupClosesBaseVariantAndClipMaterialsIntoMaterialOrder(string kind) {
+        var (program, expectedOrder) = BuildRecoloredProgram(kind: kind, leadingPadding: 3);
+        var group = SdfMeshBakeGroup.Plan(
+            create: static (selector, dynamic) => new SdfMeshBakeGroup(dynamic: dynamic, selector: selector),
+            farDistance: SdfFrame.DefaultFarDistance,
+            program: program,
+            tier: MeshBakeTestRun.PlannedTier,
+            transforms: []
+        ).Single(predicate: static planned => !planned.IsWorld);
+
+        Assert.True(condition: group.Geometry.MaterialsClosed);
+        Assert.Equal(expected: expectedOrder, actual: group.MaterialOrder);
+    }
+    [Fact]
+    public void PositionalRecolorGuardsZeroOverrideResetPointScreensScopesAndAliasing() {
+        // A zero-variant/zero-stride fold leaves an active positional recolor intact; ResetPoint clears it; a screen
+        // sentinel is never recolored; and a PushField/PopField scope preserves the active chain recolor.
+        var builder = new SdfProgramBuilder();
+        var baseMat = builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.UnitX));
+        var variantMat = builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.UnitY));
+        var clipMat = builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.UnitZ));
+
+        _ = builder.BeginInstance(boundCenter: Vector3.Zero, boundRadius: 2f)
+            .ResetPoint()
+            .WallpaperFold(cell: new Vector2(value: 1f), group: SdfWallpaperGroup.Pmm, limit: new Vector2(value: 2f), materialStride: 1)
+            .CellJitter(jitter: 0.2f, materialVariants: 0, spacing: new Vector3(value: 1f))
+            .PushField()
+            .Sphere(material: baseMat, radius: 0.2f)
+            .PopField()
+            .ResetPoint()
+            .CellJitter(jitter: 0.2f, materialVariants: 2, spacing: new Vector3(value: 1f))
+            .Sphere(material: SdfProgramBuilder.ScreenMaterialId, radius: 0.1f)
+            .ResetPoint()
+            .Box(blend: SdfBlendOp.Intersection, halfExtents: new Vector3(value: 0.5f), material: clipMat, round: 0f)
+            .EndInstance();
+        var group = SdfMeshBakeGroup.Plan(
+            create: static (selector, dynamic) => new SdfMeshBakeGroup(dynamic: dynamic, selector: selector),
+            farDistance: SdfFrame.DefaultFarDistance,
+            program: builder.Build(),
+            tier: MeshBakeTestRun.PlannedTier,
+            transforms: []
+        ).Single(predicate: static planned => !planned.IsWorld);
+
+        Assert.True(condition: group.Geometry.MaterialsClosed);
+        Assert.Equal(expected: [baseMat, variantMat, SdfProgramBuilder.ScreenMaterialId, clipMat], actual: group.MaterialOrder);
+
+        // Variant aliasing discrimination: two programs whose rewritten ShapeBlend materials match (0 and 1) must hash
+        // to distinct geometries when one aliases an earlier material in the group and the other opens a new slot.
+        static (SdfMeshGeometry Geometry, int[] Order) AliasedGeometry(bool alias) {
+            var b = new SdfProgramBuilder();
+            var m0 = b.AddMaterial(material: new SdfMaterial(Albedo: Vector3.UnitX));
+            var m1 = b.AddMaterial(material: new SdfMaterial(Albedo: Vector3.UnitY));
+            var m2 = b.AddMaterial(material: new SdfMaterial(Albedo: Vector3.UnitZ));
+
+            _ = b.BeginInstance(boundCenter: Vector3.Zero, boundRadius: 2f)
+                .ResetPoint()
+                .Sphere(material: (alias ? m1 : m2), radius: 0.2f)
+                .ResetPoint()
+                .CellJitter(jitter: 0.2f, materialVariants: 2, spacing: new Vector3(value: 1f))
+                .Sphere(material: m0, radius: 0.2f)
+                .EndInstance();
+            var planned = SdfMeshBakeGroup.Plan(
+                create: static (selector, dynamic) => new SdfMeshBakeGroup(dynamic: dynamic, selector: selector),
+                farDistance: SdfFrame.DefaultFarDistance,
+                program: b.Build(),
+                tier: MeshBakeTestRun.PlannedTier,
+                transforms: []
+            ).Single(predicate: static g => !g.IsWorld);
+
+            return (planned.Sealed, planned.MaterialOrder);
+        }
+
+        var (aliasedGeometry, aliasedOrder) = AliasedGeometry(alias: true);
+        var (distinctGeometry, distinctOrder) = AliasedGeometry(alias: false);
+
+        Assert.Equal(expected: 2, actual: aliasedOrder.Length);
+        Assert.Equal(expected: 3, actual: distinctOrder.Length);
+        Assert.NotEqual(expected: aliasedGeometry, actual: distinctGeometry);
+    }
+    [Fact]
+    public void PositionalRecolorIncludesVariantsInGlassShadowlessAndGlassShadowMeasurement() {
+        var acrylic = new SdfGlass(Depth: 0.004f, Ior: 1.49f);
+        var coloredAcrylic = new SdfGlass(CastsColor: 1f, Depth: 0.004f, Ior: 1.49f, ShadowDensity: 1f);
+
+        static SdfProgram JitterProgram(SdfMaterial first, SdfMaterial second) {
+            var builder = new SdfProgramBuilder();
+            var m0 = builder.AddMaterial(material: first);
+
+            _ = builder.AddMaterial(material: second);
+
+            return builder.BeginInstance(boundCenter: Vector3.Zero, boundRadius: 2f)
+                .ResetPoint()
+                .CellJitter(jitter: 0.2f, materialVariants: 2, spacing: new Vector3(value: 1f))
+                .Sphere(material: m0, radius: 0.2f)
+                .EndInstance()
+                .Build();
+        }
+
+        var mixed = JitterProgram(
+            first: new SdfMaterial(Albedo: Vector3.One, CastsNoShadow: true, Glass: acrylic),
+            second: new SdfMaterial(Albedo: Vector3.UnitX)
+        );
+        var mixedGroup = SdfMeshBakeGroup.Plan(
+            create: static (selector, dynamic) => new SdfMeshBakeGroup(dynamic: dynamic, selector: selector),
+            farDistance: SdfFrame.DefaultFarDistance,
+            program: mixed,
+            tier: MeshBakeTestRun.PlannedTier,
+            transforms: []
+        ).Single(predicate: static g => !g.IsWorld);
+
+        Assert.False(condition: mixed.IsGlassRange(first: 0, end: mixed.Instructions.Count));
+        Assert.False(condition: mixed.IsShadowlessRange(first: 0, end: mixed.Instructions.Count));
+        Assert.False(condition: mixedGroup.Glass);
+        Assert.False(condition: mixedGroup.CastsNoShadow);
+
+        var uniformGlass = JitterProgram(
+            first: new SdfMaterial(Albedo: Vector3.One, CastsNoShadow: true, Glass: acrylic),
+            second: new SdfMaterial(Albedo: new Vector3(x: 0.9f, y: 0.2f, z: 0.2f), CastsNoShadow: true, Glass: coloredAcrylic)
+        );
+        var glassGroup = SdfMeshBakeGroup.Plan(
+            create: static (selector, dynamic) => new SdfMeshBakeGroup(dynamic: dynamic, selector: selector),
+            farDistance: SdfFrame.DefaultFarDistance,
+            program: uniformGlass,
+            tier: MeshBakeTestRun.PlannedTier,
+            transforms: []
+        ).Single(predicate: static g => !g.IsWorld);
+
+        Assert.True(condition: uniformGlass.IsGlassRange(first: 0, end: uniformGlass.Instructions.Count));
+        Assert.True(condition: uniformGlass.IsShadowlessRange(first: 0, end: uniformGlass.Instructions.Count));
+        Assert.True(condition: glassGroup.Glass);
+        Assert.True(condition: glassGroup.CastsNoShadow);
+        Assert.True(condition: uniformGlass.HasGlassShadows);
+        Assert.True(condition: uniformGlass.HasColoredGlassShadows);
+    }
+    [InlineData("cell-jitter")]
+    [InlineData("repeat-polar")]
+    [InlineData("wallpaper-square")]
+    [InlineData("wallpaper-hex")]
+    [Theory]
+    public void APositionallyRecoloredMeshRemapsBaseVariantAndClipMaterialsInMemoryAndOnDisk(string kind) {
+        var (sourceProgram, sourceOrder) = BuildRecoloredProgram(kind: kind, leadingPadding: 0);
+        var (targetProgram, targetOrder) = BuildRecoloredProgram(kind: kind, leadingPadding: 7);
+        var (thirdProgram, thirdOrder) = BuildRecoloredProgram(kind: kind, leadingPadding: 19);
+
+        static SdfMeshBakeGroup PlanGroup(SdfProgram program) => SdfMeshBakeGroup.Plan(
+            create: static (selector, dynamic) => new SdfMeshBakeGroup(dynamic: dynamic, selector: selector),
+            farDistance: SdfFrame.DefaultFarDistance,
+            program: program,
+            tier: MeshBakeTestRun.PlannedTier,
+            transforms: []
+        ).Single(predicate: static g => !g.IsWorld);
+
+        var sourceGroup = PlanGroup(program: sourceProgram);
+        var targetGroup = PlanGroup(program: targetProgram);
+        var thirdGroup = PlanGroup(program: thirdProgram);
+
+        Assert.Equal(expected: sourceGroup.Sealed, actual: targetGroup.Sealed);
+        Assert.Equal(expected: sourceGroup.Sealed, actual: thirdGroup.Sealed);
+        Assert.Equal(expected: sourceOrder, actual: sourceGroup.MaterialOrder);
+        Assert.Equal(expected: targetOrder, actual: targetGroup.MaterialOrder);
+        Assert.Equal(expected: thirdOrder, actual: thirdGroup.MaterialOrder);
+        Assert.NotEqual(expected: sourceOrder, actual: targetOrder);
+        Assert.True(condition: sourceGroup.Geometry.MaterialsClosed);
+        Assert.True(condition: targetGroup.Geometry.MaterialsClosed);
+
+        // Synthetic mesh containing every material place in sourceOrder (base, every variant, and the clip shape).
+        var sourceTriangles = Array.ConvertAll(array: sourceOrder, converter: static id => unchecked((uint)id));
+        var expectedTargetTriangles = Array.ConvertAll(array: targetOrder, converter: static id => unchecked((uint)id));
+        var expectedThirdTriangles = Array.ConvertAll(array: thirdOrder, converter: static id => unchecked((uint)id));
+        var mesh = RecolorMesh(materials: sourceTriangles);
+
+        // In-memory SdfMeshLibrary round-trip across palette offsets.
+        using (var memoryLibrary = new SdfMeshLibrary()) {
+            var stored = memoryLibrary.Store(geometry: sourceGroup.Sealed, materials: sourceGroup.MaterialOrder, mesh: mesh);
+
+            Assert.True(condition: memoryLibrary.TryTake(geometry: targetGroup.Sealed, materials: targetGroup.MaterialOrder, mesh: out var taken));
+            Assert.Equal(expected: expectedTargetTriangles, actual: taken.TriangleMaterials.ToArray());
+            taken.Release();
+            stored.Release();
+        }
+
+        // Disk SdfMeshStore + native SdfMeshLibrary round-trip (Canonical + TryDecode + TryTake).
+        using var scratch = new Puck.Testing.TemporaryDirectory(bestEffortDelete: true, prefix: $"puck-mesh-library-recolor-{kind}-");
+        var store = new SdfMeshStore(directory: scratch.PathOf(name: "meshes"));
+        UInt128 identity = 0x5EED_0010ul;
+
+        Assert.True(condition: store.Write(geometry: sourceGroup.Sealed, identity: identity, materials: sourceGroup.MaterialOrder, mesh: mesh));
+
+        using var diskLibrary = new SdfMeshLibrary(allocator: new Puck.Abstractions.Memory.SystemAllocator(), store: store);
+
+        Assert.True(condition: diskLibrary.TryLoad(geometry: targetGroup.Sealed, identity: identity, materials: targetGroup.MaterialOrder, mesh: out var loaded, refusal: out _, declined: out _));
+        Assert.NotNull(@object: loaded);
+        Assert.Equal(expected: expectedTargetTriangles, actual: loaded!.TriangleMaterials.ToArray());
+        Assert.True(condition: diskLibrary.TryTake(geometry: thirdGroup.Sealed, identity: identity, materials: thirdGroup.MaterialOrder, mesh: out var renumbered));
+        Assert.Equal(expected: expectedThirdTriangles, actual: renumbered.TriangleMaterials.ToArray());
+        renumbered.Release();
+        loaded.Release();
+    }
+
+    private static (SdfProgram Program, int[] ExpectedOrder) BuildRecoloredProgram(string kind, int leadingPadding) {
+        var builder = new SdfProgramBuilder();
+
+        for (var i = 0; (i < leadingPadding); i++) {
+            _ = builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One));
+        }
+
+        // Register base + up to stride 2 over 3 sectors (5 slots), plus a separate clip material.
+        var m0 = builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.UnitX));
+
+        _ = builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.UnitY));
+        _ = builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.UnitZ));
+        _ = builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One));
+        _ = builder.AddMaterial(material: new SdfMaterial(Albedo: new Vector3(x: 0.5f, y: 0.5f, z: 0.5f)));
+        var clip = builder.AddMaterial(material: new SdfMaterial(Albedo: new Vector3(x: 0.25f, y: 0.75f, z: 0.5f)));
+
+        _ = builder.BeginInstance(boundCenter: Vector3.Zero, boundRadius: 2f)
+            .ResetPoint();
+
+        int[] expectedOrder;
+
+        switch (kind) {
+            case "cell-jitter":
+                _ = builder.CellJitter(jitter: 0.2f, materialVariants: 2, seed: 7u, spacing: new Vector3(value: 1f), tumble: 0.5f);
+                expectedOrder = [m0, (m0 + 1), clip];
+                break;
+            case "repeat-polar":
+                _ = builder.RepeatPolar(axis: SdfAxis.Y, count: 3, materialStride: 2);
+                expectedOrder = [m0, (m0 + 2), (m0 + 4), clip];
+                break;
+            case "wallpaper-square":
+                _ = builder.WallpaperFold(cell: new Vector2(value: 1f), group: SdfWallpaperGroup.Pmm, limit: new Vector2(value: 2f), materialStride: 1, plane: SdfPlane.XZ);
+                expectedOrder = [m0, (m0 + 1), clip];
+                break;
+            case "wallpaper-hex":
+                _ = builder.WallpaperFold(cell: new Vector2(x: 1f, y: 0f), group: SdfWallpaperGroup.P3M1, limit: new Vector2(value: SdfWallpaperFold.UnboundedLimit), materialStride: 1, plane: SdfPlane.XZ);
+                expectedOrder = [m0, (m0 + 1), (m0 + 2), clip];
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(paramName: nameof(kind), actualValue: kind, message: null);
+        }
+
+        var program = builder
+            .Sphere(material: m0, radius: 0.2f)
+            .ResetPoint()
+            .Box(blend: SdfBlendOp.Intersection, halfExtents: new Vector3(value: 0.5f), material: clip, round: 0f)
+            .EndInstance()
+            .Build();
+
+        return (program, expectedOrder);
+    }
+    private static SdfMesh RecolorMesh(uint[] materials) {
+        var indices = new uint[(3 * materials.Length)];
+
+        for (var triangle = 0; (triangle < materials.Length); triangle++) {
+            indices[(3 * triangle)] = 0u;
+            indices[((3 * triangle) + 1)] = 1u;
+            indices[((3 * triangle) + 2)] = 2u;
+        }
+
+        return new SdfMesh(
+            indices: indices,
+            positions: new Vector3[] { Vector3.Zero, Vector3.UnitX, Vector3.UnitY },
+            triangleMaterials: materials
+        );
+    }
 }

@@ -66,6 +66,64 @@ internal static class RecordingDocumentLoader {
         }
     }
 
+    /// <summary>Loads and validates a recording document specified on a console command: either a preset name resolved
+    /// under shipped <c>Assets/recordings/&lt;name&gt;.recording.json</c> (when <paramref name="spec"/> carries no
+    /// directory separator and does not end with <c>.json</c>) or an explicit file path.</summary>
+    /// <param name="spec">The preset name or document file path.</param>
+    /// <param name="document">The loaded and validated document on success; otherwise <see langword="null"/>.</param>
+    /// <param name="resolvedOrigin">The resolved file path, or empty when <paramref name="spec"/> is empty.</param>
+    /// <param name="reason">The failure reason, or empty on success.</param>
+    /// <returns><see langword="true"/> when the document loaded and validated.</returns>
+    internal static bool TryLoadFromCommand(
+        string spec,
+        out RecordingDocument? document,
+        out string resolvedOrigin,
+        out string reason
+    ) {
+        if (string.IsNullOrWhiteSpace(value: spec)) {
+            document = null;
+            resolvedOrigin = string.Empty;
+            reason = "recording document path or preset name is empty.";
+
+            return false;
+        }
+
+        var trimmed = spec.Trim();
+        string path;
+
+        try {
+            var isPreset = (
+                !trimmed.Contains(value: '/') &&
+                !trimmed.Contains(value: '\\') &&
+                !trimmed.EndsWith(
+                    comparisonType: StringComparison.OrdinalIgnoreCase,
+                    value: ".json"
+                )
+            );
+
+            path = (isPreset
+                ? PuckPaths.Shipped(relativePath: $"Assets/recordings/{trimmed}.recording.json")
+                : Path.GetFullPath(path: trimmed)
+            );
+        } catch (Exception exception) when (
+            (exception is ArgumentException or NotSupportedException or PathTooLongException)
+        ) {
+            document = null;
+            resolvedOrigin = trimmed;
+            reason = $"invalid recording document path '{trimmed}': {exception.Message.ReplaceLineEndings(replacementText: " ")}";
+
+            return false;
+        }
+
+        resolvedOrigin = path;
+
+        return TryLoadFile(
+            document: out document,
+            path: path,
+            reason: out reason
+        );
+    }
+
     /// <summary>Resolves the active recording document. An explicit path that will not load is a boot failure; the
     /// implicit default path falls back loudly to the baked document.</summary>
     /// <param name="explicitPath">The <c>--recording</c> path, or <see langword="null"/>/empty for the default file.</param>

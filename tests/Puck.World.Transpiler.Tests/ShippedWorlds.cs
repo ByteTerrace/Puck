@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 using Xunit;
 
 namespace Puck.World.Transpiler.Tests;
@@ -75,9 +74,9 @@ internal static partial class ShippedWorlds {
 
         while (dir is not null) {
             var candidate = Path.Combine(
-                dir,
-                "worlds",
-                "debug"
+                path1: dir,
+                path2: "worlds",
+                path3: "debug"
             );
 
             if (Directory.Exists(path: candidate)) {
@@ -98,18 +97,8 @@ internal static partial class ShippedWorlds {
     /// <returns>The committed source corpus.</returns>
     public static IEnumerable<string> SourcePaths() => Enumerate(pattern: "*.puck").Where(predicate: static path => (
         Composition.WorldSourceIndex.IsWorldSourceFile(path: PathOf(relativePath: path)) &&
-        !IsDebugWorldSource(relativePath: path)
+        !Puck.Testing.ShippedWorldDocuments.IsQuarantined(path: PathOf(relativePath: path))
     ));
-    private static bool IsDebugWorldSource(string relativePath) => (
-        string.Equals(
-            a: relativePath,
-            b: "debug/debug.puck",
-            comparisonType: StringComparison.Ordinal
-        ) ||
-        DebugBasis().IsMatch(input: File.ReadAllText(path: PathOf(relativePath: relativePath)))
-    );
-    [GeneratedRegex(options: RegexOptions.Multiline, pattern: "^basis:\\s*\"debug\"")]
-    private static partial Regex DebugBasis();
     /// <summary>Returns the committed source corpus as xUnit theory data.</summary>
     /// <returns>The source corpus as xUnit theory data.</returns>
     public static TheoryData<string> Sources() => new(values: SourcePaths());

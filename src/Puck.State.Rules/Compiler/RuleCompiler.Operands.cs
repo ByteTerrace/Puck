@@ -128,7 +128,7 @@ public static partial class RuleCompiler {
             context.Catalog.TryGetFamily(family: out var family, name: familyName) &&
             family.TryFirstOrdinal(ordinal: out var first) &&
             (context.FindRowAt(rowOrdinal: first) is { } member) &&
-            (member.IsSlot || (whole && (member.EffectiveDomain is StateDomain.Tally))) &&
+            (member.IsSlot || (whole && (member.EffectiveDomain is StateDomain.Tally or StateDomain.Window))) &&
             TryResolveLiveRow(context: context, name: $"{name}[{cell.Spelling}]", row: out live, ruleName: ruleName, where: where));
     }
     /// <summary>Returns whether a name argument spells the binding's own member of a declared row family,
@@ -267,6 +267,31 @@ public static partial class RuleCompiler {
             );
         }
         if (operand.PoolField is { Binding: { } bindingName } bindingField) {
+            if (
+                (cell is null) &&
+                (context.FindRow(name: bindingName) is { EffectiveDomain: StateDomain.Window windowDomain } windowRow)
+            ) {
+                var windowOrdinal = ResolveRowOrdinal(context: context, name: bindingName);
+                var (windowField, valueKind) = ResolveWindowField(
+                    cell: bindingField.Field,
+                    key: bindingField.Field,
+                    row: windowRow,
+                    ruleName: site.RuleName,
+                    site: in site,
+                    window: windowDomain
+                );
+
+                return new ResolvedOperand(
+                    describe: name,
+                    operand: new WindowOperand(
+                        field: windowField,
+                        rowKind: windowRow.Kind,
+                        rowOrdinal: windowOrdinal,
+                        valueKind: valueKind,
+                        window: windowDomain
+                    )
+                );
+            }
             throw new RuleException(
                 detail: (context.TryInstanceBinding(binding: out _, name: bindingName)
                     ? $"pool binding '{bindingName}' has no field '{bindingField.Field}'"
@@ -322,6 +347,33 @@ public static partial class RuleCompiler {
                     call: call,
                     context: context,
                     key: cell,
+                    name: name,
+                    ruleName: ruleName
+                );
+            case "odds":
+                return ResolveOddsOperand(
+                    call: call,
+                    context: context,
+                    key: cell,
+                    keyFieldLabel: site.KeyFieldLabel,
+                    name: name,
+                    ruleName: ruleName
+                );
+            case "bagOdds":
+                return ResolveBagOddsOperand(
+                    call: call,
+                    context: context,
+                    key: cell,
+                    keyFieldLabel: site.KeyFieldLabel,
+                    name: name,
+                    ruleName: ruleName
+                );
+            case "fingerprint":
+                return ResolveFingerprintOperand(
+                    call: call,
+                    context: context,
+                    key: cell,
+                    keyFieldLabel: site.KeyFieldLabel,
                     name: name,
                     ruleName: ruleName
                 );
@@ -470,6 +522,14 @@ public static partial class RuleCompiler {
             return new ResolvedOperand(
                 describe: describe,
                 operand: new TallyOperand(capacity: tally.Capacity, key: tallyKey, keyFrom: tallyKeyFrom, rowOrdinal: rowOrdinal)
+            );
+        }
+        if (row.EffectiveDomain is StateDomain.Window window) {
+            var (windowField, valueKind) = ResolveWindowField(cell: cell, key: key, row: row, ruleName: ruleName, site: in site, window: window);
+
+            return new ResolvedOperand(
+                describe: describe,
+                operand: new WindowOperand(field: windowField, rowKind: row.Kind, rowOrdinal: rowOrdinal, valueKind: valueKind, window: window)
             );
         }
         if (TryResolveDynamicKey(
@@ -663,6 +723,218 @@ public static partial class RuleCompiler {
             )
         );
     }
+    private static void ParseOddsTarget(ChannelCall call, OddsQuery query, string name, string ruleName, RuleCompileContext context, out long target, out CompiledProgram? targetProgram) {
+        RuleException Invalid(string detail) => new(
+            detail: detail,
+            refusal: RuleRefusal.StateCellUnaddressable,
+            ruleName: ruleName
+        );
+
+        target = 0L;
+        targetProgram = null;
+
+        var needsTarget = OddsQueryHelper.RequiresTarget(query: query);
+
+        if (!needsTarget) {
+            if (call.Count != 3) {
+                throw Invalid(detail: $"'{name}' takes no target argument for query '{call.Text(index: 0)}'");
+            }
+
+            return;
+        }
+        if (call.Count != 4) {
+            throw Invalid(detail: $"'{name}' requires a target expression for query '{call.Text(index: 0)}'");
+        }
+
+        var tail = call.Text(index: 3);
+
+        if (long.TryParse(
+            s: tail,
+            style: NumberStyles.AllowLeadingSign,
+            provider: CultureInfo.InvariantCulture,
+            result: out target
+        )) {
+            return;
+        }
+        if (!ExpressionSpelling.TryParse(
+            error: out var error,
+            program: out var parsed,
+            text: tail
+        )) {
+            throw Invalid(detail: $"'{name}' target '{tail}' is neither an integer nor an expression: {error}");
+        }
+
+        var compiled = CompileExpression(
+            context: context,
+            expression: parsed,
+            kind: CellKind.Int,
+            ruleName: ruleName,
+            verb: $"'{name}' target"
+        );
+
+        RuleDataflow.CollectExpressionFacts(
+            into: context.Needs,
+            tokens: compiled
+        );
+        targetProgram = ((CompiledProgram)compiled);
+    }
+    private static ResolvedOperand ResolveOddsOperand(ChannelCall call, string name, StateChannelRef? key, string ruleName, string keyFieldLabel, RuleCompileContext context) {
+        RefuseKeyOnReservedChannel(
+            key: key,
+            keyFieldLabel: keyFieldLabel,
+            name: name,
+            ruleName: ruleName
+        );
+
+        RuleException Invalid(string detail) => new(
+            detail: detail,
+            refusal: RuleRefusal.StateCellUnaddressable,
+            ruleName: ruleName
+        );
+
+        if (call.Count is not (3 or 4)) {
+            throw Invalid(detail: $"'{name}' must spell '{RuleFacts.OddsPrefix}<query>:<generator>:<draws>[:<target>]'");
+        }
+        if (!OddsQueryHelper.TryParse(text: call.Text(index: 0), query: out var query)) {
+            throw Invalid(detail: $"'{name}' names unknown odds query '{call.Text(index: 0)}' (expected count, atLeast, atMost, total, prob, probAtLeast, probAtMost, expected, or expectedInt)");
+        }
+
+        var generatorName = call.Text(index: 1);
+        GeneratorRow? found = null;
+
+        if (context.Generators is { } generators) {
+            for (var i = 0; (i < generators.Count); ++i) {
+                if (string.Equals(a: generators[i].Name.Value, b: generatorName, comparisonType: StringComparison.Ordinal)) {
+                    found = generators[i];
+                    break;
+                }
+            }
+        }
+        if (found is null) {
+            throw Invalid(detail: $"'{name}' names undeclared generator '{generatorName}'");
+        }
+        if (!int.TryParse(s: call.Text(index: 2), style: NumberStyles.None, provider: CultureInfo.InvariantCulture, result: out var draws)) {
+            throw Invalid(detail: $"'{name}' draw count '{call.Text(index: 2)}' must be a non-negative integer");
+        }
+        if (!StateGeneratorDistribution.TryBuild(generator: found.Generator, drawCount: draws, distribution: out var distribution, error: out var buildError)) {
+            throw Invalid(detail: $"'{name}' cannot build generating function for '{generatorName}' ({draws} draws): {buildError}");
+        }
+
+        ParseOddsTarget(
+            call: call,
+            context: context,
+            name: name,
+            query: query,
+            ruleName: ruleName,
+            target: out var target,
+            targetProgram: out var targetProgram
+        );
+
+        return new ResolvedOperand(
+            describe: name,
+            operand: new OddsOperand(
+                distribution: distribution,
+                query: query,
+                target: target,
+                targetProgram: targetProgram
+            )
+        );
+    }
+    private static ResolvedOperand ResolveBagOddsOperand(ChannelCall call, string name, StateChannelRef? key, string ruleName, string keyFieldLabel, RuleCompileContext context) {
+        RefuseKeyOnReservedChannel(
+            key: key,
+            keyFieldLabel: keyFieldLabel,
+            name: name,
+            ruleName: ruleName
+        );
+
+        RuleException Invalid(string detail) => new(
+            detail: detail,
+            refusal: RuleRefusal.StateCellUnaddressable,
+            ruleName: ruleName
+        );
+
+        if (call.Count is not (3 or 4)) {
+            throw Invalid(detail: $"'{name}' must spell '{RuleFacts.BagOddsPrefix}<query>:<row>:<draws>[:<target>]'");
+        }
+        if (!OddsQueryHelper.TryParse(text: call.Text(index: 0), query: out var query)) {
+            throw Invalid(detail: $"'{name}' names unknown odds query '{call.Text(index: 0)}' (expected count, atLeast, atMost, total, prob, probAtLeast, probAtMost, expected, or expectedInt)");
+        }
+
+        var rowName = call.Text(index: 1);
+        var row = (context.FindRow(name: rowName) ?? throw Invalid(detail: $"'{name}' names undeclared state row '{rowName}'"));
+
+        if (row.Kind != CellKind.Int) {
+            throw Invalid(detail: $"'{name}' requires an Int state row ('{rowName}' has kind {row.Kind})");
+        }
+        if (!int.TryParse(s: call.Text(index: 2), style: NumberStyles.None, provider: CultureInfo.InvariantCulture, result: out var draws)) {
+            throw Invalid(detail: $"'{name}' draw count '{call.Text(index: 2)}' must be a non-negative integer");
+        }
+
+        ParseOddsTarget(
+            call: call,
+            context: context,
+            name: name,
+            query: query,
+            ruleName: ruleName,
+            target: out var target,
+            targetProgram: out var targetProgram
+        );
+
+        return new ResolvedOperand(
+            describe: name,
+            operand: new BagOddsOperand(
+                drawCount: draws,
+                query: query,
+                rowOrdinal: ResolveRowOrdinal(context: context, name: rowName),
+                target: target,
+                targetProgram: targetProgram
+            )
+        );
+    }
+    private static ResolvedOperand ResolveFingerprintOperand(ChannelCall call, string name, StateChannelRef? key, string ruleName, string keyFieldLabel, RuleCompileContext context) {
+        RefuseKeyOnReservedChannel(
+            key: key,
+            keyFieldLabel: keyFieldLabel,
+            name: name,
+            ruleName: ruleName
+        );
+
+        RuleException Invalid(string detail) => new(
+            detail: detail,
+            refusal: RuleRefusal.StateCellUnaddressable,
+            ruleName: ruleName
+        );
+
+        if (call.Count is not (1 or 2)) {
+            throw Invalid(detail: $"'{name}' must spell '{RuleFacts.FingerprintPrefix}<row>[:<seed>]'");
+        }
+
+        var rowName = call.Text(index: 0);
+        var row = (context.FindRow(name: rowName) ?? throw Invalid(detail: $"'{name}' names undeclared state row '{rowName}'"));
+
+        if (row.Kind != CellKind.Int) {
+            throw Invalid(detail: $"'{name}' requires an Int state row ('{rowName}' has kind {row.Kind})");
+        }
+
+        var seed = 1UL;
+
+        if (call.Count == 2) {
+            if (!long.TryParse(s: call.Text(index: 1), style: NumberStyles.AllowLeadingSign, provider: CultureInfo.InvariantCulture, result: out var parsedSeed)) {
+                throw Invalid(detail: $"'{name}' seed '{call.Text(index: 1)}' must be an integer literal");
+            }
+
+            seed = unchecked((ulong)parsedSeed);
+        }
+
+        return new ResolvedOperand(
+            describe: name,
+            operand: new FingerprintOperand(
+                rowOrdinal: ResolveRowOrdinal(context: context, name: rowName),
+                seed: seed
+            )
+        );
+    }
     // A live row's cell: the key resolves exactly as a fixed row's would, but no cell can be proven declared at
     // compile — a zone's members come and go — so a literal key is only proven well-formed.
     private static ResolvedOperand ResolveLiveRowCell(LiveRow live, StateChannelRef? key, in OperandSite site, RuleCompileContext context, string describe) {
@@ -681,6 +953,16 @@ public static partial class RuleCompiler {
             return new ResolvedOperand(
                 describe: describe,
                 operand: new TallyOperand(capacity: tally.Capacity, key: tallyKey, keyFrom: tallyKeyFrom, rowFrom: live, rowOrdinal: FirstCandidate(row: live))
+            );
+        }
+        if ((live.Family is not null) && (context.FindRowAt(rowOrdinal: FirstCandidate(row: live)) is { EffectiveDomain: StateDomain.Window window } windowRow)) {
+            RequireOneWindowShape(context: context, live: live, ruleName: ruleName, verb: site.Verb, window: window);
+
+            var (field, valueKind) = ResolveWindowField(cell: key, key: key?.Spelling, row: windowRow, ruleName: ruleName, site: in site, window: window);
+
+            return new ResolvedOperand(
+                describe: describe,
+                operand: new WindowOperand(field: field, rowFrom: live, rowKind: windowRow.Kind, rowOrdinal: FirstCandidate(row: live), valueKind: valueKind, window: window)
             );
         }
         if (TryResolveDynamicKey(

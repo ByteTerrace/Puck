@@ -103,6 +103,7 @@ public sealed class WorldPresentationManifest {
     /// supplied under, so the two agree by reading one list. Paints equal in every field share a slot, since they draw
     /// the same lettering.</summary>
     public ReadOnlySpan<PalettePaintDocument> SurfaceTexts => m_surfaceTexts;
+
     /// <summary>Returns the surface text slot a text paint draws through.</summary>
     /// <param name="paint">The paint.</param>
     /// <returns>The slot, or <see cref="Puck.SignedDistance.SdfPaint.NoText"/> for a paint that authors no text, one
@@ -116,6 +117,7 @@ public sealed class WorldPresentationManifest {
 
         return (((slot >= 0) && (slot < Puck.SignedDistance.SdfSurfaceTextLayout.MaxTexts)) ? slot : Puck.SignedDistance.SdfPaint.NoText);
     }
+
     /// <summary>Gets the reads that last as long as the document, each once, in document order.</summary>
     public ReadOnlySpan<WorldPresentationBinding> Bindings => m_bindings;
     /// <summary>Gets the templates a body reads through its lease, each once, in document order; a template's key may
@@ -221,6 +223,17 @@ public sealed class WorldPresentationManifest {
         WorldBootWork.Count(amount: builder.PartsWalked, kind: WorldBootWork.ManifestPartsWalked);
         WorldBootWork.Count(amount: builder.PartsReplayed, kind: WorldBootWork.ManifestPartsReplayed);
         foreach (var region in definition.FieldRegions) { builder.AddFields(fields: region); }
+        foreach (var placement in definition.Placements) {
+            if ((placement?.Scatter?.Program is { } scatterProgram) &&
+                Puck.SignedDistance.FixedSpatialProgram.TryCompile(definition: scatterProgram, program: out var compiledScatter, reason: out _)) {
+                foreach (var (_, columnName) in compiledScatter!.ReferencedFields) {
+                    builder.Add(
+                        binding: new StateBinding(Key: null, Row: columnName, Target: false),
+                        conversion: WorldStateConversion.Row
+                    );
+                }
+            }
+        }
 
         var clocks = (definition.Timeline.Clocks ?? []).Where(predicate: static clock => (clock is not null)).ToArray();
 
@@ -402,15 +415,14 @@ public sealed class WorldPresentationManifest {
         private readonly Stack<bool> m_entered = [];
 
         public List<WorldPresentationBinding> Bindings { get; } = [];
+
         // The parts the walk entered and those whose recorded reads it replayed.
         public int PartsWalked { get; private set; }
         public int PartsReplayed { get; private set; }
-
         // The document the walk compiles, which says whether a keyless token names a keyed row; null for a seat's reads.
         public WorldDefinition? Definition { get; init; }
 
         public List<WorldPresentationBinding> BodyBindings { get; } = [];
-
         // The document's distinct text paints, in walk order: a paint's index is its surface text slot.
         public List<PalettePaintDocument> SurfaceTexts { get; } = [];
 
@@ -421,15 +433,16 @@ public sealed class WorldPresentationManifest {
 
         public void Add(StateBinding? binding, WorldStateConversion conversion) {
             if ((binding is { } recorded) && (m_recording.Count > 0)) {
-                m_recording.Peek().Add(item: new PartEntry(Kind: PartEntryKind.Add, Binding: recorded, Conversion: conversion, Owner: null, Paint: null));
+                m_recording.Peek().Add(item: new PartEntry(Binding: recorded, Conversion: conversion, Kind: PartEntryKind.Add, Owner: null, Paint: null));
             }
             AddRead(binding: binding, conversion: conversion);
         }
+
         // A bindable scalar's keyless binding names its row whole: read as the row when the compiling document's row is a
         // bound row (a pass's array reads it), otherwise as a number.
         private void AddWhole(StateBinding binding) {
             if (m_recording.Count > 0) {
-                m_recording.Peek().Add(item: new PartEntry(Kind: PartEntryKind.Whole, Binding: binding, Conversion: default, Owner: null, Paint: null));
+                m_recording.Peek().Add(item: new PartEntry(Binding: binding, Conversion: default, Kind: PartEntryKind.Whole, Owner: null, Paint: null));
             }
             AddRead(
                 binding: binding,
@@ -440,7 +453,7 @@ public sealed class WorldPresentationManifest {
         }
         private void AddText(PalettePaintDocument paint) {
             if (m_recording.Count > 0) {
-                m_recording.Peek().Add(item: new PartEntry(Kind: PartEntryKind.Text, Binding: default, Conversion: default, Owner: null, Paint: paint));
+                m_recording.Peek().Add(item: new PartEntry(Binding: default, Conversion: default, Kind: PartEntryKind.Text, Owner: null, Paint: paint));
             }
             if (!SurfaceTexts.Contains(item: paint)) {
                 SurfaceTexts.Add(item: paint);
@@ -460,6 +473,7 @@ public sealed class WorldPresentationManifest {
                 ));
             }
         }
+
         // A HUD element's binding and every placeholder of its template, each read as a number.
         public void AddHud(WorldHudElement element) {
             Add(
@@ -595,12 +609,13 @@ public sealed class WorldPresentationManifest {
             }
             if (m_entered.Pop()) { Close(value: value); }
         }
+
         // Whether a value is a part whose reads are recorded and replayed: a direct member of the definition (the root's
         // own Enter is the one with nothing entered), or a placement, look or creation row. A look or creation records
         // its reads under itself whatever encloses it; anything else is a part only outside an owner, since a scalar
         // inside one is read as a body's template.
-        private bool IsPart(object value) => !value.GetType().IsValueType &&
-            ((value is WorldLook or WorldPrototype) || ((Owner is null) && ((m_entered.Count == 1) || (value is WorldPlacement))));
+        private bool IsPart(object value) => (!value.GetType().IsValueType &&
+            ((value is WorldLook or WorldPrototype) || ((Owner is null) && ((m_entered.Count == 1) || (value is WorldPlacement)))));
         // Holds what the part just walked added, and hands it to the part enclosing it, which added it too.
         private void Close(object value) {
             var entries = m_recording.Pop();
@@ -630,7 +645,6 @@ public sealed class WorldPresentationManifest {
                 }
             }
         }
-
         // Records the bindings a surface carries; returns whether the walk continues into its members.
         private bool Collect(object value) {
             switch (value) {

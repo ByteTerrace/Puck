@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Puck.Abstractions;
 using Puck.Abstractions.Memory;
 using Puck.Maths;
@@ -38,6 +39,10 @@ public readonly record struct CellKey {
 /// addresses, not persistent identities; content hashing uses names.</remarks>
 public sealed class CellKeyTable {
     private static readonly ulong AbsentNameDigest = NameDigest(name: null);
+    private static readonly MultisetFingerprint EmptyLedger = MultisetFingerprint.Empty(
+        seed: 0x5075636B4B657973UL,
+        stream: 1UL
+    );
 
     private readonly Dictionary<string, CellKey> m_byName;
     private readonly object m_identity;
@@ -57,7 +62,7 @@ public sealed class CellKeyTable {
     // without one, the table admits up to the arena ceilings on its own.
     private Func<long, int, bool>? m_admit;
     private long m_bytes;
-    private MultisetDigest m_ledger;
+    private MultisetFingerprint m_ledger = EmptyLedger;
 
     // The local keys whose names spell an index below StateCapacity.MaxCellsPerRow in canonical decimal, by index,
     // the invalid default where no local key does. A derived view of local membership, kept by the only doors that
@@ -92,9 +97,9 @@ public sealed class CellKeyTable {
         for (var index = 0; (index < m_initialCount); index++) {
             m_byName.Add(key: m_names[index].Value, value: m_keys[index]);
             m_bytes += EntryBytes(name: m_names[index]);
-            m_ledger = m_ledger.Add(element: m_nameDigests[index]);
             NoteIndex(key: m_keys[index], integer: m_integers[index]);
         }
+        m_ledger = m_ledger.AddRange(elements: CollectionsMarshal.AsSpan(list: m_nameDigests));
         m_readOnlyNames = m_names.AsReadOnly();
     }
 
@@ -141,9 +146,9 @@ public sealed class CellKeyTable {
         if (count == m_names.Count) {
             return;
         }
+        m_ledger = m_ledger.RemoveRange(elements: CollectionsMarshal.AsSpan(list: m_nameDigests)[count..]);
         for (var index = count; (index < m_names.Count); index++) {
             m_bytes -= EntryBytes(name: m_names[index]);
-            m_ledger = m_ledger.Remove(element: m_nameDigests[index]);
             m_byName.Remove(key: m_names[index].Value);
             if (((ulong)m_integers[index]) < ((ulong)m_indexKeys.Length)) {
                 m_indexKeys[m_integers[index]] = default;
@@ -356,8 +361,8 @@ public sealed class CellKeyTable {
     }
 
     internal void AddLedgerTo(ref Fnv1aHash hash) {
-        // A multiset digest makes the resource identity independent of allocation order. Unlike XOR,
-        // repeated contributions cannot cancel in pairs. Mint/release update only the affected name digest.
+        // A Schwartz–Zippel multiset fingerprint makes the resource identity independent of allocation order with a
+        // proven collision bound. Mint/release update only the affected name digests.
         hash.Add(value: ((ulong)m_names.Count));
         hash.Add(value: m_ledger.Value);
     }

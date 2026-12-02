@@ -297,7 +297,7 @@ public sealed partial class ArenaLayout {
     public static bool VariesWithTime(StateRow row) {
         ArgumentNullException.ThrowIfNull(argument: row);
 
-        if ((row.Advance is not null) || (row.Cycle is not null)) {
+        if ((row.Advance is not null) || (row.Cycle is not null) || (row.EffectiveDomain is StateDomain.Window { Ticks: > 0L })) {
             return true;
         }
         foreach (var cell in (row.Cells ?? [])) {

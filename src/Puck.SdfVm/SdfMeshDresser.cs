@@ -78,7 +78,7 @@ public sealed class SdfMeshDresser : IDisposable {
     }
 
     /// <summary>Gets logical retained scratch and index bytes.</summary>
-    public long ScratchBytes => ((((((m_rows.ClipIndexBytes + m_bindingsByOwner.StorageBytes) + m_candidates.StorageBytes + (((long)m_slotUnits.Length) * sizeof(float))) + m_slots.StorageBytes) + m_hostChanges.StorageBytes + m_copyRuns.StorageBytes) + (((long)m_bindings.Length) * IntPtr.Size)) + (((long)m_copies.Length) * (IntPtr.Size + sizeof(int) + sizeof(long))));
+    public long ScratchBytes => ((((((((m_rows.ClipIndexBytes + m_bindingsByOwner.StorageBytes) + m_candidates.StorageBytes) + (((long)m_slotUnits.Length) * sizeof(float))) + m_slots.StorageBytes) + m_hostChanges.StorageBytes) + m_copyRuns.StorageBytes) + (((long)m_bindings.Length) * IntPtr.Size)) + (((long)m_copies.Length) * ((IntPtr.Size + sizeof(int)) + sizeof(long))));
 
     /// <summary>Reconciles products, copy membership and poses without moving unrelated owners.</summary>
     public SdfFrame Dress(SdfFrame frame) {
@@ -88,11 +88,12 @@ public sealed class SdfMeshDresser : IDisposable {
         var access = m_bake.PrepareFrame(frame: frame);
 
         try {
-            return DressHeld(frame: frame, access: ref access);
+            return DressHeld(access: ref access, frame: frame);
         } finally {
             access.Dispose();
         }
     }
+
     private SdfFrame DressHeld(SdfFrame frame, ref SdfMeshPathBake.FrameAccess access) {
         m_faultThisDress |= SdfRowChecks.TakeDressFault();
         var retry = m_pending;
@@ -225,7 +226,7 @@ public sealed class SdfMeshDresser : IDisposable {
         // The frame answers with this dresser's rows and map by reference, so the frame handed in is the frame answered
         // and no copy is made. A frame is dressed by one dresser: a residency dresses the copy its own writer holds, which
         // carries no dressing (SdfFrame.Writer.CopyFrom).
-        frame.AdoptDressing(rows: m_rows, picks: m_map);
+        frame.AdoptDressing(picks: m_map, rows: m_rows);
 
         // A whole answer resizes to the list (a count change always answers whole), and every answer rewrites the copies
         // its runs name, so m_copies is the list at the endpoint the cursor commits.
@@ -346,12 +347,12 @@ public sealed class SdfMeshDresser : IDisposable {
             var first = (placement * stride);
 
             for (var piece = 0; (piece < pieces); piece++) {
-                var fine = ((floor is null) ? band : (band with { FloorRow = (run.Start + first + pieces), FloorRows = floorPieces, Role = SdfMeshBandRole.Fine }));
+                var fine = ((floor is null) ? band : (band with { FloorRow = ((run.Start + first) + pieces), FloorRows = floorPieces, Role = SdfMeshBandRole.Fine }));
 
                 into.Add(item: ((first + piece), Make(band: fine, chunked: chunked, copyIndex: copy, material: material, mesh: mesh.Piece(index: piece), piece: piece, tier: tier, trace: trace)));
             }
             for (var piece = 0; (piece < floorPieces); piece++) {
-                into.Add(item: ((first + pieces + piece), Make(band: (band with { Role = SdfMeshBandRole.Floor }), chunked: (chunked && (floor!.Chunks.Count > 0)), copyIndex: copy,
+                into.Add(item: (((first + pieces) + piece), Make(band: (band with { Role = SdfMeshBandRole.Floor }), chunked: (chunked && (floor!.Chunks.Count > 0)), copyIndex: copy,
                     material: floorMaterial, mesh: floor!.Piece(index: piece), piece: piece, tier: floorTier, trace: null)));
             }
         }
@@ -360,15 +361,16 @@ public sealed class SdfMeshDresser : IDisposable {
             ? Binding(band: band, chunked: chunked, copyIndex: copyIndex, group: group, material: material, mesh: mesh, piece: piece, tier: tier, trace: trace)
             : new DrawBinding(band: band, chunked: chunked, copyIndex: copyIndex, group: group, material: material, mesh: mesh, piece: piece, tier: tier, trace: trace));
     }
+
     // The bindings a group dress binds, kept across dresses so it allocates no list.
     private readonly List<(int Offset, DrawBinding Binding)> m_groupBindings = [];
+
     // Lets go of the rows a copy's own mesh held at an index, if any.
     private void DropOwn(int index) {
         if (!m_own.Remove(key: index, value: out var state)) { return; }
         RemoveBindings(run: state.Run);
         m_writer.Free(run: state.Run);
     }
-
     private void Write(SdfMeshRows.Run run, int offset, in SdfMeshDraw draw, SdfMeshRows.Owner owner) {
         m_writer.Set(draw: draw, offset: offset, owner: owner, run: run);
         if (m_faultThisDress) { m_faultThisDress = false; throw new SdfDressFaultException(); }
@@ -405,17 +407,18 @@ public sealed class SdfMeshDresser : IDisposable {
             m_bindingsByOwner.Remove(row: row);
         }
     }
+
     // The bindings rows let go of, which only this stack holds once removed: the next bind takes one and resets it.
     private readonly Stack<DrawBinding> m_releasedBindings = new();
 
     private DrawBinding Binding(SdfMesh mesh, SdfMeshBakeGroup? group, int copyIndex, bool chunked = false, int tier = -1, SdfMesh? trace = null, int piece = 0, SdfMeshBand band = default, int material = 0) =>
         (m_releasedBindings.TryPop(result: out var released)
-            ? released.Reset(chunked: chunked, copyIndex: copyIndex, group: group, material: material, mesh: mesh, piece: piece, tier: tier, trace: trace, band: band)
-            : new DrawBinding(chunked: chunked, copyIndex: copyIndex, group: group, material: material, mesh: mesh, piece: piece, tier: tier, trace: trace, band: band));
+            ? released.Reset(band: band, chunked: chunked, copyIndex: copyIndex, group: group, material: material, mesh: mesh, piece: piece, tier: tier, trace: trace)
+            : new DrawBinding(band: band, chunked: chunked, copyIndex: copyIndex, group: group, material: material, mesh: mesh, piece: piece, tier: tier, trace: trace));
     private void Bind(SdfMeshRows.Run run, int offset, DrawBinding binding, SdfFrame frame, ref int matrices) {
         var row = (run.Start + offset);
 
-        ArrayCapacity.EnsureLength(ref m_bindings, row + 1);
+        ArrayCapacity.EnsureLength(array: ref m_bindings, required: (row + 1));
         m_bindings[row] = binding;
         binding.Run = run;
         IndexBinding(binding: binding, row: row);
@@ -504,14 +507,17 @@ public sealed class SdfMeshDresser : IDisposable {
         public DrawBinding Reset(SdfMesh mesh, SdfMeshBakeGroup? group, int copyIndex, bool chunked = false, int tier = -1, SdfMesh? trace = null, int piece = 0, SdfMeshBand band = default, int material = 0) {
             (m_mesh, m_group, m_copyIndex, m_chunked, m_tier, m_trace, m_piece, m_band, m_material) = (mesh, group, copyIndex, chunked, tier, trace, piece, band, material);
             (m_motionSource, m_motionIdentity, m_copy, m_copyRevision, m_pickIdentity, m_draw, m_posed, m_scale, Run) = (null, null, null, 0L, null, default, false, 1f, default);
+            (m_baseMaterialOrder, m_materialOffset, m_shiftedMaterialOrder) = (null, 0, null);
             return this;
         }
         // Lets go of every mesh, group and copy the binding names, so a kept binding holds nothing alive.
         public DrawBinding Release() {
             (m_mesh, m_group, m_trace, m_band) = (null!, null, null, default);
             (m_motionSource, m_motionIdentity, m_copy, m_pickIdentity, m_draw) = (null, null, null, null, default);
+            (m_baseMaterialOrder, m_materialOffset, m_shiftedMaterialOrder) = (null, 0, null);
             return this;
         }
+
         private object? m_motionSource;
         private object? m_motionIdentity;
         private SdfMeshInstance? m_copy;
@@ -520,13 +526,15 @@ public sealed class SdfMeshDresser : IDisposable {
         private SdfMeshDraw m_draw;
         private bool m_posed;
         private float m_scale = 1f;
+        private int[]? m_baseMaterialOrder;
+        private int m_materialOffset;
+        private int[]? m_shiftedMaterialOrder;
 
         public SdfMeshRows.Run Run;
 
         public int CopyIndex => m_copyIndex;
         public int FirstInstance => (m_group?.FirstInstance ?? -1);
         public int? Slot => ((m_group is { Dynamic: true }) ? m_group.Slot : null);
-
         // The draw the row holds as last posed (Repose); read in place, since an unchanged draw is never copied out.
         public ref readonly SdfMeshDraw Draw => ref m_draw;
 
@@ -538,7 +546,10 @@ public sealed class SdfMeshDresser : IDisposable {
                 var copy = frame.MeshInstances[m_copyIndex];
                 var firstInstance = (m_group?.FirstInstance ?? -1);
 
-                if (ReferenceEquals(objA: copy, objB: m_copy) && (m_copyRevision == copy.Revision) && (m_draw.FrameSlot == copy.FrameSlot) && (m_pickIdentity?.FirstInstance == firstInstance) && ReferenceEquals(m_draw.MaterialIndices, m_group?.MaterialOrder)) {
+                var baseOrder = m_group?.MaterialOrder;
+                var offset = copy.MaterialOffset;
+
+                if (ReferenceEquals(objA: copy, objB: m_copy) && (m_copyRevision == copy.Revision) && (m_draw.FrameSlot == copy.FrameSlot) && (m_pickIdentity?.FirstInstance == firstInstance) && (m_materialOffset == offset) && ReferenceEquals(objA: m_baseMaterialOrder, objB: baseOrder)) {
                     return false;
                 }
                 m_copy = copy;
@@ -553,10 +564,33 @@ public sealed class SdfMeshDresser : IDisposable {
                     m_motionIdentity = ((source, (((object?)m_group?.Selector) ?? "mesh")));
                 }
                 matrices++;
-                m_draw = new SdfMeshDraw(identity: m_pickIdentity, material: ((m_group is null) ? copy.Material : m_material),
+                int[]? materialIndices;
+
+                if ((offset == 0) || (baseOrder is null)) {
+                    m_shiftedMaterialOrder = null;
+                    materialIndices = baseOrder;
+                } else {
+                    if (!ReferenceEquals(objA: m_baseMaterialOrder, objB: baseOrder) || (m_materialOffset != offset) || (m_shiftedMaterialOrder is null) || (m_shiftedMaterialOrder.Length != baseOrder.Length)) {
+                        var shifted = (((m_shiftedMaterialOrder is not null) && (m_shiftedMaterialOrder.Length == baseOrder.Length))
+                            ? m_shiftedMaterialOrder
+                            : new int[baseOrder.Length]);
+
+                        for (var i = 0; (i < baseOrder.Length); i++) {
+                            shifted[i] = (baseOrder[i] + offset);
+                        }
+
+                        m_shiftedMaterialOrder = shifted;
+                    }
+
+                    materialIndices = m_shiftedMaterialOrder;
+                }
+
+                m_baseMaterialOrder = baseOrder;
+                m_materialOffset = offset;
+                m_draw = new SdfMeshDraw(identity: m_pickIdentity, material: (((m_group is null) ? copy.Material : m_material) + offset),
                     mesh: ((m_group is null) ? copy.Mesh! : m_mesh), objectToWorld: copy.Matrix) {
                     Audience = copy.Audience,
-                    MaterialIndices = m_group?.MaterialOrder,
+                    MaterialIndices = materialIndices,
                     FrameSlot = copy.FrameSlot,
                     Glass = (m_group?.Glass ?? false),
                     CastsNoShadow = (m_group?.CastsNoShadow ?? false),
@@ -575,7 +609,7 @@ public sealed class SdfMeshDresser : IDisposable {
             }
             var scale = (((m_group!.Dynamic) && (m_group.Slot < frame.DynamicTransforms.Count)) ? SdfMeshGeometryBuilder.UnitsOf(transform: frame.DynamicTransforms[m_group.Slot]) : m_scale);
 
-            if (m_posed && (m_scale == scale) && ReferenceEquals(m_draw.MaterialIndices, m_group.MaterialOrder) && (m_draw.FrameSlot == (m_group.Dynamic ? m_group.Slot : null)) && (m_draw.Glass == m_group.Glass) &&
+            if (m_posed && (m_scale == scale) && ReferenceEquals(objA: m_draw.MaterialIndices, objB: m_group.MaterialOrder) && (m_draw.FrameSlot == (m_group.Dynamic ? m_group.Slot : null)) && (m_draw.Glass == m_group.Glass) &&
                 (m_draw.CastsNoShadow == m_group.CastsNoShadow) && (m_draw.Displacement == m_group.Displacement)) {
                 return false;
             }

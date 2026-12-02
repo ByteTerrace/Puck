@@ -165,7 +165,7 @@ round-trips, and boot-anchored replay is the initial strategy. Authoritative
 instances are scoped to their world authority, never to a process or content
 hash.
 
-**Bundled firmware is permissively licensed with retained provenance;** GPL
+**Bundled firmware is clean-room ByteTerrace work, dual-licensed under Apache-2.0 or MIT;** GPL
 emibios is not the foundation, and branding is not a cartridge authentication
 mechanism. Qualification separates source reproducibility, service
 compatibility, and hardware timing; replacement firmware passing service tests

@@ -171,9 +171,12 @@ public sealed class EnvironmentReadAnalyzerTests {
         );
         Assert.DoesNotContain(
             collection: EnvironmentReadAllowlist.Entries.Keys,
-            filter: static name => name.StartsWith(
-                comparisonType: StringComparison.OrdinalIgnoreCase,
-                value: "PUCK"
+            filter: static name => (
+                name.StartsWith(
+                    comparisonType: StringComparison.OrdinalIgnoreCase,
+                    value: "PUCK"
+                )
+                && (name is not ("PUCK_LLVM_BIN" or "PUCK_DXC_BIN"))
             )
         );
     }

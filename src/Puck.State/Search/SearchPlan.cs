@@ -218,7 +218,53 @@ public sealed record SearchShapePlan(SearchShapeKind Kind, bool Displace, int[] 
 /// <param name="CellCount">How many cells <paramref name="Row"/> has, in its own cell order.</param>
 /// <param name="Outcomes">Every outcome's per-cell values, flattened outcome-major (<c>outcome * CellCount + cell</c>).</param>
 /// <param name="Weights">Every outcome's relative weight, one per stride of <paramref name="Outcomes"/>.</param>
-public sealed record SearchChancePlan(string Row, int AtDepth, int CellCount, long[] Outcomes, ulong[] Weights);
+public sealed record SearchChancePlan(string Row, int AtDepth, int CellCount, long[] Outcomes, ulong[] Weights) {
+    /// <summary>Builds a single-cell chance plan directly from an exact <see cref="GeneratingFunction"/> sum
+    /// distribution, collapsing a multi-draw sum (such as <c>4d6</c> or a bag draw without replacement) into its
+    /// exact non-zero support and weights.</summary>
+    /// <param name="row">The single-cell integer row receiving the collapsed sum.</param>
+    /// <param name="atDepth">The chance ply depth.</param>
+    /// <param name="distribution">The non-zero generating function whose support becomes the chance table.</param>
+    /// <returns>The collapsed single-cell chance plan.</returns>
+    public static SearchChancePlan FromSum(string row, int atDepth, GeneratingFunction distribution) {
+        ArgumentException.ThrowIfNullOrEmpty(argument: row);
+        ArgumentNullException.ThrowIfNull(argument: distribution);
+
+        if (distribution.IsZero) {
+            throw new ArgumentException(message: "a chance distribution must have at least one non-zero outcome", paramName: nameof(distribution));
+        }
+
+        var coefficients = distribution.Coefficients;
+        var nonZero = 0;
+
+        for (var i = 0; (i < coefficients.Length); ++i) {
+            if (coefficients[i] != 0UL) { ++nonZero; }
+        }
+
+        var outcomes = new long[nonZero];
+        var weights = new ulong[nonZero];
+        var offset = distribution.Offset;
+        var write = 0;
+
+        for (var i = 0; (i < coefficients.Length); ++i) {
+            var weight = coefficients[i];
+
+            if (weight != 0UL) {
+                outcomes[write] = (offset + i);
+                weights[write] = weight;
+                ++write;
+            }
+        }
+
+        return new SearchChancePlan(
+            AtDepth: atDepth,
+            CellCount: 1,
+            Outcomes: outcomes,
+            Row: row,
+            Weights: weights
+        );
+    }
+}
 /// <summary>One search job's fully resolved plan — every row it reads or writes, by name, plus the compiled shapes
 /// and the per-tick node quota. A document project derives this from its own authored row (validating it against
 /// the document, resolving row and topology references) and resolves it against a catalog

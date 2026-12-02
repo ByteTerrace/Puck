@@ -26,19 +26,18 @@ public sealed partial class WorldRuleHost : IStateReader, IEffectHost, IArenaTra
     }
     /// <inheritdoc/>
     public FactRead ScheduleRegionOccupancy(string placementId) => new(Body: WatchRegion(placementId: placementId), Source: OccupancySource);
-
     /// <inheritdoc/>
     public void CollectInputEvents(WorldInputOwnerReference reference, List<CellKey> into) {
         if (!TryInputOwner(owner: out var owner, principal: out _, reference: reference)) { return; }
         for (var index = 0; (index < owner!.Count); index++) {
             var record = owner.Record(index: index);
 
-            if ((record.Epoch == owner.Epoch) && (record.Admission.Tick == Host.Input.Interval.Tick) && Arena.Keys.TryResolveIndex(index, out var key)) { into.Add(item: key); }
+            if ((record.Epoch == owner.Epoch) && (record.Admission.Tick == Host.Input.Interval.Tick) && Arena.Keys.TryResolveIndex(index: index, key: out var key)) { into.Add(item: key); }
         }
     }
     /// <inheritdoc/>
     public long InputEventGeneration(WorldInputOwnerReference reference, CellKey key) {
-        if (!TryInputOwner(owner: out var owner, principal: out _, reference: reference) || !Arena.Keys.TryCandidateIndex(key, out var index) || (index >= owner!.Count)) { return 0; }
+        if (!TryInputOwner(owner: out var owner, principal: out _, reference: reference) || !Arena.Keys.TryCandidateIndex(index: out var index, key: key) || (index >= owner!.Count)) { return 0; }
         return checked((long)owner.Record(index: index).Id);
     }
     /// <inheritdoc/>
@@ -358,10 +357,10 @@ public sealed partial class WorldRuleHost : IStateReader, IEffectHost, IArenaTra
         var calibration = (capture ? record.Calibration : default);
 
         return operand.Facet switch {
-            ClockFacet.Beat => Fact.Finite(kind: CellKind.Int, value: music.NearestBeat(offset: offset, calibration: calibration)),
-            ClockFacet.Bar => Fact.Finite(kind: CellKind.Int, value: music.NearestBar(offset: offset, calibration: calibration)),
-            ClockFacet.BeatInBar => Fact.Finite(kind: CellKind.Int, value: music.NearestBeatInBar(offset: offset, calibration: calibration)),
-            _ => Fact.Finite(value: music.PhaseError(offset, calibration)),
+            ClockFacet.Beat => Fact.Finite(kind: CellKind.Int, value: music.NearestBeat(calibration: calibration, offset: offset)),
+            ClockFacet.Bar => Fact.Finite(kind: CellKind.Int, value: music.NearestBar(calibration: calibration, offset: offset)),
+            ClockFacet.BeatInBar => Fact.Finite(kind: CellKind.Int, value: music.NearestBeatInBar(calibration: calibration, offset: offset)),
+            _ => Fact.Finite(value: music.PhaseError(calibration: calibration, offset: offset)),
         };
     }
     /// <inheritdoc/>
@@ -517,7 +516,7 @@ public sealed partial class WorldRuleHost : IStateReader, IEffectHost, IArenaTra
         return Fact.Finite(kind: CellKind.Int, value: (member ? 1L : 0L));
     }
     /// <inheritdoc/>
-    public Fact Read(WorldNetOperand operand) {
+    public Fact Read(NetOperand operand) {
         ArgumentNullException.ThrowIfNull(argument: operand);
 
         var value = 0L;
@@ -632,7 +631,7 @@ public sealed partial class WorldRuleHost : IStateReader, IEffectHost, IArenaTra
 
         return Fact.Finite(
             kind: CellKind.Int,
-            value: (((Host.Body(index: index) is { } body) && WorldTopologyCompilation.Find(Host.Definition, operand.Topology) is { } topology && topology.TryCellOf(
+            value: (((Host.Body(index: index) is { } body) && (WorldTopologyCompilation.Find(definition: Host.Definition, name: operand.Topology) is { } topology) && topology.TryCellOf(
                 cell: out var cell,
                 position: body.FixedPosition
             ))
@@ -784,7 +783,6 @@ public sealed partial class WorldRuleHost : IStateReader, IEffectHost, IArenaTra
         rowOrdinal: rowOrdinal
     ),
     });
-
 
     /// <summary>Initializes the rule host over the server it evaluates against.</summary>
     /// <param name="host">The owning server.</param>

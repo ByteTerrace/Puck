@@ -500,4 +500,162 @@ public sealed class ArenaSearchChanceLawTests {
             actual: other.Capture().Jobs[0].Tree!.Seed
         );
     }
+
+    // SearchChancePlan.FromSum collapses 4d6 (1,296 tuples) into 21 weighted outcomes, and RuleArenaSearchJudge folds
+    // the affine select(piece[t0] == 2, luck[sum], 13) score in closed form: move to cell 2 (E[4d6] = 14) beats cell 1 (13).
+    [Fact]
+    public void GeneratingFunctionSumAndClosedFormSelectChooseOptimalExpectedMove() {
+        StateRow[] rows = [
+            Keyed(name: "piece", ("t0", 0L)),
+            Keyed(name: "luck", ("sum", 0L)),
+            Slot(name: "turn", value: 0L),
+            Slot(name: "verdict", value: 0L),
+            Keyed(name: "best", ("token", -1L), ("to", -1L), ("score", 0L)),
+        ];
+        var fourD6 = Puck.Maths.GeneratingFunction.Uniform(minimum: 1L, maximum: 6L).Pow(exponent: 4);
+        var chancePlan = SearchChancePlan.FromSum(
+            atDepth: 1,
+            distribution: fourD6,
+            row: "luck"
+        );
+
+        Assert.Equal(expected: 21, actual: chancePlan.Weights.Length);
+
+        var writes = RunRules(
+            makePlan: _ => new SearchPlan(
+                Name: "odds-choice",
+                Tokens: "piece",
+                Topology: null,
+                Zones: [],
+                CellCount: 3,
+                Turn: "turn",
+                Verdict: "verdict",
+                Off: -1L,
+                Nodes: 64,
+                Work: SearchWork.NodeBounded(judge: 1L),
+                Depth: 2,
+                Best: "best",
+                Shapes: [new SearchShapePlan(
+                    Kind: SearchShapeKind.Relocate,
+                    Displace: true,
+                    Directions: [],
+                    CompanionIndex: -1
+                )],
+                Chance: chancePlan
+            ) {
+                Scored = true,
+            },
+            rows: rows,
+            rules: [SearchFixture.AcceptEveryCandidate()],
+            score: "(piece[t0] == 2) ? luck[sum] : 13"
+        );
+
+        Assert.Contains(collection: writes, filter: w => (w == ("best", "to", 2L)));
+        Assert.Contains(collection: writes, filter: w => (w == ("best", "score", 14L)));
+    }
+
+    // Closed-form affine folding over a 2-cell 2d6 chance row agrees bit-for-bit with full 36-outcome enumeration,
+    // while a non-linear score declines closed-form folding and falls back cleanly to outcome enumeration.
+    [Fact]
+    public void ClosedFormAffineFoldMatchesOutcomeEnumerationBitForBit() {
+        StateRow[] rows = [
+            Keyed(name: "dice", ("d1", 1L), ("d2", 1L)),
+            Slot(name: "turn", value: 0L),
+            Slot(name: "verdict", value: 0L),
+            Keyed(name: "best", ("token", 0L), ("to", 0L), ("score", 0L)),
+        ];
+        var outcomes = new long[72];
+        var weights = new ulong[36];
+        var idx = 0;
+
+        for (var a = 1L; (a <= 6L); ++a) {
+            for (var b = 1L; (b <= 6L); ++b) {
+                outcomes[(idx * 2)] = a;
+                outcomes[((idx * 2) + 1)] = b;
+                weights[idx] = 1UL;
+                ++idx;
+            }
+        }
+
+        var plan = new SearchPlan(
+            Name: "affine-check",
+            Tokens: "dice",
+            Topology: null,
+            Zones: [],
+            CellCount: 1,
+            Turn: "turn",
+            Verdict: "verdict",
+            Off: -1L,
+            Nodes: 64,
+            Work: SearchWork.NodeBounded(judge: 1L),
+            Depth: 1,
+            Best: "best",
+            Shapes: [new SearchShapePlan(
+                Kind: SearchShapeKind.Relocate,
+                Displace: true,
+                Directions: [],
+                CompanionIndex: -1
+            )],
+            Chance: new SearchChancePlan(
+                AtDepth: 0,
+                CellCount: 2,
+                Outcomes: outcomes,
+                Row: "dice",
+                Weights: weights
+            )
+        ) {
+            Scored = true,
+        };
+
+        var posAffine = new Position(rows: rows);
+        var posEnum = new Position(rows: rows);
+
+        Assert.True(ArenaSearchPlan.TryResolve(catalog: posAffine.Catalog, drawSeed: 0UL, plan: plan, reason: out _, resolved: out var resolvedAffine));
+        Assert.True(ArenaSearchPlan.TryResolve(catalog: posEnum.Catalog, drawSeed: 0UL, plan: plan, reason: out _, resolved: out var resolvedEnum));
+
+        var affineJudge = RuleJudge(position: posAffine, rules: [], score: "5 + (3 * sum(dice)) - dice[d1]");
+        var enumJudge = new NoClosedFormJudge(inner: RuleJudge(position: posEnum, rules: [], score: "5 + (3 * sum(dice)) - dice[d1]"));
+        var searchAffine = new ArenaSearch(arena: posAffine.Arena);
+        var searchEnum = new ArenaSearch(arena: posEnum.Arena);
+
+        Assert.True(searchAffine.Rebuild(judges: [affineJudge], plans: [resolvedAffine], reason: out var r1), r1);
+        Assert.True(searchEnum.Rebuild(judges: [enumJudge], plans: [resolvedEnum], reason: out var r2), r2);
+
+        var writesAffine = new List<(string Row, string Key, long Value)>();
+        var writesEnum = new List<(string Row, string Key, long Value)>();
+
+        for (var step = 0; (step < 100); ++step) {
+            _ = searchAffine.Step(apply: batch => { foreach (var w in batch) { if (w is ArenaSearchWrite.Cell cell) { writesAffine.Add((posAffine.Catalog.Descriptors[cell.RowOrdinal].Name, posAffine.Arena.Keys[cell.Key].Value, cell.Value)); } } return true; }, engineTick: 0UL, tick: 1UL);
+            _ = searchEnum.Step(apply: batch => { foreach (var w in batch) { if (w is ArenaSearchWrite.Cell cell) { writesEnum.Add((posEnum.Catalog.Descriptors[cell.RowOrdinal].Name, posEnum.Arena.Keys[cell.Key].Value, cell.Value)); } } return true; }, engineTick: 0UL, tick: 1UL);
+        }
+
+        // E[5 + 3*(d1+d2) - d1] = 5 + 3*7 - 3.5 = 22.5 -> ties-to-even = 22
+        Assert.Contains(collection: writesAffine, filter: w => (w == ("best", "score", 22L)));
+        Assert.Contains(collection: writesEnum, filter: w => (w == ("best", "score", 22L)));
+
+        // Non-linear score must decline TryFoldChance and fall back cleanly to enumeration: E[d1 * d2] = 3.5 * 3.5 = 12.25 -> 12
+        var posNonLinear = new Position(rows: rows);
+        Assert.True(ArenaSearchPlan.TryResolve(catalog: posNonLinear.Catalog, drawSeed: 0UL, plan: plan, reason: out _, resolved: out var resolvedNonLinear));
+        var nonLinearJudge = RuleJudge(position: posNonLinear, rules: [], score: "dice[d1] * dice[d2]");
+        var keys = new[] { posNonLinear.Arena.Keys.Intern(name: CellName.Parse(candidate: "d1")), posNonLinear.Arena.Keys.Intern(name: CellName.Parse(candidate: "d2")) };
+
+        Assert.False(nonLinearJudge.TryFoldChance(
+            chance: resolvedNonLinear.Chance!,
+            chanceKeys: keys,
+            totalWeight: out _,
+            view: new ArenaSearchView(Arena: posNonLinear.Arena, EngineTick: 0UL, Ply: 0, Tick: 0UL),
+            weightedSum: out _
+        ));
+    }
+
+    private sealed class NoClosedFormJudge(IArenaSearchJudge inner) : IArenaSearchJudge {
+        public StateArena Arena => inner.Arena;
+        public IReadOnlyList<int> KeyRows => inner.KeyRows;
+        public bool ReadsTick => inner.ReadsTick;
+        public bool Scores => inner.Scores;
+        public int RuleCount => inner.RuleCount;
+        public JudgeOutcome Judge(in ArenaSearchView view) => inner.Judge(view: in view);
+        public Outcome Score(in ArenaSearchView view) => inner.Score(view: in view);
+        public bool TryAdmit(ArenaSearchPlan plan, out string refusal) => inner.TryAdmit(plan: plan, refusal: out refusal);
+    }
 }

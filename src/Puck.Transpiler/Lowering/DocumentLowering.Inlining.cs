@@ -69,6 +69,35 @@ public static partial class DocumentLowering {
 
                         return replacement with { Parenthesized = (id.Parenthesized || replacement.Parenthesized) };
                     }
+                    if (!id.Name.StartsWith(value: '`') && !id.Name.StartsWith(value: '$') &&
+                        (QualifiedName.Parse(text: id.Name) is { IsQualified: true, IsWellFormed: true } path) &&
+                        (shadowed?.Contains(item: path.Head) != true)) {
+                        if (scope.Locals.TryGetValue(key: path.Head, value: out var headValue)) {
+                            var walked = headValue;
+                            var resolved = true;
+
+                            foreach (var segment in path.Segments.Skip(count: 1)) {
+                                if ((walked is System.Text.Json.Nodes.JsonObject obj) && obj.TryGetPropertyValue(jsonNode: out var next, propertyName: segment)) {
+                                    walked = next;
+                                } else {
+                                    resolved = false;
+                                    break;
+                                }
+                            }
+                            if (resolved) { return PuckPrinter.ValueSyntax(value: walked); }
+                        }
+                        if (scope.TryGetExpression(path.Head, out var headBound, out _) && (headBound is DocumentBoundExpression)) {
+                            var target = Apply(expression: headBound);
+
+                            if (target is not (IdentifierExpressionNode or MemberAccessExpressionNode or IndexExpressionNode or CallExpressionNode or LiteralExpressionNode or ColorExpressionNode or ArrayExpressionNode)) {
+                                target = target with { Parenthesized = true };
+                            }
+                            foreach (var segment in path.Segments.Skip(count: 1)) {
+                                target = new MemberAccessExpressionNode(Target: target, Member: segment, Offset: id.Offset, Length: id.Length, Line: id.Line, Column: id.Column);
+                            }
+                            return target with { Parenthesized = (id.Parenthesized || target.Parenthesized) };
+                        }
+                    }
                     break;
                 case LetExpressionNode let when ((shadowed?.Contains(item: ((let.Value as IdentifierExpressionNode)?.Name ?? "")) != true) && IsCallable(let.Value, scope)): {
                         var body = scope.WithConstants(scope.Constants.Derive()).WithLocals(lambdaLocals: scope.Locals);
@@ -155,7 +184,7 @@ public static partial class DocumentLowering {
                 if ((binders?.Contains(item: name) == true) || scope.Locals.ContainsKey(key: name) || DocumentBuiltins.NamedConstants.ContainsKey(key: name)) {
                     return true;
                 }
-                if (!scope.TryGetExpression(name, out var bound, out _) || (bound is null)) {
+                if (!scope.TryGetExpression(expression: out var bound, lexical: out _, name: name) || (bound is null)) {
                     return false;
                 }
                 return ((bound is not DocumentBoundExpression argument) || Known(expression: argument.Source, scope: argument.Scope, binders: null));
@@ -171,7 +200,7 @@ public static partial class DocumentLowering {
                 return (Known(expression: conditional.Condition, scope: scope, binders: binders) && Known(expression: conditional.WhenTrue, scope: scope, binders: binders) &&
                     Known(expression: conditional.WhenFalse, scope: scope, binders: binders));
             case ArrayExpressionNode array:
-                return array.Elements.All(predicate: item => Known(expression: item, scope: scope, binders: binders));
+                return array.Elements.All(predicate: item => Known(binders: binders, expression: item, scope: scope));
             case LambdaExpressionNode lambda:
                 return Known(expression: lambda.Body, scope: scope, binders: new HashSet<string>(collection: (binders ?? Enumerable.Empty<string>()).Concat(second: lambda.Parameters), comparer: StringComparer.Ordinal));
             case CallExpressionNode call when call.Arguments.All(predicate: item => Known(expression: item.Value, scope: scope, binders: binders)):

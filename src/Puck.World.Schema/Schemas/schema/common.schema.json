@@ -5840,6 +5840,8 @@
         "SquareScale",
         "SquareTranslate",
         "GreatestCommonDivisor",
+        "SimplestFraction",
+        "SimplestRatio",
         "LeastCommonMultiple",
         "FloorModulo",
         "FloorDivide",
@@ -5874,7 +5876,10 @@
         "And",
         "Or",
         "Not",
-        "Hash"
+        "Hash",
+        "FingerprintAdd",
+        "FingerprintRemove",
+        "FingerprintUnion"
       ]
     },
     "ShapeNonNullable10": {
@@ -11176,6 +11181,411 @@
       "additionalProperties": false,
       "title": "WorldPlacementShift"
     },
+    "WorldScatterDomainKind": {
+      "description": "Sampling geometry for an on-demand procedural WorldPlacementScatter.",
+      "enum": [
+        "Planar",
+        "Volumetric",
+        "Radial"
+      ],
+      "title": "WorldScatterDomainKind",
+      "x-enumDescriptions": {
+        "Planar": "2D progressive blue noise over the X/Z plane inside Bounds.",
+        "Volumetric": "3D progressive blue noise inside the X/Y/Z box of Bounds.",
+        "Radial": "3D progressive blue noise sampled across surface patches around a sphere of Radius."
+      }
+    },
+    "WorldScatterBounds": {
+      "description": "Axis-aligned local spatial bounds for a WorldPlacementScatter.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "min": {
+          "$ref": "#/$defs/DocumentVector3",
+          "description": "Inclusive minimum corner relative to the placement frame, in metres."
+        },
+        "max": {
+          "$ref": "#/$defs/DocumentVector3",
+          "description": "Exclusive maximum corner relative to the placement frame, in metres."
+        }
+      },
+      "required": [
+        "min",
+        "max"
+      ],
+      "additionalProperties": false,
+      "title": "WorldScatterBounds"
+    },
+    "SdfSpatialExpression": {
+      "description": "An expression node in an authored CPU/deterministic spatial program (for example a procedural placement density, scale, orientation, or material-variant mask).",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "op": {
+          "description": "The spatial operation name.",
+          "type": "string"
+        },
+        "args": {
+          "$ref": "#/$defs/SdfSpatialExpressionList",
+          "default": null
+        },
+        "name": {
+          "description": "Named input or component selector.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "number": {
+          "description": "Scalar floating-point literal compiled to fixed point.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
+        },
+        "uInt": {
+          "description": "Unsigned 32-bit integer literal.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "default": null
+        },
+        "vector": {
+          "$ref": "#/$defs/DoubleList",
+          "description": "Vector literal (2 to 4 components).",
+          "default": null
+        },
+        "fieldName": {
+          "description": "Optional field region topology name when reading a field lattice.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "columnName": {
+          "description": "Referenced field row name when reading a field lattice.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "additionalProperties": false,
+      "title": "SdfSpatialExpression"
+    },
+    "SdfSpatialExpressionList": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/SdfSpatialExpression"
+      }
+    },
+    "SdfSpatialExpressionNonNullable": {
+      "description": "An expression node in an authored CPU/deterministic spatial program (for example a procedural placement density, scale, orientation, or material-variant mask).",
+      "type": "object",
+      "properties": {
+        "op": {
+          "description": "The spatial operation name.",
+          "type": "string"
+        },
+        "args": {
+          "$ref": "#/$defs/SdfSpatialExpressionList",
+          "description": "Child operand expressions.",
+          "default": null
+        },
+        "name": {
+          "description": "Named input or component selector.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "number": {
+          "description": "Scalar floating-point literal compiled to fixed point.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
+        },
+        "uInt": {
+          "description": "Unsigned 32-bit integer literal.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "default": null
+        },
+        "vector": {
+          "$ref": "#/$defs/DoubleList",
+          "description": "Vector literal (2 to 4 components).",
+          "default": null
+        },
+        "fieldName": {
+          "description": "Optional field region topology name when reading a field lattice.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "columnName": {
+          "description": "Referenced field row name when reading a field lattice.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "additionalProperties": false,
+      "title": "SdfSpatialExpression"
+    },
+    "SdfSpatialOutput": {
+      "description": "One named output expression in an SdfSpatialProgramDefinition.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "name": {
+          "description": "Spatial program output name (density, scale, yaw, tilt, variant, materialOffset, or offset).",
+          "type": "string"
+        },
+        "value": {
+          "$ref": "#/$defs/SdfSpatialExpressionNonNullable",
+          "description": "The expression computing that output."
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ],
+      "additionalProperties": false,
+      "title": "SdfSpatialOutput"
+    },
+    "SdfSpatialProgramDefinition": {
+      "description": "A serialized deterministic spatial program definition, compiled by FixedSpatialProgram for pure fixed-point evaluation at placement, scatter, and query time.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "name": {
+          "description": "Authored spatial program label.",
+          "type": "string"
+        },
+        "outputs": {
+          "description": "Named output expressions.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SdfSpatialOutput"
+          }
+        },
+        "maxSteps": {
+          "description": "Instruction execution ceiling per sample evaluation.",
+          "type": "integer",
+          "default": 256
+        }
+      },
+      "required": [
+        "name",
+        "outputs"
+      ],
+      "additionalProperties": false,
+      "title": "SdfSpatialProgramDefinition"
+    },
+    "WorldScatterPrototypeVariant": {
+      "description": "One creation variant emitted by a WorldPlacementScatter.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "prototypeId": {
+          "description": "Declared creation prototype identifier.",
+          "type": "string"
+        },
+        "weight": {
+          "description": "Relative selection weight among declared variants.",
+          "type": "number",
+          "default": 1
+        },
+        "scaleMin": {
+          "description": "Minimum deterministic scale multiplier for this variant.",
+          "type": "number",
+          "default": 1
+        },
+        "scaleMax": {
+          "description": "Maximum deterministic scale multiplier for this variant.",
+          "type": "number",
+          "default": 1
+        },
+        "materialOffset": {
+          "description": "Base additive material palette offset applied to copies of this variant.",
+          "type": "integer",
+          "default": 0
+        }
+      },
+      "required": [
+        "prototypeId"
+      ],
+      "additionalProperties": false,
+      "title": "WorldScatterPrototypeVariant"
+    },
+    "WorldPlacementScatter": {
+      "description": "Configures deterministic on-demand procedural scatter per spatial cell, streaming visuals and physics from a seed without materializing placement rows at boot.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "minSpacing": {
+          "description": "Minimum center-to-center spacing at density 1.0, in metres.",
+          "type": "number"
+        },
+        "domain": {
+          "$ref": "#/$defs/WorldScatterDomainKind",
+          "description": "Sampling geometry (Planar, Volumetric, or Radial).",
+          "default": "Planar"
+        },
+        "bounds": {
+          "$ref": "#/$defs/WorldScatterBounds",
+          "description": "Spatial bounds in placement-local coordinates for Planar and Volumetric domains.",
+          "default": null
+        },
+        "radius": {
+          "description": "Sphere radius in metres for the Radial domain.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
+        },
+        "altitudeMin": {
+          "description": "Optional minimum altitude offset above/below Radius for Radial.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
+        },
+        "altitudeMax": {
+          "description": "Optional maximum altitude offset above/below Radius for Radial.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
+        },
+        "cellSize": {
+          "description": "Streaming and collision partition edge length in metres (must not change instance IDs or positions).",
+          "type": "number",
+          "default": 32
+        },
+        "seed": {
+          "description": "Scatter seed folded with the world seed and placement id.",
+          "type": "integer",
+          "default": 0
+        },
+        "program": {
+          "$ref": "#/$defs/SdfSpatialProgramDefinition",
+          "description": "Optional authored spatial program computing density, scale, yaw, tilt, variant, material offset, and local offset.",
+          "default": null
+        },
+        "variants": {
+          "description": "Optional prototype variants chosen deterministically per point; defaults to the placement\u0027s primary prototype.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/WorldScatterPrototypeVariant"
+          },
+          "default": null
+        },
+        "streamRadius": {
+          "description": "Distance from active viewer within which cells stream in on the client.",
+          "type": "number",
+          "default": 96
+        },
+        "thinFrom": {
+          "description": "Optional distance in metres where progressive-rank distance thinning begins.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
+        },
+        "thinTo": {
+          "description": "Optional distance in metres where density reaches zero (requires ThinFrom).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
+        },
+        "alignToSurface": {
+          "description": "Blend factor in [0, 1] aligning copy up axis with surface normal.",
+          "type": "number",
+          "default": 0
+        },
+        "randomYaw": {
+          "description": "Maximum random yaw range in degrees [0, 360].",
+          "type": "number",
+          "default": 360
+        },
+        "maxTiltDegrees": {
+          "description": "Maximum deterministic tilt from normal/up in degrees [0, 90].",
+          "type": "number",
+          "default": 0
+        },
+        "curvatureStep": {
+          "description": "Tap step in metres used when sampling CPU surface mean curvature.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
+        },
+        "stateTable": {
+          "description": "Optional keyed Int state row name storing sparse per-instance overrides (-1 harvested/removed, \u003E 0 variant override).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "maxPerCell": {
+          "description": "Hard ceiling on admitted instances per cell.",
+          "type": "integer",
+          "default": 256
+        }
+      },
+      "required": [
+        "minSpacing"
+      ],
+      "additionalProperties": false,
+      "title": "WorldPlacementScatter"
+    },
     "WorldPlacement": {
       "description": "One placement instance row \u2014 a creation asset stamped into the world by reference: transform \u002B facets as data, addressed by its stable Id. A placement whose creation carries timeline frames is animated: it replays client-side on the render clock through the reserved dynamic-transform pool (distribution/mirror facets are static-stamp-only and reject on an animated row). A placement carrying an Inhabit facet is a live population body rather than furniture (see WorldPlacementInhabit); its declared creation eyes derive WorldCamera feeds and its declared faces derive screens (both at the delivery boundary, never written to the document).",
       "type": "object",
@@ -11332,6 +11742,11 @@
         "detailEffect": {
           "$ref": "#/$defs/WorldFormEffect",
           "description": "The surface effect its descendants play through a change in their scale.",
+          "default": null
+        },
+        "scatter": {
+          "$ref": "#/$defs/WorldPlacementScatter",
+          "description": "On-demand procedural scatter configuration; streams visual copies and collision cells from seed.",
           "default": null
         }
       },
@@ -13602,7 +14017,7 @@
       }
     },
     "ShapeDomainOpJitter": {
-      "description": "Stochastic lattice fold \u2014 Jitter: a repeat whose every cell displaces, tumbles and recolours its copy by a hash of the cell. Render only: a hashed copy per cell has no rigid-copy expansion, so a solid placement carrying one is refused by name at validation.",
+      "description": "Stochastic lattice fold \u2014 Jitter: a repeat whose every cell displaces, tumbles and recolours its copy by a hash of the cell. When Limit is bounded within the expansion copy budget it expands to exact rigid copies; larger limits and unbounded lattices collide through field-backed SdfJitterContactField.",
       "properties": {
         "$type": {
           "const": "jitter"
@@ -13648,6 +14063,15 @@
           "$ref": "#/$defs/DocumentVector3",
           "description": "The point the lattice folds around, creation units (null = the creation origin).",
           "default": null
+        },
+        "limit": {
+          "$ref": "#/$defs/DocumentVector3",
+          "description": "Optional per-axis repeat-cell limit in whole numbers [0, 1024]; absent leaves the lattice unbounded.",
+          "default": null
+        },
+        "isUnbounded": {
+          "description": "Whether the jitter lattice has no finite cell limit.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -14976,7 +15400,8 @@
         "UniformRange",
         "WeightedNumeric",
         "StreamDraw",
-        "SymmetryOrbit"
+        "SymmetryOrbit",
+        "UniformPlane"
       ],
       "title": "GeneratorSource",
       "x-enumDescriptions": {
@@ -14984,7 +15409,8 @@
         "UniformRange": "One draw over the closed integer range [RangeMin, RangeMax] \u2014 reads only those two fields, writes an int or fixed value. The shared Maths rejection sampler makes every accepted value equally likely. The cursor counts all raw words, including rejected words. A result attempts at most MaxBoundedAttempts words, then refuses without a biased fallback.",
         "WeightedNumeric": "One alias-table draw over Weighted\u0027s numeric outcomes \u2014 reads that field and Mode, writes an int or fixed value. Each outcome\u0027s probability is exactly its weight over the total. A draw takes two advances, plus the raw words of one exact wide draw on the one word in 2\u00B3\u00B2 that lands on a column\u0027s threshold; the result reports the advances consumed, and the Markov walk pays the same per token. Under an exhausting mode the outcomes are drawn through the site\u0027s one DrawnMasks mask, which is the numeric shuffle bag.",
         "StreamDraw": "One raw, unshaped 32-bit draw off the site\u0027s own stream \u2014 no range, no weights \u2014 widened into the target\u0027s raw value as-is. One fixed-cost advance per draw. The unshaped-entropy primitive: no distribution is applied.",
-        "SymmetryOrbit": "One uniform draw over an orbit of the symmetry lattice: the thirty nodes of Ring, or the nodes Node visits under Word (the lattice\u0027s own cycle when none is authored, so the node\u0027s ring) \u2014 reads those fields and Mode, writes the node index in the site\u0027s displayed unit (a fixed site stores node.0, the phase a cycle trait reads). The units are the orbit\u0027s nodes in walk order, equally weighted, drawn under an exhausting mode through the site\u0027s one DrawnMasks mask exactly as a weighted numeric source is; two advances per draw, plus the rare exact wide draw a weighted numeric source takes."
+        "SymmetryOrbit": "One uniform draw over an orbit of the symmetry lattice: the thirty nodes of Ring, or the nodes Node visits under Word (the lattice\u0027s own cycle when none is authored, so the node\u0027s ring) \u2014 reads those fields and Mode, writes the node index in the site\u0027s displayed unit (a fixed site stores node.0, the phase a cycle trait reads). The units are the orbit\u0027s nodes in walk order, equally weighted, drawn under an exhausting mode through the site\u0027s one DrawnMasks mask exactly as a weighted numeric source is; two advances per draw, plus the rare exact wide draw a weighted numeric source takes.",
+        "UniformPlane": "One two-dimensional point over the closed integer square [RangeMin, RangeMax]\u00B2, packed as an IntPair (read with pairX and pairY). Under WithReplacement it draws two independent uniform coordinates; under LowDiscrepancy it samples R2; under Stratified it samples the two-dimensional (0, m, 2)-net via SamplePlane and StratifiedShuffle."
       }
     },
     "GeneratorAlternative": {
@@ -15053,13 +15479,17 @@
       "enum": [
         "WithReplacement",
         "WithoutReplacement",
-        "RestartOnExhaustion"
+        "RestartOnExhaustion",
+        "LowDiscrepancy",
+        "Stratified"
       ],
       "title": "GeneratorMode",
       "x-enumDescriptions": {
         "WithReplacement": "Every sample leaves the entry set unchanged \u2014 the ordinary weighted draw.",
         "WithoutReplacement": "Each entry may be drawn at most once per pass; a set whose entries are all drawn refuses the whole emission by name (never a silent stall, never a re-draw).",
-        "RestartOnExhaustion": "Each entry may be drawn at most once per pass; a set whose entries are all drawn clears its mask and draws again from the full set, deterministically, in the same emission \u2014 the shuffle bag."
+        "RestartOnExhaustion": "Each entry may be drawn at most once per pass; a set whose entries are all drawn clears its mask and draws again from the full set, deterministically, in the same emission \u2014 the shuffle bag.",
+        "LowDiscrepancy": "Draws follow the deterministic low-discrepancy additive recurrence (R1 in one dimension, R2 in two dimensions), seeded from the site\u0027s seed and indexed by its persisted DrawCursor (one advance per draw, no drawn masks). By the Three-Distance Theorem, every weighted outcome or subinterval of probability p is hit with bounded gaps, eliminating long dry streaks while keeping exact marginal proportions.",
+        "Stratified": "Draws follow the base-two Sobol digital (0, m, 2)-net (DigitalNetSampler) re-indexed by StratifiedShuffle with a site-derived digital shift, indexed by the site\u0027s persisted DrawCursor (one advance per draw, no drawn masks). Every aligned dyadic block of 2^m draws places exactly one point in every dyadic stratum of measure 2^-m."
       }
     },
     "GeneratorWeightedNumeric": {
