@@ -2760,12 +2760,17 @@ public static partial class WorldDefinitionValidator {
         }
 
         if (scatter.Program is { } programDefinition) {
-            if (!FixedSpatialProgram.TryCompile(definition: programDefinition, program: out var compiledProgram, reason: out var programReason)) {
-                errors.Add(item: $"{path}.program: {programReason}");
-            } else {
+            SdfSpatialProgram? compiledProgram = null;
+
+            try {
+                compiledProgram = SdfSpatialProgram.Of(definition: programDefinition);
+            } catch (SdfShadeException programError) {
+                errors.Add(item: $"{path}.program: {programError.Message}");
+            }
+            if (compiledProgram is not null) {
                 var regions = definition.FieldRegions;
 
-                foreach (var (regionName, columnName) in compiledProgram!.ReferencedFields) {
+                foreach (var (regionName, columnName) in compiledProgram.Fields.Select(selector: SdfSpatialProgram.SplitField)) {
                     var found = false;
 
                     foreach (var region in regions) {

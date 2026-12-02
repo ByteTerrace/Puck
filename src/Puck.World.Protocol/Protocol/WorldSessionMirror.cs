@@ -385,6 +385,9 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldInh
         public bool ReadRow(int ordinal, bool target, ulong tick, ulong engineTick, Span<double> elements, out WorldStateMotion motion) {
             lock (owner.m_followGate) { return owner.m_stateView.ReadRow(elements: elements, engineTick: engineTick, motion: out motion, ordinal: ordinal, target: target, tick: tick); }
         }
+        public ulong RowVersion(int ordinal) {
+            lock (owner.m_followGate) { return owner.m_stateView.RowVersion(ordinal: ordinal); }
+        }
     }
 
     private void PublishObservedState(ulong tick, ulong engineTick, bool completedSnapshot = false) {

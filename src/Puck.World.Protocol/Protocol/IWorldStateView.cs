@@ -50,6 +50,12 @@ public interface IWorldStateView {
     /// still moves, in which case the last moving cell's motion.</param>
     /// <returns><see langword="true"/> when any element changed.</returns>
     bool ReadRow(int ordinal, bool target, ulong tick, ulong engineTick, Span<double> elements, out WorldStateMotion motion);
+    /// <summary>Returns a resolved row's version: a value that moves whenever the row's stored content may have changed,
+    /// so a reader that derived something from the row derives it again only when the version moved. A row's eased or
+    /// advancing reads move without it.</summary>
+    /// <param name="ordinal">The row's state catalog ordinal.</param>
+    /// <returns>The version; zero for an ordinal the installed layout does not hold.</returns>
+    ulong RowVersion(int ordinal);
 }
 /// <summary>How a cell's read value moves between ticks with no write to its stored value.</summary>
 public enum WorldStateMotion : byte {

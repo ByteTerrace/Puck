@@ -26,6 +26,8 @@ namespace Puck.World.Client;
 /// </summary>
 public sealed class WorldDocumentStateView : IWorldStateView {
     private StateArena m_arena = null!;
+    // How many times the shaped document's state section moved, each a rebuild or reload of the arena's rows.
+    private ulong m_sectionMoves;
 
     private readonly Func<WorldDefinition> m_definition;
     // The store a delivered document's values are bound to, and the document Adopt last bound to it; both null for a
@@ -281,6 +283,15 @@ public sealed class WorldDocumentStateView : IWorldStateView {
         }
         sample = new WorldStateSample(Value: value, Min: row.Min, Max: row.Max, Motion: motion);
         return true;
+    }
+    /// <inheritdoc/>
+    /// <remarks>The arena's own row version, folded with how many times the view's state section moved, since a
+    /// rebuilt or reloaded arena restarts its versions.</remarks>
+    public ulong RowVersion(int ordinal) {
+        _ = Shape();
+        return ((((uint)ordinal) < ((uint)m_arena.Rows.Count))
+            ? InvertibleBitMix.Mix64(value: unchecked(m_arena.RowVersion(rowOrdinal: ordinal) + (m_sectionMoves * SplitMix64.GoldenGamma)))
+            : 0UL);
     }
     /// <inheritdoc/>
     public bool ReadRow(int ordinal, bool target, ulong tick, ulong engineTick, Span<double> elements, out WorldStateMotion motion) {
@@ -607,6 +618,9 @@ public sealed class WorldDocumentStateView : IWorldStateView {
         // A section of the same shape whose rows are the instances the arena last loaded except for some (a replica
         // document disclosed again after its frame moved) reloads only those rows, as the authority's own store does
         // (WorldServer.SyncArenaValues).
+        if ((m_shaped is null) || !ReferenceEquals(objA: document.StateRaw, objB: m_shaped.StateRaw) || !ReferenceEquals(objA: document.StateCatalog, objB: m_shaped.StateCatalog)) {
+            m_sectionMoves++;
+        }
         if (
             (m_shaped is not { } shaped) ||
             ((!ReferenceEquals(objA: document.StateRaw, objB: shaped.StateRaw) || !ReferenceEquals(objA: document.StateCatalog, objB: shaped.StateCatalog)) &&

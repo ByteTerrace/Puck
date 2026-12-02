@@ -434,6 +434,7 @@ public sealed partial class SdfShadeProgram {
             }
             var info = (SdfShadeOps.Table.FirstOrDefault(predicate: o => (o.Name == expression.Op))
                 ?? throw new SdfShadeException(code: "PUCK126", message: $"Unknown shade operation '{expression.Op}'."));
+            if (!info.Evaluators.HasFlag(flag: SdfShadeEvaluators.Presentation)) { Fail(code: "PUCK126", message: $"'{info.Name}' is a spatial operation: a placement program reads it, a shade program cannot."); }
             var args = (expression.Arguments ?? []).Select(selector: a => Lower(depth: (depth + 1), expression: a, phase: phase)).ToArray();
 
             if (args.Length != info.Arity) { Fail(code: "PUCK127", message: $"'{info.Name}' takes {info.Arity} operands."); }

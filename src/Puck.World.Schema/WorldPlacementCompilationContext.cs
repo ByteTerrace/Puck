@@ -2,7 +2,6 @@ using System.Collections;
 using System.Numerics;
 using Puck.Abstractions;
 using Puck.Maths;
-using Puck.Physics;
 using Puck.SignedDistance;
 using Puck.SignedDistance.Queries;
 using Puck.World.Authoring;
@@ -241,27 +240,30 @@ public static partial class WorldPlacementStamp {
             field = new SdfFieldEvaluator(program: builder.Build()); entry.Inputs = inputs; entry.Field = field;
             WorldBootWork.Count(kind: WorldBootWork.SurfaceFields); return field;
         }
+        // The ground field a row's surface policy projects onto, compiled once per set of target stamps; null when the row
+        // has no valid descriptor or no target emits contact.
+        public SdfFieldEvaluator? GroundOf(WorldPlacement row) {
+            if ((row.Surface is not { } surface) || !TryDescriptor(descriptor: out var descriptor, reason: out _, row: row) || (descriptor is null)) { return null; }
+            return GroundField(inputs: InputsOf(descriptor: descriptor), surface: surface);
+        }
         private static void Project(WorldPlacement row, WorldPlacementSurface policy, SdfFieldEvaluator field,
             ref FixedCreationStampInstance[] instances, out int[] ordinals) {
             var accepted = new List<FixedCreationStampInstance>(capacity: instances.Length);
             var indices = new List<int>(capacity: instances.Length);
-            var direction = FixedVector3.FromVector3(value: policy.Direction).Normalize();
-            var offset = FixedVector3.FromVector3(value: policy.FromOffset);
-            var reach = FixedQ4816.FromDouble(value: policy.Reach); var embed = FixedQ4816.FromDouble(value: policy.Offset);
-            var minFacing = FixedQ4816.FromDouble(value: policy.MinFacing);
+            var projection = new WorldSurfaceProjection(policy: policy);
             FixedVector3? previousOrigin = null; var passed = false; var root = FixedVector3.Zero;
 
             for (var i = 0; (i < instances.Length); i++) {
                 var instance = instances[i]; WorldBootWork.Count(kind: WorldBootWork.SurfaceCandidates);
                 if (previousOrigin != instance.Origin) {
                     previousOrigin = instance.Origin; WorldBootWork.Count(kind: WorldBootWork.SurfaceRays);
-                    passed = FixedSurfaceQuery.TryRaycast(field, field, (instance.Origin + offset), direction, reach,
-                        SurfaceNormalBackoff, out var hit, out var sampledNormal, requireExact: true);
-                    if (sampledNormal) { WorldBootWork.Count(kind: WorldBootWork.SurfaceNormals); }
-                    if (passed && (FixedVector3.Dot(left: hit.Normal, right: -direction) < minFacing)) {
-                        WorldBootWork.Count(kind: WorldBootWork.SurfaceSlopeRejected); passed = false;
+                    var outcome = projection.Project(field: field, origin: instance.Origin, facing: -projection.Direction, hit: out var hit);
+                    passed = (outcome == WorldSurfaceProjectionOutcome.Landed);
+                    if (outcome != WorldSurfaceProjectionOutcome.Missed) { WorldBootWork.Count(kind: WorldBootWork.SurfaceNormals); }
+                    if (outcome == WorldSurfaceProjectionOutcome.TooSteep) {
+                        WorldBootWork.Count(kind: WorldBootWork.SurfaceSlopeRejected);
                     } else if (!passed) { WorldBootWork.Count(kind: WorldBootWork.SurfaceMissed); }
-                    if (passed) { root = (hit.Point + (hit.Normal * embed)); }
+                    if (passed) { root = projection.Root(hit: in hit); }
                 }
                 if (!passed) {
                     if (policy.RequireHit) { throw new InvalidOperationException(message: $"placement '{row.Id}' surface rejected candidate {i}."); }

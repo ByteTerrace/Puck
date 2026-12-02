@@ -422,7 +422,7 @@ function terrainBandMaskWith(band, slope, altitude, curvature, breakupValue, jit
     band.curvatureWidth
   ) : 1)
 
-// Evaluates one `terrainBand` mask in [0, 1] identically across `shade` and `spatial` scatter programs.
+// Evaluates one `terrainBand` mask in [0, 1]: one shade expression, read by a ground's shading and a scatter program alike.
 function terrainBandMask(band, slope, altitude, curvature, position, breakup = terrainBreakup, footprint = 0) = terrainBandMaskWith(
   band,
   slope,

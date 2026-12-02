@@ -33,17 +33,17 @@ function rockScatterProgram() = {
     terrainBandScatterDensity(rockBand, breakup: scatterBreakup),
     terrainBandScatterDensity(ridgeBand, breakup: scatterBreakup) * 0.85
   )
-  scale: 0.78 + 0.48 * hash01(sample.cellId)
-  materialOffset: floor(hash01(sample.cellId, uint(3), sample.seed) * 2)
+  scale: 0.78 + 0.48 * scatterRandom(1)
+  materialOffset: floor(scatterRandom(3) * 2)
 }
 
 function moistTuftProgram() = {
   density: terrainBandScatterDensity(turfBand, breakup: scatterBreakup) *
     smoothstep(0.32, 0.78, field("moisture", surface.position)) *
     (0.65 + 0.35 * step(surface.curvature, 0.05))
-  scale: 0.75 + 0.5 * hash01(sample.cellId)
-  yaw: hash01(sample.cellId, uint(7), sample.seed) * 360
-  materialOffset: floor(hash01(sample.cellId, uint(11), sample.seed) * 2)
+  scale: 0.75 + 0.5 * scatterRandom(1)
+  yaw: scatterRandom(7) * 360
+  materialOffset: floor(scatterRandom(11) * 2)
 }
 
 state {
@@ -250,7 +250,7 @@ placements {
   }
   placement "scatter-rocks" {
     prototype: "rock-boulder"
-    position [0, 0, 0]
+    position [68, 0, -41]
     solid
     grip {
       holdable: true
@@ -263,7 +263,7 @@ placements {
       minFacing: 0.25
     }
     groundScatter(
-      bounds: scatterBounds([-38, -4, -62], [174, 16, -20]),
+      bounds: scatterBounds([-106, -4, -21], [106, 16, 21]),
       minSpacing: 3.8,
       cellSize: 24,
       streamRadius: 68,
@@ -277,9 +277,11 @@ placements {
       program: rockScatterProgram()
     )
   }
+  // Turned, so the placement frame is proven: its bounds and cells are the placement's own, and the turn turns them.
   placement "scatter-tufts" {
     prototype: "tuft-cluster"
-    position [0, 0, 0]
+    position [-17, 0, -40]
+    yawDegrees: 25
     surface {
       targets ["scatter-ground"]
       fromOffset [0, 25, 0]
@@ -288,7 +290,7 @@ placements {
       minFacing: 0.65
     }
     groundScatter(
-      bounds: scatterBounds([-38, -4, -62], [174, 16, -20]),
+      bounds: scatterBounds([-24, -4, -18], [64, 16, 18]),
       minSpacing: 1.5,
       cellSize: 16,
       streamRadius: 56,

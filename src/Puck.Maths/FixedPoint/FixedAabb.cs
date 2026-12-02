@@ -113,6 +113,22 @@ public readonly record struct FixedAabb(FixedVector3 Minimum, FixedVector3 Maxim
     /// <param name="inner">The box to test, not empty.</param>
     /// <returns><see langword="true"/> when both of <paramref name="inner"/>'s corners lie in this box.</returns>
     public bool Contains(in FixedAabb inner) => (Contains(point: inner.Minimum) && Contains(point: inner.Maximum));
+    /// <summary>Returns the distance from the closed box to a point.</summary>
+    /// <param name="point">The point.</param>
+    /// <returns>The Euclidean distance to the nearest point of the box, in metres; zero inside it.</returns>
+    public FixedQ4816 DistanceTo(FixedVector3 point) => new FixedVector3(
+        X: FixedQ4816.Max(x: FixedQ4816.Zero, y: FixedQ4816.Max(x: (Minimum.X - point.X), y: (point.X - Maximum.X))),
+        Y: FixedQ4816.Max(x: FixedQ4816.Zero, y: FixedQ4816.Max(x: (Minimum.Y - point.Y), y: (point.Y - Maximum.Y))),
+        Z: FixedQ4816.Max(x: FixedQ4816.Zero, y: FixedQ4816.Max(x: (Minimum.Z - point.Z), y: (point.Z - Maximum.Z)))
+    ).Length;
+    /// <summary>Returns the distance between two closed boxes.</summary>
+    /// <param name="other">The other box.</param>
+    /// <returns>The Euclidean distance between their nearest points, in metres; zero where they overlap or touch.</returns>
+    public FixedQ4816 DistanceTo(in FixedAabb other) => new FixedVector3(
+        X: FixedQ4816.Max(x: FixedQ4816.Zero, y: FixedQ4816.Max(x: (other.Minimum.X - Maximum.X), y: (Minimum.X - other.Maximum.X))),
+        Y: FixedQ4816.Max(x: FixedQ4816.Zero, y: FixedQ4816.Max(x: (other.Minimum.Y - Maximum.Y), y: (Minimum.Y - other.Maximum.Y))),
+        Z: FixedQ4816.Max(x: FixedQ4816.Zero, y: FixedQ4816.Max(x: (other.Minimum.Z - Maximum.Z), y: (Minimum.Z - other.Maximum.Z)))
+    ).Length;
     /// <summary>Returns the smallest box holding this box and another.</summary>
     /// <param name="other">The other box; <see cref="Empty"/> leaves this box unchanged.</param>
     /// <returns>The componentwise least minimum and greatest maximum, exact.</returns>

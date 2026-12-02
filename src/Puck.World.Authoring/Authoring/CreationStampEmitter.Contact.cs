@@ -60,6 +60,40 @@ public static partial class CreationStampEmitter {
         if (scoped && relieved) { EmitNoise(builder: builder, noise: document.Noise!, transform: transform); }
         if (scoped) { _ = builder.PopField(); }
     }
+    /// <summary>Returns the radius, about the creation's origin at unit scale, that holds both its drawn shape and its
+    /// contact: the render reach, every contact primitive's dilated box and every field-backed jitter shape's box, so a
+    /// bound built from it holds whichever of the two a reader meets.</summary>
+    /// <param name="document">The creation.</param>
+    /// <param name="margin">The contact dilation, in metres.</param>
+    /// <returns>The radius, in metres; <see cref="FixedQ4816.MaxValue"/> when any part has no finite bound.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="document"/> is <see langword="null"/>.</exception>
+    public static FixedQ4816 ContactReach(CreationDocument document, float margin) {
+        ArgumentNullException.ThrowIfNull(argument: document);
+        var render = RenderReach(document: document, fontFor: null, scale: 1f);
+
+        if (!float.IsFinite(f: render) || (render >= SdfBoundAlgebra.Unbounded)) { return FixedQ4816.MaxValue; }
+        var dilation = FixedQ4816.Max(x: FixedQ4816.Zero, y: FixedQ4816.FromDouble(value: margin));
+        var reach = (FixedQ4816.FromDouble(value: render) + dilation);
+        var unbounded = false;
+        var identity = new FixedCreationStampTransform(Origin: FixedVector3.Zero, ReflectionNormal: null, Rotation: FixedQuaternion.Identity, Scale: FixedQ4816.One);
+        var hasJitter = HasFieldBackedJitter(document: document);
+
+        VisitFixedPrimitiveCopies(document: document, omitFieldBackedJitter: hasJitter, transform: identity, visitor: copy => {
+            if (copy.Shape.Type == SdfSolidPrimitive.Plane) {
+                unbounded = true;
+                return;
+            }
+            var half = (copy.HalfExtents + new FixedVector3(X: dilation, Y: dilation, Z: dilation));
+
+            reach = FixedQ4816.Max(x: reach, y: (copy.Center.Length + half.Length));
+        });
+        if (hasJitter) {
+            GetFieldBackedJitterBounds(document: document, margin: margin, transform: identity, unbounded: out var jitterUnbounded, worldBounds: out var box);
+            unbounded |= jitterUnbounded;
+            if (!box.IsEmpty) { reach = FixedQ4816.Max(x: reach, y: FixedVector3.Max(left: FixedVector3.Abs(value: box.Minimum), right: FixedVector3.Abs(value: box.Maximum)).Length); }
+        }
+        return (unbounded ? FixedQ4816.MaxValue : reach);
+    }
     /// <summary>Computes the conservative world bounds of field-backed jitter shapes in <paramref name="document"/>
     /// under <paramref name="transform"/> without building inner programs.</summary>
     public static void GetFieldBackedJitterBounds(
