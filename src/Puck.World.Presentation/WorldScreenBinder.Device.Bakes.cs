@@ -24,7 +24,7 @@ public sealed partial class WorldScreenBinder : IWorldBakeReadiness {
         (Presenter is { } presenter) &&
         ((presenter.Composed.Frames - mark) >= SdfMeshTier.SettleFrames) &&
         !presenter.Composed.Building &&
-        !m_stamps.Rigid.HasPendingProceduralCells &&
+        !m_stamps.Rigid.HasPendingScatterCells &&
         (ViewHost is { MeshPathBake: { StillPending: false, DetailSettled: true } bake }) &&
         ReferenceEquals(objA: bake.Program, objB: presenter.Composed.Program) &&
         !ViewsBake()
@@ -72,8 +72,8 @@ public sealed partial class WorldScreenBinder : IWorldBakeReadiness {
         if ((names.Count == 0) && !world.MeshPathBake.DetailSettled) {
             return $"the world's meshes are still moving to the detail their demand asks ({Reasons(bake: world.MeshPathBake)}): {world.MeshPathBake.Describe()}";
         }
-        if ((names.Count == 0) && m_stamps.Rigid.HasPendingProceduralCells) {
-            return "procedural scatter cells pending";
+        if ((names.Count == 0) && m_stamps.Rigid.HasPendingScatterCells) {
+            return "scatter cells pending";
         }
 
         return $"still baking: {string.Join(separator: ", ", values: names)}";
@@ -116,8 +116,8 @@ public sealed partial class WorldScreenBinder : IWorldBakeReadiness {
         foreach (var entry in InfinityEntries()) {
             if ((entry.Residency is { } residency) && Bakes(bake: residency.MeshPathBake)) { return $"{residency.Name} baking"; }
         }
-        if (m_stamps.Rigid.HasPendingProceduralCells) {
-            return "procedural scatter cells pending";
+        if (m_stamps.Rigid.HasPendingScatterCells) {
+            return "scatter cells pending";
         }
         return null;
     }

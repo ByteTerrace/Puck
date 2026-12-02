@@ -2420,8 +2420,12 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         // A view clock measures the frame's first view: one environment resolves the frame, so seats sharing a split
         // screen share it.
         m_client.StateMirror.ViewPoint = ((m_frameViews.Count > 0) ? m_frameViews[0].Camera.Position : null);
-        if (m_client.StateMirror.ViewPoint is { } viewPoint) {
-            m_emitter.NoteProceduralViewer(viewerPosition: viewPoint);
+        if (m_frameViews.Count > 0) {
+            // Scatter streams around every view, so a split screen's second seat stands among its own cells.
+            Span<Vector3> viewers = stackalloc Vector3[Math.Min(val1: m_frameViews.Count, val2: PlayerRoster.MaxSlots)];
+
+            for (var view = 0; (view < viewers.Length); view++) { viewers[view] = m_frameViews[view].Camera.Position; }
+            m_emitter.NoteScatterViewers(viewers: viewers);
         }
 
         var lighting = m_environment.Resolve(

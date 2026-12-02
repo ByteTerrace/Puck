@@ -112,7 +112,12 @@ public sealed class WorldScatterFields {
     /// <summary>Compiles every field lattice a definition declares at its authored seed.</summary>
     /// <param name="definition">The world definition.</param>
     /// <returns>The lattices at their initial values.</returns>
-    public static WorldScatterFields Initial(WorldDefinition definition) {
+    public static WorldScatterFields Initial(WorldDefinition definition) => new(regions: Lattices(definition: definition));
+    /// <summary>Compiles every field lattice a definition declares at its authored seed, in
+    /// <see cref="WorldDefinition.FieldRegions"/> order, for an owner that restores delivered values into them.</summary>
+    /// <param name="definition">The world definition.</param>
+    /// <returns>The lattices with their region names.</returns>
+    public static (string Name, FieldLattice Lattice)[] Lattices(WorldDefinition definition) {
         ArgumentNullException.ThrowIfNull(argument: definition);
         var worldSeed = (definition.Generation?.WorldSeed ?? 0UL);
         var regions = new (string, FieldLattice)[definition.FieldRegions.Count];
@@ -122,7 +127,7 @@ public sealed class WorldScatterFields {
 
             regions[index] = (region.Name, new FieldLattice(input: region.CompileLatticeInput(program: definition.FieldPrograms[index]), worldSeed: worldSeed));
         }
-        return new WorldScatterFields(regions: regions);
+        return regions;
     }
     /// <summary>Returns a program's field reader over these lattices, its rows resolved once.</summary>
     /// <param name="program">The program.</param>

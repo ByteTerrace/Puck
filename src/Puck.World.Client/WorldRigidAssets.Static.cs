@@ -452,22 +452,15 @@ public sealed partial class WorldRigidAssets {
         }
         m_emittedTemplateVersion++;
         PlaceStaticCopies();
-        if (m_procedural.RefreshTemplates(resolveTemplate: ResolveProceduralTemplate, templateVersion: m_emittedTemplateVersion, viewerPosition: m_lastProceduralViewer)) {
+        // The emission moved every template's range, so scatter copies drawn from the old ranges are laid out again now.
+        if (m_scatter.LayOutTemplates(resolveTemplate: ResolveScatterTemplate, templateVersion: m_emittedTemplateVersion)) {
             SeatTail();
         }
     }
 
-    internal ProceduralTemplate? ResolveProceduralTemplate(string prototypeId) {
-        if (!m_staticVariants.TryGetValue(key: prototypeId, value: out var asset)) {
-            return null;
-        }
-
-        return new ProceduralTemplate(
-            MaxMaterialOffset: asset.MaxMaterialOffset,
-            Range: asset.Range,
-            UsesRootMaterialFrame: asset.Creation.LocalMaterials
-        );
-    }
+    private ScatterTemplate? ResolveScatterTemplate(string prototypeId) => (m_staticVariants.TryGetValue(key: prototypeId, value: out var asset)
+        ? new ScatterTemplate(MaxMaterialOffset: asset.MaxMaterialOffset, Range: asset.Range, UsesRootMaterialFrame: asset.Creation.LocalMaterials)
+        : null);
 
     /// <summary>Writes every static copy's row from the templates the latest emission wrote: its pose, its uniform world scale, and the template range it draws. An emission places them; a reconcile whose templates stand
     /// (<see cref="StaticTemplatesStand"/>) places them again, so a response that swaps a row between creations it keeps a
