@@ -1,0 +1,298 @@
+#nullable enable
+#pragma warning disable IDE0005 // MSBuild's build task compiles this source without implicit usings.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+
+namespace Puck;
+
+// Shared source: the state of a checkout's sources, read the same way by the build that stamps an executable with it
+// (build/PuckBuildTasks.cs, operation source-tree, written into the runtime configuration as Puck.SourceRevision and
+// Puck.SourceTree), by every test host's startup check (tests/Shared/BuildMatchesTree.cs), by the CLI and by Puck.Hosting's
+// reading provenance. Each assembly compiles its own internal copy, so the build task (classic framework facades), the
+// suites and the engine share one implementation without a project reference. It stays inside the classic framework's API.
+//
+// The tree's identity is HEAD plus a fingerprint of its uncommitted build inputs: every path `git status` reports as
+// modified, staged, deleted or untracked (ignored files are never inputs), with the bytes on disk, except the paths no
+// project compiles (Markdown, docs/, worlds/ and .claude/), which a World or a test reads at run time. An empty fingerprint
+// is a clean tree. Two equal identities mean the same build inputs; a build whose identity differs from its checkout's was
+// built from other sources than the ones the checkout now holds.
+internal static class SourceTreeStamp {
+    /// <summary>The runtime configuration key holding the commit an executable was built at.</summary>
+    public const string RevisionKey = "Puck.SourceRevision";
+    /// <summary>The runtime configuration key holding the fingerprint of the uncommitted build inputs it was built
+    /// with; empty for a clean tree.</summary>
+    public const string TreeKey = "Puck.SourceTree";
+
+    // The longest one git query may hold its caller.
+    private const int GitMilliseconds = 15000;
+    private static readonly char[] HexDigits = "0123456789abcdef".ToCharArray();
+
+    /// <summary>One path <c>git status</c> reports.</summary>
+    public sealed class Change {
+        /// <summary>Initializes a change.</summary>
+        public Change(string entry, string path, string content) {
+            Entry = entry;
+            Path = path;
+            Content = content;
+        }
+
+        /// <summary>The porcelain entry, <c>XY path</c>.</summary>
+        public string Entry { get; }
+        /// <summary>The path relative to the checkout, forward-slashed.</summary>
+        public string Path { get; }
+        /// <summary>The SHA-256 of the bytes on disk in lowercase hexadecimal, or <c>absent</c> for a deleted file.</summary>
+        public string Content { get; }
+    }
+
+    /// <summary>Finds the checkout holding a directory: the nearest directory at or above it with a <c>Puck.slnx</c> and
+    /// its own <c>.git</c> entry. A tree without its own git entry (a <c>git archive</c> extraction, even inside another
+    /// repository) has no commit to compare, so it is no checkout here.</summary>
+    /// <param name="start">The directory to start from.</param>
+    /// <returns>The checkout's root, or <see langword="null"/>.</returns>
+    public static string? CheckoutAbove(string start) {
+        for (var directory = new DirectoryInfo(start); (directory is not null); directory = directory.Parent) {
+            if (File.Exists(System.IO.Path.Combine(directory.FullName, "Puck.slnx"))) {
+                var git = System.IO.Path.Combine(directory.FullName, ".git");
+
+                return ((File.Exists(git) || Directory.Exists(git)) ? directory.FullName : null);
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Reads a checkout's HEAD and the fingerprint of its uncommitted build inputs.</summary>
+    /// <param name="checkout">The checkout's root.</param>
+    /// <param name="head">The HEAD commit, or empty on failure.</param>
+    /// <param name="tree">The fingerprint, empty for a clean tree.</param>
+    /// <param name="reason">Why git could not answer, or empty.</param>
+    /// <returns><see langword="true"/> when both were read.</returns>
+    public static bool TryRead(string checkout, out string head, out string tree, out string reason) {
+        tree = string.Empty;
+        if (!TryGit(checkout, new[] { "rev-parse", "--verify", "--quiet", "HEAD" }, out var stdout, out reason)) {
+            head = string.Empty;
+
+            return false;
+        }
+
+        head = stdout.Trim();
+        if (!TryGit(checkout, new[] { "--literal-pathspecs", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames" }, out var status, out reason)) {
+            return false;
+        }
+
+        try {
+            tree = Fingerprint(ReadChanges(checkout, status));
+        } catch (Exception exception) when ((exception is IOException) || (exception is UnauthorizedAccessException)) {
+            reason = ("could not read a changed file: " + exception.Message);
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>Turns <c>git status --porcelain=v1 -z --no-renames</c> output into its changes, each with the SHA-256 of
+    /// its bytes on disk, ordered by entry so the order git walked the tree in never matters.</summary>
+    /// <param name="checkout">The checkout the paths are relative to.</param>
+    /// <param name="status">The porcelain output.</param>
+    /// <returns>The changes.</returns>
+    /// <exception cref="IOException">A changed file exists but could not be read.</exception>
+    public static List<Change> ReadChanges(string checkout, string status) {
+        var entries = new List<string>();
+
+        foreach (var entry in status.Split(new[] { '\0' }, StringSplitOptions.RemoveEmptyEntries)) {
+            if (entry.Length > 3) { entries.Add(entry); }
+        }
+        entries.Sort(StringComparer.Ordinal);
+
+        var changes = new List<Change>(entries.Count);
+
+        foreach (var entry in entries) {
+            var path = entry.Substring(3);
+            string content;
+
+            try {
+                content = Sha256Hex(System.IO.Path.Combine(checkout, path));
+            } catch (Exception exception) when ((exception is FileNotFoundException) || (exception is DirectoryNotFoundException)) {
+                content = "absent";
+            }
+
+            changes.Add(new Change(entry, path, content));
+        }
+
+        return changes;
+    }
+
+    /// <summary>Whether a changed path is a build input: anything but Markdown, <c>docs/</c>, <c>worlds/</c> and
+    /// <c>.claude/</c>, which no project compiles.</summary>
+    /// <param name="path">The path relative to the checkout, forward-slashed.</param>
+    /// <returns><see langword="true"/> for a build input.</returns>
+    public static bool IsBuildInput(string path) => !(
+        path.EndsWith(".md", StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWith("docs/", StringComparison.Ordinal) ||
+        path.StartsWith("worlds/", StringComparison.Ordinal) ||
+        path.StartsWith(".claude/", StringComparison.Ordinal)
+    );
+
+    /// <summary>Fingerprints the build inputs among a tree's changes.</summary>
+    /// <param name="changes">The changes, as <see cref="ReadChanges"/> orders them.</param>
+    /// <returns>Sixteen lowercase hexadecimal digits, or empty when no build input changed.</returns>
+    public static string Fingerprint(IEnumerable<Change> changes) {
+        using var hash = SHA256.Create();
+        var text = new StringBuilder();
+
+        foreach (var change in changes) {
+            if (IsBuildInput(change.Path)) { text.Append(change.Entry).Append('\0').Append(change.Content).Append('\0'); }
+        }
+        if (text.Length == 0) { return string.Empty; }
+
+        return Hex(hash.ComputeHash(Encoding.UTF8.GetBytes(text.ToString())), 8);
+    }
+
+    /// <summary>Spells a tree identity: the commit's first twelve digits, then <c>clean</c> or <c>dirty:&lt;fingerprint&gt;</c>.</summary>
+    /// <param name="revision">The commit, or <see langword="null"/> when unknown.</param>
+    /// <param name="tree">The fingerprint, empty for a clean tree.</param>
+    /// <returns>The spelling; <c>unknown</c> without a commit.</returns>
+    public static string Describe(string? revision, string? tree) {
+        if (string.IsNullOrEmpty(revision)) { return "unknown"; }
+
+        var commit = ((revision!.Length > 12) ? revision.Substring(0, 12) : revision);
+
+        return (string.IsNullOrEmpty(tree) ? (commit + " clean") : (commit + " dirty:" + tree));
+    }
+
+    /// <summary>Compares the tree a build was made from with the tree a checkout holds now.</summary>
+    /// <param name="builtRevision">The commit the build recorded, or <see langword="null"/> when it recorded none.</param>
+    /// <param name="builtTree">The fingerprint the build recorded.</param>
+    /// <param name="head">The checkout's HEAD.</param>
+    /// <param name="tree">The checkout's fingerprint.</param>
+    /// <returns>The refusal's text, <c>binaries built at X, tree at Y</c>, or <see langword="null"/> when they match or the
+    /// build recorded nothing to compare.</returns>
+    public static string? Mismatch(string? builtRevision, string? builtTree, string head, string tree) {
+        if (string.IsNullOrEmpty(builtRevision) || string.IsNullOrEmpty(head)) { return null; }
+        if (string.Equals(builtRevision, head, StringComparison.OrdinalIgnoreCase) && string.Equals((builtTree ?? string.Empty), tree, StringComparison.Ordinal)) { return null; }
+
+        return ("binaries built at " + Describe(builtRevision, builtTree) + ", tree at " + Describe(head, tree) + ": these binaries were built from other sources than the checkout holds, so what they run is not this tree's code. Build again (an unchanged project compiles nothing) and rerun.");
+    }
+
+    /// <summary>Resolves the integration branch: the branch the main checkout holds, which by the repository's convention
+    /// tracks the integration branch while lanes work in linked worktrees.</summary>
+    /// <param name="checkout">Any worktree of the repository.</param>
+    /// <param name="branch">The branch's short name, or empty.</param>
+    /// <returns><see langword="true"/> when resolved.</returns>
+    public static bool TryResolveIntegrationBranch(string checkout, out string branch) {
+        branch = string.Empty;
+        if (!TryGit(checkout, new[] { "rev-parse", "--path-format=absolute", "--git-common-dir" }, out var common, out _)) { return false; }
+
+        var main = System.IO.Path.GetDirectoryName(common.Trim().TrimEnd('/', '\\'));
+
+        if (string.IsNullOrEmpty(main) || !TryGit(main!, new[] { "symbolic-ref", "--short", "-q", "HEAD" }, out var name, out _)) { return false; }
+        branch = name.Trim();
+
+        return (branch.Length != 0);
+    }
+
+    /// <summary>Counts the commits a checkout's HEAD lacks from the integration branch: its remote-tracking ref on
+    /// <c>origin</c> when one exists, else the local branch.</summary>
+    /// <param name="checkout">The checkout.</param>
+    /// <param name="against">The ref counted against, or empty.</param>
+    /// <returns>The commits behind, or <see langword="null"/> when git cannot say.</returns>
+    public static int? BehindIntegration(string checkout, out string against) {
+        against = string.Empty;
+        if (!TryResolveIntegrationBranch(checkout, out var branch)) { return null; }
+
+        var remote = ("origin/" + branch);
+
+        against = (TryGit(checkout, new[] { "rev-parse", "--verify", "--quiet", ("refs/remotes/" + remote) }, out _, out _) ? remote : branch);
+        if (!TryGit(checkout, new[] { "rev-list", "--count", ("HEAD.." + against) }, out var count, out _)) { return null; }
+
+        return (int.TryParse(count.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var behind) ? behind : null);
+    }
+
+    /// <summary>Hashes a file's bytes.</summary>
+    /// <param name="path">The file.</param>
+    /// <returns>The SHA-256 in lowercase hexadecimal.</returns>
+    public static string Sha256Hex(string path) {
+        using var stream = File.OpenRead(path);
+        using var hash = SHA256.Create();
+
+        return Hex(hash.ComputeHash(stream), 32);
+    }
+
+    private static string Hex(byte[] bytes, int count) {
+        var text = new char[(count * 2)];
+
+        for (var index = 0; (index < count); index++) {
+            text[(index * 2)] = HexDigits[(bytes[index] >> 4)];
+            text[((index * 2) + 1)] = HexDigits[(bytes[index] & 0xF)];
+        }
+
+        return new string(text);
+    }
+
+    // Runs one read-only git query in the checkout: no optional locks (a status never rewrites the index another process
+    // may hold), no standard input, both streams read as git writes them, and a bound past which git is killed.
+    private static bool TryGit(string checkout, string[] arguments, out string stdout, out string reason) {
+        stdout = string.Empty;
+        var start = new ProcessStartInfo("git") {
+            CreateNoWindow = true,
+            RedirectStandardError = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            StandardErrorEncoding = Encoding.UTF8,
+            StandardOutputEncoding = Encoding.UTF8,
+            UseShellExecute = false,
+            WorkingDirectory = checkout,
+        };
+        var line = new StringBuilder("--no-optional-locks -c core.fsmonitor=false -c maintenance.auto=false");
+
+        foreach (var argument in arguments) { line.Append(' ').Append('"').Append(argument).Append('"'); }
+        start.Arguments = line.ToString();
+
+        Process? process;
+
+        try {
+            process = Process.Start(start);
+        } catch (Exception exception) when ((exception is System.ComponentModel.Win32Exception) || (exception is InvalidOperationException)) {
+            reason = ("git could not start: " + exception.Message);
+
+            return false;
+        }
+        if (process is null) {
+            reason = "git could not start.";
+
+            return false;
+        }
+
+        using (process) {
+            process.StandardInput.Close();
+
+            var error = process.StandardError.ReadToEndAsync();
+            var output = process.StandardOutput.ReadToEndAsync();
+
+            if (!process.WaitForExit(GitMilliseconds)) {
+                try { process.Kill(); } catch (InvalidOperationException) { }
+                reason = ("git " + arguments[0] + " did not answer within " + (GitMilliseconds / 1000) + " s.");
+
+                return false;
+            }
+
+            stdout = output.GetAwaiter().GetResult();
+            var stderr = error.GetAwaiter().GetResult();
+
+            if (process.ExitCode != 0) {
+                reason = ("git " + arguments[0] + " exited " + process.ExitCode + ": " + stderr.Trim());
+
+                return false;
+            }
+        }
+
+        reason = string.Empty;
+
+        return true;
+    }
+}

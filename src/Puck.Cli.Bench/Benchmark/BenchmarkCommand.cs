@@ -120,14 +120,16 @@ public static partial class BenchmarkCommand {
             Each run also records the machine it ran on: the adapter's clocks, power, utilization, performance state and clock
             events sampled through every chapter (`adapter`), and the CPU every process outside the run's own tree used, the
             programs that used most, and any other World or lease holder seen (`machine`). A run whose other processes used more
-            than {HostCompetitionRecorder.DisturbedShare:P0} of the machine's CPU or {HostCompetitionRecorder.DisturbedCores:0} core, that shared the machine with another World, or whose adapter's clock sat
+            than {Puck.Hosting.ForeignLoad.DisturbedShare:P0} of the machine's CPU or {Puck.Hosting.ForeignLoad.DisturbedCores:0} core, that shared the machine with another World, or whose adapter's clock sat
             under {AdapterTelemetrySummary.HeldClockFraction:P0} of its ceiling while loaded and not power or thermal limited, is DISTURBED: it is named in the summary
             line, stored as `conditions` in report.json and `machine.verdict` of the run, and its timings are not a verdict on the build.
-            --against compares each run with the run of the same name and backend in an earlier report, and `puck benchmark
-            compare` compares two reports. A comparison is refused, by name, for another route, unlike conditions (the verb's,
-            and the World's own: its table, adapter, window, topology and overlay), a run that began in lockstep, a disturbed run,
-            or a metric one report lacks; a chapter that is off course, disturbed, unfinished or missing is unavailable and
-            nothing of it is compared; a chapter whose program changed is described and not compared. Exit 0: compared. Exit 1:
+            --against compares each run's counts with the run of the same name and backend in an earlier report, and `puck
+            benchmark compare` compares two reports' counts; timings are compared only by `puck measure`, over interleaved
+            pairs. A comparison is refused, by name, for another route, unlike conditions (the verb's, the World's own: its
+            table, adapter, window, topology and overlay, and the runs' provenance other than the build), a run that began in
+            lockstep, a disturbed or unsettled run, or a metric one report lacks; a chapter that is off course, disturbed,
+            unfinished or missing is unavailable and nothing of it is compared; a chapter whose program changed is described and
+            not compared. Exit 0: compared. Exit 1:
             a run did not finish, or no chapter could be compared. Exit 2: a refusal, a usage error or an infrastructure failure.
             """);
 
@@ -151,8 +153,9 @@ public static partial class BenchmarkCommand {
         });
         compare.Detail("""
             Compares two puck.bench.v1 reports of the benchmark verb: each run the candidate holds with the run of the same name
-            and backend in the baseline, loop by loop and chapter by chapter, the numbers set side by side with their difference
-            and no threshold. Refusals are named: another-route, unlike-conditions, began-in-lockstep, disturbed-run and
+            and backend in the baseline, loop by loop and chapter by chapter, the counts set side by side with their difference
+            and no threshold; timings are not compared (`puck measure` compares them over interleaved pairs). Refusals are
+            named: another-route, unlike-conditions, began-in-lockstep, disturbed-run and
             missing-metric. Exit 0: compared. Exit 1: no chapter could be compared. Exit 2: refused or unreadable.
             """);
         options.Command.Add(compare);
@@ -309,7 +312,7 @@ public static partial class BenchmarkCommand {
         }
 
         using var held = build;
-        using var host = new BenchHostRecorder(sampleHost);
+        using var host = new BenchHostRecorder(entryAssembly: build.Path, sample: sampleHost);
         var routeName = ((route is null) ? null : (File.Exists(path: route) ? RouteName(root: root, path: route) : route));
         var prefix = (parse.GetValue(options.Chapter) ?? string.Empty);
         var legs = ((route is null)

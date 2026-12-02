@@ -253,9 +253,5 @@ public static class MeshSceneCommand {
     }
     // The processor time the process has spent, in seconds: on a loaded machine a fairer measure of the work than the
     // wall clock.
-    private static double Processor() {
-        using var process = Process.GetCurrentProcess();
-
-        return process.TotalProcessorTime.TotalSeconds;
-    }
+    private static double Processor() => Puck.Hosting.HostProcessorTime.OwnCpuSeconds();
 }

@@ -28,7 +28,8 @@
         <PuckBuildTasksReferenceDirectory>$([System.IO.Path]::Combine('$(MSBuildToolsPath)', 'ref'))/</PuckBuildTasksReferenceDirectory>
         <PuckBuildTasksSource>$(MSBuildThisFileDirectory)PuckBuildTasks.cs</PuckBuildTasksSource>
         <PuckArchitectureSource>$(MSBuildThisFileDirectory)ProjectArchitecture.cs</PuckArchitectureSource>
-        <_PuckBuildTasksHash>$([MSBuild]::StableStringHash('$([System.IO.File]::GetLastWriteTime($(PuckBuildTasksSource)).Ticks)|$([System.IO.File]::GetLastWriteTime($(PuckArchitectureSource)).Ticks)|$(MSBuildVersion)|$(MSBuildToolsPath)').ToString('x8'))</_PuckBuildTasksHash>
+        <PuckSourceTreeSource>$(MSBuildThisFileDirectory)SourceTreeStamp.cs</PuckSourceTreeSource>
+        <_PuckBuildTasksHash>$([MSBuild]::StableStringHash('$([System.IO.File]::GetLastWriteTime($(PuckBuildTasksSource)).Ticks)|$([System.IO.File]::GetLastWriteTime($(PuckArchitectureSource)).Ticks)|$([System.IO.File]::GetLastWriteTime($(PuckSourceTreeSource)).Ticks)|$(MSBuildVersion)|$(MSBuildToolsPath)').ToString('x8'))</_PuckBuildTasksHash>
         <PuckBuildTasksAssembly>$(MSBuildThisFileDirectory)obj/build-tasks/$(_PuckBuildTasksHash)/Puck.BuildTasks.dll</PuckBuildTasksAssembly>
     </PropertyGroup>
 
@@ -38,7 +39,7 @@
          directory of its own and moves the assembly into place only if no other node got there first, so two nodes that
          race on a fresh source both finish with the same file. -->
     <Target Name="PuckCompileBuildTasks" Condition="!Exists('$(PuckBuildTasksAssembly)')"
-            BeforeTargets="PuckArchitectureCheck;PuckArchitectureDeniedApiCheck;CompileShaders;CollectShaderBytecode;CompileDirect3D11Kernels;CollectDirect3D11KernelBytecode">
+            BeforeTargets="PuckStampSourceRevision;PuckArchitectureCheck;PuckArchitectureDeniedApiCheck;CompileShaders;CollectShaderBytecode;CompileDirect3D11Kernels;CollectDirect3D11KernelBytecode">
         <PropertyGroup>
             <_PuckBuildTasksStaging>$(MSBuildThisFileDirectory)obj/build-tasks/$(_PuckBuildTasksHash).$([System.Guid]::NewGuid().ToString('N'))/</_PuckBuildTasksStaging>
         </PropertyGroup>
@@ -49,7 +50,7 @@
         </ItemGroup>
         <MakeDir Directories="$(_PuckBuildTasksStaging)" />
         <Csc Deterministic="true" DisabledWarnings="1701;1702" NoConfig="true" NoLogo="true" NoStandardLib="true" Optimize="true"
-             OutputAssembly="$(_PuckBuildTasksStaging)Puck.BuildTasks.dll" References="@(_PuckBuildTasksReference)" Sources="$(PuckBuildTasksSource);$(PuckArchitectureSource)"
+             OutputAssembly="$(_PuckBuildTasksStaging)Puck.BuildTasks.dll" References="@(_PuckBuildTasksReference)" Sources="$(PuckBuildTasksSource);$(PuckArchitectureSource);$(PuckSourceTreeSource)"
              TargetType="library" UseSharedCompilation="true" />
         <MakeDir Directories="$([System.IO.Path]::GetDirectoryName('$(PuckBuildTasksAssembly)'))" />
         <Copy Condition="!Exists('$(PuckBuildTasksAssembly)')" ContinueOnError="true" DestinationFiles="$(PuckBuildTasksAssembly)" SourceFiles="$(_PuckBuildTasksStaging)Puck.BuildTasks.dll" />

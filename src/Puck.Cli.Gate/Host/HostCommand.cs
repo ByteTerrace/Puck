@@ -22,9 +22,14 @@ public static class HostCommand {
         // One reading judges its own CPU figure; a watch judges the mean over the last --window readings.
         var monitor = new HostLoadMonitor(cpuSamples: (watch ? window : 1), thresholds: thresholds);
 
+        _ = Puck.Hosting.ReadingHistory.Start();
+
         do {
+            var opened = System.Diagnostics.Stopwatch.GetTimestamp();
             var sample = probe.Sample(firstInterval: TimeSpan.FromSeconds(seconds: 1));
             var lines = monitor.Observe(sample: sample);
+            // What other processes used over the reading's own second, so a reading taken beside other work says so.
+            var provenance = Puck.Hosting.ReadingProvenance.Since(from: opened, settled: Puck.Hosting.SettledEnds.NotApplicable);
             var demands = Profiles.Concat(HostStartTracker.Session.MeasuredProfiles()).Distinct().Select(profile => HostStartTracker.Session.Judge(
                 sample, profile, thresholds, TimeProvider.System, reserve: false)).ToArray();
 
@@ -39,6 +44,7 @@ public static class HostCommand {
                     foreach (var start in sample.Starts ?? []) {
                         Console.Out.WriteLine(FormattableString.Invariant($"start {start.Profile.Name} {start.Id}: private={start.PrivateGb:0.0}GB privateResident={Measured(start.PrivateResidentGb)} workingSet={Measured(start.WorkingSetGb)} judged={start.ResidentGb:0.0}GB ready={start.Ready}{start.IdleNote}"));
                     }
+                    Console.Out.WriteLine(value: $"provenance: {provenance}");
                 }
             } else if (lines.Count > 0) {
                 records.Write(record: new System.Text.Json.Nodes.JsonObject {
@@ -82,6 +88,7 @@ public static class HostCommand {
                     ["deviceUsedGb"] = Finite(sample.DeviceUsedGb),
                     ["heavyTestHolder"] = sample.HeavyTestHolder,
                     ["admission"] = monitor.Admission,
+                    ["provenance"] = provenance.ToJson(),
                 });
             }
 
@@ -167,7 +174,9 @@ public static class HostCommand {
               -nodeReuse:false.
 
               The readings are cheap operating-system queries: the verb starts no process and is never
-              itself heavy or GPU work. Without --watch it takes one reading over one second and exits.
+              itself heavy or GPU work. Without --watch it takes one reading over one second and exits. Each printed
+              reading ends with its provenance line: the CLI's build, the checkout, the machine and the CPU other
+              processes used over the reading (foreign=), marked PARTIAL past Puck.Hosting.ForeignLoad's limit.
 
               Thresholds must be finite and nonnegative; --capacity-cpu and --commit-reserve must be at most 100.
               Exit codes: 0 done; 2 refused (invalid thresholds or an interval or window below 1); 130 cancelled.

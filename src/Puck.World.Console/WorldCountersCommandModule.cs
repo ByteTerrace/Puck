@@ -29,7 +29,9 @@ namespace Puck.World;
 /// </summary>
 /// <param name="sources">Every counter source registered in the World.</param>
 /// <param name="gpu">The render nodes' registry, or <see langword="null"/> when the host composed no renderer.</param>
-public sealed class WorldCountersCommandModule(IEnumerable<IWorkCounterSource> sources, IGpuWorkRegistry? gpu = null) : ICommandModule {
+/// <param name="measurement">The World's measurement state, read at a window's mark and at its <c>since</c> to stamp the
+/// window's provenance (<see cref="Puck.Hosting.ReadingProvenance"/>); <see langword="null"/> when the host registers none.</param>
+public sealed class WorldCountersCommandModule(IEnumerable<IWorkCounterSource> sources, IGpuWorkRegistry? gpu = null, Func<IMeasurementState?>? measurement = null) : ICommandModule {
     /// <summary>The name of the section the allocation reading forms, and the filter that selects it.</summary>
     public const string AllocationSection = WorkCounterReport.AllocationSection;
     /// <summary>The name of the section the GPU nodes form, and the filter that selects it.</summary>
@@ -67,6 +69,8 @@ public sealed class WorldCountersCommandModule(IEnumerable<IWorkCounterSource> s
     // The window `mark` opens and `since` reads: every source's and render node lifetime's counts, and each transfer
     // ledger's recorded work by its domain, with the first node name that reported it.
     private readonly WorkCounterWindow m_mark = new();
+    // The reading window the mark opened, which stamps what `since` answers.
+    private Puck.Hosting.ReadingWindow? m_markReading;
     private readonly Dictionary<long, (string Node, GpuTransferCounts Recorded)> m_markTransfers = [];
 
     // What the gpu section of one readout selects: the nodes by name, the passes by label, the counts by name prefix,
@@ -275,6 +279,7 @@ public sealed class WorldCountersCommandModule(IEnumerable<IWorkCounterSource> s
         var sources = WindowSources(nodes: nodes);
 
         m_mark.Open(sources: sources);
+        m_markReading = Puck.Hosting.ReadingWindow.Open(state: measurement?.Invoke());
         m_markTransfers.Clear();
         foreach (var node in nodes) {
             if (node.Work.TryReadTransfers(totals: out var totals)) {
@@ -386,9 +391,11 @@ public sealed class WorldCountersCommandModule(IEnumerable<IWorkCounterSource> s
 
         var gone = (includeGpu ? m_markTransfers.Where(predicate: entry => !seen.Contains(item: entry.Key)).Select(selector: static entry => entry.Value.Node).ToArray() : []);
 
+        var provenance = (m_markReading ?? Puck.Hosting.ReadingWindow.AtStart()).Close(state: measurement?.Invoke());
+
         return new CommandResult(Output: (json
-            ? WriteSinceJson(gone: gone, lifetimes: lifetimes, moves: moves, transfers: transfers)
-            : WriteSinceText(gone: gone, lifetimes: lifetimes, moves: moves, transfers: transfers)));
+            ? WriteSinceJson(gone: gone, lifetimes: lifetimes, moves: moves, provenance: provenance, transfers: transfers)
+            : WriteSinceText(gone: gone, lifetimes: lifetimes, moves: moves, provenance: provenance, transfers: transfers)));
     }
     private List<IWorkCounterSource> WindowSources(List<GpuWorkNode> nodes) {
         var sources = new List<IWorkCounterSource>(collection: m_sources);
@@ -401,7 +408,7 @@ public sealed class WorldCountersCommandModule(IEnumerable<IWorkCounterSource> s
 
         return sources;
     }
-    private static string WriteSinceJson(List<WorkCounterMove> moves, Dictionary<IWorkCounterSource, string> lifetimes, List<(string Node, long Domain, bool Begun, GpuTransferCounts Change)> transfers, string[] gone) {
+    private static string WriteSinceJson(List<WorkCounterMove> moves, Dictionary<IWorkCounterSource, string> lifetimes, List<(string Node, long Domain, bool Begun, GpuTransferCounts Change)> transfers, string[] gone, Puck.Hosting.ReadingProvenance provenance) {
         var buffer = new ArrayBufferWriter<byte>();
 
         using (var writer = new Utf8JsonWriter(bufferWriter: buffer)) {
@@ -444,12 +451,14 @@ public sealed class WorldCountersCommandModule(IEnumerable<IWorkCounterSource> s
                 writer.WriteStringValue(value: node);
             }
             writer.WriteEndArray();
+            writer.WritePropertyName(propertyName: "provenance");
+            provenance.ToJson().WriteTo(writer: writer);
             writer.WriteEndObject();
         }
 
         return $"[{Verb}: {Encoding.UTF8.GetString(bytes: buffer.WrittenSpan)}]";
     }
-    private static string WriteSinceText(List<WorkCounterMove> moves, Dictionary<IWorkCounterSource, string> lifetimes, List<(string Node, long Domain, bool Begun, GpuTransferCounts Change)> transfers, string[] gone) {
+    private static string WriteSinceText(List<WorkCounterMove> moves, Dictionary<IWorkCounterSource, string> lifetimes, List<(string Node, long Domain, bool Begun, GpuTransferCounts Change)> transfers, string[] gone, Puck.Hosting.ReadingProvenance provenance) {
         var text = new StringBuilder(value: $"[{Verb}: since mark: {moves.Count} count(s) and {transfers.Count} transfer ledger(s) moved");
 
         if ((moves.Count == 0) && (transfers.Count == 0)) {
@@ -471,6 +480,7 @@ public sealed class WorldCountersCommandModule(IEnumerable<IWorkCounterSource> s
         if (gone.Length > 0) {
             _ = text.Append(value: GpuSection).Append(value: " transfers gone since mark: ").Append(value: string.Join(separator: ", ", value: gone)).Append(value: '\n');
         }
+        _ = text.Append(value: "provenance: ").Append(value: provenance.ToString()).Append(value: '\n');
 
         return text.Append(value: ']').ToString();
     }

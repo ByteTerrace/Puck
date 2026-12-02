@@ -152,6 +152,7 @@ public static partial class BenchmarkCommand {
             },
         };
         var failures = new List<string>();
+        string? partial = null;
 
         try {
             if (windowed) {
@@ -196,6 +197,15 @@ public static partial class BenchmarkCommand {
 
             reading["still"] = judgedStill;
             print.Write(StillSummary(still: judgedStill));
+            if (judgedStill["allocations"]?["contradiction"]?.GetValue<string>() is { } contradiction) {
+                failures.Add(item: $"instruments disagree: {contradiction}");
+            }
+            if (judgedStill["frames"]?["provenance"]?.GetValue<string>() is { } provenance) {
+                print.WriteLine($"{IdleVerb}: still window provenance: {provenance}");
+                if (provenance.StartsWith(Puck.Hosting.ReadingProvenance.PartialMark, StringComparison.Ordinal)) {
+                    partial = provenance;
+                }
+            }
 
             var edits = new JsonArray();
 
@@ -251,6 +261,7 @@ public static partial class BenchmarkCommand {
             ["trace"] = (!parse.GetValue(options.NoTrace)).ToString(),
         }) with {
             Complete = (failures.Count == 0),
+            Conditions = (partial ?? BenchmarkConditions.Clean),
             Metrics = IdleMetrics(reading: reading),
             Benchmark = reading,
         };
@@ -398,6 +409,8 @@ public static partial class BenchmarkCommand {
     [GeneratedRegex(@"\| (?<collections>\d+) collections pausing (?<pause>[\d.]+) ms\]")]
     private static partial Regex HostFramesCollections();
 
+    private const string ProvenancePrefix = "provenance: ";
+
     // The window's host iterations, the frame thread's allocated bytes per iteration and the collections, from host.frames.
     private static JsonObject HostFrames(SweepAnswer answer) {
         var frames = new JsonObject { ["answer"] = answer.Output };
@@ -419,6 +432,10 @@ public static partial class BenchmarkCommand {
         if (HostFramesCollections().Match(answer.Output) is { Success: true } collections) {
             frames["collections"] = long.Parse(collections.Groups["collections"].Value, CultureInfo.InvariantCulture);
             frames["pauseMs"] = double.Parse(collections.Groups["pause"].Value, CultureInfo.InvariantCulture);
+        }
+        // The World stamps the window it describes (HostFrameTimeline.Describe's last line).
+        if (answer.Output.Split('\n').Select(static line => line.Trim()).FirstOrDefault(static line => line.StartsWith(ProvenancePrefix, StringComparison.Ordinal)) is { } provenance) {
+            frames["provenance"] = provenance[ProvenancePrefix.Length..];
         }
 
         return frames;
@@ -503,7 +520,9 @@ public static partial class BenchmarkCommand {
             var frameBytes = (judged["frames"]?["frameThreadAllocatedBytes"]?["total"]?.GetValue<long>() ?? 0L);
 
             if ((allocations["unreadable"] is null) && ((report["Ticks"]?.GetValue<long>() ?? 0L) == 0L) && (frameBytes >= (UnsampledDistances * RuntimeAllocationSampling.DistanceBytes))) {
+                // Two instruments observed one quantity and disagree: an error in the instruments, never a reading.
                 allocations["unreadable"] = string.Create(CultureInfo.InvariantCulture, $"the trace sampled nothing while the frame thread alone allocated {frameBytes} bytes");
+                allocations["contradiction"] = allocations["unreadable"]!.GetValue<string>();
             }
         }
 

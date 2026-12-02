@@ -84,7 +84,7 @@ public static partial class FrameBenchmarks {
             return CliExit.Refuse("bench frames", "build", error);
         }
         using var held = build;
-        using var host = new BenchHostRecorder(sampleHost);
+        using var host = new BenchHostRecorder(entryAssembly: build.Path, sample: sampleHost);
         var samples = parse.GetValue(options.Samples);
         var ticks = parse.GetValue(options.Ticks);
         var boot = parse.GetValue(options.Plan) is null;
