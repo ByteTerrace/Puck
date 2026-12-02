@@ -477,6 +477,50 @@ it. A rule schedule captures and compares a whole schedule's rows in one call
 the next rebuilds every tick keeps its readers' verdicts.
 Nothing hashes, exports or checkpoints it.
 
+### Keep an aggregate over a row by its changes
+
+An answer folded over every number of a row (a product, a sum, a distribution)
+is kept by `ArenaRowMirror`, which hands a fold (`IArenaRowFold`) only the
+numbers that left or joined the row since the last read. `ArenaRowAggregate`
+wraps a mirror and a fold for readers on several threads, and the `bagOdds`
+and `fingerprint` operands are built on it.
+
+The mirror keeps the number it last handed the fold under each key. At each
+sync it compares that copy with the row at three sets of keys:
+
+- the cells the committed change door reported since its last read
+  (`TryReadCellMoves`, after `WatchCellMoves`);
+- the keys the open scopes touch now (`TryCollectOpenKeys`);
+- the keys they touched at the last sync, which a rewind may since have taken
+  back with nothing reported.
+
+When those can't name the keys, the mirror walks the row once and still hands
+the fold only the differences. That happens when a commit changed the row's
+membership or order (the door names the whole row), the feed overflowed, or an
+open scope relinked the row. A new arena, a row with a value-over-time trait, a
+change set larger than the row, or a fold that refuses a change rebuilds the
+fold from the row.
+
+Three properties make the kept answer equal to a full recompute:
+
+- **One door.** Every committed change to a held cell passes `MarkVersion` or
+  `MarkOutOfScope`, and both report it to the feed. Every uncommitted change is
+  in the journal. A change the mirror can't see would have to bypass both,
+  which would also hide it from publication and the rule schedule.
+- **An inductive copy.** After each sync the copy equals the row by key, and it
+  differs from the row's committed numbers only at the keys it keeps pending,
+  so the next sync's key set covers every key whose number can differ.
+- **Exact folds.** A fold's change is the exact inverse of its add: the bag
+  distribution divides by `(1 + y x^v)` in wrapping integer words, where
+  division undoes multiplication exactly (`BagDrawAccumulator`), and the
+  fingerprint multiplies by the field inverse. So a fold reached by changes
+  equals the fold rebuilt from the same multiset, and determinism holds
+  because both depend only on the multiset.
+
+`IncrementalAggregateLawTests` compares both operands and a counting fold with a
+recompute after every edit of a seeded sequence of writes, mints, removals and
+nested scopes.
+
 ## State hashing
 
 `ComputeHash` folds the whole arena into one 64-bit FNV-1a value. It's how two

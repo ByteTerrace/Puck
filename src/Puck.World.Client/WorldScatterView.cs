@@ -89,7 +89,6 @@ public sealed class WorldScatterView {
     private WorldScatterStore? m_store;
     private WorldScatterFields m_fields = WorldScatterFields.None;
     private DeliveredLattice[] m_lattices = [];
-    private ulong[] m_stamps = [];
     private ulong[] m_overrideVersions = [];
     // Each placement's stream radius, and the radius a drawn cell is kept within, in fixed point, by placement.
     private FixedQ4816[] m_streamRadii = [];
@@ -143,10 +142,8 @@ public sealed class WorldScatterView {
         }
         var generator = store.Generator;
 
-        if (SyncFields(mirror: mirror)) {
-            foreach (var placement in generator.Placements) { m_stamps[placement] = generator.Stamp(fields: m_fields, placement: placement); }
-            m_streamStale = true;
-        }
+        // Restored values move the stamps of the cells whose footprints read them, which only a stream pass compares.
+        m_streamStale |= SyncFields(mirror: mirror);
         if (m_viewers.Count == 0) { m_viewers.Add(item: fallbackViewer); }
         cellsMoved |= Stream(generator: generator, store: store);
         cellsMoved |= OpenGeneration(jobs: jobs, store: store);
@@ -199,7 +196,6 @@ public sealed class WorldScatterView {
             m_lattices[index] = new DeliveredLattice(lattice: lattices[index].Lattice, region: definition.FieldRegions[index]);
         }
         m_fields = new WorldScatterFields(regions: lattices);
-        m_stamps = new ulong[definition.Placements.Count];
         m_overrideVersions = new ulong[definition.Placements.Count];
         m_streamRadii = new FixedQ4816[definition.Placements.Count];
         m_keepRadii = new FixedQ4816[definition.Placements.Count];
@@ -207,7 +203,6 @@ public sealed class WorldScatterView {
         foreach (var placement in generator.Placements) {
             var scatter = generator.Placement(placement: placement).Scatter!;
 
-            m_stamps[placement] = generator.Stamp(fields: m_fields, placement: placement);
             m_streamRadii[placement] = FixedQ4816.FromDouble(value: scatter.StreamRadius);
             m_keepRadii[placement] = FixedQ4816.FromDouble(value: (scatter.StreamRadius + scatter.CellSize));
             m_thins |= ((scatter.ThinFrom is { } from) && (scatter.ThinTo is { } to) && (to > from));
@@ -284,7 +279,7 @@ public sealed class WorldScatterView {
             }
         }
         foreach (var key in m_wanted) {
-            var stamp = m_stamps[key.Placement];
+            var stamp = generator.Stamp(fields: m_fields, key: key);
 
             if (m_shown.TryGetValue(key: key, value: out var shown) && (shown.Cell.Stamp == stamp)) { continue; }
             if (store.TryPeek(cell: out var resident, key: key, stamp: stamp)) {

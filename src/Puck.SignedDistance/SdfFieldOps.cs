@@ -1230,20 +1230,11 @@ public static partial class SdfFieldOps {
     /// layout). Op-unused (scope-free) programs are byte-identical. Every lane of a push is zero.</summary>
     [SdfFieldEntry(19)]
     private sealed class PushField : Entry {
+        // The push is mapCore's SDF_FIELD_PUSH_SCOPE (field/sdf-map.hlsli), which the rigid walk also runs for a plan's
+        // head, so a push has one implementation.
         public override SdfShaderAction Shader => new(
             Code: """
-                if (fieldDepth >= SDF_MAX_FIELD_SCOPE_DEPTH) { return sdfIsaErrorHit(); }
-                parents[fieldDepth] = result;
-                fieldDepth++;
-                result.distance = SDF_FAR_DISTANCE;
-                #ifdef SDF_FIELD_DUAL
-                result.gradient = float3(0.0, 0.0, 0.0);
-                #endif
-                if (trackMaterial) {
-                    result.material = 0;
-                    result.instanceIndex = -1;
-                    result.frameSlot = SDF_TRANSFORM_SLOT_NONE;
-                }
+                SDF_FIELD_PUSH_SCOPE;
                 break;
                 """,
             Operands: SdfShaderOperands.None

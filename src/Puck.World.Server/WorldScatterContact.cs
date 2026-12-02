@@ -234,10 +234,8 @@ internal sealed class WorldScatterContact {
 
         foreach (var entry in m_entries) {
             if (holdable && !entry.Holdable) { continue; }
-            var stamp = m_store.Generator.Stamp(fields: m_fields, placement: entry.Placement);
-
             foreach (var key in m_store.Generator.CellsTouching(box: in bounds, placement: entry.Placement)) {
-                var cell = CellOf(entry: entry, key: key, stamp: stamp);
+                var cell = CellOf(entry: entry, key: key, stamp: m_store.Generator.Stamp(fields: m_fields, key: key));
 
                 if ((cell.Colliders.Count == 0) || !cell.Source.Bounds.Intersects(other: in bounds)) { continue; }
                 if (count < memo.Cells.Count) {
@@ -392,7 +390,6 @@ internal sealed class WorldScatterContact {
     private struct NearCells(in FixedAabb box, WorldScatterContact owner) {
         private readonly FixedAabb m_box = box;
         private int m_entry = -1;
-        private ulong m_stamp;
         private WorldScatterGenerator.TouchingCells m_keys;
 
         public Cell Current { readonly get; private set; } = null!;
@@ -400,10 +397,12 @@ internal sealed class WorldScatterContact {
         public readonly NearCells GetEnumerator() => this;
         public bool MoveNext() {
             var entries = owner.m_entries;
+            var generator = owner.m_store.Generator;
 
             while (true) {
                 while (m_keys.MoveNext()) {
-                    var cell = owner.CellOf(entry: entries[m_entry], key: m_keys.Current, stamp: m_stamp);
+                    var key = m_keys.Current;
+                    var cell = owner.CellOf(entry: entries[m_entry], key: key, stamp: generator.Stamp(fields: owner.m_fields, key: key));
 
                     if (cell.Instances.Length > 0) {
                         Current = cell;
@@ -415,9 +414,7 @@ internal sealed class WorldScatterContact {
                     return false;
                 }
                 var entry = entries[++m_entry];
-                var generator = owner.m_store.Generator;
 
-                m_stamp = generator.Stamp(fields: owner.m_fields, placement: entry.Placement);
                 m_keys = generator.CellsTouching(box: m_box.Grow(margin: (entry.CellSize * Half)), placement: entry.Placement);
             }
         }

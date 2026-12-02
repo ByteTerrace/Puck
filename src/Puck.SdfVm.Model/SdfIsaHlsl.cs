@@ -221,6 +221,14 @@ public static class SdfIsaHlsl {
             name: "SDF_RIGID_LEAF_MAX_FOLD_RUN",
             value: SdfProgram.RigidLeafMaxFoldRun
         );
+        declarations.Count(
+            name: "SDF_RIGID_PLAN_HEAD_SHIFT",
+            value: SdfProgram.RigidPlanHeadShift
+        );
+        declarations.Bits(
+            name: "SDF_RIGID_PLAN_TAIL_MASK",
+            value: SdfProgram.RigidPlanTailMask
+        );
         declarations.Section(title: "The sampled-region shape's packed dims.");
         declarations.Bits(
             name: "SDF_SAMPLED_REGION_DIM_MASK",

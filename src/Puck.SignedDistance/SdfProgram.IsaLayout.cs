@@ -74,6 +74,15 @@ public sealed partial class SdfProgram {
     /// <summary>The bits of a rigid leaf's shape index below its two flags, <see cref="RigidLeafIdentityRotationFlag"/>
     /// and <see cref="RigidLeafExtendedFlag"/> (<c>SDF_RIGID_LEAF_SHAPE_MASK</c>).</summary>
     public const uint RigidLeafShapeMask = ~(RigidLeafIdentityRotationFlag | RigidLeafExtendedFlag);
+    /// <summary>The shift of a rigid plan directory entry's head count, the leading PushFields the walk runs before the
+    /// leaves, within the lane below it holding the tail count (<c>SDF_RIGID_PLAN_HEAD_SHIFT</c>).</summary>
+    public const int RigidPlanHeadShift = 24;
+    /// <summary>The bits of a rigid plan directory entry's last lane that hold its tail count, the scope instructions the
+    /// generic loop runs after the leaves (<c>SDF_RIGID_PLAN_TAIL_MASK</c>).</summary>
+    public const uint RigidPlanTailMask = ((1u << RigidPlanHeadShift) - 1u);
+    /// <summary>The largest head count a rigid plan directory entry packs above <see cref="RigidPlanHeadShift"/>; a segment
+    /// leading with more PushFields stays on the generic interpreter.</summary>
+    public const int RigidPlanMaxHead = ((int)(uint.MaxValue >> RigidPlanHeadShift));
     /// <summary>The low byte of a segment's bound-mode word, which holds the bound mode beside
     /// <see cref="SegmentRigidPlanFlag"/> (<c>SDF_SEGMENT_BOUND_MASK</c>).</summary>
     public const uint SegmentBoundModeMask = 0xFFu;

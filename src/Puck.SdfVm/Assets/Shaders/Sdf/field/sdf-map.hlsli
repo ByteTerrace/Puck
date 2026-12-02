@@ -85,6 +85,24 @@ float sdfFieldLane(int slot, uint lane) {
 #endif
     return 0.0;
 }
+// Opens a field scope inside mapCore: saves the running field as the scope's parent and reseeds it. The generic walk's
+// SDF_OP_PUSH_FIELD case and the rigid walk's plan head both run it, so a push has one implementation.
+#ifdef SDF_FIELD_DUAL
+#define SDF_FIELD_SEED_GRADIENT result.gradient = float3(0.0, 0.0, 0.0)
+#else
+#define SDF_FIELD_SEED_GRADIENT
+#endif
+#define SDF_FIELD_PUSH_SCOPE \
+    if (fieldDepth >= SDF_MAX_FIELD_SCOPE_DEPTH) { return sdfIsaErrorHit(); } \
+    parents[fieldDepth] = result; \
+    fieldDepth++; \
+    result.distance = SDF_FAR_DISTANCE; \
+    SDF_FIELD_SEED_GRADIENT; \
+    if (trackMaterial) { \
+        result.material = 0; \
+        result.instanceIndex = -1; \
+        result.frameSlot = SDF_TRANSFORM_SLOT_NONE; \
+    }
 
 SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) {
     // Layout offsets/counts — decoded ONCE per invocation by sdfLoadProgramLayout (see the struct above), not
@@ -279,15 +297,19 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
         // segment and the CPU SdfFieldEvaluator, and answers a plan the walk cannot take (the gradient walk's, or a
         // dynamic one without the transform buffer), but the walk pays no opcode loop/switch/PHI lattice for common
         // articulated geometry. One dynamic slot is shared by the run, so a multi-primitive bone loads once. A plan's
-        // tail (plan.w, the segment's last instructions: scope pushes and pops) runs through the generic loop below
-        // with the plan's slot as the chain's, so a scope has one implementation.
+        // head (plan.w above SDF_RIGID_PLAN_HEAD_SHIFT, the segment's first instructions: scope pushes) opens before the
+        // leaves through the push the generic case runs; its tail (plan.w's low bits, the segment's last instructions:
+        // scope pushes and pops) runs through the generic loop below with the plan's slot as the chain's, so a scope has
+        // one implementation.
         uint genericFirst = segmentMeta.z;
 #ifndef SDF_FIELD_DUAL
         [branch]
         if ((segmentMeta.x & SDF_SEGMENT_RIGID_PLAN) != 0u) {
             if (!sdfProgramRange(rigidPlanOffset, segmentCount, 1u)) { return sdfIsaErrorHit(); }
             uint4 plan = sdfProgramWord(rigidPlanOffset + segment);
-            if (!sdfProgramRange(plan.x, plan.y, 3u) || (plan.w > (segmentMeta.w - segmentMeta.z))) { return sdfIsaErrorHit(); }
+            uint planHead = (plan.w >> SDF_RIGID_PLAN_HEAD_SHIFT);
+            uint planTail = (plan.w & SDF_RIGID_PLAN_TAIL_MASK);
+            if (!sdfProgramRange(plan.x, plan.y, 3u) || ((planHead + planTail) > (segmentMeta.w - segmentMeta.z))) { return sdfIsaErrorHit(); }
             bool planReady = true;
 
 #ifndef SDF_DYNAMIC_TRANSFORMS
@@ -305,6 +327,11 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
                     rigidBasePosition = sdfWorldPointInSlot(worldPosition, dynamicSlot, dynamicRoot);
                 }
 #endif
+
+                [loop]
+                for (uint head = 0u; (head < planHead); head++) {
+                    SDF_FIELD_PUSH_SCOPE;
+                }
 
                 [loop]
                 for (uint leaf = 0u; (leaf < plan.y); leaf++) {
@@ -368,10 +395,10 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
                     sdfComposeCandidate(result, candidate, SDF_INSTRUCTION_BLEND(shapeHeader), material, segmentInstance, rigidSlot, shapeData1.x, 0.0, trackMaterial);
                 }
 
-                if (plan.w == 0u) {
+                if (planTail == 0u) {
                     continue;
                 }
-                genericFirst = (segmentMeta.w - plan.w);
+                genericFirst = (segmentMeta.w - planTail);
                 currentSlot = rigidSlot;
             }
         }
