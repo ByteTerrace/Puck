@@ -812,16 +812,11 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     private struct CrossingData {
         public int RootPlusOne;
         public bool Closed;
-        // An end closes a gap (CloseSheets): the field's gradient there is a face of the gap, not of the surface the
-        // closed lattice draws, so the crossing gives a position and no plane.
-        public bool Planeless;
         public Vector4 Gradient;
     }
     // The measured fine samples a sheet thinner than the fine cell passed beside, and the value each reads (CloseSheets).
     // Per measured fine sample's slot, NaN for one CloseSheets left open; and how many it closed.
     private readonly OwnedBuffer<float> m_closedValues;
-    // Per measured fine sample's slot, whether CloseSheets closed it as a gap's.
-    private readonly OwnedBuffer<bool> m_closedGaps;
 
     private int m_closedCount;
 
@@ -880,7 +875,6 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         m_materials = ((int*)m_materialHandle.Pointer);
         m_gradients = new OwnedBuffer<Vector3>(allocator: allocator, observer: observer);
         m_closedValues = new OwnedBuffer<float>(allocator: allocator, observer: observer);
-        m_closedGaps = new OwnedBuffer<bool>(allocator: allocator, observer: observer);
         m_signKnown = new OwnedBuffer<ulong>(allocator: allocator, observer: observer);
         m_cellBlocks = new OwnedBuffer<int>(allocator: allocator, observer: observer);
         m_measured = new(allocator: allocator, observer: observer);
@@ -920,7 +914,6 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         m_gradientKeys.Dispose(); m_points.Dispose(); m_crossingKeys.Dispose(); m_crossedFineCells.Dispose(); m_rootEdges.Dispose(); m_pendingRoots.Dispose(); m_roundTrials.Dispose(); m_gradientCrossings.Dispose(); m_crossingRoots.Dispose();
         m_gradients.Dispose();
         m_closedValues.Dispose();
-        m_closedGaps.Dispose();
         m_signKnown.Dispose();
         m_cellBlocks.Dispose();
         m_fineValues.Dispose();
@@ -2625,10 +2618,6 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     // line, both outside, the nearer reads as far inside as it lay outside (a quarter step at least), so the sheet's face
     // stays where it passed; and a sheet one sample thick stepping diagonally across the lattice is joined along the faces
     // its steps share. Lattice.TryCrossingNormal keeps the crossings beside a closed sample where the values put them.
-    // A gap thinner than the fine cell, the air between two faces that meet at a shallow angle or touch, closes in every
-    // measured cell: its fine samples catch it at some samples and step over it at others, which contours as strips of
-    // open and closed gap and a row of teeth where it thins out, so a measured fine sample in such a gap reads as inside
-    // by half the field's change over a fine step. A gap a fine step thick or more stays open.
     private void CloseSheets() {
         if (m_factor < 2) {
             return;
@@ -2640,7 +2629,6 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         float[] spacing = [cell.X, cell.Y, cell.Z];
         var step = MathF.Min(x: cell.X, y: MathF.Min(x: cell.Y, y: cell.Z));
         var closing = new Dictionary<long, float>(PackedIntPairComparer.Instance);
-        var gaps = new Dictionary<long, float>(PackedIntPairComparer.Instance);
         Span<int> p = stackalloc int[3];
 
         long Key(Span<int> at) => FineKey(at[0], at[1], at[2]);
@@ -2719,55 +2707,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                 if (float.IsNaN(f: deepest)) { deepest = Deepest(at: at); }
 
                 if ((deepest > -MathF.Max(x: low, y: high)) && (!thinner || (((-value / (low - value)) + (-value / (high - value))) < 1f)) &&
-                    !Thickens(at: at, axis: axis, first: (at[axis] - 1), inside: true, last: (at[axis] + 1))) {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-        // The farthest outside value among a fine sample's six neighbours, zero for none outside (Deepest's mirror).
-        float Farthest(Span<int> at) {
-            var farthest = 0f;
-
-            for (var axis = 0; (axis < 3); axis++) {
-                for (var direction = -1; (direction <= 1); direction += 2) {
-                    around[0] = at[0];
-                    around[1] = at[1];
-                    around[2] = at[2];
-                    around[axis] += direction;
-                    farthest = (Within(at: around) ? MathF.Max(x: farthest, y: FineValue(x: around[0], y: around[1], z: around[2])) : farthest);
-                }
-            }
-
-            return farthest;
-        }
-        // Whether an outside fine sample lies in a gap thinner than a fine step (Sheet's mirror with `thinner`): both its
-        // measured neighbours along some axis lie inside by more than `clear`, the line's crossings about it lie less than
-        // a step apart, no neighbour lies farther outside than those two lie inside, as the mouth of a notch the line
-        // crosses near its floor would, and no line beside it lies outside for two steps (Thickens), as beside a notch
-        // that widens within a few steps.
-        bool Gap(Span<int> at) {
-            var value = FineValue(x: at[0], y: at[1], z: at[2]);
-            var farthest = float.NaN;
-
-            for (var axis = 0; (axis < 3); axis++) {
-                side[0] = at[0];
-                side[1] = at[1];
-                side[2] = at[2];
-                side[axis]--;
-                if (!Real(at: side)) { continue; }
-                var low = FineValue(x: side[0], y: side[1], z: side[2]);
-
-                if (!(low < -clear)) { continue; }
-                side[axis] += 2;
-                if (!Real(at: side)) { continue; }
-                var high = FineValue(x: side[0], y: side[1], z: side[2]);
-
-                if (!(high < -clear)) { continue; }
-                if (float.IsNaN(f: farthest)) { farthest = Farthest(at: at); }
-
-                if ((farthest < MathF.Max(x: -low, y: -high)) && (((value / (value - low)) + (value / (value - high))) < 1f)) {
+                    !Thickens(at: at, axis: axis, first: (at[axis] - 1), last: (at[axis] + 1))) {
                     return true;
                 }
             }
@@ -2775,11 +2715,11 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
             return false;
         }
         // Whether a fine line parallel to fine sample `at`'s line along `axis`, up to Reach fine steps from it across or
-        // diagonally, holds two neighbouring samples inside (`inside`), or outside, from `first` to `last` along it,
-        // widened by its distance (Refine's Thickens at the fine spacing): a solid's acute edge or wedge, which a line
-        // crosses near its tip or grazes, thickens within a few fine steps beside it into the body, and a notch into its
-        // mouth, where a sheet or gap thinner than a fine step does not.
-        bool Thickens(Span<int> at, int axis, bool inside, int first, int last) {
+        // diagonally, holds two neighbouring samples inside from `first` to `last` along it, widened by its distance
+        // (Refine's Thickens at the fine spacing): a solid's acute edge or wedge, which a line crosses near its tip or
+        // grazes, thickens within a few fine steps beside it into the body, where a sheet thinner than a fine step does
+        // not.
+        bool Thickens(Span<int> at, int axis, int first, int last) {
             var u = ((axis + 1) % 3);
             var v = ((axis + 2) % 3);
             const int Reach = 3;
@@ -2801,7 +2741,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                             run = 0;
                             continue;
                         }
-                        run = ((FineInside(x: beside[0], y: beside[1], z: beside[2]) == inside) ? (run + 1) : 0);
+                        run = (FineInside(x: beside[0], y: beside[1], z: beside[2]) ? (run + 1) : 0);
                         if (run >= 2) {
                             return true;
                         }
@@ -2816,23 +2756,15 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
             var (x, y, z) = FineCoordinates(key: key);
             var (cx, cy, cz, _, _, _) = FineCell(x: x, y: y, z: z);
 
-            p[0] = x;
-            p[1] = y;
-            p[2] = z;
-
-            // A gap closes wherever a cell is measured: the coarse samples step over a gap thinner than the fine cell
-            // (Refine measures no cell for one), so it reaches the fine samples only in a cell measured for something
-            // else, a region's detail or two patches.
-            if (!FineInside(x: x, y: y, z: z) && Gap(at: p)) {
-                gaps.TryAdd(key: key, value: -MathF.Max(x: ((0.5f * step) * FineSlope(at: p)), y: 1.0e-7f));
-                continue;
-            }
-
             // Only where the coarse samples saw a sheet or gap thinner than a cell: elsewhere a line grazing a solid's
             // edge falls toward its samples as a sheet's does.
             if (!m_thin[(cx + ((m_samplesX - 1) * (cy + ((m_samplesY - 1) * cz))))]) {
                 continue;
             }
+
+            p[0] = x;
+            p[1] = y;
+            p[2] = z;
 
             // A sheet a sample caught, thinner than the fine cell along a line: its two faces, a fraction of a cell
             // apart, cross where the tangent planes misplace a vertex by as much, so it too contours a cell thick.
@@ -2893,7 +2825,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                     // or, an acute wedge's, a line beside the pair inside for two steps (Thickens).
                     if ((deepest < ((-0.5f * spacing[axis]) * MathF.Max(x: firstSlope, y: secondSlope))) ||
                         !PassesBetween(after: second, before: before, further: further, reach: (spacing[axis] * MathF.Max(x: firstSlope, y: secondSlope)), value: first) ||
-                        Thickens(at: p, axis: axis, first: (p[axis] - 3), inside: true, last: p[axis])) {
+                        Thickens(at: p, axis: axis, first: (p[axis] - 3), last: p[axis])) {
                         continue;
                     }
 
@@ -2910,9 +2842,6 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
 
         foreach (var (key, value) in closing) {
             CloseSample(key: key, value: value);
-        }
-        foreach (var (key, value) in gaps) {
-            CloseSample(gap: true, key: key, value: value);
         }
 
         // A sheet one sample thick that steps across the lattice diagonally holds its inside samples at the opposite
@@ -3079,27 +3008,17 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
 
         return ((FineSlot(x: x, y: y, z: z) is var slot and >= 0) && !float.IsNaN(f: m_closedValues[slot]));
     }
-    // Whether the sample a fine key names closes a gap (CloseSheets).
-    private bool ClosedGap(long key) {
-        if (m_closedCount == 0) { return false; }
-
-        var (x, y, z) = FineCoordinates(key: key);
-
-        return ((FineSlot(x: x, y: y, z: z) is var slot and >= 0) && m_closedGaps[slot]);
-    }
-    // Closes a measured fine sample at a value, a gap's when `gap`, unless it is closed already.
-    private void CloseSample(long key, float value, bool gap = false) {
+    // Closes a measured fine sample at a value, unless it is closed already.
+    private void CloseSample(long key, float value) {
         var (x, y, z) = FineCoordinates(key: key);
         var slot = FineSlot(x: x, y: y, z: z);
 
         if (m_closedValues.Length != m_fineValues.Length) {
             m_closedValues.Resize(m_fineValues.Length);
             m_closedValues.GetSpan().Fill(value: float.NaN);
-            m_closedGaps.Resize(length: m_fineValues.Length, clear: true, preserve: false);
         }
         if (!float.IsNaN(f: m_closedValues[slot])) { return; }
         m_closedValues[slot] = value;
-        m_closedGaps[slot] = gap;
         m_closedCount++;
         KeepSign(key: key, value: value);
     }
@@ -3199,9 +3118,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         for (var index = 0; index < m_crossingKeys.Length; index++) {
             var key = m_crossingKeys[index];
             var (start, axis, length) = CrossingEdge(key);
-            var end = EdgeEnd(start: start, axis: axis, length: length);
-
-            m_crossingData[index] = new CrossingData { Closed = Closed(start) || Closed(end), Planeless = ClosedGap(start) || ClosedGap(end) };
+            m_crossingData[index] = new CrossingData { Closed = Closed(start) || Closed(EdgeEnd(start: start, axis: axis, length: length)) };
         }
     }
     // A crossing edge's key: its start sample's fine key, its axis and whether it is a coarse cell long.
@@ -3895,13 +3812,6 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         public bool TryCrossingNormal(int index, int length, double wx, double wy, double wz, out double nx, out double ny, out double nz, out double offset) {
             if (index >= 0) {
                 ref readonly var crossing = ref owner.m_crossingData[index];
-
-                if (crossing.Planeless) {
-                    (nx, ny, nz, offset) = (0.0, 0.0, 0.0, 0.0);
-
-                    return false;
-                }
-
                 var measured = crossing.Gradient;
                 var gradient = new Vector3(x: measured.X, y: measured.Y, z: measured.Z);
                 var magnitude = gradient.Length();
