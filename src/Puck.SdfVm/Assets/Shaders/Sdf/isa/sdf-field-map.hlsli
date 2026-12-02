@@ -444,18 +444,7 @@ case SDF_OP_SYMMETRY_PLANE:
 }
 case SDF_OP_PUSH_FIELD:
 {
-    if (fieldDepth >= SDF_MAX_FIELD_SCOPE_DEPTH) { return sdfIsaErrorHit(); }
-    parents[fieldDepth] = result;
-    fieldDepth++;
-    result.distance = SDF_FAR_DISTANCE;
-#ifdef SDF_FIELD_DUAL
-    result.gradient = float3(0.0, 0.0, 0.0);
-#endif
-    if (trackMaterial) {
-        result.material = 0;
-        result.instanceIndex = -1;
-        result.frameSlot = SDF_TRANSFORM_SLOT_NONE;
-    }
+    SDF_FIELD_PUSH_SCOPE;
     break;
 }
 case SDF_OP_POP_FIELD:

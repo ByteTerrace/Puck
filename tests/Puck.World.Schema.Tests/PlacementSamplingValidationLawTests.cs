@@ -66,7 +66,7 @@ public sealed class PlacementSamplingValidationLawTests {
             control: With(region: WellFormedNoise()),
             denied: With(region: oversized),
             locally: true,
-            needle: $"worst-case exceeds the {SdfProgramBuilder.MaxInstances}-instance engine ceiling"
+            needle: $"({300L * 300L}) exceeds the {SdfProgramBuilder.MaxInstances}-instance engine ceiling"
         );
     }
     [Fact]

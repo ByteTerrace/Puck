@@ -1,4 +1,3 @@
-using System.Buffers;
 using Puck.Maths;
 
 namespace Puck.State.Rules;
@@ -169,8 +168,6 @@ public sealed class BagOddsOperand : RuleOperand {
     /// (<see cref="GeneratingFunction.BagDrawWork"/>).</summary>
     public const long RebuildWork = (1L << 16);
 
-    private const int StackCapacity = 256;
-
     private readonly OperandAddress[] m_addresses;
     private readonly long? m_valueSpan;
     private Memo? m_memo;
@@ -258,7 +255,7 @@ public sealed class BagOddsOperand : RuleOperand {
         if ((memo is null) || !memo.Holds(arena: arena, generation: generation, time: in time)) {
             memo = new Memo(
                 Arena: arena,
-                Distribution: Build(arena: arena, time: in time),
+                Distribution: Build(arena: arena, scratch: frame.Reader.Scratch, time: in time),
                 EngineTick: time.EngineTick,
                 Generation: generation,
                 Tick: time.Tick,
@@ -273,23 +270,17 @@ public sealed class BagOddsOperand : RuleOperand {
     }
 
     // The bag's distribution as the row holds it now, or null for a bag the field or the rebuild bound refuses.
-    private GeneratingFunction? Build(StateArena arena, in ArenaTime time) {
-        var count = arena.CellCount(rowOrdinal: RowOrdinal);
-        var rented = ((count <= StackCapacity) ? null : ArrayPool<long>.Shared.Rent(minimumLength: count));
-        var values = ((rented is null) ? stackalloc long[count] : rented.AsSpan(start: 0, length: count));
+    private GeneratingFunction? Build(StateArena arena, ArenaScratch scratch, in ArenaTime time) {
+        using var values = scratch.Rent<long>(length: arena.CellCount(rowOrdinal: RowOrdinal));
 
         try {
             return GeneratingFunction.FromBagDraw(
                 drawCount: DrawCount,
                 maxWork: RebuildWork,
-                values: values[..ReadValues(arena: arena, destination: values, rowOrdinal: RowOrdinal, time: in time)]
+                values: values.Span[..ReadValues(arena: arena, destination: values.Span, rowOrdinal: RowOrdinal, time: in time)]
             );
         } catch (OverflowException) {
             return null;
-        } finally {
-            if (rented is not null) {
-                ArrayPool<long>.Shared.Return(array: rented);
-            }
         }
     }
 
@@ -316,8 +307,6 @@ public sealed class BagOddsOperand : RuleOperand {
 /// <summary>An exact Schwartz–Zippel multiset fingerprint (<see cref="RuleFacts.FingerprintPrefix"/>) over the live
 /// integer cells of a keyed state row through <see cref="MultisetFingerprint"/>.</summary>
 public sealed class FingerprintOperand : RuleOperand {
-    private const int StackCapacity = 256;
-
     private readonly MultisetFingerprint m_empty;
 
     /// <summary>Initializes the operand with a pre-sampled evaluation point for <paramref name="seed"/>.</summary>
@@ -356,27 +345,12 @@ public sealed class FingerprintOperand : RuleOperand {
                 value: ((long)m_empty.Value)
             );
         }
-        if (count <= StackCapacity) {
-            Span<long> values = stackalloc long[count];
-            var filled = BagOddsOperand.ReadValues(arena: arena, destination: values, rowOrdinal: RowOrdinal, time: in time);
+        using var values = frame.Reader.Scratch.Rent<long>(length: count);
+        var filled = BagOddsOperand.ReadValues(arena: arena, destination: values.Span, rowOrdinal: RowOrdinal, time: in time);
 
-            return Fact.Finite(
-                kind: CellKind.Int,
-                value: ((long)m_empty.AddRange(elements: values[..filled]).Value)
-            );
-        }
-
-        var rented = ArrayPool<long>.Shared.Rent(minimumLength: count);
-
-        try {
-            var filled = BagOddsOperand.ReadValues(arena: arena, destination: rented.AsSpan(start: 0, length: count), rowOrdinal: RowOrdinal, time: in time);
-
-            return Fact.Finite(
-                kind: CellKind.Int,
-                value: ((long)m_empty.AddRange(elements: rented.AsSpan(start: 0, length: filled)).Value)
-            );
-        } finally {
-            ArrayPool<long>.Shared.Return(array: rented);
-        }
+        return Fact.Finite(
+            kind: CellKind.Int,
+            value: ((long)m_empty.AddRange(elements: values.Span[..filled]).Value)
+        );
     }
 }
