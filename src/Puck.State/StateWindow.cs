@@ -31,7 +31,9 @@ public enum WindowReadField : byte {
 /// <param name="Sum">The sum of live entries (valid for Sum and Summary).</param>
 /// <param name="Minimum">The least live entry, or the window's empty value when <paramref name="Count"/> is zero.</param>
 /// <param name="Maximum">The greatest live entry, or the window's empty value when <paramref name="Count"/> is zero.</param>
-public readonly record struct WindowReading(bool Valid, int Count, long Value, long Sum, long Minimum, long Maximum);
+/// <param name="OldestTick">The simulation tick the oldest live entry of a timed window was pushed at; zero for an
+/// untimed window or an empty one.</param>
+public readonly record struct WindowReading(bool Valid, int Count, long Value, long Sum, long Minimum, long Maximum, long OldestTick = 0L);
 
 /// <summary>Callback writing one indexed cell of a <see cref="StateDomain.Window"/> row through the caller's mutation
 /// door; returns <see langword="false"/> if the write was refused.</summary>
@@ -251,11 +253,19 @@ public static class StateWindow {
             : reading.Value),
     };
 
-    /// <summary>Returns whether a window currently holds at least one unexpired entry at <paramref name="time"/>.</summary>
-    public static bool HasLiveEntries(StateArena arena, int rowOrdinal, StateDomain.Window window, in ArenaTime time) {
+    /// <summary>Returns the simulation tick at which a timed window's live read next changes with nothing pushed: the
+    /// tick its oldest live entry leaves the window.</summary>
+    /// <param name="arena">The arena holding the row.</param>
+    /// <param name="rowOrdinal">The window row's catalog ordinal.</param>
+    /// <param name="window">The row's window domain; its <see cref="StateDomain.Window.Ticks"/> is positive.</param>
+    /// <param name="time">The clocks the row is read at.</param>
+    /// <returns>The tick, after <paramref name="time"/>'s; <see langword="null"/> when no entry is live, so the read
+    /// never moves by itself.</returns>
+    public static long? NextExpiry(StateArena arena, int rowOrdinal, StateDomain.Window window, in ArenaTime time) {
         var reading = Read(arena: arena, rowOrdinal: rowOrdinal, time: in time, window: window);
 
-        return (reading.Valid && (reading.Count > 0));
+        // An entry pushed at tick t is live while t >= MinLiveTick(current), that is through tick t + Ticks - 1.
+        return ((reading.Valid && (reading.Count > 0)) ? checked(reading.OldestTick + window.Ticks) : null);
     }
 
     /// <summary>Reads the window's aggregate at <paramref name="time"/> without mutating the arena.</summary>
@@ -464,35 +474,35 @@ public static class StateWindow {
                     var backAgg = ((back == 0) ? TimestampedMonoid<SumMonoid<long>, long, long>.Empty : ReadTimedScalar(arena, rowOrdinal, BackAggregateStart, in time));
                     var res = SlidingAggregate.AggregateSince<SumMonoid<long>, long, long, TimedScalarStore>(back: back, backAggregate: backAgg, front: front, liveCount: out var live, minTickInclusive: minTick, store: ref store);
 
-                    return ((live == 0) ? EmptyReading(window) : new(Count: live, Maximum: 0L, Minimum: 0L, Sum: res.Value, Valid: true, Value: res.Value));
+                    return ((live == 0) ? EmptyReading(window) : new(Count: live, OldestTick: res.OldestTick,Maximum: 0L, Minimum: 0L, Sum: res.Value, Valid: true, Value: res.Value));
                 }
             case WindowMonoid.Min: {
                     var store = new TimedScalarStore(arena: arena, capacity: window.Capacity, header: header, rowOrdinal: rowOrdinal, time: in time, write: null);
                     var backAgg = ((back == 0) ? TimestampedMonoid<MinMonoid<long>, long, long>.Empty : ReadTimedScalar(arena, rowOrdinal, BackAggregateStart, in time));
                     var res = SlidingAggregate.AggregateSince<MinMonoid<long>, long, long, TimedScalarStore>(back: back, backAggregate: backAgg, front: front, liveCount: out var live, minTickInclusive: minTick, store: ref store);
 
-                    return ((live == 0) ? EmptyReading(window) : new(Count: live, Maximum: 0L, Minimum: res.Value, Sum: 0L, Valid: true, Value: res.Value));
+                    return ((live == 0) ? EmptyReading(window) : new(Count: live, OldestTick: res.OldestTick,Maximum: 0L, Minimum: res.Value, Sum: 0L, Valid: true, Value: res.Value));
                 }
             case WindowMonoid.Max: {
                     var store = new TimedScalarStore(arena: arena, capacity: window.Capacity, header: header, rowOrdinal: rowOrdinal, time: in time, write: null);
                     var backAgg = ((back == 0) ? TimestampedMonoid<MaxMonoid<long>, long, long>.Empty : ReadTimedScalar(arena, rowOrdinal, BackAggregateStart, in time));
                     var res = SlidingAggregate.AggregateSince<MaxMonoid<long>, long, long, TimedScalarStore>(back: back, backAggregate: backAgg, front: front, liveCount: out var live, minTickInclusive: minTick, store: ref store);
 
-                    return ((live == 0) ? EmptyReading(window) : new(Count: live, Maximum: res.Value, Minimum: 0L, Sum: 0L, Valid: true, Value: res.Value));
+                    return ((live == 0) ? EmptyReading(window) : new(Count: live, OldestTick: res.OldestTick,Maximum: res.Value, Minimum: 0L, Sum: 0L, Valid: true, Value: res.Value));
                 }
             case WindowMonoid.MinMax: {
                     var store = new TimedMinMaxStore(arena: arena, capacity: window.Capacity, header: header, rowOrdinal: rowOrdinal, time: in time, write: null);
                     var backAgg = ((back == 0) ? TimestampedMonoid<MinMaxMonoid<long>, long, MinMax<long>>.Empty : ReadTimedMinMax(arena, rowOrdinal, BackAggregateStart, in time));
                     var res = SlidingAggregate.AggregateSince<MinMaxMonoid<long>, long, MinMax<long>, TimedMinMaxStore>(back: back, backAggregate: backAgg, front: front, liveCount: out var live, minTickInclusive: minTick, store: ref store);
 
-                    return ((live == 0) ? EmptyReading(window) : new(Count: live, Maximum: res.Value.Maximum, Minimum: res.Value.Minimum, Sum: 0L, Valid: true, Value: res.Value.Minimum));
+                    return ((live == 0) ? EmptyReading(window) : new(Count: live, OldestTick: res.OldestTick,Maximum: res.Value.Maximum, Minimum: res.Value.Minimum, Sum: 0L, Valid: true, Value: res.Value.Minimum));
                 }
             default: {
                     var store = new TimedSummaryStore(arena: arena, capacity: window.Capacity, header: header, rowOrdinal: rowOrdinal, time: in time, write: null);
                     var backAgg = ((back == 0) ? TimestampedMonoid<SampleSummaryMonoid<long>, long, SampleSummary<long>>.Empty : ReadTimedSummary(arena, rowOrdinal, BackAggregateStart, in time));
                     var res = SlidingAggregate.AggregateSince<SampleSummaryMonoid<long>, long, SampleSummary<long>, TimedSummaryStore>(back: back, backAggregate: backAgg, front: front, liveCount: out var live, minTickInclusive: minTick, store: ref store);
 
-                    return ((live == 0) ? EmptyReading(window) : new(Count: live, Maximum: res.Value.Maximum, Minimum: res.Value.Minimum, Sum: res.Value.Sum, Valid: true, Value: res.Value.Sum));
+                    return ((live == 0) ? EmptyReading(window) : new(Count: live, OldestTick: res.OldestTick,Maximum: res.Value.Maximum, Minimum: res.Value.Minimum, Sum: res.Value.Sum, Valid: true, Value: res.Value.Sum));
                 }
         }
     }

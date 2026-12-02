@@ -1155,21 +1155,7 @@ public sealed partial class RuleEvaluator {
         }
 
         var time = m_host.Time;
-        var failedStep = Step.Done;
-        var wrote = false;
-        var effectFiring = firing;
-
-        bool WriteCell(int cell, long value) {
-            var step = WriteTallyCell(cell: cell, effect: effect, firing: in effectFiring, moved: ref wrote, rowOrdinal: rowOrdinal, value: value);
-
-            if (step != Step.Done) {
-                failedStep = step;
-                return false;
-            }
-
-            return true;
-        }
-
+        var writer = WindowWriter.Take(owner: this, cache: ref m_windowWriter, effect: effect, firing: in firing, rowOrdinal: rowOrdinal);
         var ok = StateWindow.TryPush(
             arena: m_host.Arena,
             consistent: out var consistent,
@@ -1177,10 +1163,10 @@ public sealed partial class RuleEvaluator {
             time: in time,
             value: raw,
             window: effect.Window,
-            writeCell: WriteCell
+            writeCell: writer.Write
         );
+        var failedStep = writer.Release(moved: out moved);
 
-        moved = wrote;
         if (ok) {
             return Step.Done;
         }
@@ -1205,31 +1191,68 @@ public sealed partial class RuleEvaluator {
         }
 
         var time = m_host.Time;
-        var failedStep = Step.Done;
-        var wrote = false;
-        var effectFiring = firing;
-
-        bool WriteCell(int cell, long value) {
-            var step = WriteTallyCell(cell: cell, effect: effect, firing: in effectFiring, moved: ref wrote, rowOrdinal: rowOrdinal, value: value);
-
-            if (step != Step.Done) {
-                failedStep = step;
-                return false;
-            }
-
-            return true;
-        }
-
+        var writer = WindowWriter.Take(owner: this, cache: ref m_windowWriter, effect: effect, firing: in firing, rowOrdinal: rowOrdinal);
         var ok = StateWindow.TryReset(
             arena: m_host.Arena,
             moved: out _,
             rowOrdinal: rowOrdinal,
             time: in time,
-            writeCell: WriteCell
+            writeCell: writer.Write
         );
+        var failedStep = writer.Release(moved: out moved);
 
-        moved = wrote;
         return (ok ? Step.Done : failedStep);
+    }
+    // The evaluator's cached window writer; a firing that finds it taken (a write that fires again) takes its own.
+    private WindowWriter? m_windowWriter;
+    // A window firing's cell writes through the evaluator's mutation door. Its delegate is bound once at
+    // construction, so a firing allocates nothing; Take arms it for one firing and Release disarms it.
+    private sealed class WindowWriter {
+        private readonly RuleEvaluator m_owner;
+        private IRuleEffect? m_effect;
+        private EffectFiring m_firing;
+        private int m_rowOrdinal;
+        private Step m_failed;
+        private bool m_wrote;
+        private bool m_armed;
+
+        private WindowWriter(RuleEvaluator owner) {
+            m_owner = owner;
+            Write = WriteCell;
+        }
+
+        public WindowCellWriter Write { get; }
+
+        public static WindowWriter Take(RuleEvaluator owner, ref WindowWriter? cache, IRuleEffect effect, in EffectFiring firing, int rowOrdinal) {
+            var writer = (((cache is { m_armed: false } cached) ? cached : null) ?? new WindowWriter(owner: owner));
+
+            cache ??= writer;
+            writer.m_effect = effect;
+            writer.m_firing = firing;
+            writer.m_rowOrdinal = rowOrdinal;
+            writer.m_failed = Step.Done;
+            writer.m_wrote = false;
+            writer.m_armed = true;
+            return writer;
+        }
+        // Disarms the writer and returns the step that refused a write, Done when none did.
+        public Step Release(out bool moved) {
+            moved = m_wrote;
+            m_effect = null;
+            m_firing = default;
+            m_armed = false;
+            return m_failed;
+        }
+        private bool WriteCell(int cell, long value) {
+            var step = m_owner.WriteTallyCell(cell: cell, effect: m_effect!, firing: in m_firing, moved: ref m_wrote, rowOrdinal: m_rowOrdinal, value: value);
+
+            if (step == Step.Done) {
+                return true;
+            }
+
+            m_failed = step;
+            return false;
+        }
     }
     // The row a firing writes: its fixed row, or the row its live selection names this firing. A selection that names
     // none refuses the firing: the author wrote a value and it would go nowhere. One whose index faulted faults it.
