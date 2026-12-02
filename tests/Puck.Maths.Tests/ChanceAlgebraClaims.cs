@@ -312,7 +312,7 @@ internal static class ChanceAlgebraClaims {
         return null;
     }
     /// <summary>
-    /// Verifies <see cref="GeneratingFunction.FromBagDraw(ReadOnlySpan{long}, int, NumberTheoreticTransformPlan?)"/>
+    /// Verifies <see cref="GeneratingFunction.FromBagDraw(ReadOnlySpan{long}, int, NumberTheoreticTransformPlan?, long)"/>
     /// and its multiplicity overload against independent brute-force subset enumeration and exact 52-card combinatorics.
     /// </summary>
     public static string? GeneratingFunctionBagDrawVsBruteForce() {

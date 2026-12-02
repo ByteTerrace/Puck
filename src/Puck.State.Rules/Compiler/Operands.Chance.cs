@@ -260,19 +260,39 @@ public sealed class OddsOperand : RuleOperand {
 }
 
 /// <summary>An exact without-replacement bag-draw query (<see cref="RuleFacts.BagOddsPrefix"/>) evaluated over the
-/// live integer cells of a keyed state row through <see cref="GeneratingFunction.FromBagDraw(ReadOnlySpan{long}, int, NumberTheoreticTransformPlan?)"/>.</summary>
+/// live integer cells of a keyed state row through <see cref="GeneratingFunction.FromBagDraw(ReadOnlySpan{long}, int, NumberTheoreticTransformPlan?, long)"/>.</summary>
+/// <remarks>The distribution is kept between reads, keyed by the arena and the row's
+/// <see cref="StateArena.RowGeneration"/> (which moves on every mutation of the row, a rewind included), and also by
+/// both clocks when the row declares a value-over-time trait, so a read rebuilds only when the bag it reads changed.
+/// A rebuild may make at most <see cref="RebuildWork"/> table updates, and a bag needing more reads as a fault, so the
+/// price of one read is the row's reads plus that bound, or the tighter bound the row's declared value range
+/// gives.</remarks>
 public sealed class BagOddsOperand : RuleOperand {
+    /// <summary>The most bivariate table updates one rebuild of the distribution may make
+    /// (<see cref="GeneratingFunction.BagDrawWork"/>).</summary>
+    public const long RebuildWork = (1L << 16);
+
     private const int StackCapacity = 256;
 
     private readonly OperandAddress[] m_addresses;
+    private readonly long? m_valueSpan;
+    private Memo? m_memo;
 
     /// <summary>Initializes the operand.</summary>
-    public BagOddsOperand(int rowOrdinal, int drawCount, OddsQuery query, long target, CompiledProgram? targetProgram = null)
+    /// <param name="rowOrdinal">The bag row's catalog ordinal.</param>
+    /// <param name="drawCount">The number of items drawn without replacement.</param>
+    /// <param name="query">The compiled query.</param>
+    /// <param name="target">The literal target value.</param>
+    /// <param name="targetProgram">The dynamic target program, or <see langword="null"/>.</param>
+    /// <param name="valueSpan">The bag row's declared greatest value less its least, or <see langword="null"/> when the
+    /// row declares no range; it tightens the price.</param>
+    public BagOddsOperand(int rowOrdinal, int drawCount, OddsQuery query, long target, CompiledProgram? targetProgram = null, long? valueSpan = null)
         : base(valueKind: OddsQueryHelper.ResultKind(query: query)) {
         DrawCount = drawCount;
         Query = query;
         RowOrdinal = rowOrdinal;
         Target = target;
+        m_valueSpan = valueSpan;
         TargetFrom = ((targetProgram is null)
             ? null
             : new CompiledCellRef(
@@ -313,8 +333,14 @@ public sealed class BagOddsOperand : RuleOperand {
         );
     }
     /// <inheritdoc/>
-    public override RuleWork Cost(IRuleCostContext context) =>
-        (((long)context.RowCapacity(rowOrdinal: RowOrdinal)) * RuleWork.Known(units: 4L));
+    public override RuleWork Cost(IRuleCostContext context) {
+        var capacity = context.RowCapacity(rowOrdinal: RowOrdinal);
+        var rebuild = ((m_valueSpan is { } span)
+            ? Math.Min(val1: RebuildWork, val2: GeneratingFunction.BagDrawWork(drawCount: DrawCount, groupCount: capacity, valueSpan: span))
+            : RebuildWork);
+
+        return (RuleWork.Known(units: capacity) + RuleWork.Known(units: rebuild));
+    }
     /// <inheritdoc/>
     public override Fact Read(ref EvaluationFrame frame, scoped ReadOnlySpan<ResolvedKey> keys) {
         var target = Target;
@@ -328,46 +354,52 @@ public sealed class BagOddsOperand : RuleOperand {
         }
 
         var arena = frame.Arena;
-        var count = arena.CellCount(rowOrdinal: RowOrdinal);
         var time = frame.Time;
+        var generation = arena.RowGeneration(rowOrdinal: RowOrdinal);
+        var memo = Volatile.Read(location: ref m_memo);
 
-        if (count <= StackCapacity) {
-            Span<long> values = stackalloc long[count];
-            var filled = ReadValues(arena: arena, destination: values, rowOrdinal: RowOrdinal, time: in time);
-
-            try {
-                var distribution = GeneratingFunction.FromBagDraw(
-                    drawCount: DrawCount,
-                    values: values[..filled]
-                );
-
-                return Fact.Finite(
-                    kind: ValueKind,
-                    value: OddsQueryHelper.Evaluate(distribution: distribution, query: Query, target: target)
-                );
-            } catch (OverflowException) {
-                return Fact.Faulted(kind: ValueKind);
-            }
+        if ((memo is null) || !memo.Holds(arena: arena, generation: generation, time: in time)) {
+            memo = new Memo(
+                Arena: arena,
+                Distribution: Build(arena: arena, time: in time),
+                EngineTick: time.EngineTick,
+                Generation: generation,
+                Tick: time.Tick,
+                Timed: arena.Layout[RowOrdinal].HasTraits
+            );
+            Volatile.Write(location: ref m_memo, value: memo);
         }
 
-        var rented = ArrayPool<long>.Shared.Rent(minimumLength: count);
+        return ((memo.Distribution is { } distribution)
+            ? Fact.Finite(kind: ValueKind, value: OddsQueryHelper.Evaluate(distribution: distribution, query: Query, target: target))
+            : Fact.Faulted(kind: ValueKind));
+    }
+
+    // The bag's distribution as the row holds it now, or null for a bag the field or the rebuild bound refuses.
+    private GeneratingFunction? Build(StateArena arena, in ArenaTime time) {
+        var count = arena.CellCount(rowOrdinal: RowOrdinal);
+        var rented = ((count <= StackCapacity) ? null : ArrayPool<long>.Shared.Rent(minimumLength: count));
+        var values = ((rented is null) ? stackalloc long[count] : rented.AsSpan(start: 0, length: count));
 
         try {
-            var filled = ReadValues(arena: arena, destination: rented.AsSpan(start: 0, length: count), rowOrdinal: RowOrdinal, time: in time);
-            var distribution = GeneratingFunction.FromBagDraw(
+            return GeneratingFunction.FromBagDraw(
                 drawCount: DrawCount,
-                values: rented.AsSpan(start: 0, length: filled)
-            );
-
-            return Fact.Finite(
-                kind: ValueKind,
-                value: OddsQueryHelper.Evaluate(distribution: distribution, query: Query, target: target)
+                maxWork: RebuildWork,
+                values: values[..ReadValues(arena: arena, destination: values, rowOrdinal: RowOrdinal, time: in time)]
             );
         } catch (OverflowException) {
-            return Fact.Faulted(kind: ValueKind);
+            return null;
         } finally {
-            ArrayPool<long>.Shared.Return(array: rented);
+            if (rented is not null) {
+                ArrayPool<long>.Shared.Return(array: rented);
+            }
         }
+    }
+
+    // One published answer: immutable, so concurrent readers see it whole or not at all.
+    private sealed record Memo(StateArena Arena, ulong Generation, ulong Tick, ulong EngineTick, bool Timed, GeneratingFunction? Distribution) {
+        public bool Holds(StateArena arena, ulong generation, in ArenaTime time) =>
+            (ReferenceEquals(objA: Arena, objB: arena) && (Generation == generation) && (!Timed || ((Tick == time.Tick) && (EngineTick == time.EngineTick))));
     }
 
     internal static int ReadValues(StateArena arena, int rowOrdinal, in ArenaTime time, Span<long> destination) {

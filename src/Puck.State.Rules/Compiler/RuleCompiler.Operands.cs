@@ -888,7 +888,8 @@ public static partial class RuleCompiler {
                 query: query,
                 rowOrdinal: ResolveRowOrdinal(context: context, name: rowName),
                 target: target,
-                targetProgram: targetProgram
+                targetProgram: targetProgram,
+                valueSpan: (((row.Min is { } least) && (row.Max is { } greatest) && (unchecked(greatest - least) >= 0L)) ? (greatest - least) : null)
             )
         );
     }
