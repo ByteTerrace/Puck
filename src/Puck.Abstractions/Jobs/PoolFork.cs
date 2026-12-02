@@ -11,8 +11,7 @@ namespace Puck.Abstractions.Jobs;
 /// </summary>
 public static class PoolFork {
     /// <summary>Gets whether the runtime's thread pool holds work queued and not yet started: a fork opened now would
-    /// most likely run on its caller alone, so work that only pays when other threads help (a speculation the caller
-    /// then checks) is better run serially.</summary>
+    /// most likely run on its caller alone, so work that only pays when other threads help is better run serially.</summary>
     public static bool Saturated => (ThreadPool.PendingWorkItemCount > 0);
     /// <summary>Gets a test of whether the runtime's thread pool holds no work queued (<see cref="Saturated"/>'s
     /// negation), the default a forking caller asks before letting other threads help, where no pool of its own says

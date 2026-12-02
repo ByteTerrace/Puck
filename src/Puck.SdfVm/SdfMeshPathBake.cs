@@ -3305,11 +3305,11 @@ public sealed partial class SdfMeshPathBake {
         var started = SdfMeshBakeReport.StageStart.Now();
 
         if (SimplificationStage.Split(mesh, group.Dynamic, group.Glass, group.Instances, group.Memory, group.Allocator, Library.SurfaceOnly) is not { } pieces) {
-            Landed(contoured: contoured, group: group, mesh: SimplificationStage.Run(mesh, group.Glass, group.Geometry.ContainsGlyph, group.Memory, group.Allocator, Library.SurfaceOnly, WorkersIdle), started: started);
+            Landed(contoured: contoured, group: group, mesh: SimplificationStage.Run(mesh, group.Glass, group.Geometry.ContainsGlyph, group.Memory, group.Allocator, Library.SurfaceOnly), started: started);
             return;
         }
         if (pieces.Count == 1) {
-            SimplificationStage.Level(pieces, part: 0, group.Geometry.ContainsGlyph, group.Memory, group.Allocator, WorkersIdle);
+            SimplificationStage.Level(pieces, part: 0, group.Geometry.ContainsGlyph, group.Memory, group.Allocator);
             Landed(contoured: contoured, group: group, mesh: SimplificationStage.Join(pieces), started: started);
             return;
         }
@@ -3355,7 +3355,7 @@ public sealed partial class SdfMeshPathBake {
         var triangles = landing.Pieces.TriangleCount(part: part);
 
         try {
-            SimplificationStage.Level(landing.Pieces, part, group.Geometry.ContainsGlyph, group.Memory, group.Allocator, WorkersIdle);
+            SimplificationStage.Level(landing.Pieces, part, group.Geometry.ContainsGlyph, group.Memory, group.Allocator);
         } catch (Exception exception) {
             landing.Fail(exception: exception, part: part);
         }

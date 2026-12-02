@@ -182,21 +182,14 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
   if that turn is still to come (`TakeWoken`). A new input a kept refusal reads
   must wake or disqualify a quiet place, or it stays out on a stale refusal.
   `sdf.collapse.quiet` counts the places left out beside `priced`.
-- **A large pass measures its candidates side by side, and takes exactly the serial
-  pass's collapses.** `Collapser.Speculate` measures a block of a pass's candidates
-  on workers (`Collapser(Collapser shared)`: the tables shared, read only; every
-  scratch list its own) through `PoolFork`, recording each refusal and where a
-  collapse would be taken; `TryPlace` then takes the block in order, using a record
-  only while `Clean` finds no place of the candidate's fan stamped by a commit of
-  the block (`m_blockStamp`, written in `Commit` for both fans), and measuring
-  everything else, the taken collapse included, again. A measure therefore writes
-  nothing shared, and a commit that writes outside its two fans, or a measure that
-  reads outside the place's fan, must stamp or check those places in the same change,
-  or a stale record stands. A block speculates only while the runtime's pool has no
-  queued work (`PoolFork.Saturated`), since a fork no thread helps costs its caller
-  the repeated measures for nothing. The audit's group and level lines, and the
-  `sdf.collapse` counters but the load-dependent `speculated` and `redone`, match a
-  serial bake's.
+- **A pass takes its candidates in order on one thread.** Measuring candidates
+  on other threads ahead of their turn and checking the records afterwards does
+  not pay: the collapsing thread must measure every taken collapse again (only
+  it may commit) and every candidate an earlier commit's fans reached, so much
+  of the helpers' work is repeated or thrown away, and what it saves the
+  collapsing thread is small beside the processor time it takes from the bake's
+  other groups. Parallelism inside one collapse needs sets of
+  places whose fans share nothing, committed independently.
   A `Dictionary<long, …>`
   keyed by two packed places takes `PackedIntPairComparer.Instance`: long's own hash folds the halves,
   and neighbouring places collided until the refusal lookups dominated a mesh.
@@ -590,12 +583,7 @@ laws exercise that boundary.
   alone. Its `process-cpu=` is the process's processor time on every thread
   over the bake, the runtime thread pool's included, which the stages' per-thread
   `cpu=` never sees; compare totals across builds there, never one stage's.
-  `collapse=[speculated,redone]` counts the collapse's side-by-side measures,
-  which run only while a bake worker is idle (`SdfMeshPathBake.WorkersIdle`):
-  while every worker is busy, helpers on the runtime's thread pool would only
-  take processors from the workers, so the collapsing worker would measure each
-  block alone and measure again every place a commit of the block reached, for
-  the same levels. A completed batch's readback is copied out by a reader of its own,
+  A completed batch's readback is copied out by a reader of its own,
   never behind the pool (`SdfMeshBakeGpuWork.Complete`'s `Readers`, a
   `BoundedWorkQueue` of a reader a slot on the host's thread pool), and its slot
   is released as soon as the copy is taken, so neither the frame thread nor a

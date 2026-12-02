@@ -215,10 +215,8 @@ public static class SdfMeshChunks {
         /// <param name="owner">The workspace owner charged for the collapse's tables, or <see langword="null"/> for none.</param>
         /// <param name="allocator">The native allocator the collapse's lists come from, or <see langword="null"/> to rent
         /// them.</param>
-        /// <param name="helpersIdle">Whether other threads would help the collapse's measures now
-        /// (<see cref="SdfMeshCollapse.Levels"/>), or <see langword="null"/> to ask the runtime's thread pool.</param>
-        public void Level(int part, bool preserveFeatures = false, IAllocationObserver? owner = null, IAllocator? allocator = null, Func<bool>? helpersIdle = null) {
-            var levelled = SdfMeshCollapse.Levels(allocator: allocator, helpersIdle: helpersIdle, mesh: m_pieces[part], owner: owner, preserveFeatures: preserveFeatures);
+        public void Level(int part, bool preserveFeatures = false, IAllocationObserver? owner = null, IAllocator? allocator = null) {
+            var levelled = SdfMeshCollapse.Levels(allocator: allocator, mesh: m_pieces[part], owner: owner, preserveFeatures: preserveFeatures);
 
             m_pieces[part] = ((m_joined is null) ? levelled : (levelled with { BakedSites = null }));
         }

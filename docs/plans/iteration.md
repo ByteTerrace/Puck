@@ -361,8 +361,8 @@ built; its readings go ahead of further cuts to the bake's CPU stages.
      The removed vertex's samples are already listed and measured first
      (`Collapser.ListSources`), and `MeasureReverse` already shares its edge
      witnesses across the neighbours tried (`m_reverseEdges`). The collapse
-     speculates only while a bake worker is idle, and its feature walk stops at
-     the coarsest level's error. A refined contour places its vertices in runs
+     runs on its caller alone, and its feature walk stops at the coarsest
+     level's error. A refined contour places its vertices in runs
      on other threads while a bake worker is idle, joined in vertex order. Owed:
      the rest of the serial tail's contour, which is `SdfDualContouring.Merge`
      (its `Settle`, the facing splits and the per-piece `MergedFeature`) and

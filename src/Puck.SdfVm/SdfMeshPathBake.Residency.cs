@@ -89,10 +89,9 @@ public sealed partial class SdfMeshPathBake {
     private static readonly Semaphore WorkWake = new(initialCount: 0, maximumCount: int.MaxValue);
     private static int IdleWorkers;
     private static int PendingWakes;
-    // Whether a worker waits with no wake on its way, read without the gate as a hint: the collapse's side-by-side
-    // measures (SdfMeshCollapse.Levels' helpersIdle) run only then, since while every worker is busy the runtime's thread
-    // pool reads idle but its threads would only take processors from the workers, and the collapsing worker would measure
-    // its blocks alone and then measure again what a commit reached.
+    // Whether a worker waits with no wake on its way, read without the gate as a hint: a stage's forks (the contour's
+    // placement, the surface rows) take helpers only then, since while every worker is busy the runtime's thread pool
+    // reads idle but its threads would only take processors from the workers.
     private static readonly Func<bool> WorkersIdle = static () => (Volatile.Read(location: ref IdleWorkers) > Volatile.Read(location: ref PendingWakes));
     // What the bake counts for its done line, and what that line says (SdfMeshBakeReport, outside the bake's code identity):
     // the stage ticks, the samples of each kind, the takes made while a group still owed a lattice and what ended each

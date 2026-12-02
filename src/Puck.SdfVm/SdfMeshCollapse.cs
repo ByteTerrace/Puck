@@ -1,11 +1,8 @@
-using Puck.Abstractions.Jobs;
-using System.Collections.Concurrent;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Puck.Abstractions.Collections;
 using Puck.Abstractions.Counting;
 using Puck.Abstractions.Memory;
-using Puck.Hosting.Jobs;
 using Puck.Maths;
 
 namespace Puck.SdfVm;
@@ -92,21 +89,15 @@ public static class SdfMeshCollapse {
     public static readonly WorkKind Tried = new(name: "sdf.collapse.tried", unit: "edges", workClass: WorkClass.Pacing);
     /// <summary>Counts the collapses taken, a part of <see cref="Tried"/>.</summary>
     public static readonly WorkKind Taken = new(name: "sdf.collapse.taken", unit: "edges", workClass: WorkClass.Pacing);
-    /// <summary>Counts the candidates measured side by side ahead of their pass's turn, a part of <see cref="Priced"/>.</summary>
-    public static readonly WorkKind Speculated = new(name: "sdf.collapse.speculated", unit: "places", workClass: WorkClass.Pacing);
-    /// <summary>Counts the speculated candidates an earlier commit of their block reached, which their turn measured
-    /// again, a part of <see cref="Speculated"/>.</summary>
-    public static readonly WorkKind Redone = new(name: "sdf.collapse.redone", unit: "places", workClass: WorkClass.Pacing);
     /// <summary>Counts the places a pass left out because every target's kept refusal still stood (the collapser's quiet
     /// places), beside <see cref="Priced"/>, the places it listed.</summary>
     public static readonly WorkKind Quiet = new(name: "sdf.collapse.quiet", unit: "places", workClass: WorkClass.Pacing);
     /// <summary>Counts the surface samples the collapses tried listed from their source fans to measure.</summary>
     public static readonly WorkKind Listed = new(name: "sdf.collapse.listed", unit: "samples", workClass: WorkClass.Pacing);
-    /// <summary>Counts the surface samples the collapses tried measured against their laid-out triangles, speculated
-    /// measures included.</summary>
+    /// <summary>Counts the surface samples the collapses tried measured against their laid-out triangles.</summary>
     public static readonly WorkKind Measured = new(name: "sdf.collapse.measured", unit: "samples", workClass: WorkClass.Pacing);
     /// <summary>Gets the collapse's work, process-wide: what building every baked mesh's levels costs, counted, never timed.</summary>
-    public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.collapse", kinds: [Runs, Kept, Passes, Priced, Quiet, Tried, Taken, Speculated, Redone, Listed, Measured]);
+    public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.collapse", kinds: [Runs, Kept, Passes, Priced, Quiet, Tried, Taken, Listed, Measured]);
 
     /// <summary>Returns a mesh with its coarser levels of detail.</summary>
     /// <param name="mesh">The merged mesh.</param>
@@ -119,13 +110,7 @@ public static class SdfMeshCollapse {
     /// <param name="owner">The workspace owner charged for the collapse's tables, or <see langword="null"/> for none.</param>
     /// <exception cref="ArgumentNullException"><paramref name="mesh"/> is <see langword="null"/>.</exception>
     /// <param name="allocator">The native allocator the collapse's lists come from, so a background bake's scratch never reaches the collector, or <see langword="null"/> to rent them.</param>
-    /// <param name="helpersIdle">Whether other threads would run a pass's side-by-side measures now, asked before each
-    /// block of candidates, or <see langword="null"/> to ask whether the runtime's thread pool has work queued
-    /// (<see cref="PoolFork.Saturated"/>). A caller whose own pool keeps the processors busy answers from that pool: the
-    /// thread pool then reads idle while its threads would only take processors from the caller's, which measures the
-    /// block alone and then measures again what a commit reached. The levels are the same whatever it answers; only the
-    /// speculated and redone counts follow it.</param>
-    public static SdfMesh Levels(SdfMesh mesh, bool preserveFeatures = false, IAllocationObserver? owner = null, IAllocator? allocator = null, Func<bool>? helpersIdle = null) {
+    public static SdfMesh Levels(SdfMesh mesh, bool preserveFeatures = false, IAllocationObserver? owner = null, IAllocator? allocator = null) {
         ArgumentNullException.ThrowIfNull(argument: mesh);
 
         var cell = MathF.Max(x: mesh.BakeCell.X, y: MathF.Max(x: mesh.BakeCell.Y, y: mesh.BakeCell.Z));
@@ -154,7 +139,7 @@ public static class SdfMeshCollapse {
 
         if ((clusterOf is not null) && (order is not null)) { mesh = Reordered(mesh: mesh, order: order.GetSpan()); }
 
-        var collapser = new Collapser(clusterOf: clusterOf, cosines: cosines, errors: errors, mesh: mesh, preserveFeatures: preserveFeatures, scope: scope) { HelpersIdle = (helpersIdle ?? PoolFork.Idle) };
+        var collapser = new Collapser(clusterOf: clusterOf, cosines: cosines, errors: errors, mesh: mesh, preserveFeatures: preserveFeatures, scope: scope);
 
         try {
             return Collapsed(clusterCount: clusterCount, clusterOf: clusterOf, collapser: collapser, levelCount: levelCount, mesh: mesh, preserveFeatures: preserveFeatures);
@@ -355,7 +340,7 @@ public static class SdfMeshCollapse {
     // crease. Each vertex and material its triangles carry is a sample, tracked to the triangle it is measured to.
     // Collapses run in passes: each pass lists every place's triangles, and a place a collapse moved triangles onto takes
     // part in no other collapse that pass, since its list misses them.
-    private sealed class Collapser : IJobPartitions {
+    private sealed class Collapser {
         private const byte Free = 0;
         private const byte Locked = 2;
         private const byte Slides = 1;
@@ -437,8 +422,6 @@ public static class SdfMeshCollapse {
         private readonly double[] m_errors;
         private readonly double[] m_cosines;
         private int m_refusedThrough;
-        // Whether a pass's next block speculates (Levels' helpersIdle); a worker of Speculate never asks.
-        public Func<bool> HelpersIdle { private get; init; } = PoolFork.Idle;
 
         // Midpoint searches are shared only while PrepareFrom's source fan is unchanged. A search may stop once its
         // witness cannot raise the current triangle's bound; Next resumes it when another target needs a tighter bound.
@@ -451,11 +434,6 @@ public static class SdfMeshCollapse {
         private readonly OwnedBuffer<(double Cost, int Place)> m_candidateKeys;
         private readonly OwnedBuffer<int> m_candidatePlaces;
 
-        // A pass's speculation (Speculate): the block a commit last stamped each place in, the block's number, each
-        // candidate's speculated outcomes (its first record and their count, or -1 for a candidate the block did not
-        // speculate), and the records themselves, a target, its outcome and the budget its refusal stands through.
-        private readonly OwnedBuffer<int> m_blockStamp;
-        private int m_block;
         // The quiet places (TryPlace): each one's revision and the budget its refusals stand through when it went quiet,
         // the cost a pass listed it at and the pass that left it out of its candidates; the woken places of this pass
         // still to take (Wake), cheapest first; and the candidate the pass is taking, whose key orders a woken place.
@@ -467,19 +445,10 @@ public static class SdfMeshCollapse {
         private readonly OwnedBuffer<(double Cost, int Place)> m_woken;
         private int m_wokenCount;
         private (double Cost, int Place) m_taking;
-        private readonly OwnedBuffer<int> m_specFirst;
-        private readonly OwnedBuffer<int> m_specCount;
-        private readonly OwnedBuffer<int> m_specTarget;
-        private readonly OwnedBuffer<Outcome> m_specOutcome;
-        private readonly OwnedBuffer<int> m_specThrough;
-        private readonly List<int> m_speculating = [];
-        private readonly ConcurrentStack<Collapser> m_workers = new();
 
         private int m_pass;
 
-        // Scratch every collapse reuses, a workspace each collapser takes (Workspace). A speculating worker (the sharing
-        // constructor) holds its own, so every method that measures a collapse writes only these and reads the shared
-        // tables, which no measure writes.
+        // Scratch every collapse reuses, a workspace the collapser takes (Workspace).
         private Workspace m_work = null!;
         private List<int> m_from = null!;
         // The places about the prepared fan, which every neighbour's link test reads (PrepareFrom, Links).
@@ -530,7 +499,7 @@ public static class SdfMeshCollapse {
         private int[] m_laid = null!;
 
         // The scratch of one collapser, refilled by each mesh's collapse and kept between them: a collapse takes a
-        // workspace for its collapser and every speculating worker, and gives them back through Release, so the lists'
+        // workspace for its collapser and gives it back through Release, so the lists'
         // and arrays' growth is the process's, once, instead of every mesh's. A workspace holds what the last collapse
         // left in it, which Take empties; no member's contents carry from one collapse to the next.
         private sealed class Workspace {
@@ -596,12 +565,8 @@ public static class SdfMeshCollapse {
             (m_fanCorner, m_fanNext, m_fanAfter, m_fanTwin) = (m_work.FanCorner, m_work.FanNext, m_work.FanAfter, m_work.FanTwin);
             (m_measured, m_previous, m_laid) = (m_work.Measured, m_work.Previous, m_work.Laid);
         }
-        // Gives this collapser's workspace, and every worker's, back to the pool once the collapse is over.
+        // Gives this collapser's workspace back to the pool once the collapse is over.
         public void Release() {
-            foreach (var worker in m_workers) { worker.Give(); }
-            Give();
-        }
-        private void Give() {
             var work = m_work;
 
             m_work = null!;
@@ -719,7 +684,6 @@ public static class SdfMeshCollapse {
             m_changed = scope.Buffer<int>(length: m_places, clear: true);
             m_revisions = scope.Buffer<int>(length: m_places, clear: true);
             m_fanEdges = scope.Buffer<(int, int)>(length: m_places);
-            m_blockStamp = scope.Buffer<int>(length: m_places, clear: true);
             m_quiet = scope.Buffer<bool>(length: m_places, clear: true);
             m_quietRevision = scope.Buffer<int>(length: m_places);
             m_quietThrough = scope.Buffer<int>(length: m_places);
@@ -733,11 +697,6 @@ public static class SdfMeshCollapse {
             m_priceRuns = scope.Buffer<(int, int, int, bool)>(length: m_places, clear: true);
             m_candidateKeys = scope.Buffer<(double, int)>(length: m_places);
             m_candidatePlaces = scope.Buffer<int>(length: m_places);
-            m_specFirst = scope.Buffer<int>(length: SpeculativeBlock);
-            m_specCount = scope.Buffer<int>(length: SpeculativeBlock);
-            m_specTarget = scope.RentList<int>(capacity: (8 * SpeculativeBlock));
-            m_specOutcome = scope.RentList<Outcome>(capacity: (8 * SpeculativeBlock));
-            m_specThrough = scope.RentList<int>(capacity: (8 * SpeculativeBlock));
             m_quadrics = scope.Buffer<double>(length: (10 * m_places), clear: true);
             m_tracked = scope.Buffer<int>(length: m_triangles);
             m_stray = scope.Buffer<double>(length: m_triangles, clear: true);
@@ -808,77 +767,6 @@ public static class SdfMeshCollapse {
             m_feature = scope.Buffer<double>(length: m_places);
             if (m_waivesNormals) { FeatureDistances(scope: scope); }
         }
-        // A worker for Speculate: every table is the shared collapser's, read and never written, and every scratch field
-        // (the lists and arrays a measure fills) is the worker's own, so workers measure side by side.
-        private Collapser(Collapser shared) {
-            Take();
-            m_placeOf = shared.m_placeOf;
-            m_point = shared.m_point;
-            m_normals = shared.m_normals;
-            m_ownVertices = shared.m_ownVertices;
-            m_madeVertices = shared.m_madeVertices;
-            m_feature = shared.m_feature;
-            m_waivesNormals = shared.m_waivesNormals;
-            m_corners = shared.m_corners;
-            m_cornerPlace = shared.m_cornerPlace;
-            m_materials = shared.m_materials;
-            m_alive = shared.m_alive;
-            m_quadrics = shared.m_quadrics;
-            m_places = shared.m_places;
-            m_triangles = shared.m_triangles;
-            m_carriesMaterials = shared.m_carriesMaterials;
-            m_sampleVertex = shared.m_sampleVertex;
-            m_sampleCount = shared.m_sampleCount;
-            m_sampleMaterial = shared.m_sampleMaterial;
-            m_sampleDistance = shared.m_sampleDistance;
-            m_sampleNext = shared.m_sampleNext;
-            m_tracked = shared.m_tracked;
-            m_lineX = shared.m_lineX;
-            m_lineY = shared.m_lineY;
-            m_lineZ = shared.m_lineZ;
-            m_lineDistance = shared.m_lineDistance;
-            m_lineNext = shared.m_lineNext;
-            m_products = shared.m_products;
-            m_lines = shared.m_lines;
-            m_stray = shared.m_stray;
-            m_fanStart = shared.m_fanStart;
-            m_fan = shared.m_fan;
-            m_filled = shared.m_filled;
-            m_touched = shared.m_touched;
-            m_changed = shared.m_changed;
-            m_revisions = shared.m_revisions;
-            m_rejected = shared.m_rejected;
-            m_errors = shared.m_errors;
-            m_cosines = shared.m_cosines;
-            m_kind = shared.m_kind;
-            m_slideTargets = shared.m_slideTargets;
-            m_slideCounts = shared.m_slideCounts;
-            m_lineLimit = shared.m_lineLimit;
-            m_candidateKeys = shared.m_candidateKeys;
-            m_candidatePlaces = shared.m_candidatePlaces;
-            m_blockStamp = shared.m_blockStamp;
-            m_specFirst = shared.m_specFirst;
-            m_specCount = shared.m_specCount;
-            m_specTarget = shared.m_specTarget;
-            m_specOutcome = shared.m_specOutcome;
-            m_specThrough = shared.m_specThrough;
-            m_quiet = shared.m_quiet;
-            m_quietRevision = shared.m_quietRevision;
-            m_quietThrough = shared.m_quietThrough;
-            m_quietCost = shared.m_quietCost;
-            m_leftOut = shared.m_leftOut;
-            m_woken = shared.m_woken;
-            m_prices = shared.m_prices;
-            m_priceRuns = shared.m_priceRuns;
-            m_fanEdges = shared.m_fanEdges;
-            m_clusterOf = shared.m_clusterOf;
-            m_clusters = shared.m_clusters;
-            m_clusterLow = shared.m_clusterLow;
-            m_clusterHigh = shared.m_clusterHigh;
-            m_seam = shared.m_seam;
-            m_seamsHeld = shared.m_seamsHeld;
-        }
-
         /// <summary>Gets the vertices the collapses made past the mesh's own.</summary>
         public int MadeVertices => m_madeVertices.Count;
 
@@ -1185,38 +1073,15 @@ public static class SdfMeshCollapse {
 
             var taken = 0;
             var tried = 0L;
-            var speculated = 0L;
-            var redone = 0L;
-            // A pass with enough places is taken in blocks whose candidates are measured side by side first (Speculate);
-            // any other runs every candidate in order, as a block of one does.
-            var parallel = (count >= SpeculativeCandidates);
 
-            for (var start = 0; (start < count); start += SpeculativeBlock) {
-                var end = Math.Min(val1: count, val2: (start + SpeculativeBlock));
-                // A block speculates only while other threads could help, since its caller checks and partly repeats
-                // what they measured; either way the pass takes the same collapses, so only the speculated and redone
-                // counts follow the machine's load.
-                var speculating = (parallel && HelpersIdle());
+            for (var at = 0; (at < count); at++) {
+                var place = m_candidatePlaces[at];
 
-                if (speculating) {
-                    speculated += Speculate(cosine: cosine, end: end, error: error, start: start);
-                }
-                for (var at = start; (at < end); at++) {
-                    var place = m_candidatePlaces[at];
-
-                    taken += TakeWoken(before: m_candidateKeys[at], cosine: cosine, error: error, tried: ref tried);
-                    m_taking = m_candidateKeys[at];
-
-                    var first = (speculating ? m_specFirst[(at - start)] : -1);
-                    var clean = ((first >= 0) && Clean(place: place));
-
-                    redone += (((first >= 0) && !clean) ? 1 : 0);
-                    if (!clean) {
-                        if (m_touched[place] == m_pass) { continue; }
-                        if ((m_changed[place] == m_pass) && ((m_kind[place] = Kind(penalize: false, place: place)) == Locked)) { continue; }
-                    }
-                    taken += TryPlace(cosine: cosine, error: error, place: place, records: (clean ? first : 0), recordsEnd: (clean ? (first + m_specCount[(at - start)]) : 0), tried: ref tried);
-                }
+                taken += TakeWoken(before: m_candidateKeys[at], cosine: cosine, error: error, tried: ref tried);
+                m_taking = m_candidateKeys[at];
+                if (m_touched[place] == m_pass) { continue; }
+                if ((m_changed[place] == m_pass) && ((m_kind[place] = Kind(penalize: false, place: place)) == Locked)) { continue; }
+                taken += TryPlace(cosine: cosine, error: error, place: place, tried: ref tried);
             }
             taken += TakeWoken(before: (double.PositiveInfinity, int.MaxValue), cosine: cosine, error: error, tried: ref tried);
 
@@ -1224,8 +1089,6 @@ public static class SdfMeshCollapse {
             ProcessWork.Add(amount: count, kind: Priced);
             ProcessWork.Add(amount: tried, kind: Tried);
             ProcessWork.Add(amount: taken, kind: Taken);
-            ProcessWork.Add(amount: speculated, kind: Speculated);
-            ProcessWork.Add(amount: redone, kind: Redone);
             ProcessWork.Add(amount: quiet, kind: Quiet);
             return taken;
         }
@@ -1254,7 +1117,7 @@ public static class SdfMeshCollapse {
                 m_taking = key;
                 if (m_touched[place] == m_pass) { continue; }
                 if ((m_changed[place] == m_pass) && ((m_kind[place] = Kind(penalize: false, place: place)) == Locked)) { continue; }
-                taken += TryPlace(cosine: cosine, error: error, place: place, records: 0, recordsEnd: 0, tried: ref tried);
+                taken += TryPlace(cosine: cosine, error: error, place: place, tried: ref tried);
             }
 
             return taken;
@@ -1273,10 +1136,8 @@ public static class SdfMeshCollapse {
         }
         // Tries a place's targets cheapest first, taking the first collapse every bound holds and keeping each refusal
         // until what it read changes; returns 1 when it took one, and makes the place quiet when every refusal it kept
-        // stands on its own revision and the budget alone. The records between `records` and `recordsEnd` are a clean
-        // speculation's outcomes of this same loop (Speculate), taken in place of measuring again; the loop measures
-        // every target past them, and the taken collapse, itself.
-        private int TryPlace(int place, double error, double cosine, int records, int recordsEnd, ref long tried) {
+        // stands on its own revision and the budget alone.
+        private int TryPlace(int place, double error, double cosine, ref long tried) {
             var prepared = false;
             var quiet = true;
             var through = int.MaxValue;
@@ -1292,17 +1153,10 @@ public static class SdfMeshCollapse {
                     through = ((low < AnyRevision) ? Math.Min(val1: through, val2: (AnyRevision - low)) : through);
                     continue;
                 }
-                Outcome outcome;
+                if (!prepared) { PrepareFrom(place); prepared = true; }
 
-                if ((records < recordsEnd) && (m_specTarget[records] == target) && (m_specOutcome[records] != Outcome.Taken)) {
-                    outcome = m_specOutcome[records];
-                    m_refusedThrough = m_specThrough[records];
-                    records++;
-                } else {
-                    records = recordsEnd;
-                    if (!prepared) { PrepareFrom(place); prepared = true; }
-                    outcome = TryCollapse(cosine: cosine, error: error, from: place, to: target);
-                }
+                var outcome = TryCollapse(cosine: cosine, error: error, from: place, to: target);
+
                 tried++;
                 if (outcome == Outcome.Taken) {
                     CommitTaken(from: place, to: target);
@@ -1330,118 +1184,10 @@ public static class SdfMeshCollapse {
             return 0;
         }
 
-        // The candidates a pass must hold before its blocks are speculated, and the candidates a block holds.
-        private const int SpeculativeCandidates = 4096;
-        private const int SpeculativeBlock = 1024;
-
-        // Measures a block of a pass's candidates side by side before the pass takes them in order, recording each one's
-        // outcomes (m_specFirst, m_specCount and the records) for TryPlace to take in place of measuring again.
-        //
-        // Invariant: a pass that speculates takes exactly the collapses, refusals and kept refusals a pass taking every
-        // candidate in order takes, so the levels are the same function of the mesh. A speculation measures against the
-        // tables as the block's earlier commits found them; it stands only where no commit of the block since wrote
-        // anything it read, which Clean decides from the places Commit stamps. Enforced by the two doors: a worker reads
-        // the shared tables and writes only its own scratch and its candidate's records (the sharing constructor, IJobPartitions.Run), and only Commit writes
-        // what a measure reads, stamping every place of both fans it changes. Where it stops: a new write a commit makes
-        // outside those places, or a new read a measure makes outside the place's fan, would let a stale speculation
-        // stand, so either must stamp or check its places here. Returns the candidates speculated.
-        private int Speculate(int start, int end, double error, double cosine) {
-            m_block++;
-            m_speculating.Clear();
-
-            var records = 0;
-
-            // Each candidate's preamble runs here, in order, as TryPlace's caller would run it: a candidate that a commit
-            // of this block then reaches is stamped, so the pass runs its preamble again.
-            for (var at = start; (at < end); at++) {
-                var place = m_candidatePlaces[at];
-
-                m_specFirst[(at - start)] = -1;
-                if (m_touched[place] == m_pass) { continue; }
-                if ((m_changed[place] == m_pass) && ((m_kind[place] = Kind(penalize: false, place: place)) == Locked)) { continue; }
-                m_specFirst[(at - start)] = records;
-                records += Prices(place).Length;
-                m_speculating.Add(item: (at - start));
-            }
-            m_specTarget.Resize(length: records, clear: false, preserve: false);
-            m_specOutcome.Resize(length: records, clear: false, preserve: false);
-            m_specThrough.Resize(length: records, clear: false, preserve: false);
-            (m_specStart, m_specError, m_specCosine) = (start, error, cosine);
-            PoolFork.Run(body: this, partitions: PartitionRuns.Count(count: m_speculating.Count, run: SpeculativeRun));
-
-            return m_speculating.Count;
-        }
-        // Adds the samples this collapser and its workers listed and measured to the process's work.
+        // Adds the samples this collapser listed and measured to the process's work.
         public void CountSamples() {
-            var (listed, measured) = (m_listedSamples, m_measuredSamples);
-
-            foreach (var worker in m_workers) { (listed, measured) = ((listed + worker.m_listedSamples), (measured + worker.m_measuredSamples)); }
-            ProcessWork.Add(amount: listed, kind: Listed);
-            ProcessWork.Add(amount: measured, kind: Measured);
-        }
-        // The speculated candidates one partition of a block measures.
-        private const int SpeculativeRun = 16;
-        // The block Speculate is measuring: its first candidate and the level's bounds.
-        private int m_specStart;
-        private double m_specError;
-        private double m_specCosine;
-
-        // One partition of Speculate's block, on a worker: a collapser sharing this one's tables, with scratch of its own,
-        // at this pass and budget, measures each of the partition's candidates.
-        void IJobPartitions.Run(int partition) {
-            var worker = (m_workers.TryPop(result: out var kept) ? kept : new Collapser(shared: this));
-            var (first, end) = PartitionRuns.Of(count: m_speculating.Count, partition: partition, run: SpeculativeRun);
-
-            worker.m_pass = m_pass;
-            worker.m_budget = m_budget;
-            try {
-                for (var index = first; (index < end); index++) {
-                    var slot = m_speculating[index];
-
-                    m_specCount[slot] = worker.Evaluate(cosine: m_specCosine, error: m_specError, first: m_specFirst[slot], place: m_candidatePlaces[(m_specStart + slot)], owner: this);
-                }
-            } finally {
-                m_workers.Push(item: worker);
-            }
-        }
-        // Whether a speculated candidate's records still stand: no commit of the block stamped the place or a place of its
-        // fan. Every target is a place of the fan, and a commit that changes a triangle stamps all its places, so a
-        // changed fan, a changed target fan and every refusal, quadric, sample and line the measures read show here.
-        private bool Clean(int place) {
-            if (m_blockStamp[place] == m_block) { return false; }
-            for (var at = m_fanStart[place]; (at < m_fanStart[(place + 1)]); at++) {
-                var triangle = m_fan[at];
-
-                if (!m_alive[triangle]) { continue; }
-                for (var corner = (3 * triangle); (corner < ((3 * triangle) + 3)); corner++) {
-                    if (m_blockStamp[m_cornerPlace[corner]] == m_block) { return false; }
-                }
-            }
-
-            return true;
-        }
-        // On a worker: TryPlace's loop with nothing written but this worker's scratch and the candidate's records from
-        // `first` on, stopping at a taken collapse, which the owner measures again and commits. Returns the records.
-        private int Evaluate(Collapser owner, int place, int first, double error, double cosine) {
-            var prepared = false;
-            var count = 0;
-            ref readonly var run = ref m_priceRuns[place];
-
-            if (!run.Ready) { throw new InvalidOperationException(message: "A speculated place is priced before its block is measured."); }
-            foreach (var (_, target) in m_prices.GetSpan().Slice(start: run.Start, length: run.Count)) {
-                if (m_touched[target] == m_pass || Refused(place, target)) { continue; }
-                if (!prepared) { PrepareFrom(place); prepared = true; }
-
-                var outcome = TryCollapse(cosine: cosine, error: error, from: place, to: target);
-
-                owner.m_specTarget[(first + count)] = target;
-                owner.m_specOutcome[(first + count)] = outcome;
-                owner.m_specThrough[(first + count)] = m_refusedThrough;
-                count++;
-                if (outcome == Outcome.Taken) { break; }
-            }
-
-            return count;
+            ProcessWork.Add(amount: m_listedSamples, kind: Listed);
+            ProcessWork.Add(amount: m_measuredSamples, kind: Measured);
         }
         private ReadOnlySpan<(double Cost, int Place)> Prices(int place) {
             ref var run = ref m_priceRuns[place];
@@ -1789,8 +1535,7 @@ public static class SdfMeshCollapse {
             if (!MeasureLines(error: Math.Min(val1: error, val2: m_lineLimit), from: from, to: to)) { return Refusal(outcome: Outcome.RefusedMeasure); }
             if (!MeasureReverse(error: error, fan: fan)) { return Refusal(outcome: Outcome.RefusedMeasure); }
 
-            // A measure writes nothing the shared tables hold, so a worker can measure beside others; only the collapser
-            // that owns the tables commits a taken collapse (CommitTaken).
+            // The taken collapse's triangles, which CommitTaken commits.
             m_first = first;
             m_second = second;
 
@@ -1993,7 +1738,7 @@ public static class SdfMeshCollapse {
             }
             // Each edge's twins are the fan's triangles whose place after the corner is the edge's far place, in fan
             // order: one on a manifold edge, every one on a non-manifold edge. A fan is a few triangles, so the search
-            // reads only the fan, never a table as long as the mesh's places, and workers measure side by side.
+            // reads only the fan, never a table as long as the mesh's places.
             var afters = m_ringAfter.AsSpan(start: 0, length: count);
 
             for (var at = 0; (at < count); at++) {
@@ -2387,15 +2132,12 @@ public static class SdfMeshCollapse {
         // measured sample is tracked to its chosen triangle, and the neighbour takes the place's planes.
         private void Commit(List<int> fan, int from, int to, int first, int second, int fromFirst, int toFirst, int toSecond) {
             m_revision++;
-            // The target gains the source quadric even for neighbours outside the source fan. Every place of both fans is
-            // stamped with the block: they are the places of every triangle, sample, line, quadric and revision the commit
-            // writes, so a speculated measure that read none of them read what the commit left as it was (Clean).
+            // The target gains the source quadric even for neighbours outside the source fan.
             for (var at = m_fanStart[to]; at < m_fanStart[to + 1]; at++) {
                 var triangle = m_fan[at];
                 if (!m_alive[triangle]) { continue; }
                 for (var corner = 3 * triangle; corner < 3 * triangle + 3; corner++) {
                     m_priceRuns[m_cornerPlace[corner]].Ready = false;
-                    m_blockStamp[m_cornerPlace[corner]] = m_block;
                 }
             }
             foreach (var triangle in fan) {
@@ -2403,7 +2145,6 @@ public static class SdfMeshCollapse {
                     m_priceRuns[m_cornerPlace[corner]].Ready = false;
                     m_revisions[m_cornerPlace[corner]] = m_revision;
                     Wake(place: m_cornerPlace[corner]);
-                    m_blockStamp[m_cornerPlace[corner]] = m_block;
                 }
                 m_tracked[triangle] = -1;
             }
