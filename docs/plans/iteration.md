@@ -362,12 +362,13 @@ built; its readings go ahead of further cuts to the bake's CPU stages.
      (`Collapser.ListSources`), and `MeasureReverse` already shares its edge
      witnesses across the neighbours tried (`m_reverseEdges`). The collapse
      runs on its caller alone, and its feature walk stops at the coarsest
-     level's error. A refined contour places its vertices in runs
-     on other threads while a bake worker is idle, joined in vertex order. Owed:
-     the rest of the serial tail's contour, which is `SdfDualContouring.Merge`
-     (its `Settle`, the facing splits and the per-piece `MergedFeature`) and
-     `SelectDiagonals` rather than vertex placement, cut into slabs or pieces
-     that run in parallel (the research's fix 4); a cheaper collapse or an
+     level's error. While a bake worker is idle, a refined contour runs
+     its vertex placement, its merged pieces (`SdfDualContouring.Merge`), each
+     settle round's facing tests and the diagonal choice in runs on other
+     threads, each joined in a fixed order to the serial result. Owed: the
+     serial remainder of `Merge` (the piece numbering, the plane gather, the
+     settle's walk over failing quads and the quad collapse) and the piece
+     sets, if a profile of the tail still shows them; a cheaper collapse or an
      attribute quadric measure inside `SdfMeshCollapse`, whose meshes may
      differ but must audit as well (the field audit at each rendered level, raw
      millimetre errors beside threshold counts) before a replacement simplifier

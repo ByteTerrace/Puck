@@ -2252,7 +2252,9 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
 
         var listed = cells.GetSpan().ToArray();
 
-        PoolFork.Run(helpers: ((helpersIdle ?? PoolFork.Idle)() ? -1 : 0), partitions: listed.Length.CeilingDivide(divisor: PrimeCells), body: partition => {
+        var partitions = listed.Length.CeilingDivide(divisor: PrimeCells);
+
+        PoolFork.Run(helpers: PoolFork.Helpers(idle: helpersIdle, partitions: partitions), partitions: partitions, body: partition => {
             var end = Math.Min(val1: listed.Length, val2: ((partition + 1) * PrimeCells));
 
             for (var at = (partition * PrimeCells); (at < end); at++) {
@@ -3077,14 +3079,15 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     /// <returns>The surface; empty when no lattice edge changes sign.</returns>
     /// <param name="products">The transient planes' owner, or null for a managed contour. Every plane is a counted
     /// memory slice, and remains readable only while this scope stands.</param>
-    /// <param name="helpersIdle">Whether other threads would read the refined cells' fine signs or place the refined
-    /// contour's vertices beside the caller now, or <see langword="null"/> to ask whether the runtime's thread pool has
-    /// work queued (<see cref="PoolFork.Idle"/>); the surface is the same whatever it answers.</param>
+    /// <param name="helpersIdle">Whether other threads would help the contour's steps beside the caller now (the refined
+    /// cells' fine signs, vertex placement, piece merging, the facing tests and the diagonal choice), asked before each, or
+    /// <see langword="null"/> to ask whether the runtime's thread pool has work queued (<see cref="PoolFork.Idle"/>); the
+    /// surface is the same whatever it answers.</param>
     public SdfContour Contour(RentedScope? products = null, Func<bool>? helpersIdle = null) {
         PrepareCrossings(helpersIdle: helpersIdle);
         var surface = ((m_factor > 1)
             ? SdfDualContouring.ExtractRefined(helpersIdle: helpersIdle, products: products, grid: new Lattice(owner: this))
-            : SdfDualContouring.Extract(products: products, grid: new Lattice(owner: this)));
+            : SdfDualContouring.Extract(helpersIdle: helpersIdle, products: products, grid: new Lattice(owner: this)));
         var materials = RentedScope.Allocate<int>(products, surface.QuadCount);
 
         for (var quad = 0; (quad < materials.Length); quad++) {
@@ -3112,21 +3115,35 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
             Solved = surface.Solved,
         };
 
-        contour.SelectDiagonals(allocator: m_allocator, workspace: m_observer);
+        SelectDiagonals(allocator: m_allocator, contour: contour, helpersIdle: helpersIdle, workspace: m_observer);
 
         return contour;
     }
 
-    internal static void SelectDiagonals(SdfContour contour, IAllocationObserver? workspace = null, IAllocator? allocator = null) {
+    // The fewest quads one partition of SelectDiagonals' first pass holds, so a small contour runs as one partition.
+    private const int LeastDiagonalRun = 4096;
+
+    internal static void SelectDiagonals(SdfContour contour, IAllocationObserver? workspace = null, IAllocator? allocator = null, Func<bool>? helpersIdle = null) {
         var quads = contour.Quads;
 
-        for (var quad = 0; (quad < contour.QuadCount); quad++) {
-            var at = (4 * quad);
+        // A quad's split reads only the vertices and writes only its own four slots, so the quads split in runs on other
+        // threads (while helpersIdle allows) exactly as one after another would.
+        _ = PoolFork.RunRanges(count: contour.QuadCount, least: LeastDiagonalRun, idle: helpersIdle, body: (_, start, end) => {
+            var span = quads.Span;
+            var axes = contour.QuadAxes.Span;
+            var features = contour.Features.Span;
+            var normals = contour.Normals.Span;
+            var patches = contour.Patches.Span;
+            var positions = contour.Positions.Span;
 
-            if ((quads.Span[(at + 2)] != quads.Span[(at + 3)]) && !SplitsAlongFirstDiagonal(axis: ((quad < contour.QuadAxes.Length) ? contour.QuadAxes.Span[quad] : ((sbyte)0)), features: contour.Features.Span, normals: contour.Normals.Span, patches: contour.Patches.Span, positions: contour.Positions.Span, quad: quads.Span.Slice(length: 4, start: at))) {
-                (quads.Span[at], quads.Span[(at + 1)], quads.Span[(at + 2)], quads.Span[(at + 3)]) = (quads.Span[(at + 1)], quads.Span[(at + 2)], quads.Span[(at + 3)], quads.Span[at]);
+            for (var quad = start; (quad < end); quad++) {
+                var at = (4 * quad);
+
+                if ((span[(at + 2)] != span[(at + 3)]) && !SplitsAlongFirstDiagonal(axis: ((quad < axes.Length) ? axes[quad] : ((sbyte)0)), features: features, normals: normals, patches: patches, positions: positions, quad: span.Slice(length: 4, start: at))) {
+                    (span[at], span[(at + 1)], span[(at + 2)], span[(at + 3)]) = (span[(at + 1)], span[(at + 2)], span[(at + 3)], span[at]);
+                }
             }
-        }
+        });
 
         // A merged vertex stands for several cells, so two quads can hold one pair of vertices as opposite corners; split
         // along that pair both, they make an edge four triangles hold. The later quad takes its other diagonal where that

@@ -419,12 +419,21 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
     piece split into one piece per face (`SdfDualContouring.SplitAtCreases`).
     A piece the settle leaves alone keeps its one vertex: splitting every
     creased piece, or every piece holding two opposite sheets, turns more
-    triangles on the XOR and the range windows than it fixes.
+    triangles on the XOR and the range windows than it fixes. Each settle
+    round tests every quad's facing first, in runs on other threads while
+    `helpersIdle` allows, and the walk in quad order tests again only a quad
+    with a vertex returned earlier in that round (`returnedAt`); a new write
+    to a position outside a return, or a facing test that reads more than its
+    quad's four vertices, breaks that equality. Merge places its pieces the
+    same way, each partition writing only its own merged slots and keeping its
+    hand-offs, joined in partition order.
   - *The split* (`SdfSampledLattice.SelectDiagonals`) takes the diagonal whose
     triangles face out where only one's do, before any normal is read. Two
     quads that hold one pair of vertices as opposite corners (a merged vertex
     stands for several cells) would both split along that pair, an edge four
-    triangles hold; the later quad takes its other diagonal.
+    triangles hold; the later quad takes its other diagonal. The first choice
+    reads only the vertices and writes only its quad, so the quads are split in
+    runs on other threads; the pair check stays in quad order.
   - *The field check's moves* (`ContourProjection.Move`) are clipped before a
     triangle that faces out stops doing so, beside the clip against its
     original facing.
