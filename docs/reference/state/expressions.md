@@ -264,6 +264,10 @@ local anyFar = any(pieceCell, c -> c > 3)
 requires the enclosing expression to compute in that kind. The folded row must
 be Int or Fixed. A fold nests at most once, so one binder is in scope at a
 time. The work sheet prices a fold as the row's capacity times its body's cost.
+A fold whose body reads nothing but its binder is kept by the row's changes
+instead of walked on every evaluation
+([keep an aggregate](arena.md#keep-an-aggregate-over-a-row-by-its-changes)),
+so that price is its worst case.
 
 `argmin(row, x -> score)` and `argmax(row, x -> score)` choose a member: the
 cell value whose score is least (or greatest), the first in the row's order on a

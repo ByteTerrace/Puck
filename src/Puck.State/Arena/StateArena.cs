@@ -812,26 +812,29 @@ public sealed partial class StateArena {
                 var key = KeyAtSlot(layout: m_layout[row], slot: index);
 
                 NoteChange(kind: (key.IsValid ? ArenaCellMoveKind.Cell : ArenaCellMoveKind.Slots), key: key, row: row);
+            } else if (column == ArenaColumn.MemberKey) {
+                // The slot's key before and after: the one that left, the one that joined, or both when a freed slot
+                // was taken again in the same commit. The row takes its one disclosure mark either way; the second key
+                // reaches the move readers on a move of its own.
+                var left = ((previousMemberKey >= 0L) ? m_keys.KeyAt(ordinal: ((int)previousMemberKey)) : default);
+                var joined = ((m_memberKeys[index] >= 0) ? m_keys.KeyAt(ordinal: m_memberKeys[index]) : default);
+
+                MarkDisclosureRow(kind: ArenaCellMoveKind.Member, member: (left.IsValid ? left : joined), row: row);
+                if (left.IsValid && joined.IsValid) { NoteChange(kind: ArenaCellMoveKind.Member, key: joined, row: row); }
             } else {
-                var (kind, member) = MembershipMove(column: column, index: index, previousMemberKey: previousMemberKey, row: row);
+                var (kind, member) = MembershipMove(column: column, index: index, row: row);
 
                 MarkDisclosureRow(kind: kind, member: member, row: row);
             }
         }
     }
-    // What a change beyond a held cell's value tells a move reader. Every way a key joins or leaves a member row writes
-    // its slot's MemberKey (an insert stores the key, a removal and a row clear write -1, a pool claim or release
-    // writes it too), and a value appearing or going away on a held member writes its Presence; so the key named here
-    // covers every member whose number the commit gave or took, and the links, ends and count that move with it, or
-    // with a reorder, change no key's number. A slot whose key was replaced by another names neither alone.
-    private (ArenaCellMoveKind Kind, CellKey Member) MembershipMove(ArenaColumn column, int index, long previousMemberKey, int row) {
+    // What a change beyond a held cell's value and its slot's key tells a move reader. Every way a key joins or leaves
+    // a member row writes its slot's MemberKey (an insert stores the key, a removal and a row clear write -1, a pool
+    // claim or release writes it too), and a value appearing or going away on a held member writes its Presence; so
+    // with the MemberKey moves, the keys named here cover every member whose number the commit gave or took, and the
+    // links, ends and count that move with them, or with a reorder, change no key's number.
+    private (ArenaCellMoveKind Kind, CellKey Member) MembershipMove(ArenaColumn column, int index, int row) {
         switch (column) {
-            case ArenaColumn.MemberKey: {
-                    var now = m_memberKeys[index];
-
-                    if ((now >= 0) == (previousMemberKey >= 0)) { return (ArenaCellMoveKind.Row, default); }
-                    return (ArenaCellMoveKind.Member, m_keys.KeyAt(ordinal: ((int)((now >= 0) ? now : previousMemberKey))));
-                }
             case ArenaColumn.Presence:
                 // A slot no member holds now held none before either, or its MemberKey move names the key that left.
                 return ((KeyAtSlot(layout: m_layout[row], slot: index) is { IsValid: true } held)

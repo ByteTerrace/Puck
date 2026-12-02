@@ -63,8 +63,8 @@ public sealed class IncrementalAggregateLawTests {
         }
         return cells;
     }
-    // One seeded edit of the row: open a scope (up to three deep), commit or rewind the innermost, mint, remove, or
-    // write a cell. Returns what it did to the scopes, empty when it edited a cell.
+    // One seeded edit of the row: open a scope (up to three deep), commit or rewind the innermost, mint, remove,
+    // reorder, insert at a position, or write a cell. Returns what it did to the scopes, empty when it edited the row.
     private static string Edit(ArenaEffectHost host, int row, Stack<int> scopes, ref Pcg32XshRr rng, ref int minted, long value) {
         var arena = host.Arena;
         var cells = Cells(host: host, row: row);
@@ -83,6 +83,16 @@ public sealed class IncrementalAggregateLawTests {
             Assert.True(condition: arena.TryMint(key: out _, name: TransformFixture.Name(value: $"c{minted++}"), reason: out var reason, rowOrdinal: row, value: CellValue.Int(value: value)), userMessage: reason);
         } else if ((roll < 42) && (cells.Count > 0)) {
             Assert.True(condition: arena.TryRemove(key: cells[(int)(rng.NextUInt32() % (uint)cells.Count)].Key, reason: out var reason, rowOrdinal: row), userMessage: reason);
+        } else if ((roll < 47) && (cells.Count > 1)) {
+            var order = Enumerable.Range(start: 0, count: cells.Count).ToArray();
+
+            for (var at = (order.Length - 1); (at > 0); --at) {
+                var swap = (int)(rng.NextUInt32() % (uint)(at + 1));
+                (order[at], order[swap]) = (order[swap], order[at]);
+            }
+            Assert.True(condition: arena.TryReorder(order: order, reason: out var reason, rowOrdinal: row), userMessage: reason);
+        } else if ((roll < 51) && (cells.Count < 30)) {
+            Assert.True(condition: arena.TryInsert(key: out _, name: TransformFixture.Name(value: $"c{minted++}"), position: (int)(rng.NextUInt32() % (uint)(cells.Count + 1)), reason: out var reason, rowOrdinal: row, value: CellValue.Int(value: value)), userMessage: reason);
         } else if (cells.Count > 0) {
             Assert.True(condition: arena.TryWrite(key: cells[(int)(rng.NextUInt32() % (uint)cells.Count)].Key, operand: value, reason: out var reason, rowOrdinal: row, write: StateWriteKind.Set), userMessage: reason);
         }
@@ -123,6 +133,17 @@ public sealed class IncrementalAggregateLawTests {
         var minted = 4;
         var changed = 0;
 
+        // A slot freed and taken again by a member of the same value in one commit: the slot's key is the only thing
+        // that moved, so the member that joined is named by nothing but that key's own move.
+        _ = mirror.Sync(arena: arena, fold: fold, time: host.Time);
+        var retaken = arena.BeginScope();
+
+        Assert.True(condition: arena.TryRemove(key: arena.Keys.Intern(name: TransformFixture.Name(value: "c1")), reason: out var removal, rowOrdinal: bag), userMessage: removal);
+        Assert.True(condition: arena.TryMint(key: out _, name: TransformFixture.Name(value: "retaken"), reason: out var mint, rowOrdinal: bag, value: CellValue.Int(value: 4L)), userMessage: mint);
+        arena.Commit(mark: retaken);
+        _ = mirror.Sync(arena: arena, fold: fold, time: host.Time);
+        Assert.True(condition: (fold.Count == 4) && (fold.Counts.GetValueOrDefault(key: 4L) == 2), userMessage: $"the retaken slot left the mirror holding {fold.Count} numbers");
+
         for (var step = 0; (step < 600); ++step) {
             // Mostly a small spread, and now and then a value far outside it, so the distribution's table re-anchors.
             var value = (((rng.NextUInt32() % 16U) == 0U) ? (long)(rng.NextUInt32() % 200U) : (long)(rng.NextUInt32() % 13U));
@@ -152,8 +173,9 @@ public sealed class IncrementalAggregateLawTests {
             Assert.True(condition: ((long)MultisetFingerprint.Empty(seed: FingerprintSeed).AddRange(elements: values).Value) == Evaluate(host: host, kind: CellKind.Int, program: fingerprint), userMessage: $"fingerprint disagreed at {where}");
         }
         // The incremental path carried most of the reads: changes outnumber rebuilds, and the keys the change door and
-        // the open scopes named, mints and removals among them, found nearly all of them without a walk of the row.
-        Assert.True(condition: (changed > 100) && (mirror.Changes > mirror.Rebuilds) && ((mirror.Walks * 10) < changed), userMessage: $"{changed} reads changed in place, {mirror.Changes} changes, {mirror.Rebuilds} rebuilds, {mirror.Walks} walks");
+        // the open scopes named, mints and removals among them, found most of them without a walk. What walks remain
+        // are reads whose named keys outnumber the row's cells, where the walk is the cheaper way.
+        Assert.True(condition: (changed > 100) && (mirror.Changes > mirror.Rebuilds) && ((mirror.Walks * 5) < changed), userMessage: $"{changed} reads changed in place, {mirror.Changes} changes, {mirror.Rebuilds} rebuilds, {mirror.Walks} walks");
     }
 
     // 2^59: a member past 15 in magnitude overflows its scaled score (a fault), and a few large members of one sign
