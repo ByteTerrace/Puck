@@ -57,7 +57,7 @@ public static class AllocationTrace {
     /// <param name="toMs">The last millisecond of the trace read.</param>
     /// <param name="focus">Only the ticks whose stack holds an engine frame naming this text, each also counted under
     /// the path of engine frames from that frame outward (<see cref="AllocationReport.Paths"/>); <see langword="null"/>
-    /// for every tick.</param>
+    /// for every tick, each counted under the path from its allocating site outward.</param>
     /// <returns>The report.</returns>
     public static AllocationReport Read(string path, int? thread, double fromMs = 0, double toMs = double.MaxValue, string? focus = null) {
         var etlx = TraceLog.CreateFromEventPipeDataFile(filePath: path, etlxFilePath: Path.ChangeExtension(path: path, extension: ".etlx"));
@@ -89,10 +89,11 @@ public static class AllocationTrace {
 
             share.Add(bytes: amount, part: root);
             if (thread is { } only && only != data.ThreadID) { return; }
-            if (focus is not null) {
-                if (FocusPath(focus: focus, stack: stack) is not { } path) { return; }
-                paths[path] = paths.GetValueOrDefault(key: path) + amount;
-            }
+
+            var path = StackPath(focus: focus, stack: stack);
+
+            if ((focus is not null) && (path is null)) { return; }
+            if (path is not null) { paths[path] = paths.GetValueOrDefault(key: path) + amount; }
             ticks++;
             bytes += amount;
             if (data.AllocationKind != GCAllocationKind.Small) { large += amount; }
@@ -153,10 +154,13 @@ public static class AllocationTrace {
         !method.StartsWith(value: "?", comparisonType: StringComparison.Ordinal) && !method.StartsWith(value: "ROOT", comparisonType: StringComparison.Ordinal) &&
         !method.StartsWith(value: "Thread (", comparisonType: StringComparison.Ordinal) && !method.StartsWith(value: "Process", comparisonType: StringComparison.Ordinal);
 
-    // The engine frames from the innermost one naming the focus outward, a few deep, or null when no frame names it.
-    private static string? FocusPath(string focus, TraceCallStack? stack) {
+    // The engine frames from the innermost one naming the focus (or, with no focus, the innermost engine frame: the
+    // allocating site) outward, a few deep, or null when no frame qualifies.
+    private static string? StackPath(string? focus, TraceCallStack? stack) {
         for (var frame = stack; frame is not null; frame = frame.Caller) {
-            if (!frame.CodeAddress.FullMethodName.Contains(value: focus, comparisonType: StringComparison.Ordinal)) { continue; }
+            var name = frame.CodeAddress.FullMethodName;
+
+            if (!((focus is null) ? Engine(method: name) : name.Contains(value: focus, comparisonType: StringComparison.Ordinal))) { continue; }
 
             var names = new List<string>(capacity: PathDepth);
 
@@ -213,8 +217,8 @@ public static class AllocationTrace {
 /// <param name="Sites">The bytes by allocating call site (the innermost engine frame), largest first.</param>
 /// <param name="Frames">The bytes beneath each engine frame (each frame counted once a stack), largest first.</param>
 /// <param name="Collections">The collections that started in the trace.</param>
-/// <param name="Paths">With a focus, the bytes by the path of engine frames from the focused frame outward, largest first;
-/// empty without one.</param>
+/// <param name="Paths">The bytes by allocating stack, largest first: the path of engine frames from the focused frame
+/// outward with a focus, and from the allocating site (the innermost engine frame) outward without one.</param>
 public sealed record AllocationReport(long Ticks, long Bytes, long LargeBytes, double Seconds, IReadOnlyList<AllocationThread> Threads,
     IReadOnlyList<KeyValuePair<string, long>> Types, IReadOnlyList<AllocationSite> Sites, IReadOnlyList<KeyValuePair<string, long>> Frames,
     IReadOnlyList<Collection> Collections, IReadOnlyList<KeyValuePair<string, long>> Paths);

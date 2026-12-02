@@ -891,6 +891,7 @@
           "ByteTerrace.Puck.Maths": "[0.1.0-alpha, )",
           "Microsoft.Diagnostics.Tracing.TraceEvent": "[4.*, )",
           "Puck.Cli.Core": "[1.0.0, )",
+          "Puck.Cli.Gate": "[1.0.0, )",
           "Puck.Cli.Runs": "[1.0.0, )",
           "Puck.Cli.Worlds": "[1.0.0, )",
           "Puck.World.Addons": "[1.0.0, )"
@@ -916,6 +917,19 @@
           "ByteTerrace.Puck.Transpiler": "[0.1.0-alpha, )",
           "Puck.Cli.Core": "[1.0.0, )",
           "Puck.Cli.Source": "[1.0.0, )",
+          "Puck.World.Transpiler": "[1.0.0, )"
+        }
+      },
+      "puck.cli.gate": {
+        "type": "Project",
+        "dependencies": {
+          "ByteTerrace.Puck.Confinement": "[0.1.0-alpha, )",
+          "ByteTerrace.Puck.Shaders": "[0.1.0-alpha, )",
+          "Microsoft.CodeAnalysis.CSharp": "[5.*, )",
+          "Microsoft.Diagnostics.Tracing.TraceEvent": "[4.*, )",
+          "Microsoft.Extensions.FileSystemGlobbing": "[11.*, )",
+          "Puck.Cli.Core": "[1.0.0, )",
+          "Puck.Cli.Harness": "[1.0.0, )",
           "Puck.World.Transpiler": "[1.0.0, )"
         }
       },

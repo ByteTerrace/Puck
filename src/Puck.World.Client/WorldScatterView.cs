@@ -248,6 +248,7 @@ public sealed class WorldScatterView {
 
                 m_touching.Clear();
                 generator.CellsTouching(box: FixedAabb.Around(center: at, radius: radius), destination: m_touching, placement: placement);
+                WorldScatterWork.Streamed(cells: m_touching.Count);
                 foreach (var key in m_touching) {
                     if (generator.CellBox(key: key).DistanceTo(point: at) <= radius) { _ = m_wanted.Add(item: key); }
                 }

@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Puck.Abstractions.Counting;
+using Puck.Abstractions.Documents;
 using Puck.Abstractions.Gpu;
 using Puck.Commands;
 
@@ -44,13 +45,15 @@ public sealed class WorldCountersCommandModule(IEnumerable<IWorkCounterSource> s
     private const string ClearPeaksWord = "clear-peaks";
     private const string CounterWord = "counter";
     private const string JsonFlag = "--json";
+    private const string MarkWord = "mark";
     private const string NodeWord = "node";
     private const string PassWord = "pass";
+    private const string SinceWord = "since";
     private const string SummaryWord = "summary";
     private const string TransfersWord = "transfers";
     private const string Form = "[<source-or-prefix>] [node <name>] [pass <label>] [counter <prefix>] [summary|transfers] [--json]";
     private const string Verb = "world.counters";
-    private static readonly CommandForms WorldCountersForms = CommandForms.Of(verb: "world.counters", Form, "[<source-or-prefix>] clear-peaks", "arm");
+    private static readonly CommandForms WorldCountersForms = CommandForms.Of(verb: "world.counters", Form, "[<source-or-prefix>] clear-peaks", "arm", "mark [--json]", "[<source-or-prefix>] since [--json]");
 
     private readonly IWorkCounterSource[] m_sources = [.. sources.OrderBy(
         comparer: StringComparer.Ordinal,
@@ -61,6 +64,10 @@ public sealed class WorldCountersCommandModule(IEnumerable<IWorkCounterSource> s
     private readonly GpuWorkSample m_readSample = new();
 
     private Action? m_readWindow;
+    // The window `mark` opens and `since` reads: every source's and render node lifetime's counts, and each transfer
+    // ledger's recorded work by its domain, with the first node name that reported it.
+    private readonly WorkCounterWindow m_mark = new();
+    private readonly Dictionary<long, (string Node, GpuTransferCounts Recorded)> m_markTransfers = [];
 
     // What the gpu section of one readout selects: the nodes by name, the passes by label, the counts by name prefix,
     // and whether it prints one summary line per node.
@@ -84,6 +91,8 @@ public sealed class WorldCountersCommandModule(IEnumerable<IWorkCounterSource> s
         var arm = false;
         var clearPeaks = false;
         var json = false;
+        var mark = false;
+        var since = false;
         var summary = false;
         var transfers = false;
 
@@ -95,6 +104,10 @@ public sealed class WorldCountersCommandModule(IEnumerable<IWorkCounterSource> s
                 json = true;
             } else if (args.Is(index: index, value: ArmWord)) {
                 arm = true;
+            } else if (args.Is(index: index, value: MarkWord)) {
+                mark = true;
+            } else if (args.Is(index: index, value: SinceWord)) {
+                since = true;
             } else if (args.Is(index: index, value: ClearPeaksWord)) {
                 clearPeaks = true;
             } else if (args.Is(index: index, value: TransfersWord)) {
@@ -144,6 +157,13 @@ public sealed class WorldCountersCommandModule(IEnumerable<IWorkCounterSource> s
             }
         }
 
+        var narrowed = (summary || transfers || (node is not null) || (pass is not null) || (counter is not null));
+
+        if (mark || since) {
+            return ((arm || clearPeaks || narrowed || (mark && since) || (mark && (filter is not null)))
+                ? WorldCountersForms.Refuse()
+                : (mark ? Mark(json: json) : Since(filter: filter, json: json)));
+        }
         if (arm) {
             return ((clearPeaks || json || summary || transfers || (filter is not null) || (node is not null) || (pass is not null) || (counter is not null))
                 ? WorldCountersForms.Refuse()
@@ -247,6 +267,218 @@ public sealed class WorldCountersCommandModule(IEnumerable<IWorkCounterSource> s
         }
 
         return new CommandResult(Output: $"[{Verb}: armed kernel work counting on {nodes.Count} gpu node(s); read after a few frames]");
+    }
+    // Opens the window `since` reads: every registered source's and render node lifetime's counts recorded and their peaks
+    // cleared, and each transfer ledger's recorded work kept by its domain, since node names can alias one ledger.
+    private CommandResult Mark(bool json) {
+        var nodes = GpuNodes();
+        var sources = WindowSources(nodes: nodes);
+
+        m_mark.Open(sources: sources);
+        m_markTransfers.Clear();
+        foreach (var node in nodes) {
+            if (node.Work.TryReadTransfers(totals: out var totals)) {
+                _ = m_markTransfers.TryAdd(key: totals.Domain, value: (node.Name, totals.Recorded));
+            }
+        }
+
+        return new CommandResult(Output: (json
+            ? WriteMarkJson(nodes: nodes, sources: sources)
+            : string.Create(provider: CultureInfo.InvariantCulture, handler: $"[{Verb}: marked {sources.Count} source(s) and {m_markTransfers.Count} transfer ledger(s), peaks cleared; {Verb} since lists what moved]")));
+    }
+    // The values the mark recorded: each source's counts (a peak as it stood before the mark cleared it) and each
+    // transfer ledger's recorded work, the reference a reader judges a later window's work against.
+    private string WriteMarkJson(List<GpuWorkNode> nodes, List<IWorkCounterSource> sources) {
+        var lifetimes = new Dictionary<IWorkCounterSource, string>(comparer: ReferenceEqualityComparer.Instance);
+        var buffer = new ArrayBufferWriter<byte>();
+
+        foreach (var node in nodes) {
+            if (node.Lifetime is { } lifetime) {
+                _ = lifetimes.TryAdd(key: lifetime, value: node.Name);
+            }
+        }
+
+        using (var writer = new Utf8JsonWriter(bufferWriter: buffer)) {
+            writer.WriteStartObject();
+            writer.WriteStartArray(propertyName: "marked");
+            foreach (var source in sources) {
+                var kinds = source.WorkKinds;
+                var values = m_mark.Recorded(source: source);
+
+                writer.WriteStartObject();
+                writer.WriteString(propertyName: "source", value: source.Name);
+                if (lifetimes.TryGetValue(key: source, value: out var node)) {
+                    writer.WriteString(propertyName: "node", value: node);
+                }
+                writer.WriteStartObject(propertyName: "counts");
+                for (var index = 0; (index < Math.Min(val1: kinds.Length, val2: values.Length)); index++) {
+                    writer.WriteNumber(propertyName: kinds[index].Name, value: values[index]);
+                }
+                writer.WriteEndObject();
+                writer.WriteEndObject();
+            }
+            writer.WriteEndArray();
+            writer.WriteStartArray(propertyName: "transfers");
+            foreach (var (domain, (node, recorded)) in m_markTransfers) {
+                writer.WriteStartObject();
+                writer.WriteString(propertyName: "node", value: node);
+                writer.WriteNumber(propertyName: "domain", value: domain);
+                WriteTransferCounts(writer: writer, counts: recorded);
+                writer.WriteEndObject();
+            }
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+        }
+
+        return $"[{Verb}: {Encoding.UTF8.GetString(bytes: buffer.WrittenSpan)}]";
+    }
+    private static void WriteTransferCounts(Utf8JsonWriter writer, GpuTransferCounts counts) {
+        writer.WriteNumber(propertyName: "host-write-operations", value: counts.HostWriteOperations);
+        writer.WriteNumber(propertyName: "host-write-bytes", value: counts.HostWriteBytes);
+        writer.WriteNumber(propertyName: "copy-operations", value: counts.CopyOperations);
+        writer.WriteNumber(propertyName: "buffer-copy-bytes", value: counts.BufferCopyBytes);
+    }
+    // Lists every count that recorded work since the mark (WorkCounterWindow.Moved) among the sources the filter selects,
+    // and, when it selects the gpu section, each transfer ledger's recorded work since the mark and the ledgers gone since.
+    private CommandResult Since(string? filter, bool json) {
+        if (!m_mark.IsOpen) {
+            return CommandResult.Error(output: $"[{Verb}: no mark is open; {Verb} mark opens one]");
+        }
+
+        var nodes = GpuNodes();
+        var lifetimes = new Dictionary<IWorkCounterSource, string>(comparer: ReferenceEqualityComparer.Instance);
+
+        foreach (var node in nodes) {
+            if (node.Lifetime is { } lifetime) {
+                _ = lifetimes.TryAdd(key: lifetime, value: node.Name);
+            }
+        }
+
+        var includeGpu = ((gpu is not null) && Selects(filter: filter, name: GpuSection));
+        var selected = m_sources.Where(predicate: source => Selects(filter: filter, name: source.Name)).ToList();
+
+        if ((selected.Count == 0) && !includeGpu) {
+            return CommandResult.Error(output: $"[{Verb}: no source is named '{filter}' or sits under it — sources: {string.Join(separator: ", ", values: Names())}]");
+        }
+        if (includeGpu) {
+            selected.AddRange(collection: lifetimes.Keys);
+        }
+
+        var moves = new List<WorkCounterMove>();
+        var transfers = new List<(string Node, long Domain, bool Begun, GpuTransferCounts Change)>();
+        var seen = new HashSet<long>();
+
+        m_mark.Moved(moves: moves, sources: selected);
+        if (includeGpu) {
+            foreach (var node in nodes) {
+                if (!node.Work.TryReadTransfers(totals: out var totals) || !seen.Add(item: totals.Domain)) {
+                    continue;
+                }
+
+                var begun = m_markTransfers.TryGetValue(key: totals.Domain, value: out var start);
+                var change = (begun ? Difference(end: totals.Recorded, start: start.Recorded) : totals.Recorded);
+
+                if (change != default) {
+                    transfers.Add(item: (node.Name, totals.Domain, begun, change));
+                }
+            }
+        }
+
+        var gone = (includeGpu ? m_markTransfers.Where(predicate: entry => !seen.Contains(item: entry.Key)).Select(selector: static entry => entry.Value.Node).ToArray() : []);
+
+        return new CommandResult(Output: (json
+            ? WriteSinceJson(gone: gone, lifetimes: lifetimes, moves: moves, transfers: transfers)
+            : WriteSinceText(gone: gone, lifetimes: lifetimes, moves: moves, transfers: transfers)));
+    }
+    private List<IWorkCounterSource> WindowSources(List<GpuWorkNode> nodes) {
+        var sources = new List<IWorkCounterSource>(collection: m_sources);
+
+        foreach (var node in nodes) {
+            if (node.Lifetime is { } lifetime) {
+                sources.Add(item: lifetime);
+            }
+        }
+
+        return sources;
+    }
+    private static GpuTransferCounts Difference(GpuTransferCounts end, GpuTransferCounts start) => new(
+        BufferCopyBytes: (end.BufferCopyBytes - start.BufferCopyBytes),
+        CopyOperations: (end.CopyOperations - start.CopyOperations),
+        HostWriteBytes: (end.HostWriteBytes - start.HostWriteBytes),
+        HostWriteOperations: (end.HostWriteOperations - start.HostWriteOperations)
+    );
+    private static string WriteSinceJson(List<WorkCounterMove> moves, Dictionary<IWorkCounterSource, string> lifetimes, List<(string Node, long Domain, bool Begun, GpuTransferCounts Change)> transfers, string[] gone) {
+        var buffer = new ArrayBufferWriter<byte>();
+
+        using (var writer = new Utf8JsonWriter(bufferWriter: buffer)) {
+            writer.WriteStartObject();
+            writer.WriteStartArray(propertyName: "moved");
+            foreach (var move in moves) {
+                writer.WriteStartObject();
+                writer.WriteString(propertyName: "source", value: move.Source.Name);
+                if (lifetimes.TryGetValue(key: move.Source, value: out var node)) {
+                    writer.WriteString(propertyName: "node", value: node);
+                }
+                writer.WriteString(propertyName: "kind", value: move.Kind.Name);
+                writer.WriteString(propertyName: "unit", value: move.Kind.Unit);
+                writer.WriteString(propertyName: "class", value: EnumWireName<WorkClass>.Of(value: move.Kind.Class));
+                if (move.Kind.IsPeak) {
+                    writer.WriteBoolean(propertyName: "peak", value: true);
+                }
+                if (move.Begin is { } begin) {
+                    writer.WriteNumber(propertyName: "begin", value: begin);
+                } else {
+                    writer.WriteNull(propertyName: "begin");
+                }
+                writer.WriteNumber(propertyName: "end", value: move.End);
+                writer.WriteNumber(propertyName: "change", value: move.Change);
+                writer.WriteEndObject();
+            }
+            writer.WriteEndArray();
+            writer.WriteStartArray(propertyName: "transfers");
+            foreach (var (node, domain, begun, change) in transfers) {
+                writer.WriteStartObject();
+                writer.WriteString(propertyName: "node", value: node);
+                writer.WriteNumber(propertyName: "domain", value: domain);
+                writer.WriteBoolean(propertyName: "begun", value: begun);
+                WriteTransferCounts(writer: writer, counts: change);
+                writer.WriteEndObject();
+            }
+            writer.WriteEndArray();
+            writer.WriteStartArray(propertyName: "gone");
+            foreach (var node in gone) {
+                writer.WriteStringValue(value: node);
+            }
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+        }
+
+        return $"[{Verb}: {Encoding.UTF8.GetString(bytes: buffer.WrittenSpan)}]";
+    }
+    private static string WriteSinceText(List<WorkCounterMove> moves, Dictionary<IWorkCounterSource, string> lifetimes, List<(string Node, long Domain, bool Begun, GpuTransferCounts Change)> transfers, string[] gone) {
+        var text = new StringBuilder(value: $"[{Verb}: since mark: {moves.Count} count(s) and {transfers.Count} transfer ledger(s) moved");
+
+        if ((moves.Count == 0) && (transfers.Count == 0)) {
+            _ = text.Append(value: "; nothing recorded work");
+        }
+        _ = text.Append(value: '\n');
+        foreach (var move in moves) {
+            _ = text.Append(value: move.Source.Name);
+            if (lifetimes.TryGetValue(key: move.Source, value: out var node)) {
+                _ = text.Append(value: " node ").Append(value: node);
+            }
+            _ = (move.Kind.IsPeak
+                ? text.Append(provider: CultureInfo.InvariantCulture, handler: $" {move.Kind.Name} peak={move.End} {move.Kind.Unit} before={(move.Begin is { } before ? before.ToString(provider: CultureInfo.InvariantCulture) : "-")}\n")
+                : text.Append(provider: CultureInfo.InvariantCulture, handler: $" {move.Kind.Name} +{move.Change} {move.Kind.Unit} from={(move.Begin is { } begin ? begin.ToString(provider: CultureInfo.InvariantCulture) : "-")} to={move.End}\n"));
+        }
+        foreach (var (node, _, begun, change) in transfers) {
+            _ = text.Append(provider: CultureInfo.InvariantCulture, handler: $"{GpuSection} transfers node {node}{(begun ? string.Empty : " (new since mark)")} host-writes=+{change.HostWriteOperations} host-write-bytes=+{change.HostWriteBytes} copies=+{change.CopyOperations} copy-bytes=+{change.BufferCopyBytes}\n");
+        }
+        if (gone.Length > 0) {
+            _ = text.Append(value: GpuSection).Append(value: " transfers gone since mark: ").Append(value: string.Join(separator: ", ", value: gone)).Append(value: '\n');
+        }
+
+        return text.Append(value: ']').ToString();
     }
     // Clears the peaks of every source the filter selects, opening a reading's window: its peak kinds read the largest
     // value raised after the call (WorkKind.IsPeak), and its totals stand.
@@ -655,7 +887,7 @@ public sealed class WorldCountersCommandModule(IEnumerable<IWorkCounterSource> s
         yield return CommandDefinition.WithWireArgs(
             audience: CommandAudience.Host,
             bindability: CommandBindability.Unbindable,
-            description: $"Echoes every registered work counter: {WorldCountersForms.Spelling}. One section per counter source, sorted by name — the source's dotted name, then a `<kind> <value>` line per kind it counts (a total only goes up, so a reader diffs two reads; a peak kind, `\"peak\":true` in the --json legend, holds the largest value one step of its owner's work raised since `world.counters <source-or-prefix> clear-peaks` cleared that source's peaks, so a reading clears them at the start of its window and reads them at its end). The `{GpuSection}` section's header names the device (backend, adapter, vendor and device ids, driver version, API version), then a `capabilities` line names what it can bind (descriptor sets or root-signature words, push-constant bytes, per-stage descriptor limits, and on Direct3D 12 the binding tier, root signature version, shader model and heap sizes), then it holds each render node's GPU work for its newest completed submission: per node (world first, then its hosted pipelines, overlay, view:<name>) a `node <name> work submission=S revision=R` line, one `work <pass> executed|skipped|not-reached` line per pass with its counts, `work outside` for work between passes, and `work lifetime` for created objects; `work unavailable` until a submission completes. A full `{GpuSection}` answer runs to hundreds of kilobytes in a large world, so narrow it: `node <name>` keeps one node (and the nodes under it, `session$26` keeps `session$26$24`), `pass <label>` keeps one pass (`sdf.world$mesh`, or `sdf.world` for every pass under it) in every node that has it and drops the lifetime, owned-bytes and outside lines, `counter <prefix>` keeps the counts whose name starts with the prefix (`draws` keeps draws and draws.indirect; `vertices`, `texels`), and `summary` prints one `node <name> draws=N vertices=N texels=N dispatches=N` line per node (dispatches are direct and indirect together; with `pass`, only that pass). `transfers` reports cumulative host-write/copy work at submission/discard checkpoints, accepted submissions and known completion by ordered ledger domain. Open records are excluded; image-copy bytes and physical bus traffic are not inferred. Coverage is limited to reported render-device ledger domains, excluding external-source threads/devices. It takes node but not pass/counter/summary. The other options combine; node, pass and counter select the `{GpuSection}` section by themselves. Bare summary keeps every available source and summarizes GPU nodes when present, including on a headless host. A text `{GpuSection}` section that would pass {GpuTextBudget} characters prints the summary form under a note saying so. The `{AllocationSection}` section names the GC mode and the fewest managed bytes one read of every count allocated ({ReadWindow}, the least of up to {AllocationWindow.MaximumWindows} reads; only zero or not zero means anything). A filter selects the sections named by it or under it by whole dotted segments (world.counters {GpuSection}, world.counters state). --json prints one line of JSON: {{\"sources\":[{{\"name\":…,\"counts\":{{\"<kind>\":<value>}}}}],\"{GpuSection}\":{{\"device\":{{…}},\"capabilities\":{{…}},\"nodes\":[…]}},\"{AllocationSection}\":{{\"gcMode\":…,\"windows\":{{\"{ReadWindow}\":<bytes>}}}},\"kinds\":{{\"<kind>\":{{\"unit\":…,\"class\":\"deterministic|per-backend-deterministic|pacing\",\"peak\":true for a peak}}}}}}; the options narrow its nodes the same way and `summary` writes each node as {{\"name\":…,\"summary\":{{\"draws\":…,\"vertices\":…,\"texels\":…,\"dispatches\":…}}}}, and the JSON is never replaced by a summary. Each pass counts its own kernel work (steps, texels, shapes, rejected hits, the occlusion draws) only while a reading demands it, so a frame outside a reading pays nothing for it: a reading of the {GpuSection} section demands counting for the next frames, and a sample recorded before reads `kernel-counts=off` (`\"kernelCounts\":false` in --json) with those counts zero, so read again after a few frames; `world.counters arm` demands it without reading, for a script that takes one reading. Host-recorded counts (dispatches, uploads, draw calls) and the named detail rows run always.",
+            description: $"Echoes every registered work counter: {WorldCountersForms.Spelling}. One section per counter source, sorted by name — the source's dotted name, then a `<kind> <value>` line per kind it counts (a total only goes up, so a reader diffs two reads; a peak kind, `\"peak\":true` in the --json legend, holds the largest value one step of its owner's work raised since `world.counters <source-or-prefix> clear-peaks` cleared that source's peaks, so a reading clears them at the start of its window and reads them at its end). The `{GpuSection}` section's header names the device (backend, adapter, vendor and device ids, driver version, API version), then a `capabilities` line names what it can bind (descriptor sets or root-signature words, push-constant bytes, per-stage descriptor limits, and on Direct3D 12 the binding tier, root signature version, shader model and heap sizes), then it holds each render node's GPU work for its newest completed submission: per node (world first, then its hosted pipelines, overlay, view:<name>) a `node <name> work submission=S revision=R` line, one `work <pass> executed|skipped|not-reached` line per pass with its counts, `work outside` for work between passes, and `work lifetime` for created objects; `work unavailable` until a submission completes. A full `{GpuSection}` answer runs to hundreds of kilobytes in a large world, so narrow it: `node <name>` keeps one node (and the nodes under it, `session$26` keeps `session$26$24`), `pass <label>` keeps one pass (`sdf.world$mesh`, or `sdf.world` for every pass under it) in every node that has it and drops the lifetime, owned-bytes and outside lines, `counter <prefix>` keeps the counts whose name starts with the prefix (`draws` keeps draws and draws.indirect; `vertices`, `texels`), and `summary` prints one `node <name> draws=N vertices=N texels=N dispatches=N` line per node (dispatches are direct and indirect together; with `pass`, only that pass). `transfers` reports cumulative host-write/copy work at submission/discard checkpoints, accepted submissions and known completion by ordered ledger domain. Open records are excluded; image-copy bytes and physical bus traffic are not inferred. Coverage is limited to reported render-device ledger domains, excluding external-source threads/devices. It takes node but not pass/counter/summary. The other options combine; node, pass and counter select the `{GpuSection}` section by themselves. Bare summary keeps every available source and summarizes GPU nodes when present, including on a headless host. A text `{GpuSection}` section that would pass {GpuTextBudget} characters prints the summary form under a note saying so. The `{AllocationSection}` section names the GC mode and the fewest managed bytes one read of every count allocated ({ReadWindow}, the least of up to {AllocationWindow.MaximumWindows} reads; only zero or not zero means anything). A filter selects the sections named by it or under it by whole dotted segments (world.counters {GpuSection}, world.counters state). --json prints one line of JSON: {{\"sources\":[{{\"name\":…,\"counts\":{{\"<kind>\":<value>}}}}],\"{GpuSection}\":{{\"device\":{{…}},\"capabilities\":{{…}},\"nodes\":[…]}},\"{AllocationSection}\":{{\"gcMode\":…,\"windows\":{{\"{ReadWindow}\":<bytes>}}}},\"kinds\":{{\"<kind>\":{{\"unit\":…,\"class\":\"deterministic|per-backend-deterministic|pacing\",\"peak\":true for a peak}}}}}}; the options narrow its nodes the same way and `summary` writes each node as {{\"name\":…,\"summary\":{{\"draws\":…,\"vertices\":…,\"texels\":…,\"dispatches\":…}}}}, and the JSON is never replaced by a summary. Each pass counts its own kernel work (steps, texels, shapes, rejected hits, the occlusion draws) only while a reading demands it, so a frame outside a reading pays nothing for it: a reading of the {GpuSection} section demands counting for the next frames, and a sample recorded before reads `kernel-counts=off` (`\"kernelCounts\":false` in --json) with those counts zero, so read again after a few frames; `world.counters arm` demands it without reading, for a script that takes one reading. Host-recorded counts (dispatches, uploads, draw calls) and the named detail rows run always. `mark` opens a window over every count the World keeps: it records each source's and each render node lifetime's values and each GPU transfer ledger's recorded work (by its domain, since node names can alias one ledger), then clears every peak; `mark --json` answers what it recorded, {{\"marked\":[{{\"source\":…,\"node\":<render node, for a lifetime count>,\"counts\":{{\"<kind>\":<value, a peak as it stood before the mark cleared it>}}}}],\"transfers\":[{{\"node\":…,\"domain\":…,\"host-write-operations\":…,\"host-write-bytes\":…,\"copy-operations\":…,\"buffer-copy-bytes\":…}}]}}, the reference a later window's work is judged against. `[<source-or-prefix>] since [--json]` lists only what recorded work since the mark: each total whose value changed (`+<change> <unit> from=<at mark> to=<now>`), each peak raised above zero (`peak=<now> before=<the peak the mark cleared>`), a source the mark did not see counted from nothing, and, when the filter selects the `{GpuSection}` section, each transfer ledger's host writes and copies since the mark and the ledgers gone since; `nothing recorded work` when none moved. --json writes {{\"moved\":[{{\"source\":…,\"node\":<render node, for a lifetime count>,\"kind\":…,\"unit\":…,\"class\":…,\"peak\":true for a peak,\"begin\":<at mark or null>,\"end\":…,\"change\":…}}],\"transfers\":[{{\"node\":…,\"domain\":…,\"begun\":<false for a ledger new since the mark>,\"host-write-operations\":…,\"host-write-bytes\":…,\"copy-operations\":…,\"buffer-copy-bytes\":…}}],\"gone\":[<node>]}}. A settled World held still should list nothing; `puck benchmark idle` reads a still window and two edits this way.",
             forms: WorldCountersForms,
             handler: (_, args) => Describe(args: args),
             name: Verb

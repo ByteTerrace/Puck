@@ -195,6 +195,7 @@ public static partial class BenchmarkCommand {
             folded. Exit 2: a run could not be read.
             """);
         options.Command.Add(fold);
+        options.Command.Add(CreateIdle());
 
         return options.Command;
     }

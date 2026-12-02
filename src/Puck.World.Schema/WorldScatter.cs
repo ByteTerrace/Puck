@@ -182,6 +182,7 @@ public sealed class WorldScatterFields {
 
                 hash.Add(value: (uint)values.CellCount);
                 for (var cell = 0; (cell < values.CellCount); cell++) { hash.Add(value: values.Value(cell: cell, field: field).Value); }
+                WorldScatterWork.StampHashed(cells: values.CellCount);
             }
         }
         return hash.Value;
@@ -677,9 +678,11 @@ public static class WorldScatterWork {
     private static readonly WorkKind Instances = new("world.scatter.instances-generated", "count", WorkClass.Deterministic);
     private static readonly WorkKind ContactCells = new("world.scatter.contact-cells", "count", WorkClass.Deterministic);
     private static readonly WorkKind Compositions = new("world.scatter.compositions", "count", WorkClass.Deterministic);
+    private static readonly WorkKind StampCells = new("world.scatter.stamp-cells-hashed", "cells", WorkClass.Deterministic);
+    private static readonly WorkKind StreamedCells = new("world.scatter.cells-streamed", "cells", WorkClass.Pacing);
 
     /// <summary>Gets the process totals; readers take differences for a work window.</summary>
-    public static WorkCounterSet ProcessWork { get; } = new(kinds: [Cells, Instances, ContactCells, Compositions], name: "world.scatter");
+    public static WorkCounterSet ProcessWork { get; } = new(kinds: [Cells, Instances, ContactCells, Compositions, StampCells, StreamedCells], name: "world.scatter");
 
     /// <summary>Counts one generated cell.</summary>
     /// <param name="instances">The instances it holds.</param>
@@ -691,6 +694,13 @@ public static class WorldScatterWork {
     public static void ContactCellBuilt() => ProcessWork.Add(ContactCells, 1L);
     /// <summary>Counts one query set composed from the attached colliders and scatter cells.</summary>
     public static void Composed() => ProcessWork.Add(Compositions, 1L);
+    /// <summary>Counts the lattice cells one field stamp hashed for one field row.</summary>
+    /// <param name="cells">The cells hashed.</param>
+    public static void StampHashed(int cells) => ProcessWork.Add(StampCells, cells);
+    /// <summary>Counts the cells one presentation update judged against its views while streaming, whether or not any
+    /// view moved.</summary>
+    /// <param name="cells">The cells judged.</param>
+    public static void Streamed(int cells) => ProcessWork.Add(StreamedCells, cells);
 }
 /// <summary>A world's resident scatter cells, shared in-process by the authority and every presentation of the same
 /// definition (<see cref="Of"/>): each cell is held under its content identity, the cell and the input stamp it was

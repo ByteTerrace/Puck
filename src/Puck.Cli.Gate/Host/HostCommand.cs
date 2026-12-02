@@ -351,8 +351,9 @@ public static class HostCommand {
             the heap and the allocating stack; the report sums them by thread (each named by its outermost engine
             frame), by type, by call site (the innermost engine frame, so a collection's growth is charged to the
             code that added to it) and beneath each engine frame, and lists every gen2 collection and every pause of
-            50 ms or more with its reason. --focus keeps the ticks beneath a named frame and lists the paths of
-            callers above it. Ticks sample: a site under about 100 KB in the window may not appear. The target pays
+            50 ms or more with its reason, and the allocating stacks (each tick's engine frames from its site
+            outward, a few deep). --focus keeps the ticks beneath a named frame and lists the paths of callers
+            from it outward instead. Ticks sample: a site under about 100 KB in the window may not appear. The target pays
             only the sampling, so a recording can run during a route, but its numbers are counts, not timings.
 
             Exit codes: 0 done; 2 refused (no diagnostics port, or the trace could not be read).
