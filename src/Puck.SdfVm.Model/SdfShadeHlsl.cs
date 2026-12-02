@@ -205,17 +205,27 @@ void sdfShadeInterpret(uint2 slice, uint2 parameters, uint phase, SdfShadeStamp 
 uint sdfShadeArm(uint2 slice) { return 0u; }
 uint4 sdfShadeHeader(SdfShadeBinding binding, uint phase) { return (binding.range.y != 0u && phase < SDF_SHADE_PHASES) ? sdfShadeRead(binding.range.xy, phase) : 0u; }
 SdfShadeCarry sdfShadeLightCarry(SdfShadeBinding binding, SdfShadeStamp stamp) { return (SdfShadeCarry)0; }
-void sdfShadeExecute(SdfShadeBinding binding, uint phase, SdfShadeStamp stamp, SdfShadeCarry carry, out SdfShadeOutputs outputs) {
-    sdfShadeInterpret(binding.range.xy, binding.range.zw, phase, stamp, outputs);
-}
+
+""");
+        Executes(text: text, body: static phase => $"sdfShadeInterpret(binding.range.xy, binding.range.zw, {phase}u, stamp, outputs);");
+        text.Append(value: """
 #else
 uint sdfShadeArm(uint2 slice) { return 0u; }
 uint4 sdfShadeHeader(SdfShadeBinding binding, uint phase) { return 0u; }
 SdfShadeCarry sdfShadeLightCarry(SdfShadeBinding binding, SdfShadeStamp stamp) { return (SdfShadeCarry)0; }
-void sdfShadeExecute(SdfShadeBinding binding, uint phase, SdfShadeStamp stamp, SdfShadeCarry carry, out SdfShadeOutputs outputs) { outputs = (SdfShadeOutputs)0; }
-#endif
 
 """);
+        Executes(text: text, body: static _ => "outputs = (SdfShadeOutputs)0;");
+        text.Append(value: "#endif\n\n");
+    }
+    // One execute function a phase (sdfShadeExecute{phase}), each call site naming its phase, so a unit's call site holds
+    // only that phase's arms whatever the compiler folds: SPIR-V compiles at -O0 (ShaderCompiler.DefaultSpirvOptimization),
+    // which keeps every branch of a phase switch, and one function taking the phase put every arm's every phase at each of
+    // the four call sites.
+    private static void Executes(StringBuilder text, Func<int, string> body) {
+        for (var phase = 0; (phase < SdfShadeProgram.PhaseCount); phase++) {
+            text.Append(System.Globalization.CultureInfo.InvariantCulture, $"void sdfShadeExecute{phase}(SdfShadeBinding binding, SdfShadeStamp stamp, SdfShadeCarry carry, out SdfShadeOutputs outputs) {{ {body(phase)} }}\n");
+        }
     }
     // Tier 2. Each program is an arm of straight-line phases; the arm is chosen once a pixel by the identity the program's
     // header carries (SdfShadeProgram.IdentityVector), and a phase the program does not declare is statically absent. A
@@ -270,17 +280,16 @@ void sdfShadeExecute(SdfShadeBinding binding, uint phase, SdfShadeStamp stamp, S
             text.Append(value: "default: return 0u;\n}\n");
         }
         text.Append(value: "default: return 0u;\n}\n}\n");
-        text.Append(value: "void sdfShadeExecute(SdfShadeBinding binding, uint phase, SdfShadeStamp stamp, SdfShadeCarry carry, out SdfShadeOutputs outputs) {\noutputs = (SdfShadeOutputs)0;\nswitch (binding.arm) {\n");
-        for (var arm = 1; (arm <= programs.Length); arm++) {
-            text.Append(System.Globalization.CultureInfo.InvariantCulture, $"case {arm}u:\n");
-            for (var phase = 0; (phase < SdfShadeProgram.PhaseCount); phase++) {
+        Executes(text: text, body: phase => {
+            var cases = new StringBuilder(value: "outputs = (SdfShadeOutputs)0;\nswitch (binding.arm) {\n");
+            var carry = ((phase == ((int)SdfShadePhase.Light)) ? ", carry" : "");
+
+            for (var arm = 1; (arm <= programs.Length); arm++) {
                 if (programs[arm - 1].Phases[phase].Count == 0) { continue; }
-                var carry = ((phase == ((int)SdfShadePhase.Light)) ? ", carry" : "");
-                text.Append(System.Globalization.CultureInfo.InvariantCulture, $"if (phase == {phase}u) outputs = sdfShadeArm{arm}Phase{phase}(binding.range.xy, binding.range.zw, stamp{carry});\n");
+                cases.Append(System.Globalization.CultureInfo.InvariantCulture, $"case {arm}u: outputs = sdfShadeArm{arm}Phase{phase}(binding.range.xy, binding.range.zw, stamp{carry}); break;\n");
             }
-            text.Append(value: "break;\n");
-        }
-        text.Append(value: "default: break;\n}\n}\n");
+            return cases.Append(value: "default: break;\n}").ToString();
+        });
     }
     /// <summary>Emits one admitted phase in its straight-line form (<see cref="SdfShadeProgram.Straight"/>): each canonical
     /// value once, as a precise local computed by exactly the interpreter's generated op function, then the phase's
