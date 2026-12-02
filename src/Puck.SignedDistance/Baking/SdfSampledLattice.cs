@@ -691,10 +691,10 @@ public readonly record struct SdfLatticeRegion(Vector3 Low, Vector3 High, int Fa
 /// and contoured at it, with the cells around them contoured at the fine spacing from their coarse corners so the mesh
 /// stays closed where its resolution changes. Every other cell contours whole.</para>
 /// <para>The lattice is answered in stages: <see cref="Refine"/> names the fine samples to measure and
-/// <see cref="AnswerRefinement"/> takes their values; <see cref="CrossingPoints"/> and <see cref="AnswerCrossings"/>
-/// bracket the edge roots; <see cref="GradientPoints"/> names the samples the contour reads a
-/// gradient at, the corners its vertex normals interpolate and the crossings its tangent planes pass through, and
-/// <see cref="AnswerGradients"/> takes them. A sampled lattice's values come
+/// <see cref="AnswerRefinement"/> takes their values; <see cref="SurfaceRows"/> names the rows the contour reads, the
+/// corners its vertex normals interpolate and the edges whose roots its tangent planes pass through, each searched whole
+/// by the one rule the host and the bake kernel share (<see cref="SdfEdgeRoot"/>), and <see cref="AnswerSurface"/> takes
+/// their answers. A sampled lattice's values come
 /// from the GPU interpreter in floats, so its surface is presentation data that may differ between devices; nothing in it
 /// reaches simulation state.</para>
 /// </summary>
@@ -785,33 +785,26 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     private readonly OwnedBuffer<long> m_gradientKeys;
     private readonly OwnedBuffer<long> m_crossingKeys;
     // The fine key of the low corner of each crossed fine cell of a refined cell, in the order CrossingEdges reads the
-    // cells, which GradientPoints reads again rather than measuring every fine cell's corners a second time.
+    // cells, which ListGradientSamples reads again rather than measuring every fine cell's corners a second time.
     private readonly OwnedBuffer<SdfCrossedCell> m_crossedFineCells;
-    // The round of points Refine, CrossingPoints or GradientPoints last returned, with weight one, in one owned block the
-    // next of them rewrites: a round's answers all land before the caller asks for the next.
+    // The round of points Refine or SurfaceRows last returned, with weight one, in one owned block the next of them
+    // rewrites: a round's answers all land before the caller asks for the next.
     private readonly OwnedBuffer<Vector4> m_points;
+    // The surface rows' edge rows (SdfEdgeRoot.EdgeRow), one a row of m_points, zero for a row searched for no root.
+    private readonly OwnedBuffer<Vector4> m_surfaceEdges;
 
     private bool m_crossingsPrepared;
-    private bool m_rootsPrepared;
-    // Each searched crossing edge's root, in m_crossingKeys' order (its edge's CrossingData.RootPlusOne names it).
-    private readonly OwnedBuffer<CrossingRoot> m_crossingRoots;
 
-    // Each root's crossing edge, its row in m_crossingKeys and m_crossingData, in m_crossingRoots' order.
-    private readonly OwnedBuffer<int> m_rootEdges;
-
-    // The indices in m_crossingRoots of the roots still searching, in root order.
-    private readonly OwnedBuffer<int> m_pendingRoots;
-    // Per point of the current crossing round, its root's index in m_crossingRoots times two plus its trial.
-    private readonly OwnedBuffer<int> m_roundTrials;
-    // The crossing rows GradientPoints lists after its samples, in its order: those no search trial measured.
-    private readonly OwnedBuffer<int> m_gradientCrossings;
-
-    // Per crossing edge, in m_crossingKeys' order: its searched root, whether a closed sample ends it, and the gradient
-    // measured at its crossing with the field's value there.
+    // Per crossing edge, in m_crossingKeys' order: whether a closed sample ends it; whether its root was searched, where
+    // the search placed it (a share of the edge), whether both ends of its final bracket were measured and whether a
+    // trial's gradient stands for the crossing's; and the gradient measured at its crossing with the field's value there.
     private readonly OwnedBuffer<CrossingData> m_crossingData;
     private struct CrossingData {
-        public int RootPlusOne;
         public bool Closed;
+        public bool Searched;
+        public bool Bracketed;
+        public bool Measured;
+        public float Position;
         public Vector4 Gradient;
     }
     // The measured fine samples a sheet thinner than the fine cell passed beside, and the value each reads (CloseSheets).
@@ -824,6 +817,11 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     private readonly OwnedBuffer<ulong> m_signKnown;
     private bool m_cacheFineSigns = true;
     private readonly OwnedBuffer<ulong> m_signInside;
+    // Three planes of a bit per coarse cell (MarkCells), each a row of cells along X in m_cellRowWords words, the rows in
+    // Y then Z order: whether the cell's corners change sign; whether it is refined; and, of a refined cell, whether the
+    // values its fine samples read may change sign, so a fine crossing may lie in it (kept a superset by CloseSample).
+    private readonly OwnedBuffer<ulong> m_cellMarks;
+    private int m_cellRowWords;
     // The owner every native scratch table of the lattice's refinement and contour is charged to.
     private readonly IAllocationObserver? m_observer;
     // The native allocator the lattice's workspaces and its contour's scratch come from, or null for offline managed storage.
@@ -889,14 +887,11 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         m_crossingData = new(allocator, observer);
         m_crossingKeys = new(allocator: allocator, observer: observer);
         m_crossedFineCells = new(allocator: allocator, observer: observer);
-        m_rootEdges = new(allocator: allocator, observer: observer);
-        m_pendingRoots = new(allocator: allocator, observer: observer);
-        m_roundTrials = new(allocator: allocator, observer: observer);
-        m_gradientCrossings = new(allocator: allocator, observer: observer);
-        m_crossingRoots = new(allocator: allocator, observer: observer);
+        m_surfaceEdges = new(allocator: allocator, observer: observer);
         m_fineValues = new OwnedBuffer<float>(allocator: allocator, observer: observer);
         m_blockSlots = new OwnedBuffer<int>(allocator: allocator, observer: observer);
         m_signInside = new OwnedBuffer<ulong>(allocator: allocator, observer: observer);
+        m_cellMarks = new OwnedBuffer<ulong>(allocator: allocator, observer: observer);
         m_fineMaterials = new OwnedBuffer<int>(allocator: allocator, observer: observer);
         m_planEssential = new(allocator: allocator, observer: observer);
         m_planWanted = new(allocator: allocator, observer: observer);
@@ -911,7 +906,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         m_valueHandle.Dispose(); m_materialHandle.Dispose();
         m_measured.Dispose(); m_thin.Dispose(); m_refined.Dispose(); m_strides.Dispose(); m_fineKeys.Dispose();
         m_crossingData.Dispose(); m_gradientAnswered.Dispose(); m_fineGradients.Dispose();
-        m_gradientKeys.Dispose(); m_points.Dispose(); m_crossingKeys.Dispose(); m_crossedFineCells.Dispose(); m_rootEdges.Dispose(); m_pendingRoots.Dispose(); m_roundTrials.Dispose(); m_gradientCrossings.Dispose(); m_crossingRoots.Dispose();
+        m_gradientKeys.Dispose(); m_points.Dispose(); m_surfaceEdges.Dispose(); m_crossingKeys.Dispose(); m_crossedFineCells.Dispose();
         m_gradients.Dispose();
         m_closedValues.Dispose();
         m_signKnown.Dispose();
@@ -919,6 +914,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         m_fineValues.Dispose();
         m_blockSlots.Dispose();
         m_signInside.Dispose();
+        m_cellMarks.Dispose();
         m_fineMaterials.Dispose();
         m_planEssential.Dispose();
         m_planWanted.Dispose();
@@ -2078,216 +2074,148 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         m_signInside.Resize(0);
     }
 
-    // An edge root is searched by a safeguarded Newton iteration over dual trials: each trial walks the field once in
-    // forward mode and answers its value and gradient together, so the slope along the edge comes with the value. A
-    // round measures one trial at Newton's estimate (the linear estimate first), and the search ends at a trial's Newton
-    // landing once that landing's error is under Converged: its step itself, or, for a step under Asymptotic, the
-    // error two trials whose values and slopes agree on one quadratic give it (Error: the curvature their slopes
-    // measure, and the mismatch between their slopes and their values). Every trial stays inside the bracket the edge's original signs and the
-    // trials' signs keep, and a Newton estimate is followed only while it stays inside the bracket with the slope the
-    // bracket's ends give; otherwise the round bisects. A bracket whose remaining thirdings fill its remaining rounds is
-    // cut in thirds by two trials a round, so no search takes more than MostRounds readback round trips of its group's,
-    // and one cut to Tolerance ends at its middle (or at a Newton landing inside it).
-    //
-    // Invariant: a search's Position lies inside its final bracket, whose ends differ in sign, and is either within
-    // Tolerance of every point of a bracket at most Tolerance wide, or a Newton landing from a measured trial whose
-    // estimated error is under Converged. Enforced here alone: Answer is the one door a round's values pass, and Finish
-    // the one place Position is set. Where it stops: the landing's error is estimated from curvature measured over the
-    // trials' spacing, so a field that turns sharply between the trial and its landing (a kink inside the last step) can
-    // leave the root farther than the estimate, still inside the bracket.
-    //
-    // The trial whose Newton step is least is the one nearest the root by the field's own measure, and its gradient is
-    // the crossing's where it lies within Asymptotic of Position (Measured): the gradient stage measures no such crossing
-    // (GradientPoints), its value carried along the edge to Position by that trial's slope. Over that distance an accepted
-    // landing's curvature turns the slope along the edge by under Converged over Asymptotic of itself.
-    private struct CrossingRoot {
-        // The bracket width at which a search ends.
-        public const float Tolerance = (1f / 8192f);
-        // The rounds a search takes at most: the nine thirdings that close an edge's bracket, and two before them.
-        public const int MostRounds = 11;
-        // The error, as a share of the edge, under which a trial's Newton landing places its root.
-        private const float Converged = (0.5f * Tolerance);
-        // The Newton step, as a share of the edge, under which a landing's error is estimated from the field's curvature,
-        // and the farthest a kept trial's gradient lies from the root it stands for.
-        private const float Asymptotic = (1f / 64f);
-        // How far inside the bracket's ends a trial stays, so a trial never repeats an end.
-        private const float Inset = (0.125f * Tolerance);
-        // How far, as a share of the steeper slope, two trials' secant may stray from the mean of their slopes while
-        // they are taken to measure one quadratic (Error).
-        private const float Quadratic = 0.01f;
-
-        public CrossingRoot(float first, float second, bool firstMeasured, bool secondMeasured) {
-            LowValue = first;
-            HighValue = second;
-            (LowMeasured, HighMeasured) = (firstMeasured, secondMeasured);
-            BestAt = float.NaN;
-            BestStep = float.PositiveInfinity;
-            PreviousAt = float.NaN;
-            if ((first == 0f) || (second == 0f)) {
-                Finish(position: ((first == 0f) ? 0f : 1f));
-                return;
-            }
-            Trials = 1;
-            var linear = (first / (first - second));
-            First = (float.IsFinite(f: linear) ? Math.Clamp(value: linear, min: (Low + Inset), max: (High - Inset)) : 0.5f);
-        }
-
-        public bool Done { get; private set; }
-        public float Position { get; private set; }
-        // Whether both ends of the bracket the search ended in are measured values (a measured sample's, or a trial's),
-        // rather than an end an unmeasured sample's interpolated value bounds: only then does the field change sign in it.
-        public readonly bool Bracketed => (LowMeasured && HighMeasured);
-        // The round's trials along the edge, nearer the low end first: one, or two for a round of thirds.
-        public float First { get; private set; }
-        public float Second { get; private set; }
-        public int Trials { get; private set; }
-        // Where along the edge the trial whose gradient the crossing keeps lies, NaN before any trial; and the slope it
-        // read along the edge, field units a whole edge.
-        public float BestAt { get; private set; }
-        public float BestSlope { get; private set; }
-        // Whether a measured trial's gradient stands for the crossing's: it lies within Asymptotic of Position.
-        public readonly bool Measured => (Done && float.IsFinite(f: BestAt) && (MathF.Abs(x: (Position - BestAt)) <= Asymptotic));
-
-        private float BestStep { get; set; }
-        private int Answered { get; set; }
-        private float FirstSlope { get; set; }
-        private float FirstValue { get; set; }
-        private float High { get; set; } = 1f;
-        private bool HighMeasured { get; set; }
-        private float HighValue { get; set; }
-        private float Low { get; set; }
-        private bool LowMeasured { get; set; }
-        private float LowValue { get; set; }
-        // The last trial before this round's whose slope runs the bracket's way, NaN before one, its value and slope.
-        private float PreviousAt { get; set; }
-        private float PreviousSlope { get; set; }
-        private float PreviousValue { get; set; }
-        private int Rounds { get; set; }
-
-        // Takes the field's value and slope along the edge (field units a whole edge) at one of the round's trials (0
-        // the first, 1 the second); returns whether this trial's gradient is now the crossing's. Once the round's
-        // trials are answered, narrows the bracket and chooses the next round's trials, or ends the search.
-        public bool Answer(int trial, float value, float slope) {
-            if (Done) { return false; }
-
-            var at = ((trial == 0) ? First : Second);
-            // Newton's step from this trial, valid only with the slope the bracket's ends give.
-            var step = (Agrees(slope: slope) ? MathF.Abs(x: (value / slope)) : float.PositiveInfinity);
-            // A later trial with no step of its own replaces an earlier one with none: the bracket only narrows about the root.
-            var best = (!float.IsFinite(f: BestAt) || !(step > BestStep));
-
-            if (best) { (BestAt, BestStep, BestSlope) = (at, step, slope); }
-            if ((trial == 0) && (Trials == 2)) {
-                (FirstValue, FirstSlope) = (value, slope);
-                if (++Answered < 2) { return best; }
-            }
-            Answered = 0;
-            Rounds++;
-
-            var (firstValue, firstSlope) = ((Trials == 2) ? (FirstValue, FirstSlope) : (value, slope));
-
-            if (firstValue == 0f) { Finish(position: First); return best; }
-            if ((Trials == 2) && (value == 0f)) { Finish(position: Second); return best; }
-            Narrow(at: First, value: firstValue);
-            if (Trials == 2) { Narrow(at: Second, value: value); }
-
-            // The Newton landing of the round's trial whose landing's error is least, where it stays inside the bracket.
-            var landing = float.NaN;
-            var landingError = float.PositiveInfinity;
-
-            Land(at: First, value: firstValue, slope: firstSlope, landing: ref landing, landingError: ref landingError);
-            if (Agrees(slope: firstSlope)) { (PreviousAt, PreviousSlope, PreviousValue) = (First, firstSlope, firstValue); }
-            if (Trials == 2) {
-                Land(at: Second, value: value, slope: slope, landing: ref landing, landingError: ref landingError);
-                if (Agrees(slope: slope)) { (PreviousAt, PreviousSlope, PreviousValue) = (Second, slope, value); }
-            }
-
-            var width = (High - Low);
-
-            if ((width <= Tolerance) || (Rounds >= MostRounds)) {
-                Finish(position: (float.IsFinite(f: landing) ? landing : ((Low + High) * 0.5f)));
-                return best;
-            }
-            if (landingError <= Converged) {
-                Finish(position: landing);
-                return best;
-            }
-            // The thirdings the bracket still needs; once they fill the rounds left, every round cuts it in thirds.
-            if (((int)MathF.Ceiling(x: (MathF.Log2(x: (width / Tolerance)) / MathF.Log2(x: 3f)))) >= (MostRounds - Rounds)) {
-                Trials = 2;
-                First = (Low + (width / 3f));
-                Second = (Low + ((2f * width) / 3f));
-                return best;
-            }
-            Trials = 1;
-            First = (float.IsFinite(f: landing) ? Math.Clamp(value: landing, min: (Low + Inset), max: (High - Inset)) : ((Low + High) * 0.5f));
-            return best;
-        }
-
-        // Whether a slope runs the way the bracket's ends change sign, so Newton's step from it heads into the bracket.
-        private readonly bool Agrees(float slope) => (float.IsFinite(f: slope) && (slope != 0f) && ((slope > 0f) == (HighValue > LowValue)));
-
-        // Narrows the bracket by one trial: it takes the end whose sign it shares.
-        private void Narrow(float at, float value) {
-            if (!((at > Low) && (at < High))) { return; }
-            if ((value < 0f) == (LowValue < 0f)) {
-                (Low, LowValue, LowMeasured) = (at, value, true);
-            } else {
-                (High, HighValue, HighMeasured) = (at, value, true);
-            }
-        }
-
-        // Takes a trial's Newton landing where it lies inside the bracket and its error is the least so far: its step
-        // under Converged, else for a step under Asymptotic the second-order error |f''| step² / (2 |f'|) the measured
-        // curvature gives it.
-        private readonly void Land(float at, float value, float slope, ref float landing, ref float landingError) {
-            if (!Agrees(slope: slope)) { return; }
-
-            var target = (at - (value / slope));
-            var step = MathF.Abs(x: (target - at));
-            var error = ((step <= Converged) ? step : ((step <= Asymptotic) ? Error(at: at, slope: slope, step: step, value: value) : float.PositiveInfinity));
-
-            if ((target >= Low) && (target <= High) && (!float.IsFinite(f: landing) || (error < landingError) || ((error == landingError) && (step < MathF.Abs(x: (landing - at)))))) {
-                (landing, landingError) = (target, error);
-            }
-        }
-
-        // The error of a trial's Newton landing a step away, from the trial and the previous one where the two measure one
-        // quadratic (the secant through their values matches the mean of their slopes to within Quadratic of the steeper,
-        // as a quadratic's does exactly and a field that kinks between them does not): the second-order term their change
-        // of slope gives, |f''| step² / (2 |f'|), and the first-order term the mismatch itself gives, step |secant - mean| /
-        // |f'|, which is how far the measured slopes stray from what the values say (a slope from taps rather than a dual
-        // walk reads a plane's slope a little off, and its landing lands that share of the step off). Infinite where the
-        // trials do not show the field to be smooth, so no landing is estimated from a field they do not measure.
-        private readonly float Error(float at, float value, float slope, float step) {
-            if (!float.IsFinite(f: PreviousAt) || (PreviousAt == at)) { return float.PositiveInfinity; }
-
-            var span = (at - PreviousAt);
-            var mismatch = MathF.Abs(x: (((value - PreviousValue) / span) - (0.5f * (slope + PreviousSlope))));
-
-            if (!(mismatch <= (Quadratic * MathF.Max(x: MathF.Abs(x: slope), y: MathF.Abs(x: PreviousSlope))))) { return float.PositiveInfinity; }
-
-            var curvature = MathF.Abs(x: ((slope - PreviousSlope) / span));
-
-            return (((0.5f * curvature * step) + mismatch) * (step / MathF.Abs(x: slope)));
-        }
-
-        // Ends the search at a position inside the bracket.
-        private void Finish(float position) {
-            Position = Math.Clamp(value: position, min: Low, max: High);
-            Done = true;
-            Trials = 0;
-        }
-    }
-
-    // Closing sheets changes their edge crossings deliberately; both crossing searches and gradient sampling use the
+    // Closing sheets changes their edge crossings deliberately; the surface rows' searches and gradients read the
     // resulting lattice, prepared once after the refinement answers arrive.
-    private void PrepareCrossings() {
+    private void PrepareCrossings(Func<bool>? helpersIdle) {
         if (m_crossingsPrepared) { return; }
+        SizeSigns();
+        MarkCells();
         CloseSheets();
-        PrimeSigns();
+        PrimeSigns(helpersIdle: helpersIdle);
         CrossingEdges();
         m_crossingsPrepared = true;
+    }
+
+    // The planes of m_cellMarks.
+    private const int CrossedPlane = 0;
+    private const int RefinedPlane = 1;
+    private const int MixedPlane = 2;
+    // A value below zero by less than this may vanish from an interpolation's sum: its product with the largest weight
+    // of a stride or coarse cell's corners, at least an eighth, still lies above the least normal float.
+    private const float SureInside = -1.0e-37f;
+
+    private int CellPlaneWords => (m_cellRowWords * (m_samplesY - 1) * (m_samplesZ - 1));
+    private Span<ulong> CellPlane(int plane) => m_cellMarks.GetSpan().Slice(length: CellPlaneWords, start: (plane * CellPlaneWords));
+
+    // Marks the coarse cells (m_cellMarks) CrossingEdges, ListGradientSamples and PrimeSigns read, so each walks the cells
+    // the surface touches rather than the whole lattice: the cells whose corners change sign, a word of cells at a time,
+    // and of the refined cells those whose fine samples may. A fine sample's value is a measured one or a sum, by weights
+    // of one sign summing to one, of measured values in its cell's closed box: its coarse corners and the measured samples
+    // in or on it (a sample on a face, edge or corner sums only samples there, whatever cell holds it). Such a sum of
+    // values all below SureInside is below zero, and of values none below zero is not, so a refined cell whose values are
+    // all one or all the other holds no fine crossing. A value that is not finite spoils a sum even at a weight of zero
+    // (CoarseValue), so a lattice holding one marks every refined cell.
+    private void MarkCells() {
+        var cellsX = (m_samplesX - 1);
+        var cellsY = (m_samplesY - 1);
+        var cellsZ = (m_samplesZ - 1);
+        var rowWords = BitWords.WordsFor(members: cellsX);
+        var planeWords = (rowWords * cellsY * cellsZ);
+        var sampleWords = BitWords.WordsFor(members: m_samplesX);
+        var sampleRows = (m_samplesY * m_samplesZ);
+        var refinedCells = ((m_factor > 1) ? m_refined.GetSpan() : default);
+
+        m_cellRowWords = rowWords;
+        m_cellMarks.Resize(clear: true, length: (3 * planeWords), preserve: false);
+
+        // Per row of coarse samples along X, a run of words: which lie inside, and which by less than SureInside. Per
+        // cell, row by row as m_cellMarks: whether a measured fine sample its fine samples read lies inside, and whether
+        // one does not; a doubtful one (inside by less than SureInside) both.
+        using var scratch = OwnedBuffer<ulong>.OfLength(allocator: m_allocator, clear: true, length: ((2 * sampleRows * sampleWords) + (2 * planeWords)), observer: m_observer);
+        var work = scratch.GetSpan();
+        var inside = work[..(sampleRows * sampleWords)];
+        var doubtful = work.Slice(length: (sampleRows * sampleWords), start: (sampleRows * sampleWords));
+        var fineIn = work.Slice(length: planeWords, start: (2 * sampleRows * sampleWords));
+        var fineOut = work.Slice(length: planeWords, start: ((2 * sampleRows * sampleWords) + planeWords));
+        var values = Values;
+        var finite = true;
+
+        for (var row = 0; (row < sampleRows); row++) {
+            var signs = inside.Slice(length: sampleWords, start: (row * sampleWords));
+            var doubts = doubtful.Slice(length: sampleWords, start: (row * sampleWords));
+            var run = values.Slice(length: m_samplesX, start: (row * m_samplesX));
+
+            for (var x = 0; (x < run.Length); x++) {
+                var value = run[x];
+
+                finite &= float.IsFinite(f: value);
+                if (value < 0f) {
+                    signs[(x >> 6)] |= (1UL << (x & 63));
+                    if (!(value < SureInside)) { doubts[(x >> 6)] |= (1UL << (x & 63)); }
+                }
+            }
+        }
+        if (!refinedCells.IsEmpty) {
+            for (var slot = 0; (finite && (slot < m_fineValues.Length)); slot++) {
+                var value = MeasuredValue(slot: slot);
+                var (x, y, z) = FineCoordinates(key: m_fineKeys[slot]);
+
+                finite = float.IsFinite(f: value);
+                if (value < 0f) { MarkHolders(plane: fineIn, x: x, y: y, z: z); }
+                if (!(value < SureInside)) { MarkHolders(plane: fineOut, x: x, y: y, z: z); }
+            }
+        }
+
+        var crossed = CellPlane(plane: CrossedPlane);
+        var refined = CellPlane(plane: RefinedPlane);
+        var mixed = CellPlane(plane: MixedPlane);
+        var last = (((cellsX & 63) == 0) ? ulong.MaxValue : (cellsX & 63).LowMask<ulong>());
+
+        for (var z = 0; (z < cellsZ); z++) {
+            for (var y = 0; (y < cellsY); y++) {
+                var row = (y + (cellsY * z));
+                // The cell row's four rows of corners, at (y, z), (y + 1, z), (y, z + 1) and (y + 1, z + 1).
+                var (a, b, c, d) = ((y + (m_samplesY * z)), ((y + 1) + (m_samplesY * z)), (y + (m_samplesY * (z + 1))), ((y + 1) + (m_samplesY * (z + 1))));
+
+                for (var w = 0; (w < rowWords); w++) {
+                    ulong Any(Span<ulong> plane, int word) => ((word < sampleWords) ? (plane[((a * sampleWords) + word)] | plane[((b * sampleWords) + word)] | plane[((c * sampleWords) + word)] | plane[((d * sampleWords) + word)]) : 0UL);
+                    ulong All(Span<ulong> plane, int word) => ((word < sampleWords) ? (plane[((a * sampleWords) + word)] & plane[((b * sampleWords) + word)] & plane[((c * sampleWords) + word)] & plane[((d * sampleWords) + word)]) : 0UL);
+
+                    // A cell x reads its corner columns x and x + 1: a corner inside in either, every corner inside in
+                    // both, or a doubtful corner in either.
+                    var (any, all, doubt) = (Any(plane: inside, word: w), All(plane: inside, word: w), Any(plane: doubtful, word: w));
+                    var anyInside = (any | (any >> 1) | (Any(plane: inside, word: (w + 1)) << 63));
+                    var allInside = (all & ((all >> 1) | (All(plane: inside, word: (w + 1)) << 63)));
+                    var doubts = (doubt | (doubt >> 1) | (Any(plane: doubtful, word: (w + 1)) << 63));
+                    var at = ((row * rowWords) + w);
+                    var cells = ((w == (rowWords - 1)) ? last : ulong.MaxValue);
+
+                    crossed[at] = ((anyInside & ~allInside) & cells);
+                    if (refinedCells.IsEmpty) { continue; }
+
+                    var refinedWord = 0UL;
+
+                    for (var bit = 0; ((bit < 64) && (((w << 6) + bit) < cellsX)); bit++) {
+                        refinedWord |= (refinedCells[(((w << 6) + bit) + (cellsX * row))] ? (1UL << bit) : 0UL);
+                    }
+                    refined[at] = refinedWord;
+                    mixed[at] = (refinedWord & (finite ? ((((anyInside | fineIn[at]) & (~allInside | fineOut[at])) | doubts)) : ulong.MaxValue));
+                }
+            }
+        }
+    }
+    // Sets the bit, in a plane laid out as m_cellMarks', of every coarse cell whose closed box holds the fine sample at
+    // (x, y, z): the cell it lies in, and along each axis it lies on a face of, the cell beyond that face too.
+    private void MarkHolders(Span<ulong> plane, int x, int y, int z) {
+        var (lowX, highX) = HoldersAlong(at: x, cells: (m_samplesX - 1));
+        var (lowY, highY) = HoldersAlong(at: y, cells: (m_samplesY - 1));
+        var (lowZ, highZ) = HoldersAlong(at: z, cells: (m_samplesZ - 1));
+
+        for (var cz = lowZ; (cz <= highZ); cz++) {
+            for (var cy = lowY; (cy <= highY); cy++) {
+                var row = ((cy + ((m_samplesY - 1) * cz)) * m_cellRowWords);
+
+                for (var cx = lowX; (cx <= highX); cx++) {
+                    plane[(row + (cx >> 6))] |= (1UL << (cx & 63));
+                }
+            }
+        }
+    }
+    // The first and last coarse cell along one axis whose closed span holds a fine coordinate.
+    private (int Low, int High) HoldersAlong(int at, int cells) {
+        var cell = (int)m_byFactor.Divide(value: (uint)at);
+
+        return (Math.Max(val1: 0, val2: (((cell * m_factor) == at) ? (cell - 1) : cell)), Math.Min(val1: cell, val2: (cells - 1)));
     }
 
     // The fine samples of refined cells past which PrimeSigns reads their signs in parallel, and the refined cells one
@@ -2295,32 +2223,36 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     private const long PrimeSamples = 4_000_000;
     private const int PrimeCells = 64;
 
-    // Reads the sign of every fine sample of every refined cell (FineInside), in parallel across partitions of the cells,
-    // for a lattice whose refined cells hold more than PrimeSamples of them: CrossingEdges reads all of them one cell after
-    // another, and on the largest groups that read, each unmeasured sample interpolated from its stride cell, held one
-    // worker for most of their slowest stage while the rest of the pool stood idle. It runs once CloseSheets has fixed
-    // every value, so a sign read here is the one the serial scan would read (FineValue reads values only), and a sign
-    // already known stays. Two partitions may read a sample on the face they share: both compute the same sign, and the
-    // bits are set atomically, inside before known, so no partition's bit is lost.
-    private void PrimeSigns() {
+    // Reads the sign of every fine sample of every refined cell CrossingEdges walks (the mixed ones, MarkCells) through
+    // FineInside, in partitions of the cells that other threads help with while helpersIdle (PoolFork.Idle where none is
+    // given) says they stand idle, for a lattice whose walked cells hold more than PrimeSamples of them: CrossingEdges
+    // reads all of them one cell after another, and on the largest groups that read, each unmeasured sample interpolated
+    // from its stride cell, held one worker for most of their slowest stage while the rest of the pool stood idle. It runs
+    // once CloseSheets has fixed every value, so a sign read here is the one the serial scan would read. Two partitions
+    // may read a sample on the face they share; FineInside publishes each bit atomically.
+    private void PrimeSigns(Func<bool>? helpersIdle) {
         if ((m_factor < 2) || !m_cacheFineSigns) { return; }
 
         var factor = m_factor;
         var cellsX = (m_samplesX - 1);
         var cellsY = (m_samplesY - 1);
         var side = (factor + 1);
-        var refined = m_refined.GetSpan();
+        var refined = CellPlane(plane: RefinedPlane);
+        var mixed = CellPlane(plane: MixedPlane);
         using var cells = new OwnedBuffer<int>(allocator: m_allocator, observer: m_observer);
 
-        for (var cell = 0; (cell < refined.Length); cell++) {
-            if (refined[cell]) { cells.Add(item: cell); }
+        for (var at = 0; (at < mixed.Length); at++) {
+            var row = (at / m_cellRowWords);
+
+            for (var walk = (mixed[at] & refined[at]); (walk != 0UL); walk &= (walk - 1UL)) {
+                cells.Add(item: ((((at - (row * m_cellRowWords)) << 6) + BitOperations.TrailingZeroCount(value: walk)) + (cellsX * row)));
+            }
         }
         if ((((long)cells.Length) * side * side * side) < PrimeSamples) { return; }
-        _ = FineInside(key: 0);
 
         var listed = cells.GetSpan().ToArray();
 
-        PoolFork.Run(partitions: listed.Length.CeilingDivide(divisor: PrimeCells), body: partition => {
+        PoolFork.Run(helpers: ((helpersIdle ?? PoolFork.Idle)() ? -1 : 0), partitions: listed.Length.CeilingDivide(divisor: PrimeCells), body: partition => {
             var end = Math.Min(val1: listed.Length, val2: ((partition + 1) * PrimeCells));
 
             for (var at = (partition * PrimeCells); (at < end); at++) {
@@ -2330,13 +2262,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                 for (var lz = 0; (lz <= factor); lz++) {
                     for (var ly = 0; (ly <= factor); ly++) {
                         for (var lx = 0; (lx <= factor); lx++) {
-                            var (x, y, z) = (((cx * factor) + lx), ((cy * factor) + ly), ((cz * factor) + lz));
-                            var key = (int)FineKey(x, y, z);
-                            var (word, bit) = ((key >> 6), (1UL << (key & 63)));
-
-                            if ((Volatile.Read(location: ref m_signKnown[word]) & bit) != 0UL) { continue; }
-                            if (FineValue(x: x, y: y, z: z) < 0f) { _ = Interlocked.Or(location1: ref m_signInside[word], value: bit); }
-                            _ = Interlocked.Or(location1: ref m_signKnown[word], value: bit);
+                            _ = FineInside(x: ((cx * factor) + lx), y: ((cy * factor) + ly), z: ((cz * factor) + lz));
                         }
                     }
                 }
@@ -2357,154 +2283,141 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         return (m_origin + (new Vector3(x: (x + ((axis == 0) ? along : 0f)), y: (y + ((axis == 1) ? along : 0f)), z: (z + ((axis == 2) ? along : 0f))) * ContourCell));
     }
 
-    /// <summary>Returns the next points for locating each sign-changing edge's zero along that edge. After refinement,
-    /// repeatedly answer these points with <see cref="AnswerCrossings"/> until this returns no points, then measure
-    /// <see cref="GradientPoints"/>. Closed thin sheets and gaps keep their lattice crossings.</summary>
-    /// <returns>The next round's points, with weight one, in the order <see cref="AnswerCrossings"/> takes their values
-    /// and gradients: one a root searching by Newton's estimate, two a root cutting its bracket in thirds. The memory is
-    /// the lattice's, valid until the next round of points is asked for or the lattice is disposed.</returns>
-    public ReadOnlyMemory<Vector4> CrossingPoints() {
-        PrepareCrossings();
-        if (!m_rootsPrepared) {
-            // The roots and their edges are written where they stay, in m_crossingKeys' order, then cut to the edges
-            // searched: a closed edge has no root.
-            var roots = m_crossingRoots;
-            var edges = m_rootEdges;
-            var searched = 0;
+    /// <summary>Returns the rows the contour reads the field at, once the refinement is answered, each answered by one
+    /// search of the rule both readers share (<see cref="SdfEdgeRoot"/>): first the samples whose gradients it reads (a
+    /// row searched for no root, its edge row zero): the corners of every crossed cell that contours whole, the coarse
+    /// corners of every refined cell, whose gradients its unmeasured fine samples interpolate, and the measured corners of
+    /// every crossed fine cell, which its vertex normals interpolate; then every sign-changing edge a vertex is placed by,
+    /// in crossing-edge order. A closed edge keeps its lattice crossing, a row searched for no root at its linear estimate;
+    /// every other edge's row starts at its start sample and searches the edge for its root, which stays on the edge inside
+    /// the bracket its end signs keep, within half an 8,192th of the edge by a trial's Newton step or in a bracket an
+    /// 8,192th of the edge wide, in at most eleven rounds. Answer them with <see cref="AnswerSurface"/>.</summary>
+    /// <returns>The rows' points, in the lattice's frame, with weight one, and their edge rows
+    /// (<see cref="SdfEdgeRoot.EdgeRow"/>, lengths in the lattice's frame), one a point, in the order
+    /// <see cref="AnswerSurface"/> takes their answers. The memory is the lattice's, valid until the next round of points
+    /// is asked for or the lattice is disposed.</returns>
+    /// <param name="helpersIdle">Whether other threads would read the refined cells' fine signs beside the caller now, or
+    /// <see langword="null"/> to ask whether the runtime's thread pool has work queued (<see cref="PoolFork.Idle"/>); the
+    /// rows are the same whatever it answers.</param>
+    public (ReadOnlyMemory<Vector4> Points, ReadOnlyMemory<Vector4> Edges) SurfaceRows(Func<bool>? helpersIdle = null) {
+        PrepareCrossings(helpersIdle: helpersIdle);
 
-            roots.Resize(length: m_crossingKeys.Length, clear: false, preserve: false);
-            edges.Resize(length: m_crossingKeys.Length, clear: false, preserve: false);
-            for (var edge = 0; edge < m_crossingKeys.Length; edge++) {
-                var key = m_crossingKeys[edge];
-                var (start, axis, length) = CrossingEdge(key: key);
-                var end = EdgeEnd(axis: axis, length: length, start: start);
+        var listed = ListGradientSamples();
+        var rows = (listed + m_crossingKeys.Length);
 
-                // A transition edge's unmeasured end reads the value its coarse corners interpolate, whose sign the
-                // contour's topology keeps; its root is searched along the edge as a measured one is. Inside a union the
-                // interpolated value is no distance (a layer thinner than a coarse cell measures to the face it shares
-                // with its neighbour), so its linear estimate lands off the surface, by up to that layer's thickness.
-                if (m_crossingData[edge].Closed) { continue; }
-                var (x, y, z) = FineCoordinates(key: start);
-                var (ex, ey, ez) = FineCoordinates(key: end);
-
-                roots[searched] = new CrossingRoot(first: FineValue(x: x, y: y, z: z), firstMeasured: MeasuredSample(x: x, y: y, z: z), second: FineValue(x: ex, y: ey, z: ez), secondMeasured: MeasuredSample(x: ex, y: ey, z: ez));
-                edges[searched] = edge;
-                searched++;
-                m_crossingData[edge].RootPlusOne = searched;
-            }
-            m_rootsPrepared = true;
-            // The first round's roots; each later round keeps those still searching.
-            roots.Resize(length: searched, clear: false);
-            edges.Resize(length: searched, clear: false);
-            m_pendingRoots.Resize(m_crossingRoots.Length, clear: false, preserve: false);
-            for (var index = 0; (index < m_pendingRoots.Length); index++) { m_pendingRoots[index] = index; }
-        }
-
-        var kept = 0;
-        var trials = 0;
-
-        for (var index = 0; (index < m_pendingRoots.Length); index++) {
-            ref readonly var root = ref m_crossingRoots[m_pendingRoots[index]];
-
-            if (root.Done) { continue; }
-            trials += root.Trials;
-            m_pendingRoots[kept] = m_pendingRoots[index];
-            kept++;
-        }
-        m_pendingRoots.Resize(kept);
-        m_points.Resize(clear: false, length: trials, preserve: false);
-        m_roundTrials.Resize(clear: false, length: trials, preserve: false);
+        m_points.Resize(length: rows, clear: false, preserve: false);
+        m_surfaceEdges.Resize(length: rows, clear: false, preserve: false);
 
         var points = m_points.GetSpan();
-        var at = 0;
+        var edges = m_surfaceEdges.GetSpan();
+        var fine = ContourCell;
 
-        for (var index = 0; (index < kept); index++) {
-            var rootIndex = m_pendingRoots[index];
-            ref readonly var root = ref m_crossingRoots[rootIndex];
-            var key = m_crossingKeys[m_rootEdges[rootIndex]];
+        for (var index = 0; (index < listed); index++) {
+            var (fx, fy, fz) = FineCoordinates(key: m_gradientKeys[index]);
 
-            points[at] = new Vector4(value: CrossingPoint(key: key, fraction: root.First), w: 1f);
-            m_roundTrials[at++] = (2 * rootIndex);
-            if (root.Trials == 2) {
-                points[at] = new Vector4(value: CrossingPoint(key: key, fraction: root.Second), w: 1f);
-                m_roundTrials[at++] = ((2 * rootIndex) + 1);
+            points[index] = new Vector4(value: (m_origin + (new Vector3(x: fx, y: fy, z: fz) * fine)), w: 1f);
+            edges[index] = default;
+        }
+        for (var edge = 0; (edge < m_crossingKeys.Length); edge++) {
+            var key = m_crossingKeys[edge];
+            var row = (listed + edge);
+            var (start, axis, length) = CrossingEdge(key: key);
+            var (x, y, z) = FineCoordinates(key: start);
+
+            if (m_crossingData[edge].Closed) {
+                points[row] = new Vector4(value: CrossingPoint(fraction: Crossing(index: out _, axis: axis, length: length, x: x, y: y, z: z), key: key), w: 1f);
+                edges[row] = default;
+                continue;
             }
+
+            // A transition edge's unmeasured end reads the value its coarse corners interpolate, whose sign the contour's
+            // topology keeps; its root is searched along the edge as a measured one is. Inside a union the interpolated
+            // value is no distance (a layer thinner than a coarse cell measures to the face it shares with its
+            // neighbour), so its linear estimate lands off the surface, by up to that layer's thickness.
+            var (ex, ey, ez) = FineCoordinates(key: EdgeEnd(axis: axis, length: length, start: start));
+            var along = (((axis == 0) ? fine.X : ((axis == 1) ? fine.Y : fine.Z)) * length);
+
+            points[row] = new Vector4(value: (m_origin + (new Vector3(x: x, y: y, z: z) * fine)), w: 1f);
+            edges[row] = SdfEdgeRoot.EdgeRow(axis: axis, endMeasured: MeasuredSample(x: ex, y: ey, z: ez), endValue: FineValue(x: ex, y: ey, z: ez), length: along, startMeasured: MeasuredSample(x: x, y: y, z: z), startValue: FineValue(x: x, y: y, z: z));
         }
 
-        return m_points.Memory;
+        return (m_points.Memory, m_surfaceEdges.Memory);
     }
-    /// <summary>Returns where each searched crossing's root landed, once <see cref="CrossingPoints"/> returns no points:
-    /// a diagnostic reading of the search, which no stage of the bake asks for.</summary>
+    /// <summary>Returns where each searched crossing's root landed, once <see cref="AnswerSurface"/> has answered every
+    /// row: a diagnostic reading of the search, which no stage of the bake asks for.</summary>
     /// <returns>Each searched root's point, in the lattice's frame, in crossing-edge order; its weight is one when a trial's
-    /// gradient stands for the crossing's, zero when the gradient stage measures it.</returns>
+    /// gradient stands for the crossing's, zero when the search's final probe at the root measured it.</returns>
     public Vector4[] Roots() {
-        var roots = new Vector4[m_crossingRoots.Length];
+        var roots = new List<Vector4>(capacity: m_crossingKeys.Length);
 
-        for (var index = 0; (index < roots.Length); index++) {
-            ref readonly var root = ref m_crossingRoots[index];
+        for (var edge = 0; (edge < m_crossingKeys.Length); edge++) {
+            ref readonly var data = ref m_crossingData[edge];
 
-            roots[index] = new Vector4(value: CrossingPoint(fraction: root.Position, key: m_crossingKeys[m_rootEdges[index]]), w: (root.Measured ? 1f : 0f));
+            if (data.Searched) { roots.Add(item: new Vector4(value: CrossingPoint(fraction: data.Position, key: m_crossingKeys[edge]), w: (data.Measured ? 1f : 0f))); }
         }
 
-        return roots;
+        return [.. roots];
     }
-    /// <summary>Answers a chunk of the current <see cref="CrossingPoints"/> round with the field's values and gradients.
-    /// Every root remains on its own edge inside its bracket, and its search ends once a trial's Newton step places it
-    /// within half an 8,192th of the edge or its bracket is an 8,192th of the edge wide, in at most eleven rounds. The
-    /// gradient of the trial nearest each root by its own Newton step is the crossing's.</summary>
-    /// <param name="first">The first point answered in the current round.</param>
-    /// <param name="values">One field value per point.</param>
-    /// <param name="gradients">Three components per point: the field's gradient, in field units per world unit, along the
-    /// lattice's axes.</param>
-    /// <exception cref="ArgumentException">The chunk reaches past the current round, its values and gradients name
-    /// different points, or it holds a non-finite value.</exception>
-    public void AnswerCrossings(int first, ReadOnlySpan<float> values, ReadOnlySpan<float> gradients) {
-        if ((first < 0) || ((first + values.Length) > m_roundTrials.Length) || (gradients.Length != (3 * values.Length))) {
-            throw new ArgumentException(message: "A crossing answer holds a value and three gradient components for points in the current crossing round.");
+    /// <summary>Answers a run of the rows <see cref="SurfaceRows"/> named with their searches' answers: a sample's
+    /// gradient, a closed crossing's gradient and value, or a searched crossing's root, with the gradient and value
+    /// there.</summary>
+    /// <param name="first">The first row the run answers, in <see cref="SurfaceRows"/>'s order.</param>
+    /// <param name="values">The field's value at each row's root (a row searched for no root: its point): negative inside.</param>
+    /// <param name="answers"><see cref="SdfEdgeRoot.AnswerWords"/> words a row: the field's gradient there, in field
+    /// units per world unit along the lattice's axes, the root's position along its edge as a share of it, and the
+    /// search's flags. A field need not be a true distance (a scope, a flare or a non-uniform scale bounds it below the
+    /// distance, a superellipsoid only approximates one), so the contour reads a value as a distance only through the
+    /// gradient's magnitude.</param>
+    /// <exception cref="ArgumentException">The run reaches past the rows, its values and answers name different rows, or
+    /// a searched crossing's value, position or flags are not finite or its position lies off its edge.</exception>
+    public void AnswerSurface(int first, ReadOnlySpan<float> values, ReadOnlySpan<float> answers) {
+        var words = (int)SdfEdgeRoot.AnswerWords;
+        var listed = m_gradientKeys.Length;
+
+        if ((first < 0) || ((first + values.Length) > (listed + m_crossingKeys.Length)) || (answers.Length != (words * values.Length))) {
+            throw new ArgumentException(message: "A surface answer holds one value and one search answer per row it names.");
         }
 
-        var cell = ContourCell;
+        var factor = m_factor;
 
         for (var index = 0; (index < values.Length); index++) {
-            var value = values[index];
+            var answer = answers.Slice(start: (words * index), length: words);
+            var gradient = new Vector3(x: answer[0], y: answer[1], z: answer[2]);
+            var row = (first + index);
 
-            if (!float.IsFinite(f: value)) { throw new ArgumentException(message: "A crossing answer must be finite."); }
+            if (row >= listed) {
+                ref var data = ref m_crossingData[(row - listed)];
 
-            var trial = m_roundTrials[(first + index)];
-            var rootIndex = (trial >> 1);
-            var edge = m_rootEdges[rootIndex];
-            var (_, axis, length) = CrossingEdge(key: m_crossingKeys[edge]);
-            var gradient = new Vector3(x: gradients[(3 * index)], y: gradients[((3 * index) + 1)], z: gradients[((3 * index) + 2)]);
-            // The field's change along the whole edge, as its gradient reads it there.
-            var slope = (((axis == 0) ? (gradient.X * cell.X) : ((axis == 1) ? (gradient.Y * cell.Y) : (gradient.Z * cell.Z))) * length);
-            ref var root = ref m_crossingRoots[rootIndex];
+                data.Gradient = new Vector4(value: gradient, w: values[index]);
+                if (data.Closed) { continue; }
 
-            if (root.Answer(slope: slope, trial: (trial & 1), value: value)) {
-                m_crossingData[edge].Gradient = new Vector4(value: gradient, w: value);
+                var (position, flags) = (answer[3], answer[4]);
+
+                if (!float.IsFinite(f: values[index]) || !float.IsFinite(f: flags) || !((position >= 0f) && (position <= 1f))) {
+                    throw new ArgumentException(message: "A searched crossing's answer must be finite, its root on its edge.");
+                }
+                data.Searched = true;
+                data.Position = position;
+                data.Bracketed = ((((int)flags) & ((int)SdfEdgeRoot.BracketedFlag)) != 0);
+                data.Measured = ((((int)flags) & ((int)SdfEdgeRoot.MeasuredFlag)) != 0);
+                continue;
             }
-            if (root.Done && float.IsFinite(f: root.BestAt) && float.IsFinite(f: root.BestSlope)) {
-                // The kept trial's value carried along the edge to the root by its own slope.
-                ref var data = ref m_crossingData[edge];
 
-                data.Gradient.W += (root.BestSlope * (root.Position - root.BestAt));
+            var (fx, fy, fz) = FineCoordinates(m_gradientKeys[row]);
+
+            if (((fx % factor) == 0) && ((fy % factor) == 0) && ((fz % factor) == 0)) {
+                m_gradients[Index(x: (fx / factor), y: (fy / factor), z: (fz / factor))] = gradient;
+            } else {
+                var slot = FineSlot(fx, fy, fz);
+                m_fineGradients[slot] = gradient;
+                BitWords.Add(index: slot, words: m_gradientAnswered.GetSpan());
             }
         }
     }
-    /// <summary>Returns the samples the contour reads a gradient at: the corners of every crossed cell that contours whole,
-    /// the coarse corners of every refined cell, whose gradients its unmeasured fine samples interpolate, and the measured
-    /// corners of every crossed fine cell, which its vertex normals interpolate; then the crossing of every sign-changing
-    /// edge a vertex is placed by whose search measured no trial at it (a closed edge, an end reading an exact zero): every
-    /// other crossing's gradient is its nearest trial's (<see cref="AnswerCrossings"/>). Call it once the crossings are
-    /// answered.</summary>
-    /// <returns>The samples, in the lattice's frame, with weight one, in the order <see cref="AnswerGradients"/> takes
-    /// their answers. The memory is the lattice's, valid until the next round of points is asked for or the lattice is
-    /// disposed.</returns>
-    public ReadOnlyMemory<Vector4> GradientPoints() {
-        PrepareCrossings();
-
-        var cellsX = (m_samplesX - 1);
+    // Lists the samples the contour reads a gradient at in m_gradientKeys (SurfaceRows names them), and sizes the fine
+    // samples' gradient slots their answers land in; returns how many it listed.
+    private int ListGradientSamples() {
         var cellsY = (m_samplesY - 1);
-        var cellsZ = (m_samplesZ - 1);
         var factor = m_factor;
         // Only real samples get gradient requests. Mark their storage slots, not the virtual grid addresses.
         var seenWords = checked((int)((Values.Length + (long)m_fineValues.Length).CeilingDivide(divisor: 64L)));
@@ -2530,44 +2443,43 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
 
         var crossed = 0;
         Span<StrideCorner> strideCorners = stackalloc StrideCorner[8];
+        var crossedCells = CellPlane(plane: CrossedPlane);
+        var refinedCells = CellPlane(plane: RefinedPlane);
 
-        for (var z = 0; (z < cellsZ); z++) {
-            for (var y = 0; (y < cellsY); y++) {
-                for (var x = 0; (x < cellsX); x++) {
-                    var refined = ((factor > 1) && m_refined[(x + (cellsX * (y + (cellsY * z))))]);
-                    var mask = 0;
+        // The crossed and refined cells (MarkCells), in index order.
+        for (var at = 0; (at < crossedCells.Length); at++) {
+            var row = (at / m_cellRowWords);
+            var (y, z) = ((row % cellsY), (row / cellsY));
 
+            for (var walk = (crossedCells[at] | refinedCells[at]); (walk != 0UL); walk &= (walk - 1UL)) {
+                var bit = BitOperations.TrailingZeroCount(value: walk);
+                var x = (((at - (row * m_cellRowWords)) << 6) + bit);
+
+                for (var offset = 0; (offset < 8); offset++) {
+                    Add(fx: ((x + (offset & 1)) * factor), fy: ((y + ((offset >> 1) & 1)) * factor), fz: ((z + ((offset >> 2) & 1)) * factor));
+                }
+                if ((refinedCells[at] & (1UL << bit)) == 0UL) {
+                    continue;
+                }
+
+                // This refined cell's crossed fine cells, which CrossingEdges listed in this order.
+                for (; (crossed < m_crossedFineCells.Length); crossed++) {
+                    var (fx, fy, fz) = FineCoordinates(key: m_crossedFineCells[crossed].Corner);
+
+                    if (((fx / factor) != x) || ((fy / factor) != y) || ((fz / factor) != z)) { break; }
                     for (var offset = 0; (offset < 8); offset++) {
-                        mask |= ((Values[Index(x: (x + (offset & 1)), y: (y + ((offset >> 1) & 1)), z: (z + ((offset >> 2) & 1)))] < 0f) ? (1 << offset) : 0);
-                    }
-                    if (refined || ((mask != 0) && (mask != 0xFF))) {
-                        for (var offset = 0; (offset < 8); offset++) {
-                            Add(fx: ((x + (offset & 1)) * factor), fy: ((y + ((offset >> 1) & 1)) * factor), fz: ((z + ((offset >> 2) & 1)) * factor));
-                        }
-                    }
-                    if (!refined) {
-                        continue;
-                    }
+                        var cx = (fx + (offset & 1));
+                        var cy = (fy + ((offset >> 1) & 1));
+                        var cz = (fz + ((offset >> 2) & 1));
 
-                    // This refined cell's crossed fine cells, which CrossingEdges listed in this order.
-                    for (; (crossed < m_crossedFineCells.Length); crossed++) {
-                        var (fx, fy, fz) = FineCoordinates(key: m_crossedFineCells[crossed].Corner);
+                        if (FineSlot(x: cx, y: cy, z: cz) >= 0) {
+                            Add(fx: cx, fy: cy, fz: cz);
+                        } else {
+                            // A corner off its measured cell's stride grid interpolates its stride cell's corners' gradients.
+                            var count = StrideCorners(x: cx, y: cy, z: cz, corners: strideCorners);
 
-                        if (((fx / factor) != x) || ((fy / factor) != y) || ((fz / factor) != z)) { break; }
-                        for (var offset = 0; (offset < 8); offset++) {
-                            var cx = (fx + (offset & 1));
-                            var cy = (fy + ((offset >> 1) & 1));
-                            var cz = (fz + ((offset >> 2) & 1));
-
-                            if (FineSlot(x: cx, y: cy, z: cz) >= 0) {
-                                Add(fx: cx, fy: cy, fz: cz);
-                            } else {
-                                // A corner off its measured cell's stride grid interpolates its stride cell's corners' gradients.
-                                var count = StrideCorners(x: cx, y: cy, z: cz, corners: strideCorners);
-
-                                foreach (var strideCorner in strideCorners[..count]) {
-                                    Add(fx: strideCorner.X, fy: strideCorner.Y, fz: strideCorner.Z);
-                                }
+                            foreach (var strideCorner in strideCorners[..count]) {
+                                Add(fx: strideCorner.X, fy: strideCorner.Y, fz: strideCorner.Z);
                             }
                         }
                     }
@@ -2575,40 +2487,12 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
             }
         }
 
-        var listed = m_gradientKeys.Length;
         // A fine answer lands at its sample's slot and a crossing's in its edge's row (CrossingEdges sized those): size the
         // slots once rather than growing them answer by answer.
         m_fineGradients.Resize(m_fineValues.Length, clear: false, preserve: false);
         m_gradientAnswered.Resize(m_fineValues.Length.CeilingDivide(divisor: 64));
 
-        // The crossings whose gradient no search trial measured: a closed edge's, and a root an end's exact zero placed.
-        m_gradientCrossings.Resize(length: 0, clear: false, preserve: false);
-        for (var index = 0; (index < m_crossingKeys.Length); index++) {
-            var root = m_crossingData[index].RootPlusOne;
-
-            if ((root == 0) || !m_crossingRoots[(root - 1)].Measured) { m_gradientCrossings.Add(item: index); }
-        }
-
-        m_points.Resize(length: (listed + m_gradientCrossings.Length), clear: false, preserve: false);
-
-        var points = m_points.GetSpan();
-        var fine = ContourCell;
-
-        for (var index = 0; (index < listed); index++) {
-            var (fx, fy, fz) = FineCoordinates(key: m_gradientKeys[index]);
-
-            points[index] = new Vector4(value: (m_origin + (new Vector3(x: fx, y: fy, z: fz) * fine)), w: 1f);
-        }
-        for (var index = 0; (index < m_gradientCrossings.Length); index++) {
-            var (start, axis, length) = CrossingEdge(key: m_crossingKeys[m_gradientCrossings[index]]);
-            var (fx, fy, fz) = FineCoordinates(key: start);
-            var position = new Vector3(x: fx, y: fy, z: fz);
-            var step = ((axis == 0) ? Vector3.UnitX : ((axis == 1) ? Vector3.UnitY : Vector3.UnitZ));
-
-            points[(listed + index)] = new Vector4(value: (m_origin + ((position + (step * (Crossing(index: out _, axis: axis, length: length, x: fx, y: fy, z: fz) * length))) * fine)), w: 1f);
-        }
-
-        return m_points.Memory;
+        return m_gradientKeys.Length;
     }
 
     // Closes the sheets thinner than the fine cell in the cells Refine saw one cross, which the fine samples alone leave
@@ -3057,6 +2941,8 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         m_closedValues[slot] = value;
         m_closedCount++;
         KeepSign(key: key, value: value);
+        // A closed sample changes the values its cells' fine samples read, so a fine crossing may lie in each.
+        if (m_cellMarks.Length != 0) { MarkHolders(plane: CellPlane(plane: MixedPlane), x: x, y: y, z: z); }
     }
     // The thickness, in steps, of the run of one sample `value` between `before` and `after` of the other sign along a
     // line, as the line's values interpolate its two crossings.
@@ -3076,9 +2962,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         m_crossingKeys.Resize(length: 0, clear: false, preserve: false);
         m_crossedFineCells.Resize(length: 0, clear: false, preserve: false);
 
-        var cellsX = (m_samplesX - 1);
         var cellsY = (m_samplesY - 1);
-        var cellsZ = (m_samplesZ - 1);
         var factor = m_factor;
         // The four signs on an X face, in the low-X bits of a corner mask. Adjacent fine cells in a row share
         // this exact face. Signs are fixed after CloseSheets, and the row keeps the face only until its next cell.
@@ -3117,31 +3001,41 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
 
         }
 
-        for (var z = 0; (z < cellsZ); z++) {
-            for (var y = 0; (y < cellsY); y++) {
-                for (var x = 0; (x < cellsX); x++) {
-                    if (!((factor > 1) && m_refined[(x + (cellsX * (y + (cellsY * z))))])) {
-                        var mask = Face(stride: factor, x: (x * factor), y: (y * factor), z: (z * factor)) |
-                            (Face(stride: factor, x: ((x + 1) * factor), y: (y * factor), z: (z * factor)) << 1);
+        var crossedCells = CellPlane(plane: CrossedPlane);
+        var refinedCells = CellPlane(plane: RefinedPlane);
+        var mixedCells = CellPlane(plane: MixedPlane);
 
-                        AddCell(mask: mask, stride: factor, x: (x * factor), y: (y * factor), z: (z * factor));
+        // In index order, each cell a crossing may lie in (MarkCells): a refined cell whose fine samples may change sign,
+        // and any other cell whose corners do.
+        for (var at = 0; (at < crossedCells.Length); at++) {
+            var row = (at / m_cellRowWords);
+            var (y, z) = ((row % cellsY), (row / cellsY));
 
-                        continue;
-                    }
+            for (var walk = ((crossedCells[at] & ~refinedCells[at]) | (mixedCells[at] & refinedCells[at])); (walk != 0UL); walk &= (walk - 1UL)) {
+                var bit = BitOperations.TrailingZeroCount(value: walk);
+                var x = (((at - (row * m_cellRowWords)) << 6) + bit);
 
-                    for (var fz = (z * factor); (fz < ((z + 1) * factor)); fz++) {
-                        for (var fy = (y * factor); (fy < ((y + 1) * factor)); fy++) {
-                            var left = Face(stride: 1, x: (x * factor), y: fy, z: fz);
+                if ((refinedCells[at] & (1UL << bit)) == 0UL) {
+                    var mask = Face(stride: factor, x: (x * factor), y: (y * factor), z: (z * factor)) |
+                        (Face(stride: factor, x: ((x + 1) * factor), y: (y * factor), z: (z * factor)) << 1);
 
-                            for (var fx = (x * factor); (fx < ((x + 1) * factor)); fx++) {
-                                var right = Face(stride: 1, x: (fx + 1), y: fy, z: fz);
-                                var mask = left | (right << 1);
+                    AddCell(mask: mask, stride: factor, x: (x * factor), y: (y * factor), z: (z * factor));
 
-                                left = right;
-                                AddCell(mask: mask, stride: 1, x: fx, y: fy, z: fz);
+                    continue;
+                }
 
-                                if ((mask != 0) && (mask != 0xFF)) { m_crossedFineCells.Add(item: new SdfCrossedCell(Corner: FineKey(fx, fy, fz), Mask: ((byte)mask))); }
-                            }
+                for (var fz = (z * factor); (fz < ((z + 1) * factor)); fz++) {
+                    for (var fy = (y * factor); (fy < ((y + 1) * factor)); fy++) {
+                        var left = Face(stride: 1, x: (x * factor), y: fy, z: fz);
+
+                        for (var fx = (x * factor); (fx < ((x + 1) * factor)); fx++) {
+                            var right = Face(stride: 1, x: (fx + 1), y: fy, z: fz);
+                            var mask = left | (right << 1);
+
+                            left = right;
+                            AddCell(mask: mask, stride: 1, x: fx, y: fy, z: fz);
+
+                            if ((mask != 0) && (mask != 0xFF)) { m_crossedFineCells.Add(item: new SdfCrossedCell(Corner: FineKey(fx, fy, fz), Mask: ((byte)mask))); }
                         }
                     }
                 }
@@ -3168,7 +3062,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         // A crossing edge's row is its key's place in the sorted distinct keys, which also order m_crossingData.
         index = m_crossingKeys.GetSpan().BinarySearch(CrossingKey(start, axis, length));
         if (index < 0) { index = -1; }
-        if (index >= 0 && m_crossingData[index].RootPlusOne is > 0 and var root) { return m_crossingRoots[root - 1].Position; }
+        if ((index >= 0) && m_crossingData[index].Searched) { return m_crossingData[index].Position; }
         var va = FineValue(x: x, y: y, z: z);
         var vb = FineValue(x: (x + ((axis == 0) ? length : 0)), y: (y + ((axis == 1) ? length : 0)), z: (z + ((axis == 2) ? length : 0)));
         var denominator = (va - vb);
@@ -3176,43 +3070,6 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         return ((denominator == 0f) ? 0.5f : Math.Clamp(max: 1f, min: 0f, value: (va / denominator)));
     }
 
-    /// <summary>Answers a run of the samples <see cref="GradientPoints"/> named with the field's value and gradient
-    /// there.</summary>
-    /// <param name="first">The first sample the run answers, in <see cref="GradientPoints"/>'s order.</param>
-    /// <param name="values">The field's value at each sample: negative inside.</param>
-    /// <param name="gradients">Three components per sample: the field's derivative, in field units per world unit. A
-    /// field need not be a true distance (a scope, a flare or a non-uniform scale bounds it below the distance, a
-    /// superellipsoid only approximates one), so the contour reads a value as a distance only through the gradient's
-    /// magnitude.</param>
-    /// <exception cref="ArgumentException">The run is not whole samples, its values and gradients name different samples,
-    /// or it reaches past the samples.</exception>
-    public void AnswerGradients(int first, ReadOnlySpan<float> values, ReadOnlySpan<float> gradients) {
-        if (((gradients.Length % 3) != 0) || (values.Length != (gradients.Length / 3)) || (first < 0) || ((first + values.Length) > (m_gradientKeys.Length + m_gradientCrossings.Length))) {
-            throw new ArgumentException(message: "A gradient answer holds one value and three gradient components per sample it names.");
-        }
-
-        var factor = m_factor;
-
-        for (var index = 0; (index < values.Length); index++) {
-            var gradient = new Vector3(x: gradients[(3 * index)], y: gradients[((3 * index) + 1)], z: gradients[((3 * index) + 2)]);
-
-            if ((first + index) >= m_gradientKeys.Length) {
-                m_crossingData[m_gradientCrossings[((first + index) - m_gradientKeys.Length)]].Gradient = new Vector4(value: gradient, w: values[index]);
-
-                continue;
-            }
-
-            var (fx, fy, fz) = FineCoordinates(m_gradientKeys[first + index]);
-
-            if (((fx % factor) == 0) && ((fy % factor) == 0) && ((fz % factor) == 0)) {
-                m_gradients[Index(x: (fx / factor), y: (fy / factor), z: (fz / factor))] = gradient;
-            } else {
-                var slot = FineSlot(fx, fy, fz);
-                m_fineGradients[slot] = gradient;
-                BitWords.Add(index: slot, words: m_gradientAnswered.GetSpan());
-            }
-        }
-    }
     /// <summary>Extracts the lattice's surface: at the fine spacing in the cells <see cref="Refine"/> refined, and at
     /// the lattice's own everywhere else, with its feature vertices marked (<see cref="SdfContour.Features"/>). A piece
     /// of the surface apart from the rest, under two lattice cells across and a hundredth of the largest piece's quads,
@@ -3220,11 +3077,11 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     /// <returns>The surface; empty when no lattice edge changes sign.</returns>
     /// <param name="products">The transient planes' owner, or null for a managed contour. Every plane is a counted
     /// memory slice, and remains readable only while this scope stands.</param>
-    /// <param name="helpersIdle">Whether other threads would place the refined contour's vertices beside the caller now,
-    /// or <see langword="null"/> to ask whether the runtime's thread pool has work queued; the surface is the same
-    /// whatever it answers.</param>
+    /// <param name="helpersIdle">Whether other threads would read the refined cells' fine signs or place the refined
+    /// contour's vertices beside the caller now, or <see langword="null"/> to ask whether the runtime's thread pool has
+    /// work queued (<see cref="PoolFork.Idle"/>); the surface is the same whatever it answers.</param>
     public SdfContour Contour(RentedScope? products = null, Func<bool>? helpersIdle = null) {
-        PrepareCrossings();
+        PrepareCrossings(helpersIdle: helpersIdle);
         var surface = ((m_factor > 1)
             ? SdfDualContouring.ExtractRefined(helpersIdle: helpersIdle, products: products, grid: new Lattice(owner: this))
             : SdfDualContouring.Extract(products: products, grid: new Lattice(owner: this)));
@@ -3668,7 +3525,11 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     }
     // Whether a fine sample lies inside: FineValue's sign, kept per fine key once read, since the contour's corner masks
     // and CloseSheets' line scans read each sample's sign many times. AnswerRefinement clears the signs and CloseSample
-    // keeps a closed sample's.
+    // keeps a closed sample's. Several threads read and write the signs at once (PrimeSigns' partitions), and one word
+    // holds 64 samples' bits, so a bit is published by Interlocked.Or, the sign before the known bit, and a reader that
+    // sees the known bit (Volatile.Read) sees the sign. Every writer of one bit writes the same sign, since FineValue
+    // reads only values CloseSheets has fixed. The words are sized before any parallel reader (SizeSigns, from
+    // PrepareCrossings).
     private bool FineInside(int x, int y, int z) => FineInside(FineKey(x, y, z));
     private bool FineInside(long key) {
         if (m_factor == 1) { return (Values[(int)key] < 0f); }
@@ -3676,35 +3537,40 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
             var (fx, fy, fz) = FineCoordinates(key: key);
             return FineValue(x: fx, y: fy, z: fz) < 0f;
         }
-        if (m_signKnown.Length == 0) {
-            var count = ((((long)(((m_samplesX - 1) * m_factor) + 1)) * (((m_samplesY - 1) * m_factor) + 1)) * (((m_samplesZ - 1) * m_factor) + 1));
-            var words = ((int)count.CeilingDivide(divisor: 64L));
-
-            m_signKnown.Resize(words);
-            m_signInside.Resize(words);
-        }
+        if (m_signKnown.Length == 0) { SizeSigns(); }
 
         var word = ((int)key >> 6);
         var bit = (1UL << ((int)key & 63));
 
-        if ((m_signKnown[word] & bit) != 0UL) { return ((m_signInside[word] & bit) != 0UL); }
+        if ((Volatile.Read(location: ref m_signKnown[word]) & bit) != 0UL) { return ((Volatile.Read(location: ref m_signInside[word]) & bit) != 0UL); }
 
         var (x, y, z) = FineCoordinates(key: key);
         var inside = (FineValue(x: x, y: y, z: z) < 0f);
 
-        m_signKnown[word] |= bit;
-        if (inside) { m_signInside[word] |= bit; }
+        if (inside) { _ = Interlocked.Or(location1: ref m_signInside[word], value: bit); }
+        _ = Interlocked.Or(location1: ref m_signKnown[word], value: bit);
         return inside;
     }
-    // Records a fine sample's new value's sign where FineInside has read its sign.
+    // Sizes FineInside's sign words to the fine lattice, cleared, where they are not sized yet: on one thread, before any
+    // reader that runs beside others.
+    private void SizeSigns() {
+        if (!m_cacheFineSigns || (m_factor == 1) || (m_signKnown.Length != 0)) { return; }
+
+        var count = ((((long)(((m_samplesX - 1) * m_factor) + 1)) * (((m_samplesY - 1) * m_factor) + 1)) * (((m_samplesZ - 1) * m_factor) + 1));
+        var words = ((int)count.CeilingDivide(divisor: 64L));
+
+        m_signKnown.Resize(words);
+        m_signInside.Resize(words);
+    }
+    // Records a fine sample's new value's sign where FineInside has read its sign. CloseSheets calls it on one thread.
     private void KeepSign(long key, float value) {
         if (m_signKnown.Length == 0) { return; }
 
         var word = ((int)key >> 6);
         var bit = (1UL << ((int)key & 63));
 
-        m_signKnown[word] |= bit;
-        m_signInside[word] = ((value < 0f) ? m_signInside[word] | bit : m_signInside[word] & ~bit);
+        _ = ((value < 0f) ? Interlocked.Or(location1: ref m_signInside[word], value: bit) : Interlocked.And(location1: ref m_signInside[word], value: ~bit));
+        _ = Interlocked.Or(location1: ref m_signKnown[word], value: bit);
     }
     // A fine sample's gradient: the one measured there, or else the trilinear interpolation of its coarse cell's corners'.
     private bool TryFineGradient(int x, int y, int z, out Vector3 gradient) {
@@ -3869,12 +3735,12 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                     // precision, the edge holds no root, and its crossing gives no plane, since the gradient there is the
                     // nearer face's, measured off the surface. A closed sheet retains its deliberately displaced
                     // crossing, a root stays on its edge, and any other crossing's plane moves by its measured value.
-                    if (!crossing.Closed && (crossing.RootPlusOne > 0) && !owner.m_crossingRoots[(crossing.RootPlusOne - 1)].Bracketed && (Math.Abs(value: behind) > (reach * CrossingRoot.Tolerance))) {
+                    if (!crossing.Closed && crossing.Searched && !crossing.Bracketed && (Math.Abs(value: behind) > (reach * SdfEdgeRoot.Tolerance))) {
                         offset = 0.0;
 
                         return false;
                     }
-                    offset = ((crossing.Closed || (crossing.RootPlusOne > 0)) ? 0.0 : behind);
+                    offset = ((crossing.Closed || crossing.Searched) ? 0.0 : behind);
 
                     return true;
                 }

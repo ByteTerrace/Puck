@@ -154,6 +154,11 @@ public sealed partial class SdfMeshPathBakeLawTests {
             };
             var spacing = request.TapSpacing;
 
+            if (request.Searches) {
+                _ = request.Search(output: bytes.AsSpan(offset, request.OutputBytes), probe: SdfMeshBakeTaps.Probe(field: point => (empty ? 1f : Nearest(count: 2, first: 0, point: point, shapes: shapes).Value), spacing: spacing));
+                offset += request.OutputBytes;
+                continue;
+            }
             for (var local = 0; local < request.Samples; local++) {
                 var position = request.SampleAt(local: local);
 

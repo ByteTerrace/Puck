@@ -220,11 +220,14 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
         var mask = m_tables.Pipeline(kernel: SdfKernel.MeshBakeMask);
         var sampler = m_tables.Pipeline(kernel: SdfKernel.MeshBake);
         var gradientSampler = m_tables.Pipeline(kernel: SdfKernel.MeshBakeGradient);
+        var surfaceSampler = m_tables.Pipeline(kernel: SdfKernel.MeshBakeSurface);
         var values = false;
         var gradients = false;
+        var searches = false;
 
         foreach (var lattice in batch.Lattices) {
             if (lattice.WithGradient) { gradients = true; } else { values = true; }
+            searches |= lattice.Searches;
         }
 
         if (!masked) {
@@ -240,16 +243,24 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
         recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: samplesBuffer.BufferHandle,
             sourceAccessMask: GpuAccess.TransferRead, sourceStageMask: GpuStage.Transfer,
             destinationAccessMask: GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
-        // The two samplers write disjoint lattices' words, each leaving the other's samples alone.
+        // The three samplers write disjoint rows' words, each leaving the others' samples alone: the value sampler the
+        // lattices that ask no gradient, the gradient sampler every other one's plain samples, and the surface sampler
+        // the rows a surface lattice searches.
+        var groups = ((uint)samples.CeilingDivide(divisor: 64));
+
         if (values) {
             Bind(commandBuffer: commandBuffer, pass: slot.BakeSet, pipeline: sampler, recorder: recorder, world: world);
-            recorder.Dispatch(commandBufferHandle: commandBuffer, groupCountX: ((uint)samples.CeilingDivide(divisor: 64)), groupCountY: 1, groupCountZ: 1);
+            recorder.Dispatch(commandBufferHandle: commandBuffer, groupCountX: groups, groupCountY: 1, groupCountZ: 1);
         }
         if (gradients) {
             Bind(commandBuffer: commandBuffer, pass: slot.BakeSet, pipeline: gradientSampler, recorder: recorder, world: world);
-            recorder.Dispatch(commandBufferHandle: commandBuffer, groupCountX: ((uint)samples.CeilingDivide(divisor: 64)), groupCountY: 1, groupCountZ: 1);
-            RecordCapture(batch: batch, groups: ((uint)samples.CeilingDivide(divisor: 64)), masks: masks, program: program, recording: in recording);
+            recorder.Dispatch(commandBufferHandle: commandBuffer, groupCountX: groups, groupCountY: 1, groupCountZ: 1);
         }
+        if (searches) {
+            Bind(commandBuffer: commandBuffer, pass: slot.BakeSet, pipeline: surfaceSampler, recorder: recorder, world: world);
+            recorder.Dispatch(commandBufferHandle: commandBuffer, groupCountX: groups, groupCountY: 1, groupCountZ: 1);
+        }
+        if (gradients) { RecordCapture(batch: batch, groups: groups, masks: masks, program: program, recording: in recording); }
         recording.CopyToReadback(bytes: sampleBytes, source: samplesBuffer);
         // Recorded whole: the slot's mask buffer holds this job's lattice's mask once it runs. A job handed back before
         // here never ran, and the buffer keeps the mask it held.

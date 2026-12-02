@@ -306,8 +306,8 @@ detail layer, are built alongside, each judged through these loops.
 
 Step 5 above is built; these are what the cold bake still owes, in order.
 [Open items](open-items.md#bake-proportional-to-change) holds the defects
-beside them. The first candidate of step 3 changes the bake's shape and goes
-ahead of further cuts to its CPU stages.
+beside them. The first candidate of step 3, which changes the bake's shape, is
+built; its readings go ahead of further cuts to the bake's CPU stages.
 
 1. **Read staged reuse in the windowed debug world.** The stage products
    resume in a device-free replay; the windowed reading is owed. Start from an
@@ -324,8 +324,8 @@ ahead of further cuts to its CPU stages.
    over matching windows.
 3. **The candidates.** A quiet cold bake recording worker activity, GPU wait
    per request, GPU timestamps and total time ranks what is left on the
-   critical path. The first candidate changes the bake's shape and goes
-   first. [The audit's](state-of-the-art/audit.md#where-each-finding-went)
+   critical path. The first candidate, which changes the bake's shape, is
+   built. [The audit's](state-of-the-art/audit.md#where-each-finding-went)
    coarse-to-fine pruning stays on the host, which already classifies each
    grid lattice's blocks before dispatch, shrinking the dispatch and its
    readback as no kernel can, now with an affine reading beside the intervals
@@ -333,15 +333,23 @@ ahead of further cuts to its CPU stages.
    [field programs](field-programs.md#decided-against-for-now) while the
    kernel is a few percent of the bake. The candidates (GPU contouring is
    rejected as a second mesher):
-   - *GPU sampling in one round trip per stage* (cutting ~20 round trips per
-     group to ~4 by moving root search and gradients onto GPU with a per-stage
-     sample cap): requires generating or reading `SdfSampledLattice`'s root
-     search (bracket, tolerance, round limit, step) from **one single source**
-     shared by CPU and GPU, verified on bracket, residual and thin-feature
-     checks on both backends. Writing the root search again by hand in shader
-     code would make two copies of one rule, whoever is asked to keep them
-     equal. No source measures a root search on the GPU; Dreams ran a
-     hierarchical GPU evaluator on a console, the nearest precedent.
+   - *GPU sampling in one round trip per stage* (built; its readings are
+     owed). The edge-root search (bracket, tolerance, round limit, step) is
+     one definition, `SdfFieldFormulas.EdgeRoot`, which the catalogue
+     generator lowers to the host's reader (`SdfEdgeRoot`) and the surface
+     kernel's (`isa/sdf-edge-root.hlsli`, `sdf-mesh-bake-surface`, which holds
+     the search's state in groupshared memory so the gradient kernel keeps its
+     registers), and the final lattice's crossings and gradients are one stage
+     of surface rows (`SdfSampledLattice.SurfaceRows`), each chunk one readback
+     round trip however many probes its searches take. The crossings stage
+     walks only the cells a crossing may lie in (`SdfSampledLattice.MarkCells`).
+     The
+     [mesh-bake reference](../../.claude/skills/rendering/references/mesh-bake.md#contouring)
+     holds the rules. Owed: a cold bake held and free-running against the
+     base (crossings CPU 166.4 s and wall 71.3 s held, 87.0 s free-running),
+     reading the done line's crossings stage CPU, `takes=`, `dispatches=` and
+     `kinds=`; the gradient and surface kernels' registers, waves and spills
+     (`puck kernel-statistics`); and `puck mesh audit` of the store.
    - *The Land stage on the bake's pool.* Built: a chunked mesh's chunks are
      each a stage of their group on the bake's own workers, taken by the
      group's rank and, among equal ranks, largest first; the last chunk's

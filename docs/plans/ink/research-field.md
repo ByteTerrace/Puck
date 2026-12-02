@@ -90,7 +90,7 @@ knows decides what an edge signal can be made from.
 | Stage | What it knows | Where |
 |---|---|---|
 | The program | Every shape, its blend and blend radius, its material, its group, and the slot that moves it | `SdfProgram`, `SdfProgramBuilder` |
-| The bake | The field's value and gradient at lattice corners and at each edge crossing; at any point, which shape won and with which material and slot | `passes/sdf-mesh-bake.comp.hlsl`, `sdfComposeCandidate` in `field/sdf-blend.hlsli`, `SdfSampledLattice.GradientPoints` |
+| The bake | The field's value and gradient at lattice corners and at each edge crossing; at any point, which shape won and with which material and slot | `passes/sdf-mesh-bake.comp.hlsl`, `sdfComposeCandidate` in `field/sdf-blend.hlsli`, `SdfSampledLattice.SurfaceRows` |
 | The mesh | Per vertex a position and a normal (`SdfMeshRecord.VertexWords` words, coded on the mesh's `SdfMeshVertexGrid`); per triangle a material (`SdfMesh.Held.TriangleMaterials`); for a skinned group, each vertex's second owner, its share and the share's gradient (`SdfMeshInfluence`) | `SdfMesh` |
 | The visibility record | Per pixel, eight words: distance along the ray, identity (the draw), material, triangle, slot, normal, mean curvature with ambient occlusion, and four shadow visibilities | `frame/sdf-visibility.hlsli`, `SdfWorldPackage.VisibilityRecordByteLength` |
 | The shade program | The stamp: the record's values plus the pixel's world size at the hit, the ray, the lanes and, in a light's phase, that light | `SdfShadeOps.Inputs` |
@@ -248,7 +248,7 @@ differences over the previously estimated normals would provide a very crude
 approximation" [2, section 8.4.2]. Puck's version is less crude than that
 warning suggests on a finely baked mesh, because the vertex normals are
 measured field gradients interpolated across the lattice
-(`SdfSampledLattice.GradientPoints`), not normals estimated from triangles. It
+(`SdfSampledLattice.SurfaceRows`), not normals estimated from triangles. It
 is constant within a triangle, so on a coarser level it steps at triangle
 edges.
 

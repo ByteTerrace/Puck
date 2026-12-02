@@ -1349,9 +1349,11 @@ and the measured corners of every crossed fine cell.
 
 A cell's vertex is the point its crossings' tangent planes meet at. Before
 measuring those planes, the bake brackets each zero along its sign-changing
-lattice edge, using value-only point batches. The contour and the gradient
-requests use the same refined crossing (`SdfSampledLattice.CrossingPoints` and
-`AnswerCrossings`). A linear estimate projected along its nearest normal can
+lattice edge: the gradient kernel searches the edge whole, one walk of the field
+in forward mode a probe, and the probe nearest the root gives its plane
+(`SdfSampledLattice.SurfaceRows` and `AnswerSurface`; the search is
+`SdfEdgeRoot`, which the host and the kernel both generate from one
+definition). A linear estimate projected along its nearest normal can
 land on a different face at a corner, giving the contour the wrong plane.
 Synthetic edges in a refinement's transition ring and samples displaced to
 close a thin sheet keep their lattice interpolation, because their surface

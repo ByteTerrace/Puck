@@ -24,9 +24,11 @@ The bake's start line names the program's ops that fall back
 
 **Counts.** The done line's `taps=` counts work units:
 `SdfMeshBakeRequest.GradientCost` (two) for a gradient sample, one for any
-other, so a cold bake's `taps` falls by three times its gradient samples
-(`kinds=[…gradient:…,crease:…]`). Walks of the field are `samples=` plus four
-for each gradient sample whose program the start line lists ops for.
+other, and a surface row priced at `SdfMeshBakeRequest.SurfaceProbes` gradient
+samples, so a cold bake's `taps` falls by three times its gradient samples
+(`kinds=[…surface:…,crease:…]`). Walks of the field are `samples=` plus four
+for each gradient sample whose program the start line lists ops for; a surface
+row's search takes as many walks as its probes, which `samples=` counts as one.
 
 **Readings owed (the lead's quiet window).** A cold bake of the debug world on
 each backend, `puck_world_start` with a fresh `cacheDir`, `paused` and
@@ -84,11 +86,15 @@ at the surface, where no bound can skip a sample, so the bounds cannot reach
 the success line alone. What it did next, and what is left:
 
 - **Crossings (built).** Each crossed edge's root is a safeguarded Newton
-  iteration over dual trials (`SdfSampledLattice.CrossingRoot`; the [mesh-bake
+  iteration over dual trials (`SdfEdgeRoot`, which the host and the gradient
+  kernel both generate from `SdfFieldFormulas.EdgeRoot`; the [mesh-bake
   reference](../../.claude/skills/rendering/references/mesh-bake.md#contouring)
-  holds the rules). The trial nearest the root carries the crossing's gradient,
-  so the gradient stage no longer measures searched crossings. A CPU bake of the
-  Moth: `crossing` 18,158,154 value samples to 10,730,752 dual ones, `gradient`
+  holds the rules), searched whole in the gradient kernel, so a group's
+  crossings and gradients take one readback round trip a chunk. The trial
+  nearest the root carries the crossing's gradient, so a searched crossing
+  takes no gradient sample of its own. A CPU bake of the Moth, when the
+  crossings and gradients were still counted apart: crossing samples
+  18,158,154 value samples to 10,730,752 dual ones, gradient samples
   7,192,748 to 4,020,633, the audit's defects the same or fewer. The CPU answers
   gradients from fixed-point taps whose slopes rarely pass the quadratic check,
   so it takes about 3.5 trials a root where a float field takes 1.5 to 2

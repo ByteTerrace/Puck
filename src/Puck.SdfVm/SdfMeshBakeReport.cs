@@ -105,10 +105,8 @@ internal static class SdfMeshBakeReport {
     /// <summary>The counters the done line reports. A bake clears them as a new bake starts; the threads that count
     /// into them each own a field, or add through <see cref="Interlocked"/> (the stage ticks).</summary>
     public sealed class Accounts {
-        /// <summary>The samples answered by the lattices of each kind: coarse and refining grids, final slabs, the final
-        /// lattice's fine samples, crossing rounds and gradients, the field check's vertices, material points and skin
-        /// points.</summary>
-        public readonly long[] KindSamples = new long[8];
+        /// <summary>The samples answered by the lattices of each <see cref="Kind"/>, indexed by it.</summary>
+        public readonly long[] KindSamples = new long[Enum.GetValues<Kind>().Length];
         /// <summary>Stopwatch ticks each stage spent, summed over the threads that ran it: its wall time, waits and
         /// preemption included.</summary>
         public readonly long[] StageTicks = new long[Enum.GetValues<Stage>().Length];
@@ -404,7 +402,24 @@ internal static class SdfMeshBakeReport {
         return ((at == 0L) ? 0d : Stopwatch.GetElapsedTime(startingTimestamp: at).TotalSeconds);
     }
 
-    private static readonly string[] KindNames = ["refine", "slab", "fine", "crossing", "gradient", "crease", "material", "skin"];
+    /// <summary>The kinds of lattice whose answered samples the done line counts (<see cref="Accounts.KindSamples"/>).</summary>
+    public enum Kind {
+        /// <summary>A coarse or refining grid's samples.</summary>
+        Refine,
+        /// <summary>A final lattice's slab samples.</summary>
+        Slab,
+        /// <summary>A final lattice's fine samples.</summary>
+        Fine,
+        /// <summary>A final lattice's surface rows: its edges' root searches and the samples whose gradients the contour reads.</summary>
+        Surface,
+        /// <summary>The field check's vertices.</summary>
+        Crease,
+        /// <summary>The material cut's points.</summary>
+        Material,
+    }
+
+    // Each kind's name on the done line, in Kind's order.
+    private static readonly string[] KindNames = ["refine", "slab", "fine", "surface", "crease", "material"];
 
     /// <summary>Writes the line a restart, resample or promotion that began work opens its bake with, and has the store
     /// explain, off the calling thread, why it missed or record what it now holds.</summary>

@@ -647,6 +647,11 @@ public sealed partial class SdfMeshPathBakeLawTests : IClassFixture<SdfMeshPathB
             var spacing = lattice.TapSpacing;
             var count = lattice.Instances;
 
+            if (lattice.Searches) {
+                _ = lattice.Search(output: bytes.AsSpan(offset, lattice.OutputBytes), probe: SdfMeshBakeTaps.Probe(field: point => Nearest(count: count, first: first, point: point, shapes: shapes).Value, spacing: spacing));
+                offset += lattice.OutputBytes;
+                continue;
+            }
             for (var local = 0; local < lattice.Samples; local++) {
                 var position = lattice.SampleAt(local: local);
 
@@ -670,6 +675,11 @@ public sealed partial class SdfMeshPathBakeLawTests : IClassFixture<SdfMeshPathB
         foreach (var lattice in batch.Lattices) {
             var spacing = lattice.TapSpacing;
 
+            if (lattice.Searches) {
+                _ = lattice.Search(output: bytes.AsSpan(offset, lattice.OutputBytes), probe: SdfMeshBakeTaps.Probe(field: point => Nearest(count: shapes.Length, first: 0, point: point, shapes: shapes).Value, spacing: spacing));
+                offset += lattice.OutputBytes;
+                continue;
+            }
             for (var local = 0; local < lattice.Samples; local++) {
                 var position = lattice.SampleAt(local: local);
 

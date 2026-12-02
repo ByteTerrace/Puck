@@ -136,7 +136,8 @@ internal sealed partial class SdfMeshBakeGpuWork {
 
                 BinaryPrimitives.WriteInt32LittleEndian(destination: row, value: offset);
                 BinaryPrimitives.WriteInt32LittleEndian(destination: row[4..], value: lattice.Samples);
-                BinaryPrimitives.WriteInt32LittleEndian(destination: row[8..], value: (int)lattice.OutputMode);
+                // The output mode, and four where the lattice searches its rows' edges (SdfMeshBakeReplay.Compare).
+                BinaryPrimitives.WriteInt32LittleEndian(destination: row[8..], value: ((int)lattice.OutputMode | (lattice.Searches ? 4 : 0)));
                 BinaryPrimitives.WriteInt32LittleEndian(destination: row[12..], value: (answers ? 1 : 0));
                 BinaryPrimitives.WriteInt32LittleEndian(destination: row[16..], value: lattice.Selector);
                 offset += lattice.OutputBytes;

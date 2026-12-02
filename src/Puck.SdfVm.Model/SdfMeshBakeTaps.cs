@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.SignedDistance.Baking;
 
 namespace Puck.SdfVm;
 
@@ -42,5 +43,23 @@ public static class SdfMeshBakeTaps {
 
         // The four taps sum to four times the spacing times the gradient.
         return (gradient * (0.25f / spacing));
+    }
+
+    /// <summary>Returns a field's reader for a CPU search of surface rows (<see cref="SdfEdgeRoot.Search"/>) that reads
+    /// every probe's gradient from the four taps (<see cref="Gradient"/>) and marks every probe tapped.</summary>
+    /// <param name="field">The field, read once at each probe and once per tap.</param>
+    /// <param name="spacing">The taps' spacing from each probe along each axis, in metres; positive.</param>
+    /// <returns>The reader.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="field"/> is <see langword="null"/>.</exception>
+    public static SdfEdgeRootProbe Probe(Func<Vector3, float> field, float spacing) {
+        ArgumentNullException.ThrowIfNull(argument: field);
+
+        return (points, values, gradients, tapped) => {
+            for (var index = 0; (index < points.Length); index++) {
+                values[index] = field(arg: points[index]);
+                gradients[index] = Gradient(field: field, point: points[index], spacing: spacing);
+                tapped[index] = 1;
+            }
+        };
     }
 }
