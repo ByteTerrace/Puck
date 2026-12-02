@@ -56,7 +56,12 @@ placement's frame. One generator and byte-weighted store per world
 (`WorldScatterGenerator`, `WorldScatterStore` in `WorldScatter.cs`) serve the
 authority's contact (`WorldScatterContact`, its own cell-indexed contact source
 with stable collider identities) and every presentation in the process
-(`WorldScatterView`, streaming around every view). Solid hashed `jitter`
+(`WorldScatterView`, streaming around every view). A cell is stored under its
+key and a stamp of only the field values its candidates can sample
+(`WorldScatterGenerator.Stamp`: the program's field footprints over the cell's
+region, `SdfSpatialProgram.FieldFootprints`, hashed over the lattice cells a
+bilinear sample there weighs, `FieldLattice.TryCellRange`), so a field edit
+regenerates only the cells that read it. Solid hashed `jitter`
 placements collide as well as render (`SdfJitterContactField`). Read `world.boot` surface work and created payload beside query instructions
 and normal-play memory. An unchanged moving world must issue no new grounding rays.
 The surface descriptor checks cache both valid and refused parent chains. Keep the

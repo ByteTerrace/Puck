@@ -398,6 +398,105 @@ internal static class ChanceAlgebraClaims {
         return null;
     }
     /// <summary>
+    /// Verifies that <see cref="BagDrawAccumulator"/>, kept by one multiplication or exact division per item, answers
+    /// after every step of seeded random add and remove sequences exactly what a from-scratch
+    /// <see cref="GeneratingFunction.FromBagDraw(ReadOnlySpan{long}, int, NumberTheoreticTransformPlan?, long)"/> of the
+    /// same items answers, a refusal included.
+    /// </summary>
+    public static string? BagDrawAccumulatorVsRebuild() {
+        // Each sequence adds with odds AddNinths / 9 in its first half and (9 - AddNinths) / 9 in its second, so a bag
+        // that grows past what the construction admits (the 30-draw binomial, the work bound, a sum past long) is
+        // walked back under it, through the wrapped words, to be checked exact again.
+        var specs = new (int Draw, long Minimum, long Maximum, long MaxWork, int Steps, uint AddNinths)[] {
+            (0, -2L, 5L, long.MaxValue, 40, 5U),
+            (1, 0L, 9L, long.MaxValue, 160, 5U),
+            (3, -4L, 6L, long.MaxValue, 400, 6U),
+            (5, 0L, 12L, long.MaxValue, 400, 6U),
+            (4, 1L, 30L, 600L, 300, 7U),
+            (2, (long.MaxValue / 2L) - 8L, (long.MaxValue / 2L) + 8L, long.MaxValue, 120, 6U),
+            (30, 0L, 1L, long.MaxValue, 600, 8U),
+        };
+        var rng = Pcg32XshRr.Create(state: 0xBA6D_0DD5_0001UL, stream: 11UL);
+
+        foreach (var (draw, minimum, maximum, maxWork, steps, addNinths) in specs) {
+            var accumulator = new BagDrawAccumulator(drawCount: draw, maximum: maximum, minimum: minimum);
+            var bag = new List<long>();
+            var span = (ulong)(maximum - minimum) + 1UL;
+
+            for (var step = 0; (step < steps); ++step) {
+                var odds = ((step < (steps / 2)) ? addNinths : (9U - addNinths));
+
+                if ((bag.Count == 0) || ((rng.NextUInt32() % 9U) < odds)) {
+                    var value = (minimum + (long)(rng.NextUInt32() % (uint)span));
+                    // One add in four brings two to four items of one value in one multiplication.
+                    var multiplicity = (((rng.NextUInt32() % 4U) == 0U) ? (2 + (int)(rng.NextUInt32() % 3U)) : 1);
+
+                    if (multiplicity == 1) {
+                        accumulator.Add(value: value);
+                    } else {
+                        accumulator.Add(multiplicity: multiplicity, value: value);
+                    }
+                    for (var item = 0; (item < multiplicity); ++item) { bag.Add(item: value); }
+                } else {
+                    var at = (int)(rng.NextUInt32() % (uint)bag.Count);
+
+                    accumulator.Remove(value: bag[at]);
+                    bag.RemoveAt(index: at);
+                }
+                if (accumulator.Count != bag.Count) { return $"accumulator(k={draw}) count {accumulator.Count} != bag {bag.Count} at step {step}"; }
+                GeneratingFunction? incremental = null, rebuilt = null;
+
+                try { incremental = accumulator.Distribution(maxWork: maxWork); } catch (OverflowException) { }
+                try { rebuilt = GeneratingFunction.FromBagDraw(drawCount: draw, maxWork: maxWork, values: bag.ToArray()); } catch (OverflowException) { }
+                if (incremental != rebuilt) {
+                    return $"accumulator(k={draw}, [{minimum}, {maximum}], work {maxWork}) step {step} over {bag.Count} items: incremental {incremental?.ToString() ?? "refused"} != rebuilt {rebuilt?.ToString() ?? "refused"}";
+                }
+            }
+        }
+
+        // A group whose binomials pass a word (C(200, 40) > 2^64) is carried item by item, and the bag walked back
+        // to ten items answers exactly.
+        var wide = new BagDrawAccumulator(drawCount: 4, maximum: 2L, minimum: 0L);
+
+        wide.Add(multiplicity: 200, value: 1L);
+        wide.Add(multiplicity: 3, value: 2L);
+        for (var item = 0; (item < 193); ++item) { wide.Remove(value: 1L); }
+        if (wide.Distribution() != GeneratingFunction.FromBagDraw(drawCount: 4, items: [(1L, 7), (2L, 3)])) { return "a 200-item group walked back to seven disagreed"; }
+        var deep = new BagDrawAccumulator(drawCount: 40, maximum: 1L, minimum: 0L);
+
+        deep.Add(multiplicity: 200, value: 0L);
+        deep.Add(multiplicity: 30, value: 1L);
+        for (var item = 0; (item < 180); ++item) { deep.Remove(value: 0L); }
+        if (deep.Distribution() != GeneratingFunction.FromBagDraw(drawCount: 40, items: [(0L, 20), (1L, 30)])) { return "a 40-draw bag past a word walked back to fifty items disagreed"; }
+
+        var cleared = new BagDrawAccumulator(drawCount: 2, maximum: 3L, minimum: 0L);
+
+        cleared.Add(value: 1L);
+        cleared.Add(value: 3L);
+        cleared.Add(value: 3L);
+        cleared.Clear();
+        cleared.Add(value: 2L);
+        cleared.Add(value: 0L);
+        if (cleared.Distribution() != GeneratingFunction.FromBagDraw(drawCount: 2, values: [2L, 0L])) { return "Clear left a residue"; }
+
+        try {
+            cleared.Remove(value: 1L);
+
+            return "Remove of an absent value was admitted";
+        } catch (InvalidOperationException) { }
+        try {
+            cleared.Add(value: 4L);
+
+            return "Add outside the room was admitted";
+        } catch (ArgumentOutOfRangeException) { }
+        if (cleared.Holds(value: 4L) || !cleared.Holds(value: 3L) || !cleared.Holds(value: 0L) || cleared.Holds(value: -1L)) { return "Holds disagreed with the room [0, 3]"; }
+        if ((cleared.DrawCount != 2) || (cleared.Minimum != 0L) || (cleared.Maximum != 3L)) { return "the room's shape did not read back"; }
+        if (BagDrawAccumulator.TableLength(drawCount: 2, maximum: 3L, minimum: 0L) != 21L) { return "TableLength(2, [0, 3]) != 3 lanes of 7"; }
+        if (BagDrawAccumulator.TableLength(drawCount: int.MaxValue, maximum: long.MaxValue, minimum: long.MinValue) != long.MaxValue) { return "TableLength did not saturate"; }
+
+        return null;
+    }
+    /// <summary>
     /// Verifies exactness-overflow and argument refusal contracts on <see cref="GeneratingFunction"/>.
     /// </summary>
     public static string? GeneratingFunctionRefusalsAndOverflow() {

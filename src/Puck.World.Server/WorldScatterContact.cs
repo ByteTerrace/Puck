@@ -233,12 +233,10 @@ internal sealed class WorldScatterContact {
         cells.Clear();
         foreach (var entry in m_entries) {
             if (holdable && !entry.Holdable) { continue; }
-            var stamp = m_store.Generator.Stamp(fields: m_fields, placement: entry.Placement);
-
             keys.Clear();
             m_store.Generator.CellsTouching(box: in bounds, destination: keys, placement: entry.Placement);
             foreach (var key in keys) {
-                var cell = CellOf(entry: entry, key: key, stamp: stamp);
+                var cell = CellOf(entry: entry, key: key, stamp: m_store.Generator.Stamp(fields: m_fields, key: key));
 
                 if ((cell.Colliders.Count > 0) && cell.Source.Bounds.Intersects(other: in bounds)) { cells.Add(item: cell); }
             }
@@ -386,14 +384,13 @@ internal sealed class WorldScatterContact {
         unvisited = FarDistance;
         foreach (var entry in m_entries) {
             var reach = (entry.CellSize * Half);
-            var stamp = m_store.Generator.Stamp(fields: m_fields, placement: entry.Placement);
             var extent = m_store.Generator.Extent(placement: entry.Placement);
 
             unvisited = FixedQ4816.Min(x: unvisited, y: FixedQ4816.Max(x: reach, y: extent.DistanceTo(other: in box)));
             keys.Clear();
             m_store.Generator.CellsTouching(box: box.Grow(margin: reach), destination: keys, placement: entry.Placement);
             foreach (var key in keys) {
-                var cell = CellOf(entry: entry, key: key, stamp: stamp);
+                var cell = CellOf(entry: entry, key: key, stamp: m_store.Generator.Stamp(fields: m_fields, key: key));
 
                 if (cell.Instances.Length > 0) { destination.Add(item: cell); }
             }
