@@ -1521,10 +1521,12 @@ public static class SdfMeshCollapse {
                     if ((beforeLen > 1e-12) && (afterLen > 1e-12)) {
                         var alignBefore = original.AlignBefore;
                         var alignAfter = (dotAfter / (newLength * afterLen));
-                        var alignFloor = Math.Min(val1: 0.9659, val2: cosine);
 
-                        if (alignAfter < Math.Min(val1: alignFloor, val2: (alignBefore - 0.01))) {
-                            return Refusal(outcome: Outcome.Refused);
+                        // The floor follows the level's normal bound, so the refusal stands only through the levels whose
+                        // floor still refuses this triangle.
+                        if (alignAfter < AlignFloor(before: alignBefore, cosine: cosine)) {
+                            m_refusedThrough = AlignedLevel(align: alignAfter, before: alignBefore);
+                            return Refusal(outcome: Outcome.RefusedMeasure);
                         }
                     }
                 }
@@ -1544,6 +1546,17 @@ public static class SdfMeshCollapse {
             m_second = second;
 
             return Outcome.Taken;
+        }
+        // The least alignment a triangle about a collapse keeps between its face and its corners' normal sum: the level's
+        // normal bound, held to at most fifteen degrees' cosine, and never more than a hundredth below its alignment before.
+        private static double AlignFloor(double cosine, double before) => Math.Min(val1: Math.Min(val1: 0.9659, val2: cosine), val2: (before - 0.01));
+        // The budget an alignment refusal stands through (NeededLevel's contract): the first later level whose floor
+        // `align` meets, or the chain's last budget where none does.
+        private int AlignedLevel(double align, double before) {
+            for (var level = m_budget; (level < m_cosines.Length); level++) {
+                if (align >= AlignFloor(before: before, cosine: m_cosines[level])) { return level; }
+            }
+            return m_cosines.Length;
         }
         // Commits the collapse TryCollapse took last, of a place onto a neighbour.
         private void CommitTaken(int from, int to) => Commit(fan: m_from, first: m_first, from: from, fromFirst: m_fromFirst, second: m_second, to: to, toFirst: m_toFirst, toSecond: m_toSecond);

@@ -151,7 +151,9 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
   the maximum. Shared edge midpoints precede the unshared centroid.
   Forward checks measure the removed vertex's samples first, then every other
   tracked sample; `ListSources` lists the second phase only once a measure has
-  passed the first, since the removed vertex's own samples decide most refusals. An original vertex retained by its tracked triangle witnesses
+  passed the first; the first phase keeps the other samples as it walks the
+  fan's sample chains (`m_deferred`), so the second lists them without walking
+  again. An original vertex retained by its tracked triangle witnesses
   its own position, normal and material exactly; the other samples choose their
   nearest admissible witness. Ordering avoids later work when an early sample
   refuses the collapse. A nearest point already beyond the current distance
@@ -159,8 +161,12 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
 - **Retry refused edges only after their inputs change.** `Collapser.Pass` keys
   each rejection by its directed edge and the revisions of what the refusal read
   (`Collapser.Outcome`): the collapsing place's fan always, the neighbour's fan
-  only for a link refusal, and the level's budget only for a measured one, so a
-  shape or link refusal stands into the next level. Every other check reads the
+  only for a link refusal, and the level's budget only for a refusal whose test
+  reads the level's bounds (the measures, and the turn test's alignment floor,
+  which follows the level's normal bound: `AlignedLevel`), so a shape or link
+  refusal stands into the next level. A new test that reads the level's error or
+  cosine names the budget it stands through (`m_refusedThrough`) and returns
+  `RefusedMeasure`, or its refusal blocks the coarser levels that would pass it. Every other check reads the
   place's own fan, its tracked and line samples and the neighbour's fixed
   position; a new check that reads the neighbour's fan returns `RefusedLinks`. A
   corner's third face mapped to a neighbour's vertex (`CopyAt`) reads the neighbour's
