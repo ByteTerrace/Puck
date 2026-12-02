@@ -98,8 +98,8 @@ public sealed class DeliveredStateConformanceLawTests {
         var slots = new List<(string Row, string? Key, bool Target, int Slot)>();
 
         foreach (var (row, key) in Cells) {
-            foreach (var target in (bool[])[true, false]) {
-                slots.Add(item: (row, key, target, mirror.Acquire(binding: new StateBinding(Row: row, Key: key, Target: target), conversion: WorldStateConversion.Number)));
+            foreach (var target in ((bool[])[true, false])) {
+                slots.Add(item: (row, key, target, mirror.Acquire(binding: new StateBinding(Key: key, Row: row, Target: target), conversion: WorldStateConversion.Number)));
             }
         }
 
@@ -155,11 +155,11 @@ public sealed class DeliveredStateConformanceLawTests {
         Assert.DoesNotContain(collection: clientBinders, filter: authorityBinders.Contains);
         Assert.False(condition: WorldStateReader.TryBoundArena(arena: out _, definition: client.Definition));
     }
-    /// <summary>The same law over the debug world: every cell of every document row, read stored and eased, after the
+    /// <summary>The same law over the gallery root: every cell of every document row, read stored and eased, after the
     /// attach primer and after each of several ticks.</summary>
     [Fact]
-    public void EveryStateReadOfTheDebugWorldAnswersFromTheCellsItWasDelivered() {
-        using var fixture = Fixtures.FreshServer(definition: AuthoredGameFixtures.Load(relativePath: "worlds/debug/debug.puck"), documentPath: RepositoryPaths.Resolve(relativePath: "worlds/debug/debug.puck"));
+    public void EveryStateReadOfTheGalleryWorldAnswersFromTheCellsItWasDelivered() {
+        using var fixture = Fixtures.FreshServer(definition: AuthoredGameFixtures.Load(relativePath: "worlds/debug/gallery-root.puck"), documentPath: RepositoryPaths.Resolve(relativePath: "worlds/debug/gallery-root.puck"));
         var server = fixture.Server;
         var client = ClientFixtures.Client(definition: server.Definition);
 
@@ -179,7 +179,7 @@ public sealed class DeliveredStateConformanceLawTests {
             while (arena.TryNextCell(cursor: ref cursor, key: out var cell, rowOrdinal: handle.Ordinal)) {
                 var key = arena.Keys[cell].Value;
 
-                foreach (var target in (bool[])[true, false]) {
+                foreach (var target in ((bool[])[true, false])) {
                     slots.Add(item: (row.Name.Value, key, target, mirror.Acquire(binding: new StateBinding(Row: row.Name.Value, Key: key, Target: target), conversion: WorldStateConversion.Number)));
                 }
             }

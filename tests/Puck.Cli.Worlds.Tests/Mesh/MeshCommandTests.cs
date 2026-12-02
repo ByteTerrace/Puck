@@ -25,10 +25,20 @@ public sealed class MeshCommandTests {
 
     private static (int ExitCode, string Output) Invoke(params string[] args) =>
         ConsoleCapture.Run(run: () => SuiteRoot.Invoke(args: args));
-    private static string TempWorldCopy(TemporaryDirectory directory) => directory.WriteBytes(
-        bytes: ShippedWorldDocuments.Composed(path: RepositoryPaths.Resolve(relativePath: $"{ShippedWorldDocuments.WorldDirectory}/debug/avatars/moth.puck")),
-        name: "moth.world.json"
-    );
+    private static string TempWorldCopy(TemporaryDirectory directory) {
+        var fonts = Directory.CreateDirectory(path: directory.PathOf(name: "fonts")).FullName;
+
+        File.Copy(
+            destFileName: Path.Combine(path1: fonts, path2: "inter-regular.ttf"),
+            overwrite: true,
+            sourceFileName: RepositoryPaths.Resolve(relativePath: $"{ShippedWorldDocuments.WorldDirectory}/debug/fonts/inter-regular.ttf")
+        );
+
+        return directory.WriteBytes(
+            bytes: ShippedWorldDocuments.Composed(path: RepositoryPaths.Resolve(relativePath: $"{ShippedWorldDocuments.WorldDirectory}/debug/stage.puck")),
+            name: "stage.world.json"
+        );
+    }
     // The world's rest scene and its planned groups, as the verb plans them.
     private static (RestScene Scene, List<SdfMeshBakeGroup> Groups) Plan(string world) {
         Assert.True(condition: WorldDefinitionLoader.TryLoadFileForAdmission(admission: out var admission, contentHash: out _, documents: WorldCompileSession.Shared, path: world, proveNeighbours: false, reason: out var reason), userMessage: reason);
@@ -69,22 +79,24 @@ public sealed class MeshCommandTests {
 
         return path;
     }
-    private static SdfMeshBakeGroup Group(RestScene scene, List<SdfMeshBakeGroup> groups, string shape) =>
-        groups.Single(predicate: group => scene.Label(group: group, owner: scene.Owner(group: group)).EndsWith(value: $" {shape}", comparisonType: StringComparison.Ordinal));
+    private static SdfMeshBakeGroup Group(RestScene scene, List<SdfMeshBakeGroup> groups, string shape, string? prototype = null) =>
+        groups.Single(predicate: group =>
+            (((prototype is null) || string.Equals(a: scene.Prototype(group: group), b: prototype, comparisonType: StringComparison.Ordinal)) &&
+            scene.Label(group: group, owner: scene.Owner(group: group)).EndsWith(comparisonType: StringComparison.Ordinal, value: $" {shape}")));
 
     [Fact]
     public void ARigidLookNamesItsSharedTemplateAndMapsItsLocalGeometryToTheBody() {
         var canonical = CreationCanonicalizer.Canonicalize(new CreationDocument(CreationDocument.CurrentSchema, "rigid", null,
-            [new ShapeDocument(0, "tip", SdfSolidPrimitive.Sphere, new Vector3(0, 2, 0), Quaternion.Identity, Vector3.One, 0, SdfBlendOp.Union, 0, 0)], null));
+            [new ShapeDocument(0, "tip", SdfSolidPrimitive.Sphere, new Vector3(x: 0, y: 2, z: 0), Quaternion.Identity, Vector3.One, 0, SdfBlendOp.Union, 0, 0)], null));
         var creation = new WorldPrototype("rigid", canonical.Document, canonical.Hash);
-        var definition = new WorldDefinition() with { CreationsRaw = [creation], LookRowsRaw = [new WorldLook("rigid", new WorldLookSource.Creation("rigid"), 2, WorldLookMotion.Default)] };
-        var scene = RestScene.Compose(definition, RepositoryPaths.Resolve(relativePath: "worlds/debug/debug.puck"));
-        var group = Assert.Single(SdfMeshBakeGroup.Plan(scene.Program, scene.Transforms, 40, static (selector, dynamic) => new SdfMeshBakeGroup(selector, dynamic)));
+        var definition = new WorldDefinition() with { CreationsRaw = [creation], LookRowsRaw = [new WorldLook("rigid", new WorldLookSource.Creation(PrototypeId: "rigid"), 2, WorldLookMotion.Default)] };
+        var scene = RestScene.Compose(definition: definition, sourcePath: RepositoryPaths.Resolve(relativePath: "worlds/debug/gallery-root.puck"));
+        var group = Assert.Single(SdfMeshBakeGroup.Plan(scene.Program, scene.Transforms, 40, static (selector, dynamic) => new SdfMeshBakeGroup(dynamic: dynamic, selector: selector)));
         var owner = Assert.Single(scene.Bodies);
 
         Assert.Equal(owner, scene.Owner(group));
         Assert.EndsWith(" tip", scene.Label(group, owner), StringComparison.Ordinal);
-        Assert.Equal(new Vector3(0, 4, 0), scene.ToWorld(group)(creation.EngineDocument.Shapes![0].Position.Value));
+        Assert.Equal(new Vector3(x: 0, y: 4, z: 0), scene.ToWorld(group)(creation.EngineDocument.Shapes![0].Position.Value));
     }
     [Fact]
     public void AStoredMeshIsMeasuredLocatedNamedDrawnAndFoundInTheHistory() {
@@ -92,11 +104,11 @@ public sealed class MeshCommandTests {
         var world = TempWorldCopy(directory: directory);
 
         var (scene, groups) = Plan(world: world);
-        var hinge = Group(groups: groups, scene: scene, shape: "podHinge-left");
+        var hinge = Group(groups: groups, prototype: "moth", scene: scene, shape: "kneeGuard-left");
         var field = new SdfFieldEvaluator(program: SdfMeshAudit.Field(group: hinge, program: scene.Program), reading: SdfFieldReading.Render);
         var mesh = SdfMeshContour.Bake(field: field, high: hinge.High, low: hinge.Low, samples: 33);
         var positions = mesh.Positions.ToArray();
-        var store = new SdfMeshStore(directory: directory.PathOf(name: Path.Combine("cache", "meshes")));
+        var store = new SdfMeshStore(directory: directory.PathOf(name: Path.Combine(path1: "cache", path2: "meshes")));
         var owner = scene.Owner(group: hinge)!;
 
         // One vertex pushed a centimetre off the surface: the defect the audit locates.
@@ -105,15 +117,15 @@ public sealed class MeshCommandTests {
 
         var images = directory.PathOf(name: "images");
 
-        var (exitCode, output) = Invoke("mesh", "audit", "--world", world, "--prototype", "moth", "--group", "podHinge-left", "--identity", Identity.ToString(format: "x32", provider: null), "--cache-dir", directory.PathOf(name: "cache"), "--images", images, "--history", "--worst", "1");
+        var (exitCode, output) = Invoke("mesh", "audit", "--world", world, "--prototype", "moth", "--group", "kneeGuard-left", "--identity", Identity.ToString(format: "x32", provider: null), "--cache-dir", directory.PathOf(name: "cache"), "--images", images, "--history", "--worst", "1");
 
         Assert.Equal(expected: 0, actual: exitCode);
         Assert.Contains(expectedSubstring: "1 group(s) of", actualString: output);
         Assert.Contains(expectedSubstring: ": 1 audited, 0 with no stored mesh, 0 refused", actualString: output);
-        Assert.Contains(expectedSubstring: $"slot {hinge.Slot} moth body {owner.BodyIndex} podHinge-left: {mesh.TriangleCount} triangles", actualString: output);
+        Assert.Matches(expectedRegexPattern: $@"slot {hinge.Slot} moth body {owner.BodyIndex} kneeGuard-left[^:]*: {mesh.TriangleCount} triangles", actualString: output);
         Assert.Contains(expectedSubstring: "history: 1 stored bake(s) of this field", actualString: output);
-        Assert.Contains(expectedSubstring: "nearest podHinge-left", actualString: output);
-        Assert.Contains(expectedSubstring: "(author (", actualString: output);
+        Assert.Contains(expectedSubstring: "nearest kneeGuard-left", actualString: output);
+        Assert.Contains(expectedSubstring: "(creation (", actualString: output);
         Assert.Single(collection: Directory.GetFiles(path: images, searchPattern: "*.png"));
     }
     [Fact]
@@ -122,10 +134,10 @@ public sealed class MeshCommandTests {
         var world = Placed(path: TempWorldCopy(directory: directory));
 
         var (scene, groups) = Plan(world: world);
-        var store = new SdfMeshStore(directory: directory.PathOf(name: Path.Combine("cache", "meshes")));
+        var store = new SdfMeshStore(directory: directory.PathOf(name: Path.Combine(path1: "cache", path2: "meshes")));
         var hexagonal = Group(groups: groups, scene: scene, shape: "(hexagonal)");
         var plain = Group(groups: groups, scene: scene, shape: "(plain)");
-        var hinge = Group(groups: groups, scene: scene, shape: "podHinge-right");
+        var hinge = Group(groups: groups, prototype: "moth", scene: scene, shape: "pod-right");
         var dummy = new SdfMesh(indices: new uint[] { 0, 1, 2 }, positions: new[] { Vector3.Zero, Vector3.UnitX, Vector3.UnitY });
         var box = new SdfFieldEvaluator(program: SdfMeshAudit.Field(group: plain, program: scene.Program), reading: SdfFieldReading.Render);
 
@@ -147,25 +159,25 @@ public sealed class MeshCommandTests {
         // A regular polygon lowers to the convex polygon of its vertices, which the reading takes, so the stored dummy
         // mesh is measured against it.
         Assert.Equal(expected: 0, actual: refusal);
-        Assert.Contains(expectedSubstring: "(hexagonal): 1 triangles", actualString: output);
+        Assert.Matches(expectedRegexPattern: @"\(hexagonal\)[^:]*: 1 triangles", actualString: output);
 
         var (audited, report) = Invoke("mesh", "audit", "--world", world, "--group", "plain", "--identity", identity, "--cache-dir", directory.PathOf(name: "cache"));
 
         Assert.Equal(expected: 0, actual: audited);
-        Assert.Contains(expectedSubstring: "(plain): ", actualString: report);
+        Assert.Matches(expectedRegexPattern: @"\(plain\)[^:]*: ", actualString: report);
         Assert.Contains(expectedSubstring: " triangles, ", actualString: report);
 
-        // Mirrored hinges share one geometry, so both read the one damaged entry.
-        var (truncated, damage) = Invoke("mesh", "audit", "--world", world, "--group", "podHinge", "--identity", identity, "--cache-dir", directory.PathOf(name: "cache"));
+        // A truncated stored mesh entry reports the corruption rather than silently auditing it.
+        var (truncated, damage) = Invoke("mesh", "audit", "--world", world, "--group", "pod-right", "--identity", identity, "--cache-dir", directory.PathOf(name: "cache"));
 
         Assert.Equal(expected: 0, actual: truncated);
-        Assert.Contains(expectedSubstring: "2 group(s) of", actualString: damage);
+        Assert.Contains(expectedSubstring: "1 group(s) of", actualString: damage);
         Assert.Contains(expectedSubstring: "is truncated", actualString: damage);
 
-        var (absent, guidance) = Invoke("mesh", "audit", "--world", world, "--group", "podCap-left", "--identity", identity, "--cache-dir", directory.PathOf(name: "cache"));
+        var (absent, guidance) = Invoke("mesh", "audit", "--world", world, "--group", "pod-left", "--identity", identity, "--cache-dir", directory.PathOf(name: "cache"));
 
         Assert.Equal(expected: 2, actual: absent);
-        Assert.Contains(expectedSubstring: "podCap-left: no stored mesh", actualString: guidance);
+        Assert.Matches(expectedRegexPattern: @"pod-left[^:]*: no stored mesh", actualString: guidance);
         Assert.Contains(expectedSubstring: "the store holds no mesh of them under bake identity", actualString: guidance);
     }
     // With --cpu the verb bakes the selected groups itself, through the bake's own lattices answered by the field
@@ -180,13 +192,13 @@ public sealed class MeshCommandTests {
         Assert.Equal(expected: 0, actual: baked);
         Assert.Contains(expectedSubstring: "baked offline on the CPU", actualString: report);
         Assert.Contains(expectedSubstring: ": 1 audited, 0 with no stored mesh, 0 refused", actualString: report);
-        Assert.Matches(expectedRegexPattern: @"\(plain\): \d+ triangles, .* score 0\.0", actualString: report);
+        Assert.Matches(expectedRegexPattern: @"\(plain\)[^:]*: \d+ triangles, .* score 0\.0", actualString: report);
         Assert.Contains(expectedSubstring: "topology: 0 folds (0 on the field's creases), 0 flipped", actualString: report);
 
         var (prism, hexagon) = Invoke("mesh", "audit", "--cpu", "--world", world, "--group", "hexagonal");
 
         Assert.Equal(expected: 0, actual: prism);
-        Assert.Matches(expectedRegexPattern: @"\(hexagonal\): \d+ triangles, ", actualString: hexagon);
+        Assert.Matches(expectedRegexPattern: @"\(hexagonal\)[^:]*: \d+ triangles, ", actualString: hexagon);
     }
     [Fact]
     public void EveryUsageTheVerbCannotServeIsRefusedByName() {
@@ -201,7 +213,7 @@ public sealed class MeshCommandTests {
         Assert.Equal(expected: (2, true), actual: Refused(output: Invoke("mesh", "audit", "--world", world, "--build", directory.RootPath, "--backend", "vulkan"), text: "cannot read the bake identity"));
         Assert.Equal(expected: (2, true), actual: Refused(output: Invoke("mesh", "audit", "--world", malformed), text: "failed to load"));
         // This build's own identity, read from its assemblies and kernels, keys nothing in an empty store.
-        Assert.Equal(expected: (2, true), actual: Refused(output: Invoke("mesh", "audit", "--world", world, "--group", "podCap-left", "--cache-dir", directory.PathOf(name: "empty")), text: ", build "));
+        Assert.Equal(expected: (2, true), actual: Refused(output: Invoke("mesh", "audit", "--world", world, "--group", "pod-left", "--cache-dir", directory.PathOf(name: "empty")), text: ", build "));
     }
     // mesh scene builds the irradiance trace scene over the stored static meshes, traces it, updates it for one draw's new
     // geometry (building that alone), a move and a return (building nothing), and traces each answer alike; a change no
@@ -212,13 +224,13 @@ public sealed class MeshCommandTests {
         var world = Placed(path: TempWorldCopy(directory: directory));
 
         var (scene, groups) = Plan(world: world);
-        var store = new SdfMeshStore(directory: directory.PathOf(name: Path.Combine("cache", "meshes")));
+        var store = new SdfMeshStore(directory: directory.PathOf(name: Path.Combine(path1: "cache", path2: "meshes")));
         var identity = Identity.ToString(format: "x32", provider: null);
 
         SdfMeshBakeGroup Placement(string name) =>
-            groups.Single(predicate: group => scene.Label(group: group, owner: null).Contains(value: $" ({name})", comparisonType: StringComparison.Ordinal));
+            groups.Single(predicate: group => scene.Label(group: group, owner: null).Contains(comparisonType: StringComparison.Ordinal, value: $" ({name})"));
 
-        var storedCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+        var storedCounts = new Dictionary<string, int>(comparer: StringComparer.Ordinal);
 
         foreach (var (placement, samples) in new[] { ("plain", 17), ("hexagonal", 9) }) {
             var group = Placement(name: placement);
@@ -227,7 +239,7 @@ public sealed class MeshCommandTests {
 
             Assert.True(condition: store.Write(geometry: group.Sealed, identity: Identity, materials: group.MaterialOrder, mesh: mesh));
             Assert.True(store.TryPeek(geometry: group.Sealed, identity: Identity, materials: out _, mesh: out var stored, refusal: out _));
-            storedCounts.Add(placement, stored!.TriangleCount);
+            storedCounts.Add(key: placement, value: stored!.TriangleCount);
         }
 
         var (changed, report) = Invoke("mesh", "scene", "--world", world, "--change", "hexagonal", "--identity", identity, "--cache-dir", directory.PathOf(name: "cache"));
@@ -239,15 +251,15 @@ public sealed class MeshCommandTests {
         Assert.Matches(expectedRegexPattern: @"new geometry: .* built=1 .* reused=1 ", actualString: report);
         Assert.Matches(expectedRegexPattern: @"move: .* built=0 ", actualString: report);
         Assert.Matches(expectedRegexPattern: @"back: .* built=0 built-triangles=0 reused=2 ", actualString: report);
-        Assert.Single(collection: report.Split(separator: '\n').Where(predicate: static line => line.Contains(value: " trace: ", comparisonType: StringComparison.Ordinal)).Select(selector: static line => line[..line.IndexOf(value: " seconds=", comparisonType: StringComparison.Ordinal)]).Distinct());
+        Assert.Single(collection: report.Split(separator: '\n').Where(predicate: static line => line.Contains(comparisonType: StringComparison.Ordinal, value: " trace: ")).Select(selector: static line => line[..line.IndexOf(comparisonType: StringComparison.Ordinal, value: " seconds=")]).Distinct());
 
         var (largest, largestReport) = Invoke("mesh", "scene", "--world", world, "--identity", identity, "--cache-dir", directory.PathOf(name: "cache"));
 
         Assert.Equal(expected: 0, actual: largest);
         // The store collapses geometry; choose by the stored triangle count, as the scene command does.
-        var largestPlacement = storedCounts.MaxBy(entry => entry.Value).Key;
+        var largestPlacement = storedCounts.MaxBy(keySelector: entry => entry.Value).Key;
 
-        Assert.Contains(expectedSubstring: $"({largestPlacement})", actualString: largestReport.Split(separator: '\n').Single(line => line.StartsWith("  change: ", StringComparison.Ordinal)));
+        Assert.Contains(expectedSubstring: $"({largestPlacement})", actualString: largestReport.Split(separator: '\n').Single(predicate: line => line.StartsWith(comparisonType: StringComparison.Ordinal, value: "  change: ")));
 
         var malformed = directory.WriteText(name: "malformed.world.json", text: "[1, 2, 3]");
 
@@ -277,7 +289,7 @@ public sealed class MeshCommandTests {
 
         var (named, against) = Invoke("mesh", "identity");
 
-        Assert.Equal(expected: (0, false), actual: (named, against.Contains(value: "against", comparisonType: StringComparison.Ordinal)));
+        Assert.Equal(expected: (0, false), actual: (named, against.Contains(comparisonType: StringComparison.Ordinal, value: "against")));
         Assert.Equal(expected: (2, true), actual: Refused(output: Invoke("mesh", "identity", "--backend", "metal"), text: "unknown --backend 'metal'"));
         Assert.Equal(expected: (2, true), actual: Refused(output: Invoke("mesh", "identity", "--build", directory.RootPath), text: "cannot read the bake identity"));
         Assert.Equal(expected: (2, true), actual: Refused(output: Invoke("mesh", "identity", "--against", directory.RootPath), text: "cannot read the bake identity"));
@@ -295,9 +307,10 @@ public sealed class MeshCommandTests {
         Assert.False(condition: answered);
         Assert.Equal(expected: 0L, actual: inert.SubmitEnvelope(payload: default!, principal: default));
         using var visuals = inert.Visuals();
+
         Assert.Empty(collection: visuals.Projections);
     }
 
     private static (int ExitCode, bool Named) Refused((int ExitCode, string Output) output, string text) =>
-        (output.ExitCode, output.Output.Contains(value: text, comparisonType: StringComparison.Ordinal));
+        (output.ExitCode, output.Output.Contains(comparisonType: StringComparison.Ordinal, value: text));
 }

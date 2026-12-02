@@ -35,6 +35,7 @@ internal `TransformKernels`; no transform carries its own copy.
 | Type | Carrier | Exactness | What it's for |
 |---|---|---|---|
 | `NumberTheoreticTransform` + `NumberTheoreticTransformPlan` | `ulong` residues of `PrimeField64` at a fixed modulus | Exact | Exact cyclic convolution; polynomial and big-integer products. |
+| `GeneratingFunction` | Immutable trimmed `ulong` coefficients with signed `Offset` over `NumberTheoreticTransform` | Exact (`TotalWeight < Modulus`) | Exact discrete outcome distributions: independent sums (`Multiply`, `Pow`), weighted loot tables (`FromWeighted`), truncated series (`Truncate`, `MultiplyTruncated`, `PowTruncated`), draws without replacement (`FromBagDraw`), exact `Rational` probabilities and expected values. |
 | `WalshHadamardTransform` | Any `IBinaryInteger<T>`; no plan | Exact inside the carrier | Sequency analysis, spreading and hashing, exact ±1 correlation. |
 | `FixedFourierTransform` + `FixedFourierTransformPlan` | `FixedComplex` | Measured bound | Spectra, filtering and convolution of fixed-point signals. |
 | `FixedCosineTransform` + `FixedCosineTransformPlan` | `FixedQ4816` | Measured bound | Real-signal spectra with energy compaction—audio and image blocks. |
@@ -77,6 +78,14 @@ refused, and `destination` must be disjoint from both.
 | `Inverse` | The exact inverse of `Forward`, in place: the conjugate network, then a multiply by the field inverse of `N`. |
 | `PointwiseMultiply` | The elementwise field product; the destination may be exactly either operand, but shifted overlap is refused. |
 | `Convolve` | Forward, forward, pointwise multiply, inverse—the exact cyclic convolution; exact operand alias is self-convolution, while the destination stays disjoint. |
+
+## `GeneratingFunction`
+
+Exact discrete probability generating functions built over `NumberTheoreticTransform`: an element `k` with weight or multiplicity `c` is the term `c * x^k`. Every instance keeps trimmed non-negative `ulong` coefficients starting at a signed `Offset` and enforces `TotalWeight < NumberTheoreticTransform.Modulus` (`4,611,105,476,287,922,177`) in `UInt128`, throwing `OverflowException` instead of silently wrapping modulo `p`.
+
+- **Construction:** `Zero`, `One`, `Term`, `FromCoefficients`, `Uniform(min, max)` (a fair die), `FromWeighted` (a loot table), and `FromBagDraw` (exact without-replacement sum `[y^k] prod (1 + y * x^v)^m` via sparse bivariate factor updates for small/sparse bags and balanced NTT Kronecker product trees for large bags or explicit plans).
+- **Algebra:** `Add` / `+`, `Multiply` / `*` (NTT convolution with a bounded lazy plan cache for lengths `1..4096`), `MultiplyTruncated`, `Pow` (one forward NTT, Montgomery-form `ScaledResidueRing64.Power` pointwise binary exponentiation, one inverse NTT), `PowTruncated`, `Shift`, and `Truncate`.
+- **Queries:** `this[k]` / `CountAt`, `CountAtLeast`, `CountAtMost`, `CountBetween`, exact `Rational` `Probability*`, `ExpectedValue()`, and single-rounded `RoundedExpectedValue()` (`FixedPointRounding.RoundRational`).
 
 ## `WalshHadamardTransform`
 

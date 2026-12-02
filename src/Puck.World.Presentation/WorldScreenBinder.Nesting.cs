@@ -96,6 +96,7 @@ public sealed partial class WorldScreenBinder {
             nestingDepth: m_nestingDepth,
             sessions: sessions
         );
+
         m_cameraLevelsMoved |= !ReferenceEquals(objA: cameras, objB: screens.Cameras);
 
         // Indexed, since a level's views may close while the frame walks them.
@@ -120,10 +121,11 @@ public sealed partial class WorldScreenBinder {
         // The feed itself stays registered so a camera cut can discover it. Its session children are only needed
         // once this level has a reader. A camera exported independently of the parent can also show this level.
         var share = Settings?.DisplayShare;
-        var expand = share is null || share(feed.RegistrationName) > 0d;
-        if (!expand && share is not null) {
+        var expand = ((share is null) || (share(feed.RegistrationName) > 0d));
+
+        if (!expand && (share is not null)) {
             foreach (var camera in screens.Cameras) {
-                if (m_nestedViewExports.ContainsKey(camera.Name) || share(camera.Name) > 0d) {
+                if (m_nestedViewExports.ContainsKey(key: camera.Name) || (share(camera.Name) > 0d)) {
                     expand = true;
                     break;
                 }
@@ -131,12 +133,11 @@ public sealed partial class WorldScreenBinder {
         }
         // Keep an observed level across held refreshes, just as the host keeps a parked portal's storage.
         // Rebuilding its children on every low-rate refresh would recompose the graph every few frames.
-        if (expand) { feed.NestingHold = WorldViewGraphHost.ParkedShrinkFrames; }
-        else if (feed.NestingHold > 0) { feed.NestingHold--; expand = true; }
+        if (expand) { feed.NestingHold = WorldViewGraphHost.ParkedShrinkFrames; } else if (feed.NestingHold > 0) { feed.NestingHold--; expand = true; }
         return moved | ReconcileLevel(
+            expand: expand,
             screens: screens,
-            sessions: sessions,
-            expand: expand
+            sessions: sessions
         );
     }
     // Opens a feed's level of screens. Apart from ReconcileFeed, whose every call would otherwise allocate the closure
@@ -222,6 +223,7 @@ public sealed partial class WorldScreenBinder {
 
         m_nestedSources = nested;
     }
+
     /// <summary>Describes every level the presentation nests, one segment each: the nesting depth, then each world seats
     /// are presented in (<c>routed$&lt;digest&gt; depth 0 world &lt;authority&gt;</c>) and each session view, at every
     /// depth, by name — its
@@ -408,6 +410,7 @@ public sealed partial class WorldScreenBinder {
     /// <inheritdoc/>
     /// <remarks>Resolves the glass as <see cref="PortalGlass(string, string, out WorldScreen?)"/> does.</remarks>
     public WorldPortalGlass PortalGlass(string consumer, string producer, out WorldScreen? glass, out WorldDefinition? world) => ResolveGlass(consumer: consumer, glass: out glass, producer: producer, world: out world);
+
     // The one resolution of where a consumer's world shows a session's glass, and the definition of that world.
     private WorldPortalGlass ResolveGlass(string consumer, string producer, out WorldScreen? glass, out WorldDefinition? world) {
         glass = null;
@@ -487,7 +490,9 @@ public sealed partial class WorldScreenBinder {
         return ((glass is null)
             ? WorldPortalGlass.None
             : WorldPortalGlass.Found);
-    }    /// <inheritdoc/>
+    }
+
+    /// <inheritdoc/>
     /// <remarks>Reads the residency the session already renders, the World's own, its endpoint scene's or its own, and
     /// creates none.</remarks>
     public object? ArrivingWorld(string view, string consumer) {
@@ -507,6 +512,7 @@ public sealed partial class WorldScreenBinder {
     public void Want(string view, string consumer, string why, float metres) {
         if ((ResidencyOfFeed(view: view) is { } residency) && !ReferenceEquals(objA: residency, objB: ViewHost)) { residency.Want(consumer: consumer, metres: metres, why: why); }
     }
+
     // The residency a session view renders: the World's own, its endpoint scene's or its own; null for a view no feed
     // names or one whose residency does not exist yet. Creates none.
     private Puck.SdfVm.SdfWorldResidency? ResidencyOfFeed(string view) => (m_feedsByName.TryGetValue(key: view, value: out var feed)
@@ -529,6 +535,7 @@ public sealed partial class WorldScreenBinder {
     private sealed class NestedImages(WorldScreenBinder binder, WorldNestedScreens<SessionFeed> screens) : IWorldScreenImages {
         private long m_lastBinderRevision = -1;
         private ulong m_lastMachineRevision = ulong.MaxValue;
+
         private long m_revision;
 
         /// <inheritdoc/>
@@ -562,6 +569,7 @@ public sealed partial class WorldScreenBinder {
             return ((width > 0) && (height > 0));
         }
     }
+
     // Publishes every level's mappings for this frame at the extents their images now have.
     private void PublishNestedMappings() {
         foreach (var (screens, owner) in m_nestedOwners) {
@@ -660,6 +668,7 @@ public sealed partial class WorldScreenBinder {
             );
         }
     }
+
     private readonly Dictionary<string, WorldNestedScreens<SessionFeed>> m_cameraLevels = new(comparer: StringComparer.Ordinal);
     private bool m_cameraLevelsMoved = true;
 
@@ -669,7 +678,6 @@ public sealed partial class WorldScreenBinder {
         if (m_cameraLevelsMoved) { RebuildCameraLevels(); }
         return m_cameraLevels.GetValueOrDefault(key: name);
     }
-
     private void RebuildCameraLevels() {
         m_cameraLevels.Clear();
         // Earlier levels win name collisions: infinity layers, routed worlds, then feeds.
@@ -682,7 +690,6 @@ public sealed partial class WorldScreenBinder {
         }
         m_cameraLevelsMoved = false;
     }
-
     private void AddCameraLevel(WorldNestedScreens<SessionFeed> level) {
         var cameras = level.Cameras;
 

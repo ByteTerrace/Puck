@@ -17,6 +17,7 @@ public sealed partial class WorldMachineHost {
     public IEnumerable<string> InstanceNames => m_instances.Keys;
     /// <inheritdoc/>
     public ulong InstanceRevision => m_instanceRevision;
+
     /// <inheritdoc/>
     public event Action? MachinesChanged;
 
@@ -489,8 +490,9 @@ public sealed partial class WorldMachineHost {
                 queued.SetSegmentClock(endTicks: m_presentClock);
             }
 
-            var submitted = queued.StepSegment(stepTicks, m_drainsMachines, ref m_stepBarrier, deadline);
-            if (PendingMachineStep(submitted) is { } pending) { return pending; }
+            var submitted = queued.StepSegment(deadline: deadline, deltaTicks: stepTicks, drain: m_drainsMachines, generation: ref m_stepBarrier);
+
+            if (PendingMachineStep(submission: submitted) is { } pending) { return pending; }
 
             if (
                 (submitted == QueuedMachineSubmission.Rejected) &&
@@ -641,7 +643,7 @@ public sealed partial class WorldMachineHost {
             ));
     }
     private bool TryPrepareInstances(WorldDefinition? current, WorldDefinition candidate,
-        out PreparedInstances? prepared, out string? reason) {
+        out PreparedInstances? prepared, out string? reason, bool reload = false) {
         var plan = new PreparedInstances(
             documentDirectory: candidate.DocumentDirectory,
             nextGeneration: m_nextInstanceGeneration,
@@ -670,10 +672,11 @@ public sealed partial class WorldMachineHost {
                 StockBoot? stock = null;
 
                 // A row the candidate shares with the current document is one nothing changed, so its machine keeps
-                // what it runs, a swap the document adopted included. A reload re-reads every row, so it decides the
-                // folder default afresh.
+                // what it runs, a swap the document adopted included. A reload re-reads every folder-defaulting row,
+                // so it decides the folder default afresh.
                 if (
                     !directoryChanged &&
+                    !(reload && authored.PreferFolderDefault) &&
                     (current?.Machines.FirstOrDefault(predicate: row => string.Equals(a: row.Name, b: authored.Name, comparisonType: StringComparison.Ordinal)) is { } standing) &&
                     ReferenceEquals(objA: standing, objB: authored) &&
                     m_instances.TryGetValue(key: authored.Name, value: out var untouched)
@@ -734,7 +737,7 @@ public sealed partial class WorldMachineHost {
                         value: new(
                             declaration,
                             kept,
-                            ResolveBindings(declaration, kept)
+                            ResolveBindings(declaration: declaration, lease: kept)
                         ) {
                             ContentSelection = selection,
                             FolderBoot = folderBoot,
@@ -759,7 +762,7 @@ public sealed partial class WorldMachineHost {
                         engine: engine,
                         generation: generation
                     );
-                } catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or IOException or UnauthorizedAccessException or MachineContentException) {
+                } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException or IOException or UnauthorizedAccessException or MachineContentException)) {
                     lease = new MachineLease.Refused(
                         generation: generation,
                         reason: $"Machine '{declaration.Name}' preparation refused: {exception.Message}"
@@ -774,7 +777,7 @@ public sealed partial class WorldMachineHost {
                     value: new(
                         declaration,
                         lease,
-                        ((lease is MachineLease.Running running) ? ResolveBindings(declaration, running) : FrozenDictionary<string, MachineMemoryAddress>.Empty)
+                        ((lease is MachineLease.Running running) ? ResolveBindings(declaration: declaration, lease: running) : FrozenDictionary<string, MachineMemoryAddress>.Empty)
                     ) {
                         ContentSelection = selection,
                         FolderBoot = folderBoot,
@@ -823,6 +826,7 @@ public sealed partial class WorldMachineHost {
             absentContent: out var absentContent,
             declaredBy: declaration.Name
         );
+
         return Start(absentContent: absentContent, engine: engine, generation: generation, request: request);
     }
     // Creates a runtime from a prepared request and leases it, or throws why it cannot; a runtime that fails its
@@ -1131,6 +1135,7 @@ public sealed partial class WorldMachineHost {
     }
     private void DisposeInstances() {
         var hadInstances = (m_instances.Count > 0);
+
         foreach (var instance in m_instances.Values) {
             instance.Lease.Runtime.Dispose();
         }
@@ -1145,8 +1150,8 @@ public sealed partial class WorldMachineHost {
     // input, memory or checkpoint capability.
     private sealed class RefusedRuntime : IMachineRuntime {
         public static RefusedRuntime Instance { get; } = new();
-
         public MachineRuntimeStatus Status => MachineRuntimeStatus.Refused;
+
         public bool Advance(ulong deltaTicks) => false;
         public void Dispose() { }
     }
@@ -1180,23 +1185,28 @@ public sealed partial class WorldMachineHost {
             : MachineLease(generation) {
             public override IMachineRuntime Runtime { get; } = runtime;
             public override IReadOnlyDictionary<string, PreparedMachineAsset> Assets { get; } = assets;
+
             public override string? Fault => (Runtime as IQueuedMachineRuntime)?.QueueFault;
             public override WorldMachineCheckpointKind Kind => WorldMachineCheckpointKind.Running;
+
             // The configuration's content fields whose files were absent when the runtime was created, so it runs
             // without them.
             public IReadOnlyList<string> AbsentContent { get; init; } = [];
+
             public long CompletedSteps { get; set; }
         }
         internal sealed class Refused(string reason, ulong generation) : MachineLease(generation) {
-            public override IMachineRuntime Runtime => RefusedRuntime.Instance;
             public override IReadOnlyDictionary<string, PreparedMachineAsset> Assets => FrozenDictionary<string, PreparedMachineAsset>.Empty;
             public override string? Fault => Reason;
             public override WorldMachineCheckpointKind Kind => WorldMachineCheckpointKind.Refused;
             public string Reason { get; } = reason;
+            public override IMachineRuntime Runtime => RefusedRuntime.Instance;
         }
     }
+
     // A lease's synchronous step count: a refused machine never steps.
     private static long CompletedSteps(MachineLease lease) => ((lease as MachineLease.Running)?.CompletedSteps ?? 0L);
+
     internal sealed class PreparedInstances(WorldMachineHost owner, ulong revision, ulong nextGeneration, string? documentDirectory) : IDisposable {
         public WorldMachineHost Owner { get; } = owner;
         // The directory the candidate document's relative content resolved beside.

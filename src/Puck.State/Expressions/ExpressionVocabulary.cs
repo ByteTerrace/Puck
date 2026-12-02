@@ -48,7 +48,7 @@ public static class ExpressionVocabulary {
             Operation: entry.Value.Operation,
             Domain: entry.Value.Signature switch {
                 ExpressionSignature.Int => ExpressionDomain.Integer,
-                ExpressionSignature.Fixed => ExpressionDomain.Fixed,
+                ExpressionSignature.Fixed or ExpressionSignature.FixedToInt => ExpressionDomain.Fixed,
                 ExpressionSignature.Comparison => ExpressionDomain.Comparison,
                 ExpressionSignature.Sign => ExpressionDomain.Sign,
                 ExpressionSignature.Absence => ExpressionDomain.Absence,

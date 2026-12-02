@@ -1,3 +1,4 @@
+using Puck.SignedDistance;
 using Puck.World.Authoring;
 
 namespace Puck.World;
@@ -75,6 +76,7 @@ public static partial class WorldDefinitionValidator {
             : errors[0]);
         return (errors.Count == 0);
     }
+
     // The creations a solid row can show: its own prototype, then each response entry's target. Contact geometry is
     // owed for every one of them, since a response swap shows any of them at runtime.
     private static List<string> SolidVariantIds(WorldPlacement placement) {
@@ -87,6 +89,15 @@ public static partial class WorldDefinitionValidator {
                 }
             }
         }
+
+        if (placement.Scatter?.Variants is { Count: > 0 } variants) {
+            foreach (var variant in variants) {
+                if (!string.IsNullOrWhiteSpace(value: variant?.PrototypeId)) {
+                    ids.Add(item: variant.PrototypeId);
+                }
+            }
+        }
+
         return ids;
     }
     // The shape-level laws a solid row owes one creation it can show: the clauses
@@ -101,8 +112,15 @@ public static partial class WorldDefinitionValidator {
                 continue;
             }
 
-            foreach (var shapeRefusal in (errors is null ? [] : CreationShapeLaws.SolidRefusals(shape: solidShape))) {
+            foreach (var shapeRefusal in ((errors is null) ? [] : CreationShapeLaws.SolidRefusals(shape: solidShape))) {
                 errors?.Add(item: $"{path}.solid names creation '{variantId}', whose shape {solidShape.Id} {shapeRefusal}");
+            }
+
+            if (ShapeDomainOps.HasFieldBackedJitter(domain: solidShape.Domain, subject: solidShape.Position) &&
+                (CreationStampEmitter.ContactBlend(document: creation.EngineDocument, shape: solidShape) == SdfBlendOp.Union)) {
+                colliders += 1L;
+
+                continue;
             }
 
             if (!ShapeDomainOps.TryExpand(

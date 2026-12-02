@@ -33,6 +33,33 @@ internal static partial class LawRegistry {
         ),
 
     ];
+    private static LawCase[] ChanceAlgebraCases() => [
+        // ---- exact generating functions and Schwartz–Zippel multiset fingerprints ----
+        ClaimCase(
+            claim: ChanceAlgebraClaims.GeneratingFunctionDicePowerVsBruteForce,
+            id: "chance.gf-dice-power-vs-brute-force"
+        ),
+        ClaimCase(
+            claim: ChanceAlgebraClaims.GeneratingFunctionWeightedAndAlgebraVsOracle,
+            id: "chance.gf-weighted-and-algebra-vs-oracle"
+        ),
+        ClaimCase(
+            claim: ChanceAlgebraClaims.GeneratingFunctionBagDrawVsBruteForce,
+            id: "chance.gf-bag-draw-vs-brute-force"
+        ),
+        ClaimCase(
+            claim: ChanceAlgebraClaims.GeneratingFunctionRefusalsAndOverflow,
+            id: "chance.gf-refusals-and-overflow"
+        ),
+        ClaimCase(
+            claim: ChanceAlgebraClaims.MultisetFingerprintVsOracle,
+            id: "sampling.multiset-fingerprint-vs-oracle"
+        ),
+        ClaimCase(
+            claim: ChanceAlgebraClaims.MultisetFingerprintSchwartzZippel,
+            id: "sampling.multiset-fingerprint-schwartz-zippel"
+        ),
+    ];
     private static LawCase[] FftCases() => [
         // ---- the fixed-point FFT over FixedComplex ----
         ClaimCase(

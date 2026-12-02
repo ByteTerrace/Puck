@@ -30,7 +30,7 @@ public static class WorldNetVocabulary {
     public static bool TryResolve(string name, out WorldNetReading reading) {
         var index = Array.IndexOf(array: Names, value: name);
 
-        reading = (WorldNetReading)Math.Max(val1: 0, val2: index);
+        reading = ((WorldNetReading)Math.Max(val1: 0, val2: index));
         return (index >= 0);
     }
     /// <summary>Returns the kind of value a reading reads as: a deflection and an openness are <see cref="CellKind.Fixed"/>, the rest
@@ -40,11 +40,11 @@ public static class WorldNetVocabulary {
     public static CellKind KindOf(WorldNetReading reading) => (((reading == WorldNetReading.Deflection) || (reading == WorldNetReading.Openness)) ? CellKind.Fixed : CellKind.Int);
 }
 /// <summary>A reading of the net a placement carries (<see cref="WorldRuleFacts.NetPrefix"/>).</summary>
-public sealed class WorldNetOperand : WorldFactOperand {
+public sealed class NetOperand : WorldOperandFact {
     /// <summary>Initializes the operand.</summary>
     /// <param name="placementId">The placement carrying the net.</param>
     /// <param name="reading">The reading.</param>
-    public WorldNetOperand(string placementId, WorldNetReading reading) : base(reach: WorldDisclosureReach.Bodies, valueKind: WorldNetVocabulary.KindOf(reading: reading)) {
+    public NetOperand(string placementId, WorldNetReading reading) : base(WorldNetVocabulary.KindOf(reading: reading)) {
         PlacementId = placementId;
         Reading = reading;
     }
@@ -53,6 +53,21 @@ public sealed class WorldNetOperand : WorldFactOperand {
     public string PlacementId { get; }
     /// <summary>Gets the reading.</summary>
     public WorldNetReading Reading { get; }
+}
+/// <summary>A reading of the net a placement carries (<see cref="WorldRuleFacts.NetPrefix"/>).</summary>
+public sealed class WorldNetOperand : WorldFactOperand {
+    private readonly NetOperand m_operand;
+
+    /// <summary>Initializes the operand.</summary>
+    /// <param name="placementId">The placement carrying the net.</param>
+    /// <param name="reading">The reading.</param>
+    public WorldNetOperand(string placementId, WorldNetReading reading) : base(reach: WorldDisclosureReach.Bodies, valueKind: WorldNetVocabulary.KindOf(reading: reading)) =>
+        m_operand = new NetOperand(placementId: placementId, reading: reading);
+
+    /// <summary>Gets the placement carrying the net.</summary>
+    public string PlacementId => m_operand.PlacementId;
+    /// <summary>Gets the reading.</summary>
+    public WorldNetReading Reading => m_operand.Reading;
 
     /// <inheritdoc/>
     public override void CollectDisclosure(WorldDisclosureNeeds into) {
@@ -65,6 +80,6 @@ public sealed class WorldNetOperand : WorldFactOperand {
     public override Fact Read(IStateReader reader, IWorldFacts facet) {
         ArgumentNullException.ThrowIfNull(argument: facet);
 
-        return facet.Read(operand: this);
+        return facet.Read(operand: m_operand);
     }
 }

@@ -55,6 +55,7 @@ public interface IWorldMachineHost : IWorldExtensionRuntime, IWorldMachineMemory
     /// <summary>Gets a monotonic revision bumped whenever the live machine instance map or any machine runtime lease
     /// changes (boot, replacement, removal, checkpoint restore or disposal).</summary>
     ulong InstanceRevision { get; }
+
     /// <summary>Raised when a machine instance is added, replaced, removed, restored or disposed, so audio and screen
     /// consumers rebind on change instead of polling every frame.</summary>
     event Action? MachinesChanged;
@@ -193,9 +194,12 @@ public interface IWorldMachineHost : IWorldExtensionRuntime, IWorldMachineMemory
     /// <param name="reason">A refusal reason on failure.</param>
     /// <param name="admission">The unchanged candidate's validation result from this preparation operation,
     /// or null to validate here. A result for another document or catalog is refused.</param>
+    /// <param name="reload">Whether preparation runs for a source reload (<c>world.reload</c>): a machine with
+    /// <see cref="WorldMachine.PreferFolderDefault"/> re-evaluates its content-folder default even when its authored
+    /// declaration reference matches <paramref name="current"/>.</param>
     /// <returns><see langword="true"/> when preparation succeeded.</returns>
     bool TryPrepare(WorldDefinition? current, WorldDefinition candidate, out IWorldMachinePreparedPlan? plan, out string? reason,
-        WorldDefinitionAdmission? admission = null);
+        WorldDefinitionAdmission? admission = null, bool reload = false);
     /// <summary>Commits a previously prepared plan.</summary>
     /// <param name="plan">The prepared plan.</param>
     void Commit(IWorldMachinePreparedPlan plan);

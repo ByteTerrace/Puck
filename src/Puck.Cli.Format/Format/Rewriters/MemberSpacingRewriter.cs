@@ -96,7 +96,13 @@ internal sealed class MemberSpacingRewriter : CSharpSyntaxRewriter {
             var current = members[index];
             var lead = current.GetLeadingTrivia();
 
-            if (lead.Any(predicate: static trivia => trivia.IsDirective)) {
+            // Leave #directive-led members alone (their guarded region cannot be inferred from trivia alone) and
+            // leave members sharing a line with their predecessor untouched (adding a line break to a non-EOL
+            // trailing line splits it on pass 1 and only adds the blank line on pass 2, breaking idempotence).
+            if (
+                lead.Any(predicate: static trivia => trivia.IsDirective) ||
+                !previous.GetTrailingTrivia().Any(predicate: static trivia => trivia.IsKind(kind: SyntaxKind.EndOfLineTrivia))
+            ) {
                 result.Add(item: current);
 
                 continue;

@@ -197,14 +197,31 @@ rule shuffleDeck {
 }
 ```
 
-`shuffle` runs one Fisher-Yates pass over the row using samples from a
-redrawable Int `StreamDraw` site. Position *i*, walking down from the last,
-swaps with an unbiased pick from `[0, i]` using the same Maths rejection sampler
-as random transfer. A row of *n* members makes *n* − 1 selections and consumes
-every accepted and rejected raw word. Persisting that actual cursor reproduces
-the permutation. Each selection attempts at most 64 words; a budget or source
-refusal rewinds the operation through its caller's scope. A row with fewer
-than two members consumes nothing. The site's cell records the last sample, and
+`shuffle` reorders a keyed row or ordered pile using a redrawable Int
+`StreamDraw` site. Its draw mode chooses which permutation guarantee you get:
+
+- **Uniform Fisher-Yates (`mode: WithReplacement`, the default):** runs one
+  Fisher-Yates pass walking down from the last position and swapping with an
+  unbiased pick from `[0, i]` via the shared Maths rejection sampler. Every one
+  of the *n*! permutations is equally likely. A row of *n* members makes *n* − 1
+  selections and consumes every accepted and rejected raw word (at most 64 words
+  per selection). **Use this whenever fairness requires a true uniform
+  permutation** (competitive card games, poker, solitaire, casino shoes where
+  every ordering must be equally probable and unpredictable).
+- **Spread dealer shuffle (`mode: Stratified` or `mode: LowDiscrepancy`):**
+  advances the site's cursor by 1 and produces a deterministic bijection with
+  guaranteed positional spread rather than uniform probability over all *n*!
+  orders. `Stratified` places elements via `StratifiedShuffle.Permute` (so an
+  ordered deck of 4 suits distributes one card of each suit into every quarter),
+  and `LowDiscrepancy` orders elements by `LowDiscrepancy.R1` keys (breaking
+  clusters without dyadic power-of-two alignment). **Use this when an author
+  wants anti-clumping or guaranteed pacing** (encounter decks, loot bags, music
+  or event playlists, or curated dealer deals that avoid long streaks of one
+  suit or kind) — never when competitive uniform-permutation odds are required.
+
+In both modes, persisting the site's cursor reproduces the exact permutation, a
+row with fewer than two members consumes nothing, a budget or source refusal
+rewinds through the caller's scope, the site's cell records the last sample, and
 the shuffle reports movement even when the permutation is the identity.
 
 ### sort

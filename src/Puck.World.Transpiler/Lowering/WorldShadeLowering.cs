@@ -420,10 +420,10 @@ internal sealed class WorldShadeLowering {
         var literal = Literal(m_values[parameter], expected);
         var key = (parameter, literal.Type);
 
-        if (!m_typedParameters.TryGetValue(key, out var typedName)) {
+        if (!m_typedParameters.TryGetValue(key: key, value: out var typedName)) {
             typedName = $"p{m_parameters.Count}";
-            m_typedParameters.Add(key, typedName);
-            m_parameters.Add(new(typedName, literal.Type, literal.Bits!));
+            m_typedParameters.Add(key: key, value: typedName);
+            m_parameters.Add(item: new(typedName, literal.Type, literal.Bits!));
         }
         return new("parameter", Name: typedName);
     }
@@ -440,7 +440,7 @@ internal sealed class WorldShadeLowering {
             m_values.Add(key: name, value: local);
             m_localSlots.Add(key: local, value: name);
         }
-        return Slot(parameter: name, expected: expected);
+        return Slot(expected: expected, parameter: name);
     }
     private void Phase(StatementNode statement, DocumentScope scope) {
         if (statement is LetNode let) { BindLet(let: let, scope: scope); return; }
@@ -472,7 +472,7 @@ internal sealed class WorldShadeLowering {
             case ForStatementNode loop:
                 loop = loop with { Sequence = RequireStructural(expression: loop.Sequence, scope: scope) };
                 foreach (var (item, iteration) in DocumentLowering.ExpandForStatements(bindLets: false, loop: loop, scope: scope)) {
-                    foreach (var name in (string?[])[loop.Item, loop.Index]) {
+                    foreach (var name in ((string?[])[loop.Item, loop.Index])) {
                         if ((name is not null) && iteration.Locals.TryGetValue(key: name, value: out var bound) && (bound is not null)) { m_loopLocals.Add(item: bound); }
                     }
                     Statement(phase: phase, scope: iteration, statement: item);
@@ -535,13 +535,19 @@ internal sealed class WorldShadeLowering {
                         target: parent
                     );
                 }
-                if (scope.Locals.TryGetValue(key: id.Name, value: out var local)) { return Local(local: local, expected: expected); }
+                if (scope.Locals.TryGetValue(key: id.Name, value: out var local)) { return Local(expected: expected, local: local); }
                 if (scope.TryGetExpression(id.Name, out var declared, out var lexical)) {
                     if (!m_resolving.Add(item: declared!)) { throw new SdfShadeException(code: "PUCK128", message: DiagnosticText.Compose(fix: "Define the binding from other values, or rename the earlier one it reads", problem: $"The shade binding '{id.Name}' reads itself before it is defined")); }
                     try { return Expression(expected: expected, expression: declared!, scope: lexical); } finally { m_resolving.Remove(item: declared!); }
                 }
                 // The language's named constants (`pi`) are the numbers a document reads them as; a binding of the name hides one.
                 if (DocumentBuiltins.NamedConstants.TryGetValue(key: id.Name, value: out var named)) { return Literal(expected: expected, node: JsonValue.Create(value: named)); }
+                if (!SdfShadeOps.Inputs.Any(predicate: i => (i.Name == id.Name)) &&
+                    (QualifiedName.Parse(text: id.Name) is { IsQualified: true, IsWellFormed: true } path) &&
+                    (scope.Locals.ContainsKey(key: path.Head) || scope.TryGetExpression(path.Head, out _, out _)) &&
+                    TryStructuralLiteral(expected: expected, expression: id, literal: out var dotted, scope: scope)) {
+                    return dotted;
+                }
                 return Read(at: id, name: id.Name);
             case MemberAccessExpressionNode member:
                 if ((Qualified(node: member) is { } qualified) && SdfShadeOps.Inputs.Any(predicate: i => (i.Name == qualified))) { return Read(at: member, name: qualified); }
@@ -598,6 +604,11 @@ internal sealed class WorldShadeLowering {
             case UnaryExpressionNode { Operator: "-" } unary:
                 return new("negate", [Expression(unary.Operand, scope)]);
             case ConditionalExpressionNode conditional:
+                if (TryStructuralLiteral(expected: SdfShadeType.Float, expression: conditional.Condition, literal: out var condLit, scope: scope) &&
+                    (condLit.Op == "constant") &&
+                    (condLit.Bits is [var condBits])) {
+                    return Expression(((BitConverter.UInt32BitsToSingle(value: condBits) != 0f) ? conditional.WhenTrue : conditional.WhenFalse), scope, expected);
+                }
                 return new("select", [Expression(conditional.Condition, scope), Expression(conditional.WhenTrue, scope, expected), Expression(conditional.WhenFalse, scope, expected)]);
             // A declared function, or a function a template or function was given (`hollows(p)`): its body inlined with each
             // parameter bound to its argument, lowered lazily where it is read.
@@ -854,6 +865,27 @@ internal sealed class WorldShadeLowering {
                 if (scope.TryGetExpression(id.Name, out var source, out var lexical)) {
                     if (!visiting.Add(item: source!)) { throw new SdfShadeException(code: "PUCK128", message: DiagnosticText.Compose(fix: "Define the binding from other values", problem: $"The structural binding '{id.Name}' reads itself")); }
                     try { return new Structural(scope: lexical, visiting: visiting).Apply(expression: source!); } finally { visiting.Remove(item: source!); }
+                }
+                if (!id.Name.StartsWith(value: '`') &&
+                    !id.Name.StartsWith(value: '$') &&
+                    (QualifiedName.Parse(text: id.Name) is { IsQualified: true, IsWellFormed: true } path)) {
+                    ExpressionNode? target = null;
+
+                    if (scope.Locals.TryGetValue(key: path.Head, value: out var headLocal)) {
+                        target = PuckPrinter.ValueSyntax(value: headLocal);
+                    } else if (scope.TryGetExpression(path.Head, out var headSource, out var headLexical)) {
+                        if (!visiting.Add(item: headSource!)) { throw new SdfShadeException(code: "PUCK128", message: DiagnosticText.Compose(fix: "Define the binding from other values", problem: $"The structural binding '{id.Name}' reads itself")); }
+                        try { target = new Structural(scope: headLexical, visiting: visiting).Apply(expression: headSource!); } finally { visiting.Remove(item: headSource!); }
+                    }
+                    if (target is not null) {
+                        if (target is not (IdentifierExpressionNode or MemberAccessExpressionNode or IndexExpressionNode or CallExpressionNode or LiteralExpressionNode or ColorExpressionNode or ArrayExpressionNode or ObjectExpressionNode)) {
+                            target = target with { Parenthesized = true };
+                        }
+                        foreach (var segment in path.Segments.Skip(count: 1)) {
+                            target = new MemberAccessExpressionNode(Target: target, Member: segment, Offset: id.Offset, Length: id.Length, Line: id.Line, Column: id.Column);
+                        }
+                        return target;
+                    }
                 }
             }
             return base.RewriteExpression(expression: expression);

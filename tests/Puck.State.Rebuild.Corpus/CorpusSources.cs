@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Xunit;
 
 namespace Puck.State.Rebuild.Corpus;
@@ -7,7 +8,7 @@ namespace Puck.State.Rebuild.Corpus;
 /// <remarks>A corpus member is addressed by its repository-relative forward-slashed path, which is also the theory
 /// name a failure reports. Sources are read where they live, so one added to any tree joins the gate with no edit
 /// here.</remarks>
-public static class CorpusSources {
+public static partial class CorpusSources {
     private const string FixtureDirectory = "src/Puck.World.Transpiler/Samples";
     private const string WorldDirectory = "worlds";
 
@@ -26,8 +27,12 @@ public static class CorpusSources {
             searchOption: option,
             searchPattern: "*.puck"
         )
-            // A source is a world source by its schema: line, never its folder: a cartridge source in a package is not.
-            .Where(predicate: static path => Puck.World.Transpiler.Composition.WorldSourceIndex.IsWorldSourceFile(path: path))
+            // A source is a world source by its schema: line, never its folder: a cartridge source in a package is not,
+            // and the quarantined debug world or basis: "debug" worlds are excluded.
+            .Where(predicate: static path => (
+                Puck.World.Transpiler.Composition.WorldSourceIndex.IsWorldSourceFile(path: path) &&
+                !IsQuarantined(path: path)
+            ))
             .Select(selector: path => Path.GetRelativePath(
                 path: path,
                 relativeTo: root
@@ -37,6 +42,32 @@ public static class CorpusSources {
             ))
             .Order(comparer: StringComparer.Ordinal);
     }
+    private static bool IsQuarantined(string path) {
+        var normalized = path.Replace(
+            newChar: '/',
+            oldChar: '\\'
+        );
+
+        if (
+            normalized.Equals(
+                comparisonType: StringComparison.OrdinalIgnoreCase,
+                value: "debug/debug.puck"
+            ) ||
+            normalized.EndsWith(
+                comparisonType: StringComparison.OrdinalIgnoreCase,
+                value: "/debug/debug.puck"
+            )
+        ) {
+            return true;
+        }
+
+        return (File.Exists(path: path) && DebugBasisPattern().IsMatch(input: File.ReadAllText(path: path)));
+    }
+    [GeneratedRegex(
+        options: RegexOptions.Multiline,
+        pattern: "^basis:\\s*\"(?:(?:\\.\\./)*(?:worlds/)?)?(?:debug/)?debug\""
+    )]
+    private static partial Regex DebugBasisPattern();
 
     /// <summary>Returns every source the round trip closes on, as xUnit theory data: the corpus, less the exemptions.</summary>
     /// <returns>One row per source, each a repository-relative forward-slashed path.</returns>

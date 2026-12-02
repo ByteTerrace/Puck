@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Text.Json.Serialization;
+using Puck.Abstractions.Collections;
 using Puck.Abstractions.Documents;
 using Puck.Maths;
 
@@ -75,8 +76,13 @@ public sealed record StateAdvance(
     long PerSecondDenominator,
     [property: DocumentName(WorldNameKind.State, WorldNameRole.Names)]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? By = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<StateRatePiece>? Rate = null
+    IReadOnlyList<StateRatePiece>? Rate = null
 ) {
+    /// <summary>The shape of a nested advance's rate over its parent's phase: pieces of a polynomial, each starting
+    /// at a share of the parent's turn. Absent, the shape is one everywhere. Refused without <see cref="By"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<StateRatePiece>? Rate { get => field; init => field = OwnedLists.Freeze(items: value); } = OwnedLists.Freeze(items: Rate);
+
     /// <summary>The deepest chain of nested advances a read follows: a parent past it reads as unavailable, so its
     /// child holds its base.</summary>
     public const int MaxNestingDepth = 16;
@@ -108,6 +114,7 @@ public sealed record StateAdvance(
     /// <summary>Gets whether the advance runs on a parent row rather than the engine's seconds.</summary>
     [JsonIgnore]
     public bool IsNested => (By is not null);
+
     /// <summary>Returns the compiled shape of a nested advance's rate, or <see langword="null"/> for none: an advance with
     /// no <see cref="Rate"/>, or one whose pieces the validator would refuse, accumulates at its rate alone.</summary>
     /// <returns>The compiled shape, cached on first use.</returns>
@@ -127,7 +134,6 @@ public sealed record StateAdvance(
 
         return (degree + 1);
     }
-
     /// <summary>Compiles a rate shape's pieces into the periodic polynomial a nested advance integrates.</summary>
     /// <param name="pieces">The pieces, in order, or <see langword="null"/> for none.</param>
     /// <param name="shape">The compiled shape, or <see langword="null"/> when there are no pieces or they are
@@ -159,7 +165,7 @@ public sealed record StateAdvance(
                 return false;
             }
             if ((piece.Coefficients is not { Count: > 0 } coefficients) || (coefficients.Count > (MaxRateDegree + 1))) {
-                reason = $"rate[{index}].coefficients holds {piece.Coefficients?.Count ?? 0} coefficients; a piece holds from one to {MaxRateDegree + 1}, constant term first";
+                reason = $"rate[{index}].coefficients holds {(piece.Coefficients?.Count ?? 0)} coefficients; a piece holds from one to {(MaxRateDegree + 1)}, constant term first";
                 return false;
             }
 
@@ -187,7 +193,6 @@ public sealed record StateAdvance(
 
         return true;
     }
-
     /// <summary>Returns what the advance accumulates while its variable moves from one value to another: the rate times
     /// the shape's exact integral between them (the variable's own difference when there is no shape). The variable is
     /// the engine's seconds for an affine advance and the parent's exact value for a nested one; the result is in the
@@ -229,7 +234,7 @@ public sealed record StateAdvance(
     // read its root once per path, twice for every link; shared, each row is read once per distinct tick.
     private Rational ExactValueWith(StateRow row, long baseValue, ulong currentEngineTick, long epochEngineTick, IStateClockCells? cells, int depth, ref ClockReads? reads) {
         var scale = CarrierScale(kind: row.Kind);
-        var value = (new Rational(Numerator: baseValue, Denominator: scale) + ExactAccumulation(
+        var value = (new Rational(Denominator: scale, Numerator: baseValue) + ExactAccumulation(
             cells: cells,
             currentEngineTick: currentEngineTick,
             depth: depth,
@@ -237,15 +242,16 @@ public sealed record StateAdvance(
             reads: ref reads
         ));
 
-        if ((row.Min is { } lo) && (value < new Rational(Numerator: lo, Denominator: scale))) {
-            return new Rational(Numerator: lo, Denominator: scale);
+        if ((row.Min is { } lo) && (value < new Rational(Denominator: scale, Numerator: lo))) {
+            return new Rational(Denominator: scale, Numerator: lo);
         }
-        if ((row.Max is { } hi) && (value > new Rational(Numerator: hi, Denominator: scale))) {
-            return new Rational(Numerator: hi, Denominator: scale);
+        if ((row.Max is { } hi) && (value > new Rational(Denominator: scale, Numerator: hi))) {
+            return new Rational(Denominator: scale, Numerator: hi);
         }
 
         return value;
     }
+
     /// <summary>Returns the polynomial an advancing cell's exact value follows from an engine tick on, in the engine ticks
     /// elapsed since it: the base plus the accumulation, composed through every parent's own polynomial, valid until the
     /// cell or any parent crosses a piece of its shape, a whole turn the shape's piece is taken on, or its envelope. A
@@ -272,7 +278,7 @@ public sealed record StateAdvance(
 
         var epoch = ((ulong)Math.Max(val1: epochEngineTick, val2: 0L));
         var scale = CarrierScale(kind: row.Kind);
-        var stored = new Rational(Numerator: baseValue, Denominator: scale);
+        var stored = new Rational(Denominator: scale, Numerator: baseValue);
 
         if ((engineTick < epoch) || (PerSecondDenominator <= 0L)) { return false; }
 
@@ -281,7 +287,7 @@ public sealed record StateAdvance(
         if (!IsNested) {
             // The engine's seconds since the epoch, (engineTick - epoch + x) / TicksPerSecond, under the identity integral.
             var seconds = new RationalPolynomial(coefficients: [
-                new Rational(Numerator: (engineTick - epoch), Denominator: FixedTickConversion.TicksPerSecond),
+                new Rational(Denominator: FixedTickConversion.TicksPerSecond, Numerator: (engineTick - epoch)),
                 new Rational(Numerator: BigInteger.One, Denominator: FixedTickConversion.TicksPerSecond),
             ]);
 
@@ -308,7 +314,7 @@ public sealed record StateAdvance(
             if (!integral.Fits(maxBits: MaxCurveCoefficientBits, maxDegree: MaxCurveDegree) || (integral.ComposedDegree(inner: parent) > MaxCurveDegree)) {
                 return false;
             }
-            if (!BuildsOnThrough(parent: parent, engineTick: engineTick)) {
+            if (!BuildsOnThrough(engineTick: engineTick, parent: parent)) {
                 return false;
             }
             if (!TryReadExactClock(cells: cells, depth: (depth + 1), engineTick: epoch, row: By!, value: out var atEpoch) || !BuildsOn(value: atEpoch)) {
@@ -328,8 +334,8 @@ public sealed record StateAdvance(
 
         var now = curve.Evaluate(x: Rational.Zero);
 
-        return !(((row.Min is { } lo) && (now < new Rational(Numerator: lo, Denominator: scale))) ||
-            ((row.Max is { } hi) && (now > new Rational(Numerator: hi, Denominator: scale))));
+        return !(((row.Min is { } lo) && (now < new Rational(Denominator: scale, Numerator: lo))) ||
+            ((row.Max is { } hi) && (now > new Rational(Denominator: scale, Numerator: hi))));
     }
     /// <summary>Reads a document row's exact clock value through a cell source: an advancing slot's
     /// <see cref="ExactValue"/>, or any other numeric slot's stored value.</summary>
@@ -352,7 +358,7 @@ public sealed record StateAdvance(
         value = Rational.Zero;
 
         if (reads?.TryGet(engineTick: engineTick, row: row, value: out value) == true) { return true; }
-        if ((depth > MaxNestingDepth) || !cells.TryClockCell(row: row, cell: out var cell)) { return false; }
+        if ((depth > MaxNestingDepth) || !cells.TryClockCell(cell: out var cell, row: row)) { return false; }
 
         if (cell.Advance is not { } advance) {
             value = new Rational(Numerator: cell.Base, Denominator: CarrierScale(kind: cell.Row.Kind));
@@ -368,6 +374,7 @@ public sealed record StateAdvance(
 
         return true;
     }
+
     /// <summary>Reads the polynomial a document row's exact clock value follows from an engine tick on, through a cell
     /// source: an advancing slot's <see cref="TryValueCurve"/>, or any other numeric slot's stored value, which holds
     /// still.</summary>
@@ -384,7 +391,7 @@ public sealed record StateAdvance(
 
         curve = RationalPolynomial.Zero;
 
-        if ((depth > MaxNestingDepth) || !cells.TryClockCell(row: row, cell: out var cell)) { return false; }
+        if ((depth > MaxNestingDepth) || !cells.TryClockCell(cell: out var cell, row: row)) { return false; }
         if (cell.Advance is { } advance) {
             return advance.TryValueCurve(baseValue: cell.Base, cells: cells, curve: out curve, depth: depth, engineTick: engineTick, epochEngineTick: cell.EpochEngineTick, row: cell.Row);
         }
@@ -416,7 +423,7 @@ public sealed record StateAdvance(
         if (!IsNested) {
             return Accumulation(
                 from: Rational.Zero,
-                to: new Rational(Numerator: (currentEngineTick - epoch), Denominator: FixedTickConversion.TicksPerSecond)
+                to: new Rational(Denominator: FixedTickConversion.TicksPerSecond, Numerator: (currentEngineTick - epoch))
             );
         }
         if (
@@ -464,8 +471,8 @@ public sealed record StateAdvance(
             ExactAccumulation(cells: cells, currentEngineTick: currentEngineTick, depth: 0, epochEngineTick: epochEngineTick));
         var scale = CarrierScale(kind: row.Kind);
 
-        if (((row.Min is { } lo) && (exact < new Rational(Numerator: lo, Denominator: scale))) ||
-            ((row.Max is { } hi) && (exact > new Rational(Numerator: hi, Denominator: scale)))) {
+        if (((row.Min is { } lo) && (exact < new Rational(Denominator: scale, Numerator: lo))) ||
+            ((row.Max is { } hi) && (exact > new Rational(Denominator: scale, Numerator: hi)))) {
             return readTurn;
         }
 
@@ -557,7 +564,6 @@ public sealed record StateAdvance(
         // clamp and the rule-effect write's "could this move the cell" test from drifting apart.
         return row.ClampToEnvelope(value: baseValue.AddSaturating(right: delta));
     }
-
     /// <summary>Returns the first engine tick after <paramref name="currentEngineTick"/> at which
     /// <see cref="ComputeCurrentValue"/> answers differently, read off the accumulation's inverse
     /// (<see cref="CompiledDiscreteMeasure64.TryLowerBound"/>) in one step rather than by stepping the clock: the read
@@ -591,12 +597,12 @@ public sealed record StateAdvance(
 
         // The read value is the measure's amount over [0, elapsed), so it moves at the first boundary whose cumulative
         // amount passes the one reached now.
-        if (!compiled.IsValid || (elapsed > long.MaxValue) || !compiled.TryCumulative(index: (long)elapsed, cumulative: out var reached) || (reached == long.MaxValue) ||
-            !compiled.TryLowerBound(amount: (reached + 1L), index: out var next) || (next <= (long)elapsed) || (next < 0L)) {
+        if (!compiled.IsValid || (elapsed > long.MaxValue) || !compiled.TryCumulative(cumulative: out var reached, index: ((long)elapsed)) || (reached == long.MaxValue) ||
+            !compiled.TryLowerBound(amount: (reached + 1L), index: out var next) || (next <= ((long)elapsed)) || (next < 0L)) {
             return false;
         }
 
-        var candidate = (epoch + (ulong)next);
+        var candidate = (epoch + ((ulong)next));
 
         if (candidate <= currentEngineTick) {
             return false;
@@ -637,7 +643,7 @@ public sealed record StateAdvance(
         }
 
         if ((row.Kind != CellKind.Fixed) || (PerSecondNumerator == 0) || (currentEngineTick <= epoch) || (PerSecondNumerator == long.MinValue) ||
-            (PerSecondDenominator > (long)(ulong.MaxValue / FixedTickConversion.TicksPerSecond))) {
+            (PerSecondDenominator > ((long)(ulong.MaxValue / FixedTickConversion.TicksPerSecond)))) {
             return readTurn;
         }
 
@@ -652,7 +658,7 @@ public sealed record StateAdvance(
         var phase = FixedConicOrbit.Phase(elapsedTicks: elapsed, periodTicks: (((ulong)PerSecondDenominator) * FixedTickConversion.TicksPerSecond), turns: ((ulong)Math.Abs(value: PerSecondNumerator)));
         var baseTurn = (unchecked((ulong)baseValue) << (64 - FixedQ4816.FractionBitCount));
 
-        return unchecked((PerSecondNumerator < 0) ? (baseTurn - phase) : (baseTurn + phase));
+        return unchecked(((PerSecondNumerator < 0) ? (baseTurn - phase) : (baseTurn + phase)));
     }
 
     // |rate| · scale allocated over the elapsed engine ticks, as ⌊elapsed · |rate| · scale / (denominator ·
@@ -744,7 +750,6 @@ public sealed record StateAdvance(
     private ShapeCache? m_shape;
 
     private sealed record ShapeCache(IReadOnlyList<StateRatePiece>? Pieces, PeriodicPiecewisePolynomial? Shape);
-
     // The exact values one evaluation has read, by row and engine tick, so a chain of nested clocks reads each row once
     // per distinct tick it is asked about.
     private sealed class ClockReads {
@@ -753,7 +758,6 @@ public sealed record StateAdvance(
         public void Add(string row, ulong engineTick, Rational value) => m_values[(row, engineTick)] = value;
         public bool TryGet(string row, ulong engineTick, out Rational value) => m_values.TryGetValue(key: (row, engineTick), value: out value);
     }
-
     private sealed class CompiledMeasureCache(long PerSecondNumerator, long PerSecondDenominator) {
         private CompiledDiscreteMeasure64? m_fixed;
         private CompiledDiscreteMeasure64? m_integer;
@@ -792,8 +796,13 @@ public sealed record StateAdvance(
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record StateRatePiece(
     [property: DocumentText("an exact rational share of a turn")] string From,
-    [property: DocumentText("exact rational coefficients")] IReadOnlyList<string> Coefficients
+    IReadOnlyList<string> Coefficients
 ) {
+    /// <summary>The polynomial's exact coefficients in the parent's phase, constant term first, each spelled as
+    /// <see cref="From"/> is.</summary>
+    [DocumentText("exact rational coefficients")]
+    public IReadOnlyList<string> Coefficients { get => field; init => field = OwnedLists.Freeze(items: value)!; } = OwnedLists.Freeze(items: Coefficients)!;
+
     /// <summary>Tests equality by value: the start and every coefficient, in order.</summary>
     /// <param name="other">The other piece.</param>
     /// <returns><see langword="true"/> when both spell the same piece.</returns>
