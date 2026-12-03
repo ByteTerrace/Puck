@@ -2,9 +2,9 @@
 // provide. A library: set-controls.puck draws it in every world of the set, and controls.puck in the debug world.
 import "../standard/pad-kit"
 
-// Back to the debug world's stage from anywhere, a fall or a portal loop included; from a painting's world the seat
-// is carried home.
-let respawnSector = { id: "respawn", command: "body.pose", text: "spawn:stage", sources: null }
+// Back to where the seat boots (its world's `bodies.seatSpawns` point) from anywhere, a fall or a portal loop included;
+// from a painting's world the seat is carried home.
+let respawnSector = { id: "respawn", command: "body.pose", text: "home", sources: null }
 
 let setActRing = { id: "play-acts", label: "Act", entries: concat(actEntries, [respawnSector]) }
 let setRings = [setActRing]

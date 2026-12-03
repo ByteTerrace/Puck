@@ -48,7 +48,7 @@ public static class MeshCommand {
     private static Command AuditCommand() {
         var worldOption = new Option<string>(name: "--world") { Description = "The world document whose meshes to audit.", Required = true };
         var prototypeOption = new Option<string[]>(name: "--prototype") { AllowMultipleArgumentsPerToken = true, Description = "Audit these prototypes' groups, from bodies and static or animated placements; repeat it, or name several, to audit several in one run." };
-        var groupOption = new Option<string?>(name: "--group") { Description = "Audit only the groups whose label holds this text, as a group's heading prints it: a shape's name (podBand1-left), a slot (slot 6745) or a geometry hash (geometry=78f7d9d8), which singles out one tier's group where tiers share a label." };
+        var groupOption = new Option<string?>(name: "--group") { Description = "Audit only the groups whose label holds this text, as a group's heading prints it: a shape's name (podBand1-left), a slot (slot 6745), a shape key (shape=3c0a91e2), which every tier of a group shares, or a geometry key (geometry=78f7d9d8), the stored mesh's, which the World's bake-begun line and world.residency groups print alike for the same group at the same tier." };
         var cacheOption = new Option<string?>(name: "--cache-dir") { Description = "The device-cache root the World booted with (its --cache-dir); the meshes are its meshes subdirectory. Absent reads the per-user store (%LOCALAPPDATA%/Puck/meshes on Windows)." };
         var buildOption = new Option<string?>(name: "--build") { Description = "The directory of the World build whose bake stored the meshes (its Puck.World.dll's directory); the store keys each mesh by that build's bake identity. Absent uses this tool's own build." };
         var identityOption = new Option<string?>(name: "--identity") { Description = "The bake identity the meshes are stored under, as a report prints it (32 hex digits), in place of --build: a build since rebuilt keeps its stored meshes under the identity it had." };
@@ -64,7 +64,7 @@ public static class MeshCommand {
         var aimOption = new Option<string>(name: "--field-aim") { DefaultValueFactory = static _ => "local", Description = "How --field-levels converts a level's offset to field units to aim its contour: local, by each sample's own slope, or lattice, by the lattice's median slope. The oracle measures where either landed." };
 
         aimOption.AcceptOnlyFromAmong("local", "lattice");
-        var tierOption = CliOptions.Count(defaultValue: 0, description: $"The detail tier to plan every group at (SdfMeshTier: tier t's cell is {(1000f * SdfMeshTier.BaseCell):0.###} mm times two to the t), held to the rungs that change each group's mesh; zero is each group's finest, the geometry's own detail. With --cpu it bakes at that tier; without, it selects the stored tier.", minimum: 0, name: "--tier");
+        var tierOption = CliOptions.Count(defaultValue: 0, description: $"The detail tier to plan every group at (SdfMeshTier: tier t's cell is {(1000f * SdfMeshTier.BaseCell):0.###} mm times two to the t), held to the rungs that change each group's mesh. With --cpu it bakes at that tier, zero being each group's finest; without, it selects the stored tier, and zero (the default) reads each group at the finest tier the store holds it at, as the World baked it.", minimum: 0, name: "--tier");
         var eyeOption = new Option<string?>(name: "--eye") { Description = "Plan every group at the tier one eye here demands, x,y,z in world units (the coarsest tier whose cell stays under half a display pixel at the group's box), as a residency's bake plans it; in place of --tier." };
         var viewHeightOption = CliOptions.Count(defaultValue: 1080, description: "The display lines of the view at --eye, with a 60-degree vertical field.", minimum: 1, name: "--view-height");
         var command = new Command(
@@ -168,6 +168,11 @@ public static class MeshCommand {
         var farDistance = WorldRenderFarDistance.Resolve(defaults: definition.Render);
         var tier = TierPlan(eye: eye, scene: scene, tier: request.Tier, viewHeight: request.ViewHeight);
         var groups = scene.Plan(farDistance: farDistance, tier: tier);
+        var store = new SdfMeshStore(directory: meshes);
+        // A World stores each group at the tiers its demand asked, rarely its finest, so with no tier named each group is
+        // read at the finest tier the store holds it at: its geometry key is then the one the World's bake-begun line
+        // printed for it.
+        var unstored = (((request.Cpu) || (request.Tier > 0) || eye.HasValue) ? -1 : StoredTiers(farDistance: farDistance, groups: groups, identity: identity, scene: scene, store: store));
         var selected = groups.Where(predicate: group => Selected(group: group, request: request, scene: scene)).ToArray();
 
         // A pose of an operand's slot moves the cutter in the group's geometry: the group is planned again, keyed and baked
@@ -178,10 +183,10 @@ public static class MeshCommand {
             if (!ReferenceEquals(objA: posed, objB: scene)) {
                 scene = posed;
                 groups = scene.Plan(farDistance: farDistance, tier: tier);
+                if (unstored >= 0) { unstored = StoredTiers(farDistance: farDistance, groups: groups, identity: identity, scene: scene, store: store); }
                 selected = [.. groups.Where(predicate: group => Selected(group: group, request: request, scene: scene))];
             }
         }
-        var store = new SdfMeshStore(directory: meshes);
         var options = new SdfMeshAuditOptions { Clusters = Math.Max(val1: request.Top, val2: request.Worst), Level = request.Level };
         var results = new Outcome?[groups.Count];
         var evaluations = new Dictionary<int, long>();
@@ -206,6 +211,13 @@ public static class MeshCommand {
         var output = new StringBuilder();
 
         output.Append(provider: CultureInfo.InvariantCulture, handler: $"mesh audit: {CliPaths.ToDisplay(fullPath: fullPath)}, {considered} group(s) of {groups.Count}: {audited} audited, {(considered - stored)} with no stored mesh, {(stored - audited)} refused\n");
+        // What the plan counts, and why it is not a World's count: the rest scene stands one body per creation look, where a
+        // World's bake plans the bodies its scene has spawned, so their dynamic groups differ while the static, union and
+        // world groups are the same program's.
+        output.Append(provider: CultureInfo.InvariantCulture, handler: $"  plan: {groups.Count(predicate: static group => (!group.Dynamic && !group.IsWorld && (group.Instances == 1)))} static, {groups.Count(predicate: static group => (!group.Dynamic && !group.IsWorld && (group.Instances > 1)))} unions, {groups.Count(predicate: static group => group.Dynamic)} dynamic, {groups.Count(predicate: static group => group.IsWorld)} world; the rest scene stands {scene.Bodies.Count} bodies, one per creation look, where a World plans dynamic groups for the bodies it spawned\n");
+        output.Append(value: ((unstored >= 0)
+            ? string.Create(provider: CultureInfo.InvariantCulture, handler: $"  tiers: each group at the finest tier the store holds it at, {unstored} at no tier (planned at their finest)\n")
+            : string.Create(provider: CultureInfo.InvariantCulture, handler: $"  tiers: {(eye.HasValue ? "the tier the eye demands of each group" : ((request.Tier == 0) ? "each group's finest" : $"tier {request.Tier}, held to each group's rungs"))}\n")));
         if (request.Level > 0) { output.Append(provider: CultureInfo.InvariantCulture, handler: $"  rendered level {request.Level}, thresholds from level zero\n"); }
         output.Append(value: (request.Cpu
             ? string.Create(provider: CultureInfo.InvariantCulture, handler: $"  baked offline on the CPU through the field evaluator; levels: {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Runs)} run, {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Kept)} kept, {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Passes)} passes, {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Priced)} places priced, {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Quiet)} left out quiet, {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Tried)} collapses tried, {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Taken)} taken, {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Speculated)} places speculated, {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Redone)} redone, {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Listed)} samples listed, {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Measured)} measured\n")
@@ -329,18 +341,18 @@ public static class MeshCommand {
     }
 
     // Selection uses emission identity, not the presence of a body or a parsed display label. A group's text is the label
-    // its heading prints, geometry included, so one tier's group of a shape whose tiers share a label (the Moth's shins)
-    // is selected alone by its geometry hash.
+    // its heading prints, keys included, so a group is selected by its shape key at whatever tier it is read, and one
+    // tier's group alone by its geometry key.
     private static bool Selected(SdfMeshBakeGroup group, RestScene scene, AuditRequest request) {
         var owner = scene.Owner(group: group);
         var prototype = scene.Prototype(group: group);
 
         return (((request.Prototypes.Count == 0) || ((prototype is not null) && request.Prototypes.Contains(value: prototype, comparer: StringComparer.Ordinal)))
-            && ((request.Group is null) || MeshAuditLines.Label(geometry: group.Sealed.Hash, posed: false, prototype: prototype, scene: scene.Label(group: group, owner: owner)).Contains(value: request.Group, comparisonType: StringComparison.Ordinal)));
+            && ((request.Group is null) || MeshAuditLines.Label(group: group, posed: false, prototype: prototype, scene: scene.Label(group: group, owner: owner)).Contains(value: request.Group, comparisonType: StringComparison.Ordinal)));
     }
     // One group's audit: its stored mesh, or with baked its offline bake, measured against its field, or why it was not.
     private static Outcome Audit(SdfMeshBakeGroup group, RestScene scene, RestBody? owner, SdfMeshStore store, UInt128 identity, SdfMeshAuditOptions options, Dictionary<int, SdfMesh>? baked, IReadOnlyDictionary<int, Puck.SignedDistance.DynamicTransform> poses, SdfRefinementMap? refinement) {
-        var label = MeshAuditLines.Label(geometry: group.Sealed.Hash, posed: (poses.Count > 0), prototype: scene.Prototype(group: group), scene: scene.Label(group: group, owner: owner));
+        var label = MeshAuditLines.Label(group: group, posed: (poses.Count > 0), prototype: scene.Prototype(group: group), scene: scene.Label(group: group, owner: owner));
         var toWorld = scene.ToWorld(group: group);
 
         if (!SdfMeshAudit.TryEvaluator(field: out var field, program: SdfMeshAudit.Field(group: group, program: scene.Program, poses: poses), refusal: out var why)) {
@@ -619,6 +631,29 @@ public static class MeshCommand {
     private static string Point(Vector3 point) => string.Create(provider: CultureInfo.InvariantCulture, handler: $"({point.X:0.000}, {point.Y:0.000}, {point.Z:0.000})");
     private static string Direction(Vector3 direction) => string.Create(provider: CultureInfo.InvariantCulture, handler: $"({direction.X:0.00}, {direction.Y:0.00}, {direction.Z:0.00})");
 
+    // Plans each group of a finest-tier plan again, in place, at the finest tier the store holds a mesh of it at under the
+    // identity, rung by rung from the finest, and returns how many it holds at none; those are planned at their finest
+    // again. Only the tier moves, so each group keeps its place in the plan.
+    private static int StoredTiers(List<SdfMeshBakeGroup> groups, RestScene scene, float farDistance, SdfMeshStore store, UInt128 identity) {
+        var held = new HashSet<SdfMeshBakeGroup>(comparer: ReferenceEqualityComparer.Instance);
+        static SdfMeshBakeGroup Create(int selector, bool dynamic) => new(dynamic: dynamic, selector: selector);
+
+        for (var rung = 0; (rung <= SdfMeshTier.Last); rung++) {
+            foreach (var group in groups) {
+                if (store.Holds(geometry: group.Sealed, identity: identity)) { _ = held.Add(item: group); }
+            }
+            if (held.Count == groups.Count) { return 0; }
+
+            var next = (rung + 1);
+
+            if ((next > SdfMeshTier.Last) || (SdfMeshBakeGroup.Refresh(create: Create, farDistance: farDistance, groups: groups, program: scene.Program, sampled: scene.Program.Sampled, stale: group => (!held.Contains(item: group) && (next > group.Tier) && (next <= group.CoarsestTier)), tier: _ => next, transforms: scene.Transforms) == 0)) {
+                break;
+            }
+        }
+
+        _ = SdfMeshBakeGroup.Refresh(create: Create, farDistance: farDistance, groups: groups, program: scene.Program, sampled: scene.Program.Sampled, stale: group => !held.Contains(item: group), transforms: scene.Transforms);
+        return (groups.Count - held.Count);
+    }
     // The tier each group is planned at: one rung for every group, or the rung one eye demands at each group's box, as a
     // residency's bake plans it (SdfMeshPathBake) with a 60-degree view of the given height; the plan holds either to the
     // rungs that change the group's mesh.

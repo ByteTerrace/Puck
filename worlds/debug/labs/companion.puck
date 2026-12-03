@@ -24,7 +24,7 @@
 // readings that judge each part.
 
 schema: "puck.world.definition.v1"
-basis: "../stage"
+basis: "stage"
 documentId: "companion-lab"
 
 import "lab-standard"

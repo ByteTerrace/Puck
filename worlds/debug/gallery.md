@@ -1026,10 +1026,13 @@ landing with no tree is netted or railed.
 [`gallery/gallery.puck`](gallery/gallery.puck) is the debug world's composition:
 the building at `galleryFrame` with `galleryFloorsDebug`, imported by
 [`debug.puck`](debug.puck). [`gallery/root.puck`](gallery/root.puck) holds what
-a world booting the gallery alone adds (its seat's spawn, its population, its
-font and its placement policy), which `gallery-root.puck`, `gallery-shell.puck`,
-`gallery-half.puck` and `gallery-double.puck` expand with their own frame and
-floors.
+a world booting the gallery alone adds (the lawn it stands on, reaching 12 m past
+both forecourts and the north and east walls; its seats' spawn `forecourt` on
+the west forecourt facing the entrance, where the play wheel's Respawn returns;
+its population, its font and its placement policy), which `gallery-root.puck`,
+`gallery-shell.puck`, `gallery-half.puck` and `gallery-double.puck` expand with
+their own frame and floors over the debug set's settings
+([`set.puck`](set.puck)), with no inspection floor under them.
 
 ### One frame
 

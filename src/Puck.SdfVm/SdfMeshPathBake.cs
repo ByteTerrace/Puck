@@ -146,7 +146,7 @@ public readonly record struct SdfMeshBakeRequest(Vector3 Origin, Vector3 Cell, (
     }
 
     /// <summary>Gets the run of instances a static selector names, from the instance <c>-(Selector + 1)</c> on: the
-    /// instances of one rigid copy, which bake as one mesh (<see cref="SdfInstanceRange.BakesWithPrevious"/>). One for
+    /// instances of one rigid copy, which bake as one mesh (<see cref="SdfInstanceRange.BakeUnion"/>). One for
     /// every other selector.</summary>
     public int Instances { get; init; } = 1;
 
@@ -316,7 +316,7 @@ public enum SdfMeshBakeTicket {
 /// The baked-mesh path's bake of one residency's program: a mesh per bake group, sampled from the program on the GPU and
 /// contoured on the CPU, drawn in the frame's mesh draws by every view of the residency.
 /// <para>A group is the instances one rigid frame moves: every active instance riding one dynamic-transform slot, or one
-/// static copy, the run of static instances that bake with the first (<see cref="SdfInstanceRange.BakesWithPrevious"/>),
+/// static copy, the run of adjacent static instances of one bake union (<see cref="SdfInstanceRange.BakeUnion"/>),
 /// so shapes of one copy that share a face bake as their union. Each group's field is sampled through the frame's own
 /// interpreter (<c>sdf-mesh-bake.comp.hlsl</c>) with only its instances in the walk's mask, lattices taken in the groups'
 /// order into batches the residency's background GPU work dispatches (<see cref="TryTake(SdfProgram?, out SdfMeshBakeBatch?, long)"/>, <see cref="SdfGpuWork"/>),
@@ -461,6 +461,9 @@ public sealed partial class SdfMeshPathBake {
     // it under the gate reads it claimed, and pool work that reads it outside the gate takes a claim of its own
     // (ClaimProgram).
     private SdfProgram? m_program;
+    // The host's names for the instances of the latest prepared frame's program (SdfFrame.HostPickMap), which name a
+    // group by its first instance in the lines and listings that report it (NameOf); null for a host that names none.
+    private ISdfPickMap? m_picks;
     // The field m_program derives, counted: it moves when the bake adopts a program that does not share the held one's
     // field (SdfProgram.SharesField), and only then. A group's checkpoint keys name the field they were taken from by this
     // count (CheckpointKeys.Field), never by the program, so keys held by many groups pin no program's tables.
@@ -805,6 +808,7 @@ public sealed partial class SdfMeshPathBake {
             // The copies are indexed and the frame's inputs copied in before anything plans: a plan measures a shared
             // geometry where they stand (Tiers).
             m_farDistance = frame.FarDistance;
+            Volatile.Write(location: ref m_picks, value: frame.HostPickMap);
             ResumeReloads();
 
             var reindexed = !SameCopyLayout(frame: frame);
@@ -1715,7 +1719,7 @@ public sealed partial class SdfMeshPathBake {
                     + (((3L * mesh.TriangleCount) + (mesh.HasTriangleMaterials ? mesh.TriangleCount : 0)) * sizeof(uint)));
             }
 
-            return $"[sdf.mesh-bake] residency={Residency} groups={m_groups.Count} meshes={meshes} pending={m_groups.Count(predicate: static group => !group.Done)} dispatches={m_accounts.Dispatches} samples={m_accounts.Samples} windows={Interlocked.Read(location: ref m_accounts.Windows)}/{Interlocked.Read(location: ref m_accounts.WindowSamples)}/masks-reused:{Interlocked.Read(location: ref m_accounts.MasksReused)} dispatch-gpu={(Interlocked.Read(location: ref m_accounts.GpuMicroseconds) / 1e6):0.000}s loads-declined={Interlocked.Read(location: ref m_accounts.LoadsDeclined)} reloads-held={m_reloads.Count} discarded={m_accounts.Discarded} returned={m_accounts.Returned} taps={m_accounts.Taps} refined={m_accounts.RefinedCells} edges={m_accounts.CutEdges} softened={m_accounts.Softened} merged={m_accounts.Merged} loaded={m_accounts.Loaded} skinned={m_groups.Count(predicate: static group => (group.Mesh is { VertexMembers.IsEmpty: false }))} triangles={triangles} vertices={vertices} bytes={bytes} seconds={(m_reported ? m_seconds : m_clock.Elapsed.TotalSeconds):0.000} {m_accounts.DescribeCheckpoints()}";
+            return $"[sdf.mesh-bake] residency={Residency} groups={m_groups.Count} meshes={meshes} pending={m_groups.Count(predicate: static group => !group.Done)} dispatches={m_accounts.Dispatches} samples-dispatched={m_accounts.Samples} windows={Interlocked.Read(location: ref m_accounts.Windows)}/{Interlocked.Read(location: ref m_accounts.WindowSamples)}/masks-reused:{Interlocked.Read(location: ref m_accounts.MasksReused)} dispatch-gpu={(Interlocked.Read(location: ref m_accounts.GpuMicroseconds) / 1e6):0.000}s loads-declined={Interlocked.Read(location: ref m_accounts.LoadsDeclined)} reloads-held={m_reloads.Count} discarded={m_accounts.Discarded} returned={m_accounts.Returned} taps-dispatched={m_accounts.Taps} refined={m_accounts.RefinedCells} edges={m_accounts.CutEdges} softened={m_accounts.Softened} merged={m_accounts.Merged} loaded={m_accounts.Loaded} skinned={m_groups.Count(predicate: static group => (group.Mesh is { VertexMembers.IsEmpty: false }))} triangles={triangles} vertices={vertices} bytes={bytes} seconds={(m_reported ? m_seconds : m_clock.Elapsed.TotalSeconds):0.000} {m_accounts.DescribeCheckpoints()}";
         }
     }
 
@@ -2211,8 +2215,11 @@ public sealed partial class SdfMeshPathBake {
             : (group.Replaces is { } replaced) ? (group.FirstDetail ? "first-detail" : (group.Tier < replaced.Tier) ? "finer" : (group.Tier > replaced.Tier) ? "coarser" : "rebake")
             : "arrival");
 
-        SdfMeshBakeReport.BakeBegun(drawn: (group.Replaces?.Tier ?? -1), group: group, loadMissed: loadMissed, residency: Residency, why: why);
+        SdfMeshBakeReport.BakeBegun(drawn: (group.Replaces?.Tier ?? -1), group: group, loadMissed: loadMissed, name: NameOf(group: group, picks: Volatile.Read(location: ref m_picks)), residency: Residency, why: why);
     }
+    // The host's name for a group's first instance; null for the world group, which holds none, or a host naming nothing.
+    private static string? NameOf(SdfMeshBakeGroup group, ISdfPickMap? picks) =>
+        (((picks is not null) && (group.FirstInstance >= 0)) ? picks.Name(identity: SdfVisibility.IdentityOf(kind: SdfVisibilityKind.Sdf, source: ((uint)(group.FirstInstance + 1)))) : null);
     private bool Begin(Group group) {
         group.Allocator = Library.Allocator;
         group.TakeDemandBox();
@@ -2832,7 +2839,6 @@ public sealed partial class SdfMeshPathBake {
         return ((points.Length > 0) ? points : final.Sampled.GradientPoints());
     }
     private void ChooseCrossings(Group group, FinalLattice final) {
-        var refined = (final.Stage == FinalStage.Refinement);
         var started = SdfMeshBakeReport.StageStart.Now();
         var points = ChooseCrossingPoints(final: final);
 
@@ -2843,7 +2849,6 @@ public sealed partial class SdfMeshPathBake {
             group.Contouring = false;
             if (!GroupList.Holds(group: group)) { return; }
             final.Answered = 0;
-            if (refined) { m_accounts.RefinedCells += final.Sampled!.MeasuredCells; }
             // A refined lattice whose fine samples left no cell crossed has neither crossings nor gradients to answer:
             // it contours at once (to nothing), since a chunk of no points is no request.
             if (points.Length == 0) {
@@ -2863,6 +2868,7 @@ public sealed partial class SdfMeshPathBake {
         using var final = group.Final;
 
         group.DiagnosticCell = lattice.ContourCell;
+        group.RefinedCells = lattice.MeasuredCells;
         RefinementObserver?.Invoke(arg1: group.Selector, arg2: lattice.RefinementMap());
         SdfContour? contour = null;
         var started = SdfMeshBakeReport.StageStart.Now();
@@ -3271,6 +3277,8 @@ public sealed partial class SdfMeshPathBake {
         group.ReleaseMeshProducts();
         using (EnterGate(site: BakeGate.Land)) {
             m_accounts.Merged += merged;
+            m_accounts.RefinedCells += group.RefinedCells;
+            group.RefinedCells = 0;
             group.Contouring = false;
             group.Done = true;
             Draw(group: group, mesh: mesh);
@@ -3915,6 +3923,9 @@ public sealed partial class SdfMeshPathBake {
         public long PeakFloor { get; set; }
         // Whether a stage of the group threw (Fail), so no later program keeps it.
         public bool Failed { get; set; }
+        // The cells the final lattice the group last contoured measured at the fine spacing, which its landing adds to the
+        // bake's refined count and clears (PublishMesh).
+        public int RefinedCells { get; set; }
         // Whether the bake no longer plans the group (a later program replaced it, or its residency was released): the
         // pool drops its queued work. Written under the bake's gate, read under the pool's.
         public bool Retired {

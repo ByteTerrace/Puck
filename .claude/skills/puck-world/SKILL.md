@@ -110,9 +110,15 @@ a GPU leg under `puck lease gpu`.
 **The debug set's documents.** A boot shows the first authored `views` layout:
 the player module's `play` (the seat's chase camera), followed by the stage's
 inspection layouts (`three-quarter`, `front`, …) that `view.override layout
-<name>` selects. `stage.puck` holds the set's world settings (floor, sun, sky,
-air, gravity, bodies, spawn points, inspection cameras) and imports
-`player.puck`, which expands the standard player module
+<name>` selects. Three documents layer the set: `set.puck` holds its world
+settings (sun, sky, air, gravity, collision, bodies, pacing) and no ground,
+spawn point or camera; `labs/stage.puck` is the set on an 18 m inspection floor
+with its centre spawn `stage` and the inspection cameras, the basis every lab
+on a floor takes; `stage.puck` adds the debug world's hero studio over it. A
+world standing its own site (the gallery roots, the tree's lab) takes
+`set.puck` directly and names its seats' spawn (`bodies.seatSpawns`); the
+play wheel's Respawn returns a seat there (`body.pose home`). `set.puck`
+imports `player.puck`, which expands the standard player module
 (`worlds/standard/player/player.puck`, `player(avatar)`) with the Moth's
 contract (`avatars/moth/contract.puck`: her body and her suits, each a form with
 its kit tuning, camera offsets and granted actions). The player module owns the

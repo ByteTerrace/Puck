@@ -13,7 +13,7 @@
 // verbs.
 
 schema: "puck.world.definition.v1"
-basis: "../stage"
+basis: "stage"
 documentId: "lab-formation"
 
 import "../still-noon"

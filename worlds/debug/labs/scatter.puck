@@ -7,7 +7,7 @@
 //   5. Live sparse state-table (`scatter_state`) override support.
 
 schema: "puck.world.definition.v1"
-basis: "../stage"
+basis: "stage"
 documentId: "scatter"
 
 import "lab-standard"
@@ -306,13 +306,19 @@ placements {
   }
 }
 
+// Each place stands on the valley's floor south of its subject, facing it (yaw 0 faces -Z, toward the hill, the bowl,
+// the plateau and the stepping stones).
 spawnPoints [
   { id: "hero", position [0, 0.05, 6], yawDegrees: 0 }
-  { id: "slope-band", position [16, 6, -30], yawDegrees: 180 }
-  { id: "moisture-valley", position [-17, 1, -26], yawDegrees: 180 }
-  { id: "jitter-pad", position [10, 0.05, 5], yawDegrees: 180 }
-  { id: "far-plateau", position [148, 6.5, -26], yawDegrees: 180 }
+  { id: "slope-band", position [16, 0.05, -27], yawDegrees: 0 }
+  { id: "moisture-valley", position [-17, 0.05, -26], yawDegrees: 0 }
+  { id: "jitter-pad", position [10, 0.05, 6.5], yawDegrees: 0 }
+  { id: "far-plateau", position [148, 0.05, -24], yawDegrees: 0 }
 ]
+
+bodies {
+  seatSpawns [hero]
+}
 
 cameras [
   lookCamera("scatter-overview", [0, 14, 4], [10, 2, -40], 0.95)

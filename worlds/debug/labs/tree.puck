@@ -7,7 +7,7 @@
 // Its document id is `lab-tree`.
 
 schema: "puck.world.definition.v1"
-basis: "../stage"
+basis: "../set"
 documentId: "lab-tree"
 
 import "../day-alone"
@@ -41,6 +41,10 @@ let labTreeFloorReach = 16
 spawnPoints [
   { id: "hero", parent: gallery, position: treeWalkFloor(treeWalkApproach), yawDegrees: treeWalkStartYaw }
 ]
+
+bodies {
+  seatSpawns [hero]
+}
 
 routes [treeWalkRoute]
 
@@ -79,7 +83,7 @@ prototypes {
 galleryTree(frame: galleryFrame)
 galleryWonderRegisters()
 gallerySizeField(frame: galleryFrame, has: galleryModulesOf([galleryFloorOf(1, ["wonder"])]))
-galleryWonder(frame: galleryFrame)
+galleryWonder(frame: galleryFrame, aisle: false)
 
 placements {
   frameRoot(id: "gallery", frame: galleryFrame)

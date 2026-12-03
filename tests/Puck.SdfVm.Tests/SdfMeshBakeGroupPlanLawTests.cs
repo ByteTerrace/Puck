@@ -18,6 +18,29 @@ public sealed class SdfMeshBakeGroupPlanLawTests {
         (group.Selector, group.Sealed, group.Instances, group.FirstInstance, group.Glass, group.Low, group.High, string.Join(separator: ',', values: group.PoseRows));
 
     [Fact]
+    public void CopiesOfOneUnionShareAShapeWhateverTheirPaletteOrEmissionOrder() {
+        // One copy of two boxes at x = +-0.45 of one material: emitted left first with the palette's first id, or right
+        // first after another registration took that id.
+        static UInt128 Shape(bool leftFirst, int idsBefore) {
+            var builder = new SdfProgramBuilder();
+
+            for (var index = 0; (index < idsBefore); index++) { _ = builder.AddMaterial(new SdfMaterial(Albedo: Vector3.Zero)); }
+
+            var material = builder.AddMaterial(new SdfMaterial(Albedo: Vector3.One));
+
+            _ = builder.BeginBakeUnion();
+            foreach (var x in (leftFirst ? new[] { -0.45f, 0.45f } : [0.45f, -0.45f])) {
+                _ = builder.BeginInstance(new Vector3(x, 0f, 0f), 0.5f).ResetPoint().Translate(new Vector3(x, 0f, 0f)).Box(new Vector3(0.25f), 0f, material).EndInstance();
+            }
+            _ = builder.EndBakeUnion();
+
+            return Assert.Single(SdfMeshBakeGroup.Plan(builder.Build(), [], 50f, Create)).Shape;
+        }
+
+        Assert.Equal(Shape(leftFirst: true, idsBefore: 0), Shape(leftFirst: false, idsBefore: 4));
+    }
+
+    [Fact]
     public void GlyphEligibilityFollowsItsStaticDynamicOrWorldGroup() {
         var builder = new SdfProgramBuilder();
         var material = builder.AddMaterial(new SdfMaterial(Albedo: Vector3.One));

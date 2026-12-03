@@ -10,7 +10,7 @@
 // Read the answer with `world.state seatingReport`. `help seating` lists the verbs.
 
 schema: "puck.world.definition.v1"
-basis: "../stage"
+basis: "stage"
 documentId: "lab-seating"
 
 import "../still-noon"

@@ -9,7 +9,7 @@
 // exhibit of the catalog is one tap on the console's list away.
 
 schema: "puck.world.definition.v1"
-basis: "../stage"
+basis: "stage"
 documentId: "lab-shapes"
 
 // A clear, neutral midday that hardly moves.
@@ -48,9 +48,9 @@ let station = {
 let stations = [station]
 
 // The seat boots before the console; `gallery` is the entrance `gallery.go` names, and each exhibit has a spawn point
-// of its own at the same place.
+// of its own at the same place. The station stands on the stage's centre, so the stage's own spawn point there goes.
 spawnPoints: concat(
-  [displaySpawn("hero", station), displaySpawn("gallery", station)],
+  [displaySpawn("hero", station), displaySpawn("gallery", station), { id: "stage", $drop: true }],
   stationSpawns(stations)
 )
 

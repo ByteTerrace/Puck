@@ -7,7 +7,7 @@
 // Its document id is `lab-custody`.
 
 schema: "puck.world.definition.v1"
-basis: "../stage"
+basis: "stage"
 documentId: "lab-custody"
 
 import "../still-noon"
@@ -28,5 +28,9 @@ labFloor(halfX: 8, halfZ: 8)
 spawnPoints [
   { id: "hero", position [0, 0, 0], yawDegrees: 0 }
 ]
+
+bodies {
+  seatSpawns [hero]
+}
 
 commands [goCommand(help: "Poses a body at the lab's one place: hero, at the floor's middle.")]

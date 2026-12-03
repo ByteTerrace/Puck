@@ -137,6 +137,7 @@ half of these rules on every command, with no exemptions.
 | [`puck publish`](#puck-publishunsigned-release-source-trees) | writes an unsigned `puck.release.manifest.v1` release-source tree from one runtime identifier's built output. |
 | [`puck pull-request`](#puck-pull-requestautomatic-pr-formatting) | the formatting bot's two halves: `format` prepares a pull request's formatting artifact, and `submit-format` is CI's trusted applier. |
 | [`puck qualify`](#puck-qualifypackage-qualification) | qualifies a producer-built `Puck.World` package against a release profile: the functional canaries on the package's own World, then the stability matrix offscreen, each cell judged pass, fail or blocked. |
+| [`puck reach`](#puck-reachspawn-and-walk-reach) | checks offline that every seat spawn, spawn point and route point of a world stands on ground clear of solids, that the seats boot facing room to walk, and that every spawn point, route destination and route point is walked to, naming each one that is not with the gap. |
 | [`puck references`](#puck-referencessemantic-symbol-queries) | semantic symbol queries: references, implementers, overrides, derived types. |
 | [`puck registry`](#puck-registryworld-name-registry) | the world name registry `docs/world-name-registry.md`, generated from `WorldNameRegistry` over the document model and checked against it. |
 | [`puck scan`](#puck-scansource-sweep) | source sweep over the parsed tree: comments, comment smells, synchronization sites, clones, identity counters, exact cache keys, and a branch's duplicate techniques. |
@@ -4236,6 +4237,41 @@ the unsupported operation, including residual nonuniform `Scale`. Non-solid
 placements and unplaced prototypes need no contact representation. Acceptance
 does not imply render/contact parity: presentation-only facets remain omitted.
 
+## `puck reach`—spawn and walk reach
+
+`puck reach <world>... [--cell <metres>] [--limit <n>]` loads each world as a
+boot composes it and runs `WorldWalkReach.Check` (`Puck.World.Server`) over it:
+navigation surface domains laid over the ground the world's points stand on,
+baked against the world's static solids with the seat kit's own collider, its
+step height and the world's slope limit. Nothing boots and nothing moves. It
+reports one line a world (the seats walked from, how many targets were reached,
+the bands and cells baked, and the walking body's girth), then its findings by
+kind:
+
+- `embedded`: a seat spawn, spawn point or route pose or `go` point stands
+  inside a solid, even lifted a step.
+- `ungrounded`: one stands over no ground within its step (with the drop, or
+  nothing within 64 m).
+- `faces-wall`: a seat boots facing a wall within half a metre, at its feet and
+  at its middle (a table or console it stands at is no wall).
+- `faces-away`: a seat boots with every point the check walks to behind its
+  heading and nothing standing just before it.
+- `unreached`: a spawn point, a place a route walks to (a `go` place or
+  corridor, a crossing's `until`, a capture) or a walked route point lies where
+  no seat (or the route's previous point) walks, with the nearest ground reached
+  and how far across and up it lies.
+- `no-ground`: such a place holds no walkable ground at all.
+
+A finding is a claim to read, never a refusal: a point reached by climbing,
+flight, a lift or a crossing reads as unreached, and the walking body keeps its
+authored size, so a world whose size field shrinks or grows a body (a scaled
+gallery root, the tunnel's bores) reads its sized stretches as embedded or
+unreached. Solids that move (a lift car, a door leaf) are no static ground.
+`--cell` is the finest cell (0.25 m by default), doubled while the ground would
+take more cells than the check's ceiling; `--limit` caps the lines shown per
+kind (0 shows all). Exit codes: 0 no finding, 1 a finding or a world that did
+not load, 2 a usage error.
+
 ## `puck mesh audit`—baked-mesh audit
 
 `puck mesh audit --world <path>` measures every mesh the baked-mesh path stored
@@ -4247,6 +4283,19 @@ so the audit reads the meshes a World boot stored in its device cache
 plans its bake groups as the bake does (`SdfMeshBakeGroup.Plan`), and finds
 each group's mesh by its geometry under a bake identity. It never bakes and
 never writes the store, so it reads a store a running World owns.
+
+A World bakes each group at the tier its demand asks, not its finest, so with
+no `--tier`, `--eye` or `--cpu` the audit reads each group at the finest tier
+the store holds a mesh of it at, trying rung after rung from the finest. Each
+heading prints the group's keys as the bake prints them (`SdfMeshBakeGroup.Keys`):
+`shape=`, which every tier and pose of the group shares, then `geometry=`, the
+stored mesh's key, which the World's `bake-begun` line and `world.residency
+groups` print alike for the same group, then its `tier=`. A header line counts
+the plan's static, union, dynamic and world groups. The rest scene stands one
+body per creation look, while a World plans dynamic groups only for the bodies
+it has spawned, so the audit's group count differs from a World's bake by
+those dynamic groups; its static, union and world groups are the World's, and
+another line says how many groups the store holds at no tier.
 
 Its header also reads the rest scene's program as `mapCore` walks it: the
 segment directory's entries, how many a skip sphere bounds, how many carry a
@@ -4268,8 +4317,9 @@ these lines alone, with no bake.
 - `--prototype <id>...` keeps the groups of bodies wearing those creations
   (repeat it, or name several);
   `--group <text>` keeps the groups whose label holds the text, as a group's
-  heading prints it: a shape's name, or its `geometry=` hash, which singles
-  out one tier's group where several tiers share a label.
+  heading prints it: a shape's name, its `shape=` key, which matches the group
+  at whatever tier it is read, or its `geometry=` key, which singles out one
+  tier's group.
 - `--level <n>` audits the surface that forced render level draws (zero by
   default), clamped to each chunk's last available level. Only referenced
   vertices count. The error threshold and coverage lattice retain level zero's
@@ -4301,10 +4351,10 @@ these lines alone, with no bake.
   bake work.
 - `--tier <n>` plans every group at that detail tier (`SdfMeshTier`: tier
   `n`'s cell is 1 mm times two to the `n`), held to the rungs that change each
-  group's mesh; zero, the default, is each group's finest, the geometry's own
-  detail. With `--cpu` the bake refines no finer than the tier's cell;
-  without, the tier selects the stored mesh, since the tier is part of its
-  geometry. `--eye <x,y,z>` plans each group at the tier one eye there demands
+  group's mesh. With `--cpu` the bake refines no finer than the tier's cell,
+  zero being each group's finest, the geometry's own detail; without, the tier
+  selects the stored mesh, since the tier is part of its geometry, and zero, the
+  default, reads each group at the finest tier the store holds. `--eye <x,y,z>` plans each group at the tier one eye there demands
   (the coarsest whose cell stays under half a display pixel at the group's
   box), as a residency's bake plans it, with `--view-height <lines>` (1080 by
   default) at a 60-degree vertical field; it replaces `--tier`.

@@ -17,7 +17,7 @@
 //      disjoint-half union, and add/remove round-trip.
 
 schema: "puck.world.definition.v1"
-basis: "../stage"
+basis: "stage"
 documentId: "odds"
 
 import "lab-standard"
@@ -73,14 +73,19 @@ placements {
   }
 }
 
+// Each spawn faces the tables, which stand north of it (yaw 0 faces -Z).
 spawnPoints [
-  { id: "hero", position [0, 0, 2.2], yawDegrees: 180 }
-  { id: "odds", position [0, 0, 2.2], yawDegrees: 180 }
-  { id: "dice", position [-3.6, 0, -0.8], yawDegrees: 180 }
-  { id: "deck", position [-1.2, 0, -0.8], yawDegrees: 180 }
-  { id: "search", position [1.2, 0, -0.8], yawDegrees: 180 }
-  { id: "fingerprint", position [3.6, 0, -0.8], yawDegrees: 180 }
+  { id: "hero", position [0, 0, 2.2], yawDegrees: 0 }
+  { id: "odds", position [0, 0, 2.2], yawDegrees: 0 }
+  { id: "dice", position [-3.6, 0, -0.8], yawDegrees: 0 }
+  { id: "deck", position [-1.2, 0, -0.8], yawDegrees: 0 }
+  { id: "search", position [1.2, 0, -0.8], yawDegrees: 0 }
+  { id: "fingerprint", position [3.6, 0, -0.8], yawDegrees: 0 }
 ]
+
+bodies {
+  seatSpawns [hero]
+}
 
 state {
   lattices [

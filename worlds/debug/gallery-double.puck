@@ -5,7 +5,7 @@
 // gallery-half.puck stands it at half its size. Boot it with `--world worlds/debug/gallery-double.puck`.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
+basis: "set"
 documentId: "gallery-double"
 
 import "day-alone"

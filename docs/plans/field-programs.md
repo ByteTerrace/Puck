@@ -253,8 +253,11 @@ in kernel speed, which this plan already settled.
   (`SdfStructuralKey`, the core the shade compiler interns through too), rewrites the emission to its canonical
   form, and generates the schedule from it: hard-union segments of one unbound material sorted by key, a bake
   union's members (`SdfProgramBuilder.BeginBakeUnion`, membership rather than a flag on the next instance) placed
-  as the least ordering by key that keeps every non-commuting pair in source order, exact identities elided and a
-  zero blend radius hardened. A group's checkpoint and sample keys read only its own geometry, palette and pose
+  as the least ordering by key that keeps every non-commuting pair in source order, an instance standing apart
+  between members moved past the later ones it commutes with, exact identities elided and a zero blend radius
+  hardened. Two instances commute only when both hold one material, the same, and read no binding, so no rewrite
+  changes which material wins a tie, and the sort keys leave out the palette's material ids, so copies whose
+  palettes number the material differently order alike. A group's checkpoint and sample keys read only its own geometry, palette and pose
   rows, never the packed field, the program's step scale or the place a static run stands at
   (`SdfMeshPathBake.Checkpoints.cs`), so an edit keys again only the groups that read what it changed. Field reuse
   compares the graph's root (`SdfProgram.FieldKey`). Still spelled by emission: a group's detail, text runs and

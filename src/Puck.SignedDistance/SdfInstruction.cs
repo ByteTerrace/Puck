@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Numerics;
 
 namespace Puck.SignedDistance;
@@ -21,4 +22,20 @@ public readonly record struct SdfInstruction(
     Vector4 Data0,
     Vector4 Data1,
     bool Detail = false
-);
+) {
+    /// <summary>Returns the instruction as one line of text: its op; for a shape its shape type, blend and material, for a
+    /// scope's pop its blend, and its shape, blend and material lanes where an op of any other kind sets one; then both data
+    /// vectors, each number written so it reads back to the same value, and <c>detail</c> for a detail shape. Two
+    /// instructions that print alike are equal, so two listings of a program diff to the rows that differ.</summary>
+    /// <returns>The line.</returns>
+    public string Describe() {
+        var lanes = Op switch {
+            SdfOp.ShapeBlend => string.Create(provider: CultureInfo.InvariantCulture, handler: $" {(SdfShapeType)Shape} {(SdfBlendOp)Blend} material={Material}"),
+            SdfOp.PopField when ((Shape | Material) == 0u) => $" {(SdfBlendOp)Blend}",
+            SdfOp.PopField => string.Create(provider: CultureInfo.InvariantCulture, handler: $" {(SdfBlendOp)Blend} shape={Shape} material={Material}"),
+            _ => (((Shape | Blend | Material) == 0u) ? string.Empty : string.Create(provider: CultureInfo.InvariantCulture, handler: $" shape={Shape} blend={Blend} material={Material}")),
+        };
+
+        return string.Create(provider: CultureInfo.InvariantCulture, handler: $"{Op}{lanes} ({Data0.X}, {Data0.Y}, {Data0.Z}, {Data0.W}) ({Data1.X}, {Data1.Y}, {Data1.Z}, {Data1.W}){(Detail ? " detail" : string.Empty)}");
+    }
+}
