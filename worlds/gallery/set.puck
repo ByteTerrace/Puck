@@ -6,7 +6,6 @@
 // stage (labs/stage.puck) is this set on an 18 m inspection floor, seating the Moth, with the inspection cameras round
 // her; a world that stands its own site, such as the gallery (gallery/root.puck) and the tree's lab, or seats another
 // character, such as the avatar lab's home, is built on the set directly.
-schema: "puck.world.definition.v1"
 import "../standard/inputs"
 import "../standard/quality"
 import "../standard/styles"
