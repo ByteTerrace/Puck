@@ -70,7 +70,7 @@ public sealed partial class SdfWorldPasses {
         ? null
         : ((tables.SkyEnvironmentDemand && (tables.SkyEnvironmentFor(frame: packageFrame) is { Tainted: true }))
             ? "the sky environment, projected from a panorama screen's external image"
-            : ((!frame.DisableScreenLights && (tables.ScreenEmissionFor(frame: packageFrame) is { Tainted: true }))
+            : ((tables.ScreenEmissionFor(frame: packageFrame) is { Tainted: true })
                 ? "the screen emission the screen lights read, reduced from a screen's external image"
                 : null)));
     // Names the first read a render bound with external content the capture gate did not fill, or null when none.

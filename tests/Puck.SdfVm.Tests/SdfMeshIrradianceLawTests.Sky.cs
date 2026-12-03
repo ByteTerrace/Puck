@@ -111,7 +111,7 @@ public sealed partial class SdfMeshIrradianceLawTests {
         var first = Frame() with {
             ConvergesLighting = true,
             IndirectGains = gains,
-            IndirectLightingGrid = (grid ? new SdfIndirectLightingGrid(DirectionDegrees: 0f, Radiance: (1f / 64f)) : default),
+            IndirectLightingGrid = (grid ? new SdfIndirectLightingGrid(DirectionDegrees: 0f, Radiance: (1f / 64f), Openings: 0f) : default),
             IndirectSources = gains.Sources,
             Lights = new SdfLights(),
             Sky = UniformSky(color: new Vector3(value: 1000f)),

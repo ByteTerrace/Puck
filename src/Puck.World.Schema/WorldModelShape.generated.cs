@@ -6210,6 +6210,7 @@ public static partial class WorldModelShape {
             [
                 M("directionDegrees", typeof(global::System.Nullable<global::System.Single>), typeof(global::Puck.World.WorldRenderIndirectLightingGrid), "DirectionDegrees", Read | Write, static value => ((global::Puck.World.WorldRenderIndirectLightingGrid)value).DirectionDegrees),
                 M("radiance", typeof(global::System.Nullable<global::System.Single>), typeof(global::Puck.World.WorldRenderIndirectLightingGrid), "Radiance", Read | Write, static value => ((global::Puck.World.WorldRenderIndirectLightingGrid)value).Radiance),
+                M("openings", typeof(global::System.Nullable<global::System.Single>), typeof(global::Puck.World.WorldRenderIndirectLightingGrid), "Openings", Read | Write, static value => ((global::Puck.World.WorldRenderIndirectLightingGrid)value).Openings),
             ],
             []),
         T(typeof(global::Puck.World.WorldRenderIndirectSources), true, JsonTypeInfoKind.Object, null,

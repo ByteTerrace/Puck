@@ -223,7 +223,7 @@ public sealed partial class SdfMeshIrradianceLawTests {
         var frame = Frame() with {
             Sky = sky, Lights = new SdfLights(), IndirectGains = gains, IndirectSources = gains.Sources,
             ConvergesLighting = true, IndirectBounces = 0,
-            IndirectLightingGrid = grid ? new SdfIndirectLightingGrid(1, 0.125f) : default,
+            IndirectLightingGrid = grid ? new SdfIndirectLightingGrid(DirectionDegrees: 1f, Radiance: 0.125f, Openings: 0f) : default,
         };
         var volume = Volume();
         // Exercise production capture invalidation independently of volume tracing.

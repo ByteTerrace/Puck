@@ -584,7 +584,15 @@ read again is refilled and republished whole.
   `E = L·P·cos / (d² + P/π)` windowed at its range, as a screen's face lights
   (`AddEmitters`, `sdfProbeEmitters`, shared by the relight and the camera
   sample); the bounce of that light reaches other probes through the probes
-  about their hits. The rows carry the patches after the lights
+  about their hits. An opening (a window or portal, `SdfScreenFace.Opening`)
+  lights only this way: it is no face light, and each bound, uncarried opening is
+  one more patch (`SdfWorldTables.OpeningLights`), whose radiance is its
+  picture's mean read back from the screens' reduction
+  (`SdfSkyEnvironmentRecorder`'s `screen-means` copy), snapped on the
+  `openings` grid and times the screens gain under the screens source
+  (`SdfMeshIrradiance.OpeningEmitters`). Its patches join the local key, so a
+  picture whose mean crosses a grid line relights the probes it reaches without
+  starting an epoch. The rows carry the patches after the lights
   (`SdfMeshProbeRelight.EmitterRows`, their count in the epoch row's fourth
   lane), and `RelightRays` prices one ray a patch in range. A group whose
   shapes emit traces what it draws, never its floor, so its patches are its
@@ -1004,7 +1012,8 @@ relight reads it, and it moved past the bound authored for it.
   its zero.
 - **Each read value is measured on the authored grid**
   (`render.indirect.lightingGrid`, `SdfIndirectLightingGrid`): a direction on
-  `directionDegrees`, a colour, a weight and a sky texel on `radiance`. The grid
+  `directionDegrees`, a colour, a weight and a sky texel on `radiance`, an
+  opening's picture mean on `openings`. The grid
   is stateless, a function of the current frame and never of the last capture,
   so a drain stays a function of the scene, the windows and the captured values.
   Steady motion then recaptures when it crosses a grid line, a few times a

@@ -149,10 +149,6 @@ float3 worldPointLightPosition(SdfLight light) {
 float3 sdfLightPlace(SdfLight light) {
     return (sdfLightPositional(light.Kind) ? worldPointLightPosition(light) : light.Direction);
 }
-// Whether the frame's screen lights are off (SdfFrame.DisableScreenLights), which every face light reads as dark.
-bool worldScreenLightsDisabled() {
-    return (passGroup.disableScreenLights != 0u);
-}
 // The screen slot a face light's luminance is read from (SdfLight.Face: SpotOffset, a whole number).
 uint sdfFaceSlot(SdfLight light) {
     return (uint)light.SpotOffset;
@@ -173,14 +169,14 @@ float sdfEmissionAdaptationGain(float luminance, float exposure, float adaptatio
 }
 // A face light's luminance in nits, the face's mean as the screens' emission pass reduced it (sdfScreenLights), under the
 // gain the face's own picture shows at (sdfEmissionAdaptationGain over its peak, the state row's luminance, and its display
-// row's adaptation), so the light a display casts keeps its picture's proportion to it under every exposure: zero while
-// screen lights are off, past the slots, and for a slot that shows no bound source and is no emitter face (the state
+// row's adaptation), so the light a display casts keeps its picture's proportion to it under every exposure: zero past
+// the slots, and for a slot that shows no bound source and is no emitter face (the state
 // row's bound flag and face, SdfWorldTables.SetScreenBound and WriteEmitterState), since a source binds and unbinds
 // without moving the lighting a tile stands on, and the reduction keeps an unbound slot's last mean until it runs again.
 float3 sdfFaceLight(SdfLight light) {
     uint slot = sdfFaceSlot(light);
 
-    if (worldScreenLightsDisabled() || (slot >= SDF_MAX_SCREEN_SURFACES)) {
+    if (slot >= SDF_MAX_SCREEN_SURFACES) {
         return float3(0.0, 0.0, 0.0);
     }
 
