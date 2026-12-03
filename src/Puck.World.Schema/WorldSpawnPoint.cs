@@ -124,20 +124,27 @@ public sealed record WorldRowAssignment(
 /// <param name="Position">The world-space position.</param>
 /// <param name="YawDegrees">Yaw in degrees.</param>
 public readonly record struct WorldSeatSpawnPose(DocumentVector3 Position, float YawDegrees = 0f);
-/// <summary>Where remote players arrive. Each arrival takes an anchor by its peer index, then the first point of the
-/// golden sunflower about that anchor that no standing body is within <see cref="Spacing"/> of and that a body of the seat
-/// kit stands on (clear of every solid, over walkable ground within the kit's step and snap), so any number of arrivals
+/// <summary>Which body a remote player (a visitor, by connection or by crossing) takes and where it arrives. It takes
+/// the first free body of <see cref="Bodies"/>, then an anchor by its peer index, then the first point of the golden
+/// sunflower about that anchor that no standing body is within <see cref="Spacing"/> of and that a body of the seat kit
+/// stands on (clear of every solid, over walkable ground within the kit's step and snap), so any number of arrivals
 /// spreads out from the anchor rather than stacking on it, and none lands in a wall or over a drop. The search is
 /// bounded: when no point qualifies the admission is refused by name, never placed at the anchor.</summary>
 /// <param name="Spawns">The spawn points arrivals anchor at, cycled by peer index, each arrival facing its anchor's yaw;
 /// absent anchors at the seats' spawns (<c>bodies.seatSpawns</c>, or <c>bodies.seatPose</c>).</param>
 /// <param name="Spacing">The least distance, in metres, between an arrival's foot and any standing body's, strictly
 /// positive; absent keeps the seat kit's own width, the widest its collider stands about its foot.</param>
+/// <param name="Bodies">The body indices a visitor takes, in the order it takes them, each a distinct peer body within
+/// the capacity, at least <c>bodies.networkPlayers</c> of them; they are held for visitors alone, so no census stand-in,
+/// inhabitant, companion or autonomous traveler takes one. A world that keys a pool by the bodies its players hold (a
+/// torch or a handheld each) names them, so every visitor holds a body the pool serves. Absent, a visitor takes the
+/// lowest free peer body and no body is held for visitors.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WorldArrivals(
     [property: DocumentName(WorldNameKind.SpawnPoint, WorldNameRole.Names)]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Spawns = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Spacing = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Spacing = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<int>? Bodies = null
 );
 
 /// <summary>The deterministic pose compiled from one authored spawn point.</summary>

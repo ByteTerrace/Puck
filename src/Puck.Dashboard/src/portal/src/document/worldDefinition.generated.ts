@@ -6571,6 +6571,10 @@ export type WorldArrivals = {
    * The least distance, in metres, between an arrival's foot and any standing body's, strictly positive; absent keeps the seat kit's own width, the widest its collider stands about its foot.
    */
   spacing?: number | null;
+  /**
+   * The body indices a visitor takes, in the order it takes them, each a distinct peer body within the capacity, at least bodies.networkPlayers of them; they are held for visitors alone, so no census stand-in, inhabitant, companion or autonomous traveler takes one. A world that keys a pool by the bodies its players hold (a torch or a handheld each) names them, so every visitor holds a body the pool serves. Absent, a visitor takes the lowest free peer body and no body is held for visitors.
+   */
+  bodies?: number[] | null;
 };
 
 export type WorldAttention = "Unobserved" | "Glimpsed" | "Watched" | "Occupied";
