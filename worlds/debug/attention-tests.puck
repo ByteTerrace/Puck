@@ -23,7 +23,13 @@ destinations [
 
 state {
   world [
-    { name: "day", kind: "Fixed", value: "0", advance { perSecondNumerator: 1, perSecondDenominator: 1440 }, follows { destination: "watched" } }
+    {
+      name: "day"
+      kind: "Fixed"
+      value: "0"
+      advance { perSecondNumerator: 1, perSecondDenominator: 1440 }
+      follows { destination: "watched" }
+    }
     { name: "steps", kind: "Int", value: 0, follows { destination: "watched" } }
     { name: "rang", kind: "Int", value: 0, follows { destination: "watched" } }
   ]

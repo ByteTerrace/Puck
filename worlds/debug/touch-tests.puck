@@ -49,14 +49,46 @@ bindingOverlays [{
 
 state {
   world {
-    row { name: "taps", kind: Int, value: 0 }
-    row { name: "tapX", kind: Fixed, value: "0" }
-    row { name: "tapY", kind: Fixed, value: "0" }
-    row { name: "tapDevice", kind: Int, value: 0 }
-    row { name: "tapContact", kind: Int, value: 0 }
-    row { name: "tapSeat", kind: Int, value: 0 }
-    row { name: "cancels", kind: Int, value: 0 }
-    row { name: "fingerTaps", kind: Int, value: 0 }
+    row {
+      name: "taps"
+      kind: Int
+      value: 0
+    }
+    row {
+      name: "tapX"
+      kind: Fixed
+      value: "0"
+    }
+    row {
+      name: "tapY"
+      kind: Fixed
+      value: "0"
+    }
+    row {
+      name: "tapDevice"
+      kind: Int
+      value: 0
+    }
+    row {
+      name: "tapContact"
+      kind: Int
+      value: 0
+    }
+    row {
+      name: "tapSeat"
+      kind: Int
+      value: 0
+    }
+    row {
+      name: "cancels"
+      kind: Int
+      value: 0
+    }
+    row {
+      name: "fingerTaps"
+      kind: Int
+      value: 0
+    }
   }
 }
 
