@@ -4,7 +4,7 @@ namespace Puck.SdfVm;
 /// header, then each level's table and reverse map, laid out for one volume layout and one set of tables. Immutable; a
 /// commit keys the device's masks again only when its tables are another instance, and an equal rebuild keeps the
 /// instance (<see cref="Reuse"/>).</summary>
-internal sealed class SdfMeshProbeLightTables {
+public sealed class SdfMeshProbeLightTables {
     private SdfMeshProbeLightTables(uint[] words, int slots, int totalWords) {
         Words = words;
         Slots = slots;

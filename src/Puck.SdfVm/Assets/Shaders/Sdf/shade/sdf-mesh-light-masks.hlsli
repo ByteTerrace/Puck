@@ -1,8 +1,8 @@
 // The irradiance volume's occluded-light masks as the World set's readers see them (SdfMeshProbeLightMasks,
 // sdfMeshIrradianceLights): each level keys its probes' traced lights to a compact table, and a slot's mask has a bit
 // set for each table light its probe traced and found occluded. A light the probe did not trace, or the table does not
-// hold, reads visible, as an unlisted light always has. Only a kernel whose interface holds the World group's tables
-// includes this; the probe kernels read lists, never masks. KEEP IN SYNC with passes/sdf-probe-lights.comp.hlsl.
+// hold, reads visible, as an unlisted light always has. Only a kernel that binds sdfMeshIrradianceLights (the World group's
+// tables, or SdfMeshIrradianceGatherDeviceLawTests' own) includes this; the probe kernels read lists, never masks. KEEP IN SYNC with passes/sdf-probe-lights.hlsli.
 #ifndef SHADE_SDF_MESH_LIGHT_MASKS_HLSLI
 #define SHADE_SDF_MESH_LIGHT_MASKS_HLSLI
 #include "sdf-mesh-irradiance.hlsli"

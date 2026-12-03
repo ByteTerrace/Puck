@@ -65,7 +65,7 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     }
     uint record = output + SDF_PROBE_RELIGHT_OUTPUT_WORDS;
     // The traced-light list stays in the output alone: the commit scatters it into the table's list plane, and the mask
-    // kernel keys it to the level's light table (sdf-probe-lights.comp.hlsl).
+    // kernel keys it to the level's light table (sdfProbeLightsKey, sdf-probe-lights.hlsli).
     for (uint w = lane; w < SDF_MESH_IRRADIANCE_LIGHT_WORDS; w += SDF_PROBE_GROUP_SIZE) {
         uint packed = 0u;
         for (uint slice = 0; slice < SDF_PROBE_RELIGHT_SLICES; slice++) {

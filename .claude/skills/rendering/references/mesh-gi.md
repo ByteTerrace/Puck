@@ -882,7 +882,7 @@ read again is refilled and republished whole.
   found it occluded; an unkeyed or untraced light reads visible. A mask is read
   only under the map it was written with: a batch whose tables differ from the
   keyed ones uploads the keyed words and rebuilds every slot's mask from the list
-  plane (`sdf-probe-lights.comp`) in the commit's submission, before any later
+  plane (`sdfProbeLightsKey`, `passes/sdf-probe-lights.hlsli`) in the commit's submission, before any later
   reader. A grown mask buffer is bound only when the job that keyed it
   completes; until then each commit writes its slots into the bound one too, and
   no background job is taken between that bind and its upload
