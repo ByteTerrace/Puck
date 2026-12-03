@@ -172,8 +172,8 @@ public static partial class CreationCanonicalizer {
     }
     private static void ValidatePaletteShading(PaletteEntryDocument entry, List<DocumentValidationError> errors, int index) {
         Shade(entry.Shade, $"palette[{index}].shade");
-        for (var choice = 0; (choice < (entry.ToonSelect?.Cases?.Count ?? 0)); choice++) {
-            Shade(entry.ToonSelect!.Cases[choice]?.Shade, $"palette[{index}].toonSelect.cases[{choice}].shade");
+        for (var choice = 0; (choice < (entry.StyleSelect?.Cases?.Count ?? 0)); choice++) {
+            Shade(entry.StyleSelect!.Cases[choice]?.Shade, $"palette[{index}].styleSelect.cases[{choice}].shade");
         }
         ValidateUnitRange(
             value: entry.Wrap,
@@ -208,8 +208,8 @@ public static partial class CreationCanonicalizer {
         }
         Color(entry.Fill, "fill");
         Color(entry.Bleed, "bleed");
-        foreach (var refusal in (entry.ToonSelect?.Refusals(path: $"palette[{index}].toonSelect") ?? [])) {
-            errors.Add(item: new(Message: $"{refusal}.", Path: $"palette[{index}].toonSelect"));
+        foreach (var refusal in (entry.StyleSelect?.Refusals(path: $"palette[{index}].styleSelect") ?? [])) {
+            errors.Add(item: new(Message: $"{refusal}.", Path: $"palette[{index}].styleSelect"));
         }
 
         void Color(string? value, string name) {

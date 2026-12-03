@@ -1343,6 +1343,10 @@ public static class WorldBootComposition {
         var seatBindings = new WorldSeatBindings(definition: worldSource.Definition);
 
         services.AddSingleton(implementationInstance: seatBindings);
+        services.AddSingleton<IAlwaysActiveInputBindings>(new TerminalInputBindings(slot => {
+            seatBindings.GetRoutedState(slot, out var definition, out _);
+            return definition.PlayerDefaults.ConsoleToggle;
+        }));
         // The authoritative core registers in every shape; the GPU host, render root, overlays, audio device,
         // screens/machines, gamepads, and editor register only when presentation is composed. WorldPostBuildWiring
         // holds the shared every-shape wiring that runs once the container is built.
@@ -1807,12 +1811,19 @@ public static class WorldBootComposition {
                 diagnostics: static message => Console.Error.WriteLine(value: message)
             ));
             services.AddSingleton<IInputArbiter>(implementationFactory: static sp => new InputArbiter(manager: sp.GetRequiredService<GamepadManager>()));
-            services.AddSingleton<ISnapshotInputCapture>(implementationFactory: static sp => new GamepadSnapshotInputCapture(
-                arbiter: sp.GetRequiredService<IInputArbiter>(),
-                router: sp.GetRequiredService<InputRouter>(),
-                clock: sp.GetRequiredService<IInputClock>(),
-                isActiveFor: sp.GetRequiredService<IInputFocus>().IsActiveFor
-            ));
+            services.AddSingleton<ISnapshotInputCapture>(implementationFactory: static sp => {
+                var roster = sp.GetRequiredService<PlayerRoster>();
+                var bindings = sp.GetRequiredService<WorldSeatBindings>();
+                var presentation = new WorldGamepadPresentation(roster, bindings, sp.GetRequiredService<GamepadManager>());
+                return new GamepadSnapshotInputCapture(
+                    arbiter: sp.GetRequiredService<IInputArbiter>(),
+                    router: sp.GetRequiredService<InputRouter>(),
+                    clock: sp.GetRequiredService<IInputClock>(),
+                    isActiveFor: sp.GetRequiredService<IInputFocus>().IsActiveFor,
+                    shapeStick: presentation.ShapeStick,
+                    refreshIndicator: presentation.RefreshIndicator
+                );
+            });
             services.AddHostedService<GamepadHostedService>();
         }
 

@@ -142,19 +142,14 @@ public sealed class WorldHudSpeechLawTests {
         }
         var set = new WorldVoiceSampleSet(
             Name: "test",
-            A: "a.wav",
-            E: "e.wav",
-            I: "i.wav",
-            O: "o.wav",
-            U: "u.wav",
-            Consonant: "b.wav",
-            PlaybackRateThousandths: 1500,
-            AHash: pins['a'],
-            EHash: pins['e'],
-            IHash: pins['i'],
-            OHash: pins['o'],
-            UHash: pins['u'],
-            ConsonantHash: pins['b']
+            Syllables: [
+                new("a.wav", "a", pins['a']),
+                new("e.wav", "e", pins['e']),
+                new("i.wav", "iy", pins['i']),
+                new("o.wav", "o", pins['o']),
+                new("u.wav", "u", pins['u']),
+                new("b.wav", Hash: pins['b'])
+            ]
         );
         File.WriteAllText(
             path: Path.Combine(path1: directory, path2: "set.json"),
@@ -176,7 +171,8 @@ public sealed class WorldHudSpeechLawTests {
         var voice = Voice with { Hash = manifestPin, PatchId = null, SampleSet = "set.json" };
 
         Assert.True(condition: WorldVoiceSampleLoader.TryLoad(scratch.RootPath, "set.json", out var bank, out var rate, out var error, hash: manifestPin), userMessage: error);
-        Assert.Equal(6, bank.Length);
+        Assert.True(bank!.TryGet(new System.Text.Rune('A'), false, out var sample));
+        Assert.NotEmpty(sample);
         Assert.Equal(actual: rate, expected: 1500);
         Assert.True(condition: WorldTextSpeechFactory.TryCreate(definition: definition, error: out error, source: out var first, text: "Ae, b!", voice: voice), userMessage: error);
         Assert.True(condition: WorldTextSpeechFactory.TryCreate(definition: definition, error: out error, source: out var second, text: "Ae, b!", voice: voice), userMessage: error);

@@ -351,7 +351,7 @@ public sealed class SteamController : IGamepadParser, IRumbleParser, ILedParser,
             Buttons: buttons,
             Gyro: gyro,
             IsMotionSample: !repeated,
-            LeftStick: SteamControllerInput.Deadzone(stick: (leftStickRaw / StickRange)),
+            LeftStick: SteamControllerInput.NormalizeStick(stick: (leftStickRaw / StickRange)),
             LeftTrigger: GamepadNormalization.NormalizeTrigger(
                 raw: report[(dataStart + LeftTriggerOffset)],
                 threshold: TriggerThreshold,

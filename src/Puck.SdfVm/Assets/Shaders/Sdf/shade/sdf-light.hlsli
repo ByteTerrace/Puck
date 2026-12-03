@@ -14,7 +14,7 @@
 #include "../frame/sdf-work.hlsli"
 #include "sdf-mesh-irradiance.hlsli"
 #include "sdf-mesh-light-masks.hlsli"
-#include "sdf-toon.hlsli"
+#include "sdf-style.hlsli"
 
 // The share of the probes about a surface that see a traced light (sdfMeshLightVisibility). The views pass reads it
 // from its pixel's probe slot (sdfViewsLightVisibility, sdf-views-probes.hlsli), which the probe lookup resolved from the

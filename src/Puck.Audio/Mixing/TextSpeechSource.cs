@@ -1,3 +1,4 @@
+using Puck.Abstractions.Text;
 using System.Text;
 using Puck.Maths;
 
@@ -5,14 +6,18 @@ namespace Puck.Audio.Mixing;
 
 /// <summary>One character's sample-frame interval. A rest has no synth trigger.</summary>
 public readonly record struct SpeechSyllable(int Character, long StartFrame, int Frames, bool Rest);
-/// <summary>Animalese-style text voiced by <see cref="VoiceSynth"/> or six authored PCM syllables. The audio pull advances an integer frame
+/// <summary>The cadence and optional filter frequencies for one group of characters.</summary>
+public readonly record struct SpeechPhoneme(int Slots = 1, bool Rest = false, int FirstHz = 0, int SecondHz = 0, int OnsetHz = 0);
+
+/// <summary>Text voiced by <see cref="VoiceSynth"/> or authored PCM syllables. The audio pull advances an integer frame
 /// clock; neither the schedule nor the noise seeds depend on presentation cadence or utterance history.</summary>
 public sealed class TextSpeechSource : IAudioBlockSource {
     private readonly VoicePatch m_patch;
     private readonly int m_pitch;
     private readonly int m_formant;
     private readonly ulong m_seed;
-    private readonly short[][]? m_samples;
+    private readonly RuneGroupMap<short[]>? m_samples;
+    private readonly RuneGroupMap<SpeechPhoneme>? m_sounds;
     private readonly long m_sampleStep;
 
     private short[]? m_sample;
@@ -27,8 +32,8 @@ public sealed class TextSpeechSource : IAudioBlockSource {
 
     /// <summary>Builds the complete text-derived schedule. Cadence uses the existing 240 Hz audio tick.</summary>
     public TextSpeechSource(string text, VoicePatch patch, int cadenceTicks, int pitchThousandths = 1000,
-        int formantThousandths = 1000, int paceThousandths = 1000, short[][]? samples = null,
-        int sampleRateThousandths = 1500) {
+        int formantThousandths = 1000, int paceThousandths = 1000, RuneGroupMap<short[]>? samples = null,
+        int sampleRateThousandths = 1500, RuneGroupMap<SpeechPhoneme>? sounds = null) {
         ArgumentNullException.ThrowIfNull(text);
         ArgumentOutOfRangeException.ThrowIfLessThan(cadenceTicks, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(cadenceTicks, 240);
@@ -36,10 +41,8 @@ public sealed class TextSpeechSource : IAudioBlockSource {
         CheckScale(value: formantThousandths);
         CheckScale(value: paceThousandths);
         CheckScale(value: sampleRateThousandths);
-        if ((samples is not null) && ((samples.Length != 6) || samples.Any(predicate: sample => ((sample is null) || (sample.Length == 0))))) {
-            throw new ArgumentException(message: "A sample bank needs six nonempty syllables (A, E, I, O, U, consonant).", paramName: nameof(samples));
-        }
         m_samples = samples;
+        m_sounds = sounds;
         m_sampleStep = (((long)pitchThousandths) * sampleRateThousandths);
         m_patch = patch;
         m_pitch = pitchThousandths;
@@ -50,11 +53,17 @@ public sealed class TextSpeechSource : IAudioBlockSource {
         var frame = 0L;
 
         foreach (var rune in text.EnumerateRunes()) {
-            var rest = !Rune.IsLetterOrDigit(value: rune);
-            var slots = rune.Value switch { '.' or '!' or '?' or '\n' => 3, ',' or ';' or ':' => 2, _ => 1 };
-
-            schedule.Add(item: new SpeechSyllable(rune.Value, frame, (cadence * slots), rest));
-            frame += (cadence * slots);
+            var word = Rune.IsLetterOrDigit(rune);
+            var hasSound = TrySound(rune, word, out var sound);
+            var rest = hasSound ? sound.Rest
+                : m_samples is { } bank ? !bank.TryGet(rune, word, out _) : !word;
+            if (hasSound) {
+                ArgumentOutOfRangeException.ThrowIfLessThan(sound.Slots, 1);
+                ArgumentOutOfRangeException.ThrowIfGreaterThan(sound.Slots, 240);
+            }
+            var frames = cadence * (hasSound ? sound.Slots : 1);
+            schedule.Add(new SpeechSyllable(rune.Value, frame, frames, rest));
+            frame += frames;
         }
         Schedule = schedule.AsReadOnly();
         TotalFrames = frame;
@@ -71,31 +80,30 @@ public sealed class TextSpeechSource : IAudioBlockSource {
         ArgumentOutOfRangeException.ThrowIfLessThan(value, 250);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(value, 4000);
     }
+    private bool TrySound(Rune rune, bool word, out SpeechPhoneme sound) {
+        sound = default;
+        return m_sounds?.TryGet(rune, word, out sound) == true;
+    }
+
     private void Start(SpeechSyllable syllable, int ordinal) {
         m_sample = null;
         if (syllable.Rest) {
             return;
         }
-        var letter = Rune.ToLowerInvariant(value: new Rune(value: syllable.Character)).Value;
-
-        if (m_samples is not null) {
-            var index = letter switch { 'a' => 0, 'e' => 1, 'i' or 'y' => 2, 'o' => 3, 'u' => 4, _ => 5 };
-
-            m_sample = m_samples[index];
+        var rune = new Rune(syllable.Character);
+        var word = Rune.IsLetterOrDigit(rune);
+        if (m_samples is { } bank) {
+            if (!bank.TryGet(rune, word, out var sample) || sample.Length == 0) {
+                return;
+            }
+            m_sample = sample;
             m_sampleFrame = 0;
             m_sampleDuration = ((int)Math.Min(val1: ((syllable.Frames * 3L) / 4),
-                val2: (m_sample.Length * 1_000_000L).CeilingDivide(divisor: m_sampleStep)));
+                val2: (sample.Length * 1_000_000L).CeilingDivide(divisor: m_sampleStep)));
             return;
         }
 
-        var (first, second) = letter switch {
-            'a' => (700, 1220),
-            'e' => (500, 1900),
-            'i' or 'y' => (300, 2300),
-            'o' => (500, 900),
-            'u' => (350, 750),
-            _ => (500, 1500),
-        };
+        _ = TrySound(rune, word, out var sound);
         var duration = ((syllable.Frames * 3) / 4);
         var release = Math.Min(val1: m_patch.ReleaseFrames, val2: (duration / 4));
         var patch = m_patch with {
@@ -104,25 +112,29 @@ public sealed class TextSpeechSource : IAudioBlockSource {
             DecayFrames = Math.Min(val1: m_patch.DecayFrames, val2: (duration / 4)),
             DurationFrames = (duration - release),
             ReleaseFrames = release,
-            FilterMode = VoiceFilterMode.BandPass,
-            FilterDampingQ16 = 12000,
         };
-        // f ~= 2*pi*fc/fs. Limit the formant below fs/6, the existing Chamberlin filter's stable band.
-        var firstPatch = patch with { FilterCoefficientQ16 = Coefficient(frequency: first) };
-        var secondPatch = patch with { FilterCoefficientQ16 = Coefficient(frequency: second) };
         var seed = m_seed ^ ((ulong)ordinal);
-
-        m_synth.Trigger(firstPatch, seed, 20000);
-        m_synth.Trigger(secondPatch, seed, 12000);
-        if (letter is not ('a' or 'e' or 'i' or 'o' or 'u' or 'y')) {
+        if ((sound.FirstHz == 0) && (sound.SecondHz == 0)) {
+            m_synth.Trigger(patch, seed, 32000);
+        } else {
+            var filter = patch with { FilterMode = VoiceFilterMode.BandPass, FilterDampingQ16 = 12000 };
+            if (sound.FirstHz != 0) {
+                m_synth.Trigger(filter with { FilterCoefficientQ16 = Coefficient(sound.FirstHz) }, seed, 20000);
+            }
+            if (sound.SecondHz != 0) {
+                m_synth.Trigger(filter with { FilterCoefficientQ16 = Coefficient(sound.SecondHz) }, seed, 12000);
+            }
+        }
+        if (sound.OnsetHz != 0) {
             var onset = patch with {
+                FilterDampingQ16 = 12000,
                 Oscillator = SynthOscillator.Noise,
                 FilterMode = VoiceFilterMode.HighPass,
                 DurationFrames = Math.Min(val1: 384, val2: (duration / 4)),
                 AttackFrames = 0,
                 DecayFrames = 0,
                 ReleaseFrames = Math.Min(val1: 96, val2: (duration / 8)),
-                FilterCoefficientQ16 = Coefficient(frequency: 1500),
+                FilterCoefficientQ16 = Coefficient(frequency: sound.OnsetHz),
             };
 
             m_synth.Trigger(onset, seed, 8000);

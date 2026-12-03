@@ -129,6 +129,9 @@ theme {
       minHeight: 40
       iconSize: 24
       railWidth: 2
+      holdMs: 3000
+      okLabel: "OK"
+      errorLabel: "ER"
     }
     hud {
       trackAlpha: 0.7
