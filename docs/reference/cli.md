@@ -158,7 +158,7 @@ The table follows the root listing: every verb once, in the same order.
 An installed provider extension adds its own verbs after `puck artifacts`, which
 the table does not list: the Azure provider (`Puck.Cli.Azure`) adds
 [`puck azure`](../development/ci.md#azure-production-deployment), which builds,
-deploys, publishes and verifies Puck's Azure production from the repository root.
+deploys, publishes and verifies Puck's Azure production from anywhere in the checkout.
 
 This project is a **first-class member of `Puck.slnx`** and joins the full root build regime (warnings-as-errors,
 analyzers, code-metric ceilings, doc generation, committed `packages.lock.json`).
@@ -3295,14 +3295,15 @@ puck benchmark compare <baseline report.json or directory> <candidate report.jso
   `frameBar`: 2560 by 1440 on the RTX 4070, 1920 by 1080 on the RTX 2060) unless `--width` and `--height` both name a
   size; `--profile <name>` names the profile whose bar applies. The World refuses a boot whose adapter no profile with a
   bar matches, naming the profiles that author one.
-- **Topology and seats.** `--remote local` stages a delta over the world's entry beside it (its own namespace, a
+- **Topology and seats.** `--remote local` composes a delta over the world's entry into the run directory (`remote/world/`, with the documents the
+  world's references reach, as `puck test` stages its worlds; nothing is written beside the entry) with its own namespace, a
   wildcard arrival row admitting one remote player, and a row pinning the authority's federation key under its namespace and one pinning the
-  client's own key under the client's subject, the namespace joined to `-client`), boots it as a listening authority headless, boots the measured World
+  client's own key under the client's subject (the namespace joined to `-client`), boots it as a listening authority headless, boots the measured World
   with `--connect` to it, `--authority-namespace` naming the namespace the staged authority proves and
   `--federation-subject` naming the client's own, so the two sides never share a namespace (`world.benchmark topology`
   reads them as `authority` and `own`), and waits on `world.benchmark topology`
   until the seat's body is delivered by the remote authority; a reservation the authority refuses ends the wait at once
-  with its line, and the staged document is removed when the leg ends. `--remote issued` stages the same authority
+  with its line. The delta as authored stays in the run directory as `pair.delta.json`. `--remote issued` stages the same authority
   without the key row and runs it with an issuer (`--issuer-config-file`, a fresh root and one `puck.accounts`
   account), and the measured World signs in through it with `--authentication-config-file` and holds no key the
   document pins, as a hosted world's player does. `--remote <ip:port>` connects to an authority already listening,
@@ -4269,7 +4270,9 @@ kind:
 - `embedded`: a seat spawn, spawn point or route pose or `go` point stands
   inside a solid, even lifted a step.
 - `ungrounded`: one stands over no ground within its step (with the drop, or
-  nothing within 64 m).
+  nothing within 64 m), or over ground too steep to rest on. The check is
+  `FixedContactProbe.Stand`, the one a remote player's arrival point must also
+  pass.
 - `faces-wall`: a seat boots facing a wall within half a metre, at its feet and
   at its middle (a table or console it stands at is no wall).
 - `faces-away`: a seat boots with every point the check walks to behind its
@@ -4792,8 +4795,11 @@ Beside every world document it writes, `compile` writes that document's
 composed where the source sits and drawn for the `boot` instance under the CLI's
 machine catalog, and prints one `Compiled world '<path>'` line. A document that
 does not parse and draw as a world on its own, such as a module fragment, has no
-compiled world: `compile` prints one `No compiled world for '<path>'` line
-naming why and still succeeds. A `.world.json` path compiles to its compiled
+compiled world: `compile` prints one `Module fragment '<path>' declares no world`
+line and still succeeds, since a module fragment (a document with no `schema` and
+no `basis`) imports what it lacks from its importer. A document that declares a
+world and does not draw is refused, with one `No compiled world for '<path>'`
+line naming why. A `.world.json` path compiles to its compiled
 world alone, beside the document or at `--output` (a `.puckb` path, or a document
 path it sits beside); `--watch` and `--update-assets` refuse one. A `--tree`
 run resolves every document name under `<root>` before it writes anything, by

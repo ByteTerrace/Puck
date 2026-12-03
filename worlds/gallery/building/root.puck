@@ -15,7 +15,7 @@
 //                                    standard's `visitorAdmissionRow` (../../standard/visitors.puck)
 //
 // The building keys what it lends each player (level 1's handhelds) by the standard's `playerBodies(players)`, so a
-// world that admits visitors declares the standard's `visitorBodies(seats, players)` as its `bodies.visitorBodies`.
+// world that admits visitors declares the standard's `visitorBodies(seats, players)` as its `bodies.arrivals.bodies`.
 //
 // The world also imports the documents the building's modules read (building.puck's header: the standard's place, size
 // and fir-fiber) and, while level 2 stands the game stations, declares the chess vocabularies (../game-stations.puck).

@@ -1077,7 +1077,7 @@ reach of a plate or door (`region(placement)`, its reach a region placement,
 prices a rule about a dozen players at the whole population.
 
 **Attacks it closes.** A visitor is a member of `$players` in whichever slot
-admission placed it (`WorldPopulation.TryAdmitRemotePeer`: one of `bodies.visitorBodies`, or the lowest free peer body),
+admission placed it (`WorldPopulation.TryAdmitRemotePeer`: one of `bodies.arrivals.bodies`, or the lowest free peer body),
 so every press and toggle answers every player, where a range of literal body
 indices answers only the slots it names. A press in a place is judged for the
 bodies in reach, so a crowd elsewhere costs nothing. The order is the body index

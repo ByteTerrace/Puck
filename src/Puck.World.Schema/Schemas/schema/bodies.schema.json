@@ -151,14 +151,48 @@
         "null"
       ]
     },
-    "visitorBodies": {
+    "arrivals": {
       "type": [
-        "array",
+        "object",
         "null"
       ],
-      "items": {
-        "type": "integer"
-      }
+      "properties": {
+        "spawns": {
+          "description": "The spawn points arrivals anchor at, cycled by peer index, each arrival facing its anchor\u0027s yaw; absent anchors at the seats\u0027 spawns (bodies.seatSpawns, or bodies.seatPose).",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "default": null
+        },
+        "spacing": {
+          "description": "The least distance, in metres, between an arrival\u0027s foot and any standing body\u0027s, strictly positive; absent keeps the seat kit\u0027s own width, the widest its collider stands about its foot.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
+        },
+        "bodies": {
+          "description": "The body indices a visitor takes, in the order it takes them, each a distinct peer body within the capacity, at least bodies.networkPlayers of them; they are held for visitors alone, so no census stand-in, inhabitant, companion or autonomous traveler takes one. A world that keys a pool by the bodies its players hold (a torch or a handheld each) names them, so every visitor holds a body the pool serves. Absent, a visitor takes the lowest free peer body and no body is held for visitors.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer"
+          },
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "title": "WorldArrivals"
     }
   },
   "additionalProperties": false,

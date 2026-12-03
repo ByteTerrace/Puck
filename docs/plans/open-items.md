@@ -299,7 +299,7 @@ its own body capacity and admits up to `officialVisitors` networked visitors
 through the standard visitor row, each granted Control over the toybox decks
 by screen name, its handhelds' screens, the shape displays' consoles and the
 game stations' tables (`galleryVisitorControls`). A visitor takes one of the
-bodies its rentals and torches serve (`bodies.visitorBodies`). The release
+bodies its rentals and torches serve (`bodies.arrivals.bodies`). The release
 builds, caches and hosts it. Still owed are the runs that show it plays as it
 reads: a headless boot, four seats in process, four seats joined to a hosted
 authority, a visitor engaging a toybox screen by name, and a visitor renting a
@@ -5734,7 +5734,8 @@ memo owns the design and the stages; this packet holds what a stage does not.
   neighbours, references) beside the delta, not beside the basis, so a delta
   over the debug world written anywhere but the debug world's own folder is
   refused for the moon neighbour it cannot find. The benchmark's remote pair
-  stages its delta beside the entry for that reason and removes it after.
+  composes its delta into the run directory through `WorldStaging.TryStageReaching`
+  (the staging `puck test` uses), which stages the documents the references reach.
   Resolve a basis's references beside the basis (`WorldDefinitionFileSource`'s
   basis composition), as its file fields already are.
 - [high] `world.wait bakes` and `world.wait residency` never settle while the

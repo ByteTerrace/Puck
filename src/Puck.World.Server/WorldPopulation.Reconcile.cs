@@ -701,7 +701,7 @@ public sealed partial class WorldPopulation {
         return clamped;
     }
     // A slot the census may occupy: no inhabitant, human, transferred authority or held body owns it, and it is not held
-    // for visitors unless a stand-in already stands there (a live edit of bodies.visitorBodies moves no body; the census
+    // for visitors unless a stand-in already stands there (a live edit of bodies.arrivals.bodies moves no body; the census
     // retires that stand-in as it would any other, and the slot then stays a visitor's).
     private bool IsCensusSlot<TSlots>(TSlots slots, int index) where TSlots : struct, ISlots => (
         (HoldsFor(index: index, remoteHuman: false) || slots.IsActive(index: index)) &&

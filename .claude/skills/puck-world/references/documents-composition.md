@@ -328,6 +328,22 @@ document's own body or an import) declares a spawn point, that layer must also s
 world's own `hero` never silently loses to the basis's `stage`. `puck reach` checks where the seats then stand
 ([cli](../../../../docs/reference/cli.md#puck-reachspawn-and-walk-reach)).
 
+**Where remote players arrive.** `bodies.arrivals` (`WorldArrivals`) places a remote human, while `bodies.distribution`
+places only world-simulated bodies. Its `bodies` are the body indices a visitor takes, in order and held for visitors
+alone (absent: the lowest free peer body; [session lifecycle](session-lifecycle.md) holds the contract). Its `spawns`
+are anchors cycled by peer index (absent: the seats' spawns), and its
+`spacing` is the clearance kept between arrivals' feet (absent: the seat kit's own width, `FixedColliderBounds.Girth`).
+`WorldPopulation.TryChooseArrival` takes the first `LowDiscrepancy.GoldenSunflower` point about the anchor that is clear
+of standing bodies (no foot within the spacing, through `FixedSweepGrid`) and standable. Standable is
+`FixedContactProbe.Stand` over the world's contact field with the seat kit's volumes: the body lifted its kit's step
+height clears every solid, ground lies below it no deeper than the kit's ground snap or step height plus the contact
+skin, and the body lowered onto it rests on walkable ground the field proves (the check `puck reach` makes of a spawn).
+A point blocked by a solid is skipped like an occupied one, and a world with no contact field or a seat kit with no
+collider has no solid to test. A solid can block any number of points, so the search ends within 144 points (eight
+spacings from the anchor) plus seven per standing body; past it the admission is refused by name with the anchor and the
+counts of occupied and blocked points, never placed at the anchor. It reads only authority state, so a replayed
+admission lands where the live one did.
+
 `WorldDefinitionFileSource.TryComposeChainBytes` returns the content pin with the composed bytes. It folds each
 distinct document's SHA-256 digest once, starting with the root, then its basis, then its imports in authored
 order. A flat document's pin hashes its own bytes directly. `world.save`

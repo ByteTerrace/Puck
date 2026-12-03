@@ -1417,28 +1417,6 @@ public static partial class WorldDefinitionValidator {
             errors.Add(item: "bodies.seatActivation[0] must be 'eager' — the session's first seat cannot start on-demand.");
         }
     }
-    // A visitor body is a peer body (never a local seat's, never past the capacity), named once, and the list holds a
-    // body for every visitor the networkPlayers cap admits, so the cap, not the list, is what turns a visitor away.
-    private static void ValidateVisitorBodies(WorldBodiesDefaults population, List<string> errors) {
-        if (population.VisitorBodies is not { } bodies) {
-            return;
-        }
-
-        var named = new HashSet<int>(capacity: bodies.Count);
-
-        for (var index = 0; (index < bodies.Count); index++) {
-            var body = bodies[index];
-
-            if ((body < population.LocalSeats) || (body >= population.Capacity)) {
-                errors.Add(item: $"bodies.visitorBodies[{index}] {body} is outside {population.LocalSeats}..{(population.Capacity - 1)}: a visitor body is a peer body past the local seats, within the capacity.");
-            } else if (!named.Add(item: body)) {
-                errors.Add(item: $"bodies.visitorBodies[{index}] names body {body} again.");
-            }
-        }
-        if (bodies.Count < population.NetworkPlayers) {
-            errors.Add(item: $"bodies.visitorBodies names {bodies.Count} bodies, fewer than the {population.NetworkPlayers} visitors bodies.networkPlayers admits.");
-        }
-    }
     private static void ValidateSeatSpawns(IReadOnlyList<string> seatSpawns, HashSet<string> spawnPointIds, int localSeats, List<string> errors, WorldSeatSpawnPose? pose) {
         if (pose is { } authored) {
             if ((seatSpawns.Count != 0) || !VectorFunctions.IsFinite(vector: authored.Position) || !float.IsFinite(f: authored.YawDegrees)) {
@@ -1461,6 +1439,43 @@ public static partial class WorldDefinitionValidator {
                 !spawnPointIds.Contains(item: seatSpawns[index])
             ) {
                 errors.Add(item: $"bodies.seatSpawns[{index}] '{seatSpawns[index]}' names no spawn point.");
+            }
+        }
+    }
+    private static void ValidateArrivals(WorldBodiesDefaults population, HashSet<string> spawnPointIds, List<string> errors) {
+        if (population.Arrivals is not { } arrivals) {
+            return;
+        }
+        if ((arrivals.Spacing is { } spacing) && (!float.IsFinite(f: spacing) || (spacing <= 0f))) {
+            errors.Add(item: $"bodies.arrivals.spacing {spacing} must be a finite distance greater than zero.");
+        }
+        // An arrival's body is a peer body (never a local seat's, never past the capacity), named once, and the list holds
+        // one for every visitor the networkPlayers cap admits, so the cap, not the list, is what turns a visitor away.
+        if (arrivals.Bodies is { } bodies) {
+            var named = new HashSet<int>(capacity: bodies.Count);
+
+            for (var index = 0; (index < bodies.Count); index++) {
+                var body = bodies[index];
+
+                if ((body < population.LocalSeats) || (body >= population.Capacity)) {
+                    errors.Add(item: $"bodies.arrivals.bodies[{index}] {body} is outside {population.LocalSeats}..{(population.Capacity - 1)}: an arrival's body is a peer body past the local seats, within the capacity.");
+                } else if (!named.Add(item: body)) {
+                    errors.Add(item: $"bodies.arrivals.bodies[{index}] names body {body} again.");
+                }
+            }
+            if (bodies.Count < population.NetworkPlayers) {
+                errors.Add(item: $"bodies.arrivals.bodies names {bodies.Count} bodies, fewer than the {population.NetworkPlayers} visitors bodies.networkPlayers admits.");
+            }
+        }
+        if (arrivals.Spawns is not { } spawns) {
+            return;
+        }
+        if (spawns.Count == 0) {
+            errors.Add(item: "bodies.arrivals.spawns names no spawn point; leave it out to arrive at the seats' spawns.");
+        }
+        for (var index = 0; (index < spawns.Count); index++) {
+            if (string.IsNullOrWhiteSpace(value: spawns[index]) || !spawnPointIds.Contains(item: spawns[index])) {
+                errors.Add(item: $"bodies.arrivals.spawns[{index}] '{spawns[index]}' names no spawn point.");
             }
         }
     }

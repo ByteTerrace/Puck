@@ -2933,6 +2933,14 @@ public static partial class WorldModelShape {
                 M("partId", typeof(global::System.String), typeof(global::Puck.World.WorldAnchor.Seat), "PartId", Read | Write, static value => ((global::Puck.World.WorldAnchor.Seat)value).PartId, text: "a part id local to a creation"),
             ],
             []),
+        T(typeof(global::Puck.World.WorldArrivals), true, JsonTypeInfoKind.Object, null,
+            [],
+            [
+                M("spawns", typeof(global::System.Collections.Generic.IReadOnlyList<global::System.String>), typeof(global::Puck.World.WorldArrivals), "Spawns", Read | Write, static value => ((global::Puck.World.WorldArrivals)value).Spawns, kind: WorldNameKind.SpawnPoint, role: WorldNameRole.Names, facet: WorldExportFacet.Read),
+                M("spacing", typeof(global::System.Nullable<global::System.Single>), typeof(global::Puck.World.WorldArrivals), "Spacing", Read | Write, static value => ((global::Puck.World.WorldArrivals)value).Spacing),
+                M("bodies", typeof(global::System.Collections.Generic.IReadOnlyList<global::System.Int32>), typeof(global::Puck.World.WorldArrivals), "Bodies", Read | Write, static value => ((global::Puck.World.WorldArrivals)value).Bodies),
+            ],
+            []),
         T(typeof(global::Puck.World.WorldAudioCue), true, JsonTypeInfoKind.Object, null,
             [],
             [
@@ -3119,7 +3127,7 @@ public static partial class WorldModelShape {
                 M("seatPose", typeof(global::System.Nullable<global::Puck.World.WorldSeatSpawnPose>), typeof(global::Puck.World.WorldBodiesDefaults), "SeatPose", Read | Write, static value => ((global::Puck.World.WorldBodiesDefaults)value).SeatPose),
                 M("localTimeRate", typeof(global::System.String), typeof(global::Puck.World.WorldBodiesDefaults), "LocalTimeRate", Read | Write, static value => ((global::Puck.World.WorldBodiesDefaults)value).LocalTimeRate, text: "a per-body clock rate counter"),
                 M("movingBodies", typeof(global::System.Nullable<global::System.Int32>), typeof(global::Puck.World.WorldBodiesDefaults), "MovingBodiesRaw", Read | Write, static value => ((global::Puck.World.WorldBodiesDefaults)value).MovingBodiesRaw),
-                M("visitorBodies", typeof(global::System.Collections.Generic.IReadOnlyList<global::System.Int32>), typeof(global::Puck.World.WorldBodiesDefaults), "VisitorBodies", Read | Write, static value => ((global::Puck.World.WorldBodiesDefaults)value).VisitorBodies),
+                M("arrivals", typeof(global::Puck.World.WorldArrivals), typeof(global::Puck.World.WorldBodiesDefaults), "Arrivals", Read | Write, static value => ((global::Puck.World.WorldBodiesDefaults)value).Arrivals),
                 M("observerDisclosure", typeof(global::Puck.World.WorldObserverDisclosure), typeof(global::Puck.World.WorldBodiesDefaults), "ObserverDisclosure", None),
             ],
             []),

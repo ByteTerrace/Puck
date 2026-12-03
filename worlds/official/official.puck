@@ -61,15 +61,17 @@ galleryStand(
 // The seats boot on the forecourt facing the entrance.
 spawnPoints [galleryForecourtSpawn(galleryFrame)]
 
-// A body for each player at once, local or visiting, and the bodies the building stands on its own. A visitor takes a
-// body right after the seats' (the standard's `visitorBodies`), so it holds one of the bodies the building's handheld
+// A body for each player at once, local or visiting, and the bodies the building stands on its own. A visitor arrives in
+// a body right after the seats' (the standard's `visitorBodies`), so it holds one of the bodies the building's handheld
 // rentals and the hand torches serve (`playerBodies`); one whose connection drops keeps its body parked for a while, so a
 // client that reconnects resumes it.
 bodies {
   capacity: (officialPlayers + galleryStandBodies(galleryFloorsAll))
   localSeats: officialSeats
   networkPlayers: officialVisitors
-  visitorBodies: visitorBodies(officialSeats, officialPlayers)
+  arrivals {
+    bodies: visitorBodies(officialSeats, officialPlayers)
+  }
   reconnectGraceSeconds: 30
   seatSpawns [forecourt]
 }

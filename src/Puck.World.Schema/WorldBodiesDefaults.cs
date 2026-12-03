@@ -20,10 +20,9 @@ public enum SeatActivationPolicy : byte {
     /// <summary>The seat stays empty at boot; its body is minted the first time something claims it.</summary>
     OnDemand,
 }
-/// <summary>The built-in session census. Local players occupy the split-screen seats; a remote human takes a body
-/// <see cref="VisitorBodies"/> names (the lowest free peer body when it names none) and arrives at the seats' spawns
-/// (<see cref="SeatSpawns"/>, or <see cref="SeatPose"/>), cycled by its peer index, while
-/// <see cref="Distribution"/> places only the bodies the world itself simulates. Every field except
+/// <summary>The built-in session census. Local players occupy the split-screen seats; a remote human takes the body
+/// and arrives where <see cref="Arrivals"/> says, while <see cref="Distribution"/> places only the bodies the world itself
+/// simulates. Every field except
 /// <see cref="NetworkPlayers"/> and <see cref="ReconnectGraceSeconds"/> is optional; the resolved (non-"Raw")
 /// property of each field's own name states its ABSENT semantics. Seat 0 (player 1) must be
 /// <see cref="SeatActivationPolicy.Eager"/> when any local seat is declared — the session always needs a first
@@ -98,12 +97,7 @@ public readonly record struct WorldBodiesDefaults(
     // that reads each body's own pose, since only a body that moved is judged again. It prices the realistic tick and
     // limits nothing: a tick on which more move spreads its firings over the ticks after it.
     [property: JsonPropertyName("movingBodies"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? MovingBodiesRaw = null,
-    // OPTIONAL — the bodies a visitor (a remote human, by connection or by crossing) is admitted into, in the order
-    // admission takes them, and held for visitors alone: no census stand-in, inhabitant, companion or autonomous
-    // traveler takes one. A world that keys a pool by the bodies its players hold (a torch or a handheld each) declares
-    // them, so every visitor holds one of the bodies the pool serves. Absent, a visitor takes the lowest free body past
-    // the local seats and no body is held for visitors.
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<int>? VisitorBodies = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldArrivals? Arrivals = null
 ) {
     /// <summary>Gets the most bodies expected to move on one tick of play, at most <see cref="Capacity"/> — ABSENT
     /// resolves to <see cref="Capacity"/>, every body moving.</summary>

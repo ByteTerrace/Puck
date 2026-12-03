@@ -3,7 +3,7 @@ using Xunit;
 
 namespace Puck.World.Server.Tests;
 
-/// <summary>Laws for <c>bodies.visitorBodies</c>: a visitor takes the declared bodies in their order, and a declared
+/// <summary>Laws for <c>bodies.arrivals.bodies</c>: a visitor takes the declared bodies in their order, and a declared
 /// body holds nothing but a visitor.</summary>
 public sealed class VisitorBodiesLawTests {
     // THE LAW: with visitor bodies declared out of index order, the census fills only the other peer bodies, and each
@@ -17,7 +17,7 @@ public sealed class VisitorBodiesLawTests {
         document = document with {
             PopulationRaw = document.Population with {
                 NetworkPlayers = 2,
-                VisitorBodies = [(seats + 3), (seats + 1)],
+                Arrivals = new WorldArrivals(Bodies: [(seats + 3), (seats + 1)]),
             },
         };
 
@@ -49,14 +49,14 @@ public sealed class VisitorBodiesLawTests {
         var document = Fixtures.PeerPopulationDocument(networkPlayers: 4);
 
         document = document with {
-            PopulationRaw = document.Population with { VisitorBodies = [0, (seats + 9), (seats + 1), (seats + 1)] },
+            PopulationRaw = document.Population with { Arrivals = new WorldArrivals(Bodies: [0, (seats + 9), (seats + 1), (seats + 1)]) },
         };
 
         var errors = Errors(document: document);
 
-        Assert.Contains(collection: errors, filter: error => error.Contains(value: "bodies.visitorBodies[0] 0 is outside", comparisonType: StringComparison.Ordinal));
-        Assert.Contains(collection: errors, filter: error => error.Contains(value: $"bodies.visitorBodies[1] {(seats + 9)} is outside", comparisonType: StringComparison.Ordinal));
-        Assert.Contains(collection: errors, filter: error => error.Contains(value: $"bodies.visitorBodies[3] names body {(seats + 1)} again", comparisonType: StringComparison.Ordinal));
+        Assert.Contains(collection: errors, filter: error => error.Contains(value: "bodies.arrivals.bodies[0] 0 is outside", comparisonType: StringComparison.Ordinal));
+        Assert.Contains(collection: errors, filter: error => error.Contains(value: $"bodies.arrivals.bodies[1] {(seats + 9)} is outside", comparisonType: StringComparison.Ordinal));
+        Assert.Contains(collection: errors, filter: error => error.Contains(value: $"bodies.arrivals.bodies[3] names body {(seats + 1)} again", comparisonType: StringComparison.Ordinal));
     }
 
     private static List<string> Errors(WorldDefinition document) {

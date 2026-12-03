@@ -1050,8 +1050,9 @@ world adds to its players' in `bodies.capacity`) and
 over to work what a local seat works, its handhelds' screens included). The
 building lends each player's body a handheld, keyed by the standard's
 `playerBodies(players)`, so a world that admits visitors declares the standard's
-`visitorBodies(seats, players)` as its `bodies.visitorBodies`. Every world-level choice stays with the world: its
-namespace, admission, body capacity, seats, sky and metadata. `gallery.puck`,
+`visitorBodies(seats, players)` as its `bodies.arrivals.bodies`. Every
+world-level choice stays with the world: its namespace, admission, body
+capacity, seats, sky and metadata. `gallery.puck`,
 `gallery-shell.puck`, `gallery-half.puck` and `gallery-double.puck` each expand
 `galleryStand` with their own frame and floors over the gallery set's settings
 ([`set.puck`](set.puck)), and take the gallery's own world-level choices: its

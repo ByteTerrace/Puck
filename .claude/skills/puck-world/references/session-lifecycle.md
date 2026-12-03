@@ -41,7 +41,8 @@ admits (`TryAdmitRemotePeerAt`: a connection or a human's transfer) is a remote
 human and checks `CountRemoteHumans() >= m_remoteCap`; a parked human still
 counts.
 
-**Which body a visitor takes is authored (`bodies.visitorBodies`).** A visitor,
+**Which body a visitor takes is authored (`bodies.arrivals.bodies`, beside the
+arrivals' `spawns` and `spacing`, which say where it stands).** A visitor,
 by connection or by crossing, takes the first free body of
 `WorldPopulation.ArrivalOrder(remoteHuman: true)`: the declared list in its
 order, or with none declared every peer body ascending (the neutral default:

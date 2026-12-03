@@ -15,22 +15,19 @@ public static partial class AzureCommand {
         path: directory,
         searchPattern: ("*" + WorldDocumentName.DocumentSuffix)
     ).Order(comparer: StringComparer.Ordinal)];
-    /// <summary>The file the release preparation records the engine of the release it prepared in, which the production
-    /// verification checks the running worker against.</summary>
-    private const string WorldHostEnginePath = "artifacts/world-host.engine";
     private static void PrepareOfficialWorldRelease(string outputDirectory) {
         var outputs = Outputs();
         var engine = HostRelease(outputs: outputs).Engine;
 
         PrepareOfficialWorldReleasePackage(
             outputs,
-            CliFiles.ReadJson(path: "artifacts/release-source.json")["commit"]!.GetValue<string>(),
+            CliFiles.ReadJson(path: AzurePaths.ReleaseSource)["commit"]!.GetValue<string>(),
             engine,
-            "artifacts/azure/silo-worlds",
+            Path.Combine(AzurePaths.Bundle, "silo-worlds"),
             LocalWorldsDirectory,
             outputDirectory
         );
-        File.WriteAllText(contents: (engine + "\n"), path: WorldHostEnginePath);
+        File.WriteAllText(contents: (engine + "\n"), path: AzurePaths.WorldHostEngine);
     }
 
     /// <summary>Applies deployment-owned endpoint/admission bindings before hashing the official release inventory.
