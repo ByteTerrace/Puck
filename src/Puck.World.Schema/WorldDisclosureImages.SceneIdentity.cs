@@ -84,7 +84,7 @@ public sealed partial class WorldDisclosureImages {
         var parts = m_sceneParts.AsSpan(0, length);
         parts.Clear();
         var at = 0;
-        definition.Digests.AsSpan(0, SHA256.HashSizeInBytes).CopyTo(parts[at..]); at += SHA256.HashSizeInBytes;
+        definition.FrameDigest.CopyTo(parts[at..]); at += SHA256.HashSizeInBytes;
         // The view's admissions are read once for the whole walk, at this one instant, never once a row.
         var replica = (view.Observes && (view.Ceiling == WorldDisclosureTier.Replica));
         var observer = view.Observer;

@@ -1,5 +1,7 @@
 using System.Text.Json;
+using Puck.Abstractions;
 using Puck.Abstractions.Counting;
+using Puck.Abstractions.Documents;
 using Puck.Commands;
 using Puck.World.Protocol;
 using Xunit;
@@ -9,7 +11,7 @@ namespace Puck.World.Server.Tests;
 /// <summary>The row images a stream is disclosed: what a steady tick costs, that an image is shared only between
 /// audiences disclosed the same cells, that its identity moves exactly when its content does, and that a cell policy
 /// equal to one the store already holds still re-deals.</summary>
-public sealed class DisclosureImageLawTests {
+public sealed class DisclosureImageLawTests(ITestOutputHelper output) {
     private static CellName Name(string value) => CellName.Parse(candidate: value);
     private static string Token(int seat) => Principal.Seat(slot: seat).Describe();
     private static StateVisibility Readers(params int[] seats) => new(Readers: [.. seats.Select(selector: Token)]);
@@ -49,6 +51,101 @@ public sealed class DisclosureImageLawTests {
     private static long Read(WorldDisclosureImages images, WorkKind kind) {
         Assert.True(condition: images.Work.TryRead(kind: kind, value: out var value));
         return value;
+    }
+
+    [Fact]
+    public void SegmentUpdatesAgreeWithAColdReconnectAndWithheldWritesAreInvisible() {
+        var table = Table();
+        var definition = table.WithWorldState([
+            .. table.AuthoredState,
+            .. Enumerable.Range(0, 1093).Select(index => new WorldStateRow(Name($"row{index}"), CellKind.Int,
+                CellVisibility: true, Cells: [StateFixtures.Cell("value", 0)])),
+            new WorldStateRow(Name("private"), CellKind.Int, Visibility: Readers(31), Cells: [StateFixtures.Cell("value", 0)]),
+        ]);
+        var arena = Fixtures.Store(definition);
+        var images = new WorldDisclosureImages();
+        var view = View(definition, arena, images, seat: 2);
+        var cursor = new WorldDeliveryCursor();
+        Assert.NotNull(cursor.DeliverDefinition(view));
+        _ = view.Advance(cursor, []);
+        var value = Key(arena, "value");
+        var hidden = Row(arena, "private");
+        void Write(int row, long number) => Assert.True(arena.TryWrite(row, value, CellValue.Int(number), out var reason), reason);
+
+        // Exercise adjacent segments, a partial last segment, several writes before a read, and a write back.
+        int[][] writes = [[0, 1, 29], [30, 31, 32], [1021, 1022, 1092], [30, 1022, 30], [1092]];
+        for (var step = 0; step < writes.Length; step++) {
+            var rows = writes[step].Select(index => Row(arena, $"row{index}")).ToArray();
+            foreach (var row in rows) { Write(row, step == writes.Length - 1 ? 0 : step + 1); }
+            Assert.False(cursor.Holds(view));
+            Assert.Equal(rows.Distinct().Order(), view.Advance(cursor, rows).Select(replacement => replacement.Row));
+            cursor.DeliveredRows(view);
+
+            var rejoined = View(definition, arena, new WorldDisclosureImages(), seat: 2);
+            var reconnect = new WorldDeliveryCursor();
+            var delivered = Assert.IsType<WorldDefinition>(reconnect.DeliverDefinition(rejoined));
+            Assert.Equal(CanonicalJsonDocument.SerializeCompact(view.Replica()!, WorldJsonContext.Default.WorldDefinition),
+                CanonicalJsonDocument.SerializeCompact(delivered, WorldJsonContext.Default.WorldDefinition));
+            Assert.True(cursor.Holds(rejoined));
+            Assert.True(reconnect.Holds(view));
+            _ = rejoined.Advance(reconnect, []);
+            Assert.Empty(rejoined.Advance(reconnect, rows));
+        }
+
+        var bytes = Read(images, WorldDisclosureImages.IdentityBytes);
+        Write(hidden, 19);
+        Assert.True(cursor.Holds(view));
+        Assert.Empty(view.Advance(cursor, [hidden]));
+        Assert.Null(cursor.DeliverDefinition(view));
+        Assert.Equal(bytes, Read(images, WorldDisclosureImages.IdentityBytes));
+    }
+
+    [Fact]
+    public void OneVisibleWriteHashesOnlyOneSegmentPathPerDisclosureMask() {
+        var rowCount = 4096;
+        var audiences = 4;
+        var streams = 8;
+        var changedRow = rowCount / 2;
+        var definition = Fixtures.BuildDocument().WithWorldState(Enumerable.Range(0, rowCount).Select(index =>
+            new WorldStateRow(Name($"row{index}"), CellKind.Int, CellVisibility: index == changedRow,
+                Visibility: index < audiences - 1 ? Readers(index) : index == rowCount - 1 ? Readers(31) : null,
+                Cells: [StateFixtures.Cell("value", 0)])).ToArray());
+        var arena = Fixtures.Store(definition);
+        var images = new WorldDisclosureImages();
+        var views = Enumerable.Range(0, streams).Select(seat => View(definition, arena, images, seat)).ToArray();
+        var cursors = views.Select(view => {
+            var cursor = new WorldDeliveryCursor();
+            Assert.NotNull(cursor.DeliverDefinition(view));
+            _ = view.Advance(cursor, []);
+            return cursor;
+        }).ToArray();
+        Assert.Equal(audiences, images.DefinitionsComposed);
+
+        var row = Row(arena, $"row{changedRow}");
+        var hidden = Row(arena, $"row{rowCount - 1}");
+        var key = Key(arena, "value");
+        var before = Read(images, WorldDisclosureImages.IdentityBytes);
+        Assert.True(arena.TryWrite(row, key, CellValue.Int(1), out var reason), reason);
+        for (var stream = 0; stream < streams; stream++) {
+            Assert.Equal(row, Assert.Single(views[stream].Advance(cursors[stream], [row])).Row);
+            cursors[stream].DeliveredRows(views[stream]);
+            Assert.True(cursors[stream].Holds(views[stream]));
+        }
+
+        var after = Read(images, WorldDisclosureImages.IdentityBytes) - before;
+        // 32 row pairs, 32 segment digests, 4 parent digests, then the row count, the frame, and the root.
+        var changedPath = ((32 * 2 + 32 + 4 + 2) * Sha256Digest.SizeInBytes) + sizeof(int);
+        Assert.Equal(audiences * changedPath, after);
+        Assert.Equal(audiences, images.DefinitionsComposed);
+        var flat = (long)audiences * (1 + (2 * rowCount)) * Sha256Digest.SizeInBytes;
+        output.WriteLine($"{rowCount} rows, {streams} streams, {audiences} masks, identity bytes before {flat}, after {after}");
+
+        Assert.True(arena.TryWrite(hidden, key, CellValue.Int(1), out reason), reason);
+        for (var stream = 0; stream < streams; stream++) {
+            Assert.Empty(views[stream].Advance(cursors[stream], [hidden]));
+            Assert.True(cursors[stream].Holds(views[stream]));
+        }
+        Assert.Equal(before + after, Read(images, WorldDisclosureImages.IdentityBytes));
     }
     // Everything a recipient is handed of a row, spelled by the document's own serializer: the reference an image's
     // digest is checked against.

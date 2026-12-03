@@ -256,13 +256,7 @@ public static partial class WorldStateHashComposition {
             throw new ArgumentException(message: $"a per-component read holds {AuthoritativeOrder.Length} digests; got {components.Length}", paramName: nameof(components));
         }
 
-        var hash = ProbeHash.Create();
-
-        foreach (var digest in components) {
-            hash.Add(value: digest);
-        }
-
-        return hash.Value;
+        return ProbeHash.FoldValues(components);
     }
     /// <summary>Names the components of <see cref="Authoritative"/> whose digests differ between two per-component
     /// reads (<see cref="AuthoritativeComponents"/>).</summary>
