@@ -147,8 +147,8 @@ public static partial class SdfShadeHlsl {
         return text.ToString();
     }
     // One table owns the four non-signature ops (Constant, Parameter, Input, Component) for both tiers, so the
-    // interpreter and straight-line arms always evaluate them through the same HLSL helpers and never fold constants
-    // differently or disagree on out-of-range scalar lanes.
+    // interpreter and straight-line arms evaluate them through the same HLSL helpers and never disagree on out-of-range
+    // scalar lanes. A straight-line arm writes a constant as the literal of the same bits instead (Literal).
     private sealed record SpecialOpArm(SdfShadeOp Op, Func<string, string?, string> Expression);
 
     private static readonly SpecialOpArm[] SpecialOps = [
@@ -374,7 +374,7 @@ SdfShadeCarry sdfShadeLightCarry(SdfShadeBinding binding, SdfShadeStamp stamp) {
             var value = values[i];
 
             if ((plan is null) || (carryOnly ? plan.Invariant[i] : (!plan.Invariant[i] || plan.Rematerialized[i]))) {
-                AppendValue(text: text, value: value);
+                AppendValue(program: program, text: text, value: value);
                 operations++;
             } else if (!carryOnly && (Array.IndexOf(array: plan.Carried, value: i) is var slot and >= 0)) {
                 text.Append(System.Globalization.CultureInfo.InvariantCulture, $"precise {Type(value.Result.Type)} v{i} = {Decode($"carry.c{slot}", value.Result.Type)};\n");
@@ -398,15 +398,27 @@ SdfShadeCarry sdfShadeLightCarry(SdfShadeBinding binding, SdfShadeStamp stamp) {
         text.Append(System.Globalization.CultureInfo.InvariantCulture, $"sdfWorkShadeOperations += {operations}u;\n");
         return text.ToString();
     }
-    private static void AppendValue(StringBuilder text, SdfShadeInstruction value) {
+    private static void AppendValue(StringBuilder text, SdfShadeInstruction value, SdfShadeProgram program) {
         var result = value.Result;
         var args = value.Operands.Select(selector: static a => $"v{a.Index}").ToArray();
         var special = Array.Find(array: SpecialOps, match: s => (s.Op == value.Op));
-        var expression = (special is not null)
+        var expression = (value.Op == SdfShadeOp.Constant)
+            ? Decode(value: Literal(program: program, vector: value.Immediate), type: result.Type)
+            : (special is not null)
             ? Decode(value: special.Expression($"{value.Immediate}u", ((args.Length != 0) ? Encode(value: args[0], type: value.Operands[0].Type) : null)), type: result.Type)
             : $"{Function(op: value.Op, types: value.Operands.Select(selector: a => a.Type).ToArray())}(slice, stamp, {value.Immediate}u, {string.Join(", ", args)})";
 
         text.Append(System.Globalization.CultureInfo.InvariantCulture, $"precise {Type(result.Type)} v{result.Index} = {expression};\n");
+    }
+    // A constant's vector as a literal: its bits are part of the program's identity, so a specialized arm folds them
+    // where the interpreter reads them from the slice. A vector past the slice reads zero, as sdfShadeRead answers.
+    private static string Literal(SdfShadeProgram program, uint vector) {
+        var words = program.Words;
+        var first = ((long)vector * 4L);
+
+        if ((first + 4L) > words.Length) { return "uint4(0u, 0u, 0u, 0u)"; }
+        return string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
+            handler: $"uint4(0x{words[(int)first]:X8}u, 0x{words[(int)first + 1]:X8}u, 0x{words[(int)first + 2]:X8}u, 0x{words[(int)first + 3]:X8}u)");
     }
     private static string Function(SdfShadeOp op, SdfShadeType[] types) => $"sdfShade_{op}_{Signature(types: types)}";
     private static uint Signature(SdfShadeType[] types) { var value = 0U; for (var i = 0; (i < types.Length); i++) { value |= (((uint)types[i]) << (4 * i)); } return value; }
