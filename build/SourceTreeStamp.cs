@@ -200,7 +200,8 @@ internal static class SourceTreeStamp {
     }
 
     /// <summary>Resolves the integration branch: the branch the main checkout holds, which by the repository's convention
-    /// tracks the integration branch while lanes work in linked worktrees.</summary>
+    /// tracks the integration branch while lanes work in linked worktrees. A detached main checkout resolves to the one
+    /// branch, local or on <c>origin</c>, whose tip its HEAD stands on.</summary>
     /// <param name="checkout">Any worktree of the repository.</param>
     /// <param name="branch">The branch's short name, or empty.</param>
     /// <returns><see langword="true"/> when resolved.</returns>
@@ -210,10 +211,29 @@ internal static class SourceTreeStamp {
 
         var main = System.IO.Path.GetDirectoryName(common.Trim().TrimEnd('/', '\\'));
 
-        if (string.IsNullOrEmpty(main) || !TryGit(main!, new[] { "symbolic-ref", "--short", "-q", "HEAD" }, out var name, out _)) { return false; }
-        branch = name.Trim();
+        if (string.IsNullOrEmpty(main)) { return false; }
+        if (TryGit(main!, new[] { "symbolic-ref", "--short", "-q", "HEAD" }, out var name, out _)) {
+            branch = name.Trim();
 
-        return (branch.Length != 0);
+            return (branch.Length != 0);
+        }
+        if (!TryGit(main!, new[] { "for-each-ref", "--points-at", "HEAD", "--format=%(refname)", "refs/heads", "refs/remotes/origin" }, out var refs, out _)) { return false; }
+
+        var candidates = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var line in refs.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries)) {
+            var reference = line.Trim();
+
+            if (reference.StartsWith("refs/heads/", StringComparison.Ordinal)) {
+                _ = candidates.Add(reference.Substring("refs/heads/".Length));
+            } else if (reference.StartsWith("refs/remotes/origin/", StringComparison.Ordinal) && !string.Equals(reference, "refs/remotes/origin/HEAD", StringComparison.Ordinal)) {
+                _ = candidates.Add(reference.Substring("refs/remotes/origin/".Length));
+            }
+        }
+        if (candidates.Count != 1) { return false; }
+        foreach (var candidate in candidates) { branch = candidate; }
+
+        return true;
     }
 
     /// <summary>Counts the commits a checkout's HEAD lacks from the integration branch: its remote-tracking ref on

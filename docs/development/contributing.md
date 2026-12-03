@@ -572,7 +572,7 @@ What the C# loop costs:
   time.
 - **No commit in a compiled assembly.** The commit an executable is built at
   (`WorldSchema.SourceRevision`) rides its `runtimeconfig.json` as the
-  AppContext value `Puck.SourceRevision` (`PuckStampSourceRevision` in
+  AppContext value `"Puck.SourceRevision"` (`PuckStampSourceRevision` in
   `Directory.Build.targets`), so a commit rewrites that file and compiles
   nothing. Compiled into `Puck.World.Schema`, it would recompile that project after
   every commit, which every `Puck.World.*` project waits for.
