@@ -1,3 +1,4 @@
+using Puck.Abstractions.Gpu;
 using Puck.Hosting;
 using Puck.Testing;
 
@@ -42,6 +43,77 @@ public sealed partial class RenderGraphRuntimeLawTests {
 
         Assert.Equal(expected: (2 * SdfWorldPackage.NativeFragment.Passes.Count), actual: dispatches.Count);
         Assert.True(condition: (lastProducer < firstConsumer), userMessage: $"The reader's first pass reached the queue at {firstConsumer}, before its producer's last at {lastProducer}.");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SiblingConsumersOfOneBufferOverlapOnlyWhenBothRead(bool writes) =>
+        CheckSiblingConsumers(writes: writes, fails: false);
+
+    [Fact]
+    public void ACarriedFrameCompletesWhenItsSiblingThrowsAfterSubmission() =>
+        CheckSiblingConsumers(writes: false, fails: true);
+
+    private static void CheckSiblingConsumers(bool writes, bool fails) {
+        var gpu = new FakePipelineGpu();
+        using var buffer = new GpuLentBuffer(gpu.Services.BufferFactory.CreateDeviceLocal(4096, GpuBufferUsage.Storage, new("test", "shared")));
+        var recorders = new Recorders();
+        recorders.Registry.Register(factory: new BorrowedPackage(buffer), package: BufferPackage);
+        recorders.Registry.Register(factory: new TaggedBufferPass(stage: 1), package: "cache.update");
+        recorders.Registry.Register(factory: new TaggedBufferPass(stage: 1), package: "cache.read");
+        var publish = new TaggedBufferPass(stage: 2);
+        recorders.Registry.Register(factory: publish, package: Over);
+        var set = Set(
+            new RenderGraphInstance(Name: PackageView, Passes: 2, Reads: [new("cache", Kind: ShaderPipelineResourceKind.Buffer)], Refresh: RenderGraphRefresh.EveryFrame),
+            new RenderGraphInstance(Name: Neighbour, Passes: 2, Reads: [new("cache", Kind: ShaderPipelineResourceKind.Buffer)], Refresh: RenderGraphRefresh.EveryFrame),
+            new RenderGraphInstance(Name: "cache", ExternalPackage: BufferPackage, Output: ShaderPipelineResourceKind.Buffer, Passes: 4, Reads: [], Refresh: RenderGraphRefresh.EveryFrame));
+        using var runtime = Runtime(gpu, recorders, set, Neighbour, MutableBufferGraph(mutable: writes), MutableBufferGraph(mutable: false), null!);
+        var frames = new Frames(runtime, [new(Height: 1, Instance: PackageView, Width: 1), new(Height: 1, Instance: Neighbour, Width: 1)], []);
+
+        TestLiveness.Until(() => {
+            frames.Next();
+            return (runtime.Node(0).FrameCounter > 1) && (runtime.Node(1).FrameCounter > 1);
+        });
+        gpu.TracksQueueOrder = true;
+        if (fails) {
+            var before = runtime.Node(0).FrameCounter + runtime.Node(1).FrameCounter;
+            publish.FailNext = true;
+            Assert.Throws<InvalidDataException>(() => frames.Next());
+            Assert.Equal(before + 2, runtime.Node(0).FrameCounter + runtime.Node(1).FrameCounter);
+        } else {
+            frames.Next();
+        }
+
+        var stages = Tagged(queue: gpu.QueueOrder).Select(at => gpu.QueueOrder[at]!.Value.Y);
+        uint[] expected = writes ? [1u, 2u, 1u, 2u] : [1u, 1u, 2u, 2u];
+        Assert.Equal(expected, stages);
+    }
+
+    private sealed class TaggedBufferPass(uint stage) : IRenderGraphPackageFactory {
+        public bool FailNext;
+
+        public ValueTask<IDisposable?> BuildAsync(RenderGraphPackageRecorderContext context, CancellationToken cancellationToken) => ValueTask.FromResult<IDisposable?>(null);
+
+        public IRenderGraphPackageRecorder Create(RenderGraphPackageRecorderContext context, IDisposable? built, RenderGraphPackageGroups groups) =>
+            new Recorder(this, context.Instance == PackageView ? ViewTag : NeighbourTag, stage);
+
+        private sealed class Recorder(TaggedBufferPass owner, uint tag, uint stage) : IRenderGraphPackageEmitter, IRenderGraphPackageReadback {
+            public RenderGraphPackageOutcome Decide(in RenderGraphPackageRecording recording) => RenderGraphPackageOutcome.Drew;
+            public void Emit(in RenderGraphPackageRecording recording) => recording.Recorder.Dispatch(recording.CommandBuffer, tag, stage, 1u);
+            public ulong ReadbackBytes => 0;
+            public bool TryReadback(int slot, int index, out RenderGraphBufferReadback readback) {
+                readback = default;
+                return false;
+            }
+            public void Submitted(int slot) {
+                if (!owner.FailNext) { return; }
+                owner.FailNext = false;
+                throw new InvalidDataException("Readback submission callback failed.");
+            }
+            public void Abandoned(int slot) { }
+            public void Dispose() { }
+        }
     }
 
     // Two emitting view instances, the second reading the first as `reads` say, settled; returns the dispatches and

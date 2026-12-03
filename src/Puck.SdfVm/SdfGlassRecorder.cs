@@ -1,4 +1,3 @@
-using Puck.Abstractions.Gpu;
 using Puck.Hosting;
 using Puck.Shaders;
 
@@ -142,9 +141,7 @@ internal sealed class SdfGlassRecorder : SdfViewRecorder, IRenderGraphPackageRec
 
             BindCompute(pipeline: trace, recording: in recording, tables: tables, sets: m_sets);
             m_shadePlan.RecordIndirect(in recording, trace);
-            recording.Recorder.TransitionBuffer(commandBufferHandle: recording.CommandBuffer, bufferHandle: answers.BufferHandle,
-                sourceAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
-                destinationAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
+            recording.Recorder.OrderComputeBuffer(commandBufferHandle: recording.CommandBuffer, bufferHandle: answers.BufferHandle);
         }
         for (var unit = (singleShade ? 0 : -1); unit < selection.Programs.Count; unit++) {
             var pipeline = unit < 0 ? selection.Pipeline(SdfKernel.Glass) : selection.Programs[unit].Pipeline(SdfKernel.Glass);
@@ -180,7 +177,7 @@ internal sealed class SdfGlassRecorder : SdfViewRecorder, IRenderGraphPackageRec
         tables.WriteInterfaceBuffer(buffer: recording.Outputs[GlassImageOutput].Buffer!, layout: layout, member: SdfWorldPackage.GlassImageWritten, set: set);
         tables.WriteInterfaceBuffer(buffer: recording.Outputs[m_tilesOutput].Buffer!, layout: layout, member: SdfWorldPackage.GlassTilesWritten, set: set);
         // The members only the glass tiles' upkeep reads or writes.
-        tables.WriteInterfaceBuffer(buffer: tables.DummyBuffer, layout: layout, member: SdfWorldPackage.GlassSumsClearWritten, set: set);
+        tables.WriteInterfaceBuffer(buffer: tables.DummyBuffer, layout: layout, member: SdfWorldPackage.GlassSumsUpkeepWritten, set: set);
         tables.WriteInterfaceBuffer(buffer: tables.DummyBuffer, layout: layout, member: SdfWorldPackage.GlassArgumentsWritten, set: set);
         // What a pane's mirror ray reads, or the tables' fillers where the fragment does not reflect.
         var filler = tables.SampledFiller.ImageViewHandle;

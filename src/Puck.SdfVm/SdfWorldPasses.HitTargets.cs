@@ -32,8 +32,9 @@ public sealed partial class SdfWorldPasses {
 
     /// <summary>Notes and checks the hit targets a pass of an instance writes and reads as it records: the mesh and glass
     /// raster passes note their targets; the surface pass checks the mesh target and notes its visibility records; the
-    /// overlap raster, views and resolve passes check the visibility records; the glass probe lookup and shading pass
-    /// check the glass sums. Every other part does nothing.</summary>
+    /// overlap raster, views and resolve passes check the visibility records; the glass tiles pass, which resolves each
+    /// pixel's front face, and the glass probe lookup and shading pass check the glass sums. Every other part does
+    /// nothing.</summary>
     /// <param name="instance">The instance's name.</param>
     /// <param name="part">The recording pass (<see cref="SdfWorldPackage.Parts"/>, or <see cref="SdfWorldPackage.Resolve"/>).</param>
     /// <param name="tables">The tables the pass records against.</param>
@@ -58,6 +59,7 @@ public sealed partial class SdfWorldPasses {
             case SdfWorldPackage.Resolve:
                 entry.Check(revision: HitRevisionOf(entry: entry, instance: instance, tables: tables, target: HitTarget.Visibility), tables: tables, target: HitTarget.Visibility);
                 break;
+            case SdfWorldPackage.Parts.GlassTiles:
             case SdfWorldPackage.Parts.GlassProbes:
             case SdfWorldPackage.Parts.GlassShade:
                 entry.Check(revision: HitRevisionOf(entry: entry, instance: instance, tables: tables, target: HitTarget.Glass), tables: tables, target: HitTarget.Glass);

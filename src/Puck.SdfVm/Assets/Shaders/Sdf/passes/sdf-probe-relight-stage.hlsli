@@ -11,6 +11,11 @@ groupshared float3 probeSkyCorrection[6 * SDF_PROBE_GROUP_SIZE];
 groupshared uint probeLights[SDF_MESH_IRRADIANCE_LIGHT_WORDS];
 // The slice's word of each kept light's visibility (SdfMeshProbeRelight.KeptWord): bit `lane` for the texel the lane shades.
 groupshared uint probeKept[SDF_PROBE_RELIGHT_KEPT_LIGHTS];
+#ifdef SDF_PROBE_RAY_QUERY
+static const uint ProbeTraversal = 2u;
+#else
+static const uint ProbeTraversal = 1u;
+#endif
 // Adds one shaded ray to a lane's sums: its varying and local light into `varying` and `local` when it hit, its sky into
 // `sky` when it missed, each about the six axes at the ray's quadrature weight.
 void probeAccumulate(uint lane, float4 ray, bool hit, float3 varying, float3 local, float3 sky, float sign, bool correction) {
@@ -65,12 +70,14 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     }
     if (lane < SDF_PROBE_RELIGHT_KEPT_LIGHTS) { probeKept[lane] = 0u; }
     GroupMemoryBarrierWithGroupSync();
-    // The lights this relight takes from the cache (SdfMeshProbeRelight.KeptWord): those the host keeps whose cached run
-    // was traced along the light's direction now. A traced slot's result words are its previous owner's, so a trace keeps
-    // nothing, as the cache pass decides for the record.
-    uint keptRuns = sdfProbeInput[input + 3] * SDF_PROBE_CACHE_WORDS + SDF_PROBE_CACHE_RESULT_WORD + SDF_PROBE_RELIGHT_KEPT_WORD;
+    // Reuse requires the same cache result the host checked, the same traversal and the exact direction. A newly
+    // traced slot can still contain its previous owner's lighting result, so a trace keeps nothing.
+    uint cached = sdfProbeInput[input + 3] * SDF_PROBE_CACHE_WORDS + SDF_PROBE_CACHE_RESULT_WORD;
+    uint keptRuns = cached + SDF_PROBE_RELIGHT_KEPT_WORD;
     uint kept = 0u;
-    if (valid && ((flags & 12u) == 8u)) {
+    if (valid && ((flags & 12u) == 8u) &&
+        sdfProbeCache[cached + SDF_PROBE_RELIGHT_KEPT_REVISION_WORD] == sdfProbeInput[input + SDF_PROBE_PRIOR_REVISION_WORD] &&
+        sdfProbeCache[cached + SDF_PROBE_RELIGHT_KEPT_TRAVERSAL_WORD] == ProbeTraversal) {
         uint hosted = sdfProbeInput[input + SDF_PROBE_RELIGHT_KEPT_INPUT_WORD];
         [unroll] for (uint run = 0; run < SDF_PROBE_RELIGHT_KEPT_LIGHTS; run++) {
             if ((((hosted >> run) & 1u) == 0u) || (run >= (uint)counts.y)) { continue; }
@@ -177,4 +184,5 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         sdfProbeHitsRW[partial + 36 + v] = probeLights[v];
     }
     if (lane < SDF_PROBE_RELIGHT_KEPT_LIGHTS) { sdfProbeHitsRW[partial + SDF_PROBE_RELIGHT_PARTIAL_KEPT_WORD + lane] = probeKept[lane]; }
+    if (lane == 0 && slice == 0) { sdfProbeHitsRW[partial + SDF_PROBE_RELIGHT_PARTIAL_TRAVERSAL_WORD] = ProbeTraversal; }
 }

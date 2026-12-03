@@ -67,10 +67,11 @@ public static class MeshCommand {
         var tierOption = CliOptions.Count(defaultValue: 0, description: $"The detail tier to plan every group at (SdfMeshTier: tier t's cell is {(1000f * SdfMeshTier.BaseCell):0.###} mm times two to the t), held to the rungs that change each group's mesh. With --cpu it bakes at that tier, zero being each group's finest; without, it selects the stored tier, and zero (the default) reads each group at the finest tier the store holds it at, as the World baked it.", minimum: 0, name: "--tier");
         var eyeOption = new Option<string?>(name: "--eye") { Description = "Plan every group at the tier one eye here demands, x,y,z in world units (the coarsest tier whose cell stays under half a display pixel at the group's box), as a residency's bake plans it; in place of --tier." };
         var viewHeightOption = CliOptions.Count(defaultValue: 1080, description: "The display lines of the view at --eye, with a 60-degree vertical field.", minimum: 1, name: "--view-height");
+        var waitOption = HeavyLease.WaitOption();
         var command = new Command(
             description: "Measures each baked mesh a World stored for a world against the field it was baked from: off-surface error at vertices, centroids and edge midpoints, face and shading normal error against the field gradient, smooth vertices' shading normals against the gradient at the vertex (rough), folds, flips, slivers, open edges and uncovered surface, then each group's worst defect clusters with their rest-pose positions and the shapes nearest them. Reads the store, or with --cpu bakes offline; never writes the store.",
             name: "audit"
-        ) { worldOption, prototypeOption, groupOption, cacheOption, buildOption, identityOption, backendOption, topOption, worstOption, imagesOption, historyOption, cpuOption, poseOption, levelOption, fieldLevelsOption, aimOption, tierOption, eyeOption, viewHeightOption };
+        ) { worldOption, prototypeOption, groupOption, cacheOption, buildOption, identityOption, backendOption, topOption, worstOption, imagesOption, historyOption, cpuOption, poseOption, levelOption, fieldLevelsOption, aimOption, tierOption, eyeOption, viewHeightOption, waitOption };
 
         command.SetAction(action: parseResult => Run(request: new AuditRequest(
             Backend: parseResult.GetValue(option: backendOption)!,
@@ -90,6 +91,7 @@ public static class MeshCommand {
             Tier: parseResult.GetValue(option: tierOption),
             Top: parseResult.GetValue(option: topOption),
             ViewHeight: parseResult.GetValue(option: viewHeightOption),
+            Wait: parseResult.GetValue(option: waitOption),
             World: parseResult.GetValue(option: worldOption)!,
             Worst: parseResult.GetValue(option: worstOption)
         )));
@@ -153,6 +155,11 @@ public static class MeshCommand {
             eye = new Vector3(x: x, y: y, z: z);
         }
 
+        // A run that names no group or prototype reads every group, so it is admitted as an offline bake before it loads the
+        // document, whose compiled form alone holds over a gigabyte. A filtered run's size is known only from the plan, so it
+        // is admitted below.
+        using var whole = (((request.Group is null) && (request.Prototypes.Count == 0)) ? WorldAdmission.HoldHeavy(kind: HostStartKind.OfflineBake, verb: Verb, waitSeconds: request.Wait) : HeavyLease.Unheld);
+
         if (!CliWorldDocuments.TryLoad(definition: out var definition, fullPath: out var fullPath, path: request.World, verb: Verb)) {
             return CliExit.Refused;
         }
@@ -187,6 +194,8 @@ public static class MeshCommand {
                 selected = [.. groups.Where(predicate: group => Selected(group: group, request: request, scene: scene))];
             }
         }
+        // A filtered run is sized by its selection; a whole run already holds the lease, and this process's hold is reused.
+        using var heavy = WorldAdmission.HoldHeavy(kind: PeakOf(selected: selected), verb: Verb, waitSeconds: request.Wait);
         var options = new SdfMeshAuditOptions { Clusters = Math.Max(val1: request.Top, val2: request.Worst), Level = request.Level };
         var results = new Outcome?[groups.Count];
         var evaluations = new Dictionary<int, long>();
@@ -672,7 +681,16 @@ public static class MeshCommand {
         return group => SdfMeshTier.Of(pixel: demand.PixelAt(group: group, transforms: scene.Transforms));
     }
     // What the verb was asked: the world, which groups, which store and identity, which tier, and what to report.
-    private sealed record AuditRequest(string World, IReadOnlyList<string> Prototypes, string? Group, string? CacheRoot, string? Build, string? Identity, string Backend, int Top, int Worst, string? Images, bool History, bool Cpu, int Level, bool FieldLevels, bool LocalAim, string? Pose, int Tier, string? Eye, int ViewHeight);
+    private sealed record AuditRequest(string World, IReadOnlyList<string> Prototypes, string? Group, string? CacheRoot, string? Build, string? Identity, string Backend, int Top, int Worst, string? Images, bool History, bool Cpu, int Level, bool FieldLevels, bool LocalAim, string? Pose, int Tier, string? Eye, int ViewHeight, int Wait);
+
+    /// <summary>Returns the peak class of a mesh verb's work over its selected groups, the estimate its heavy hold
+    /// (<see cref="WorldAdmission.HoldHeavy"/>) is admitted by: one creation group is the bounded focused check
+    /// <see cref="HostStartKind.Step"/> names, and several groups, or a world group's terrain-sized lattices, hold an
+    /// <see cref="HostStartKind.OfflineBake"/>'s peak.</summary>
+    /// <param name="selected">The groups the verb bakes or reads.</param>
+    /// <returns>The peak class.</returns>
+    public static HostStartKind PeakOf(IReadOnlyCollection<SdfMeshBakeGroup> selected) =>
+        (((selected.Count == 1) && !selected.First().IsWorld) ? HostStartKind.Step : HostStartKind.OfflineBake);
     // A group's audit: its report, or why there is none, with its label, the map from its frame to world space, and the
     // mesh and fields it was measured with.
     private sealed record Outcome(string Label, string? Refusal, SdfMeshAuditReport? Report, bool Stored, Func<Vector3, Vector3> ToWorld, RestBody? Owner, SdfMesh? Mesh, SdfFieldEvaluator? Field) {

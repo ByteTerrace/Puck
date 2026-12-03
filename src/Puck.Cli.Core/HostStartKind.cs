@@ -18,4 +18,7 @@ public enum HostStartKind {
     /// <summary>A World worker running a test batch, the shape every replica of <c>puck test --reproduce</c> and
     /// <c>--workers</c> takes.</summary>
     ReproduceReplica,
+    /// <summary>A verb that bakes or audits meshes offline in its own process (<c>mesh audit</c>, <c>mesh preview</c>,
+    /// <c>mesh scene</c>): it is admitted under the heavy lease, and no test suite's peak stands in for its own.</summary>
+    OfflineBake,
 }

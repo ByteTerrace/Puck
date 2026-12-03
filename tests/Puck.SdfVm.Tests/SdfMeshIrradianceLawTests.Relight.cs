@@ -243,7 +243,9 @@ public sealed partial class SdfMeshIrradianceLawTests {
     }
 
     /// <summary>A dim blue added to a bright red sky relights the volume: the blue the slab sends back reaches the probes
-    /// as it does in a fresh volume under the new sky, though it is a two-thousandth of the red.</summary>
+    /// as it does in a fresh volume under the new sky, though it is a two-thousandth of the red. The red trace lands under
+    /// the scene's own materials, so the blue sky is the only change: a sky recolour is a jump, which clears the
+    /// corrections measured under the red, whose blue share no later relight under the held sky would replace.</summary>
     [Fact]
     public void ADimBlueAddedToABrightRedSkyStillRelights() {
         var gains = new SdfIndirectGains(Emission: 0f, Feedback: 1f, Lights: 0f, Screens: 0f, Sky: 1f);
