@@ -12,7 +12,7 @@
 //   binds it; `body.press noclip` toggles it. A lab that seats a suited avatar of its own imports this ahead of its
 //   player, so noclip's kit selector reads before the suits'.
 // - The sky mode (lab-time.puck) is day, night or active, booting in day. It holds the `day` clock a day cycle declares,
-//   so a lab imports a day cycle beside this: still-noon.puck, the labs' default, or one of its own.
+//   so a lab imports a day cycle beside this: ../still-noon.puck, the labs' default, or one of its own.
 
 import "../set-controls"
 import "../../standard/noclip"

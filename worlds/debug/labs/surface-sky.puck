@@ -2,12 +2,13 @@
 // bearing `surfaceSunBearing` (degrees from +X toward +Z), and air at a visible density whose fog scatters the sun's
 // light forward by a Henyey-Greenstein lobe. The bearing lights the panels' faces, which face +Z, at a grazing angle that
 // picks out their relief, and lies 35 degrees off the sight line (+X), so a view along the line takes the glow. A
-// document fragment of its own, since the cycle's template authors `render` and an array-form `state.world`.
+// document fragment of its own, since the cycle's template authors document sections (`timeline`, `state`, `render`).
 
 import "../../standard/skies"
 
-// The heading that puts the sun at `surfaceSunHour` on `surfaceSunBearing`: skies.puck's `sunDirection` is the
-// horizontal vector (-sin H, -cos H cos E) turned by the heading, so the heading is the bearing less that vector's own.
+// The heading that puts the sun at `surfaceSunHour` on `surfaceSunBearing`: ../../standard/skies.puck's `sunDirection`
+// is the horizontal vector (-sin H, -cos H cos E) turned by the heading, so the heading is the bearing less that
+// vector's own.
 let surfaceSunHour = 8.5
 let surfaceNoonElevation = 50
 let surfaceSunBearing = 35

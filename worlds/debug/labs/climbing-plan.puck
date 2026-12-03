@@ -1,8 +1,9 @@
-// The climbing lab's plan (climbing.puck): three bays along one line on the studio floor, every face standing in one plane
-// and facing -Z toward the seat, which boots before them facing +Z. The net is a copy of the gallery's (gallery/shell.puck)
-// and the wall is the gallery's (gallery/climbing-wall.puck) at the gallery's own sizes, measured up from the studio floor
-// as the gallery's are from level 0's, but for its top: the hall's wall runs to the ceiling, and the lab's stops at a
-// ledge as high as the gallery's level 3 so a climb here ends in the climb's mantle. The lab's scenarios
+// The climbing lab's plan (climbing.puck): three bays along one line on the studio floor, every face standing in one
+// plane and facing -Z toward the seat, which boots before them facing +Z. The net is a copy of the gallery's
+// (../gallery/shell.puck) and the wall is the gallery's (../gallery/climbing-wall.puck) at the gallery's own sizes,
+// measured up from the studio floor as the gallery's are from level 0's, but for its top: the hall's wall runs to the
+// ceiling, and the lab's stops at a ledge as high as the gallery's level 3 so a climb here ends in the climb's mantle. The
+// lab's scenarios
 // (../climbing-wall-tests.puck, ../net-tests.puck) read the same values. A module library: it hands its importers lets
 // and emits no document.
 

@@ -90,9 +90,5 @@ function poseIn(at, turn, position, rotation = [0, 0, 0, 1]) = {
   rotation: compose(inverseTurn(turn), rotation)
 }
 // A turn about the unit `axis` by the angle whose cosine is `c`, the angle's sine taking the sign `sense`.
-function turnByCosine(axis, c, sense) = [
-  axis[0] * sense * squareRoot((1 - c) / 2),
-  axis[1] * sense * squareRoot((1 - c) / 2),
-  axis[2] * sense * squareRoot((1 - c) / 2),
-  squareRoot((1 + c) / 2)
-]
+function turnByCosine(axis, c, sense) = let s = sense * squareRoot((1 - c) / 2) in
+[axis[0] * s, axis[1] * s, axis[2] * s, squareRoot((1 + c) / 2)]

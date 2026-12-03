@@ -59,7 +59,7 @@ function frameLocal(frame, p) = [
 // The root placement a frame stands its group under: the frame's position, yaw and scale on one row, which every row of
 // the group names as its `parent`.
 template frameRoot(id, frame, prototype = "place", spatial = [], detailEffect = null) {
-  placement $"{id}" {
+  placement id {
     prototype: prototype
     position: frame.position
     yawDegrees: frame.yaw

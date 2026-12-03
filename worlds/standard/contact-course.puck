@@ -41,8 +41,8 @@ template slopeRow(material, steep, angles, limit, x = 0, spacing = 3, width = 2.
   }
 }
 // How high and how far north a slope of `a` degrees and `length` metres reaches: a board or a camera stands past it.
-function slopeTop(a, length = 3) = (length * sine(a * 0.017453292519943295))
-function slopeRun(a, length = 3) = (length * cosine(a * 0.017453292519943295))
+function slopeTop(a, length = 3) = (length * sine(a * pi / 180))
+function slopeRun(a, length = 3) = (length * cosine(a * pi / 180))
 
 // A flight of `treads` steps at `x`, each `riser` higher and `treadDepth` deeper toward -Z than the last, every tread
 // solid to the floor, then a landing `landingDepth` deep at the top that wears `landing`. `name` keeps two flights'
