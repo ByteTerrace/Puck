@@ -755,47 +755,91 @@ public sealed partial class SdfMeshIrradianceLawTests : IDisposable {
         Assert.Equal(expected: (here.Finest.Low.X + 20), actual: back.Finest.Low.X);
     }
     /// <summary>A lighting-converged frame waits for its scene and window's trace and relights the window from no bounce until it
-    /// converges, in one staging, including a cold scene and a replacement: its probes are a function of the scene,
-    /// lighting and window alone, the same on a fresh volume as on one whose asynchronous frames left other bounce.</summary>
+    /// converges, in one staging, including a cold scene and a replacement: the probes its view reads are a function of the
+    /// scene, lighting and window alone, the same on a fresh volume as on one whose asynchronous frames left other bounce.
+    /// A slot no view reads may still hold what earlier frames relit there (a fresh volume never relights it), so the law
+    /// compares the slots the view's gathers name (<see cref="AssertReadAlike"/>), not the whole table.</summary>
     [Fact]
     public void AConvergedLightingFrameRendersTheWindowTracedToTheEnd() {
         var frame = (Frame() with { ConvergesLighting = true });
         var fresh = Volume();
         var landed = Array.Empty<uint>();
-
-        _ = fresh.Stage(bakePending: false, frame: frame, tier: SdfIndirectTier.High, write: memory => landed = memory.ToArray());
-
+        var freshParameters = fresh.Stage(bakePending: false, frame: frame, tier: SdfIndirectTier.High, write: memory => landed = memory.ToArray());
         var locked = Volume();
         var writes = 0;
         var words = Array.Empty<uint>();
 
         _ = Trace(frame: (frame with { ConvergesLighting = false }), volume: locked);
-        _ = locked.Stage(bakePending: false, frame: frame, tier: SdfIndirectTier.High, write: memory => {
+        var lockedParameters = locked.Stage(bakePending: false, frame: frame, tier: SdfIndirectTier.High, write: memory => {
             writes++;
             words = memory.ToArray();
         });
 
         Assert.Equal(actual: writes, expected: 1);
-        Assert.Equal(actual: words, expected: landed);
-
-        _ = locked.Stage(bakePending: false, frame: frame, tier: SdfIndirectTier.High, write: _ => writes++);
-        Assert.Equal(actual: writes, expected: 1);
+        AssertReadAlike(frame: frame, expected: (fresh, freshParameters, landed), actual: (locked, lockedParameters, words));
 
         var changed = frame with { MeshDraws = [frame.MeshDraws[0], frame.MeshDraws[2]] };
+        var replaced = Volume();
         var replacement = Array.Empty<uint>();
 
-        _ = Volume().Stage(bakePending: false, frame: changed, tier: SdfIndirectTier.High, write: memory => replacement = memory.ToArray());
+        var replacedParameters = replaced.Stage(bakePending: false, frame: changed, tier: SdfIndirectTier.High, write: memory => replacement = memory.ToArray());
         var tracedBefore = locked.Counters.Read(kind: SdfMeshIrradiance.Traced);
 
-        _ = locked.Stage(bakePending: false, frame: changed, tier: SdfIndirectTier.High, write: memory => {
+        lockedParameters = locked.Stage(bakePending: false, frame: changed, tier: SdfIndirectTier.High, write: memory => {
             writes++;
             words = memory.ToArray();
         });
         Assert.Equal(actual: writes, expected: 2);
-        Assert.Equal(actual: words, expected: replacement);
+        AssertReadAlike(frame: changed, expected: (replaced, replacedParameters, replacement), actual: (locked, lockedParameters, words));
         Assert.NotEqual(actual: words, expected: landed);
         // Removing the slab retraces only the probes it reached; the rest keep hits a trace would reproduce.
         Assert.InRange(actual: (locked.Counters.Read(kind: SdfMeshIrradiance.Traced) - tracedBefore), low: 1L, high: (SdfMeshIrradiance.MaxProbes - 1L));
+    }
+    // Asserts that two volumes converged under `frame` read alike where the law's view reads: the gathers at receivers on
+    // the lower storey's floor and ceiling inside the camera's frustum (Frame's camera at (0, 2, 0) looking along +X, a
+    // radian's field of view) name the same slots in both, and each named slot holds the same record words. Each volume is
+    // staged once more first, which writes nothing to a converged volume and lets its gathers answer.
+    private static void AssertReadAlike(SdfFrame frame, (SdfMeshIrradiance Volume, SdfMeshIrradianceParameters Parameters, uint[] Words) expected,
+        (SdfMeshIrradiance Volume, SdfMeshIrradianceParameters Parameters, uint[] Words) actual) {
+        foreach (var volume in new[] { expected.Volume, actual.Volume }) {
+            _ = volume.Stage(bakePending: false, frame: frame, tier: SdfIndirectTier.High, write: static _ => Assert.Fail(message: "a converged volume staged again wrote its table"));
+        }
+
+        var slots = ReadSlots(volume: expected.Volume, parameters: expected.Parameters);
+
+        Assert.NotEmpty(collection: slots);
+        Assert.Equal(expected: slots, actual: ReadSlots(volume: actual.Volume, parameters: actual.Parameters));
+        foreach (var slot in slots) {
+            var words = SdfMeshIrradianceProbe.ProbeWords;
+
+            Assert.True(condition: expected.Words.AsSpan(start: (slot * words), length: words).SequenceEqual(other: actual.Words.AsSpan(start: (slot * words), length: words)),
+                userMessage: $"slot {slot} differs");
+        }
+
+        static int[] ReadSlots(SdfMeshIrradiance volume, SdfMeshIrradianceParameters parameters) {
+            var cells = new (int X, int Y, int Z)[SdfMeshIrradiance.GatherSlots];
+            var weights = new float[SdfMeshIrradiance.GatherSlots];
+            var first = new int[SdfMeshIrradianceProbe.Levels];
+            var slots = new SortedSet<int>();
+
+            for (var level = 1; (level < first.Length); level++) { first[level] = (first[(level - 1)] + parameters.Window(level: (level - 1)).Count); }
+            for (var x = 4f; (x < 9.5f); x += 0.7f) {
+                for (var z = (-0.45f * x); (z <= (0.45f * x)); z += 0.6f) {
+                    foreach (var (y, normal) in new[] { (0f, Vector3.UnitY), (4f, -Vector3.UnitY) }) {
+                        Assert.True(condition: volume.TryGather(cells: cells, normal: normal, point: new Vector3(x: x, y: y, z: z), reports: default, selection: out var selection, weights: weights));
+                        for (var corner = 0; (corner < SdfMeshIrradiance.GatherSlots); corner++) {
+                            if (weights[corner] <= 0f) { continue; }
+
+                            var level = ((corner < 8) ? selection.Level : selection.RemainderLevel);
+                            var cell = cells[corner];
+
+                            _ = slots.Add(item: (first[level] + SdfMeshIrradiance.SlotOf(dims: parameters.Window(level: level).Dims, x: cell.X, y: cell.Y, z: cell.Z)));
+                        }
+                    }
+                }
+            }
+            return [.. slots];
+        }
     }
     /// <summary>THE LAW: a converging frame's scene build that faults after the frame's slice returned keeps the volume
     /// Settling, so its frame stays withheld, and the next frame to resolve a scene fails with the fault, whatever its
