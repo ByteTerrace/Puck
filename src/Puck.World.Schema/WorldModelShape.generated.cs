@@ -3137,6 +3137,8 @@ public static partial class WorldModelShape {
                 M("localTimeRate", typeof(global::System.String), typeof(global::Puck.World.WorldBodiesDefaults), "LocalTimeRate", Read | Write, static value => ((global::Puck.World.WorldBodiesDefaults)value).LocalTimeRate, text: "a per-body clock rate counter"),
                 M("movingBodies", typeof(global::System.Nullable<global::System.Int32>), typeof(global::Puck.World.WorldBodiesDefaults), "MovingBodiesRaw", Read | Write, static value => ((global::Puck.World.WorldBodiesDefaults)value).MovingBodiesRaw),
                 M("arrivals", typeof(global::Puck.World.WorldArrivals), typeof(global::Puck.World.WorldBodiesDefaults), "Arrivals", Read | Write, static value => ((global::Puck.World.WorldBodiesDefaults)value).Arrivals),
+                M("reconnect", typeof(global::Puck.World.WorldReconnect), typeof(global::Puck.World.WorldBodiesDefaults), "Reconnect", Read | Write, static value => ((global::Puck.World.WorldBodiesDefaults)value).Reconnect),
+                M("reconnectPolicy", typeof(global::Puck.World.WorldReconnect), typeof(global::Puck.World.WorldBodiesDefaults), "ReconnectPolicy", None),
                 M("observerDisclosure", typeof(global::Puck.World.WorldObserverDisclosure), typeof(global::Puck.World.WorldBodiesDefaults), "ObserverDisclosure", None),
             ],
             []),
@@ -6063,6 +6065,13 @@ public static partial class WorldModelShape {
             [
                 M("when", typeof(global::System.Collections.Generic.IReadOnlyList<global::Puck.World.WorldFieldCondition>), typeof(global::Puck.World.WorldReaction.Transform), "When", Read | Write | Required, static value => ((global::Puck.World.WorldReaction.Transform)value).When),
                 M("then", typeof(global::System.Collections.Generic.IReadOnlyList<global::Puck.World.WorldFieldWrite>), typeof(global::Puck.World.WorldReaction.Transform), "Then", Read | Write | Required, static value => ((global::Puck.World.WorldReaction.Transform)value).Then),
+            ],
+            []),
+        T(typeof(global::Puck.World.WorldReconnect), true, JsonTypeInfoKind.Object, null,
+            [],
+            [
+                M("resume", typeof(global::Puck.World.WorldReconnectResume), typeof(global::Puck.World.WorldReconnect), "Resume", Read | Write, static value => ((global::Puck.World.WorldReconnect)value).Resume),
+                M("expiry", typeof(global::Puck.World.WorldReconnectExpiry), typeof(global::Puck.World.WorldReconnect), "Expiry", Read | Write, static value => ((global::Puck.World.WorldReconnect)value).Expiry),
             ],
             []),
         T(typeof(global::Puck.World.WorldReference), true, JsonTypeInfoKind.Object, null,

@@ -640,10 +640,12 @@ public sealed partial class WorldPersistence {
         restoredAuthorityTransition.Install();
 
         // A restored parked PEER generation is released right here, not at its grace deadline: the connection that
-        // occupied it did not survive the restore and peer body-resume does not exist, so — exactly as the
-        // PeerDisconnected arm argues — its rows and exclusive reservations would only refuse live acquirers while
-        // nothing could ever exercise them (forever, at rate 0). The body's own park-with-grace is untouched, and a
-        // local seat's rows are untouched (a seat can be resumed onto). Same ordinary Revoke door, same loud lines.
+        // occupied it did not survive the restore, so — exactly as the PeerDisconnected arm argues — its rows and
+        // exclusive reservations would only refuse live acquirers while nothing could exercise them (forever, at rate
+        // 0). What a disconnect would have kept of them is kept first, so a resume grants what it would have. The
+        // body's own park-with-grace is untouched, and a local seat's rows are untouched (a seat can be resumed onto).
+        // Same ordinary Revoke door, same loud lines.
+        Host.Population.KeepRestoredParkAuthority(rows: Host.GrantTable.Rows);
         for (var index = 0; (index < Host.Population.Capacity); index++) {
             if (
                 !Host.Population.IsParked(index: index) ||

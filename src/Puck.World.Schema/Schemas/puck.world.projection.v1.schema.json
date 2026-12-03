@@ -2008,6 +2008,46 @@
           },
           "additionalProperties": false,
           "title": "WorldArrivals"
+        },
+        "reconnect": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "resume": {
+              "description": "What a matching reconnect takes back (WorldReconnectResume).",
+              "enum": [
+                "Body",
+                "Grants",
+                "Fresh"
+              ],
+              "default": "Body",
+              "title": "WorldReconnectResume",
+              "x-enumDescriptions": {
+                "Body": "The parked body as it stands, its pose and state kept, with the grants the admission door decides for the new connection. The default: the engine neither discards the body the author asked it to keep nor carries a grant past the connection that held it.",
+                "Grants": "The parked body as Body does, and every grant its generation held when it disconnected, runtime acquisitions included, each granted again through the grant door (one a rival took meanwhile is refused by name). A local seat\u0027s grants survive its park whatever this says.",
+                "Fresh": "A fresh body: the parked one is removed, and the reconnect is admitted as a new arrival (a local seat at its spawn, a network player wherever bodies.arrivals places it, in whichever slot admission takes). A traveller handed over by another authority has no arrival here, since its credential names the parked body, so it resumes as Body does."
+              }
+            },
+            "expiry": {
+              "description": "What a park whose grace ran out does (WorldReconnectExpiry).",
+              "enum": [
+                "Remove",
+                "Stand",
+                "Arrival"
+              ],
+              "default": "Remove",
+              "title": "WorldReconnectExpiry",
+              "x-enumDescriptions": {
+                "Remove": "The body is removed: its slot frees and, for a network player, its admission ends. The default: the body lives exactly as long as the grace the author set.",
+                "Stand": "The body stays where it stands, parked with no deadline, until its player reconnects. It keeps its slot and, for a network player, its place against bodies.networkPlayers; the $parked: channel reads it as parked forever.",
+                "Arrival": "The body is moved to an arrival, then stands there as Stand does: a network player to the point bodies.arrivals chooses for it, a local seat to its own spawn. When the arrivals policy refuses (it admits no visitors, or no point qualifies and its fallback refuses), the body is removed."
+              }
+            }
+          },
+          "additionalProperties": false,
+          "title": "WorldReconnect"
         }
       },
       "additionalProperties": false,

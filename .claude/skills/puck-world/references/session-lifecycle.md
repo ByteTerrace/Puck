@@ -9,6 +9,7 @@ or the `$parked:` reserved rule channel.
 
 - The two join/leave doors
 - Park-with-grace
+- What a reconnect resumes and what expiry does (`bodies.reconnect`)
 - Body-resume (seats and verified peers)
 - The `$parked:<bodyRef>` reserved rule channel
 - Read-back: `world.parked`
@@ -65,7 +66,7 @@ re-apply recorded admissions and check no cap.
 When the compiled `definition.PopulationReconnectGraceTicks` (a
 `CompiledTickDuration` derived from the authored
 `bodies.reconnectGraceSeconds` field at the world's own simulation rate;
-default 3.0 s = 90 ticks at the unauthored 30 Hz) is `IsZero`, both doors'
+unauthored it is 0, so nothing parks) is `IsZero`, both doors'
 leave/disconnect path tears down immediately: it nulls `Entry.Body` and clears
 `Entry.Active` (and, for a peer, `Entry.IsRemoteHuman`). Any other grace parks
 the body instead (`IsNever`, a positive authored grace compiled at simulation
@@ -90,9 +91,38 @@ rate 0, parks it forever and never sweeps it) — the same call:
 `WorldPopulation.ReclaimExpiredParks(tick)` — swept every `Step`, right beside
 `WorldGrants.ReclaimExpiredEscrows` (same tick-driven, no-wall-clock,
 replay-deterministic shape `OwnershipEscrow.DeadlineTick` already established)
-— tears down every entry where `Active && Parked && tick >= ParkedUntilTick`:
-drops the body, clears `Active`/`Parked`/`IsRemoteHuman`. It never touches the
-grant table — by the time a park expires, its generation holds nothing.
+— hands every entry where `Active && Parked && tick >= ParkedUntilTick` to
+`ExpirePark`, which does what `bodies.reconnect.expiry` says (below). It never
+touches the grant table — by the time a park expires, its generation holds
+nothing.
+
+## What a reconnect resumes and what expiry does (`bodies.reconnect`)
+
+Both are authored beside `reconnectGraceSeconds`, in `bodies.reconnect`
+(`WorldReconnect` in `WorldBodiesDefaults.cs`), read by `WorldPopulation` as
+`m_reconnect`. The defaults are the neutral mechanism: a reconnect is handed
+back exactly the body it left, with what the admission door grants the new
+connection, and a park ends when the grace the author set ends.
+
+| Option | Values | Default |
+|---|---|---|
+| `resume` | `Body`: the parked body, pose and state kept; grants are the door's verdict for the new connection. `Grants`: the same body plus every row the generation held at its disconnect (`Entry.ParkedGrants`), granted again through the grant door. `Fresh`: the parked body is removed and the reconnect is admitted as a new arrival (a seat at its spawn through `ActivateSeat`, a network player through `TryAdmitRemotePeer`'s slot and `TryChooseArrival`). | `Body` |
+| `expiry` | `Remove`: retire the entry (its transfer credential goes too). `Stand`: the body stays parked with no deadline (`Entry.ParkStands`; `$parked:` reads forever). `Arrival`: move the body to an arrival (`TryChooseArrival` for a network player, its spawn for a seat), then stand; removed when the arrivals policy refuses. | `Remove` |
+
+Whatever `resume` says, a grant revoked from a generation while it was
+connected stays revoked when it resumes: `ApplyPeerDisconnected` records the
+installed templates its released rows no longer hold into
+`AdmissionRevokedKeys` (the inference `RemintPeerAdmissionGrants` makes at a
+rebuild), and `ResumeTemplates` leaves them out. A traveller handed over by
+another authority resumes by its credential (`TryUnparkTransferredPeer`), so
+`Fresh` resumes it as `Body` does.
+
+Replay: a `Body` or `Grants` resume rides the ordinary `PeerAdmitted` event,
+whose minted rows are what the live resume computed. A `Fresh` reconnect
+retires the parked body live (`SupersedeParkedPeer`) before the new admission
+chooses its slot and arrival, and records a `PeerDisconnected` for it; replayed,
+a disconnect of an already-parked generation retires it, so the new admission
+meets the same population. Expiry reads only authority state at the tick.
 
 **The park defers the BODY only; a peer's AUTHORITY follows the CONNECTION.**
 `ApplyServerEvent`'s `PeerDisconnected` case revokes `RevokedGrants`
@@ -101,8 +131,9 @@ can exercise the rows, yet an `Exclusive` subject the generation reserved would
 refuse every live acquirer — for the whole grace window, and forever at rate 0,
 where the compiled grace is `Never` and `ReclaimExpiredParks` never runs at
 all. A verified-identity reconnect that resumes the parked body re-mints its
-admission templates through the ordinary `PeerAdmitted` event (below), so what
-does not survive the gap is exactly a live acquisition beyond the templates.
+admission templates, less its runtime revocations, through the ordinary
+`PeerAdmitted` event (below); whether a live acquisition beyond the templates
+survives the gap is `bodies.reconnect.resume`'s `Grants`.
 The release rides `ApplyServerEvent`, the same door a replay re-drives the
 recorded event through, so a re-drive reproduces it at the identical tick with
 no separate tape entry. A checkpoint restore releases a restored park's rows
@@ -147,11 +178,12 @@ case refuses the request by name, distinct from an authority denial.
 connect (never a transfer commit) whose door verdict's
 (`identityDomain`, `identitySubject`) pair matches a parked peer resumes that
 SAME retained body and generation in place
-(`WorldPopulation.TryResumeParkedPeer`, called from
+(`WorldPopulation.TryFindParkedPeer` and `ResumeParkedPeer`, called from
 `WorldGrants.TryAdmitVerifiedParticipant`), then re-dispatches the ordinary
 `PeerAdmitted` event carrying the fresh connection's minted admission
 templates — which is also what unparks and re-mints a replayed resume
-(`ApplyPeerAdmitted`'s generation-guarded unpark). An unverified or
+(`ApplyPeerAdmitted`'s generation-guarded unpark). A traveller handed over by
+another authority is never matched this way; its credential resumes it. An unverified or
 non-matching reconnect claims a fresh slot via `TryAdmitRemotePeer`'s
 `HighestFreeSlot`, which SKIPS a still-parked slot (its `Active` stays true)
 without ever reusing it.
@@ -228,7 +260,8 @@ the grace window (not merely the leave itself) is what the rules above ride.
   document).
 - **Grace-expiry teardown is population-internal, not a mutation** — `world.status`'s
   `dirty`/journal length does not move when `ReclaimExpiredParks` fires.
-- Default `reconnectGraceSeconds` (3.0, which is 90 ticks at the unauthored 30 Hz) is small enough that `world.wait 91`
+- `reconnectGraceSeconds` is 0 unless a world authors it, so a park test
+  authors one: at 3.0 (90 ticks at the unauthored 30 Hz), `world.wait 91`
   after a leave reliably crosses the deadline in a scripted verification run;
   `world.wait <2` plus `world.parked` reads the remaining-ticks countdown
   mid-window.

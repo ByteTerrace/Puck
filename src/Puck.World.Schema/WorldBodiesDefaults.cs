@@ -29,11 +29,11 @@ public enum SeatActivationPolicy : byte {
 /// player. <see cref="NetworkPlayers"/> is the admission cap on remote humans (the owner's ruling): it counts the
 /// remote humans an instance admits and never a census bot, inhabitant or companion, which cost a body slot and
 /// nothing against the cap. <see cref="ReconnectGraceSeconds"/>: how long a disconnected body stays parked — retained in the
-/// sim/collider set at its last pose, still counted <c>IsHumanOccupied</c> — before the deferred teardown (body
-/// drop, and for a peer, its generation's grants) actually fires. <c>0</c> disables the grace window outright: a
+/// sim/collider set at its last pose, still counted <c>IsHumanOccupied</c> — before <see cref="Reconnect"/>'s expiry
+/// acts on it (a network player's grants go at the disconnect itself). <c>0</c> disables the grace window outright: a
 /// disconnect tears the body down immediately, the pre-park behavior. A positive value authored against a world
 /// whose <see cref="WorldDefinition.SimulationRateHz"/> is 0 parks the body forever — there is no tick mapping for a
-/// world that never advances, so the deferred teardown never fires (never, not immediately and not zero; see
+/// world that never advances, so the grace never runs out (never, not immediately and not zero; see
 /// <see cref="CompiledTickDuration"/>). Authored in seconds — a physical unit, not a tick count, so a world's rate
 /// can change without silently retuning this window — and compiled once to
 /// <see cref="WorldDefinition.PopulationReconnectGraceTicks"/> via <see cref="WorldSimulationTickConversion"/>. Read
@@ -97,8 +97,13 @@ public readonly record struct WorldBodiesDefaults(
     // that reads each body's own pose, since only a body that moved is judged again. It prices the realistic tick and
     // limits nothing: a tick on which more move spreads its firings over the ticks after it.
     [property: JsonPropertyName("movingBodies"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? MovingBodiesRaw = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldArrivals? Arrivals = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldArrivals? Arrivals = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldReconnect? Reconnect = null
 ) {
+    /// <summary>Gets what a reconnect resumes and what a lapsed park does — <see cref="Reconnect"/>, or
+    /// <see cref="WorldReconnect.Neutral"/> when the world authors none.</summary>
+    [JsonIgnore]
+    public WorldReconnect ReconnectPolicy => (Reconnect ?? WorldReconnect.Neutral);
     /// <summary>Gets the most bodies expected to move on one tick of play, at most <see cref="Capacity"/> — ABSENT
     /// resolves to <see cref="Capacity"/>, every body moving.</summary>
     [JsonIgnore]
@@ -169,6 +174,60 @@ public readonly record struct WorldBodiesDefaults(
 
         return activation;
     }
+}
+/// <summary>What happens to a parked body (one whose player disconnected inside <c>bodies.reconnectGraceSeconds</c>)
+/// when its player comes back, and when the grace runs out with no one back. With no grace authored nothing parks, and
+/// neither option has anything to act on. Both defaults are the neutral mechanism: a reconnect is handed back exactly
+/// the body it left, with the authority the admission door grants the new connection, and a park ends when the grace
+/// the author set ends. Every other choice is the author's to turn on.</summary>
+/// <param name="Resume">What a matching reconnect takes back (<see cref="WorldReconnectResume"/>).</param>
+/// <param name="Expiry">What a park whose grace ran out does (<see cref="WorldReconnectExpiry"/>).</param>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record WorldReconnect(
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] WorldReconnectResume Resume = WorldReconnectResume.Body,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] WorldReconnectExpiry Expiry = WorldReconnectExpiry.Remove
+) {
+    /// <summary>The neutral policy: a reconnect resumes the parked body, and a lapsed park removes it.</summary>
+    public static WorldReconnect Neutral { get; } = new();
+}
+/// <summary>What a reconnect that matches a parked body takes back. A local seat matches by its profile, a network
+/// player by its verified admission identity, and a traveller handed over by another authority by its credential.
+/// Authority follows the connection in every case: the parked generation's grants are released when it disconnects,
+/// and a grant revoked from it while it was connected stays revoked when it resumes.</summary>
+[JsonConverter(typeof(StrictEnumConverter<WorldReconnectResume>))]
+public enum WorldReconnectResume : byte {
+    /// <summary>The parked body as it stands, its pose and state kept, with the grants the admission door decides for
+    /// the new connection. The default: the engine neither discards the body the author asked it to keep nor carries a
+    /// grant past the connection that held it.</summary>
+    Body = 0,
+
+    /// <summary>The parked body as <see cref="Body"/> does, and every grant its generation held when it disconnected,
+    /// runtime acquisitions included, each granted again through the grant door (one a rival took meanwhile is
+    /// refused by name). A local seat's grants survive its park whatever this says.</summary>
+    Grants = 1,
+
+    /// <summary>A fresh body: the parked one is removed, and the reconnect is admitted as a new arrival (a local seat at
+    /// its spawn, a network player wherever <c>bodies.arrivals</c> places it, in whichever slot admission takes). A
+    /// traveller handed over by another authority has no arrival here, since its credential names the parked body, so
+    /// it resumes as <see cref="Body"/> does.</summary>
+    Fresh = 2,
+}
+/// <summary>What a park does when its grace runs out with no reconnect.</summary>
+[JsonConverter(typeof(StrictEnumConverter<WorldReconnectExpiry>))]
+public enum WorldReconnectExpiry : byte {
+    /// <summary>The body is removed: its slot frees and, for a network player, its admission ends. The default: the
+    /// body lives exactly as long as the grace the author set.</summary>
+    Remove = 0,
+
+    /// <summary>The body stays where it stands, parked with no deadline, until its player reconnects. It keeps its slot
+    /// and, for a network player, its place against <c>bodies.networkPlayers</c>; the <c>$parked:</c> channel reads it
+    /// as parked forever.</summary>
+    Stand = 1,
+
+    /// <summary>The body is moved to an arrival, then stands there as <see cref="Stand"/> does: a network player to the
+    /// point <c>bodies.arrivals</c> chooses for it, a local seat to its own spawn. When the arrivals policy refuses (it
+    /// admits no visitors, or no point qualifies and its fallback refuses), the body is removed.</summary>
+    Arrival = 2,
 }
 /// <summary>One participant-specific input-hold override. An omitted body uses the section defaults. The compiled
 /// shape — <see cref="Ticks"/> is simulation ticks, the unit the runtime actually consumes. The document and the

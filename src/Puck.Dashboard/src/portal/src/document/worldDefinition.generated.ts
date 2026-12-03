@@ -7009,6 +7009,7 @@ export type WorldBodiesDefaults = {
   localTimeRate?: string | null;
   movingBodies?: number | null;
   arrivals?: WorldArrivals | null;
+  reconnect?: WorldReconnect | null;
 };
 
 export type WorldBodyContactMode = "Overlap" | "Solid";
@@ -13342,6 +13343,21 @@ export type WorldReactionTransform = {
    */
   then: (WorldFieldWrite | null)[];
 };
+
+export type WorldReconnect = {
+  /**
+   * What a matching reconnect takes back (WorldReconnectResume).
+   */
+  resume?: WorldReconnectResume;
+  /**
+   * What a park whose grace ran out does (WorldReconnectExpiry).
+   */
+  expiry?: WorldReconnectExpiry;
+};
+
+export type WorldReconnectExpiry = "Remove" | "Stand" | "Arrival";
+
+export type WorldReconnectResume = "Body" | "Grants" | "Fresh";
 
 export type WorldReference = {
   /**
