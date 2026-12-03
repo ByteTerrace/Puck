@@ -243,14 +243,84 @@ public sealed class StreamGenerationLawTests {
         }
     }
 
+    // Two cards' placements dealt from a row: a scene drawn from a stream reads that row through them.
+    private static WorldPlacement Deck(string row) => new(Id: "deck", PrototypeId: "card", Position: new DocumentVector3(value: System.Numerics.Vector3.Zero), YawDegrees: 0f, Scale: 1f,
+        Distribution: new WorldDistribution(
+            Region: new WorldDistributionRegion.Lattice(StepA: new DocumentVector3(value: System.Numerics.Vector3.UnitX), CountA: 2,
+                StepB: new DocumentVector3(value: System.Numerics.Vector3.UnitZ), CountB: 1),
+            Fill: new WorldSequence(Name: WorldSequence.None, Offset: 0, Step: 0f)),
+        Deal: new WorldPlacementDeal(Row: row));
+
+    [Fact]
+    public void AReplicaSessionWhoseSceneReadsARestrictedRowIsNeverProvedToShareTheWholeReplica() {
+        WorldDefinition Dealt(bool zone) {
+            var table = Table();
+
+            return table with {
+                CreationsRaw = [Puck.World.Testing.CreationFixtures.UnitSphere(id: "card")],
+                PlacementRowsRaw = [Deck(row: "cards")],
+                StateRaw = new WorldStateSection(World: [.. table.State.Where(row => zone || (row.Name.Value != "held"))]),
+            };
+        }
+
+        // Positive control: with no zone only seat 1 reads, every card the scene deals from is public, so the replica
+        // session is handed what a whole reader is handed and may share the world's own residency.
+        using (var open = Fixtures.FreshServer(Dealt(zone: false))) {
+            var (_, observation) = Observe(open);
+
+            using (observation) {
+                open.Step();
+                Assert.True(observation.SceneProof is { SharesAuthority: true });
+            }
+        }
+        // A zone only seat 1 reads contains the cards the scene deals its placements from, so the row can withhold a card
+        // from the session: its placements are its own, and no proof lets a window draw it from the whole replica.
+        using var restricted = Fixtures.FreshServer(Dealt(zone: true));
+        var (_, session) = Observe(restricted);
+
+        using (session) {
+            restricted.Step();
+            Assert.NotNull(session.SceneProof);
+            Assert.False(session.SceneProof!.SharesAuthority);
+        }
+    }
+
+    [Fact]
+    public void AProofIssuedBeforeACutNeverStandsAfterIt() {
+        using var fixture = Fixtures.FreshServer(Table() with {
+            CreationsRaw = [Puck.World.Testing.CreationFixtures.UnitSphere(id: "card")],
+            PlacementRowsRaw = [Deck(row: "cards")],
+        });
+        var (mirror, observation) = Observe(fixture);
+
+        using (observation) {
+            fixture.Step();
+            var before = observation.SceneProof;
+
+            Assert.NotNull(before);
+            Assert.Equal(0L, before!.Generation);
+            Assert.Null(before.End);
+            // Card a moves into the zone only seat 1 reads: the spectator loses what it was shown, and the stream cuts.
+            fixture.Server.EnqueueMutation(new WorldMutation.RemoveStateCell(Key: "a", Principal: Principal.Console, Row: "table"));
+            fixture.Server.EnqueueMutation(new WorldMutation.UpsertStateCell(Principal.Console, "held", "a", 1, WorldDocumentWriteKind.Set));
+            Assert.True(fixture.Server.DrainAdministrative());
+            fixture.Step();
+            fixture.Step();
+            Assert.Equal(1L, mirror.Span.Generation);
+
+            var after = observation.SceneProof;
+
+            Assert.NotNull(after);
+            Assert.NotSame(before, after);
+            Assert.Equal(1L, after!.Generation);
+            Assert.NotNull(before.End);
+            Assert.False(before.Covers(tick: after.First));
+        }
+    }
+
     [Fact]
     public void APresentationSpectatorShownADealtCardCutsWhenTheCardMovesIntoAZoneItCannotRead() {
-        var deck = new WorldPlacement(Id: "deck", PrototypeId: "card", Position: new DocumentVector3(value: System.Numerics.Vector3.Zero), YawDegrees: 0f, Scale: 1f,
-            Distribution: new WorldDistribution(
-                Region: new WorldDistributionRegion.Lattice(StepA: new DocumentVector3(value: System.Numerics.Vector3.UnitX), CountA: 2,
-                    StepB: new DocumentVector3(value: System.Numerics.Vector3.UnitZ), CountB: 1),
-                Fill: new WorldSequence(Name: WorldSequence.None, Offset: 0, Step: 0f)),
-            Deal: new WorldPlacementDeal(Row: "cards"));
+        var deck = Deck(row: "cards");
         var table = Table();
 
         using var fixture = Fixtures.FreshServer(table with {
