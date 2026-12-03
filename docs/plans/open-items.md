@@ -271,11 +271,9 @@ the full text):
   is merged; its before and after timings were taken outside a quiet window
   and wait for a quiet re-reading.
 - **Steam Machine:** client/server play. `--authority-namespace` is merged.
-  `lane/wire-records` (generated wire codecs for the body and entry sections,
-  the entry, its tail and the population checkpoint, the grants, escrow,
-  crossings and host row sections with the commit, peer and grant leaves, and
-  the seat's own body sent as its difference from the continuation the owner
-  holds) waits to
+  `lane/wire-records` (generated wire codecs for every checkpoint section, a
+  domain cap on every list, and the seat's own body sent as its difference
+  from the continuation the owner holds) waits to
   merge; its verification runs (a headless gallery-root boot, a checkpoint
   round-trip state hash, own-body prediction over a remote seat) are the
   lead's. A loopback join of gallery-root showed four red steps: the visitor spawns at the world origin,
@@ -297,8 +295,8 @@ players in split screen (the standard player's per-seat-count layouts), sums
 its own body capacity and admits up to `officialVisitors` networked visitors
 through the standard visitor row, each granted Control over the toybox decks
 by screen name, its handhelds' screens, the shape displays' consoles and the
-game stations' tables (`galleryVisitorControls`). A visitor takes one of the
-bodies its rentals and torches serve (`bodies.arrivals.bodies`). The release
+game stations' tables (`galleryVisitorControls`). A visitor rents a handheld
+and takes a torch from the same device pools a seat does. The release
 builds, caches and hosts it. Still owed are the runs that show it plays as it
 reads: a headless boot, four seats in process, four seats joined to a hosted
 authority, a visitor engaging a toybox screen by name, and a visitor renting a
@@ -1605,8 +1603,8 @@ parity across machines, and the unbuilt steps above.
 - [high, M1] **What a visitor to the official world cannot yet work.** The
   official world admits visitors with Control over the toybox decks (by screen
   name), the shape displays' consoles and the game stations' tables
-  (`galleryVisitorControls` in `worlds/gallery/building/root.puck`), and the
-  handhelds' screens of the bodies its visitors take. The portals' panels join
+  (`galleryVisitorControls` in `worlds/gallery/building/root.puck`), and every
+  rental handheld's screen. The portals' panels join
   the controls once the library is wired (`panelControls`).
 - [high] **Cross-machine `gallery-quick` prediction and authority clock lag.**
   On a Steam Machine seat playing `gallery-quick` against a `gallery-root`
@@ -3570,7 +3568,7 @@ migrated to standard programs.
 Owner: rendering, one lane a step · ordinary · Next:
 [the plan](ink.md#build-order)'s step 1, the presented bursts that say whether
 a searched line and the hatching hold in motion, then step 2, which deletes
-the toon and curvature built-ins the standard package no longer reads; no
+the style mark and curvature built-ins the standard package no longer needs; no
 other lane renames that vocabulary meanwhile. The ink phase, the edge search
 and the standard's ink are built ([what is built](ink.md#what-is-built)).
 
@@ -3591,7 +3589,7 @@ and the standard's ink are built ([what is built](ink.md#what-is-built)).
   at since; capture one material seam there.
 - [low] An unbuilt idea: a cel style keeps the
   continuous diffuse on its shade side and steps only the lit side's light on
-  the form, so shading reads as a form and not as a flat band. `world.toon off`
+  the form, so shading reads as a form and not as a flat band. `world.styled off`
   should also turn off a material's own cel style. Judge both against the
   current ink and cel shading before building either.
 

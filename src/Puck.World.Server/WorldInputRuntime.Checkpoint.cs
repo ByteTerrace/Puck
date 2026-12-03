@@ -1,19 +1,28 @@
 using Puck.Commands;
 using Puck.Maths;
+using Puck.Networking;
 using Puck.World.Protocol;
 
 namespace Puck.World.Server;
 
 /// <summary>Generation-bearing input owner, routing subject and its complete admission state.</summary>
-public sealed record WorldInputParticipantCheckpoint(Principal Principal, int Body, int Generation,
-    WorldInputSeatState[] SeatStates, WorldInputOwnerCheckpoint Input, WorldInputControllerOrigin? Controller = null);
+[WireRecord]
+public sealed partial record WorldInputParticipantCheckpoint([WireSent] Principal Principal, [WireSent] int Body, [WireSent] int Generation,
+    [WireSent(Cap = WorldInputCatalog.MaximumTuples)] WorldInputSeatState[] SeatStates, [WireSent] WorldInputOwnerCheckpoint Input,
+    [WireSent] WorldInputControllerOrigin? Controller = null);
 /// <summary>Exact historical intervals and semantic input owners; independent of attached hardware.</summary>
-public sealed record WorldInputRuntimeCheckpoint(WorldInputInterval Interval, WorldInputInterval[] Intervals,
-    WorldInputParticipantCheckpoint[] Owners) {
+[WireRecord]
+public sealed partial record WorldInputRuntimeCheckpoint([WireSent] WorldInputInterval Interval,
+    [WireSent(Cap = WorldInputHistory.MaxRetainedIntervals)] WorldInputInterval[] Intervals,
+    [WireSent(Cap = WorldInputRuntime.MaxOwners)] WorldInputParticipantCheckpoint[] Owners) {
     /// <summary>No admitted input owners or elapsed intervals.</summary>
     public static WorldInputRuntimeCheckpoint Empty { get; } = new(Interval: default, Intervals: [], Owners: []);
 }
 public sealed partial class WorldInputRuntime {
+    /// <summary>The most input owners the authority admits at once: owners are ordered and addressed by a 16-bit
+    /// position.</summary>
+    public const int MaxOwners = ushort.MaxValue;
+
     private static int ComparePrincipal(Principal a, Principal b) {
         var order = a.Kind.CompareTo(target: b.Kind);
 

@@ -18,23 +18,6 @@ public static class WorldWireLeaves {
         }
         return tier;
     }
-    /// <summary>Writes a federation owner's accepted hold and pending ordered ingress through the shared input leaf.</summary>
-    public static void WriteFederatedInput(WireWriter writer, WorldFederatedIntentCheckpoint input) {
-        writer.WriteInt32(value: input.Index);
-        WorldWireCodec.WritePrincipal(writer, input.Principal);
-        writer.WriteOptional(value: input.Submission, writeValue: static (w, submission) => {
-            if (!WorldWireCodec.TryWriteIntentSubmission(submission: submission, writer: w)) { throw new ArgumentException(message: "invalid federated held input"); }
-        });
-        writer.WriteArrayCount(count: input.Pending.Length);
-        foreach (var submission in input.Pending.Span) {
-            if (!WorldWireCodec.TryWriteIntentSubmission(submission: submission, writer: writer)) { throw new ArgumentException(message: "invalid pending federated input"); }
-        }
-    }
-    /// <summary>Reads one bounded federation input continuation.</summary>
-    public static WorldFederatedIntentCheckpoint ReadFederatedInput(ref WireReader reader) => new(
-        reader.ReadInt32(), WorldWireCodec.ReadPrincipal(ref reader),
-        reader.ReadOptional(readValue: static (ref WireReader r) => WorldWireCodec.ReadIntentSubmission(reader: ref r)),
-        reader.ReadArray("pending federated input", static (ref WireReader r) => WorldWireCodec.ReadIntentSubmission(reader: ref r), WorldFederatedIntentState.MaximumPending));
     /// <summary>Writes a crossing member's request-local id and its optional companion leaf.</summary>
     /// <param name="writer">The writer.</param>
     /// <param name="memberId">The request-local id, negative for the member's ordinal.</param>

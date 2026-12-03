@@ -32,7 +32,7 @@ public static class WorldScreenHolding {
                     (row.Attach is { } attach) &&
                     (WorldDefinitionRows.FindCreation(creations: definition.Creations, id: row.ShownPrototypeId) is { } creation) &&
                     (carry.ShapeSlotIn(shapes: creation.Document.Shapes) is not null) &&
-                    attach.TryCarrier(inhabitants: population, index: out body) &&
+                    attach.TryCarrier(carriers: population, index: out body) &&
                     WorldPlacementAttachment.TryResolve(attach: attach, population: population, position: out at, yawRadians: out _, reason: out _)
                 ) {
                     return true;

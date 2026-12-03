@@ -54,6 +54,10 @@ based on them. `puck benchmark` takes `--world` and a `--route` that world carri
 since the gallery root and fresh debug world carry none yet). Where a procedure below names a batch's
 sweep or route, it runs on those worlds.
 
+**Winding down.** When the owner says to let the lanes wrap up naturally, the lead starts no new
+lane and sends the running lanes nothing: each finishes its brief as written, and the lead merges
+each one as it hands back (the owner's ruling, after a lead messaged its lanes to stop early).
+
 **Owner questions.** When the owner asks what the lead thinks (a direction, a priority, a plan), the
 lead answers and waits; it launches lanes on that direction only when the owner says to. A standing
 mandate to keep velocity covers the plan the owner already agreed, not a direction offered for

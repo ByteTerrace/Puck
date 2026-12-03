@@ -63,6 +63,7 @@ public sealed class CreationLeadGuessLawTests {
         public int PoseEpoch(int index) => inner.PoseEpoch(index: index);
         public Vector3 Position(int index) => inner.Position(index: index);
         public bool TryInhabitantBody(string placementId, out int index) => inner.TryInhabitantBody(placementId: placementId, index: out index);
+        public bool TryCellBody(string row, string? key, out int index) => inner.TryCellBody(index: out index, key: key, row: row);
     }
     // One frame's reading: the shared pose's led driver, the guess layer's (none when the pool holds no layer), the
     // overlay, and the table the frame packed.

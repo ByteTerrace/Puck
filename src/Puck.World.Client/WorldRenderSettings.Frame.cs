@@ -9,7 +9,7 @@ public sealed partial class WorldRenderSettings {
     /// <summary>Builds the frame settings a world's document and its environment decide under a presenting session's
     /// levers: the far plane and shadow reach, the occlusion profile, the screens' standby, the indirect light's sources,
     /// gains, bounces, grid and budget, the shadow map and cascades, the reflections and surface quality, the ray hardware,
-    /// the awaited work's share, the tone, the cel style and the shading programs. The one place a world's frame settings
+    /// the awaited work's share, the tone, the shade style and the shading programs. The one place a world's frame settings
     /// are derived from its document; each presenter adds only the members that are its own (its rates and gates, a
     /// nested view's levels and share).</summary>
     /// <param name="definition">The definition of the world the frame draws, whose render settings decide what no lever
@@ -49,7 +49,7 @@ public sealed partial class WorldRenderSettings {
             IndirectBudget = ResolveIndirectBudget(authored: environment.Indirect.Budget, row: levers?.IndirectBudget),
             IndirectLightingGrid = environment.Indirect.LightingGrid,
             IndirectApply = environment.Indirect.Apply,
-            Toon = ToonStyleDocument.ResolveDefault(toon: render.Toon, shown: levers?.ToonOverride),
+            Styled = ShadeStyleDocument.ResolveDefault(styled: render.Styled, shown: levers?.StyledOverride),
             Tone = ToneOf(render: render),
             ShadePrograms = (levers?.ShadePrograms ?? true),
             ShadeDefault = shadeDefault,

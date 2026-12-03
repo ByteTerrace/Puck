@@ -389,16 +389,6 @@ public static class BindingProfile {
                     );
                 }
 
-                if (
-                    (component is not null) &&
-                    (channelScale is null)
-                ) {
-                    throw new ArgumentException(
-                        message: $"Page \"{page.Id}\" entry for {rawSource} names an axis component, which is only meaningful on a channel destination.",
-                        paramName: nameof(page)
-                    );
-                }
-
                 if (!grouped.TryGetValue(
                     key: baseSource,
                     value: out var list

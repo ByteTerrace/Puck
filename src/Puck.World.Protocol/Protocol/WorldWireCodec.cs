@@ -273,6 +273,14 @@ public static partial class WorldWireCodec {
             World: name
         );
     }
+    /// <summary>Returns the bytes <see cref="WriteRebuildOrigin"/> writes for an origin.</summary>
+    /// <param name="origin">The origin, or <see langword="null"/> for none.</param>
+    /// <returns>The byte count.</returns>
+    public static int RebuildOriginSize(WorldRebuildOrigin? origin) => (1 + origin switch {
+        WorldRebuildOrigin.File file => WireRecordSupport.StringSize(value: file.Path),
+        WorldRebuildOrigin.Store store => (16 + WireRecordSupport.StringSize(value: store.World.Value)),
+        _ => 0,
+    });
     /// <summary>Writes a rebuild origin in the layout <see cref="ReadRebuildOrigin"/> reads.</summary>
     /// <param name="writer">The writer.</param>
     /// <param name="origin">The origin, or <see langword="null"/> for none.</param>

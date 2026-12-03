@@ -1,13 +1,14 @@
-// A hand torch every player can switch on and off: the `flashlight` channel flips the body's `flashlight` cell (the
-// standard binds no key to it; `body.press flashlight` presses it), and while it is 1 the body carries a lit torch at
-// its right shoulder, aimed where it faces. The torch is a creation that carries its own light (a prototype's
-// `lights`), so the light stands at the torch's lens, moves with the body and goes out when the placement's response
-// puts the torch away: nothing keeps a world light in step with it by hand.
+// Hand torches a world stocks, which its players switch on and off: a press of the `flashlight` channel takes a free
+// torch, lit, into the presser's hand, and the next press puts it back (the standard binds no key to it;
+// `body.press flashlight` presses it). Each torch is a creation that carries its own light (a prototype's `lights`),
+// riding the body its holder cell names (`flashlightHolder[<torch>]`, the body's index, -1 while nobody holds it), so
+// the light stands at the torch's lens, moves with the body and goes out when the torch goes back: nothing keeps a
+// world light in step with it by hand.
 //
-// A module library: a world expands `flashlight(bodies)` once, with the bodies its players hold (visitors.puck's
-// `playerBodies`), and each of them carries its torch; with no bodies it stands the torch's looks and its channel alone,
-// for another carrier (companion.puck's `companionTorch`). A world overrides the look by id (the `flashlight-lit`
-// prototype) or the key by the overlay's id.
+// A module library: a world expands `flashlight(torches)` once with the torches it stocks, and stands that many torch
+// rows whatever its player count; a player who presses while every torch is out gets none. With no torches it stands the
+// torch's looks and its channel alone, for another carrier (companion.puck's `companionTorch`). A world overrides the
+// look by id (the `flashlight-lit` prototype) or the key by the overlay's id.
 //
 // The torch's shapes, its carry offset and its light's place and aim are in the engine frame a body faces in: a body
 // faces -Z, so +X is its right.
@@ -18,7 +19,7 @@ let flashlightCarry = [0.2, 1.25, -0.32]
 let flashlightLength = 0.2
 let flashlightRadius = 0.02
 
-template flashlight(bodies = []) {
+template flashlight(torches = 0) {
   channels [
     { composition: true, name: "flashlight", shape: Binary }
   ]
@@ -71,41 +72,52 @@ template flashlight(bodies = []) {
     }
   }
 
-  if length(bodies) > 0 {
+  if torches > 0 {
+    let stock = range(0, torches)
+
     state {
       world {
-        // Each player's torch, keyed by its body: 1 while it is switched on.
-        table flashlight capacity(length(bodies)) {
-          for b in bodies {
-            $"{b}" = 0
+        // The body holding each torch, by its index; -1 while the torch is free.
+        table flashlightHolder capacity(torches) {
+          for t in stock {
+            $"{t}" = -1
           }
         }
       }
     }
 
+    // Each torch rides its holder at the shoulder, lit while it is held: a free torch rides nobody and draws nothing.
     placements {
-      for b in bodies {
-        placement $"flashlight-carried-{b}" {
+      for t in stock {
+        placement $"flashlight-{t}" {
           prototype: "flashlight-none"
           position [0, 0, 0]
           attach {
-            bodyIndex: b
+            state: flashlightHolder
+            key: $"{t}"
             localOffset: flashlightCarry
-            localYawDegrees: 0
           }
           respond [
-            { when: state(state: flashlight, key: $"{b}", comparison: Equal, value: 1), prototypeId: "flashlight-lit" }
+            { when: state(state: flashlightHolder, key: $"{t}", comparison: GreaterOrEqual, value: 0), prototypeId: "flashlight-lit" }
           ]
         }
       }
     }
 
-    // A press of the torch's channel flips the presser's torch.
+    // A press puts back the torch the presser holds, or takes the first free one.
     rule "flashlight-toggle" {
-      when channel(each, flashlight) >= 1
+      local self = bodyIndex(each)
+      local held = first(stock, t => (flashlightHolder[t] == self), t => t, -1)
+      local free = first(stock, t => (flashlightHolder[t] < 0), t => t, -1)
+      when channel(each, flashlight) >= 1 and (held >= 0 or free >= 0)
       mode: Edge
       forEach: $players
-      flashlight[$each] = 1 - flashlight[$each]
+      if held >= 0 {
+        flashlightHolder[held] = -1
+      }
+      if held < 0 {
+        flashlightHolder[free] = self
+      }
     }
   }
 }

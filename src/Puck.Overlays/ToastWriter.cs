@@ -4,9 +4,9 @@ namespace Puck.Overlays;
 
 /// <summary>
 /// The toast writer: renders the latest <see cref="IOverlaySource{OverlayToastFrame}"/> echo as a transient Tier-1 chip
-/// (mid-right) — scrim-chip fill, the glow's ring + halo and a state rail in the [OK]/[ERR] hue, an inset icon
+/// (mid-right) — scrim-chip fill, the glow's ring + halo and a state rail in the result's color, an inset icon
 /// square, and the message WORD-WRAPPED across up to <see cref="MaxMessageLines"/> lines, the chip growing
-/// vertically to hold them. Expires on the CONTENT tick (~3 seconds equivalent, never wall clock) with a trailing
+/// vertically to hold them. Expires on the CONTENT tick after the authored hold with a trailing
 /// <c>dur.med</c> opacity-only fade (text never translates — motion stays calm per the token spec). Pure record
 /// emission; no GPU types.
 /// </summary>
@@ -14,35 +14,18 @@ namespace Puck.Overlays;
 /// one line. Past <see cref="MaxMessageChars"/> × <see cref="MaxMessageLines"/> the tail drops — the whole text
 /// always survives on stderr and in the console panel.</remarks>
 public sealed class ToastWriter {
-    private const string ErrorLabel = "ER";
-    private const string OkLabel = "OK";
-
-    /// <summary>The <see cref="OkLabel"/>/<see cref="ErrorLabel"/> literals' shared character count — the ONE
-    /// source <see cref="OverlayChannelLeases"/> reads for its text-word reservation. The label's <c>WriteText</c>
-    /// call clamps to this constant, so an edit to either literal that forgets to update it truncates (reported,
-    /// never silent) instead of quietly overrunning the reservation.</summary>
-    public const int LabelChars = 2;
+    /// <summary>The maximum toast badge length, also used to reserve the overlay's text words.</summary>
+    public const int LabelChars = Puck.Abstractions.Text.ToastBadgeCapacity.Characters;
     /// <summary>The characters one wrapped line holds.</summary>
     public const int MaxMessageChars = 44;
     /// <summary>The wrapped lines the chip grows to.</summary>
     public const int MaxMessageLines = 4;
-
-    // Lifetime in DETERMINISTIC engine ticks (content tick, never wall clock); the fade window rides the live
-    // theme's dur.med, so it recomputes from m_theme.Current per Emit rather than latching once.
-    private static readonly ulong DurationTicks = (3UL * FixedTickConversion.TicksPerSecond);
 
     private readonly IOverlaySource<OverlayToastFrame> m_source;
     private readonly OverlayThemeStore m_theme;
 
     private ulong m_firstTicks;
     private int m_sequenceSeen;
-
-    static ToastWriter() {
-        System.Diagnostics.Debug.Assert(
-            condition: ((OkLabel.Length == LabelChars) && (ErrorLabel.Length == LabelChars)),
-            message: "ToastWriter's OkLabel/ErrorLabel length drifted from LabelChars — update LabelChars (and OverlayChannelLeases' ToastTextWords, which reads it) to match."
-        );
-    }
 
     /// <summary>Initializes a new instance of the <see cref="ToastWriter"/> class.</summary>
     /// <param name="source">The toast snapshot source.</param>
@@ -126,8 +109,11 @@ public sealed class ToastWriter {
     public void Emit(OverlayFrameBuilder builder, ulong renderTicks) {
         ArgumentNullException.ThrowIfNull(argument: builder);
 
+        var theme = m_theme.Current;
+        var toastStyle = theme.Styles.Toast;
         if (
-            (m_theme.Current.Styles.Toast.MinHeight <= 0f) ||
+            (toastStyle.MinHeight <= 0f) ||
+            (toastStyle.HoldTicks == 0) ||
             !m_source.TrySnapshot(frame: out var toast) ||
             (toast.Message.Length == 0)
         ) {
@@ -141,15 +127,14 @@ public sealed class ToastWriter {
 
         var age = (renderTicks - m_firstTicks);
 
-        if (age >= DurationTicks) {
+        if (age >= toastStyle.HoldTicks) {
             return;
         }
 
-        var theme = m_theme.Current;
         var fadeTicks = ((ulong)((theme.Motion.DurMed / 1000f) * FixedTickConversion.TicksPerSecond));
 
         // Opacity-only exit: full until the trailing dur.med window, then a linear fade.
-        var remaining = (DurationTicks - age);
+        var remaining = (toastStyle.HoldTicks - age);
         var alpha = ((remaining >= fadeTicks)
             ? 1f
             : ((fadeTicks == 0UL)
@@ -182,14 +167,17 @@ public sealed class ToastWriter {
             );
         }
 
-        var toastStyle = theme.Styles.Toast;
-        var icon = toastStyle.IconSize;
+        var label = (toast.IsError ? toastStyle.ErrorLabel : toastStyle.OkLabel) ?? string.Empty;
+        var labelWidth = builder.TextWidth(cellHeight: microCell, chars: Math.Min(LabelChars, label.Length));
+        var iconHeight = label.Length == 0 ? 0f : MathF.Max(toastStyle.IconSize, microCell);
+        var iconWidth = iconHeight > 0f ? MathF.Max(toastStyle.IconSize, labelWidth) : 0f;
+        var badgeSpace = iconWidth > 0f ? iconWidth + theme.Space.Space2 : 0f;
         var textHeight = (lineCount * monoCell);
         var panelHeight = MathF.Max(
             x: toastStyle.MinHeight,
-            y: (textHeight + (2f * theme.Space.Space2))
+            y: (MathF.Max(textHeight, iconHeight) + (2f * theme.Space.Space2))
         );
-        var panelWidth = ((((theme.Space.Space3 + icon) + theme.Space.Space2) + builder.TextWidth(
+        var panelWidth = (((theme.Space.Space3 + badgeSpace) + builder.TextWidth(
             cellHeight: monoCell,
             chars: messageChars
         )) + theme.Space.Space3);
@@ -219,36 +207,30 @@ public sealed class ToastWriter {
         );
 
         var iconX = (x + theme.Space.Space3);
-        var iconY = (y + ((panelHeight - icon) * 0.5f));
+        var iconY = (y + ((panelHeight - iconHeight) * 0.5f));
 
-        builder.WriteRect(
-            alpha: alpha,
-            h: icon,
-            radius: theme.Radius.Radius1,
-            role: OverlayColorRole.SurfaceInset,
-            w: icon,
-            x: iconX,
-            y: iconY
-        );
+        if (iconWidth > 0f) {
+            builder.WriteRect(
+                alpha: alpha,
+                h: iconHeight,
+                radius: theme.Radius.Radius1,
+                role: OverlayColorRole.SurfaceInset,
+                w: iconWidth,
+                x: iconX,
+                y: iconY
+            );
 
-        var label = (toast.IsError
-            ? ErrorLabel
-            : OkLabel
-        );
-
-        builder.WriteText(
-            alpha: alpha,
-            cellHeight: microCell,
-            maxChars: LabelChars,
-            role: stateRole,
-            text: label,
-            x: (iconX + ((icon - builder.TextWidth(
-                chars: label.Length,
-                cellHeight: microCell
-            )) * 0.5f)),
-            y: (iconY + ((icon - microCell) * 0.5f))
-        );
-        var textX = ((iconX + icon) + theme.Space.Space2);
+            builder.WriteText(
+                alpha: alpha,
+                cellHeight: microCell,
+                maxChars: LabelChars,
+                role: stateRole,
+                text: label,
+                x: (iconX + ((iconWidth - labelWidth) * 0.5f)),
+                y: (iconY + ((iconHeight - microCell) * 0.5f))
+            );
+        }
+        var textX = (iconX + badgeSpace);
         var textY = (y + ((panelHeight - textHeight) * 0.5f));
 
         for (var index = 0; (index < lineCount); index++) {

@@ -4,7 +4,7 @@ namespace Puck.Input.Devices;
 
 /// <summary>A normalized snapshot of a controller for a single poll, independent of the physical device.</summary>
 /// <remarks>
-/// Axes are normalized: sticks to the range -1..1 per component (deadzone applied), triggers to 0..1.
+/// Axes are normalized: sticks to the unit disc, triggers to the range 0..1.
 /// <see cref="Gyro"/> is angular velocity in radians per second (zero on devices without a motion sensor), and
 /// <see cref="Orientation"/> is the fused absolute pose (identity until a fusion step populates it).
 /// </remarks>

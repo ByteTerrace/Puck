@@ -122,6 +122,10 @@ public static partial class WorldDefinitionValidator {
         );
 
         var styles = theme.Styles;
+        if ((styles.Toast.OkLabel?.Length > Puck.Abstractions.Text.ToastBadgeCapacity.Characters) ||
+            (styles.Toast.ErrorLabel?.Length > Puck.Abstractions.Text.ToastBadgeCapacity.Characters)) {
+            errors.Add(item: $"theme.styles.toast labels may contain at most {Puck.Abstractions.Text.ToastBadgeCapacity.Characters} characters.");
+        }
 
         foreach (var (name, value) in ((ReadOnlySpan<(string, float)>)[
             ("space.space2", theme.Space.Space2),

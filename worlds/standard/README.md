@@ -354,7 +354,7 @@ through one another).
 
 `styles.puck` is a library of cel styles (`celStyle`, `celHardStyle`): `celMaterial(row, style)` lays a style's band
 and its ink on a palette row, `celHatched` adds the ink's strokes in the shade, and `celPaint` is the band with no
-line. Each marks its row styled, which `world.toon` switches live; `continuousStyle` keeps a row unstyled.
+line. Each marks its row styled, which `world.styled` switches live; `continuousStyle` keeps a row unstyled.
 
 `ink.puck` is the library of lines: the `ink` and `inkHatched` shade templates, which draw the edges a view finds
 (silhouettes, folds, the boundaries between objects and between materials) by a program's ink phase, and the inks

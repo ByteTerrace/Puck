@@ -91,7 +91,7 @@ public static partial class SdfFrameBlock {
     private static readonly int OccluderMask = Offset(member: SdfWorldPackage.OccluderMask);
     private static readonly int Exposure = Offset(member: SdfWorldPackage.Exposure);
     private static readonly int LightScale = Offset(member: SdfWorldPackage.LightScale);
-    private static readonly int ToonMode = Offset(member: SdfWorldPackage.ToonMode);
+    private static readonly int StyleMode = Offset(member: SdfWorldPackage.StyleMode);
     private static readonly int DisplayPixels = Offset(member: SdfWorldPackage.DisplayPixels);
     private static readonly int InkEdges = Offset(member: SdfWorldPackage.InkEdges);
     private static readonly int ExposeShare = Offset(member: SdfWorldPackage.ExposeShare);
@@ -334,7 +334,7 @@ public static partial class SdfFrameBlock {
         // The bits as a float, exact at their few small values; the kernels read them back with uint().
         WriteSingle(block, Offset(SdfWorldPackage.ShadeDemand) + 12, tables.ShadeDefaultReady);
         WriteUInt32(block: block, offset: ShadeView, value: (frame.ShadePrograms ? tables.ShadeViewOf(view: view) : 0u));
-        WriteSingle(block: block, offset: ToonMode, value: frame.Toon.Mode);
+        WriteSingle(block: block, offset: StyleMode, value: frame.Styled.Mode);
         // One unit for a line's width, the display pixel: a view shown at its own output spans one over its render
         // grid, and a view rendered into an image apart from the output (a window fitted to its glass, a camera filmed
         // for a screen) the height its picture is shown at over its render rows.

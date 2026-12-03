@@ -390,6 +390,9 @@ public static class StateCapacity {
     /// ceiling (<see cref="ArenaCapacity.MaxBytes"/>), and what a rule does across rows is priced on the work
     /// sheet.</summary>
     public const int MaxRows = 4096;
+    /// <summary>The most cells a catalog lays out: every row at its cell ceiling. An arena image's per-cell tables are
+    /// bounded by it.</summary>
+    public const int MaxCells = (MaxRows * MaxCellsPerRow);
     /// <summary>A <see cref="CellKind.Text"/> cell's value-length ceiling, in UTF-16 code units: two bytes a unit,
     /// so one text cell holds at most two kibibytes.</summary>
     public const int MaxTextValueLength = 1024;

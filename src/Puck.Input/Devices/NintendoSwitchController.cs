@@ -41,9 +41,6 @@ public sealed class NintendoSwitchController : IGamepadParser, IRumbleParser, IL
     // The Home LED's base step runs about 8 ms (code 1) through 175 ms (code 15).
     private const double HomeLedMaximumStepMilliseconds = 175.0;
     private const double HomeLedMinimumStepMilliseconds = 8.0;
-    private const uint LeftStickParametersAddress = 0x6086U;
-    private const uint RightStickParametersAddress = 0x6098U;
-    private const int StickParametersLength = 18;
     // SDL resends the HID-only command when a USB pad stops reporting for this long (Steam can switch it back).
     private const int UsbKeepAliveMilliseconds = 100;
     private const uint FactoryImuCalibrationAddress = 0x6020U;
@@ -136,8 +133,6 @@ public sealed class NintendoSwitchController : IGamepadParser, IRumbleParser, IL
     private Vector3 m_gyroScale = new(value: GyroNominalRadiansPerSecondPerLsb);
     private byte[] m_homeLedArguments = EncodeHomeLedPattern(pattern: HomeLedPattern.Steady(intensity: 0));
     private long m_lastKeepAliveTimestamp = long.MinValue;
-    private float m_leftStickDeadzone = StickDeadzone;
-    private float m_rightStickDeadzone = StickDeadzone;
     private bool m_hasFullReport;
     private bool m_homeLedPending;
     private bool m_imuReenablePending;
@@ -800,32 +795,6 @@ public sealed class NintendoSwitchController : IGamepadParser, IRumbleParser, IL
             val2: ((byte)15)
         );
     }
-    // Reads a stick's device parameters (18 bytes at 0x6086 left, 0x6098 right) for its radial deadzone, the third
-    // packed 12-bit value (dekuNukem), and normalizes it by the stick's travel. An unreadable or implausible block
-    // keeps the default.
-    private async ValueTask<float> LoadStickDeadzoneAsync(uint address, StickCalibration calibration, CancellationToken cancellationToken) {
-        var data = new byte[StickParametersLength];
-
-        if (!await TryReadSpiFlashAsync(
-            address: address,
-            cancellationToken: cancellationToken,
-            destination: data
-        )) {
-            return StickDeadzone;
-        }
-
-        var raw = (data[3] | ((data[4] & 0x0F) << 8));
-        var travel = (calibration.IsValid
-            ? ((calibration.MaxAboveX + calibration.MaxAboveY + calibration.MinBelowX + calibration.MinBelowY) / 4f)
-            : StickRange
-        );
-        var deadzone = (raw / travel);
-
-        return (((raw > 0) && (raw < 0xFFF) && (deadzone < 0.5f))
-            ? deadzone
-            : StickDeadzone
-        );
-    }
     // Sends a configuration subcommand the pad cannot work without, faulting initialization when it is never
     // acknowledged so the manager reopens the pad rather than keep a half-configured one (Linux joycon_init).
     private async ValueTask SendRequiredSubcommandAsync(byte subcommand, byte argument, string purpose, CancellationToken cancellationToken) {
@@ -903,16 +872,6 @@ public sealed class NintendoSwitchController : IGamepadParser, IRumbleParser, IL
             isLeftStick: false,
             stickName: "right",
             userAddress: UserRightStickCalibrationAddress
-        );
-        m_leftStickDeadzone = await LoadStickDeadzoneAsync(
-            address: LeftStickParametersAddress,
-            calibration: m_leftStickCalibration,
-            cancellationToken: cancellationToken
-        );
-        m_rightStickDeadzone = await LoadStickDeadzoneAsync(
-            address: RightStickParametersAddress,
-            calibration: m_rightStickCalibration,
-            cancellationToken: cancellationToken
         );
         await LoadImuCalibrationAsync(cancellationToken: cancellationToken);
         await SendRequiredSubcommandAsync(
@@ -1168,7 +1127,7 @@ public sealed class NintendoSwitchController : IGamepadParser, IRumbleParser, IL
             IsMotionSample: motionSample,
             LeftStick: ReadStick(
                 calibration: in m_leftStickCalibration,
-                deadzone: m_leftStickDeadzone,
+                deadzone: StickDeadzone,
                 offset: LeftStickOffset,
                 report: report
             ),
@@ -1179,7 +1138,7 @@ public sealed class NintendoSwitchController : IGamepadParser, IRumbleParser, IL
             Power: DecodePower(status: report[BatteryOffset]),
             RightStick: ReadStick(
                 calibration: in m_rightStickCalibration,
-                deadzone: m_rightStickDeadzone,
+                deadzone: StickDeadzone,
                 offset: RightStickOffset,
                 report: report
             ),

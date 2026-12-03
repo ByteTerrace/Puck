@@ -642,7 +642,7 @@ public sealed record WorldPlacementGrip(bool Holdable);
 /// <c>player.*</c> seat number (<c>body:1</c> is "player 2"). Validated within <c>0..</c>the world's authored
 /// population capacity; the target need not be active at author time (see remarks — an inactive body at runtime
 /// makes the row contribute nothing, it does not refuse). Absent when <paramref name="Placement"/> names the
-/// carrier; a row authors exactly one of the two.</param>
+/// carrier; a row authors exactly one of the three carrier spellings.</param>
 /// <param name="LocalOffset">The stamp's position offset in the body's own local frame, world units.</param>
 /// <param name="LocalYawDegrees">The stamp's yaw offset from the body's own heading, degrees. Zero rides the
 /// body's exact facing.</param>
@@ -650,26 +650,55 @@ public sealed record WorldPlacementGrip(bool Holdable);
 /// <see cref="WorldPlacement.Id"/>: the lowest active entity that placement's inhabit facet spawned. The population
 /// assigns a body its index when it admits it, so a module that names its carrier this way rides it in whatever world
 /// composes the module and in whatever order. While no body inhabits the placement the row contributes nothing.</param>
+/// <param name="State">The declared Int <c>state.world</c> row whose cell names the body the row rides: the cell holds
+/// a 0-based entity index, read as a rule's <c>cell:&lt;row&gt;:&lt;key&gt;</c> body reference reads one
+/// (<see cref="WorldBodiesLimits.BodyOfCell"/>), so the row rides whichever body a rule writes there, follows it while
+/// the cell holds it, and contributes nothing once the cell clears (a negative number, or no cell). A pool of carried
+/// things (a stall's handhelds, a rack of torches) is one row per thing, each naming its holder's cell, so what the
+/// world stands follows the things it stocks rather than the bodies that could hold them.</param>
+/// <param name="Key">The cell inside <paramref name="State"/>, or <see langword="null"/> for its slot cell: present
+/// exactly when the row is keyed.</param>
 public sealed record WorldPlacementAttach(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? BodyIndex,
     DocumentVector3 LocalOffset,
     float LocalYawDegrees = 0f,
     [property: DocumentName(WorldNameKind.Placement, WorldNameRole.Names)]
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Placement = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Placement = null,
+    [property: DocumentName(WorldNameKind.State, WorldNameRole.Names)]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? State = null,
+    [property: DocumentName(WorldNameKind.State, WorldNameRole.Key)]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Key = null
 ) {
-    /// <summary>Resolves the body the row rides: the authored index, or the body inhabiting the named placement.
-    /// Every reader of an attached row's carrier resolves it here, so the two spellings cannot drift apart.</summary>
-    /// <typeparam name="TInhabitants">The table that knows which body inhabits a placement.</typeparam>
-    /// <param name="inhabitants">The population, or a client's mirror of it.</param>
-    /// <param name="index">The 0-based entity index, or -1 when the row names a placement no active body inhabits.</param>
-    /// <returns><see langword="true"/> when the row resolves a body; one named by index may still be inactive.</returns>
-    public bool TryCarrier<TInhabitants>(TInhabitants inhabitants, out int index) where TInhabitants : IWorldInhabitants {
+    /// <summary>Describes how the row names its carrier, as a read-back spells it: <c>body:&lt;n&gt;</c>,
+    /// <c>placement:&lt;id&gt;</c> or <c>cell:&lt;row&gt;[:&lt;key&gt;]</c>, the body-reference grammar a rule
+    /// reads.</summary>
+    /// <returns>The carrier's spelling.</returns>
+    public string DescribeCarrier() => ((BodyIndex is { } index)
+        ? $"body:{index.ToString(provider: CultureInfo.InvariantCulture)}"
+        : ((State is { } row)
+            ? ((Key is { } key) ? $"cell:{row}:{key}" : $"cell:{row}")
+            : $"placement:{Placement}"));
+
+    /// <summary>Resolves the body the row rides: the authored index, the body inhabiting the named placement, or the
+    /// body the named cell holds. Every reader of an attached row's carrier resolves it here, so the three spellings
+    /// cannot drift apart.</summary>
+    /// <typeparam name="TCarriers">The table that answers which body inhabits a placement and which a cell
+    /// names.</typeparam>
+    /// <param name="carriers">The population, or a client's mirror of it.</param>
+    /// <param name="index">The 0-based entity index, or -1 when the row names a placement no active body inhabits or a
+    /// cell that names no body.</param>
+    /// <returns><see langword="true"/> when the row resolves a body; one named by index or cell may still be
+    /// inactive.</returns>
+    public bool TryCarrier<TCarriers>(TCarriers carriers, out int index) where TCarriers : IWorldCarriers {
         if (BodyIndex is { } authored) {
             index = authored;
 
             return true;
         }
-        if ((Placement is { } placementId) && inhabitants.TryInhabitantBody(index: out index, placementId: placementId)) {
+        if ((Placement is { } placementId) && carriers.TryInhabitantBody(index: out index, placementId: placementId)) {
+            return true;
+        }
+        if ((State is { } row) && carriers.TryCellBody(index: out index, key: Key, row: row)) {
             return true;
         }
 
@@ -678,13 +707,23 @@ public sealed record WorldPlacementAttach(
         return false;
     }
 }
-/// <summary>Answers which body inhabits a placement: the population on the authority, a pose mirror on a client.</summary>
-public interface IWorldInhabitants {
+/// <summary>Answers what an attached row's carrier resolves through (<see cref="WorldPlacementAttach.TryCarrier"/>):
+/// which body inhabits a placement, and which body a state cell names. The population on the authority, a client's
+/// mirror of it elsewhere.</summary>
+public interface IWorldCarriers {
     /// <summary>Resolves the lowest active entity that inhabits a placement.</summary>
     /// <param name="placementId">The placement row id.</param>
     /// <param name="index">The 0-based entity index, or -1 when no active entity inhabits it.</param>
     /// <returns><see langword="true"/> when an active entity inhabits the placement.</returns>
     bool TryInhabitantBody(string placementId, out int index);
+    /// <summary>Resolves the body a numeric state cell names: its whole number as a 0-based entity index
+    /// (<see cref="WorldBodiesLimits.BodyOfCell"/>), read as the reader holds the cell now.</summary>
+    /// <param name="row">The declared <c>state.world</c> row.</param>
+    /// <param name="key">The cell, or <see langword="null"/> for the row's slot cell.</param>
+    /// <param name="index">The 0-based entity index, or -1 when the row or cell is absent, holds no number, or holds a
+    /// number that names no body the reader's table can hold.</param>
+    /// <returns><see langword="true"/> when the cell names a body; it may still be inactive.</returns>
+    bool TryCellBody(string row, string? key, out int index);
 }
 /// <summary>
 /// One placement instance row — a creation asset stamped into the world by reference: transform + facets as

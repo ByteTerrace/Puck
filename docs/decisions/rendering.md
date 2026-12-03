@@ -234,18 +234,18 @@ engine draws no line of its own.
   [authored shading](#authored-shading) the banding is the standard's `cel`
   shade program, the one implementation: no kernel bands. Its ink is the
   program's ink phase, over the edges the view searches. The engine keeps one
-  mark per material, whether it is styled: a palette row's `toon` opts its
+  mark per material, whether it is styled: a palette row's `styled` opts its
   material in (or out, with `enabled: false`) and every other material
-  inherits the world's default `render.toon`, whose program is `render.shade`.
+  inherits the world's default `render.styled`, whose program is `render.shade`.
   The standard's `celMaterial` writes the mark, the band and the ink. One scene mixes cel-styled
   and continuous creations. The concrete styles are data in the standard
   package (`worlds/standard/styles.puck`), never an engine default.
-- **One lever suppresses every style.** `world.toon off` shades every styled
+- **One lever suppresses every style.** `world.styled off` shades every styled
   material continuously and uninked, a material's own style included, so one
   view compares continuous against cel; a styled material's program keeps its
   surface phase and loses its light and compose phases, rather than any row
   being rewritten.
-- **A style can follow state.** A palette row's `toonSelect` binds its look, a
+- **A style can follow state.** A palette row's `styleSelect` binds its look, a
   style mark and a program per case, to a state cell, so a command that writes
   the cell swaps the look with no rebake and no compile (every case's program
   is declared). The Moth supports both cel and plain looks this way, swappable

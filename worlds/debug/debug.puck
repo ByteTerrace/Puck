@@ -99,14 +99,15 @@ bodies {
   seatSpawns [forecourt]
 }
 
-// Every player's hand torch.
-flashlight(bodies: playerBodies(debugPlayers))
+// The hand torches the world stocks, which any player takes and puts back with the torch's press.
+let debugTorches = 8
+flashlight(torches: debugTorches)
 
 // Sessions observe the whole world at the replica tier; visitors receive the standard visitor row with Control over
-// every interactive surface the gallery's enabled floors stand (including each visitor's handheld rentals).
+// every interactive surface the gallery's enabled floors stand (every rental handheld's screen included).
 admission [
   sessionAdmissionRow(domain: "*")
-  visitorAdmissionRow(domain: "*", controls: galleryVisitorControls(debugFloors, debugSeats, debugPlayers))
+  visitorAdmissionRow(domain: "*", controls: galleryVisitorControls(debugFloors))
 ]
 
 // Inspection views: nested portal depth ready for level-3 lab portals, and viewport patrol samples for `world.patrol`.

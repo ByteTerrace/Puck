@@ -10,12 +10,12 @@ namespace Puck.World.Server;
 /// budget.</summary>
 [WireRecord]
 public sealed partial record WorldEventFeedCheckpoint(
-    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount)] IReadOnlyList<WorldEventEdge> Edges,
-    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount)] IReadOnlyList<WorldEventEdge> PendingRoutes,
+    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxSectionElements)] IReadOnlyList<WorldEventEdge> Edges,
+    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxSectionElements)] IReadOnlyList<WorldEventEdge> PendingRoutes,
     [WireSent(Cap = WorldBodiesLimits.LocalSeatCount)] bool[] SeatOccupied,
     [WireSent(Cap = WorldEventFeed.MaximumTrackedPairs)] IReadOnlyList<(int A, int B)> Overlapping,
-    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount, StringCap = WireLimits.MaxStringBytes, ElementCap = WorldBodiesLimits.IndexLimit)] IReadOnlyList<(string Region, bool[] Occupancy)> RegionOccupancy,
-    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount)] IReadOnlyList<WorldEventLinkState> Links,
+    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxAuthoredRows, StringCap = WireLimits.MaxStringBytes, ElementCap = WorldBodiesLimits.IndexLimit)] IReadOnlyList<(string Region, bool[] Occupancy)> RegionOccupancy,
+    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxAuthoredRows)] IReadOnlyList<WorldEventLinkState> Links,
     [WireSent] WorldCollisionEvents? CollisionPolicy,
     [WireSent(Cap = WorldBodiesLimits.IndexLimit)] int[] CollisionPending,
     [WireSent] bool CollisionListenAll,

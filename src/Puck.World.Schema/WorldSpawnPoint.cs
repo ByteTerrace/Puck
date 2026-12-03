@@ -124,16 +124,20 @@ public sealed record WorldRowAssignment(
 /// <param name="Position">The world-space position.</param>
 /// <param name="YawDegrees">Yaw in degrees.</param>
 public readonly record struct WorldSeatSpawnPose(DocumentVector3 Position, float YawDegrees = 0f);
-/// <summary>Where remote players arrive. Each arrival takes an anchor by its arrival ordinal, the number of remote
-/// players already standing in the world (never the body slot it takes), from the authored <see cref="Spawns"/> or as
+/// <summary>Which body a remote player (a visitor, by connection or by crossing) takes and where it arrives. It takes
+/// the first free body of <see cref="Bodies"/> (absent, the lowest free peer body). Each arrival then takes an anchor
+/// by its arrival ordinal, the number of remote players already standing in the world (never the body it took), from
+/// the authored <see cref="Spawns"/> or as
 /// <see cref="WithoutSpawns"/> says, and, with nothing else authored, is placed exactly
 /// there, at the anchor's height and facing its yaw: arrivals may stand inside one another, an anchor
 /// in open air drops its arrival to fall until something catches it, and nothing is refused. Whether bodies then push
 /// one another apart is the seat kit's own <see cref="WorldKit.BodyContact"/>. Each policy on top of that is the
 /// author's to turn on: <see cref="Spread"/> searches outward from the anchor for a point clear of standing bodies,
 /// <see cref="Ground"/> keeps only a point a body of the seat kit stands on, and <see cref="Fallback"/> says what
-/// happens when no point qualifies. A traveller handed over by another authority (a portal or seam crossing) is not
-/// an arrival: it lands where it crossed, and none of these options applies to it.</summary>
+/// happens when no point qualifies. A traveller another authority hands over already placed (a portal or seam
+/// crossing, or an explicit pose) is not an arrival: it lands where it crossed or was posed, and none of these options
+/// applies to it. A network join, and any other handover that takes the destination's own spawn, is an arrival like
+/// any other.</summary>
 /// <param name="Spawns">The spawn points arrivals anchor at, cycled by arrival ordinal, each arrival facing its anchor's yaw;
 /// absent, <paramref name="WithoutSpawns"/> says where an arrival anchors.</param>
 /// <param name="WithoutSpawns">Where an arrival anchors when <paramref name="Spawns"/> is absent:
@@ -155,7 +159,8 @@ public readonly record struct WorldSeatSpawnPose(DocumentVector3 Position, float
 /// the capacity, at least <c>bodies.networkPlayers</c> of them; they are held for visitors alone, so no census stand-in,
 /// inhabitant, companion or autonomous traveler takes one. A world that keys a pool by the bodies its players hold (a
 /// torch or a handheld each) names them, so every visitor holds a body the pool serves. Absent, a visitor takes the
-/// lowest free peer body and no body is held for visitors.</param>
+/// lowest free peer body and no body is held for visitors. Which body a visitor takes never moves where it
+/// arrives.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WorldArrivals(
     [property: DocumentName(WorldNameKind.SpawnPoint, WorldNameRole.Names)]

@@ -176,17 +176,17 @@ are deleted rather than kept beside the programs.
   hands a program the `edge.*` distances its ink phase draws from
   ([the ink plan](ink.md#what-is-built)).
 - *The style switch, as built.* The banding is the `cel` program; a palette
-  row's `toon` and the world's `render.toon` are the style mark beside it, and
+  row's `styled` and the world's `render.styled` are the style mark beside it, and
   `render.shade` is the world default's program.
-  `toonSelect` cases are each a style mark and a program (`celLook`,
+  `styleSelect` cases are each a style mark and a program (`celLook`,
   `plainLook`), declared by the document so `world prepare` and the publication
-  door compile them, and a swap is an appearance upload. `world.toon off`
+  door compile them, and a swap is an appearance upload. `world.styled off`
   suppresses every style. Cel is the debug world's treatment, chosen by its
   materials
   ([the decision](../decisions/rendering.md#a-light-is-shadowed-wherever-it-lights-and-cel-shading-is-a-style-per-material)).
   The ink plan's [second step](ink.md#build-order) removes the style mark, so a
-  case becomes a program alone: `toonSelect` is renamed `shadeSelect`, a state
-  cell and a list of programs, and `world.toon` becomes `world.shade phases`,
+  case becomes a program alone: `styleSelect` is renamed `shadeSelect`, a state
+  cell and a list of programs, and `world.styled` becomes `world.shade phases`,
   which names the authored phases that run
   ([what is deleted](ink.md#what-is-deleted)).
 - *Terrain and weather are programs.* The terrain pass's slope, altitude and

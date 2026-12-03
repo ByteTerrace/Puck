@@ -10,7 +10,7 @@ namespace Puck.World.Client;
 /// <see cref="WorldSessionStampSource"/>, over the destination's mirror, is the other, so a session screen draws its
 /// destination's animated, inhabited and attached creations through the same pool the local scene does.
 /// </summary>
-public interface IWorldStampSource : IWorldInhabitants {
+public interface IWorldStampSource : IWorldCarriers {
     /// <summary>Gets the definition the stamps are registered from.</summary>
     WorldDefinition Definition { get; }
     /// <summary>Gets the state mirror a look's lanes and a body's live scale read.</summary>

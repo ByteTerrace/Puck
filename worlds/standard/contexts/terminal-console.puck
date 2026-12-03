@@ -56,6 +56,12 @@
 //   //   { type: "Box", ..., text { template: terminalConsoleScreen(number), ... } }
 
 // The most characters a line holds, and the lines a reply shows.
+template developerConsoleToggle(source = "keyboard.backtick") {
+  seatDefaults {
+    consoleToggle: source
+  }
+}
+
 let terminalConsoleWidth = 56
 let terminalConsoleReplyLines = 10
 

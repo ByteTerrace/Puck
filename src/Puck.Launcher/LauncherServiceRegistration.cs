@@ -54,7 +54,6 @@ public static class LauncherServiceRegistration {
         services.TryAddSingleton<IInputFocus>(implementationFactory: static sp => sp.GetRequiredService<TerminalControl>());
         services.TryAddSingleton<TerminalConsoleSessions>();
         services.TryAddSingleton<IConsoleSessions>(implementationFactory: static sp => sp.GetRequiredService<TerminalConsoleSessions>());
-        services.TryAddSingleton<IAlwaysActiveInputBindings, TerminalInputBindings>();
 
         // Contribute the terminal's held capabilities (the baton + input focus) to the root host context, and
         // register the aggregator that assembles that context from every module's contributions — the device

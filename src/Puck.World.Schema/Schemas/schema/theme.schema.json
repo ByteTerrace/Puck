@@ -387,6 +387,27 @@
             "railWidth": {
               "description": "The status rail\u0027s width, px.",
               "type": "number"
+            },
+            "holdMs": {
+              "description": "The visible lifetime in milliseconds. Zero disables toasts.",
+              "type": "integer",
+              "default": 0
+            },
+            "okLabel": {
+              "description": "The success badge, or omitted for no badge.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "errorLabel": {
+              "description": "The error badge, or omitted for no badge.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
             }
           },
           "required": [

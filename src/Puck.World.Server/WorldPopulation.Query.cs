@@ -832,7 +832,8 @@ public sealed partial class WorldPopulation {
     /// <summary>Gets the arena slot lanes every body's named action state is stored in.</summary>
     public WorldActionStateLane ActionStateLane => m_actionStateLane;
 
-    /// <summary>Binds the arena the slot lanes live in and reconciles their roster with the live entity table.</summary>
+    /// <summary>Binds the arena the slot lanes live in, and the one an attached row's carrier cell is read from
+    /// (<see cref="TryCellBody"/>), and reconciles the lanes' roster with the live entity table.</summary>
     /// <param name="arena">The server's columnar store.</param>
     /// <param name="definition">The installed world document, whose <c>state.body</c> and <c>state.identity</c>
     /// declarations are the register file.</param>
@@ -841,6 +842,7 @@ public sealed partial class WorldPopulation {
     public void BindActionStateLane(StateArena arena, WorldDefinition definition) {
         ArgumentNullException.ThrowIfNull(argument: definition);
         m_bodyCellDefinition = null;
+        m_cellArena = arena;
 
         m_actionStateLane.Bind(
             arena: arena,

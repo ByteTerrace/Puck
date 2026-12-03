@@ -57,7 +57,7 @@ internal enum PopulationKind {
 /// guards this state.
 /// </para>
 /// </remarks>
-public sealed partial class WorldPopulation : IWorldInhabitants {
+public sealed partial class WorldPopulation : IWorldCarriers {
     /// <summary>The 0-based entity index for a 1-based display number — the body-axis peer of
     /// <c>Client.PlayerRoster.SlotFromDisplay</c>, for a console verb that addresses an instance-targeted body by its
     /// 1-based token.</summary>
@@ -560,6 +560,9 @@ public sealed partial class WorldPopulation : IWorldInhabitants {
         // True when this entity-table occupant arrived through authority transfer rather than the destination's own
         // census/inhabitant authoring. Population edits must not reseed it; replay and abort carry this bit explicitly.
         public bool IsAuthorityTransferred { get; set; }
+        // True when the transfer placed the occupant itself (a mapped or posed arrival), so the bodies.arrivals policy
+        // chose nothing for it; replay reads it back from the PeerAdmitted event to choose as the live admission did.
+        public bool IsArrivalPlaced { get; set; }
         // Whether this slot is bound to a REMOTE-ADMITTED human connection (Server.WorldPeerHost's Hello door), as
         // opposed to a locally-simulated census stand-in. Set by TryAdmitRemotePeer/ApplyPeerAdmitted, cleared by
         // ApplyPeerDisconnected — SetSimulatedCount skips a slot carrying it exactly like an inhabited one, so a
@@ -593,6 +596,7 @@ public sealed partial class WorldPopulation : IWorldInhabitants {
             Parked = false;
             ParkedUntilTick = null;
             IsAuthorityTransferred = false;
+            IsArrivalPlaced = false;
             PlacementId = null;
             SelectedKit = -1;
             SelectedLook = -1;

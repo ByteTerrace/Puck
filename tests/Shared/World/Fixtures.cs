@@ -212,6 +212,7 @@ internal static partial class Fixtures {
             ColorSearchLimit: 64,
             NoseFactor: 0.35f,
             PickerThreshold: 0.6f,
+            DeviceSeating: WorldDeviceSeating.SharedFirstSeat,
             PickerNeutralColorRaw: "#8C8C8C",
             PickerNeutralBlend: 0.5f,
             // Explicit — this fixture states what its seats feel like, matching the shipped worlds' numbers.

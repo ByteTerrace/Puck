@@ -6,8 +6,9 @@
 // the row holds exactly the bodies that have changed it, whether a local seat holds the body or a visitor does, and no
 // document names how many players a world can hold. The row grows as cells are added, and a cell stays where it is
 // when a body is released, so a later player on that body starts from what the last one left unless a rule restores
-// its resting value on release. State that must stay within a fixed capacity (a pool of handhelds, a torch each) keys by
-// `playerBodies(players)` instead (visitors.puck), over the bodies `bodies.arrivals.bodies` holds for visitors.
+// its resting value on release. A pool of things players carry (a handheld, a torch) is not a player row: it is sized
+// by the things it stocks, and each rides whichever body holds it through its attach facet's `state` cell
+// (visitors.puck; the gallery's `rentalLoan` in building/rentals.puck).
 //
 //   import "../standard/player-rows"
 //   playerRow(name: "lensFov", kind: "Fixed", ease: "lens-zoom")

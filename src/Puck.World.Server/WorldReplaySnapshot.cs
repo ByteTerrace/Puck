@@ -327,7 +327,7 @@ public sealed partial class WorldReplaySnapshot {
     // authority, every arrival a commit decided with its outcome and each traveler as its identity projection alone,
     // federated input, the seat identity a fork switches to, and the optional start checkpoint a mid-session recording
     // or a saved history branch starts from.
-    private const uint Version = 18u;
+    private const uint Version = 19u;
 
     /// <summary>Gets the recorded authority's identity — the namespace its crossings are keyed under, so a set of
     /// tapes pairs one authority's departure with another's arrival.</summary>
@@ -989,7 +989,7 @@ public sealed partial class WorldReplaySnapshot {
                 return new WorldReplayEntry.FederatedIntents(Held: reader.ReadArray(
                     field: "federated intents",
                     maximum: WorldBodiesLimits.IndexLimit,
-                    readItem: WorldWireLeaves.ReadFederatedInput
+                    readItem: WorldFederatedIntentCheckpoint.Read
                 ));
             case 16 or 17 or 18:
                 return ReadSessionEntry(
@@ -1695,7 +1695,7 @@ public sealed partial class WorldReplaySnapshot {
                 writer.WriteByte(value: 20);
                 writer.WriteArray(
                     items: federated.Held,
-                    writeItem: WorldWireLeaves.WriteFederatedInput
+                    writeItem: static (w, held) => WorldFederatedIntentCheckpoint.Write(writer: w, value: in held)
                 );
 
                 break;
