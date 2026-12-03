@@ -17,7 +17,7 @@ public static partial class WorldAuthorityCheckpointCodec {
         );
         writer.WriteArray(
             items: member.Designations,
-            writeItem: WriteTargetDesignation
+            writeItem: static (w, target) => WorldTargetDesignation.Write(writer: w, value: target)
         );
         writer.WriteOptional(
             value: member.Peer,
@@ -51,7 +51,7 @@ public static partial class WorldAuthorityCheckpointCodec {
         var dynamicState = ReadTransferState(reader: ref reader);
         var designations = reader.ReadArray(
             field: "landed member designations",
-            readItem: static (ref WireReader r) => ReadTargetDesignation(reader: ref r),
+            readItem: static (ref WireReader r) => WorldTargetDesignation.Read(reader: ref r),
             maximum: MaxCollectionCount
         );
         var peer = reader.ReadOptional(

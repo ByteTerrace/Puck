@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Unicode;
@@ -267,6 +268,51 @@ public ref struct WireReader {
         }
 
         return value;
+    }
+    /// <summary>Reads a declared element count, refusing one above its cap or one whose elements could not fit in the
+    /// bytes that remain, before anything is allocated for them.</summary>
+    /// <param name="field">The field name used in the refusal narration.</param>
+    /// <param name="maximum">The largest admitted count.</param>
+    /// <param name="minimumItemBytes">The fewest bytes one element can take on the wire.</param>
+    /// <returns>The count, or zero once a refusal has latched.</returns>
+    public int ReadFittingCount(string field, int maximum, int minimumItemBytes) {
+        var count = ReadCount(field: field, maximum: maximum, minimum: 0);
+
+        if (!Failed && (((long)count * minimumItemBytes) > Remaining)) {
+            Fail(
+                detail: $"{field} declares {count} elements of at least {minimumItemBytes} bytes; {Remaining} remain",
+                refusal: WireRefusal.PayloadTruncated
+            );
+            return 0;
+        }
+        return count;
+    }
+    /// <summary>Reads one byte of packed flags, refusing a set bit at or above <paramref name="count"/>: an unused bit
+    /// has one spelling, zero.</summary>
+    /// <param name="field">The field name used in the refusal narration.</param>
+    /// <param name="count">How many low bits the byte carries, from 1 to 8.</param>
+    /// <returns>The byte, or zero once a refusal has latched.</returns>
+    public byte ReadBits(string field, int count) {
+        var value = ReadByte();
+
+        if ((count < 8) && ((value >> count) != 0)) {
+            Fail(detail: $"{field} sets a bit above its {count} flags", refusal: WireRefusal.PayloadMalformed);
+            return 0;
+        }
+        return value;
+    }
+    /// <summary>Reads one signed 64-bit value written by <see cref="WireWriter.WriteZigZag"/>: its zigzag fold as a
+    /// minimal LEB128, refusing a padded or overlong spelling.</summary>
+    /// <returns>The value, or zero once a refusal has latched.</returns>
+    public long ReadZigZag() {
+        if (Failed) {
+            return 0L;
+        }
+        if (!Leb128.TryRead(data: m_bytes, maxBits: 64, offset: ref m_offset, requireMinimal: true, value: out var folded)) {
+            Fail(detail: "a variable-width value is truncated or not minimally spelled", refusal: WireRefusal.PayloadMalformed);
+            return 0L;
+        }
+        return folded.ZigZagDecode<long, ulong>();
     }
     /// <summary>Reads one little-endian double-precision float. Presentation-only lanes carry it; simulation values
     /// never do.</summary>
@@ -788,6 +834,16 @@ public sealed class WireWriter : LittleEndianWriter {
     public void WriteUInt128(UInt128 value) {
         WriteUInt64(value: ((ulong)value));
         WriteUInt64(value: ((ulong)(value >> 64)));
+    }
+    /// <summary>Writes one signed 64-bit value at a width that grows with its magnitude: its zigzag fold, so small
+    /// values of either sign are small, as a minimal LEB128 (<see cref="WireReader.ReadZigZag"/>). An exact difference
+    /// travels in this form.</summary>
+    /// <param name="value">The value.</param>
+    [SkipLocalsInit]
+    public void WriteZigZag(long value) {
+        Span<byte> spelling = stackalloc byte[Leb128.MaxByteCount];
+
+        WriteBytes(value: spelling[..Leb128.Write(destination: spelling, value: value.ZigZagEncode<long, ulong>())]);
     }
     /// <summary>Writes one presentation vector.</summary>
     /// <param name="value">The value.</param>

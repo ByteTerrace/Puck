@@ -64,6 +64,15 @@ public static class WorldTickWork {
     /// <summary>Gets, per section a holder keeps, the kind counting the encodes that produced the digest the section
     /// already had: a section's first move, before its holder keeps the bytes a later move is compared with.</summary>
     public static IReadOnlyList<WorkKind> SectionUnchangedEncodes { get; } = SectionKinds(measure: "unchanged-encodes", unit: "count");
+    /// <summary>Gets, per section, the kind counting the bytes a remote seat's section took whole at its capture
+    /// (<see cref="WorldAuthorityCheckpointCodec.MeasureSectionDeltas"/>), beside <see cref="SectionDeltaBytes"/>.</summary>
+    public static IReadOnlyList<WorkKind> SectionDeltaWholeBytes { get; } = SectionKinds(measure: "delta-whole-bytes", unit: "bytes");
+    /// <summary>Gets, per section, the kind counting the bytes the same section took as a delta against the seat's
+    /// previous capture: what a delta wire would send in place of the whole section.</summary>
+    public static IReadOnlyList<WorkKind> SectionDeltaBytes { get; } = SectionKinds(measure: "delta-bytes", unit: "bytes");
+    /// <summary>Gets the kind counting the section deltas that did not read back to their section exactly. Any count
+    /// is a generator defect.</summary>
+    public static WorkKind SectionDeltaMismatches { get; } = new(name: "world.tick.section-delta-mismatches", unit: "count", workClass: WorkClass.Deterministic);
     /// <summary>Gets the kind counting the perception images frozen: one per tick a population with a flock steps, and
     /// one per tick a rule family with a neighbour-reading decision evaluates.</summary>
     public static WorkKind PerceptionFreezes { get; } = new(name: "world.tick.perception-freezes", unit: "count", workClass: WorkClass.Deterministic);
@@ -149,6 +158,7 @@ public static class WorldTickWork {
             FactDerives, FactSlots, RegionSweepOverflow, RuleCarriedTicks, RuleSustainedOverrun, ContinuationFolds, ContinuationSlots, ContinuationEncodes, ContinuationBytes, PerceptionFreezes, PerceptionPoints, PerceptionGrids, PerceptionWork, NearestCells, DealRedeals,
             ContinuationProfiles, ContinuationProfileBytes, ContinuationTailBytes, .. SectionEncodes, .. SectionBytes,
             .. SectionComparedBytes, .. SectionFilteredCompares, .. SectionUnchangedEncodes,
+            .. SectionDeltaWholeBytes, .. SectionDeltaBytes, SectionDeltaMismatches,
         ],
         name: SourceName
     );

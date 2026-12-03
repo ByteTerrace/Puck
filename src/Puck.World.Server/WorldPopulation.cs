@@ -309,6 +309,11 @@ public sealed partial class WorldPopulation : IWorldInhabitants {
     // Scratch the continuation hash encodes its entry views through (AppendContinuationHash), reused from one fold to
     // the next.
     private WireWriter? m_continuationWriter;
+    // Each remote seat's previous own-body capture, by slot, which the next capture's section deltas are counted
+    // against (CaptureOwnBodies); a slot's baseline is live only while its occupant generation matches.
+    private WorldPopulationEntryCheckpoint[]? m_ownBodyBaselines;
+    private bool[]? m_ownBodyBaselineLive;
+    private WireWriter? m_ownBodyDeltaWriter;
     private List<(WorldCapability, GrantSubject)>? m_viewRevokedKeys;
 
     // The definition's kit rows: the authored rows (body construction reads a row's tuning) and their fixed-point

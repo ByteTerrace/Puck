@@ -200,6 +200,7 @@ public sealed partial class WorldPopulation {
             }
 
             EntryCheckpoint(alias: false, body: body, entry: entry, held: false, image: out var image, index: index);
+            MeasureOwnBodyDelta(image: ref image, index: index);
             attached ??= (MovingSolids?.CaptureAttached() ?? []);
             carriers ??= CaptureCarriers();
             bodies.Add(item: new(
@@ -213,6 +214,19 @@ public sealed partial class WorldPopulation {
         }
 
         return [.. bodies];
+    }
+    // Counts the seat's sections whole and as deltas against its previous capture, then keeps this capture as the
+    // next one's baseline. A seat's first capture, or its first under a new occupant, has no baseline and counts
+    // nothing.
+    private void MeasureOwnBodyDelta(ref WorldPopulationEntryCheckpoint image, int index) {
+        var baselines = (m_ownBodyBaselines ??= new WorldPopulationEntryCheckpoint[Capacity]);
+        var live = (m_ownBodyBaselineLive ??= new bool[Capacity]);
+
+        if (live[index] && (baselines[index].Admission.Generation == image.Admission.Generation)) {
+            WorldAuthorityCheckpointCodec.MeasureSectionDeltas(baseline: ref baselines[index], current: ref image, writer: (m_ownBodyDeltaWriter ??= new WireWriter()));
+        }
+        baselines[index] = image;
+        live[index] = true;
     }
     // The entries of the bodies carrying attached solid rows, which a prediction steps beside its own body so the rows
     // move as they do here. A body a human occupies is never one of them: its entry is its owner's alone to receive.

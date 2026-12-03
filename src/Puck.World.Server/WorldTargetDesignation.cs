@@ -8,7 +8,8 @@ namespace Puck.World.Server;
 /// <param name="Index">The designated body's 0-based entity index, <c>-1</c> for an empty slot, or
 /// <see cref="PointIndex"/> when <paramref name="Point"/> carries the target.</param>
 /// <param name="Point">The designated world-space point (meaningful only when <see cref="IsPoint"/>).</param>
-public readonly record struct WorldTargetDesignation(int Index, FixedVector3 Point) {
+[Puck.Networking.WireRecord]
+public readonly partial record struct WorldTargetDesignation(int Index, FixedVector3 Point) {
     /// <summary>The <see cref="Index"/> sentinel marking a point designation.</summary>
     public const int PointIndex = -2;
 

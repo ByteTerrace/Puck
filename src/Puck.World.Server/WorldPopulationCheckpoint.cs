@@ -9,4 +9,5 @@ public sealed record WorldPopulationCheckpoint(int SimulatedCount, int Revision,
     WorldAttachedSolidCheckpoint[]? AttachedSolids = null,
     WorldNetCheckpoint[]? Nets = null);
 /// <summary>The last sampled pose and size of a moving solid, before the next tick samples its carrier and state again.</summary>
-public sealed record WorldAttachedSolidCheckpoint(bool Resolved, FixedVector3 Origin, FixedQuaternion Rotation, FixedQ4816 Scale);
+[Puck.Networking.WireRecord]
+public sealed partial record WorldAttachedSolidCheckpoint(bool Resolved, FixedVector3 Origin, FixedQuaternion Rotation, FixedQ4816 Scale);

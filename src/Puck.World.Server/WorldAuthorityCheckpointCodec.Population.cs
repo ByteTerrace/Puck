@@ -6,20 +6,6 @@ using Puck.Physics;
 namespace Puck.World.Server;
 
 public static partial class WorldAuthorityCheckpointCodec {
-    internal static void WriteTargetDesignation(WireWriter writer, WorldTargetDesignation target) {
-        writer.WriteInt32(value: target.Index);
-        writer.WriteFixedVector(value: target.Point);
-    }
-    internal static WorldTargetDesignation ReadTargetDesignation(ref WireReader reader) {
-        var index = reader.ReadInt32();
-        var point = reader.ReadFixedVector();
-
-        return new WorldTargetDesignation(
-            Index: index,
-            Point: point
-        );
-    }
-
     /// <summary>Folds the simulation continuation of captured population entries: the value
     /// <see cref="WorldPopulation.AppendContinuationHash(ref ProbeHash, bool)"/> folds from the live slots the entries were
     /// captured from. Each slot's digest folds its sections' digests, the slots fold into segments, and what no slot
@@ -57,8 +43,20 @@ public static partial class WorldAuthorityCheckpointCodec {
         ArgumentNullException.ThrowIfNull(argument: writer);
 
         writer.Reset();
-        TSection.Write(section: in section, writer: writer);
+        TSection.Write(value: in section, writer: writer);
         return ProbeHash.Compute(values: writer.WrittenSpan);
+    }
+    /// <summary>Counts, for each section of a slot, the bytes its whole encoding and its delta against the slot's
+    /// previous capture take, and checks that the delta reads back to the section exactly
+    /// (<see cref="WorldTickWork.SectionDeltaBytes"/>). Nothing is sent: the counts are the trace a delta wire is
+    /// sized by.</summary>
+    /// <param name="writer">The scratch writer.</param>
+    /// <param name="baseline">The slot's previous capture.</param>
+    /// <param name="current">The slot's capture.</param>
+    internal static void MeasureSectionDeltas(WireWriter writer, ref WorldPopulationEntryCheckpoint baseline, ref WorldPopulationEntryCheckpoint current) {
+        var meter = new SectionDeltaMeter(writer: writer);
+
+        WorldPopulationEntryCheckpoint.VisitSectionPairs(baseline: ref baseline, current: ref current, visitor: ref meter);
     }
 
     // One slot's continuation digest: the digests of its folded sections, in the continuation's order, and nothing
@@ -75,7 +73,7 @@ public static partial class WorldAuthorityCheckpointCodec {
     // image (a replay scope's): encoded afresh, cached nowhere.
     internal static ulong ContinuationTailDigest(WireWriter writer, in WorldPopulationEntryTail tail, WorldContinuationFoldWork? work) {
         writer.Reset();
-        WriteTail(tail: in tail, writer: writer);
+        WorldPopulationEntryTail.Write(value: in tail, writer: writer);
         if (work is not null) { work.TailBytes += writer.WrittenSpan.Length; }
         return ProbeHash.Compute(values: writer.WrittenSpan);
     }
@@ -162,7 +160,26 @@ public static partial class WorldAuthorityCheckpointCodec {
     }
     private readonly struct SectionWriter(WireWriter writer) : IContinuationSectionVisitor {
         public void Visit<TSection>(ref TSection section) where TSection : struct, IContinuationSection<TSection> =>
-            TSection.Write(section: in section, writer: writer);
+            TSection.Write(value: in section, writer: writer);
+    }
+    private readonly struct SectionDeltaMeter(WireWriter writer) : IContinuationSectionPairVisitor {
+        public void Visit<TSection>(ref TSection baseline, ref TSection current) where TSection : struct, IContinuationSection<TSection> {
+            var kind = (int)TSection.Section;
+            var digest = SectionDigest(section: in current, writer: writer);
+            var whole = writer.Length;
+
+            writer.Reset();
+            TSection.WriteDelta(baseline: in baseline, value: in current, writer: writer);
+
+            var delta = writer.Length;
+            var reader = new WireReader(bytes: writer.WrittenSpan);
+            var read = TSection.ReadDelta(baseline: in baseline, reader: ref reader);
+            var exact = reader.TryFinish(failure: out _) && (SectionDigest(section: in read, writer: writer) == digest);
+
+            WorldTickWork.Process.Add(amount: whole, kind: WorldTickWork.SectionDeltaWholeBytes[kind]);
+            WorldTickWork.Process.Add(amount: delta, kind: WorldTickWork.SectionDeltaBytes[kind]);
+            if (!exact) { WorldTickWork.Process.Add(amount: 1L, kind: WorldTickWork.SectionDeltaMismatches); }
+        }
     }
     private ref struct SectionReader : IContinuationSectionVisitor {
         internal WireReader Reader;
@@ -266,25 +283,15 @@ public static partial class WorldAuthorityCheckpointCodec {
             m_parts[(int)TSection.Section] = (TSection.Folded ? SectionDigest(section: in section, writer: writer) : 0UL);
     }
     private static void WriteAttachedSolids(WireWriter writer, IReadOnlyList<WorldAttachedSolidCheckpoint> rows) =>
-        writer.WriteArray(items: rows, writeItem: static (w, row) => {
-            w.WriteBoolean(value: row.Resolved); w.WriteFixedVector(value: row.Origin); w.WriteFixedQuaternion(value: row.Rotation); w.WriteInt64(value: row.Scale.Value);
-        });
+        writer.WriteArray(items: rows, writeItem: static (w, row) => WorldAttachedSolidCheckpoint.Write(writer: w, value: row));
     private static WorldAttachedSolidCheckpoint[] ReadAttachedSolids(ref WireReader reader) => reader.ReadArray(field: "attached solids", maximum: MaxCollectionCount,
-        readItem: static (ref WireReader r) => new WorldAttachedSolidCheckpoint(r.ReadBoolean(), r.ReadFixedVector(), r.ReadFixedQuaternion(), FixedQ4816.FromRawBits(value: r.ReadInt64())));
+        readItem: static (ref WireReader r) => WorldAttachedSolidCheckpoint.Read(reader: ref r));
     private static void WritePopulationEntry(WireWriter writer, WorldPopulationEntryCheckpoint entry) {
         var sections = new SectionWriter(writer: writer);
 
         writer.WriteInt32(value: entry.Index);
         WorldPopulationEntryCheckpoint.VisitSections(entry: ref entry, visitor: ref sections);
-        WriteTail(tail: in entry.Tail, writer: writer);
-    }
-    private static void WriteTail(WireWriter writer, in WorldPopulationEntryTail tail) {
-        writer.WriteBoolean(value: tail.ContactFieldObservationCurrent);
-        WorldIdentityProjectionWire.WriteOptional(
-            projection: tail.Profile,
-            writer: writer
-        );
-        WriteLongs(values: tail.Registers.Span, writer: writer);
+        WorldPopulationEntryTail.Write(value: in entry.Tail, writer: writer);
     }
     private static WorldPopulationEntryCheckpoint ReadPopulationEntry(ref WireReader reader) {
         var entry = default(WorldPopulationEntryCheckpoint);
@@ -295,11 +302,7 @@ public static partial class WorldAuthorityCheckpointCodec {
 
         WorldPopulationEntryCheckpoint.VisitSections(entry: ref entry, visitor: ref sections);
         reader = sections.Reader;
-        entry.Tail = new(
-            ContactFieldObservationCurrent: reader.ReadBoolean(),
-            Profile: WorldIdentityProjectionWire.ReadOptional(reader: ref reader),
-            Registers: ReadLongArray(field: "action state lane image", reader: ref reader)
-        );
+        entry.Tail = WorldPopulationEntryTail.Read(reader: ref reader);
         if (reader.Failed) {
             return entry;
         }

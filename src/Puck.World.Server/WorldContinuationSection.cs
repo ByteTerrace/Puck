@@ -58,6 +58,8 @@ public enum WorldContinuationSectionKind : byte {
 /// alone. The encoder can read nothing but the section it is handed, so a section's digest cannot depend on state
 /// outside it. Every one is a section a state holder may own (<see cref="IVersionedSection"/>), which is what puts
 /// this project's sections under the DOOR analyzer rules.</summary>
+/// <remarks>Every section is a <see cref="WireRecordAttribute"/> record with deltas: the generator writes all four
+/// codec members from the section's declaration, so none is written by hand.</remarks>
 /// <typeparam name="TSelf">The section type.</typeparam>
 public interface IContinuationSection<TSelf> : IVersionedSection where TSelf : struct, IContinuationSection<TSelf> {
     /// <summary>Gets which section this is: its place in a slot's fold and the name its counters carry.</summary>
@@ -68,13 +70,23 @@ public interface IContinuationSection<TSelf> : IVersionedSection where TSelf : s
 
     /// <summary>Writes the section. Two sections that write the same bytes are the same continuation.</summary>
     /// <param name="writer">The writer.</param>
-    /// <param name="section">The section.</param>
-    static abstract void Write(WireWriter writer, in TSelf section);
+    /// <param name="value">The section.</param>
+    static abstract void Write(WireWriter writer, in TSelf value);
     /// <summary>Reads a section <see cref="Write"/> wrote. A malformed value fails the reader; what is consistent
     /// only across sections is the entry reader's to check.</summary>
     /// <param name="reader">The reader.</param>
     /// <returns>The section.</returns>
     static abstract TSelf Read(ref WireReader reader);
+    /// <summary>Writes the section as its difference from a baseline the reader holds.</summary>
+    /// <param name="writer">The writer.</param>
+    /// <param name="baseline">The section the reader holds.</param>
+    /// <param name="value">The section.</param>
+    static abstract void WriteDelta(WireWriter writer, in TSelf baseline, in TSelf value);
+    /// <summary>Reads a difference <see cref="WriteDelta"/> wrote against the same baseline: the section exactly.</summary>
+    /// <param name="reader">The reader.</param>
+    /// <param name="baseline">The section the writer differenced against.</param>
+    /// <returns>The section.</returns>
+    static abstract TSelf ReadDelta(ref WireReader reader, in TSelf baseline);
 }
 /// <summary>A continuation section that is one table and nothing else, so a body may keep the table itself behind a
 /// table holder (<see cref="VersionedArray{T}"/>) and digest it without building the section.</summary>
@@ -94,6 +106,15 @@ public interface IContinuationSectionVisitor {
     /// <typeparam name="TSection">The section type.</typeparam>
     /// <param name="section">The section, which a reading visitor assigns.</param>
     void Visit<TSection>(ref TSection section) where TSection : struct, IContinuationSection<TSection>;
+}
+/// <summary>Receives each section of two slots side by side, in the continuation's fixed order
+/// (<see cref="WorldPopulationEntryCheckpoint.VisitSectionPairs"/>).</summary>
+public interface IContinuationSectionPairVisitor {
+    /// <summary>Visits one section of both slots.</summary>
+    /// <typeparam name="TSection">The section type.</typeparam>
+    /// <param name="baseline">The first slot's section.</param>
+    /// <param name="current">The second slot's section.</param>
+    void Visit<TSection>(ref TSection baseline, ref TSection current) where TSection : struct, IContinuationSection<TSection>;
 }
 /// <summary>The codec a state holder digests a continuation section through: the section's own static encoder into the
 /// fold's scratch writer, so a holder's cached digest is the digest a fresh fold of the section takes.</summary>

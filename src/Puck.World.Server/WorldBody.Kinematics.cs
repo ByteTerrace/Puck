@@ -35,7 +35,8 @@ namespace Puck.World.Server;
 /// <param name="RefusalNormal">The unit normal of the face the latest refused step met
 /// (<see cref="ContactResolution.ObstructionNormal"/>).</param>
 /// <param name="RefusalPosition">Where the body stood, in its instance's frame, when its latest step-up was refused.</param>
-public readonly record struct BodyKinematicsWitness(
+[WireRecord]
+public readonly partial record struct BodyKinematicsWitness(
     long StepUps,
     long StepRefusals,
     FixedQ4816 StepRise,
@@ -54,51 +55,6 @@ public readonly record struct BodyKinematicsWitness(
     FixedVector3 RefusalNormal = default,
     FixedVector3 RefusalPosition = default
 ) {
-    /// <summary>Writes a witness into a continuation image.</summary>
-    /// <param name="writer">The writer.</param>
-    /// <param name="witness">The witness.</param>
-    public static void Write(WireWriter writer, in BodyKinematicsWitness witness) {
-        writer.WriteInt64(value: witness.StepUps);
-        writer.WriteInt64(value: witness.StepRefusals);
-        writer.WriteFixed(value: witness.StepRise);
-        writer.WriteInt64(value: witness.Snaps);
-        writer.WriteInt64(value: witness.Leaves);
-        writer.WriteInt64(value: witness.Landings);
-        writer.WriteUInt64(value: witness.AirborneTicks);
-        writer.WriteUInt64(value: witness.AirborneLongest);
-        writer.WriteUInt64(value: witness.StuckTicks);
-        writer.WriteUInt64(value: witness.StuckLongest);
-        writer.WriteInt64(value: witness.SlopeRefusals);
-        writer.WriteFixed(value: witness.Penetration);
-        writer.WriteFixed(value: witness.Depth);
-        writer.WriteInt64(value: witness.RefusalOutcome);
-        writer.WriteFixed(value: witness.RefusalHeight);
-        writer.WriteFixedVector(value: witness.RefusalNormal);
-        writer.WriteFixedVector(value: witness.RefusalPosition);
-    }
-    /// <summary>Reads a witness from a continuation image, in the order <see cref="Write"/> wrote it.</summary>
-    /// <param name="reader">The reader.</param>
-    /// <returns>The witness.</returns>
-    public static BodyKinematicsWitness Read(ref WireReader reader) => new(
-        StepUps: reader.ReadInt64(),
-        StepRefusals: reader.ReadInt64(),
-        StepRise: reader.ReadFixed(),
-        Snaps: reader.ReadInt64(),
-        Leaves: reader.ReadInt64(),
-        Landings: reader.ReadInt64(),
-        AirborneTicks: reader.ReadUInt64(),
-        AirborneLongest: reader.ReadUInt64(),
-        StuckTicks: reader.ReadUInt64(),
-        StuckLongest: reader.ReadUInt64(),
-        SlopeRefusals: reader.ReadInt64(),
-        Penetration: reader.ReadFixed(),
-        Depth: reader.ReadFixed(),
-        RefusalOutcome: reader.ReadInt64(),
-        RefusalHeight: reader.ReadFixed(),
-        RefusalNormal: reader.ReadFixedVector(),
-        RefusalPosition: reader.ReadFixedVector()
-    );
-
     /// <summary>Reads one witness as a rule's cell holds it, in the kind <see cref="WorldKinematicsVocabulary.KindOf"/>
     /// gives it: a count as the integer itself, a time in seconds or a length in metres as the raw bits of its
     /// <see cref="FixedQ4816"/>.</summary>
