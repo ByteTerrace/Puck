@@ -74,7 +74,12 @@ subject names them:
   PortalDefaults)`, whose `travel` is `Party` (the traveling seat's whole
   active local-seat party) or `Body` (one seat). It is the world-scope default
   a placement face's own `WorldPlacementPortal` facet falls back to when it
-  authors no `Travel`; a null section resolves every facet to `Body`. A door
+  authors no `Travel`; a null section resolves every facet to `Body`. Its
+  `full` (`Refuse` by default) and `fullRetries` say how many times a crossing a
+  full border refused asks again; the standard's `portalsPlaced` authors
+  `Retry` eight times. A facet's `onRefused` (`Pass` by default, the
+  standard's `portalDoor` authors `Mirror`) says whether a traveller its
+  destination refuses for good passes the frame or is turned back. A door
   fires when a body's origin passes through its glass, within the opening
   (`WorldFaceAperture.Box`'s slab is `[-Depth, 0]` behind the glass, the face's
   own depth floored at the contact skin and deepened by the tested segment's own

@@ -51,6 +51,7 @@ template freeCamera(seats = 1, rest = [0, 40, 0], bead = "free-camera", kit = "f
       mass: 0
       name: kit
       motion {
+        upTurn: floatTurn
         facingSnap: false
         holds [
           {

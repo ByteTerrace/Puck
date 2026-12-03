@@ -1271,6 +1271,11 @@ public static partial class WorldDefinitionValidator {
                 name: new Subject(Member: ".autonomy.steeringSeconds", Path: path),
                 errors: errors
             );
+            RequireNonNegativeFixed(
+                value: kit.PushCompliance,
+                name: new Subject(Member: ".pushCompliance", Path: path),
+                errors: errors
+            );
             if (
                 (kit.BodyContact == WorldBodyContactMode.Solid) &&
                 (kit.Autonomy.MotionSeconds > 0f)

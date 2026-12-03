@@ -328,11 +328,13 @@ template portalFrame(color, roughness = 0.45, specular = 0.2, post = 0.08, label
 }
 
 // A portal's door, leading to `destination` and stepping a traveller out of `counterpart` there, open while `open` holds
-// (a state condition, or null for always) and passing whom `gate` admits (or null for everyone).
+// (a state condition, or null for always) and passing whom `gate` admits (or null for everyone). A destination that
+// refuses the traveller for good, or does not resolve, turns the door into the mirror (`onRefused`).
 function portalDoor(destination, counterpart, open = null, gate = null) = (({
   arrival: "mapped"
   counterpart: counterpart
   destination: destination
+  onRefused: "mirror"
   travel: "body"
 } with ((open == null) ? {} : { open: open })) with ((gate == null) ? {} : { gate: gate }))
 
@@ -383,8 +385,12 @@ template portalState(portals) {
 
 // A world's portals whole: the creations, placements and route cells of `portals`, and the `references` and
 // `destinations` of the `library` they lead into (by default the entries the portals themselves name). A world with
-// panels or rows of its own beside them writes those in its own sections, which compose with these.
+// panels or rows of its own beside them writes those in its own sections, which compose with these. A crossing a full
+// destination refuses asks again on each of the next eight ticks before the door turns it back.
 template portalsPlaced(portals, library = portalLibraryOf(portals)) {
+  portals {
+    portalDefaults { travel: body, full: retry, fullRetries: 8 }
+  }
   references: portalReferences(library)
   destinations: portalDestinations(library)
   prototypes {
