@@ -11,8 +11,9 @@ namespace Puck.World.Server;
 // document and one input advance each machine on the same ticks, whatever either run shows or whether it shows
 // anything. What enforces it:
 // - One reading. MachineAttended is the only place a machine's attention is derived. It reads the document's screens,
-//   where the bodies humans occupy stand (the population's occupied image, in fixed point) and the grant table's
-//   control applications. This assembly references no presentation, so no camera, frustum or frame can enter it.
+//   where the bodies humans occupy stand (the population's occupied image, in fixed point), which bodies an authored
+//   region holds (the event feed's occupancy latches, sensed after the same advance) and the grant table's control
+//   applications. This assembly references no presentation, so no camera, frustum or frame can enter it.
 // - One door. GateMachines is the only caller of IWorldMachineHost.GateRunning, and the host advances an instance only
 //   through the verdicts that call leaves it.
 // - Nothing stored. The verdict is derived on every tick and kept by no checkpoint, tape or hash, as RunsWhen's is.
@@ -29,7 +30,8 @@ public sealed partial class WorldTick {
     private readonly List<Principal> m_machineEngagers = [];
 
     // Whether anyone attends a machine this tick: a body a human occupies stands within its attention's reach of a
-    // screen that shows it, on the side the screen faces where the attention says so, or a participant holds a control
+    // screen that shows it, on the side the screen faces and inside the region where the attention says so, or a
+    // participant holds a control
     // application on one. The occupied image is read once a tick, by the first machine that asks, after the
     // population's advance: occupiedRead carries that across a sweep.
     private bool MachineAttended(WorldDefinition definition, string machine, WorldMachineAttention attention, ref bool occupiedRead) {
@@ -45,6 +47,8 @@ public sealed partial class WorldTick {
         }
 
         var reach = FixedQ4816.FromDouble(value: attention.Within);
+        // A body attends only from inside the authored place, as the event feed sensed it after this tick's advance.
+        var among = ((attention.Region is { } region) ? OccupiedAmong.Held(held: Host.Events.Holds(placementId: region)) : default);
 
         foreach (var site in sites) {
             if (!TryEngageCentre(centre: out var centre, holder: out var holder, screen: site.Screen)) {
@@ -52,8 +56,8 @@ public sealed partial class WorldTick {
             }
             // A carried screen stands where its holder does, so no side of it is behind.
             if (((attention.Behind is { } behind) && (holder < 0))
-                ? (Host.Population.NearestOccupiedBeforeSquared(behind: FixedQ4816.FromDouble(value: behind), facing: site.Facing, point: in centre, reach: reach) is not null)
-                : (Host.Population.NearestOccupiedSquared(point: in centre, reach: reach) is not null)
+                ? (Host.Population.NearestOccupiedBeforeSquared(among: among, behind: FixedQ4816.FromDouble(value: behind), facing: site.Facing, point: in centre, reach: reach) is not null)
+                : (Host.Population.NearestOccupiedSquared(among: among, point: in centre, reach: reach) is not null)
             ) {
                 return true;
             }

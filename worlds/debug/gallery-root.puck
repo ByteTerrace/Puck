@@ -27,7 +27,6 @@ import "../standard/flashlight"
 import "size"
 import "gallery/layout"
 import "gallery/root"
-import "gallery/regions"
 import "painting-room"
 import "gallery-route"
 
@@ -37,7 +36,6 @@ metadata {
 }
 
 galleryRoot(frame: galleryFrame, floors: galleryFloorsAll)
-galleryRegions(places: galleryStoreyPlaces)
 
 // The board game room's chess vocabularies (game-stations.puck's header), which the stations' rules fold.
 state {

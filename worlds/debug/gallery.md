@@ -366,12 +366,16 @@ corner bays and the walls beside them clear (the corner stairs and the lifts'
 landings), bay 4, and the east bays from the net's to the lifts'.
 
 The ball bounces on its own with no one playing, so the screens move with the
-floor empty. A deck runs while someone stands within 40 m of its screen on the
-side it faces (toybox.puck's `toyboxAttention` and `toyboxBehind`, its
-machine's `attention`) or plays it, and stands suspended otherwise, resuming
-from the frame it stopped on: the screens a player in the hall can make out are
-live, and the floor costs no emulation while nobody is near or while the only
-bodies near stand outside the wall behind a station
+floor empty. A deck runs while someone inside the building, on any storey,
+stands within `toyboxAttention` of its screen on the side it faces (toybox.puck's
+`toyboxAttention`, `toyboxBehind` and `toyboxAttendedFrom`, its machine's
+`attention`), or plays it, and stands suspended otherwise, resuming from the
+frame it stopped on: the screens a player in the hall can make out are live,
+and the floor costs no emulation while nobody inside is near. A body outside
+the walls, on a forecourt or the grounds, attends no deck at any distance,
+since the building's inside is the place `place-gallery-interior`
+(regions.puck), which every gallery root declares; the roof terrace stands
+within that place's box, so a body there still attends
 ([machine hosting](../../docs/emulation/shared/machine-hosting.md#queued-screen-machine-hosting)).
 Each screen is a deck's video in its station's dark bezel, at the
 largest size the bezel frames, through the standard's CRT material. Walk up to
