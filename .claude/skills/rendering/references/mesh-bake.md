@@ -413,7 +413,9 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
     triangles face out where only one's do, before any normal is read. Two
     quads that hold one pair of vertices as opposite corners (a merged vertex
     stands for several cells) would both split along that pair, an edge four
-    triangles hold; the later quad takes its other diagonal.
+    triangles hold. Welding can create the same conflict even at pinned
+    vertices. After welding, either quad can switch to an outward-facing
+    diagonal whose edge is free of polygon sides and other splits.
   - *The field check's moves* (`ContourProjection.Move`) are clipped before a
     triangle that faces out stops doing so, beside the clip against its
     original facing.

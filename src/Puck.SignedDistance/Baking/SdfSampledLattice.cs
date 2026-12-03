@@ -96,7 +96,7 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
     public SdfContour Finished(Vector3 cell, IAllocationObserver? workspace = null, IAllocator? allocator = null) {
         var welded = Weld(allocator: allocator, distance: (WeldCells * MathF.Min(x: cell.X, y: MathF.Min(x: cell.Y, y: cell.Z))), workspace: workspace);
 
-        welded.SelectDiagonals(allocator: allocator, workspace: workspace);
+        SdfSampledLattice.SelectDiagonals(contour: welded, allocator: allocator, workspace: workspace, welded: !ReferenceEquals(this, welded));
 
         return welded.SplitAtCreases(allocator: allocator, workspace: workspace);
     }
@@ -3214,7 +3214,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         return contour;
     }
 
-    internal static void SelectDiagonals(SdfContour contour, IAllocationObserver? workspace = null, IAllocator? allocator = null) {
+    internal static void SelectDiagonals(SdfContour contour, IAllocationObserver? workspace = null, IAllocator? allocator = null, bool welded = false) {
         var quads = contour.Quads;
 
         for (var quad = 0; (quad < contour.QuadCount); quad++) {
@@ -3226,35 +3226,69 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         }
 
         // A merged vertex stands for several cells, so two quads can hold one pair of vertices as opposite corners; split
-        // along that pair both, they make an edge four triangles hold. The later quad takes its other diagonal where that
-        // split faces out too. Only a vertex no crossing pins (SdfContour.Solved, which every merged vertex is) can be
-        // such a corner.
+        // along that pair both, they make an edge four triangles hold. Welds can also create shared diagonals, including
+        // on vertices the field check never moved. Before welding, only a merged vertex can be such a corner.
+        // After welding either quad can yield its diagonal. The alternate must face out and take no edge reserved
+        // by a side or another quad's preferred split, including a quad the pass has yet to visit.
         var solved = contour.Solved;
-        OwnedLongMap<byte>? taken = null;
+        OwnedLongMap<int>? taken = null;
+        OwnedLongMap<byte>? reserved = null;
         var claimants = 0;
+
+        static long Edge(int a, int b) => PackedIntPair.Pack(high: Math.Min(a, b), low: Math.Max(a, b));
 
         // The set holds at most one entry per quad that can claim a diagonal, so it is sized once, not grown by doubling.
         for (var quad = 0; (quad < contour.QuadCount); quad++) {
             var at = (4 * quad);
             var (a, c, d) = (quads.Span[at], quads.Span[(at + 2)], quads.Span[(at + 3)]);
 
-            if ((c != d) && (((a < solved.Length) && solved.Span[a]) || ((c < solved.Length) && solved.Span[c]))) { claimants++; }
+            if ((c != d) && (welded || ((a < solved.Length) && solved.Span[a]) || ((c < solved.Length) && solved.Span[c]))) { claimants++; }
+        }
+        bool Switch(int quad, OwnedLongMap<int> claims) {
+            var at = (4 * quad);
+            var corners = quads.Span.Slice(start: at, length: 4);
+            var alternate = Edge(corners[1], corners[3]);
+
+            if ((quad < contour.QuadAxes.Length) && !SdfContourFacing.Splits(axis: contour.QuadAxes.Span[quad], patches: contour.Patches.Span, positions: contour.Positions.Span, quad: corners).Second) { return false; }
+            if (welded ? !Reserve(alternate) : !claims.TryAdd(key: alternate, value: quad)) { return false; }
+
+            (corners[0], corners[1], corners[2], corners[3]) = (corners[1], corners[2], corners[3], corners[0]);
+            return true;
+        }
+        bool Reserve(long edge) {
+            if (reserved is null) {
+                reserved = new OwnedLongMap<byte>(allocator: allocator, capacity: (3 * contour.QuadCount), observer: workspace);
+
+                for (var start = 0; (start < quads.Length); start += 4) {
+                    var polygon = quads.Span.Slice(start: start, length: 4);
+
+                    for (var corner = 0; (corner < 4); corner++) {
+                        _ = reserved.TryAdd(key: Edge(polygon[corner], polygon[((corner + 1) & 3)]), value: 0);
+                    }
+                    if (polygon[2] != polygon[3]) { _ = reserved.TryAdd(key: Edge(polygon[0], polygon[2]), value: 0); }
+                }
+            }
+
+            return reserved.TryAdd(key: edge, value: 0);
         }
         try {
             for (var quad = 0; (quad < contour.QuadCount); quad++) {
                 var at = (4 * quad);
-                var (a, b, c, d) = (quads.Span[at], quads.Span[(at + 1)], quads.Span[(at + 2)], quads.Span[(at + 3)]);
+                var (a, c, d) = (quads.Span[at], quads.Span[(at + 2)], quads.Span[(at + 3)]);
 
-                if ((c == d) || !(((a < solved.Length) && solved.Span[a]) || ((c < solved.Length) && solved.Span[c]))) { continue; }
-                taken ??= new OwnedLongMap<byte>(allocator: allocator, capacity: (claimants + (claimants >> 2)), observer: workspace);
-                if (taken.TryAdd(key: PackedIntPair.Pack(high: Math.Min(val1: a, val2: c), low: Math.Max(val1: a, val2: c)), value: 0)) { continue; }
-                if ((quad < contour.QuadAxes.Length) && !SdfContourFacing.Splits(axis: contour.QuadAxes.Span[quad], patches: contour.Patches.Span, positions: contour.Positions.Span, quad: quads.Span.Slice(length: 4, start: at)).Second) { continue; }
-                if (taken.TryAdd(key: PackedIntPair.Pack(high: Math.Min(val1: b, val2: d), low: Math.Max(val1: b, val2: d)), value: 0)) {
-                    (quads.Span[at], quads.Span[(at + 1)], quads.Span[(at + 2)], quads.Span[(at + 3)]) = (b, c, d, a);
+                if ((c == d) || !(welded || ((a < solved.Length) && solved.Span[a]) || ((c < solved.Length) && solved.Span[c]))) { continue; }
+                taken ??= new OwnedLongMap<int>(allocator: allocator, capacity: (claimants + (claimants >> 2)), observer: workspace);
+                var edge = Edge(a, c);
+
+                if (!taken.TryGetValue(key: edge, value: out var prior)) {
+                    taken.Add(key: edge, value: quad);
+                } else if (!Switch(quad, taken) && welded && Switch(prior, taken)) {
+                    taken.Set(key: edge, value: quad);
                 }
             }
         } finally {
             taken?.Dispose();
+            reserved?.Dispose();
         }
     }
 
