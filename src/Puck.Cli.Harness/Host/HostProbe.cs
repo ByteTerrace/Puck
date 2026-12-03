@@ -32,9 +32,9 @@ public sealed partial class HostProbe(string checkoutRoot) {
     }
     /// <summary>What other observers recorded about the running processes: the Worlds that reported steady state
     /// (<see cref="WorldReadiness"/>), the starts found idle (<see cref="StartIdleness"/>) and the profile each launch recorded
-    /// (<see cref="StartProfiles"/>), and the bakes ready Worlds have open (<see cref="BakeReservations"/>).</summary>
-    private readonly record struct ProcessMarkSet(IReadOnlySet<(int ProcessId, long StartTicks)> Ready, IReadOnlyDictionary<(int ProcessId, long StartTicks), IdleStart> Idle, IReadOnlyDictionary<(int ProcessId, long StartTicks), HostStartProfile> Profiles, IReadOnlyDictionary<(int ProcessId, long StartTicks), double> Bakes) {
-        public static ProcessMarkSet None => new(new HashSet<(int, long)>(), new Dictionary<(int, long), IdleStart>(), new Dictionary<(int, long), HostStartProfile>(), new Dictionary<(int, long), double>());
+    /// (<see cref="StartProfiles"/>), and the host bytes each World has promised (<see cref="HostPromises"/>).</summary>
+    private readonly record struct ProcessMarkSet(IReadOnlySet<(int ProcessId, long StartTicks)> Ready, IReadOnlyDictionary<(int ProcessId, long StartTicks), IdleStart> Idle, IReadOnlyDictionary<(int ProcessId, long StartTicks), HostStartProfile> Profiles, IReadOnlyDictionary<(int ProcessId, long StartTicks), long> Promised) {
+        public static ProcessMarkSet None => new(new HashSet<(int, long)>(), new Dictionary<(int, long), IdleStart>(), new Dictionary<(int, long), HostStartProfile>(), new Dictionary<(int, long), long>());
     }
     // The marks of the checkout's shared lease directory; none when the checkout names no such directory.
     private ProcessMarkSet Marks(Dictionary<int, (int Parent, DateTime Started)> tree) {
@@ -43,7 +43,7 @@ public sealed partial class HostProbe(string checkoutRoot) {
         try {
             var running = tree.Where(predicate: static entry => (entry.Value.Started != DateTime.MinValue)).ToDictionary(keySelector: static entry => entry.Key, elementSelector: static entry => entry.Value.Started.ToUniversalTime().Ticks);
 
-            return new ProcessMarkSet(WorldReadiness.ReadyAmong(root: root, running: running), StartIdleness.Among(root: root, running: running), StartProfiles.Among(root: root, running: running), BakeReservations.Among(root: root, running: running));
+            return new ProcessMarkSet(WorldReadiness.ReadyAmong(root: root, running: running), StartIdleness.Among(root: root, running: running), StartProfiles.Among(root: root, running: running), HostPromises.Among(root: root, running: running));
         } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
             return ProcessMarkSet.None;
         }
@@ -203,7 +203,7 @@ public sealed partial class HostProbe(string checkoutRoot) {
         var own = HostProcesses.Descendants(processes: tree, root: self);
 
         List<HostRunningStart> starts = [];
-        var (ready, idle, profiles, bakes) = Marks(tree: tree);
+        var (ready, idle, profiles, promised) = Marks(tree: tree);
 
         foreach (var (id, name, commandLine, privateGb, workingSetGb, tracked, cpuSeconds) in running) {
             var label = $"{name} {id.ToString(provider: CultureInfo.InvariantCulture)}";
@@ -214,7 +214,7 @@ public sealed partial class HostProbe(string checkoutRoot) {
             if (tracked is { } kind) {
                 var privateResidentGb = ((Puck.Hosting.HostMemory.PrivateResidentBytes(processId: id) is { } bytes) ? (bytes / 1073741824.0) : double.NaN);
 
-                starts.Add(item: new HostRunningStart(Id: id, Kind: kind, Marked: (profiles.TryGetValue(key: (id, startTicks), value: out var marked) ? marked : null), PrivateGb: privateGb, PrivateResidentGb: privateResidentGb, Ready: ready.Contains(item: (id, startTicks)), StartTicks: startTicks, WorkingSetGb: workingSetGb, CpuSeconds: cpuSeconds, IdleSince: idleSince, BakeShare: bakes.GetValueOrDefault(key: (id, startTicks))));
+                starts.Add(item: new HostRunningStart(Id: id, Kind: kind, Marked: (profiles.TryGetValue(key: (id, startTicks), value: out var marked) ? marked : null), PrivateGb: privateGb, PrivateResidentGb: privateResidentGb, Ready: ready.Contains(item: (id, startTicks)), StartTicks: startTicks, WorkingSetGb: workingSetGb, CpuSeconds: cpuSeconds, IdleSince: idleSince, PromisedGb: (promised.GetValueOrDefault(key: (id, startTicks)) / 1073741824.0)));
             }
 
             // A device process that has gone idle gives its place on the GPU back, as an idle start gives back its growth.
