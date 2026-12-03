@@ -5661,9 +5661,14 @@ and execution, and so does every verb that bakes, audits or traces in its own
 process rather than in a World it starts (`mesh audit`, `mesh preview`,
 `mesh scene`): each takes it through `WorldAdmission.HoldHeavy`
 (`HeavyLease.Hold`) before its work, so a heavy verb admits itself and is never
-wrapped in `puck lease heavy` by hand. The verb sizes the request from its own
-selection (`MeshCommand.PeakOf`: one creation group is a `Step`, anything more,
-or a world group, an `OfflineBake`), waits with the wait lines above for at most
+wrapped in `puck lease heavy` by hand. A run that reads every group (`mesh
+scene`, or `mesh audit` with no `--group` or `--prototype`) is an `OfflineBake`
+and is admitted before it composes the world, which already holds gigabytes. A
+filtered run is sized from its selection once the world is composed and planned
+(`MeshCommand.PeakOf`: one creation group is a `Step`, anything more, or a world
+group, an `OfflineBake`), because which groups a filter names is known only from
+the plan; `mesh preview` always names one prototype and is sized that way. The
+verb waits with the wait lines above for at most
 its `--wait` seconds (`CliLease.DefaultWait`, two hours, by default; `--wait 0`
 refuses at once), and is refused with exit 2 and the reason on one line. An
 `OfflineBake` has its own peak (`HostLoadThresholds.OfflineBakePeakGb`, held to
@@ -5673,7 +5678,9 @@ every bake in at that figure. Two such verbs started together share the machine
 by the admission below: the second counts the first's hold growing toward its
 peak and, beside a running heavy hold, waits while the CPU is at capacity. On a
 platform that enforces no commit limit (Linux without strict overcommit), free
-memory alone judges them, and the `gate: admitted` line says so. Admission changes when the
+memory alone judges them, and the `gate: admitted` line says so. The lease's
+headroom pass only waits; its reserving pass prints the one `gate: admitted`
+line. Admission changes when the
 verb's work starts, never what it prints on stdout. A verb invoked inside a process that already holds the
 heavy lease through `HeavyLease` reuses that hold. `puck lease heavy` remains
 for a command that is not a `puck` verb (a `dotnet build`, a `dotnet test`
@@ -5768,7 +5775,7 @@ again removes the mark, and a heavy suite no longer waits for the idle run to ex
 machine's one heavy slot, since the memory it holds is already in the headroom a start is admitted by. Admission
 never stops or times out the process; its owner decides that. `puck lease list` and `puck host load` name it
 (`idle since`). A World
-that reports ready also releases its reserve: the launch reads the World's output and marks it ready (`WorldReadiness`, a mark beside the leases) once a headless World answers on its console or publishes its attachment, or a device World's renderer is ready or its bakes settle, and from then on its actual usage is what counts. Each start names its profile (`HostStartProfile`): its kind (a windowed World, a headless World, or a `--test-batch` replica) and, for a windowed World, the backend it boots on, whether its mesh store is warm or cold, and the world document it boots (`HostStartProfile.DocumentOfWorld`: the `--world` path's last name up to its first dot, so a checkout's `worlds/debug`, its `debug.puck` and a player install's compiled document of it are all `debug`, and a gallery-only root world beside it is measured apart; a run that boots a staged copy names the world it stands for, `WorldLaunchRequest.AdmissionWorld`). The launch predicts the store once (`WorldLaunchRequest.PredictProfile`): a World reads and fills only the set of its `--cache-dir`'s `meshes` folder, or of the per-user store, that its build's bake identity names (`MeshBuildIdentity.ValueOf`, read through the build's own code, the identity `puck mesh identity` prints), so the store is warm only when that set holds an entry, a store holding only another build's sets bakes every mesh as an empty one does, and a build whose identity cannot be read is predicted cold and records the profile for every observer (`StartProfiles`, a file named by process id and start ticks under `start-profile` in the lease root); the World's own `[sdf.mesh-bake] start ... baking=N` report makes its store cold whatever was predicted, so the cold bake's far larger peak is learned apart from a warm session's.
+that reports ready also releases its reserve: the launch reads the World's output and marks it ready (`WorldReadiness`, a mark beside the leases) once a headless World answers on its console or publishes its attachment, or a device World's renderer is ready or its bakes settle, and from then on its actual usage is what counts. A device World that reports baking after that (`[sdf.mesh-bake] start ... baking=N`, N above zero: a reload or row edit restarting its program with `cause=program`, demand resampling a group finer as the view reaches a new area with `cause=resample`, or a promotion) loses its mark, so every admission counts its growth toward its expected peak again, the cold one, until its next readiness report or until it stops growing for a plateau; the peak it reaches still teaches its profile. Each start names its profile (`HostStartProfile`): its kind (a windowed World, a headless World, or a `--test-batch` replica) and, for a windowed World, the backend it boots on, whether its mesh store is warm or cold, and the world document it boots (`HostStartProfile.DocumentOfWorld`: the `--world` path's last name up to its first dot, so a checkout's `worlds/debug`, its `debug.puck` and a player install's compiled document of it are all `debug`, and a gallery-only root world beside it is measured apart; a run that boots a staged copy names the world it stands for, `WorldLaunchRequest.AdmissionWorld`). The launch predicts the store once (`WorldLaunchRequest.PredictProfile`): a World reads and fills only the set of its `--cache-dir`'s `meshes` folder, or of the per-user store, that its build's bake identity names (`MeshBuildIdentity.ValueOf`, read through the build's own code, the identity `puck mesh identity` prints), so the store is warm only when that set holds an entry, a store holding only another build's sets bakes every mesh as an empty one does, and a build whose identity cannot be read is predicted cold and records the profile for every observer (`StartProfiles`, a file named by process id and start ticks under `start-profile` in the lease root); the World's own `[sdf.mesh-bake] start ... baking=N` report makes its store cold whatever was predicted, so the cold bake's far larger peak is learned apart from a warm session's.
 `HostStartTracker` keeps, per profile, the private-byte, private working-set and working-set peaks of its last ten observed
 processes (plateaued, or finished after a full plateau window; a shorter run counts only to raise a profile that has
 observations) and expects the high percentile of them (the fourth fifth), so one unusual session raises the

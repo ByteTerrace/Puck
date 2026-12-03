@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using Puck.Testing;
 using Xunit;
 
@@ -17,7 +18,8 @@ public sealed class WorldReadinessLawTests {
         Directory.CreateDirectory(path: Path.GetDirectoryName(path: folder)!);
         File.WriteAllText(contents: "blocks directory creation", path: folder);
         var readiness = WorldReadiness.For(process: process, opensDevice: true, checkout: checkout.RootPath);
-        var mark = Path.Combine(path1: folder, path2: ProcessMarks.Name(processId: process.Id, startTicks: ProcessInspection.StartTicks(processId: process.Id)));
+        var mark = Path.Combine(path1: folder, path2: string.Create(provider: CultureInfo.InvariantCulture,
+            handler: $"{process.Id}-{ProcessInspection.StartTicks(processId: process.Id)}"));
 
         readiness.Observe(line: "[engine: ready at tick 1]", stdout: false);
         Assert.False(condition: readiness.Ready);
