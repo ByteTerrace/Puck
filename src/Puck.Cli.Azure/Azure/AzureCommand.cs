@@ -11,9 +11,10 @@ namespace Puck.Cli.Azure;
 
 /// <summary>
 /// <c>puck azure</c> — the production deployment: build the application bundle, reconcile the platform, publish
-/// containers, the world, Functions, and the website, and verify the release through Front Door. Every verb runs
-/// from the repository root and reads the deployment outputs and compiled parameters the platform reconcile leaves
-/// under <c>artifacts/</c>.
+/// containers, the world, Functions, and the website, and verify the release through Front Door. Every verb works on
+/// the checkout it is run within, from any directory in it: it reads the deployment outputs and compiled parameters
+/// the platform reconcile leaves, and writes its own output, under the checkout's <c>artifacts/</c>
+/// (<see cref="AzurePaths"/>), and an explicitly named path resolves against the working directory.
 /// </summary>
 public static partial class AzureCommand {
     private const string CommitPattern = "\\A[a-f0-9]{40}\\z";
@@ -29,15 +30,15 @@ public static partial class AzureCommand {
         var resourceGroupOption = new Option<string>(name: "--resource-group") { DefaultValueFactory = _ => DefaultResourceGroup, Description = "The production resource group." };
         var commitOption = new Option<string>(name: "--commit") { Description = "The full lowercase commit SHA of this release.", Required = true, Validators = { result => ValidateCommit(result: result) } };
         var buildOutput = Output(
-            defaultPath: "artifacts/azure",
+            defaultPath: static () => AzurePaths.Bundle,
             description: "A fresh directory for the bundle."
         );
         var infrastructureOutput = Output(
-            defaultPath: "artifacts/infrastructure",
+            defaultPath: static () => AzurePaths.InfrastructureOutput,
             description: "A fresh directory for the compiled templates."
         );
         var releaseOutput = Output(
-            defaultPath: "artifacts/world-release",
+            defaultPath: static () => AzurePaths.WorldReleaseOutput,
             description: "The directory that receives the bound worlds and their release.json."
         );
         var build = new Command(
@@ -85,7 +86,7 @@ public static partial class AzureCommand {
             description: "Publish official content and the website from the bundle.",
             name: "publish-static"
         ) {
-            new Option<string>(name: "--bundle-directory") { DefaultValueFactory = _ => "artifacts/azure", Description = "The verified bundle." },
+            new Option<string>(name: "--bundle-directory") { DefaultValueFactory = static _ => AzurePaths.Bundle, Description = "The verified bundle." },
         };
         var publishTemplateSpecs = new Command(
             description: "Publish the Template Specs the platform composes from, refusing a changed version.",
@@ -151,10 +152,12 @@ public static partial class AzureCommand {
             clock: clock,
             full: parseResult.GetValue<bool>(name: "--full"),
             group: parseResult.GetRequiredValue(option: resourceGroupOption),
-            infrastructure: parseResult.GetValue<string?>(name: "--infrastructure-artifacts")
+            infrastructure: parseResult.GetValue<string?>(name: "--infrastructure-artifacts") is { Length: > 0 } infrastructure
+                ? Path.GetFullPath(path: infrastructure)
+                : null
         ));
         Bind(command: deployApplications, work: (parseResult, _) => DeployApplicationsAsync(
-            artifacts: parseResult.GetRequiredValue<string>(name: "--artifacts-directory"),
+            artifacts: Path.GetFullPath(path: parseResult.GetRequiredValue<string>(name: "--artifacts-directory")),
             commit: parseResult.GetRequiredValue(option: commitOption),
             group: parseResult.GetRequiredValue(option: resourceGroupOption)
         ));
@@ -164,11 +167,11 @@ public static partial class AzureCommand {
             planOnly: parseResult.GetValue<bool>(name: "--plan-only")
         ));
         Bind(command: prepareWorldRelease, work: (parseResult, _) => {
-            PrepareOfficialWorldRelease(outputDirectory: parseResult.GetRequiredValue(option: releaseOutput));
+            PrepareOfficialWorldRelease(outputDirectory: Path.GetFullPath(path: parseResult.GetRequiredValue(option: releaseOutput)));
 
             return Task.CompletedTask;
         });
-        Bind(command: publishStatic, work: (parseResult, _) => PublishStaticAsync(bundle: parseResult.GetRequiredValue<string>(name: "--bundle-directory")));
+        Bind(command: publishStatic, work: (parseResult, _) => PublishStaticAsync(bundle: Path.GetFullPath(path: parseResult.GetRequiredValue<string>(name: "--bundle-directory"))));
         Bind(command: publishTemplateSpecs, work: (_, _) => PublishTemplateSpecsAsync(publish: true));
         Bind(command: functionsAccess, work: (parseResult, _) => FunctionsAccessAsync(
             group: parseResult.GetRequiredValue(option: resourceGroupOption),
@@ -202,16 +205,10 @@ public static partial class AzureCommand {
             pattern: CommitPattern
         )) { result.AddError(errorMessage: "Expected a full lowercase commit SHA."); }
     }
-    private static string Root() {
-        var root = RepositoryPaths.RequireRoot();
-
-        if (Path.GetFullPath(path: Environment.CurrentDirectory) != root) { throw new InvalidOperationException(message: "Run puck azure from the repository root."); }
-        return root;
-    }
-    // Every azure verb reads and writes paths relative to the repository root, so each refuses to run anywhere else.
-    // A failure is an exception, which CliExit reports as a refusal on one named line.
+    // Every azure verb names its files through AzurePaths and runs its tools with the checkout as their working
+    // directory, so none depends on where it was started. A failure is an exception, which CliExit reports as a refusal
+    // on one named line; outside a checkout the first path asked for refuses.
     private static void Bind(Command command, Func<ParseResult, CancellationToken, Task> work) => command.SetAction(action: async (parseResult, cancellationToken) => {
-        _ = Root();
         await work(
             arg1: parseResult,
             arg2: cancellationToken
@@ -219,11 +216,11 @@ public static partial class AzureCommand {
 
         return CliExit.Success;
     });
-    // An output directory with the default the workflows rely on.
-    private static Option<string> Output(string defaultPath, string description) {
+    // An output directory with the default the workflows rely on, resolved when the verb runs.
+    private static Option<string> Output(Func<string> defaultPath, string description) {
         var option = CliOptions.Output(description: description);
 
-        option.DefaultValueFactory = _ => defaultPath;
+        option.DefaultValueFactory = _ => defaultPath();
 
         return option;
     }
@@ -241,7 +238,7 @@ public static partial class AzureCommand {
             capture: capture,
             fileName: executable,
             input: input,
-            workingDirectory: (directory ?? Root()),
+            workingDirectory: (directory ?? RepositoryPaths.RequireRoot()),
             cancellationToken: (controller?.Token ?? default)
         )).Trim();
     }
@@ -254,13 +251,12 @@ public static partial class AzureCommand {
         if (await CliRoot.InvokeAsync(args: arguments, root: Verbs()) != 0) { throw new InvalidOperationException(message: $"puck {arguments[0]} failed."); }
     }
     private static string Text(JsonNode? value) => (value?.ToString() ?? throw new InvalidDataException(message: "Missing required JSON value."));
-    private const string OutputsPath = "artifacts/production-outputs.json";
-    private static JsonNode Outputs() => CliFiles.ReadJson(path: OutputsPath);
+    private static JsonNode Outputs() => CliFiles.ReadJson(path: AzurePaths.Outputs);
     private static JsonNode Value(JsonNode outputs, string key) => (outputs[key]?["value"] ?? throw new InvalidDataException(message: $"Missing deployment output: {key}"));
     // Resource names come from the compiled bicep parameters that deploy-infrastructure leaves beside its outputs.
     private static string ResourceName(params string[] path) => Text(value: path.Aggregate(
         func: (node, segment) => node![segment],
-        seed: CliFiles.ReadJson(path: "artifacts/production-parameters.json")["parameters"]!["resources"]!["value"]
+        seed: CliFiles.ReadJson(path: AzurePaths.ProductionParameters)["parameters"]!["resources"]!["value"]
     ));
     private static Task<string> AzAsync(params string[] args) => RunAsync(
         arguments: args,
@@ -319,7 +315,7 @@ public static partial class AzureCommand {
         );
     }
     private static async Task BuildAsync(string output, string? runtimeArtifacts, string? documentation) {
-        if (runtimeArtifacts is { Length: 0 }) { runtimeArtifacts = null; }
+        runtimeArtifacts = (runtimeArtifacts is { Length: > 0 } ? Path.GetFullPath(path: runtimeArtifacts) : null);
         if (documentation is { Length: 0 }) { documentation = null; }
         if (Directory.Exists(path: output)) { throw new IOException(message: $"Use a fresh output directory: {output}"); }
         Directory.CreateDirectory(path: output);
@@ -370,7 +366,7 @@ public static partial class AzureCommand {
                 path3: file
             ))) { throw new IOException(message: $"Functions publish omitted {file}"); }
         }
-        var configuration = CliFiles.ReadJson(path: "src/Puck.Azure.Functions/configuration.json");
+        var configuration = CliFiles.ReadJson(path: RepositoryPaths.Resolve(relativePath: "src/Puck.Azure.Functions/configuration.json"));
         var sentinel = configuration["items"]!.AsArray().Single(predicate: item => (((string?)item!["key"]) == "Version"))!;
 
         sentinel["value"] = commit;
@@ -381,6 +377,8 @@ public static partial class AzureCommand {
             ),
             value: configuration
         );
+        var browserEngine = RepositoryPaths.Resolve(relativePath: "src/Puck.World.Browser/bin/Release/net11.0/publish/wwwroot");
+
         if (runtimeArtifacts is null) {
             await RunAsync(
                 arguments: ["restore", CliOptions.NoNodeReuse, "--disable-build-servers", "src/Puck.World.Browser", "--locked-mode"],
@@ -392,7 +390,7 @@ public static partial class AzureCommand {
             );
         } else {
             CliFiles.CopyDirectory(
-                destination: "src/Puck.World.Browser/bin/Release/net11.0/publish/wwwroot",
+                destination: browserEngine,
                 source: Path.Combine(
                     path1: runtimeArtifacts,
                     path2: "browser"
@@ -410,9 +408,9 @@ public static partial class AzureCommand {
             "--channel",
             "stable",
             "--engine",
-            "src/Puck.World.Browser/bin/Release/net11.0/publish/wwwroot",
+            browserEngine,
             "--worlds",
-            HostedWorldSource
+            RepositoryPaths.Resolve(relativePath: HostedWorldSource)
         );
         await PuckAsync(
             "official",
@@ -430,14 +428,14 @@ public static partial class AzureCommand {
         await PuckAsync(
             "world",
             "prepare",
-            HostedWorldSource,
+            RepositoryPaths.Resolve(relativePath: HostedWorldSource),
             "--output",
             Path.Combine(
                 path1: output,
                 path2: "silo-worlds"
             )
         );
-        var dashboard = Path.GetFullPath(path: "src/Puck.Dashboard/src");
+        var dashboard = RepositoryPaths.Resolve(relativePath: "src/Puck.Dashboard/src");
 
         Environment.SetEnvironmentVariable(
             value: "stable",
@@ -468,7 +466,7 @@ public static partial class AzureCommand {
                 path1: output,
                 path2: "dashboard-storage"
             ),
-            source: "src/Puck.Dashboard/dist-deploy"
+            source: RepositoryPaths.Resolve(relativePath: "src/Puck.Dashboard/dist-deploy")
         );
         await PuckAsync(arguments: [
             "docs",
@@ -493,7 +491,7 @@ public static partial class AzureCommand {
         var findings = new List<string>();
 
         foreach (var file in Directory.EnumerateFiles(
-            path: "src/Puck.Azure.Resources",
+            path: AzurePaths.Resources,
             searchOption: SearchOption.AllDirectories,
             searchPattern: "*.bicep*"
         ).Where(predicate: path => (Path.GetExtension(path: path) is ".bicep" or ".bicepparam")).Order(comparer: StringComparer.Ordinal)) {
@@ -541,7 +539,7 @@ public static partial class AzureCommand {
             "bicep",
             "build",
             "--file",
-            "src/Puck.Azure.Resources/main.bicep",
+            AzurePaths.Resource(name: "main.bicep"),
             "--outfile",
             Path.Combine(
                 path1: output,
@@ -552,7 +550,7 @@ public static partial class AzureCommand {
             "bicep",
             "build",
             "--file",
-            "src/Puck.Azure.Resources/worldSiloCompute.bicep",
+            AzurePaths.Resource(name: "worldSiloCompute.bicep"),
             "--outfile",
             Path.Combine(
                 path1: output,
@@ -563,7 +561,7 @@ public static partial class AzureCommand {
             "bicep",
             "build-params",
             "--file",
-            "src/Puck.Azure.Resources/main.bicepparam",
+            AzurePaths.Resource(name: "main.bicepparam"),
             "--outfile",
             Path.Combine(
                 path1: output,

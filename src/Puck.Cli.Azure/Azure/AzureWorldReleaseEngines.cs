@@ -11,7 +11,7 @@ public static partial class AzureCommand {
     /// <param name="token">Cancels the install.</param>
     /// <returns>The install root holding the engine.</returns>
     private static async Task<string> InstallWorldReleaseEngineAsync(AzureWorldReleaseDeployment deployment, CancellationToken token) {
-        var root = Path.GetFullPath(path: Path.Combine(path1: "artifacts/world-engines", path2: ContentPin.Parse(text: deployment.Engine).Hex));
+        var root = Path.Combine(path1: AzurePaths.WorldEngines, path2: ContentPin.Parse(text: deployment.Engine).Hex);
 
         _ = await deployment.Configuration.Install.InstallAsync(cancellationToken: token, installRoot: root).ConfigureAwait(continueOnCapturedContext: false);
         return root;

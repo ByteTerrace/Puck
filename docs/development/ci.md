@@ -827,8 +827,10 @@ Official content scanning uses that single host's root document name. Offline
 release preparation, qualification, exercise, and inspection of a supplied group
 file require no release host.
 
-`puck azure` owns cloud orchestration. Run it from the repository root, where it
-reads the repository's artifact files; `puck azure --help` lists its sub-verbs
+`puck azure` owns cloud orchestration. Run it from anywhere in a checkout: it
+reads and writes the repository's `artifacts/` files and sources by their place in
+the checkout (`AzurePaths`), never the working directory, and an explicitly named
+path resolves against the working directory; `puck azure --help` lists its sub-verbs
 and `puck azure <verb> --help` their typed options, `--commit` taking a full
 40-hex lowercase SHA. It reaches the world preparation, documentation build,
 bundle manifest, and QUIC probe verbs in process. `bootstrap.cs` remains a

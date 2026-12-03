@@ -27,6 +27,14 @@ internal static class RepositoryPaths {
             path1: RequireRoot(),
             path2: relativePath
         );
+    // The one home of repository output: a path below the checkout's `artifacts/` directory, never below the working
+    // directory. A stage that writes a path another stage or a child process reads names it once through this door.
+    public static string Artifact(string relativePath) =>
+        Path.Combine(
+            path1: RequireRoot(),
+            path2: "artifacts",
+            path3: relativePath
+        );
 
     // The checkout holding `start`: the nearest directory at or above it with a Puck.slnx, or null outside any.
     public static string? FindRootAbove(string start) =>
