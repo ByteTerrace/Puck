@@ -1,4 +1,5 @@
 using Puck.Commands;
+using Puck.Maths;
 
 namespace Puck.World.Protocol;
 
@@ -90,7 +91,8 @@ public abstract record WorldQuery {
         _ => GrantSubject.All,
     };
 
-    /// <summary>The full 6DOF pose read-back for one entity (<c>body.where</c>).</summary>
+    /// <summary>The full 6DOF pose read-back for one entity (<c>body.where</c>). Its answer's payload is a
+    /// <see cref="BodyWhere"/>.</summary>
     /// <param name="Index">The 0-based body index.</param>
     public sealed record PlayerWhere(int Index) : WorldQuery;
     /// <summary>The places one entity stands in (<c>body.place</c>): every region placement whose volume holds its
@@ -205,3 +207,12 @@ public abstract record WorldQuery {
 /// <see langword="null"/> for every console read-back query, which carries its whole answer in
 /// <paramref name="Text"/>.</param>
 public readonly record struct QueryAnswer(string Text, bool Refused = false, object? Payload = null);
+/// <summary>The typed payload of a <see cref="WorldQuery.PlayerWhere"/> answer: what the instance holding the body
+/// reads of it now.</summary>
+/// <param name="Source">What fills the body's intent gaps between tape segments.</param>
+/// <param name="Pose">The body's planar pose, as the roster's glance prints it.</param>
+/// <param name="Kit">The name of the kit row the body runs.</param>
+/// <param name="Look">The name of the look row the body wears.</param>
+/// <param name="MoveSpeed">The walk rate the body integrates under, in metres per second: its claimed or kit rate
+/// clamped by its kit's speed envelope (which an admission narrows), before a held run multiplies it.</param>
+public sealed record BodyWhere(IntentSource Source, string Pose, string Kit, string Look, FixedQ4816 MoveSpeed);

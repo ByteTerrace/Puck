@@ -502,7 +502,13 @@ public sealed partial class WorldRuleHost {
         return query switch {
             WorldQuery.PlayerWhere where when (Host.Body(index: where.Index) is { } body) => new QueryAnswer(
             Text: body.DescribeWhere(index: where.Index),
-            Payload: (Source: body.Source, Pose: body.DescribePose())
+            Payload: new BodyWhere(
+                Source: body.Source,
+                Pose: body.DescribePose(),
+                Kit: (body.KitName ?? string.Empty),
+                Look: (body.LookName ?? string.Empty),
+                MoveSpeed: body.EffectiveMoveSpeed
+            )
         ),
             WorldQuery.PlayerWhere where => new QueryAnswer(
             Text: $"[body.where: body:{where.Index} is not an active population entry — see world.population]",

@@ -53,8 +53,9 @@ is corrected in the same change.
 
 - A world declares each action once in `channels`; modules, bindings, kits,
   rules, engagement maps and grants name it. The standard's shared vocabulary
-  is `worlds/standard/inputs.puck`; world-specific actions stay in the world
-  (the debug world's `suit.puck`, `noclip.puck`). Different meanings get
+  is `worlds/standard/inputs.puck`; a module's own action stays with the module
+  (`worlds/standard/noclip.puck`'s `noclip`) and a world-specific one in the
+  world (the debug world's `suit.puck`). Different meanings get
   different names: chess uses the shared `confirm` and `cancel`, independently
   of a machine's `select`. The engine
   knows only the motion roles (`ChannelRole`), never a genre's vocabulary.

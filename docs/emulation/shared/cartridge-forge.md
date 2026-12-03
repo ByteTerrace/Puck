@@ -96,9 +96,9 @@ of the cartridge. That is how one game serves several targets:
 `import "../shared/tetromino"`, declare their `target` and `palettes`, and call
 `tetromino()`. `puck compile` resolves imports beside the source; a module
 compiles to no document of its own. A module may live outside the cartridge
-folders: the learning games import their questions, clues and text from the
-standard package (`import "../../../standard/learning/text"`), content any
-cartridge or world reads unchanged.
+folders: the learning games import their text contract from the standard
+package (`import "../../../standard/learning/text"`) and their questions and
+clues from the debug world's own (`import "../../learning/questions"`).
 
 The source's compile-time language reaches into operands. A value function
 (`function solidAt(x, y) = ...`) is written out where a rule, gate, sprite field

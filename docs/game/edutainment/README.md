@@ -24,7 +24,7 @@ the Moth simply walks from the valley into the gallery and on to the moons.
 ## One world, three devices
 
 The three games are one world seen through three machines. Each place belongs to one device (`places` in
-[places.puck](../../../worlds/standard/learning/places.puck)): the Brick shows the outdoor valley (the valley floor,
+[places.puck](../../../worlds/debug/learning/places.puck)): the Brick shows the outdoor valley (the valley floor,
 the pond plot, the glacier rim), the Deck the gallery's halls and game room, and the Advanced Brick the great tree
 and the moons. Places run in order, so finishing the valley opens the gallery on the Deck.
 
@@ -48,19 +48,20 @@ per subject. Every device keeps it in its battery save. Two machines pass it as 
 
 ## The learning content
 
-The content is target-independent `.puck` data in the standard package,
-[`worlds/standard/learning/`](../../../worlds/standard/learning/), which any cartridge or world imports:
+The content is target-independent `.puck` data any cartridge imports. The text contract is the standard package's,
+since every learning game shares it; the questions, clues, critters and places name the debug world's valley, gallery
+and Moth, so they are the debug world's own, in [`worlds/debug/learning/`](../../../worlds/debug/learning/):
 
 - [text.puck](../../../worlds/standard/learning/text.puck): one alphabet and its 8 by 8 glyphs, and the compile-time
   functions that turn text into glyph codes and wrap it into a text box. Every text fits the narrowest box a game
   draws, three lines of 18 characters with answers of five, so every device shows it unchanged.
-- [questions.puck](../../../worlds/standard/learning/questions.puck): the question bank by subject and level, the maths
+- [questions.puck](../../../worlds/debug/learning/questions.puck): the question bank by subject and level, the maths
   drills a device writes itself from its own seeded draw (an operation over two ranges per level), and `adaptation`.
-- [clues.puck](../../../worlds/standard/learning/clues.puck): the spots a clue can name, and `clueText`, which names
+- [clues.puck](../../../worlds/debug/learning/clues.puck): the spots a clue can name, and `clueText`, which names
   a spot directly at level 1, describes it at level 2 and gives a riddle at level 3.
-- [finds.puck](../../../worlds/standard/learning/finds.puck): the critters, each with its subject and its motion in
+- [finds.puck](../../../worlds/debug/learning/finds.puck): the critters, each with its subject and its motion in
   units every device reads, and the treasures, the gallery's strayed exhibits.
-- [places.puck](../../../worlds/standard/learning/places.puck): the places and the notes record.
+- [places.puck](../../../worlds/debug/learning/places.puck): the places and the notes record.
 
 Difficulty adapts per subject: a skill from 0 to 8 rises by one on a right answer and falls by two on a wrong one,
 and the level asked is one more than the skill over three, never below the floor of the place being played. A

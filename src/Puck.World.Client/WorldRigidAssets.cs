@@ -42,6 +42,7 @@ public sealed partial class WorldRigidAssets {
     private int m_bodySlotCount;
 
     private readonly List<SdfVolume> m_volumes = [];
+    private readonly List<object?> m_volumeOwners = [];
     private readonly List<(int Copy, SdfVolume Volume)> m_rootVolumes = [];
     private int[] m_rootVolumeSlots = [];
     private bool m_volumesDirty = true;
@@ -106,6 +107,14 @@ public sealed partial class WorldRigidAssets {
             return m_volumes;
         }
     }
+    /// <summary>Gets the copy identity each of <see cref="Volumes"/> stands for, index for index.</summary>
+    public IReadOnlyList<object?> VolumeOwners {
+        get {
+            EnsureVolumes();
+
+            return m_volumeOwners;
+        }
+    }
 
     private void EnsureVolumes() {
         var dirty = m_volumesDirty;
@@ -129,6 +138,8 @@ public sealed partial class WorldRigidAssets {
 
         m_volumes.Clear();
         m_volumes.AddRange(collection: m_staticVolumes);
+        m_volumeOwners.Clear();
+        m_volumeOwners.AddRange(collection: m_staticVolumeOwners);
         if (m_rootVolumeSlots.Length != m_rootVolumes.Count) {
             m_rootVolumeSlots = ((m_rootVolumes.Count == 0) ? [] : new int[m_rootVolumes.Count]);
         }
@@ -138,6 +149,7 @@ public sealed partial class WorldRigidAssets {
 
             m_rootVolumeSlots[index] = slot;
             m_volumes.Add(item: entry.Volume with { DynamicSlot = slot });
+            m_volumeOwners.Add(item: m_copies[entry.Copy].Identity);
         }
         m_volumesDirty = false;
         m_volumesRevision++;

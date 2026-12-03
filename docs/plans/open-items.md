@@ -915,7 +915,17 @@ each engine piece is proven in the lab before the exhibit uses it.
       low-budget shadow lattice does not recover when the budget returns.
     - **Stuck moving relight:** the gallery never settles at `gallery.time 0.6`,
       reading `moving-relight-behind` with the day held on the 2060 and Steam
-      Machine.
+      Machine. Holding `day` leaves the companion star's `pair` clock turning
+      its light across the lighting grid every few seconds, which owes every
+      read probe a relight within its age bound (the behind line's
+      `needed-per-second`), more than those devices relight, so the verdict is
+      truthful; the turntables owe nothing, being dynamic draws. A
+      settled reading holds `pair` too ([mesh GI](../../.claude/skills/rendering/references/mesh-gi.md#what-counts-as-a-lighting-change)).
+      What stays open is a moving companion on the 2060 and Steam Machine:
+      read the relight rate after kept directional visibility
+      (`sdf.mesh-gi.visibility-kept`) against `needed-per-second`, and if it
+      still falls short, the relight's per-probe cost or the budget's age
+      target is the next lever.
     - **Morning/evening wall smear and light-lab shadows:** a red lighting smear
       crosses the top-floor wall between the portal frames at morning and
       evening sun, and the Steam Machine draws stair-stepped sun-shadow edges

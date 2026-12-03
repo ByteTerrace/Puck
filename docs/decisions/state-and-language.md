@@ -482,8 +482,8 @@ host binds only what the outer document explicitly names in its own `exports`
 
 - *Options weighed.* (1) **Explicit surface** (chosen): an import exposes only
   what it exports itself; forwarding an inner import's name is an explicit
-  re-export (such as `worlds/debug/noclip.puck` re-exporting `suit`'s
-  `pilotHold`, or `worlds/standard/standard.puck` re-exporting `skin`'s `crt`).
+  re-export (such as `worlds/standard/standard.puck` re-exporting `skin`'s
+  `crt`, and `worlds/standard/walker.puck` re-exporting it again).
   (2) **Transitive surface**: an import automatically unions its own imports'
   `exports` into its own.
 - *Attack closed.* Transitive authority leakage (confused deputy across module
