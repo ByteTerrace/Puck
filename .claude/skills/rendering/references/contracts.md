@@ -2494,9 +2494,9 @@ boots a workload offscreen on both backends and `puck counters compare <before>
 <after>` holds two reports to each other; a deterministic count must agree on
 both backends. It has no default workload: `--world` and `--script` are required
 (`tests/Puck.Counters/debug.puck` with `shadow.script.txt`, or the seated-avatar
-`avatar.puck`). Both kept workloads are based on the debug world, which no agent
-runs while the gallery is the focus (AGENTS.md), and no gallery-based counters
-workload exists yet, so a counters reading waits for one. `world.debug-view` lists the
+`avatar.puck`). Both kept workloads are based on the fresh debug world
+(`worlds/debug/debug.puck`); no workload is based on the gallery or the official
+world yet. `world.debug-view` lists the
 diagnostic images.
 
 The frame bar, its devices, sizes and topologies are AGENTS.md's ("The bars").
