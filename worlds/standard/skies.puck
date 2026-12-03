@@ -1,8 +1,7 @@
 // The standard's sky presets, a library: each template lowers to the ordinary `render.sky` or `render.atmosphere` rows
 // it spells, so a look needs no runtime concept and a world overrides any field after applying one. The day cycle's
-// sun is a star of the standard's (stars.puck). Import the module
-// and expand a sky preset inside a world's `sky` block, which then holds the preset's layers, and its air inside the
-// `atmosphere` block:
+// sun is a star of the standard's (stars.puck). Import the module and expand a sky preset inside a world's `sky` block,
+// which then holds the preset's layers, and its air inside the `atmosphere` block:
 //
 //   import "../standard/skies"
 //   render {
@@ -14,9 +13,9 @@
 // or fog. Call gradientBackdrop and studioAir for a simple gradient and uniform fog, and waterAir for the view under a
 // water surface.
 //
-// A layer's colours are in units of its `luminance`, in nits. Day presets use a clear day's 10,000 nits,
-// so its pale horizon shows about 7,000 and its sky stands beside a 100,000-lux sun as the real one does; a night preset
-// passes its own, a dark sky's few nits, for a world whose exposure adapts down to night.
+// A layer's colours are in units of its `luminance`, in nits. Day presets use a clear day's 10,000 nits, so its pale
+// horizon shows about 7,000 and its sky stands beside a 100,000-lux sun as the real one does; a night preset passes its
+// own, a dark sky's few nits, for a world whose exposure adapts down to night.
 
 import "stars"
 
@@ -47,12 +46,7 @@ template waterAir(surface = 0, extinction = 0.35, radiance = [100, 900, 1200]) {
 // coverage is the cloudiness, drawn from `cloudTier` up. Its air is `clearDayAir`.
 template clearDay(cloudiness = 0.25, sunLight = 0, cloudTier = low) {
   layers [
-    gradient(name: "air", stops: [
-      { elevation: -1, color: dayStops[0] }
-      { elevation: 0, color: dayStops[1] }
-      { elevation: 0.4, color: dayStops[2] }
-      { elevation: 1, color: dayStops[3] }
-    ])
+    gradient(name: "air", stops: daySkyStops(dayStops))
     skyDisc(name: "sun", light: sunLight, radius: 0.53deg, intensity: 12, color: "#FFF1D6")
     clouds(name: "cumulus", coverage: cloudiness, scale: 2, softness: 0.3, drift: [0.02, 0.005], tier: cloudTier)
   ]
@@ -118,10 +112,12 @@ template overcast(cover = 0.85, luminance = 3200) {
   ]
 }
 
-// The day cycle's sky through the day: at each hour, the stops of `clearDay`'s gradient (at the elevations it gives
-// them), the luminance the gradient and the clouds show at, whether the hour is night (whose luminance is `dayCycle`'s
+// The day cycle's sky through the day: at each hour, the colours of `clearDay`'s gradient (at `daySkyElevations`), the
+// luminance the gradient and the clouds show at, whether the hour is night (whose luminance is `dayCycle`'s
 // `nightLuminance`), and the stars' opacity. Midnight to dawn is night, a blue twilight about sunrise and sunset, and the
 // clear day between nine and fifteen.
+let daySkyElevations = [-1, 0, 0.4, 1]
+function daySkyStops(colors) = map(colors, (color, i) => { elevation: daySkyElevations[i], color: color })
 let dayStops = ["#5E6A72", "#CFDCE6", "#7FAED4", "#2F5C8C"]
 let morningStops = ["#5A6670", "#E6D6C4", "#86B0D4", "#2F5C8C"]
 let sunriseStops = ["#4E4650", "#F0A070", "#8EA6CC", "#33588A"]
@@ -154,7 +150,7 @@ function sunHourIlluminance(h, peak) = peak * maximum(0, cosine(sunHourAngle(h))
 
 // The sun's illuminance through the day, keyed every hour on `clock`: what `dayCycle` keys the light named `key` by. A
 // world that keys that light's illuminance itself nests this as a key's value, so its keys stand over the day's and the
-// day still turns the sun where they say (a sun that rises with the viewer's height above the valley, ../debug/gallery/gallery.puck).
+// day still turns the sun where they say (a sun that rises with the viewer's height above a valley, say).
 function sunIlluminance(clock, peak = 100000) = {
   clock: clock
   keys: map(range(0, 24), h => { at: h * 3600, value: sunHourIlluminance(h, peak) })
@@ -164,7 +160,7 @@ function sunIlluminance(clock, peak = 100000) = {
 // layer by. A world that keys `starOpacity` nests this as a key's value to keep the night in it.
 function nightStars(clock) = {
   clock: clock
-  keys: map(daySkyHours, k => { at: k["hour"] * 3600, value: k["stars"] })
+  keys: map(daySkyHours, k => { at: k.hour * 3600, value: k.stars })
 }
 
 // The direction the sun's light travels at clock hour `h`: due east of `heading` degrees at six, `noonElevation` degrees
@@ -181,35 +177,41 @@ function sunDirection(h, heading, noonElevation) = [
 
 // The time of day as one clock: a sun that circles the world once a day, and the sky about it (`clearDay`'s gradient,
 // disc and clouds, and stars that come out at night behind them), all on a state clock whose row of the same name holds
-// the day's phase, advancing one day every `daySeconds`. The template authors the sun itself, the directional light
-// named `key` (the standard's name for a world's sun, which it restyles where a basis authors one): a star
-// (`stars.puck`'s `star`, or the caller's own as `daystar`) on a day's turn (`dayTurn`), so the light comes from where
-// the star stands and the disc is as wide as the star looks. The sun rises due east of `heading` at six, culminates at
-// `noonElevation` degrees at noon and sets at eighteen, `sunDistance` metres away; it gives `peak` lux times the cosine of its hour angle, and none below the
-// horizon, at that distance, and more nearer the star (a viewer who climbs toward it). It is `horizonColor` until
-// seven and from seventeen, and `noonColor` between; its shadows' edge is `softness` radians soft. The day starts at
-// `start` hours. A world that keys the sun's strength itself (a horizon that falls away with the viewer's height)
-// passes its own `illuminance`, nesting `sunIlluminance(clock)` as a key's value where the day should still dim it.
-// Expand the template in a document fragment of its own that the world imports, since one source's second `render`
-// block replaces the first's members. The template also authors the moon, a directional named `moon` whose
-// `shadow: auto` lets it take a shadow slot once the sun has set; a world restyles it with `moonPeak`, `moonColor`
-// and `moonAngularRadius` (the soft edge of its shadows, in radians: a light with no size is a point source), or
-// overrides the row by its name. It
-// stands opposite the sun, at `moonPeak` lux times the cosine of its hour angle, in `moonColor`. The night sky's
-// gradient shows at `nightLuminance` nits and its stars at `starLuminance`, `starDensity` cells to an axis, `starBrightness` at their peak, hashed from `starSeed`; their
-// opacity follows the hour (`nightStars`), and a world that keys `starOpacity` itself replaces the hour's with its own
-// keys, nesting `nightStars(clock)` as a key's value where the night should still show, so one star field answers both
-// the night and the viewer's height. Writing the row moves the time (`world.state.cell.set <clock> $value 0.5` is
-// noon), and its
-// advance holds the sun (`world.row.set state <clock> advance {"perSecondNumerator":0,"perSecondDenominator":1}`) and
-// runs it again (the numerator back to one over `daySeconds`). `bodies` are layers of the world's own that hang in the
-// sky behind the clouds and before the stars and the sun's disc: a moon, a planet, another world seen from here.
-// `otherLights` are lights of the world's own beside the day's sun and moon, a companion star's among them.
-// `space` are layers under the air, what the sky shows where the air does not: the air's gradient draws over them at
-// `airOpacity` and the clouds at `cloudOpacity`, each one unless the world keys it, on a view clock of the viewer's
-// height for a sky that thins to space as she climbs (`timeline.clocks`' `view`). The
-// exposure is the world's to key on the same clock
-// (`render.exposure`'s `minimum`, `maximum`, `compensation` and `ev100` take `{ clock, keys }`).
+// the day's phase, advancing one day every `daySeconds`. The day starts at `start` hours. Expand the template in a
+// document fragment of its own that the world imports, since one source's second `render` block replaces the first's
+// members.
+//
+// The sun is the directional light named `key` (the standard's name for a world's sun, which it restyles where a basis
+// authors one): a star (`stars.puck`'s `star`, or the caller's own as `daystar`) on a day's turn (`dayTurn`), so the
+// light comes from where the star stands and the disc is as wide as the star looks. It rises due east of `heading` at
+// six, culminates at `noonElevation` degrees at noon and sets at eighteen, `sunDistance` metres away. At that distance it
+// gives `peak` lux times the cosine of its hour angle, and none below the horizon, and more nearer the star (a viewer
+// who climbs toward it). It is `horizonColor` until seven and from seventeen, and `noonColor` between; its shadows' edge
+// is `softness` radians soft. A world that keys the sun's strength itself (a horizon that falls away with the viewer's
+// height) passes its own `illuminance`, nesting `sunIlluminance(clock)` as a key's value where the day should still dim
+// it.
+//
+// The moon is a directional named `moon` whose `shadow: auto` lets it take a shadow slot once the sun has set. It stands
+// opposite the sun, at `moonPeak` lux times the cosine of its hour angle, in `moonColor`, its shadows' edge
+// `moonAngularRadius` radians soft (a light with no size is a point source); a world restyles it by those or overrides
+// the row by its name.
+//
+// The night sky's gradient shows at `nightLuminance` nits and its stars at `starLuminance`, `starDensity` cells to an
+// axis, `starBrightness` at their peak, hashed from `starSeed`. Their opacity follows the hour (`nightStars`), and a
+// world that keys `starOpacity` itself replaces the hour's with its own keys, nesting `nightStars(clock)` as a key's
+// value where the night should still show, so one star field answers both the night and the viewer's height.
+//
+// `bodies` are layers of the world's own that hang in the sky behind the clouds and before the stars and the sun's disc:
+// a moon, a planet, another world seen from here. `otherLights` are lights of the world's own beside the day's sun and
+// moon, a companion star's among them. `space` are layers under the air, what the sky shows where the air does not: the
+// air's gradient draws over them at `airOpacity` and the clouds at `cloudOpacity`, each one unless the world keys it, on
+// a view clock of the viewer's height for a sky that thins to space as she climbs (`timeline.clocks`' `view`). The
+// exposure is the world's to key on the same clock (`render.exposure`'s `minimum`, `maximum`, `compensation` and
+// `ev100` take `{ clock, keys }`).
+//
+// Writing the row moves the time (`world.state.cell.set <clock> $value 0.5` is noon), and its advance holds the sun
+// (`world.row.set state <clock> advance {"perSecondNumerator":0,"perSecondDenominator":1}`) and runs it again (the
+// numerator back to one over `daySeconds`).
 template dayCycle(clock = "day", daySeconds = 1440, start = 10, noonElevation = 60, heading = 0, peak = 100000, noonColor = "#FFF0DC", horizonColor = "#FFB278", cloudiness = 0.25, cloudTier = low, daystar = null, sunDistance = 15000, sunRadius = 140, softness = 0.2, illuminance = null, moonPeak = 0.25, moonColor = "#C8D4FF", moonAngularRadius = 0.11, nightLuminance = 2, starLuminance = 2, starDensity = 48, starBrightness = 1.2, starSeed = 7, starOpacity = 0, bodies = [], space = [], airOpacity = 1, cloudOpacity = 1, otherLights = []) {
   let daySun = (daystar ?? star(radius: sunRadius, distance: sunDistance, illuminance: peak, color: noonColor))
   timeline {
@@ -253,7 +255,7 @@ template dayCycle(clock = "day", daySeconds = 1440, start = 10, noonElevation = 
         lights {
           key: directional(color: ((h <= 7) or (h >= 17)) ? horizonColor : noonColor)
           moon: directional(
-            direction: map(sunDirection(h, heading, noonElevation), component => component * (0 - 1)),
+            direction: sunDirection(h, heading, noonElevation) * -1,
             color: moonColor,
             illuminance: moonPeak * maximum(0, 0 - cosine(sunHourAngle(h)))
           )
@@ -264,12 +266,7 @@ template dayCycle(clock = "day", daySeconds = 1440, start = 10, noonElevation = 
       layers: concat(
         space,
         [
-          gradient(name: "air", opacity: airOpacity, stops: [
-            { elevation: -1, color: dayStops[0] }
-            { elevation: 0, color: dayStops[1] }
-            { elevation: 0.4, color: dayStops[2] }
-            { elevation: 1, color: dayStops[3] }
-          ])
+          gradient(name: "air", opacity: airOpacity, stops: daySkyStops(dayStops))
           stars(
             name: "stars",
             luminance: starLuminance,
@@ -295,14 +292,14 @@ template dayCycle(clock = "day", daySeconds = 1440, start = 10, noonElevation = 
       )
       clock: clock
       keys: map(daySkyHours, k => {
-        at: k["hour"] * 3600
+        at: k.hour * 3600
         layers {
           air: gradient(
-            luminance: k["luminance"] + (k["night"] * nightLuminance),
-            stops: map(k["stops"], color => { color: color })
+            luminance: k.luminance + (k.night * nightLuminance),
+            stops: map(k.stops, color => { color: color })
           )
-          cumulus: clouds(luminance: k["luminance"] + (k["night"] * nightLuminance))
-          stars: stars(opacity: k["stars"])
+          cumulus: clouds(luminance: k.luminance + (k.night * nightLuminance))
+          stars: stars(opacity: k.stars)
         }
       })
     }
