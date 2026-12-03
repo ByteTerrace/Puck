@@ -30,6 +30,7 @@ import "../../standard/skies"
 import "../../standard/benchmark"
 import "../../standard/camera"
 import "../../standard/companion"
+import "../../standard/worn-screen"
 
 metadata {
   title: "Camera operator lab"
@@ -217,25 +218,7 @@ prototypes {
 // The worn screen's left glass (../../standard/worn-screen.puck, on her mech suit's forearm) shows the rear view: its
 // glass reads from its outward face, and the look carries it whenever she wears the suit. The cover hides it until the
 // menu raises the arm.
-screens [
-  {
-    index: 0
-    origin [0, 1, 0]
-    right [1, 0, 0]
-    up [0, 1, 0]
-    halfWidth: 0.07
-    halfHeight: 0.055
-    halfDepth: 0.0045
-    round: 0
-    source: view(cameraName: `rear-view`)
-    route { engageable: false, engageRadius: 0 }
-    carry {
-      look: "moth"
-      shape: "wornScreenGlass-left"
-      face: Back
-    }
-  }
-]
+screens [wornScreenFeed(index: 0, source: view(cameraName: `rear-view`), look: "moth")]
 
 // The operator's feed in the window's top-right corner.
 hud {
