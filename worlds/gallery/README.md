@@ -568,11 +568,10 @@ shrink its holder as they shrink anyone. A key goes back to its stand at the
 stand's east end (the returns tray, with the context button), or when its
 holder leaves the gallery or the world.
 
-The state a puzzle reads: `rentalKeyHeld[<body>]` is the loan ordinal of the
-key a body holds (0 for none), `rentalKeyShown[<body>]` is 1 while it is
-switched on and 2 while off, and `rentalLoan[<ordinal>]` names its holder as
-the devices' loans do. `body.where` shows the body; `world.state rentalKeyShown`
-reads every key.
+The state a puzzle reads: `rentalKeyLoan[<ordinal>]` is the index of the body
+holding the key (-1 on its stand), and `rentalKeyLit[<ordinal>]` is 1 while it
+is switched on and 0 while off. `body.where` shows the body; `world.state
+rentalKeyLit` reads every key.
 
 **The rentals.** [gallery/rentals.puck](building/rentals.puck) stands an
 L-shaped kiosk round the open corner of each spiral stair (south-east and
@@ -585,19 +584,19 @@ one colourway each, 48 devices in the world. The context button before a
 device rents it: the device leaves the counter and rides the renter's hip. The
 context button before the counter's outer corner (the returns tray) returns it,
 and leaving level 1 returns it too. `rentalLoan` (keyed by ordinal, 1 to 48)
-holds 0 for a device on the counter and N + 1 while body N holds it;
-`rentalDevice`, `rentalDeviceModel` and `rentalDeviceColour` name each device.
-No device on the counter runs a machine: each body a player holds (the
-standard's `playerBodies` for the world's players, seats and visitors) has a
-pool brick and a pool advanced brick (`rental-hgb-<body>`, `rental-agb-<body>`) whose
-`runsWhen` advances it only while that body holds a device of its model, so at
-most one handheld runs per player. `machine.state rental-hgb-0` reads
-`running`. Each pool machine has a screen (40 and up, two a body: its brick
-then its advanced brick) whose `carry` lists the body's two device rows, so the
-rented device's glass shows its game wherever the renter walks. The context
+holds -1 for a device on the counter and the holder's body index while it is
+on loan; `rentalDevice`, `rentalDeviceModel` and `rentalDeviceColour` name each
+device. The stalls are a device pool: each device has one handheld machine
+(`rental-handheld-<device>`, for example `rental-handheld-se-hgb-01`) whose
+`runsWhen` advances it only while the device is on loan, and one screen (40
+and up, by ordinal) whose `carry` lists the device's two carried rows, so the
+world stands 48 machines and screens whatever its player count. Both rows ride
+the body `rentalLoan` names (their attach facet's `state`), so the rented
+device's glass shows its game wherever the renter walks. `machine.state
+rental-handheld-se-hgb-01` reads `running` while it is rented. The context
 button engages the renter's own device, anywhere (only its holder engages it,
 the engage radius measured from the device), and the device then moves from the
-hip row (`rental-carried-<body>`) to the hands row (`rental-played-<body>`)
+hip row (`rental-carried-<ordinal>`) to the hands row (`rental-played-<ordinal>`)
 through `rentalShown`; the same press leaves and puts it back on the hip.
 
 **The cartridge rack.** The decks' library is a folder list
@@ -608,10 +607,9 @@ files in listing order, folder by folder, by file name within one
 (layout.puck's `toyboxShipped`: the colour bars, Moth Valley, the moving sprite) whatever the local folder holds; `machine.content <deck>` prints each
 file's `title=`. A low rack on level 1's south gallery (bay 9, before a
 window's sill, its cartridges below the glass) lends the library as cartridges (rentals.puck's `rentalCartridgeSlots`: a
-title, a label and how many copies). Its cartridges go on loan through the
-devices' own `rentalLoan` row (ordinals 49 and up) and the same
-`rentalCanRent` hook; the cartridge a body holds is `rentalCartridgeHeld`, and
-it rides the body's right hip. The context button before a cartridge rents it,
+title, a label and how many copies). Its cartridges go on loan through
+`rentalCartridgeLoan` (keyed by ordinal from 1, the holder's body index, -1 on
+the rack), and a held cartridge's row rides its holder's right hip. The context button before a cartridge rents it,
 and before the rack's east end (the tray) returns it; leaving level 1 returns
 it too. Engaging a station's screen from its console (the floor on the
 station's +x side) swaps the held cartridge with the one in its deck: the
@@ -619,11 +617,11 @@ cartridge stands in the console (`toybox-slot-<station>`), `toyboxTitle` takes
 its title, and the deck's machine, whose `contentBy` reads that cell, runs it
 from the next tick. Engaging from the console with empty hands takes it out and
 the deck runs its own program again; engaging from before the screen plays
-without touching the cartridge. A cartridge in a deck is on loan to the
-station (`rentalLoan` reads 1000 plus the station's place). The slots past the
+without touching the cartridge. A cartridge in a deck reads -2 in
+`rentalCartridgeLoan`, and the station's `toyboxCartridge` cell holds its ordinal. The slots past the
 shipped titles carry numbered labels (`DECK TITLE 4`), since no file name
 enters the document; a slot whose title the folder does not hold lends a
-cartridge whose deck runs its own program. `cartridge-rentals-tests.puck`
+cartridge whose deck runs its own program. `rentals-tests.puck`
 rents, inserts, ejects and returns one.
 
 **Adding your own titles.** Drop a Humble Gaming Deck image (an iNES `.nes`
@@ -633,7 +631,7 @@ toybox-television-south-2` lists it with its `title=` (4 for the first local
 file in name order), and the rack's slot of that number lends it. A file the
 deck cannot run is listed with `refused=` and takes no number. Brick and
 advanced-brick titles are not on the rack yet; their devices swap by hand
-(`machine.swap rental-hgb-0 <name>`) from the folders devices.puck lists.
+(`machine.swap rental-handheld-se-hgb-01 <name>`) from the folders devices.puck lists.
 
 ## The central tree
 
@@ -1046,11 +1044,10 @@ needs, and three functions give the values a world's own choices read from it:
 facing the entrance, where the play wheel's Respawn returns),
 `galleryStandBodies(floors)` (the bodies the building stands on its own, which a
 world adds to its players' in `bodies.capacity`) and
-`galleryVisitorControls(floors, seats, players)` (what a visitor needs Control
-over to work what a local seat works, its handhelds' screens included). The
-building lends each player's body a handheld, keyed by the standard's
-`playerBodies(players)`, so a world that admits visitors declares the standard's
-`visitorBodies(seats, players)` as its `bodies.arrivals.bodies`. Every
+`galleryVisitorControls(floors)` (what a visitor needs Control over to work
+what a local seat works, every rental handheld's screen included). The
+building's rentals lend from the devices the stalls stock to whichever body
+rents one, so a visitor rents as a seat does. Every
 world-level choice stays with the world: its namespace, admission, body
 capacity, seats, sky and metadata. `gallery.puck`,
 `gallery-shell.puck`, `gallery-half.puck` and `gallery-double.puck` each expand

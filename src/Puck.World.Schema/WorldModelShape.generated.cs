@@ -5476,6 +5476,8 @@ public static partial class WorldModelShape {
                 M("localOffset", typeof(global::Puck.Assets.Documents.DocumentVector3), typeof(global::Puck.World.WorldPlacementAttach), "LocalOffset", Read | Write | Required, static value => ((global::Puck.World.WorldPlacementAttach)value).LocalOffset, kind: WorldNameKind.State, role: WorldNameRole.Binding, facet: WorldExportFacet.Binding),
                 M("localYawDegrees", typeof(global::System.Single), typeof(global::Puck.World.WorldPlacementAttach), "LocalYawDegrees", Read | Write, static value => ((global::Puck.World.WorldPlacementAttach)value).LocalYawDegrees),
                 M("placement", typeof(global::System.String), typeof(global::Puck.World.WorldPlacementAttach), "Placement", Read | Write, static value => ((global::Puck.World.WorldPlacementAttach)value).Placement, kind: WorldNameKind.Placement, role: WorldNameRole.Names, facet: WorldExportFacet.Read),
+                M("state", typeof(global::System.String), typeof(global::Puck.World.WorldPlacementAttach), "State", Read | Write, static value => ((global::Puck.World.WorldPlacementAttach)value).State, kind: WorldNameKind.State, role: WorldNameRole.Names, facet: WorldExportFacet.Read),
+                M("key", typeof(global::System.String), typeof(global::Puck.World.WorldPlacementAttach), "Key", Read | Write, static value => ((global::Puck.World.WorldPlacementAttach)value).Key, kind: WorldNameKind.State, role: WorldNameRole.Key, facet: WorldExportFacet.Read),
             ],
             []),
         T(typeof(global::Puck.World.WorldPlacementBoard), true, JsonTypeInfoKind.Object, null,

@@ -166,5 +166,6 @@ public sealed class WorldRigidAssetLawTests {
         public int PoseEpoch(int index) => 0;
         public Vector3 Position(int index) => new(x: index, y: 0, z: 0);
         public bool TryInhabitantBody(string placementId, out int index) { index = -1; return false; }
+        public bool TryCellBody(string row, string? key, out int index) { index = -1; return false; }
     }
 }

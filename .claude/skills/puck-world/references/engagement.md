@@ -878,7 +878,7 @@ stock content and the next tick mounts the title again. A checkpoint row
 carries the title (`WorldMachineCheckpoint.ContentSelection`), and
 `RestoreCheckpoint` mounts it before restoring the image. The toybox decks are
 the worked example (`worlds/gallery/building/toybox.puck`, `rentals.puck`'s
-cartridge rack, `cartridge-rentals-tests.puck`).
+cartridge rack, `worlds/gallery/rentals-tests.puck`).
 
 `machine.default <instance> <name>|none` (a local console or seat only) writes
 the named file's folder's `folder.json` and names none in the machine's other

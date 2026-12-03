@@ -47,7 +47,7 @@ namespace Puck.World.Client;
 /// publishes when it finishes, through a <see cref="PublishBuffer{T}"/>, so it never waits on a delivery in
 /// progress.</para>
 /// </remarks>
-public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldInhabitants {
+public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCarriers {
     // The entity extras the pose table does not keep, at one length. Grown with the pose table by Extend before a writer
     // touches a slot, and replaced whole, so a lock-free reader reads one complete generation and bounds its index
     // against it (At): a slot past it reads as never delivered.
@@ -1653,6 +1653,15 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldInh
         index: out index,
         placementId: placementId
     );
+    /// <inheritdoc/>
+    /// <remarks>Reads the cell as the latest delivery holds it, at the mirror's tick.</remarks>
+    public bool TryCellBody(string row, string? key, out int index) {
+        index = (m_synchronizedStateView.TryReadWhole(engineTick: EngineTick, key: key, rowName: row, tick: Tick, whole: out var whole)
+            ? WorldBodiesLimits.BodyOfCell(capacity: WorldBodiesLimits.IndexLimit, whole: whole)
+            : -1);
+
+        return (index >= 0);
+    }
 
     /// <summary>Gets the in-place portal crossings each entity has made, which a consumer that latched an entity's
     /// world-space pose carries it through, as <c>WorldClient.Carries</c> does for the local world.</summary>

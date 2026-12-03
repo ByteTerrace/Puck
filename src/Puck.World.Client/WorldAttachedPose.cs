@@ -20,20 +20,20 @@ public static class WorldAttachedPose {
         ArgumentNullException.ThrowIfNull(argument: attach);
         ArgumentNullException.ThrowIfNull(argument: source);
 
-        return (attach.TryCarrier(inhabitants: source, index: out var carrier) && WorldBodiesLimits.IsBodyIndex(index: carrier) && source.IsActive(index: carrier));
+        return (attach.TryCarrier(carriers: source, index: out var carrier) && WorldBodiesLimits.IsBodyIndex(index: carrier) && source.IsActive(index: carrier));
     }
     /// <summary>Returns the presented root pose of a row riding a body.</summary>
     /// <param name="attach">The row's attach facet.</param>
     /// <param name="source">The world whose interpolated body poses the row rides.</param>
     /// <returns>The root's position and orientation; the carrier's pose reads as the origin's while the row names a
-    /// placement no body inhabits, which <see cref="IsRiding"/> tells apart.</returns>
+    /// placement no body inhabits or a cell that names no body, which <see cref="IsRiding"/> tells apart.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="attach"/> or <paramref name="source"/> is
     /// <see langword="null"/>.</exception>
     public static (Vector3 Position, Quaternion Orientation) Root(WorldPlacementAttach attach, IWorldStampSource source) {
         ArgumentNullException.ThrowIfNull(argument: attach);
         ArgumentNullException.ThrowIfNull(argument: source);
 
-        _ = attach.TryCarrier(inhabitants: source, index: out var carrier);
+        _ = attach.TryCarrier(carriers: source, index: out var carrier);
 
         var bodyOrientation = source.Orientation(index: carrier);
 

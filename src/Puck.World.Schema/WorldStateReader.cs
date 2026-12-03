@@ -135,11 +135,48 @@ public static class WorldStateReader {
             return false;
         }
 
-        // A Fixed cell holds Q48.16; its whole part is the number.
-        whole = ((row.Kind == CellKind.Fixed) ? (rawValue >> 16) : rawValue);
+        whole = Whole(kind: row.Kind, raw: rawValue);
 
         return true;
     }
+    /// <summary>Reads a numeric cell's whole number from an arena as it stores it, by row name, with no clock: the
+    /// reading an attached row's carrier cell takes on the authority (<see cref="WorldPlacementAttach.State"/>).</summary>
+    /// <param name="arena">The store read.</param>
+    /// <param name="rowName">The document-lane row.</param>
+    /// <param name="key">The cell, or <see langword="null"/> for the row's slot cell.</param>
+    /// <param name="whole">The cell's whole number (<see cref="TryWhole"/>), or zero.</param>
+    /// <returns><see langword="true"/> when the row and cell resolve and the cell holds an Int or Fixed value.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="arena"/> or <paramref name="rowName"/> is
+    /// <see langword="null"/>.</exception>
+    public static bool TryReadStoredWhole(StateArena arena, string rowName, string? key, out long whole) {
+        ArgumentNullException.ThrowIfNull(argument: arena);
+        ArgumentNullException.ThrowIfNull(argument: rowName);
+
+        whole = 0L;
+
+        return arena.Catalog.TryResolve(lane: StateLane.Document, name: rowName, handle: out var handle) &&
+            arena.Keys.TryResolve(key: out var cell, name: (key ?? StateRow.SlotKey.Value).AsSpan()) &&
+            arena.TryRead(key: cell, rowOrdinal: handle.Ordinal, value: out var value) &&
+            TryWhole(value: value, whole: out whole);
+    }
+    /// <summary>Converts a numeric cell value to its whole number: an Int cell's value, or a Fixed cell's whole part
+    /// (floored), the one reading every selector and body cell takes.</summary>
+    /// <param name="value">The cell value.</param>
+    /// <param name="whole">The whole number, or zero for a value of another kind or none.</param>
+    /// <returns><see langword="true"/> when the value is an Int or Fixed number.</returns>
+    public static bool TryWhole(CellValue value, out long whole) {
+        if (value.HasValue && (value.Kind is CellKind.Int or CellKind.Fixed)) {
+            whole = Whole(kind: value.Kind, raw: value.Raw);
+
+            return true;
+        }
+
+        whole = 0L;
+
+        return false;
+    }
+    // A Fixed cell holds Q48.16; its whole part, floored, is the number.
+    private static long Whole(CellKind kind, long raw) => ((kind == CellKind.Fixed) ? (raw >> FixedQ4816.FractionBitCount) : raw);
     /// <summary>Reads a <c>Fixed</c> cell by name, for a consumer that binds a number to a row and keeps its own value
     /// where the row does not answer.</summary>
     /// <param name="definition">The document whose arena is read.</param>

@@ -492,7 +492,7 @@ public sealed class WorldSeatSenses(WorldSeatAuthorityRouter routes, WorldClient
             shape = row.StaticShape;
             return true;
         }
-        if (!attach.TryCarrier(inhabitants: endpoint.Mirror, index: out var carrierIndex) || !endpoint.Mirror.TryReadBody(body: out var carrier, index: carrierIndex)) {
+        if (!attach.TryCarrier(carriers: endpoint.Mirror, index: out var carrierIndex) || !endpoint.Mirror.TryReadBody(body: out var carrier, index: carrierIndex)) {
             shape = default;
             return false;
         }

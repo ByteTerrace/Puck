@@ -39,8 +39,8 @@ public static class WorldPlacementAttachment {
         position = default;
         yawRadians = default;
 
-        if (!attach.TryCarrier(inhabitants: population, index: out var carrier)) {
-            reason = $"placement '{attach.Placement}' holds no active body";
+        if (!attach.TryCarrier(carriers: population, index: out var carrier)) {
+            reason = $"{attach.DescribeCarrier()} names no body";
 
             return false;
         }

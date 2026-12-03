@@ -777,6 +777,12 @@ public sealed partial class WorldPopulation {
 
         return -1;
     }
+    /// <summary>Returns whether a body index is free for an arrival to take: it holds no placement back-reference, no
+    /// active body and nothing <see cref="Holds"/> keeps for a body on its way to it. The one free test every door that
+    /// picks an index reads: a socket admission, the census, an inhabitant and a crossing's reservation.</summary>
+    /// <param name="index">The 0-based entity index, below <see cref="Capacity"/>.</param>
+    /// <returns><see langword="true"/> when the index is free.</returns>
+    public bool IsFreeSlot(int index) => IsFree(index: index, slots: Live());
     // A free slot holds no placement back-reference, no active body and no held body.
     private bool IsFree<TSlots>(TSlots slots, int index) where TSlots : struct, ISlots => (
         (slots.PlacementOf(index: index) is null) &&

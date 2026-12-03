@@ -1,7 +1,7 @@
 // The gallery's own worlds' world-level choices: what gallery.puck and its variant roots (gallery-shell.puck,
 // gallery-half.puck, gallery-double.puck) decide beside the building they stand (building/root.puck's `galleryStand`).
 // Its seats and visitors, the body capacity they and the building's own bodies sum to, the spawn its seats boot at, who
-// it admits, every player's hand torch, and the patrol tool's samples. A module library of the gallery's worlds, not of
+// it admits, the hand torches it stocks, and the patrol tool's samples. A module library of the gallery's worlds, not of
 // the building: another world that stands the gallery makes these choices itself (../official/official.puck).
 
 import "../standard/visitors"
@@ -11,6 +11,8 @@ import "building/root"
 
 // The bodies the gallery's players hold at once: its local seats and its visitors (shapes.puck's populations).
 let galleryPlayers = (seatPopulation + visitorPopulation)
+// The hand torches the gallery stocks.
+let galleryTorches = 8
 
 // The world-level rows of a gallery world standing the building in `frame` with `floors`.
 template galleryWorldChoices(frame, floors) {
@@ -28,8 +30,8 @@ template galleryWorldChoices(frame, floors) {
   // Sessions observe the whole world at the replica tier; the gallery admits no visitor's body of its own.
   admission [sessionAdmissionRow(domain: "*")]
 
-  // Every player's hand torch, switched by 6.
-  flashlight(bodies: playerBodies(galleryPlayers))
+  // The hand torches the gallery stocks, which a player takes and puts back with 6.
+  flashlight(torches: galleryTorches)
 
   // The seats boot on the west forecourt facing the entrance, with the hall's length beyond it.
   spawnPoints [galleryForecourtSpawn(frame)]

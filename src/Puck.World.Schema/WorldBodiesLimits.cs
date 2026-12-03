@@ -33,4 +33,16 @@ public static class WorldBodiesLimits {
     /// <param name="index">The 0-based population entity index.</param>
     /// <returns><see langword="true"/> for nonnegative indices below <see cref="IndexLimit"/>.</returns>
     public static bool IsBodyIndex(int index) => (((uint)index) < IndexLimit);
+    /// <summary>Returns the body a state cell names by its whole number: the 0-based entity index it holds, or -1 for a
+    /// negative number, which is how a cell that names no body is cleared, and for one at or past
+    /// <paramref name="capacity"/>. The one reading of "a cell names a body" every reader shares: a rule's
+    /// <c>cell:&lt;row&gt;:&lt;key&gt;</c> body reference and an attached row's carrier cell
+    /// (<see cref="WorldPlacementAttach.State"/>).</summary>
+    /// <param name="whole">The cell's whole number: an Int cell's value, a Fixed cell's whole part.</param>
+    /// <param name="capacity">The bodies the reader's table holds: the authority's population capacity, or
+    /// <see cref="IndexLimit"/> for a table that grows with its deliveries.</param>
+    /// <returns>The entity index, or -1.</returns>
+    public static int BodyOfCell(long whole, int capacity) => (((whole >= 0L) && (whole < Math.Min(val1: capacity, val2: IndexLimit)))
+        ? ((int)whole)
+        : -1);
 }

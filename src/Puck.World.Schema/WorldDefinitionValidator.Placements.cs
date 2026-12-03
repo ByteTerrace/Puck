@@ -1952,14 +1952,31 @@ public static partial class WorldDefinitionValidator {
             // Distribution/mirror and inhabit stay refused (a row cannot both spawn its own bodies and ride
             // another's); FaceSources stays permitted (a content selector, not a transform).
             if (placement.Attach is { } attach) {
-                if ((attach.BodyIndex is null) == (attach.Placement is null)) {
-                    errors.Add(item: $"{path}.attach names its carrier once: 'bodyIndex', or the inhabited 'placement' whose body the row rides.");
+                if ((((attach.BodyIndex is null) ? 0 : 1) + ((attach.Placement is null) ? 0 : 1) + ((attach.State is null) ? 0 : 1)) != 1) {
+                    errors.Add(item: $"{path}.attach names its carrier once: 'bodyIndex', the inhabited 'placement' whose body the row rides, or the 'state' cell that names it.");
                 } else if (attach.BodyIndex is { } bodyIndex) {
                     if ((bodyIndex < 0) || (bodyIndex >= definition.Population.Capacity)) {
                         errors.Add(item: $"{path}.attach.bodyIndex {bodyIndex} is outside 0..{(definition.Population.Capacity - 1)} for the authored population capacity (0-based entity index — body:1 is player.* seat 2, not body index 1).");
                     }
+                } else if (attach.State is { } carrierRow) {
+                    var carrierDeclaration = WorldDefinitionRows.FindStateRow(definition.State, carrierRow);
+
+                    if ((carrierDeclaration is not { Kind: CellKind.Int }) || (carrierDeclaration.IsKeyed != (attach.Key is not null))) {
+                        errors.Add(item: $"{path}.attach.state must name a declared Int row with a matching key shape: the cell holds the 0-based index of the body the row rides, and a negative number while it rides none.");
+                    } else if (
+                        (attach.Key is { } carrierKey) &&
+                        (carrierDeclaration.EffectiveDomain is StateDomain.Keys) &&
+                        !(carrierDeclaration.Cells ?? []).Any(predicate: cell => string.Equals(a: cell.Key.Value, b: carrierKey, comparisonType: StringComparison.Ordinal))
+                    ) {
+                        // An undeclared cell never holds a number, so the row would never ride.
+                        errors.Add(item: $"{path}.attach names cell '{carrierKey}' of row '{carrierRow}', which the row does not declare.");
+                    }
                 } else if (WorldDefinitionRows.FindPlacement(placements: definition.Placements, id: attach.Placement!) is not { Inhabit: not null }) {
                     errors.Add(item: $"{path}.attach.placement '{attach.Placement}' names no inhabited placement: the row rides the body that placement's inhabit facet spawns.");
+                }
+
+                if ((attach.Key is not null) && (attach.State is null)) {
+                    errors.Add(item: $"{path}.attach.key names a cell of no row: it keys the 'state' row whose cell names the carrier.");
                 }
 
                 if (!VectorFunctions.IsFinite(vector: attach.LocalOffset)) {
