@@ -1,4 +1,6 @@
+using Puck.Assets;
 using Puck.Commands;
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Numerics;
 using System.Text;
@@ -673,95 +675,72 @@ public static partial class WorldSubmissionCodec {
         }
         return true;
     }
-    private static bool TryEncodeJsonUnion<T>(T value, Func<T, byte> kind, out byte[] bytes, out WorldCodecFailure failure) where T : class {
-        if (value is null) {
-            bytes = [];
-            failure = Fail(
-                WorldCodecRefusal.PayloadMissing,
-                $"{typeof(T).Name} is null"
-            );
-            return false;
+    private static bool TryEncodeJsonUnion<T>(T value, Func<T, byte> kind, out byte[] bytes, out WorldCodecFailure failure) where T : class =>
+        TryWrite(writer => WriteJsonUnion(kind: kind, value: value, writer: writer), out bytes, out failure);
+    // A JSON union leaf: the kind byte, then the value's JSON written straight into the writer.
+    private static void WriteJsonUnion<T>(WireWriter writer, T value, Func<T, byte> kind) where T : class {
+        if (value is null) { throw new LeafCodecException(failure: Fail(WorldCodecRefusal.PayloadMissing, $"{typeof(T).Name} is null")); }
+        writer.WriteByte(value: kind(value));
+        WriteJson(sink: writer, value: value);
+    }
+    [ThreadStatic] private static Utf8JsonWriter? JsonScratch;
+    [ThreadStatic] private static CountingBufferWriter? CountScratch;
+    // Serializes a union value into a sink through one reused JSON writer per thread, in the bytes
+    // JsonSerializer.SerializeToUtf8Bytes gives under the same options. A nested call takes a fresh writer.
+    private static void WriteJson(IBufferWriter<byte> sink, object value) {
+        var json = JsonScratch;
+
+        JsonScratch = null;
+        if (json is null) {
+            json = new Utf8JsonWriter(bufferWriter: sink, options: new JsonWriterOptions { Encoder = Json.Encoder, Indented = false });
+        } else {
+            json.Reset(bufferWriter: sink);
         }
         try {
-            var json = JsonSerializer.SerializeToUtf8Bytes(
-                value: value,
-                inputType: value.GetType(),
-                options: Json
-            );
-
-            bytes = new byte[checked((json.Length + 1))];
-            bytes[0] = kind(value);
-            json.CopyTo(
-                array: bytes,
-                index: 1
-            );
-            failure = default;
-            return true;
-        } catch (LeafCodecException exception) {
-            bytes = [];
-            failure = exception.Failure;
-            return false;
-        } catch (WorldWireEncodeException exception) {
-            bytes = [];
-            failure = Fail(
-                WorldCodecRefusal.EnumValueUnknown,
-                exception.Message
-            );
-            return false;
-        } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException or JsonException or NotSupportedException or OverflowException)) {
-            bytes = [];
-            failure = Fail(
-                WorldCodecRefusal.PayloadMalformed,
-                exception.Message
-            );
-            return false;
+            JsonSerializer.Serialize(inputType: value.GetType(), options: Json, value: value, writer: json);
+            json.Flush();
+        } finally {
+            json.Reset();
+            JsonScratch = json;
         }
     }
-    private static bool TryEncodeMutationCore(WorldMutation mutation, out byte[] bytes, out WorldCodecFailure failure, bool committed) {
-        if (mutation is null) {
-            bytes = [];
-            failure = Fail(
-                detail: "WorldMutation is null",
-                refusal: WorldCodecRefusal.PayloadMissing
-            );
+    // The exact bytes a JSON union leaf writes for a value: the kind byte and its JSON, counted rather than kept. A value
+    // that does not serialize counts its kind byte alone; its writer reports the refusal.
+    private static int JsonUnionSize(object value) {
+        var counter = (CountScratch ?? new CountingBufferWriter());
 
-            return false;
+        CountScratch = null;
+        try {
+            counter.Reset();
+            WriteJson(sink: counter, value: value);
+            return checked((1 + ((int)counter.Count)));
+        } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException or JsonException or NotSupportedException or OverflowException or LeafCodecException or WorldWireEncodeException)) {
+            return 1;
+        } finally {
+            CountScratch = counter;
         }
-        if (!TryValidateMutationPrincipals(
-            committed: committed,
-            failure: out failure,
-            mutation: mutation
-        )) {
-            bytes = [];
-            return false;
-        }
+    }
+    private static void WriteMutation(WireWriter writer, WorldMutation mutation, bool committed) {
+        if (mutation is null) { throw new LeafCodecException(failure: Fail(detail: "WorldMutation is null", refusal: WorldCodecRefusal.PayloadMissing)); }
+        if (!TryValidateMutationPrincipals(committed: committed, failure: out var failure, mutation: mutation)) { throw new LeafCodecException(failure: failure); }
+
+        byte kind;
 
         try {
             var entry = WorldMutationKindCatalog.All().FirstOrDefault(predicate: candidate => (candidate.Type == mutation.GetType()));
 
             if (entry.Type is null) {
-                bytes = [];
-                failure = Fail(
-                    WorldCodecRefusal.LeafKindUnknown,
-                    $"mutation kind '{mutation.GetType().Name}' is not cataloged"
-                );
-                return false;
+                throw new LeafCodecException(failure: Fail(WorldCodecRefusal.LeafKindUnknown, $"mutation kind '{mutation.GetType().Name}' is not cataloged"));
             }
-            return TryEncodeJsonUnion(
-                mutation,
-                _ => checked((byte)entry.Ordinal),
-                out bytes,
-                out failure
-            );
+            kind = checked((byte)entry.Ordinal);
         } catch (Exception exception) when ((exception is InvalidOperationException or OverflowException)) {
-            bytes = [];
-            failure = Fail(
-                WorldCodecRefusal.LeafKindUnknown,
-                exception.Message
-            );
-            return false;
+            throw new LeafCodecException(failure: Fail(WorldCodecRefusal.LeafKindUnknown, exception.Message));
         }
+        writer.WriteByte(value: kind);
+        WriteJson(sink: writer, value: mutation);
     }
+    private static bool TryEncodeMutationCore(WorldMutation mutation, out byte[] bytes, out WorldCodecFailure failure, bool committed) =>
+        TryWrite(writer => WriteMutation(committed: committed, mutation: mutation, writer: writer), out bytes, out failure);
     // Reads one binary leaf to its end. A reader refusal outranks a codec refusal raised after it: once the reader has
     // latched, every later read yields zeros, so a shape check that then fails is reporting the zeros, not the bytes.
     private static bool TryRead<T>(ReadOnlySpan<byte> bytes, WireReadItem<T> read, out T? value, out WorldCodecFailure failure) {
@@ -851,32 +830,28 @@ public static partial class WorldSubmissionCodec {
         return valid;
     }
     private static bool TryWrite(Action<WireWriter> write, out byte[] bytes, out WorldCodecFailure failure) {
-        try {
-            var writer = new WireWriter();
+        var writer = new WireWriter();
 
+        var written = TryWriteInto(failure: out failure, write: write, writer: writer);
+
+        bytes = (written ? writer.ToArray() : []);
+        return written;
+    }
+    // Writes one leaf into a writer, turning every refusal its writers raise into the codec failure that names it. On
+    // refusal the writer holds a partial leaf, which the caller discards.
+    private static bool TryWriteInto(WireWriter writer, Action<WireWriter> write, out WorldCodecFailure failure) {
+        try {
             write(obj: writer);
-            bytes = writer.ToArray();
             failure = default;
             return true;
         } catch (LeafCodecException exception) {
-            bytes = [];
             failure = exception.Failure;
-            return false;
         } catch (WorldWireEncodeException exception) {
-            bytes = [];
-            failure = Fail(
-                WorldCodecRefusal.EnumValueUnknown,
-                exception.Message
-            );
-            return false;
-        } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException or OverflowException)) {
-            bytes = [];
-            failure = Fail(
-                WorldCodecRefusal.PayloadMalformed,
-                exception.Message
-            );
-            return false;
+            failure = Fail(WorldCodecRefusal.EnumValueUnknown, exception.Message);
+        } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException or JsonException or NotSupportedException or OverflowException)) {
+            failure = Fail(WorldCodecRefusal.PayloadMalformed, exception.Message);
         }
+        return false;
     }
     private static LeafCodecException UnknownEnum<T>(T value) where T : struct, Enum => new(failure: Fail(
         WorldCodecRefusal.EnumValueUnknown,
@@ -1705,6 +1680,51 @@ public static partial class WorldSubmissionCodec {
             out bytes,
             out failure
         );
+    /// <summary>Writes the command leaf in place: the bytes <see cref="TryEncodeCommand"/> returns, encoded once into a
+    /// record's own writer.</summary>
+    /// <param name="writer">The writer; on refusal it holds a partial leaf the caller discards.</param>
+    /// <param name="command">The command.</param>
+    /// <param name="failure">The refusal, or default on success.</param>
+    /// <returns>Whether the command was written.</returns>
+    public static bool TryWriteCommand(WireWriter writer, WorldCommand command, out WorldCodecFailure failure) =>
+        TryWriteInto(failure: out failure, write: w => WriteCommand(command: command, writer: w), writer: writer);
+    /// <summary>Returns the bytes <see cref="TryWriteCommand"/> writes for a command, measured by a write into a reused
+    /// scratch writer: the command union's eighteen cases have no closed form short of restating each one.</summary>
+    /// <param name="command">The command.</param>
+    /// <returns>The byte count; a refused command counts what was written before the refusal.</returns>
+    public static int CommandSize(WorldCommand command) => WireRecordSupport.MeasuredSize(value: command, write: static (w, value) => TryWriteCommand(command: value, failure: out _, writer: w));
+    /// <summary>Writes a live submitted mutation's leaf in place: the bytes <see cref="TryEncodeMutation"/> returns.</summary>
+    /// <param name="writer">The writer; on refusal it holds a partial leaf the caller discards.</param>
+    /// <param name="mutation">The mutation.</param>
+    /// <param name="failure">The refusal, or default on success.</param>
+    /// <returns>Whether the mutation was written.</returns>
+    public static bool TryWriteMutation(WireWriter writer, WorldMutation mutation, out WorldCodecFailure failure) =>
+        TryWriteInto(failure: out failure, write: w => WriteMutation(committed: false, mutation: mutation, writer: w), writer: writer);
+    /// <summary>Writes a committed mutation's leaf in place: the bytes <see cref="TryEncodeCommittedMutation"/>
+    /// returns.</summary>
+    /// <param name="writer">The writer; on refusal it holds a partial leaf the caller discards.</param>
+    /// <param name="mutation">The committed mutation.</param>
+    /// <param name="failure">The refusal, or default on success.</param>
+    /// <returns>Whether the mutation was written.</returns>
+    public static bool TryWriteCommittedMutation(WireWriter writer, WorldMutation mutation, out WorldCodecFailure failure) =>
+        TryWriteInto(failure: out failure, write: w => WriteMutation(committed: true, mutation: mutation, writer: w), writer: writer);
+    /// <summary>Returns the exact bytes a mutation leaf takes, live or committed: its kind byte and its JSON, counted
+    /// without being kept.</summary>
+    /// <param name="mutation">The mutation.</param>
+    /// <returns>The byte count; a mutation that does not serialize counts its kind byte alone.</returns>
+    public static int MutationSize(WorldMutation mutation) => ((mutation is null) ? 0 : JsonUnionSize(value: mutation));
+    /// <summary>Writes the rebuild leaf in place: the bytes <see cref="TryEncodeRebuild"/> returns.</summary>
+    /// <param name="writer">The writer; on refusal it holds a partial leaf the caller discards.</param>
+    /// <param name="request">The rebuild request.</param>
+    /// <param name="failure">The refusal, or default on success.</param>
+    /// <returns>Whether the request was written.</returns>
+    public static bool TryWriteRebuild(WireWriter writer, WorldRebuildRequest request, out WorldCodecFailure failure) =>
+        TryWriteInto(failure: out failure, write: w => WriteRebuild(request: request, writer: w), writer: writer);
+    /// <summary>Returns the bytes <see cref="TryWriteRebuild"/> writes for a request, measured by a write into a reused
+    /// scratch writer, as <see cref="CommandSize"/> is.</summary>
+    /// <param name="request">The rebuild request.</param>
+    /// <returns>The byte count; a refused request counts what was written before the refusal.</returns>
+    public static int RebuildSize(WorldRebuildRequest request) => WireRecordSupport.MeasuredSize(value: request, write: static (w, value) => TryWriteRebuild(failure: out _, request: value, writer: w));
     /// <summary>Encodes a mutation already committed by a trusted authority. Unlike live ingress, this permits
     /// the canonical world-authored actor; it does not grant authority or admit a new submission.</summary>
     /// <param name="mutation">The committed journal entry.</param>

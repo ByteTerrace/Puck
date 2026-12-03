@@ -386,19 +386,22 @@ public sealed partial class WorldScopedReplayRuntime {
         m_wordHash.Add(word.Stream); m_wordHash.Add(word.Cursor); m_wordHash.Add(word.Value);
     }
     private ProbeHash m_wordHash = ProbeHash.Create();
+    // One scratch writer the input hashes encode each leaf into, in its wire bytes, then fold from in place.
+    private readonly WireWriter m_hashScratch = new();
     private void HashInput(int tick, WorldMutation mutation) {
-        if (!WorldSubmissionCodec.TryEncodeCommittedMutation(bytes: out var bytes, failure: out var failure, mutation: mutation)) { throw new InvalidOperationException(message: failure.ToString()); }
-        m_inputHash.Add(value: tick); m_inputHash.Add(values: bytes);
+        m_hashScratch.Reset();
+        if (!WorldSubmissionCodec.TryWriteCommittedMutation(failure: out var failure, mutation: mutation, writer: m_hashScratch)) { throw new InvalidOperationException(message: failure.ToString()); }
+        m_inputHash.Add(value: tick); m_inputHash.Add(values: m_hashScratch.WrittenSpan);
     }
     private void HashCommand(int tick, WorldCommand command) {
-        if (!WorldSubmissionCodec.TryEncodeCommand(bytes: out var bytes, command: command, failure: out var failure)) { throw new InvalidOperationException(message: failure.ToString()); }
-        m_commandHash.Add(value: tick); m_commandHash.Add(values: bytes);
+        m_hashScratch.Reset();
+        if (!WorldSubmissionCodec.TryWriteCommand(command: command, failure: out var failure, writer: m_hashScratch)) { throw new InvalidOperationException(message: failure.ToString()); }
+        m_commandHash.Add(value: tick); m_commandHash.Add(values: m_hashScratch.WrittenSpan);
     }
     private void HashIntent(int tick, in IntentSubmission intent) {
-        var writer = new WireWriter();
-
-        if (!WorldWireCodec.TryWriteIntentSubmission(submission: in intent, writer: writer)) { throw new InvalidOperationException(message: "Scope intent could not encode."); }
-        m_intentHash.Add(value: tick); m_intentHash.Add(values: writer.WrittenSpan);
+        m_hashScratch.Reset();
+        if (!WorldWireCodec.TryWriteIntentSubmission(submission: in intent, writer: m_hashScratch)) { throw new InvalidOperationException(message: "Scope intent could not encode."); }
+        m_intentHash.Add(value: tick); m_intentHash.Add(values: m_hashScratch.WrittenSpan);
     }
 
     /// <summary>Folds the replay continuation without serializing the growing tape each tick.</summary>

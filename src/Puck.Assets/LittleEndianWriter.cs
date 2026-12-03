@@ -8,8 +8,10 @@ namespace Puck.Assets;
 /// snapshot (<c>Puck.Machines.StateWriter</c>) derive from it and add their own framing, so growth, bounds and the
 /// primitive encodings are written once. The writer keeps and grows one backing buffer that <see cref="Reset"/> rewinds,
 /// so an owner that retains a writer reuses one allocation across writes. Unprefixed raw runs are
-/// <see cref="WriteBytes"/> and <see cref="WriteRaw{T}"/>; a length-prefixed block is a derived writer's own choice.</summary>
-public class LittleEndianWriter {
+/// <see cref="WriteBytes"/> and <see cref="WriteRaw{T}"/>; a length-prefixed block is a derived writer's own choice. It
+/// is also an <see cref="System.Buffers.IBufferWriter{T}"/>, so a serializer that writes into a buffer (a JSON writer)
+/// writes straight into the same backing store, with no intermediate array.</summary>
+public class LittleEndianWriter : System.Buffers.IBufferWriter<byte> {
     private byte[] m_buffer;
     private int m_length;
 
@@ -53,6 +55,41 @@ public class LittleEndianWriter {
     protected Span<byte> Reserve(int count) {
         var required = checked((m_length + count));
 
+        Grow(required: required);
+        var slice = m_buffer.AsSpan(
+            length: count,
+            start: m_length
+        );
+
+        m_length = required;
+
+        return slice;
+    }
+    /// <summary>Returns writable memory of at least <paramref name="sizeHint"/> bytes (one when it is zero) after what
+    /// is written, without claiming it; <see cref="Advance"/> claims what was filled.</summary>
+    /// <param name="sizeHint">The fewest bytes wanted.</param>
+    /// <returns>The writable memory, valid until the next write.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="sizeHint"/> is negative.</exception>
+    public Memory<byte> GetMemory(int sizeHint = 0) {
+        ArgumentOutOfRangeException.ThrowIfNegative(value: sizeHint);
+        Grow(required: checked((m_length + Math.Max(val1: sizeHint, val2: 1))));
+        return m_buffer.AsMemory(start: m_length);
+    }
+    /// <summary>Returns writable bytes as <see cref="GetMemory"/> does.</summary>
+    /// <param name="sizeHint">The fewest bytes wanted.</param>
+    /// <returns>The writable span, valid until the next write.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="sizeHint"/> is negative.</exception>
+    public Span<byte> GetSpan(int sizeHint = 0) => GetMemory(sizeHint: sizeHint).Span;
+    /// <summary>Claims the next <paramref name="count"/> bytes of the memory <see cref="GetMemory"/> returned.</summary>
+    /// <param name="count">The bytes filled.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="count"/> is negative or passes the buffer.</exception>
+    public void Advance(int count) {
+        ArgumentOutOfRangeException.ThrowIfNegative(value: count);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(value: count, other: (m_buffer.Length - m_length));
+        m_length += count;
+    }
+    // Grows the buffer to at least twice its size, or to exactly what is needed when that is more.
+    private void Grow(int required) {
         if (required > m_buffer.Length) {
             if (required > Array.MaxLength) {
                 throw new OutOfMemoryException(message: $"a writer of {required} bytes exceeds the largest array");
@@ -69,15 +106,16 @@ public class LittleEndianWriter {
                 ))
             );
         }
-
-        var slice = m_buffer.AsSpan(
-            length: count,
-            start: m_length
-        );
-
-        m_length = required;
-
-        return slice;
+    }
+    /// <summary>Overwrites four bytes already written with a little-endian 32-bit value: a length prefix a derived writer
+    /// reserved before the bytes it counts were written.</summary>
+    /// <param name="offset">The offset of the four bytes, within what is written.</param>
+    /// <param name="value">The value.</param>
+    /// <exception cref="ArgumentOutOfRangeException">The four bytes at <paramref name="offset"/> are not all written.</exception>
+    protected void PatchInt32(int offset, int value) {
+        ArgumentOutOfRangeException.ThrowIfNegative(value: offset);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(value: offset, other: (m_length - sizeof(int)));
+        BinaryPrimitives.WriteInt32LittleEndian(destination: m_buffer.AsSpan(start: offset), value: value);
     }
 
     /// <summary>Rewinds the writer to empty, keeping the backing buffer so the next write reuses it.</summary>

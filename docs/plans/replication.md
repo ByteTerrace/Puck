@@ -776,6 +776,12 @@ re-records what it invalidates in the same change.
    recipient is sent the continuation.
 7. **The links (`wire-links`).** Convert the submission, federation control, replay and peer
    forms, the unions that are JSON today, and the masked intent. It is code size's step 4.
+   *Built so far:* the grant vocabulary's codecs live beside their types (`WorldGrantWire`), so
+   `WorldGrant`, `WorldAdmissionGrant` and `WorldAdmissionVerdict` are generated records; the
+   mutation, command and rebuild leaves are written once, in place, behind a patched length
+   (`WireWriter.BeginBlock`), and the mutation's sizer counts its JSON without keeping it. Still
+   hand-written: the command union and the rebuild leaf (sized by a scratch write), the JSON
+   unions, and the tape's own leaves, which encode once and then copy into their block.
    *Check:* no hand-written `Write` or `Read` over the wire types remains outside the declared
    escapes; an intent with one moved lane is counted at its new size.
 8. **Bodies as anchors (`body-anchors`).** Only if step 3's trace shows second-order residuals
