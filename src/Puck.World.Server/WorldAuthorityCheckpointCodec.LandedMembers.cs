@@ -1,4 +1,5 @@
 using Puck.Networking;
+using Puck.World.Protocol;
 
 namespace Puck.World.Server;
 
@@ -31,14 +32,14 @@ public static partial class WorldAuthorityCheckpointCodec {
             items: member.SourceGrants,
             writeItem: WriteWorldGrant
         );
-        WorldWireLeaves.WriteMobility(
+        WorldMobilityIdentity.Write(
             writer: writer,
-            mobility: member.Mobility
+            value:member.Mobility
         );
         writer.WriteByte(value: member.FollowedSeatMask);
         writer.WriteOptionalClass(
             value: member.Companion,
-            writeValue: WorldWireLeaves.WriteTransferCompanion
+            writeValue: static (w, companion) => WorldTransferCompanion.Write(writer: w, value: companion)
         );
         writer.WriteBoolean(value: member.Shed);
     }
@@ -67,9 +68,9 @@ public static partial class WorldAuthorityCheckpointCodec {
             readItem: static (ref WireReader r) => ReadWorldGrant(reader: ref r),
             maximum: MaxCollectionCount
         );
-        var mobility = WorldWireLeaves.ReadMobility(reader: ref reader);
+        var mobility = WorldMobilityIdentity.Read(reader: ref reader);
         var followedSeatMask = reader.ReadByte();
-        var companion = reader.ReadOptionalClass(readValue: static (ref WireReader r) => WorldWireLeaves.ReadTransferCompanion(reader: ref r));
+        var companion = reader.ReadOptionalClass(readValue: static (ref WireReader r) => WorldTransferCompanion.Read(reader: ref r));
         var shed = reader.ReadBoolean();
 
         return new WorldLandedMemberCheckpoint(
@@ -103,7 +104,7 @@ public static partial class WorldAuthorityCheckpointCodec {
         writer.WriteBoolean(value: row.RestoreOnly);
         writer.WriteOptionalClass(
             value: row.Continuation,
-            writeValue: WriteTransferContinuation
+            writeValue: static (w, continuation) => WorldTransferContinuationCheckpoint.Write(writer: w, value: continuation)
         );
         writer.WriteOptionalClass(
             value: row.TargetDefinitionJson,
@@ -143,7 +144,7 @@ public static partial class WorldAuthorityCheckpointCodec {
         var commitConfirmed = reader.ReadBoolean();
         var restoreOnly = reader.ReadBoolean();
         var continuation = reader.ReadOptionalClass(
-            readValue: ReadTransferContinuation
+            readValue: WorldTransferContinuationCheckpoint.Read
         );
         var targetDefinition = reader.ReadOptionalClass(
             readValue: static (ref WireReader r) => r.ReadBlock(
@@ -183,18 +184,18 @@ public static partial class WorldAuthorityCheckpointCodec {
         );
     }
     private static void WriteForwardedBody(WireWriter writer, WorldForwardedBodyCheckpoint row) {
-        WorldWireLeaves.WriteEntityAddress(
+        WorldEntityAddress.Write(
             writer: writer,
-            address: row.SourceIncarnation
+            value:row.SourceIncarnation
         );
-        WorldWireLeaves.WriteEntityAddress(
+        WorldEntityAddress.Write(
             writer: writer,
-            address: row.DestinationAddress
+            value:row.DestinationAddress
         );
         writer.WriteInt32(value: row.DestinationBodyIndex);
-        WorldWireLeaves.WriteMobility(
+        WorldMobilityIdentity.Write(
             writer: writer,
-            mobility: row.Mobility
+            value:row.Mobility
         );
         writer.WriteString(value: row.SourceAuthority);
         writer.WriteNullableString(value: row.DestinationEndpoint);
@@ -204,10 +205,10 @@ public static partial class WorldAuthorityCheckpointCodec {
         );
     }
     private static WorldForwardedBodyCheckpoint ReadForwardedBody(ref WireReader reader) {
-        var sourceIncarnation = WorldWireLeaves.ReadEntityAddress(reader: ref reader);
-        var destinationAddress = WorldWireLeaves.ReadEntityAddress(reader: ref reader);
+        var sourceIncarnation = WorldEntityAddress.Read(reader: ref reader);
+        var destinationAddress = WorldEntityAddress.Read(reader: ref reader);
         var destinationBodyIndex = reader.ReadInt32();
-        var mobility = WorldWireLeaves.ReadMobility(reader: ref reader);
+        var mobility = WorldMobilityIdentity.Read(reader: ref reader);
         var sourceAuthority = reader.ReadString(
             field: "forwarding source authority",
             maxBytes: MaxStringBytes

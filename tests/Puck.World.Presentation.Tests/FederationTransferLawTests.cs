@@ -2086,7 +2086,7 @@ public sealed partial class FederationTransferLawTests {
         writer.WriteUInt64(value: 0UL);
         writer.WriteInt32(value: 1);
         writer.WriteInt32(value: 0);
-        WorldWireLeaves.WriteMobility(writer: writer, mobility: Mobility(index: 4));
+        WorldMobilityIdentity.Write(writer: writer, value: Mobility(index: 4));
         Assert.True(condition: WorldWireCodec.TryWriteIntentSource(writer: writer, source: IntentSource.Idle));
         writer.WriteVector(value: Vector3.Zero);
         // The traveler declares an identity and then supplies no id for it.

@@ -1,4 +1,5 @@
 using Puck.Maths;
+using Puck.Networking;
 using Puck.World.Protocol;
 
 namespace Puck.World.Server;
@@ -42,7 +43,13 @@ public enum WorldCustodyRetireCause : byte {
 /// <param name="Incarnation">The companion's mobility incarnation.</param>
 /// <param name="Hop">The key of the crossing that moves custody.</param>
 /// <param name="Epoch">The custody epoch the hop lands the companion at.</param>
-public readonly record struct WorldCustodyTicket(string Home, WorldEntityAddress Incarnation, WorldTransferKey Hop, ulong Epoch);
+[WireRecord]
+public readonly partial record struct WorldCustodyTicket(
+    [WireSent(Cap = WireLimits.MaxStringBytes), WireCheck(typeof(WireRecordSupport), nameof(WireRecordSupport.IsNonEmpty))] string Home,
+    [WireSent] WorldEntityAddress Incarnation,
+    [WireSent] WorldTransferKey Hop,
+    [WireSent] ulong Epoch
+);
 /// <summary>What a crossing member carries as a companion: the role it holds, the member it follows, its title
 /// authority, its preferred driver, and its custody ticket.</summary>
 /// <param name="Role">The companion role name the destination must declare.</param>
@@ -52,7 +59,22 @@ public readonly record struct WorldCustodyTicket(string Home, WorldEntityAddress
 /// <param name="Driver">The preferred driver's content pin (<c>sha256/…</c>), or <see langword="null"/> for none.</param>
 /// <param name="Ticket">The custody ticket home granted for this hop, or <see langword="null"/> before home has
 /// granted one.</param>
-public sealed record WorldTransferCompanion(string Role, int? FollowsMember, string Home, string? Driver, WorldCustodyTicket? Ticket);
+[WireRecord(Check = nameof(CheckTicket))]
+public sealed partial record WorldTransferCompanion(
+    [WireSent(Cap = WireLimits.MaxStringBytes), WireCheck(typeof(WireRecordSupport), nameof(WireRecordSupport.IsNonEmpty))] string Role,
+    [WireSent] int? FollowsMember,
+    [WireSent(Cap = WireLimits.MaxStringBytes), WireCheck(typeof(WireRecordSupport), nameof(WireRecordSupport.IsNonEmpty))] string Home,
+    [WireSent(Cap = WireLimits.MaxStringBytes)] string? Driver,
+    [WireSent] WorldCustodyTicket? Ticket
+) {
+    // A ticket's title authority, and the authority of the incarnation it moves, are the companion's home.
+    private static void CheckTicket(ref WireReader reader, in WorldTransferCompanion companion) {
+        if ((companion.Ticket is { } carried) &&
+            (!string.Equals(a: carried.Home, b: companion.Home, comparisonType: StringComparison.Ordinal) || !string.Equals(a: carried.Incarnation.Authority, b: companion.Home, comparisonType: StringComparison.Ordinal))) {
+            reader.Fail(detail: $"companion ticket names title authority '{carried.Home}' for an incarnation of '{carried.Incarnation.Authority}', not the companion's home '{companion.Home}'", refusal: WireRefusal.PayloadMalformed);
+        }
+    }
+}
 /// <summary>A companion's recorded binding at the authority it landed in: the member it follows, and the slot and
 /// generation that member landed at. The binding is live while that slot holds that generation; a generation of
 /// <c>-1</c> is home's placement binding, which follows whoever holds the home seat.</summary>

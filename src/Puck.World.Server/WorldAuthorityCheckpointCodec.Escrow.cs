@@ -41,7 +41,7 @@ public static partial class WorldAuthorityCheckpointCodec {
         writer.WriteVector(value: member.BodyColor);
         writer.WriteOptional(
             value: member.Mobility,
-            writeValue: WorldWireLeaves.WriteMobility
+            writeValue: static (w, mobility) => WorldMobilityIdentity.Write(writer: w, value: mobility)
         );
         writer.WriteBoolean(value: member.RemoteHuman);
         WorldWireLeaves.WriteMemberIdentity(
@@ -57,7 +57,7 @@ public static partial class WorldAuthorityCheckpointCodec {
         var source = WorldWireCodec.ReadIntentSource(reader: ref reader);
         var bodyColor = reader.ReadFiniteVector(field: "reservation member body color");
         var mobility = reader.ReadOptional(
-            readValue: static (ref WireReader r) => WorldWireLeaves.ReadMobility(reader: ref r)
+            readValue: static (ref WireReader r) => WorldMobilityIdentity.Read(reader: ref r)
         );
         var remoteHuman = reader.ReadBoolean();
         var (memberId, companion) = WorldWireLeaves.ReadMemberIdentity(reader: ref reader);
@@ -135,9 +135,9 @@ public static partial class WorldAuthorityCheckpointCodec {
         );
     }
     private static void WriteLease(WireWriter writer, WorldTransferLeaseCheckpoint lease) {
-        WorldWireLeaves.WriteTransferKey(
+        WorldTransferKey.Write(
             writer: writer,
-            key: lease.Key
+            value:lease.Key
         );
         WriteReservationRequest(
             writer: writer,
@@ -155,7 +155,7 @@ public static partial class WorldAuthorityCheckpointCodec {
         );
     }
     private static WorldTransferLeaseCheckpoint ReadLease(ref WireReader reader) {
-        var key = WorldWireLeaves.ReadTransferKey(reader: ref reader);
+        var key = WorldTransferKey.Read(reader: ref reader);
         var request = ReadReservationRequest(
             reader: ref reader
         );
@@ -183,9 +183,9 @@ public static partial class WorldAuthorityCheckpointCodec {
         );
     }
     private static void WriteCommitted(WireWriter writer, WorldTransferCommittedCheckpoint committed) {
-        WorldWireLeaves.WriteTransferKey(
+        WorldTransferKey.Write(
             writer: writer,
-            key: committed.Key
+            value:committed.Key
         );
         writer.WriteArray(
             items: committed.Members,
@@ -197,7 +197,7 @@ public static partial class WorldAuthorityCheckpointCodec {
         );
         writer.WriteArray(
             items: committed.Incarnations,
-            writeItem: WorldWireLeaves.WriteEntityAddress
+            writeItem: static (w, address) => WorldEntityAddress.Write(writer: w, value: address)
         );
         writer.WriteArray(
             items: committed.Landed,
@@ -205,7 +205,7 @@ public static partial class WorldAuthorityCheckpointCodec {
         );
     }
     private static WorldTransferCommittedCheckpoint ReadCommitted(ref WireReader reader) {
-        var key = WorldWireLeaves.ReadTransferKey(reader: ref reader);
+        var key = WorldTransferKey.Read(reader: ref reader);
         var members = reader.ReadArray(
             field: "committed members",
             readItem: (ref WireReader r) => WorldWireLeaves.ReadCommitMember(
@@ -220,7 +220,7 @@ public static partial class WorldAuthorityCheckpointCodec {
         );
         var incarnations = reader.ReadArray(
             field: "committed incarnations",
-            readItem: static (ref WireReader r) => WorldWireLeaves.ReadEntityAddress(reader: ref r),
+            readItem: static (ref WireReader r) => WorldEntityAddress.Read(reader: ref r),
             maximum: MaxCollectionCount
         );
         var landed = reader.ReadArray(
@@ -251,12 +251,12 @@ public static partial class WorldAuthorityCheckpointCodec {
         writer.WriteArray(
             items: section.LatestCommittedTransfer,
             writeItem: static (w, row) => {
-                WorldWireLeaves.WriteEntityAddress(
-                    address: row.Incarnation,
+                WorldEntityAddress.Write(
+                    value:row.Incarnation,
                     writer: w
                 );
-                WorldWireLeaves.WriteTransferKey(
-                    key: row.Transfer,
+                WorldTransferKey.Write(
+                    value:row.Transfer,
                     writer: w
                 );
             }
@@ -264,12 +264,12 @@ public static partial class WorldAuthorityCheckpointCodec {
         writer.WriteArray(
             items: section.MobilityLeases,
             writeItem: static (w, row) => {
-                WorldWireLeaves.WriteEntityAddress(
-                    address: row.Incarnation,
+                WorldEntityAddress.Write(
+                    value:row.Incarnation,
                     writer: w
                 );
-                WorldWireLeaves.WriteTransferKey(
-                    key: row.Transfer,
+                WorldTransferKey.Write(
+                    value:row.Transfer,
                     writer: w
                 );
                 w.WriteUInt64(value: row.ExpectedEpoch);
@@ -279,8 +279,8 @@ public static partial class WorldAuthorityCheckpointCodec {
             items: section.MobilityAdmissions,
             writeItem: static (w, row) => {
                 w.WriteString(value: row.SourceAuthority);
-                WorldWireLeaves.WriteEntityAddress(
-                    address: row.Incarnation,
+                WorldEntityAddress.Write(
+                    value:row.Incarnation,
                     writer: w
                 );
                 w.WriteUInt64(value: row.Epoch);
@@ -301,8 +301,8 @@ public static partial class WorldAuthorityCheckpointCodec {
         writer.WriteArray(
             items: section.SpentKeys,
             writeItem: static (w, row) => {
-                WorldWireLeaves.WriteTransferKey(
-                    key: row.Key,
+                WorldTransferKey.Write(
+                    value:row.Key,
                     writer: w
                 );
                 w.WriteBoolean(value: row.Committed);
@@ -359,8 +359,8 @@ public static partial class WorldAuthorityCheckpointCodec {
         var latest = reader.ReadArray(
             field: "escrow latest committed transfer",
             readItem: static (ref WireReader r) => {
-                var incarnation = WorldWireLeaves.ReadEntityAddress(reader: ref r);
-                var transfer = WorldWireLeaves.ReadTransferKey(reader: ref r);
+                var incarnation = WorldEntityAddress.Read(reader: ref r);
+                var transfer = WorldTransferKey.Read(reader: ref r);
 
                 return (incarnation, transfer);
             },
@@ -369,8 +369,8 @@ public static partial class WorldAuthorityCheckpointCodec {
         var mobilityLeases = reader.ReadArray(
             field: "escrow mobility leases",
             readItem: static (ref WireReader r) => {
-                var incarnation = WorldWireLeaves.ReadEntityAddress(reader: ref r);
-                var transfer = WorldWireLeaves.ReadTransferKey(reader: ref r);
+                var incarnation = WorldEntityAddress.Read(reader: ref r);
+                var transfer = WorldTransferKey.Read(reader: ref r);
                 var expectedEpoch = r.ReadUInt64();
 
                 return (incarnation, transfer, expectedEpoch);
@@ -384,7 +384,7 @@ public static partial class WorldAuthorityCheckpointCodec {
                     field: "mobility admission source authority",
                     maxBytes: MaxStringBytes
                 );
-                var incarnation = WorldWireLeaves.ReadEntityAddress(reader: ref r);
+                var incarnation = WorldEntityAddress.Read(reader: ref r);
                 var epoch = r.ReadUInt64();
                 var principal = ReadDurablePrincipal(reader: ref r);
 
@@ -409,7 +409,7 @@ public static partial class WorldAuthorityCheckpointCodec {
         var spentKeys = reader.ReadArray(
             field: "escrow spent transfer keys",
             readItem: static (ref WireReader r) => {
-                var key = WorldWireLeaves.ReadTransferKey(reader: ref r);
+                var key = WorldTransferKey.Read(reader: ref r);
                 var committed = r.ReadBoolean();
                 var durable = r.ReadBoolean();
 
