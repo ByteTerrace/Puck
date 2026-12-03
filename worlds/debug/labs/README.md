@@ -27,7 +27,9 @@ leg). By hand, `--world worlds/debug/labs/<lab>.puck` on the
 Every lab on a floor is built on the labs' stage (`basis: "stage"`,
 [stage.puck](stage.puck): the debug set on an 18 m inspection floor, seating the
 Moth through the standard player module at its centre spawn `stage`), and a lab
-standing its own site (the tree's) on the set itself (`basis: "../set"`). A lab
+standing its own site (the tree's) or seating another character (the avatar
+lab's home, which seats the standard's walker) on the set itself
+(`basis: "../set"`), which seats no one, composing its own player. A lab
 that declares a spawn point names where its seats boot (`bodies.seatSpawns`),
 or composition refuses it, and `puck reach` checks every lab's spawns and route
 points stand on ground and are walked to
@@ -44,17 +46,19 @@ A lab imports [lab-standard.puck](lab-standard.puck), one import that brings:
 - **The controller UI**: the debug world set's controls
   ([set-controls.puck](../set-controls.puck), over the standard's), whose binding
   bar, play wheel and HUD show what each button does.
-- **Noclip**: the debug world's ([noclip.puck](../noclip.puck)), the seat's
-  `noclip` channel, so `body.press noclip` switches collision off and on. Its
-  bindings are noclip.puck's own, and the lab layer binds nothing.
+- **Noclip**: the standard's
+  ([noclip.puck](../../standard/noclip.puck)), the seat's `noclip` channel and
+  a free-flight kit for any avatar, so `body.press noclip` switches collision
+  off and on. No key binds it, the lab layer included. A lab seating a suited avatar imports noclip ahead of its player,
+  as the stage does, so noclip's kit selector reads before the suits'.
 - **A sky mode** ([lab-time.puck](lab-time.puck)): `day`, `night` or `active`,
   booting in `day`. A lab's sky is never the debug world's 24-minute cycle by
   default. Day holds the sky clock at noon and night at midnight, so a look or a
   timing reading is judged under a pinned sky; active lets the lab's day cycle
   run from where it stands.
 
-A new lab gets all three by importing `lab-standard` (and `lab-kit` for its way
-back), and a day cycle for the sky mode to hold: [still-noon.puck](../still-noon.puck)
+A new lab gets all three by importing `lab-standard` (and the library `lab-kit`
+for its floor, signs and `debug.go`), and a day cycle for the sky mode to hold: [still-noon.puck](../still-noon.puck)
 is the default, and a lab with a sky of its own (light, surface, tree, tunnel)
 imports that instead.
 

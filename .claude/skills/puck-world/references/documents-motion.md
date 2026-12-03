@@ -275,7 +275,7 @@ reading every server check makes); while the delivered body carries the
 and pitch: forward splits into `cos(pitch)` on the planar pair (and the
 `MoveX/Y/Z` triple when declared) and `-sin(pitch)` added to the `MoveUp` role
 the free hold's `thrust` reads, so a flier travels its view ray. On a surface
-it composes as `World`. The noclip kit (`worlds/debug/noclip.puck`) and the
+it composes as `World`. The noclip kit (`worlds/standard/noclip.puck`) and the
 standard free camera opt in. The client reads the body's own delivered kit,
 not the world's default seat kit, so a kit selected by state moves in its own
 frame. The explicit `MoveUp` channel stays live under every `MoveFrame` and

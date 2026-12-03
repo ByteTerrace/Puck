@@ -1,0 +1,124 @@
+// Noclip, an author's escape hatch for any avatar: a player's `noclip` channel switches their body's collision off and on.
+// No key is bound to it; `body.press noclip` from the console presses it. While it is on, the body runs the `noclip` kit,
+// which has no collider and overlaps every other body, so it passes through walls, floors, placements and bodies and flies
+// where the camera aims. Switching it off hands the body back the kit its world selects for it, colliding again where it
+// is; if that kit's collider finds it inside something, the engine steps it out to the nearest free pose up or sideways,
+// never down through the floor.
+//
+// The kit follows the body's `noclip` register through the kit assignment's `noclip` selector, which reads ahead of any
+// selector the world composes after it. A world whose player owns suits composes this before its player (the player
+// module's `form` selector picks a suit's kit), or folds the register into its own `form` as the debug world's noclip
+// does (../debug/noclip.puck). It imports the size hold (size-hold.puck), so every size field gives a noclipping body its
+// full size and speed.
+schema: "puck.world.definition.v1"
+import "inputs"
+import "kits"
+import "size-hold"
+
+channels [
+  { composition: true, name: "noclip", shape: Binary }
+]
+
+state {
+  body [
+    {
+      name: "noclip"
+      kind: "Counter"
+      initial: 0
+      envelope { $type: "set", values [0, 1] }
+    }
+  ]
+}
+
+// The assignment's rows and sequence are the player module's own (player/player.puck), so a world whose player owns no
+// suits, and so authors no assignment, still has one for the selector to stand in; every other body keeps its seat kit.
+kits {
+  assignment {
+    rows []
+    sequence {
+      name: "index"
+      offset: 0
+      step: 0
+    }
+    select [
+      {
+        name: "noclip"
+        bodyState: "noclip"
+        cases [
+          { value: 1, row: "noclip" }
+        ]
+      }
+    ]
+  }
+  rows [
+    // Free flight with nothing to collide as: no collider, so the contact field never solves the body, and overlap with
+    // every other body. One free hold cancels gravity whole, so it hovers where it stops: the movement keys, the stick and
+    // both mouse buttons move it at 5 m/s, 10 running, along where the camera aims (the `Aim` frame: looking up while
+    // moving forward climbs), and rise and descend climb and sink.
+    {
+      name: "noclip"
+      bodyMotionProgram: "walk"
+      mass: 0
+      motion {
+        facingSnap: false
+        holds [
+          {
+            name: "noclip"
+            bond: Free
+            hold: Lift
+            forward: Heading
+            lift: 1
+            speed: 5
+            gravity: standardGravity
+            thrust: 1
+          }
+        ]
+        moveFrame: Aim
+        shaping [
+          {
+            along {
+              engage: 40
+              release: 50
+            }
+            turnScale: 1
+          }
+        ]
+        speed {
+          value: 5
+          held {
+            channel: "run"
+            multiplier: 2
+          }
+        }
+        stepHeight: 0
+        turn {
+          falloff: 1
+          maxPitch: 1.2
+          pitchRate: 0
+          rate: 2.5
+        }
+      }
+    }
+  ]
+}
+
+// The toggle: a player's noclip channel flips the register of that player's own body, wherever it is. One rule over
+// every player's body, a seat's or a visitor's.
+rule "noclip-toggle" {
+  when channel(each, noclip) >= 1
+  mode: Edge
+  forEach: $players
+  setBodyState(key: $each, state: "noclip", expression: 1 - bodyState(each, noclip))
+}
+
+// While noclip is on it holds the body (`sizeHold` 2), so the size fields (size-field.puck) give it its full size and
+// speed wherever it flies; when it goes off the hold drops to 1, so a body that switches it off inside a small place keeps
+// its size until it walks out of the field's zones.
+rule "noclip-size-hold" {
+  local hold = bodyState(each, sizeHold)
+  local target = (bodyState(each, noclip) == 1) ? 2.0 : ((hold == 2) ? 1.0 : hold)
+  when hold != target
+  mode: Level
+  forEach: $players
+  setBodyState(key: $each, state: "sizeHold", expression: target)
+}

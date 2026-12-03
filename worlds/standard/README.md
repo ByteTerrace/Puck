@@ -265,6 +265,15 @@ resting page (the `on-foot` overlay) every refinement builds on. `walker.puck` i
 walks, runs, jumps and falls, seated through the player module (`player(...)`, one form, no suits). It imports the
 standard and refines it, so a world imports it in the standard's place; an author's own avatar replaces it with a
 contract of its own (the debug world's Moth, [`../debug/avatars/moth/`](../debug/avatars/moth/contract.puck)).
+`collision-policy.puck` holds how bodies meet the world (`bodyCollision`) and the contact and overlap policies a world
+sets beside it; the walker and the debug set both take it rather than writing the block out.
+
+`noclip.puck` gives any avatar a free-flight escape hatch: the `noclip` channel and body register, a collider-less kit
+the body flies on along its view, and the size hold that keeps it at full size while it is on (no key binds it;
+`body.press noclip` presses it). Its kit selector must
+read before any suit selector, so a world seating a suited avatar imports it ahead of its player
+(`../debug/labs/stage.puck` imports it before the Moth); a world that folds noclip into its own form register refines
+it by name, as the debug world does (`../debug/noclip.puck`).
 
 `character.puck` names the identity template every character an account mints starts as, `identity.puck`, whose
 record pools hold what a character keeps: the menu's notes, tags and links, its marks, items and quests.
@@ -290,7 +299,8 @@ under `bindings`, as `skin.puck`, `standard.puck` and `walker.puck` export `crt`
 
 `inputs.puck` declares the shared semantic channels (`forward`, `strafe`, `turn`, the face axes, `jump`, `run`,
 `flight`, `rise`, `dash`, `interact`, `start`, `select`, `confirm`, `cancel`) the controls and the games bind; a world
-declares its own actions beside them (the debug world's `suit` and `noclip`). `quality.puck` authors the
+declares its own actions beside them (the debug world's `suit`), as a module declares the one it owns (`noclip.puck`'s
+`noclip`). `quality.puck` authors the
 `world.quality low|medium|high` presets; until initial development is done every machine runs `high`. It also authors
 `render.devices`, one profile for each device the standard ships for: the quality table the device runs and the memory
 it may use (`deviceMemoryMiB` caps the device pool, `hostMemoryMiB` the host pool, each only where lower than the pool's
