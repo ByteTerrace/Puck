@@ -13,9 +13,9 @@ public sealed partial class SdfWorldTables {
     // Each screen's range: the distance from its face's center past which its light, at the face's peak luminance, gives
     // a white surface facing it less than SdfPhotometry.RangeThreshold of display white at the world's brightest exposure,
     // as a point light's range is sized (SdfPhotometry.RangeOf). Shading eases the light to zero there (sdfLightWindow), so
-    // nothing past it receives any. An opening shows the luminance beyond it, which no peak bounds, so its light reaches
-    // everywhere. The one value shading and the motion scopes read (EmissionBoxOf): the fourth word of the screen's
-    // surface row, which every writer of the row keeps (WriteScreenReach).
+    // nothing past it receives any. An opening casts no direct light (its light is the irradiance volume's,
+    // SdfWorldTables.OpeningLights), so its range is zero. The one value shading and the motion scopes read
+    // (EmissionBoxOf): the fourth word of the screen's surface row, which every writer of the row keeps (WriteScreenReach).
     private readonly float[] m_screenReach = new float[MaxScreenSurfaces];
 
     /// <summary>Gets the one GPU image reduction every direct screen light reads, lent to its graph producer as
@@ -47,6 +47,7 @@ public sealed partial class SdfWorldTables {
         var surfaces = MemoryMarshal.Cast<byte, float>(span: m_screenSurfaceRegion.Contents);
         var mappings = m_screenMappingRegion.Contents;
 
+        m_screenOpenings = UInt128.Zero;
         foreach (var screen in BitWords.Members(mask: m_screenResident)) {
             var row = (screen * (ScreenSurfaceByteLength / sizeof(float)));
             var area = ((4f * surfaces[(row + 3)]) * surfaces[(row + 7)]);
@@ -55,9 +56,10 @@ public sealed partial class SdfWorldTables {
             var adaptation = MemoryMarshal.Read<float>(source: mappings[(record + ScreenDisplayOffset)..]);
             var shown = SdfPhotometry.AdaptedLuminance(adaptation: adaptation, exposure: gain, luminance: luminance);
 
-            m_screenReach[screen] = ((m_screenFaces[screen] == SdfScreenFace.Opening)
-                ? float.PositiveInfinity
-                : SdfPhotometry.RangeOf(exposure: gain, weight: ((shown * area) / MathF.PI)));
+            var opening = (m_screenFaces[screen] == SdfScreenFace.Opening);
+
+            if (opening) { m_screenOpenings |= BitWords.Bit(index: screen); }
+            m_screenReach[screen] = (opening ? 0f : SdfPhotometry.RangeOf(exposure: gain, weight: ((shown * area) / MathF.PI)));
             WriteScreenReach(screen: screen);
         }
     }

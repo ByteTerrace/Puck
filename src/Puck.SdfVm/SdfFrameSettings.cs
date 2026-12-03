@@ -66,11 +66,6 @@ public readonly record struct SdfFrameSettings {
     /// the scene's composition does. The emitter passes one list for one set of documents, compared by reference; empty
     /// declares none.</summary>
     public IReadOnlyList<SdfShadeProgram> ShadeDeclared { get; init; } = [];
-    /// <summary>Engine-bench lever: skips the per-screen area-light loop (the diegetic screens stop spilling colored light
-    /// into the room). Default <see langword="false"/> = screen lights on. Directly measures the lit screens' cost for the
-    /// <c>sdf.screen-lights</c> bench toggle. The pass block carries it as <c>disableScreenLights</c>
-    /// (<see cref="SdfFrameBlock"/>). An unset frame uploads 0 and screen lights stay on.</summary>
-    public bool DisableScreenLights { get; init; }
     /// <summary>Engine-bench lever: how much of the mesh draws the raster passes skip. The default,
     /// <see cref="SdfMeshCullLevel.Occlusion"/>, skips what the box cull (<see cref="SdfMeshCull"/>) and the mesh pass's
     /// occlusion test (<see cref="SdfMeshOcclusion"/>) find no pixel of, and far-cascade casters no current receiver can

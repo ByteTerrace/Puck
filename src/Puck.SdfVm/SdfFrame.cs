@@ -719,11 +719,6 @@ public sealed record SdfFrame(
         get => m_settings.ShadeDeclared;
         init => m_settings = (m_settings with { ShadeDeclared = value });
     }
-    /// <inheritdoc cref="SdfFrameSettings.DisableScreenLights"/>
-    public bool DisableScreenLights {
-        get => m_settings.DisableScreenLights;
-        init => m_settings = (m_settings with { DisableScreenLights = value });
-    }
     /// <inheritdoc cref="SdfFrameSettings.MeshCull"/>
     public SdfMeshCullLevel MeshCull {
         get => m_settings.MeshCull;

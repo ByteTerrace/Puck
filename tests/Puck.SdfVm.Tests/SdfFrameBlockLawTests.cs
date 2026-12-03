@@ -169,7 +169,6 @@ public sealed class SdfFrameBlockLawTests {
                 AmbientObscurance = new SdfAmbientOcclusion(Radius: 0.75f, Strength: 2.5f, DistanceShare: 0.125f),
                 ScreenStandby = new Vector4(x: 0.1f, y: 0.2f, z: 0.3f, w: 0.4f),
             },
-            DisableScreenLights = true,
             FarDistance = 30f,
             IndirectTier = SdfIndirectTier.High,
             Lights = Lights(),
@@ -331,7 +330,6 @@ public sealed class SdfFrameBlockLawTests {
     public void EachShadingLeverWritesItsOwnMemberAlone() {
         var authored = Frame();
         var defaults = (authored with {
-            DisableScreenLights = false,
             Views = [(authored.Views[0] with { Quality = default, ScreenFidelity = 0f })],
         });
 
@@ -341,7 +339,6 @@ public sealed class SdfFrameBlockLawTests {
             ([SdfWorldPackage.ScreenFidelity], (defaults with { Views = [(defaults.Views[0] with { ScreenFidelity = 1f })] })),
             (GeometryOnlyMembers, WithQuality(quality: new() { GeometryOnly = true })),
             ([SdfWorldPackage.DisableAmbientOcclusion], WithQuality(quality: new() { DisableAmbientOcclusion = true })),
-            ([SdfWorldPackage.DisableScreenLights], (defaults with { DisableScreenLights = true })),
             ([SdfWorldPackage.DisableSoftShadows], WithQuality(quality: new() { DisableSoftShadows = true })),
         ];
 

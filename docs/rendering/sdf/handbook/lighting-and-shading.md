@@ -178,8 +178,19 @@ luminance would (its face's area times the luminance a picture value of one
 shows at, sized by `SdfPhotometry.RangeOf` at the world's brightest exposure),
 and is eased to exactly zero there (`sdfLightWindow`); its mean is held at that
 peak. A view past every changed screen's range keeps its shading standing while
-the screens play. An opening shows luminance no peak bounds, so its light reaches
-everywhere.
+the screens play.
+
+An opening (a window or portal onto another place) casts no direct light. It
+shows light that came from elsewhere, so it lights the room the way light through
+a window does: softly, through the irradiance volume. Its face is one emitting
+patch of the volume (`SdfWorldTables.OpeningLights`, sampled like a scene's
+emitting patch). Its radiance is its picture's mean, read back from the
+reduction as it completes. The volume recaptures only when that mean crosses a
+line of the authored `render.indirect.lightingGrid.openings` grid, so a live view
+relights the probes at the volume's rate and the lighting settles while the view
+plays. No view's light walk visits an opening, so its cost doesn't grow with the
+number of portals in view. A crisper spill from an opening would be an authored
+parameter on that opening, never an engine default.
 
 Worlds that show each other light each other through ordinary frame feedback:
 each reduction reads the image the other world last completed, so the glow
@@ -903,9 +914,6 @@ frame uploads zero and every default is preserved.
 |---|---|---|
 | `world.shadows off\|low\|medium\|high` | `off` leaves every light unshadowed and renders or holds no cascade; the other tiers render the cascades at 512, 1024 or 2048 texels a side, a change of tier rebuilding each view's graph once | Isolates the shadow cascades and filter, and trades their memory and fill against sharpness |
 | `world.ao on\|off` | `off` forces occlusion to 1; creases brighten | Isolates the occlusion's taps and its filter |
-
-`SdfFrame` also carries a lane for disabling screen lights
-(`DisableScreenLights`); no `Puck.World` verb sets it.
 
 **Curvature shading** adds cavity darkening in creases, rim light on ridges,
 and ink lines where curvature spikes, from the record's curvature. The surface
