@@ -224,7 +224,6 @@ public sealed class WorldFactOperandLawTests {
 /// <summary>A host that serves no world fact but the influence read and one configurable body resolution, recording
 /// the influence operand it was handed.</summary>
 public sealed class RecordingWorldFacts : IStateReader, IWorldFacts {
-    private readonly long[] m_locals = new long[RuleCapacity.MaxLocalsPerRule];
     private readonly long[] m_scratch = new long[64];
 
     /// <summary>Initializes the host over a fresh arena of a section.</summary>
@@ -243,7 +242,6 @@ public sealed class RecordingWorldFacts : IStateReader, IWorldFacts {
     /// <inheritdoc/>
     public StateArena Arena { get; }
     /// <inheritdoc/>
-    public Span<long> Locals => m_locals;
     /// <inheritdoc/>
     public CellKey BoundEachKey { get; set; }
     public CellKey BoundMemberKey { get; set; }

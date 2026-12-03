@@ -12,7 +12,6 @@ public interface IWeatherFacts : IFacet {
 }
 /// <summary>A reader over the arena that serves no facet.</summary>
 public class StubReader : IStateReader {
-    private readonly long[] m_locals = new long[RuleCapacity.MaxLocalsPerRule];
     private readonly long[] m_patternWord = new long[8];
 
     /// <summary>Initializes the reader over an arena.</summary>
@@ -22,7 +21,6 @@ public class StubReader : IStateReader {
     /// <inheritdoc/>
     public StateArena Arena { get; }
     /// <inheritdoc/>
-    public Span<long> Locals => m_locals;
     /// <inheritdoc/>
     public CellKey BoundEachKey { get; set; }
     public CellKey BoundMemberKey { get; set; }

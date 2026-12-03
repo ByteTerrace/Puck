@@ -20,7 +20,6 @@ public sealed class ExpressionFunctionLawTests {
         public CellKey BoundPreviousKey { get; set; }
         public CellKey BoundTokenKey { get; set; }
         public ulong EngineTick => 0UL;
-        public Span<long> Locals => new long[RuleCapacity.MaxLocalsPerRule];
         public Span<long> PatternWord => [];
         public ulong Tick => 0UL;
 

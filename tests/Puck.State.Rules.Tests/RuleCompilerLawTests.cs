@@ -115,9 +115,9 @@ public sealed class RuleCompilerLawTests {
         )),
         expected: RuleRefusal.StateCellUndeclared
     );
-    // Computed keys evaluate at their use and consume no slot in the declared-local buffer.
     [Fact]
-    public void ComputedKeysDoNotConsumeDeclaredLocalSlots() {
+    public void AReadCanReachAScratchSlotPastTheOldLocalCeiling() {
+        var context = RulesFixture.Context();
         RuleLocal Bind(string name, string text) => new(
             Expression: RulesFixture.Program(text: text),
             Kind: CellKind.Int,
@@ -127,31 +127,31 @@ public sealed class RuleCompilerLawTests {
             Locals: [
                 Bind(
                     name: "k",
-                    text: "0"
+                    text: "score"
                 ),
                 .. Enumerable.Range(
                     count: computed,
                     start: 1
                 ).Select(selector: index => Bind(
                     name: $"b{index}",
-                    text: $"codes[($local:k)] + {index}"
+                    text: $"$local:k + {index}"
                 )),
             ],
             Effects: [new ActionEffect.SetState(
-                Expression: RulesFixture.Program(text: "$local:b1"),
+                Expression: RulesFixture.Program(text: $"$local:b{computed}"),
                 State: "score"
             )],
             Name: RulesFixture.Name(value: "crowded")
         );
 
-        Assert.Equal(
-            actual: RulesFixture.Compile(rule: Declaring(computed: (RuleCapacity.MaxLocalsPerRule - 1))).Locals!.Length,
-            expected: RuleCapacity.MaxLocalsPerRule
-        );
-        Assert.Equal(
-            actual: RulesFixture.Refusal(rule: Declaring(computed: RuleCapacity.MaxLocalsPerRule)),
-            expected: RuleRefusal.EffectKindInadmissible
-        );
+        var compiled = RuleCompiler.Compile(Declaring(computed: 74), context);
+        Assert.Equal(75, compiled.Locals!.Length);
+
+        var arena = new StateArena(context.Catalog, RulesFixture.Section(), time: ArenaTime.Origin);
+        var host = new ArenaEffectHost(arena);
+        host.Advance(engineTick: 1, tick: 1);
+        Assert.True(new RuleEvaluator(host).Evaluate([compiled], new RuleLatch(), 1));
+        Assert.Equal(79L, host.Locals[74]);
     }
     // A local that declares no kind takes the one its expression compiles under: Int where it does, Fixed otherwise.
     // A fractional literal compared against an Int row is an Int expression, which a reading of the literals alone

@@ -2188,8 +2188,7 @@ read one as `$local:<name>` wherever a state name is accepted; an earlier local
 cannot, so the list is feed-forward by construction. The value lives on the
 evaluation alone—an effect that changed the cells it was computed from does
 not change it, which is what lets `min(damage, hp)` be dealt and then recoiled
-from in the same rule. At most 64 per rule (`RuleCapacity.MaxLocalsPerRule`,
-counting the implicit key locals); each expression prices into
+from in the same rule. Each local expression prices into
 `world.budget` like an effect's. A local that cannot evaluate closes the gate
 for that evaluation and reports an `Arithmetic` refusal; so does a
 `compareValue` conjunct whose expression faults—the conjunct reads false and
@@ -2561,7 +2560,7 @@ token vocabulary, the opcode enum, the arithmetic, and the state transforms in
 folds successful constant subexpressions and prices the remaining program the
 same way for both spellings, and the document writes back whichever
 spelling it read. Expressions are
-postfix token lists with a 256-token ceiling; they provide constants, state or
+postfix token lists that provide constants, state or
 reserved-channel reads, `add`, `subtract`, `multiply`, `divide`, `remainder`
 (toward zero, spelled `%`; in `fixed` the raw remainder, so `2.5 % 1` is
 `0.5`), `minimum`, `maximum`, `clamp`, the comparisons `equal`/`notEqual`/`less`/
