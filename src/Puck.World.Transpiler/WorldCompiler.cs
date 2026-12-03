@@ -178,9 +178,10 @@ internal static class WorldCompiler {
         using var compilationWork = WorldBootWork.AttributeCompilation();
 
         var reads = new CompileInputLog();
-        // The source itself and every library the walk parsed rather than found held in the session's parses. A basis
-        // read for its enums is a compile of its own, counted there or served held.
+        // The source itself and every library the walk parsed rather than found held in the session's parses.
+        // A document read for its enums has its own compile, counted there or served by the session.
         var parses = 1L;
+        using var pass = CompileInputs.Pass();
         using var recording = CompileInputs.Record(log: reads);
         var inputPath = ((sourcePath is null) ? null : Puck.Abstractions.PuckPaths.Normalize(path: Path.GetFullPath(path: sourcePath)));
 
@@ -265,16 +266,15 @@ internal static class WorldCompiler {
             }
         }
 
-        // Only a source with a test block reads the composed state of its imports: a test's given lines and witness
-        // rows resolve against it, and composing every imported document is not free. A test a template holds (an
-        // imported library's included) lowers where the document calls it, so it counts as the document's own.
-        var hasTests = document.Statements.Any(predicate: SyntaxWalk.Holds<TestDeclarationNode>);
+        // Every source sees the enum vocabulary of its document imports. Only test lowering needs the other
+        // inherited state rows, for its given lines and verdict witnesses.
+        var hasTests = includeTests && document.Statements.Any(predicate: SyntaxWalk.Holds<TestDeclarationNode>);
 
         var (inheritedEnums, inheritedState) = ((effectiveImports == ImportHandling.Ignore)
             ? (Enums: [], State: null)
             : InheritedState(
                 basis: document.Basis,
-                imports: ((walkedImports && hasTests)
+                imports: (walkedImports
                     ? [.. document.Statements.OfType<ImportNode>().Where(predicate: static import => !import.NamesFile)]
                     : []),
                 keepState: hasTests,
@@ -432,8 +432,8 @@ internal static class WorldCompiler {
         return result with { Inputs = reads.Inputs };
     }
 
-    // The enums a source's basis declares and, when `keepState` is set, the state section its basis and document
-    // imports declare, read from their composed documents through the one composer, so the source lowers an enum
+    // The enums a source's basis and document imports declare and, when `keepState` is set, their other state rows,
+    // read from their composed documents through the one composer, so the source lowers an enum
     // member it writes and a test's given lines and witness rows as the composed world reads them. A basis or import
     // that does not resolve or compose leaves the source to lower alone: the source's own composition reports why
     // (PUCK035). A cycle stops at the source already being read, whose composition refuses the cycle by name.
@@ -449,24 +449,23 @@ internal static class WorldCompiler {
         }
 
         var referrer = Puck.Abstractions.PuckPaths.Normalize(path: Path.GetFullPath(path: sourcePath));
-        var reading = (ReadingBasisOf.Value ?? []);
+        var reading = (ReadingComposition.Value ?? []);
 
-        if (reading.Contains(item: referrer)) {
+        if (reading.Contains(item: referrer) || (reading.Count >= WorldDocumentBasis.MaxChainDepth)) {
             return ([], null);
         }
 
-        var previous = ReadingBasisOf.Value;
+        var previous = ReadingComposition.Value;
 
-        ReadingBasisOf.Value = reading.Add(item: referrer);
+        ReadingComposition.Value = reading.Add(item: referrer);
 
         try {
-            JsonObject? state = null;
+            var basisState = ((basis is null) ? null : TryReadComposedState(name: basis, referrer: referrer, session: session));
+            var inherited = new JsonObject { ["state"] = (keepState ? basisState : null) };
+            var enums = new Dictionary<string, WorldDocumentEmitter.EnumDefinition>(StringComparer.Ordinal);
+            ReadEnums(basisState, import: null);
 
-            if (basis is not null) {
-                state = TryReadComposedState(name: basis, referrer: referrer, session: session);
-            }
-
-            foreach (var import in imports) {
+            foreach (var import in imports.OrderByDescending(static import => import.Defaults)) {
                 JsonObject? importedState;
 
                 if (string.IsNullOrEmpty(value: import.Alias)) {
@@ -484,35 +483,43 @@ internal static class WorldCompiler {
                     continue;
                 }
 
-                state = ((state is null)
-                    ? importedState
-                    : (WorldDocumentBasis.TryMerge(
-                        basis: new JsonObject { ["state"] = state },
+                ReadEnums(importedState, import);
+                if (keepState) {
+                    if (inherited["state"] is null) {
+                        inherited["state"] = importedState;
+                    } else if (WorldDocumentBasis.TryMerge(
+                        basis: inherited,
                         composed: out var merged,
                         overlay: new JsonObject { ["state"] = importedState },
                         reason: out _
-                    )
-                        ? (((JsonObject?)merged?["state"]?.DeepClone()) ?? state)
-                        : state));
+                    )) {
+                        inherited = merged!;
+                    }
+                }
             }
 
-            var enums = ((state?["enums"] is JsonArray enumArray)
-                ? enumArray.OfType<JsonObject>()
-                    .Where(predicate: static entry => ((entry["name"] is JsonValue name) && name.TryGetValue<string>(value: out _) && (entry["members"] is JsonArray)))
-                    .Select(selector: static entry => new WorldDocumentEmitter.EnumDefinition(
-                        Inherited: true,
-                        Members: [.. entry["members"]!.AsArray().Select(selector: static member => (member?.ToString() ?? string.Empty))],
-                        Name: entry["name"]!.GetValue<string>()
-                    ))
-                    .ToArray()
-                : []);
+            return ([.. enums.Values], inherited["state"] as JsonObject);
 
-            return (enums, (keepState ? state : null));
+            void ReadEnums(JsonObject? state, ImportNode? import) {
+                if (state?["enums"] is not JsonArray rows) { return; }
+                foreach (var entry in rows.OfType<JsonObject>()) {
+                    if (entry["name"] is JsonValue value && value.TryGetValue<string>(out var name) &&
+                        name is not null && entry["members"] is JsonArray members) {
+                        enums[name] = new WorldDocumentEmitter.EnumDefinition(
+                            Name: name,
+                            Members: [.. members.Select(static member => member?.ToString() ?? string.Empty)],
+                            Inherited: true,
+                            Import: import
+                        );
+                    }
+                }
+            }
         } catch (System.Text.Json.JsonException) {
             return ([], null);
         } finally {
-            ReadingBasisOf.Value = previous;
+            ReadingComposition.Value = previous;
         }
+
     }
     // The composed bytes of the document a basis or import names, through the one composer; a held composition's
     // image is shared and never written, and is sliced once (WorldDefinitionFileSource.MemberTree), so a
@@ -543,7 +550,9 @@ internal static class WorldCompiler {
             : null
     );
 
-    private static readonly AsyncLocal<System.Collections.Immutable.ImmutableHashSet<string>?> ReadingBasisOf = new();
+    private static readonly AsyncLocal<System.Collections.Immutable.ImmutableHashSet<string>?> ReadingComposition = new();
+
+    internal static bool ReadingInheritedState => ReadingComposition.Value is not null;
 
     // A source's stem with every compound extension dropped, so `chinese-checkers.puck` and
     // `paddleball.world.puck` both name their generated test worlds `<stem>~<slug>.world.json`.

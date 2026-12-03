@@ -3,7 +3,6 @@
 // the labs and the debug world built on it, and the gallery roots and the tree's lab, built on the set itself (set.puck),
 // which seats no one. It authors nothing of its own: the kits, the suit switch, the chase camera and the play layout are
 // the module's, read from her contract; her looks and rig are her avatar document's. The suit switch is suit.puck's.
-schema: "puck.world.definition.v1"
 import "../standard/inputs"
 import "../standard/player/player"
 import "../standard/player/actions"

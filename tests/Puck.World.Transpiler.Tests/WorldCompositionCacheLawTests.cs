@@ -15,6 +15,36 @@ public sealed class WorldCompositionCacheLawTests {
         return (System.Text.Encoding.UTF8.GetString(bytes: composed!), pin, work.Read(kind: WorldBootWork.Compositions));
     }
 
+    [Fact]
+    public void DefaultsRefineIndependentlyOfImportOrderAndRemainPeersWithinTheirTier() {
+        using var files = new TemporaryDirectory();
+        _ = files.WriteText("first.puck", "render { atmosphere { fog { density: 0.012 anisotropy: 0.5 } } }");
+        _ = files.WriteText("second.puck", "render { atmosphere { fog { density: 0.0006 } } }");
+        var source = new WorldCompileSession(directory: files.PathOf("cache"));
+        var path = files.PathOf("root.puck");
+
+        foreach (var imports in new[] {
+            "import \"first\" defaults\nimport \"second\"",
+            "import \"second\"\nimport \"first\" defaults",
+        }) {
+            var result = source.Compile(source: imports, sourcePath: path, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.False(result.Diagnostics.HasErrors, result.Diagnostics.FormatReport());
+            Assert.True(source.TryCompose(composed: out var composed, rootBytes: System.Text.Encoding.UTF8.GetBytes(result.RequireJson().ToJsonString()), rootResolvedPath: path, reason: out var reason), reason);
+            var fog = composed!["render"]!["atmosphere"]!["fog"]!;
+
+            Assert.Equal(0.0006, fog["density"]!.GetValue<double>());
+            Assert.Equal(0.5, fog["anisotropy"]!.GetValue<double>());
+        }
+
+        foreach (var suffix in new[] { "", " defaults" }) {
+            var result = source.Compile(source: $"import \"first\"{suffix}\nimport \"second\"{suffix}", sourcePath: path, cancellationToken: TestContext.Current.CancellationToken);
+
+            Assert.False(source.TryCompose(composed: out _, rootBytes: System.Text.Encoding.UTF8.GetBytes(result.RequireJson().ToJsonString()), rootResolvedPath: path, reason: out var reason));
+            Assert.Contains("$.render.atmosphere.fog.density", reason, StringComparison.Ordinal);
+            Assert.Contains("'first.puck' and 'second.puck'", reason, StringComparison.Ordinal);
+        }
+    }
+
     [InlineData("root.world.json")]
     [InlineData("basis.world.json")]
     [InlineData("module.puck")]

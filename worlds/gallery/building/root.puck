@@ -13,7 +13,7 @@
 //                                    standard's `visitorAdmissionRow` (../../standard/visitors.puck)
 //
 // The world also imports the documents the building's modules read (building.puck's header: the standard's place, size
-// and fir-fiber) and, while level 2 stands the game stations, declares the chess vocabularies (../game-stations.puck).
+// and fir-fiber). When level 2 stands the game stations, the world imports ../../games/chess-types.
 // `home` is the path from the expanding document to this folder (building.puck's `galleryBuilding`).
 
 import "../../standard/frame"

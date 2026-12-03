@@ -334,7 +334,7 @@ export type WorldDefinition = {
    */
   exports?: WorldExports | null;
   /**
-   * Gets the ordered fragment documents this file imports — each a WorldImport naming a file path resolved against this document's own directory and an optional alias its names compose under — the fan-in half of composition beside Basis's single-parent chain (see WorldDocumentBasis). Composition order is the basis chain, then each import in list order, then this file's own body.
+   * Gets the ordered fragment documents this file imports — each a WorldImport naming a file path resolved against this document's own directory and an optional alias its names compose under — the fan-in half of composition beside Basis's single-parent chain (see WorldDocumentBasis). Composition applies the basis, defaults imports, ordinary imports, and this file's own body in that order.
    */
   imports?: (WorldImport | null)[] | null;
   /**
@@ -10518,6 +10518,10 @@ export type WorldImport = {
    * The alias, or null to compose the fragment's names unchanged. An alias is a bare identifier — a letter or underscore, then letters, digits, and underscores — so it heads the generated name alias$name each of the fragment's declarations composes as, and a source reads it as alias.name (TryValidateAlias).
    */
   as?: string | null;
+  /**
+   * Whether ordinary imports refine this fragment as a lower layer.
+   */
+  defaults?: boolean;
 };
 
 export type WorldInputConditionalKeep = {

@@ -499,6 +499,28 @@ host binds only what the outer document explicitly names in its own `exports`
 Author-facing work belongs to the existing language packages. Their remaining
 cross-host and scenario gaps live in the [state plan's open items](../plans/state-and-language.md#open-items).
 
+### The importer chooses which fragments supply defaults
+
+A world stands on its own and builds from the modules it imports. The official
+world imports the gallery set alongside the day and exposure modules. The set
+supplies a studio look, and the day changes its air and key light. The importer
+can write individual disputed values in its own body or mark the set import
+with `defaults` and let ordinary imports refine it.
+
+The precedence belongs to each import site. Treating the last import as the
+winner would make moving an import change unrelated settings. Marking individual
+values as defaults in their defining module would require authors to change that
+module before reusing it in a new context. Explicit tiers keep the neutral
+default. Peers must agree or the importing body must settle the named conflict.
+The mechanism supplies no look or setting. It uses the existing basis overlay
+rules between tiers, including keyed row refinement.
+
+Enums travel with the document that defines them. Before lowering a world, the
+compiler reads the enum definitions supplied by its basis and imports, so the
+ordinal used by a rule comes from the vocabulary the world composes. Keeping
+each enum declaration in its owning fragment lets chess and its callers share
+one member order. See [document imports](../reference/dsl.md#composing-document-imports).
+
 ### Ergonomic is optimal
 
 The owner's ruling: cost depends on what a document means, never on how it is

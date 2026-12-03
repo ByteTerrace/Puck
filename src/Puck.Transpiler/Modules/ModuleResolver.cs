@@ -313,6 +313,15 @@ public static class ModuleResolver {
                 continue;
             }
 
+            if (importNode.Defaults) {
+                diagnostics.ReportError(
+                    code: PuckDiagnosticCodes.ImportGraph,
+                    message: $"'{importNode.Path}' is a library. Only a document import can supply defaults.",
+                    span: importNode.Span
+                );
+                success = false;
+            }
+
             if (activeChain.Contains(
                 library,
                 Puck.Abstractions.PuckPaths.Comparer

@@ -782,9 +782,10 @@ list of fragment entries it fans in, each `{"document": "<path>"}` resolved
 against its own directory the same way, optionally `"as": "<alias>"`
 (`WorldImport`), letting several files each own one disjoint slice of a world
 (one per game in the garden) instead of forcing every slice through the
-single-parent basis chain. Composition order is the basis chain first, then each import fully
-resolved and folded left to right in list order, then the file's own body last.
-Within either step, authored members override, omitted members inherit, an
+single-parent basis chain. An import can carry `"defaults": true` to supply
+values that ordinary imports refine. Composition applies the basis, defaults
+imports, ordinary imports, and the file's own body in order. Each tier folds
+its imports in list order. Across layers, authored members override, omitted members inherit, an
 authored `null` clears, `$type`-changed union objects replace wholesale, and
 an object carrying `"$replace": true` replaces wholesale with its member order and literal nulls preserved
 (the marker is consumed). The inverse diff uses this when merging cannot reproduce an object's key order.
@@ -793,7 +794,7 @@ both sides—`key` covers a state row's own `cells`—or a grant row's
 `grantee`+`capability`+`subject` triple) merge by key with
 `{"…", "$drop": true}` tombstones and a leading `{"$replace": true}` marker for
 wholesale replacement. Between basis and a derived document that relationship is
-a refine (the derived row always wins); between two SIBLING imports it is a
+a refine (the derived row always wins); between two imports in the same tier it is a
 collision—a same-name member of an object or of a same-key row (whose other
 members combine), or the same unkeyed list, authored by both refuses by name UNLESS the importing file's own body also declares that
 same path (the explicit resolution; two imports merely agreeing on an inherited
