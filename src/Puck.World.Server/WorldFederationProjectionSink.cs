@@ -121,6 +121,15 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
 
     /// <summary>The number of encoded records currently retained for this subscriber.</summary>
     public int PendingDeliveries => m_frames.Reader.Count;
+    /// <summary>Gets the generation's first document while a pool thread composes it, or <see langword="null"/> when
+    /// none is pending. Once it <see cref="WorldProjectionPending.IsCompleted"/>, the next delivery on the stepping thread
+    /// sends it and the records held behind it. Read on the stepping thread.</summary>
+    public WorldProjectionPending? PendingDocument => m_document?.Composition;
+
+    /// <summary>Sends the generation's first document once its off-tick composition has finished, then the records held
+    /// behind it and a composition of what moved since its tick, as the next delivery would; does nothing while it is
+    /// still composing or when none is pending. Called on the stepping thread under the authority gate.</summary>
+    public void DeliverComposedDocument() => AdoptDocument();
 
     /// <inheritdoc/>
     public string? DetachReason { get; private set; }

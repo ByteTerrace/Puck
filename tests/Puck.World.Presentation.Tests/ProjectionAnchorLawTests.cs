@@ -533,7 +533,7 @@ public sealed partial class ProjectionAnchorLawTests {
         observation.Dispose();
     }
     [Fact]
-    public void A_federation_recipient_merges_each_delta_over_the_projection_it_holds_and_takes_the_authoritys_anchors() {
+    public void A_federation_recipient_holds_the_authoritys_anchors_and_a_steady_clock_owes_it_no_correction() {
         var row = Row(advance: new StateAdvance(PerSecondDenominator: 3L, PerSecondNumerator: 1L), raw: 0L);
         var definition = Document(row: row);
         var arena = Fixtures.Store(definition: definition);
@@ -568,34 +568,13 @@ public sealed partial class ProjectionAnchorLawTests {
             version: out _
         ), userMessage: failure.ToString());
 
-        var deltas = 0;
+        Assert.Equal(expected: AnchorOf(definition: (WorldProjection.TryToDefinition(definition: out var expected, projection: feed.Held!, reason: out _) ? expected : null!)), actual: AnchorOf(definition: held!));
 
+        // The anchor is the clock's closed form, so it predicts the authority's phase exactly at every later tick and a
+        // steady clock owes the recipient no correction.
         for (var tick = 4UL; (tick < 40UL); tick++) {
-            var delivery = feed.Step(definition: definition, engineTick: (tick * step), tick: tick);
-
-            if (delivery.Kind == WorldProjectionDeliveryKind.None) {
-                continue;
-            }
-
-            Assert.Equal(expected: WorldProjectionDeliveryKind.Delta, actual: delivery.Kind);
-            Assert.True(condition: delivery.TimelineOnly);
-            Assert.True(condition: WorldFederationCodec.TryDecodeProjectionDelta(
-                body: WorldFederationCodec.EncodeProjectionDelta(delta: delivery.Payload, engineTick: (tick * step), tick: tick, version: version),
-                definition: out held,
-                failure: out failure,
-                hold: hold,
-                stamp: out var stamp,
-                valuesOnly: out var valuesOnly,
-                version: out _
-            ), userMessage: failure.ToString());
-            Assert.True(condition: valuesOnly);
-            Assert.False(condition: stamp.Everything);
-            Assert.Equal(expected: (tick * step), actual: stamp.EngineTick);
-            Assert.Equal(expected: AnchorOf(definition: (WorldProjection.TryToDefinition(definition: out var expected, projection: feed.Held!, reason: out _) ? expected : null!)), actual: AnchorOf(definition: held!));
+            Assert.Equal(expected: WorldProjectionDeliveryKind.None, actual: feed.Step(definition: definition, engineTick: (tick * step), tick: tick).Kind);
             Assert.Equal(expected: HostPhase(definition: definition, engineTick: (tick * step), tick: tick), actual: AnchorOf(definition: held!)!.Predict(engineTick: (tick * step)));
-            deltas++;
         }
-
-        Assert.InRange(actual: deltas, high: 36, low: 30);
     }
 }

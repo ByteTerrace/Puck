@@ -59,7 +59,7 @@ public static class WorldValueFields {
     private const string TemperatureWhy = "a colour temperature in kelvin, on the black-body locus between a candle's and a blue sky's";
 
     /// <summary>A world render lane, an anonymous number the world's materials and volumes read.</summary>
-    public static WorldValueField RenderLane { get; } = new(typeof(WorldRenderDefaults), nameof(WorldRenderDefaults.Lanes), WorldValueDomain.Finite);
+    public static WorldValueField RenderLane { get; } = new(typeof(WorldRenderLane), nameof(WorldRenderLane.Value), WorldValueDomain.Finite);
     /// <summary>Explicit diffuse light admitted to indirect transport.</summary>
     public static WorldValueField IndirectLights { get; } = new(typeof(WorldRenderIndirectSources), nameof(WorldRenderIndirectSources.Lights), WorldValueDomain.Unit);
     /// <summary>Material emission admitted to indirect transport.</summary>
@@ -344,6 +344,12 @@ public static class WorldValueFields {
     public static WorldValueField BlendWeight { get; } = new(typeof(WorldCameraProgramOp.Blend), nameof(WorldCameraProgramOp.Blend.Weight), WorldValueDomain.Unit);
     /// <summary>A select op's key.</summary>
     public static WorldValueField SelectKey { get; } = new(typeof(WorldCameraProgramOp.SelectProgram), nameof(WorldCameraProgramOp.SelectProgram.Key), WorldValueDomain.Finite);
+    /// <summary>A bound camera subject's x axis, in metres.</summary>
+    public static WorldValueField BoundPointX { get; } = new(typeof(WorldCameraSubject.BoundPoint), nameof(WorldCameraSubject.BoundPoint.X), WorldValueDomain.Finite);
+    /// <summary>A bound camera subject's y axis, in metres.</summary>
+    public static WorldValueField BoundPointY { get; } = new(typeof(WorldCameraSubject.BoundPoint), nameof(WorldCameraSubject.BoundPoint.Y), WorldValueDomain.Finite);
+    /// <summary>A bound camera subject's z axis, in metres.</summary>
+    public static WorldValueField BoundPointZ { get; } = new(typeof(WorldCameraSubject.BoundPoint), nameof(WorldCameraSubject.BoundPoint.Z), WorldValueDomain.Finite);
     /// <summary>A seat framing row's condition.</summary>
     public static WorldValueField SeatFramingWhen { get; } = new(typeof(WorldSeatFraming), nameof(WorldSeatFraming.When), WorldValueDomain.Finite);
     /// <summary>A haptic row's low-frequency motor intensity.</summary>
@@ -362,6 +368,25 @@ public static class WorldValueFields {
     public static WorldValueField KeyLightFlashSignal { get; } = new(typeof(WorldKeyLightRow), nameof(WorldKeyLightRow.FlashSignal), WorldValueDomain.Finite);
     /// <summary>A highlight row's trigger.</summary>
     public static WorldValueField HighlightSignal { get; } = new(typeof(WorldHighlightRow), nameof(WorldHighlightRow.Signal), WorldValueDomain.Finite);
+    /// <summary>A seat's heading-frame condition: nonzero resolves movement in the body's heading.</summary>
+    public static WorldValueField SeatHeadingFrame { get; } = new(typeof(WorldSeatViewControl), nameof(WorldSeatViewControl.HeadingFrame), WorldValueDomain.Finite);
+    /// <summary>A placement's shift along world X, in metres.</summary>
+    public static WorldValueField ShiftX { get; } = new(typeof(WorldPlacementShift), nameof(WorldPlacementShift.X), WorldValueDomain.Finite);
+    /// <summary>A placement's shift along world Y, in metres.</summary>
+    public static WorldValueField ShiftY { get; } = new(typeof(WorldPlacementShift), nameof(WorldPlacementShift.Y), WorldValueDomain.Finite);
+    /// <summary>A placement's shift along world Z, in metres.</summary>
+    public static WorldValueField ShiftZ { get; } = new(typeof(WorldPlacementShift), nameof(WorldPlacementShift.Z), WorldValueDomain.Finite);
+    /// <summary>A placement turn's clock, in the clock's own unit.</summary>
+    public static WorldValueField TurnClock { get; } = new(typeof(WorldPlacementTurn), nameof(WorldPlacementTurn.Clock), WorldValueDomain.Finite);
+    /// <summary>A placement turn's turns per clock unit; negative turns the other way.</summary>
+    public static WorldValueField TurnRate { get; } = new(typeof(WorldPlacementTurn), nameof(WorldPlacementTurn.Rate), WorldValueDomain.Finite);
+    /// <summary>A placement turn's phase, in turns.</summary>
+    public static WorldValueField TurnPhase { get; } = new(typeof(WorldPlacementTurn), nameof(WorldPlacementTurn.Phase), WorldValueDomain.Finite);
+    /// <summary>A net's local ticks per world tick; a rate at or below zero holds the net still
+    /// (<c>FixedTickConversion.LocalTicks</c>), so every finite number has a meaning.</summary>
+    public static WorldValueField NetLocalTimeRate { get; } = new(typeof(WorldPlacementNet), nameof(WorldPlacementNet.LocalTimeRate), WorldValueDomain.Finite);
+    /// <summary>A net opening's condition: nonzero parts the net.</summary>
+    public static WorldValueField NetOpeningBy { get; } = new(typeof(WorldNetOpening), nameof(WorldNetOpening.By), WorldValueDomain.Finite);
 
     /// <summary>Returns the field a model member declares.</summary>
     /// <param name="owner">The model type that declares the member.</param>
@@ -488,6 +513,9 @@ public static class WorldValueFields {
         FieldOfView,
         BlendWeight,
         SelectKey,
+        BoundPointX,
+        BoundPointY,
+        BoundPointZ,
         SeatFramingWhen,
         HapticLow,
         HapticHigh,
@@ -497,6 +525,15 @@ public static class WorldValueFields {
         KeyLightAvailable,
         KeyLightFlashSignal,
         HighlightSignal,
+        SeatHeadingFrame,
+        ShiftX,
+        ShiftY,
+        ShiftZ,
+        TurnClock,
+        TurnRate,
+        TurnPhase,
+        NetLocalTimeRate,
+        NetOpeningBy,
     ];
 
     // Built on first lookup, once every field and All have initialized.

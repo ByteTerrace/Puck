@@ -190,8 +190,11 @@ public sealed class WorldCameraClearanceLawTests {
     public void AHeldRoomStandsOnlyWithinItsMarginAndNeverExceedsTheTrueRoom() {
         var wall = Walls((new Vector3(x: 0f, y: 0f, z: 2.5f), new Vector3(x: 4f, y: 4f, z: 0.5f)));
         var arm = new WorldCameraClearance();
+        // A held answer belongs to the query field it was asked of, so every question asks the one field, as a client's
+        // presentation does: each conversion of an evaluator is a field of its own.
+        WorldQueryField field = wall;
         const float Retraction = 0.05f;
-        float Room(Vector3 head) => arm.AvailableRoom(field: wall, head: head, backward: Vector3.UnitZ, length: 4.2f, scale: 1f, eyeRadius: EyeRadius, retractionSkin: Retraction);
+        float Room(Vector3 head) => arm.AvailableRoom(field: field, head: head, backward: Vector3.UnitZ, length: 4.2f, scale: 1f, eyeRadius: EyeRadius, retractionSkin: Retraction);
         float Swept(Vector3 head, float radius) {
             Assert.True(condition: wall.SphereCast(dir: FixedVector3.FromVector3(value: Vector3.UnitZ), hit: out var hit, maxDist: FixedQ4816.FromDouble(value: 4.2), origin: At(value: head),
                 radius: FixedQ4816.FromDouble(value: radius)));

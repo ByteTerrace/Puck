@@ -37,6 +37,8 @@ public sealed partial class ProjectionAnchorLawTests {
             tier: WorldDisclosureTier.Presentation
         );
         using var lease = fixture.Server.AttachSink(sink: sink);
+
+        Fixtures.DeliverComposedDocument(server: fixture.Server, sink: sink);
         var tape = new WorldReplayTape(
             addonHostFactory: static (_, _) => new NullAddonHost(),
             engines: [],
@@ -108,6 +110,8 @@ public sealed partial class ProjectionAnchorLawTests {
                 break;
         }
 
+        // A jump opens a generation, whose document is composed off the tick and sent once composed.
+        Fixtures.DeliverComposedDocument(server: fixture.Server, sink: sink);
         Assert.Null(@object: sink.DetachReason);
 
         using var wire = new MemoryStream();
