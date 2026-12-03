@@ -565,6 +565,12 @@ preparation that finds the residency standing parked settles nothing for the fra
 prepared it first, a render's staging builds the tables in the same frame; a new door that prepares a residency for a
 render goes through a staging, or its recording reaches `Staged` with no tables. A park while
 `OwesPreparation` would rebuild at once, so a parked residency owes nothing and has nothing arriving.
+The host residency (the boot world's) parks by the same rule. Its capture still places the cameras every frame, but its
+preparation of a parked host settles nothing. A render of it is the sight's want (`SdfWorldPasses.PrepareRender`), and a
+window onto it wants it through the sight's walk, so a presentation whose every seat is routed into another world's scene
+(a client joined to a remote authority) lets it go, arrival included, rather than baking and lighting a world no one sees.
+Readiness and settled skip it only while `WorldScreenBinder.HostStandsAside` holds: it is parked and the last Dress
+presented no seat in it (`WorldFramePresenter.SeatsHere`).
 A view its viewer may not see now is paused (`WorldViewGraphHost.ApplyPause`) and publishes nothing; the render graph
 treats such a producer with no image as it does an absent source (`RenderGraphRuntime.NoteStandIn`), so a reader drawing
 its stand-in (a shut portal's glass) holds no frame completion, engine readiness or capture.

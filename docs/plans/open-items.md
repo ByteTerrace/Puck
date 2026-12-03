@@ -268,15 +268,19 @@ the full text):
   openings change (level-3 painting openings feed the irradiance volume)
   is merged; its before and after timings were taken outside a quiet window
   and wait for a quiet re-reading.
-- **Steam Machine:** client/server play. `lane/remote-seat` adds
-  `--authority-namespace` and waits to merge. `lane/wire-records` (generated
+- **Steam Machine:** client/server play. `--authority-namespace` is merged.
+  `lane/wire-records` (generated
   wire codecs for the 22 body and entry sections) is work in progress with
   seven workarounds listed in its commit, the first being that an
   unclassified member is sent rather than refused. A loopback join of
-  gallery-root shows four red steps: the visitor spawns at the world origin,
-  driving moves the remote body almost nowhere, the client draws no gallery
-  geometry (the capture was partial, while baking), and a plain `--connect`
-  without the namespace is refused. The self-admit work is merged; the
+  gallery-root showed four red steps: the visitor spawns at the world origin,
+  driving moves the remote body almost nowhere (both the RTX 2060's, on
+  `p2060/remote-join`), the client draws no gallery geometry, and a plain
+  `--connect` without the namespace is refused. The client draws the gallery
+  once its routed scene has baked; what kept it from settling was its own boot
+  world's residency, which no seat read but which kept baking and holding
+  memory until the host residency parked like any other (`steam/host-residency`).
+  The self-admit work is merged; the
   workarounds it left (the bake's guessed admission price, the suppressed
   repeat of "bakes: settled", filtered mesh runs composing before admission,
   a tier rebake never admitted, and a `lease quiet` that cannot hold an
