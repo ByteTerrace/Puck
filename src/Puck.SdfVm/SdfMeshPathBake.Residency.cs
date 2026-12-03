@@ -953,6 +953,42 @@ public sealed partial class SdfMeshPathBake {
             return lines;
         }
     }
+    /// <summary>Lists the latest program's bake groups (<see cref="SdfMeshBakeGroup.Describe"/>) in plan order: every group
+    /// on one line each, or, given a filter, each group it matches with its instruction listing. A filter matches the
+    /// group whose selector it spells in decimal, a group whose shape or geometry key begins with it in hexadecimal, and a
+    /// group whose host name (its placement or body and its creation) contains it, ignoring case. Reads change nothing
+    /// the bake plans, keys or stores.</summary>
+    /// <param name="filter">The filter, or <see langword="null"/> or empty to list every group without instructions.</param>
+    /// <returns>The listing, beginning with a line naming the residency and how many groups it lists of how many; with
+    /// no program yet, that line alone.</returns>
+    public string ListGroups(string? filter) {
+        JoinMeasure();
+        using (EnterGate(site: BakeGate.Read)) {
+            var output = new StringBuilder();
+            var picks = Volatile.Read(location: ref m_picks);
+            var listed = 0;
+            var all = string.IsNullOrWhiteSpace(value: filter);
+
+            if (m_program is not { } program) {
+                return string.Create(provider: CultureInfo.InvariantCulture, handler: $"residency={Residency} groups=0 program=none\n");
+            }
+            foreach (var group in m_groups) {
+                var name = NameOf(group: group, picks: picks);
+
+                if (!all && !Matches(group: group, name: name, filter: filter!.Trim())) { continue; }
+                group.Describe(instructions: !all, name: name, output: output, program: program);
+                listed++;
+            }
+
+            return string.Create(provider: CultureInfo.InvariantCulture, handler: $"residency={Residency} listed={listed} groups={m_groups.Count}{(all ? string.Empty : $" filter={filter!.Trim()}")}\n{output}");
+        }
+
+        static bool Matches(SdfMeshBakeGroup group, string? name, string filter) =>
+            (filter.Equals(value: group.Selector.ToString(provider: CultureInfo.InvariantCulture), comparisonType: StringComparison.Ordinal) ||
+            group.Shape.ToString(format: "x32", provider: CultureInfo.InvariantCulture).StartsWith(value: filter, comparisonType: StringComparison.OrdinalIgnoreCase) ||
+            group.Sealed.Hash.ToString(format: "x32", provider: CultureInfo.InvariantCulture).StartsWith(value: filter, comparisonType: StringComparison.OrdinalIgnoreCase) ||
+            ((name is not null) && name.Contains(value: filter, comparisonType: StringComparison.OrdinalIgnoreCase)));
+    }
     /// <summary>Describes the latest bake's residency: its groups, when they landed (finished) and became resident (their
     /// words in the mesh region) counted from its start, those near the first demand point (the primary seat's eye)
     /// apart, with when half and nine tenths of those had landed and which landed last, its store loads, the time its

@@ -38,7 +38,7 @@ public sealed record SdfFieldEmission(IReadOnlyList<SdfInstruction> Instructions
 /// <param name="Elided">The rows elided as exact identities: zero-amplitude reliefs with their mask rows, and zero
 /// dilations.</param>
 /// <param name="SegmentsMoved">The segments the canonical order of a hard union moved.</param>
-/// <param name="InstancesMoved">The instances the canonical order of a bake union moved.</param>
+/// <param name="InstancesMoved">The instances a bake union's gathering and canonical order moved.</param>
 public readonly record struct SdfFieldGraphCounts(int Rows, int Nodes, int Shared, int Hardened, int Elided, int SegmentsMoved, int InstancesMoved);
 
 /// <summary>
@@ -55,13 +55,21 @@ public readonly record struct SdfFieldGraphCounts(int Rows, int Nodes, int Share
 /// <item>the segments of a hard union are ordered by key where they commute: each a reset point, point ops and union
 /// shapes of one material, reading no slot, lane, sampled handle or recolouring fold, so no tie between them can be
 /// observed;</item>
-/// <item>the members of a bake union (<see cref="SdfProgramBuilder.BeginBakeUnion"/>) are ordered by key where they
-/// commute: each composes into the running field as a hard union, and two commute when they hold one material and read
-/// no binding, or when their bound spheres are disjoint. A member's place-keyed facts (its object and bake joins, its part
-/// key) stay at the place.</item>
+/// <item>a bake union (<see cref="SdfProgramBuilder.BeginBakeUnion"/>) is gathered: an instance standing apart among its
+/// members moves past the later members it commutes with, so the members it stood between bake as one group; one that
+/// does not commute stays, and the union splits there;</item>
+/// <item>the members of a bake union are ordered by key where they commute.</item>
 /// </list>
-/// Equivalent spellings therefore admit one schedule, and every key derived from the schedule (<see cref="Root"/>, a bake
-/// group's geometry, its sample and checkpoint keys) is one key.
+/// Two instances commute (<c>Commute</c>) when each composes into the running field as a hard union, both hold
+/// one material, the same, and neither reads a binding: then every point reads the same distance and material whichever
+/// stands first. Instances of different materials never commute, wherever they stand, since a later edit of the running
+/// field (a dilation) can move a tie between them onto the surface. A moved instance keeps its union and takes the
+/// place's object join and part key.
+/// <para>Every order is a function of content alone: the keys it sorts by (a row's <c>Order</c>) leave out a shape's
+/// material id, which commuting rows share and which each copy of a creation numbers by its own palette, so copies of
+/// one creation that differ only in palette or emission order schedule alike. Equivalent spellings therefore admit one
+/// schedule, and every key derived from the schedule (<see cref="Root"/>, a bake group's geometry, its sample and
+/// checkpoint keys) is one key.</para>
 /// </summary>
 public sealed class SdfFieldGraph {
     private const uint RowKind = 1u;
@@ -79,10 +87,14 @@ public sealed class SdfFieldGraph {
     private static readonly object SegmentNode = new();
     private static readonly object InstanceNode = new();
 
-    private record struct Row(SdfInstruction Instruction, int Source, UInt128 Key);
-    // What a bake-union member is for its order: whether it composes as a hard union, its one material (-1 for several
-    // or none), whether a row reads a binding or recolours, and whether its shapes all cast no shadow.
-    private readonly record struct Member(bool Composes, int Material, bool Bound, bool Shadowless);
+    // A row: its instruction, its source index, its key (every lane with the side-table values it reads), and the key its
+    // orders sort by, which is its key with a shape's material id left out. Rows that commute hold one material, so the
+    // order key ranks them as the key would, but alike in every copy, whatever ids its palette took.
+    private record struct Row(SdfInstruction Instruction, int Source, UInt128 Key, UInt128 Order);
+    // What an instance is for the bake-union orders: whether it may move at all (static, active, undisplaced, with no
+    // operand), whether it composes as a hard union, its one material (-1 for several or none), whether a row reads a
+    // binding or recolours, and whether its shapes all cast no shadow.
+    private readonly record struct Member(bool Movable, bool Composes, int Material, bool Bound, bool Shadowless);
 
     private readonly UInt128[] m_instanceKeys;
 
@@ -183,7 +195,7 @@ public sealed class SdfFieldGraph {
                 instruction = hard;
                 hardened++;
             }
-            rowList.Add(item: new Row(Instruction: instruction, Key: default, Source: index));
+            rowList.Add(item: new Row(Instruction: instruction, Key: default, Order: default, Source: index));
         }
 
         // The rows are complete: nothing grows the list from here on, so one span serves every pass.
@@ -206,16 +218,19 @@ public sealed class SdfFieldGraph {
         using var words = scratch.List<uint>();
 
         for (var index = 0; (index < rows.Length); index++) {
-            rows[index] = (rows[index] with { Key = tables.KeyOf(row: rows[index], words: words) });
+            var (key, order) = tables.KeyOf(row: rows[index], words: words);
+
+            rows[index] = (rows[index] with { Key = key, Order = order });
         }
 
         var nodes = new SdfInterner<object>();
         var segmentsMoved = 0;
         var instancesMoved = 0;
-        using var instanceMapLease = scratch.Rent<int>(length: instances.Length);
-        var instanceMap = instanceMapLease.Span;
+        // The emission index of each scheduled instance, which the reorders permute with the instances.
+        using var sourceOfLease = scratch.Rent<int>(length: instances.Length);
+        var sourceOf = sourceOfLease.Span;
 
-        for (var index = 0; (index < instanceMap.Length); index++) { instanceMap[index] = index; }
+        for (var index = 0; (index < sourceOf.Length); index++) { sourceOf[index] = index; }
         if (canonical) {
             var regionStart = 0;
 
@@ -228,22 +243,29 @@ public sealed class SdfFieldGraph {
                     regionStart = instances[index].End;
                 }
             }
+            instancesMoved += GatherUnions(appearance: appearance, instances: instances, rows: rows, sourceOf: sourceOf);
         }
 
         var instanceKeys = new UInt128[instances.Length];
 
         for (var index = 0; (index < instances.Length); index++) {
-            instanceKeys[index] = InstanceContentKey(instance: instances[index], nodes: nodes, rows: rows, words: words);
+            instanceKeys[index] = InstanceKeyOf(instance: instances[index], order: false, rows: rows, words: words);
+            _ = nodes.Intern(key: instanceKeys[index], make: static (_, _) => InstanceNode, state: 0);
         }
         if (canonical) {
             for (var first = 0; (first < instances.Length);) {
                 var end = (first + 1);
 
-                while ((end < instances.Length) && instances[end].BakesWithPrevious && !instances[first].IsDynamic) { end++; }
-                instancesMoved += OrderMembers(appearance: appearance, end: end, first: first, instanceKeys: instanceKeys, instanceMap: instanceMap, instances: instances, rows: rows);
+                while ((end < instances.Length) && JoinsPrevious(at: end, instances: instances)) { end++; }
+                instancesMoved += OrderMembers(appearance: appearance, end: end, first: first, instanceKeys: instanceKeys, instances: instances, rows: rows, sourceOf: sourceOf, words: words);
                 first = end;
             }
         }
+
+        using var instanceMapLease = scratch.Rent<int>(length: instances.Length);
+        var instanceMap = instanceMapLease.Span;
+
+        for (var index = 0; (index < sourceOf.Length); index++) { instanceMap[sourceOf[index]] = index; }
 
         using var finalOfLease = scratch.Rent<int>(length: count);
         using var rowKeysLease = scratch.Rent<UInt128>(length: (rows.Length + instances.Length));
@@ -258,7 +280,7 @@ public sealed class SdfFieldGraph {
             finalOf[rows[index].Source] = index;
         }
         for (var index = 0; (index < instances.Length); index++) {
-            rowKeys[(rows.Length + index)] = PlacementKey(content: instanceKeys[index], instance: instances[index], words: words);
+            rowKeys[(rows.Length + index)] = PlacementKey(content: instanceKeys[index], instance: instances[index], joinsPrevious: JoinsPrevious(at: index, instances: instances), words: words);
         }
 
         words.Clear();
@@ -360,7 +382,7 @@ public sealed class SdfFieldGraph {
         }
         if (startCount < 2) { return 0; }
 
-        using var segmentsLease = scratch.Rent<(int First, int End, int Material, UInt128 Key)>(length: startCount);
+        using var segmentsLease = scratch.Rent<(int First, int End, int Material, UInt128 Order)>(length: startCount);
         using var keysLease = scratch.Rent<UInt128>(length: length);
         var segments = segmentsLease.Span;
         var keys = keysLease.Span;
@@ -369,13 +391,15 @@ public sealed class SdfFieldGraph {
             var segmentStart = starts[index];
             var segmentEnd = (((index + 1) < startCount) ? starts[(index + 1)] : end);
             var segmentKeys = keys[..(segmentEnd - segmentStart)];
+            var material = UnionMaterial(first: segmentStart, end: segmentEnd, rows: rows);
 
             for (var at = segmentStart; (at < segmentEnd); at++) { segmentKeys[(at - segmentStart)] = rows[at].Key; }
-
-            var key = SdfStructuralKey.Of(immediate: 0u, kind: SegmentKind, operands: segmentKeys, type: 0u, words: []);
-
-            _ = nodes.Intern(key: key, make: static (_, _) => SegmentNode, state: 0);
-            segments[index] = (segmentStart, segmentEnd, UnionMaterial(first: segmentStart, end: segmentEnd, rows: rows), key);
+            _ = nodes.Intern(key: SdfStructuralKey.Of(immediate: 0u, kind: SegmentKind, operands: segmentKeys, type: 0u, words: []), make: static (_, _) => SegmentNode, state: 0);
+            // Only a segment that may move sorts, by its rows' order keys.
+            if (material >= 0) {
+                for (var at = segmentStart; (at < segmentEnd); at++) { segmentKeys[(at - segmentStart)] = rows[at].Order; }
+            }
+            segments[index] = (segmentStart, segmentEnd, material, ((material >= 0) ? SdfStructuralKey.Of(immediate: 0u, kind: SegmentKind, operands: segmentKeys, type: 0u, words: []) : default));
         }
 
         var moved = 0;
@@ -393,7 +417,7 @@ public sealed class SdfFieldGraph {
                 var held = heldLease.Span;
                 var heldCount = 0;
 
-                for (var index = 0; (index < order.Length); index++) { order[index] = (segments[(run + index)].Key, (run + index)); }
+                for (var index = 0; (index < order.Length); index++) { order[index] = (segments[(run + index)].Order, (run + index)); }
                 order.Sort(comparer: default(ItemThenIndexOrder<UInt128>));
                 for (var index = 0; (index < order.Length); index++) {
                     var segment = segments[order[index].Index];
@@ -432,55 +456,130 @@ public sealed class SdfFieldGraph {
         return material;
     }
 
+    // Whether the instance at a scheduled index bakes with the one before it: both are members of one bake union.
+    private static bool JoinsPrevious(ReadOnlySpan<SdfInstanceRange> instances, int at) =>
+        ((at > 0) && (instances[at].BakeUnion >= 0) && !instances[at].IsDynamic && (instances[at].BakeUnion == instances[(at - 1)].BakeUnion));
+
+    // Whether two instances commute in the running field (the type's summary): each may move and composes as a hard union,
+    // and both hold one material, the same, reading no binding. The one test every bake-union order asks.
+    private static bool Commute(in Member left, in Member right) =>
+        (left.Movable && right.Movable && left.Composes && right.Composes && (left.Material >= 0) && (left.Material == right.Material) && !left.Bound && !right.Bound);
+
+    // Gathers each bake union whose members stand around instances of no union (SdfProgramBuilder.BeginInstance's apart):
+    // walking the apart instances from the last, each moves past the later members it commutes with, one at a time, and
+    // stops at a member it does not commute with, at another apart instance or past the union's last member. The members
+    // it passed then stand beside the earlier ones and bake with them; one it could not pass stays split from them. The
+    // relative order of the apart instances never changes, and no instance passes one it does not commute with. Returns
+    // how many apart instances moved.
+    private static int GatherUnions(Span<Row> rows, Span<SdfInstanceRange> instances, Span<int> sourceOf, SdfAppearance appearance) {
+        var moved = 0;
+        var scratch = ScratchContext.OfThread;
+
+        for (var first = 0; (first < instances.Length);) {
+            var union = instances[first].BakeUnion;
+
+            if ((union < 0) || instances[first].IsDynamic) {
+                first++;
+                continue;
+            }
+
+            // The span: from the union's first member through its last, over instances of the union or of none whose rows
+            // stand edge to edge, as the builder emits them.
+            var last = first;
+            var apart = false;
+
+            for (var at = (first + 1); (at < instances.Length) && (instances[at].First == instances[(at - 1)].End) && ((instances[at].BakeUnion == union) || (instances[at].BakeUnion < 0)); at++) {
+                if (instances[at].BakeUnion == union) {
+                    last = at;
+                } else {
+                    apart = true;
+                }
+            }
+
+            var count = ((last - first) + 1);
+
+            if (apart && (count > 2)) {
+                using var membersLease = scratch.Rent<Member>(length: count);
+                using var orderLease = scratch.Rent<int>(length: count);
+                var members = membersLease.Span;
+                var order = orderLease.Span;
+                var gathered = 0;
+
+                for (var index = 0; (index < count); index++) {
+                    members[index] = MemberOf(appearance: appearance, instance: instances[(first + index)], rows: rows);
+                    order[index] = index;
+                }
+                for (var place = (count - 1); (place >= 0); place--) {
+                    var held = order[place];
+
+                    if (instances[(first + held)].BakeUnion >= 0) { continue; }
+
+                    var at = place;
+
+                    while (((at + 1) < count) && (instances[(first + order[(at + 1)])].BakeUnion == union) && Commute(left: members[held], right: members[order[(at + 1)]])) {
+                        order[at] = order[(at + 1)];
+                        at++;
+                    }
+                    order[at] = held;
+                    if (at != place) { gathered++; }
+                }
+                if (gathered > 0) {
+                    Permute(first: first, instanceKeys: [], instances: instances, order: order, rows: rows, sourceOf: sourceOf);
+                    moved += gathered;
+                }
+            }
+            first = (last + 1);
+        }
+        return moved;
+    }
+
     // Orders a bake union's members by key where they commute (the type's summary), keeping each place's own facts at the
-    // place. A union of one member, a dynamic one, one whose members do not all compose as hard unions, or whose shapes
-    // are glass or differ in casting a shadow, which the bake's grouping reads, keeps its order.
-    private static int OrderMembers(Span<Row> rows, Span<SdfInstanceRange> instances, UInt128[] instanceKeys, Span<int> instanceMap, int first, int end, SdfAppearance appearance) {
+    // place. A union of one member, or one whose members do not all compose as hard unions or differ in casting a
+    // shadow, which the bake's grouping reads, keeps its order.
+    private static int OrderMembers(Span<Row> rows, Span<SdfInstanceRange> instances, Span<UInt128> instanceKeys, Span<int> sourceOf, int first, int end, SdfAppearance appearance, ScratchList<uint> words) {
         var count = (end - first);
 
         if ((count < 2) || (count > MostOrderedMembers)) { return 0; }
 
         var scratch = ScratchContext.OfThread;
         using var membersLease = scratch.Rent<Member>(length: count);
+        using var orderKeysLease = scratch.Rent<UInt128>(length: count);
         var members = membersLease.Span;
+        var orderKeys = orderKeysLease.Span;
 
         for (var index = 0; (index < count); index++) {
             var instance = instances[(first + index)];
 
-            if (instance.IsDynamic || !instance.Active || (instance.Displacement is not null) || (instance.Operands.Count > 0) ||
-                ((index > 0) && (instances[(first + index - 1)].End != instance.First))) {
-                return 0;
-            }
+            if ((index > 0) && (instances[(first + index - 1)].End != instance.First)) { return 0; }
             members[index] = MemberOf(appearance: appearance, instance: instance, rows: rows);
-            if (!members[index].Composes || (members[index].Shadowless != members[0].Shadowless)) { return 0; }
+            if (!members[index].Movable || !members[index].Composes || (members[index].Shadowless != members[0].Shadowless)) { return 0; }
+        }
+        for (var index = 0; (index < count); index++) {
+            orderKeys[index] = InstanceKeyOf(instance: instances[(first + index)], order: true, rows: rows, words: words);
         }
 
         // Row m of `before` holds the earlier members m does not commute with, and row m of `after` the later ones: the
         // order those pairs fix, one bit a pair.
-        var words = BitWords.WordsFor(members: count);
-        using var beforeLease = scratch.Rent<ulong>(length: (count * words));
-        using var afterLease = scratch.Rent<ulong>(length: (count * words));
+        var bits = BitWords.WordsFor(members: count);
+        using var beforeLease = scratch.Rent<ulong>(length: (count * bits));
+        using var afterLease = scratch.Rent<ulong>(length: (count * bits));
         var before = beforeLease.Span;
         var after = afterLease.Span;
 
         for (var left = 0; (left < count); left++) {
             for (var right = (left + 1); (right < count); right++) {
-                var a = members[left];
-                var b = members[right];
-                var commute = (((a.Material >= 0) && (a.Material == b.Material) && !a.Bound && !b.Bound) ||
-                    Disjoint(left: instances[(first + left)], right: instances[(first + right)]));
-
-                if (commute) { continue; }
-                BitWords.Add(index: left, words: before.Slice(start: (right * words), length: words));
-                BitWords.Add(index: right, words: after.Slice(start: (left * words), length: words));
+                if (Commute(left: members[left], right: members[right])) { continue; }
+                BitWords.Add(index: left, words: before.Slice(start: (right * bits), length: bits));
+                BitWords.Add(index: right, words: after.Slice(start: (left * bits), length: bits));
             }
         }
 
-        // The least linearization, by key, of the order the members' non-commuting pairs fix: each step places the least
-        // ready member, one not yet placed that no unplaced earlier member blocks. Placing a member can ready only the later
-        // members it blocked, so the ready set is kept by mask rather than recounted.
-        using var unplacedLease = scratch.Rent<ulong>(length: words);
-        using var readyLease = scratch.Rent<ulong>(length: words);
+        // The least linearization, by order key, of the order the members' non-commuting pairs fix: each step places the
+        // least ready member, one not yet placed that no unplaced earlier member blocks. Placing a member can ready only the
+        // later members it blocked, so the ready set is kept by mask rather than recounted. Two ready members commute, so
+        // they hold one material, and their order keys rank them alike in every copy.
+        using var unplacedLease = scratch.Rent<ulong>(length: bits);
+        using var readyLease = scratch.Rent<ulong>(length: bits);
         using var orderLease = scratch.Rent<int>(length: count);
         var unplaced = unplacedLease.Span;
         var ready = readyLease.Span;
@@ -488,19 +587,19 @@ public sealed class SdfFieldGraph {
 
         BitWords.AddRun(count: count, start: 0, words: unplaced);
         for (var member = 0; (member < count); member++) {
-            if (!BitWords.Intersects(left: before.Slice(start: (member * words), length: words), right: unplaced)) { BitWords.Add(index: member, words: ready); }
+            if (!BitWords.Intersects(left: before.Slice(start: (member * bits), length: bits), right: unplaced)) { BitWords.Add(index: member, words: ready); }
         }
         for (var step = 0; (step < count); step++) {
             var best = -1;
 
             foreach (var candidate in BitWords.Members(words: ready)) {
-                if ((best < 0) || (instanceKeys[(first + candidate)] < instanceKeys[(first + best)])) { best = candidate; }
+                if ((best < 0) || (orderKeys[candidate] < orderKeys[best])) { best = candidate; }
             }
             order[step] = best;
             BitWords.Remove(index: best, words: unplaced);
             BitWords.Remove(index: best, words: ready);
-            foreach (var later in BitWords.Members(words: after.Slice(start: (best * words), length: words))) {
-                if (BitWords.Contains(index: later, words: unplaced) && !BitWords.Intersects(left: before.Slice(start: (later * words), length: words), right: unplaced)) {
+            foreach (var later in BitWords.Members(words: after.Slice(start: (best * bits), length: bits))) {
+                if (BitWords.Contains(index: later, words: unplaced) && !BitWords.Intersects(left: before.Slice(start: (later * bits), length: bits), right: unplaced)) {
                     BitWords.Add(index: later, words: ready);
                 }
             }
@@ -511,17 +610,25 @@ public sealed class SdfFieldGraph {
         for (var index = 0; (index < count); index++) {
             if (order[index] != index) { moved++; }
         }
-        if (moved == 0) { return 0; }
+        if (moved > 0) { Permute(first: first, instanceKeys: instanceKeys, instances: instances, order: order, rows: rows, sourceOf: sourceOf); }
+        return moved;
+    }
 
+    // Reorders the edge-to-edge instances from `first` on: place p takes the instance order[p] held, with its rows, its
+    // union, its content key (when `instanceKeys` is not empty) and its emission index (`sourceOf`), and keeps the place's
+    // own facts, its object join and its part key, which name places rather than contents.
+    private static void Permute(Span<Row> rows, Span<SdfInstanceRange> instances, Span<UInt128> instanceKeys, Span<int> sourceOf, int first, ReadOnlySpan<int> order) {
+        var scratch = ScratchContext.OfThread;
+        var count = order.Length;
         var start = instances[first].First;
-        using var blockLease = scratch.Rent<Row>(length: (instances[(end - 1)].End - start));
+        using var blockLease = scratch.Rent<Row>(length: (instances[(first + count - 1)].End - start));
         using var rangesLease = scratch.Rent<SdfInstanceRange>(length: count);
         using var keysLease = scratch.Rent<UInt128>(length: count);
-        using var placeOfLease = scratch.Rent<int>(length: count);
+        using var sourcesLease = scratch.Rent<int>(length: count);
         var block = blockLease.Span;
         var ranges = rangesLease.Span;
         var keys = keysLease.Span;
-        var placeOf = placeOfLease.Span;
+        var sources = sourcesLease.Span;
         var filled = 0;
 
         for (var place = 0; (place < count); place++) {
@@ -529,23 +636,16 @@ public sealed class SdfFieldGraph {
             var at = instances[(first + place)];
             var length = (held.End - held.First);
 
-            ranges[place] = (held with { BakesWithPrevious = at.BakesWithPrevious, End = (start + filled + length), First = (start + filled), JoinsPreviousObject = at.JoinsPreviousObject, Part = at.Part });
-            keys[place] = instanceKeys[(first + order[place])];
-            placeOf[order[place]] = place;
+            ranges[place] = (held with { End = (start + filled + length), First = (start + filled), JoinsPreviousObject = at.JoinsPreviousObject, Part = at.Part });
+            if (!instanceKeys.IsEmpty) { keys[place] = instanceKeys[(first + order[place])]; }
+            sources[place] = sourceOf[(first + order[place])];
             rows[held.First..held.End].CopyTo(destination: block[filled..]);
             filled += length;
         }
         block[..filled].CopyTo(destination: rows[start..]);
-        for (var place = 0; (place < count); place++) {
-            instances[(first + place)] = ranges[place];
-            instanceKeys[(first + place)] = keys[place];
-        }
-        for (var index = 0; (index < instanceMap.Length); index++) {
-            var held = (instanceMap[index] - first);
-
-            if ((held >= 0) && (held < count)) { instanceMap[index] = (first + placeOf[held]); }
-        }
-        return moved;
+        ranges.CopyTo(destination: instances[first..]);
+        sources.CopyTo(destination: sourceOf[first..]);
+        if (!instanceKeys.IsEmpty) { keys.CopyTo(destination: instanceKeys[first..]); }
     }
 
     // What a bake-union member is for its order. It composes as a hard union when it opens with a reset point and every
@@ -586,23 +686,18 @@ public sealed class SdfFieldGraph {
             if ((at == instance.First) || ((depth == 0) && (SdfOpRoles.Of(op: instruction.Op) is not (SdfOpRole.Point or SdfOpRole.Lattice)))) { return default; }
         }
         if ((instance.First == instance.End) || (rows[instance.First].Instruction.Op != SdfOp.ResetPoint) || (material == -2)) { return default; }
-        return new Member(Bound: bound, Composes: true, Material: material, Shadowless: shadowless);
+        return new Member(
+            Bound: bound,
+            Composes: true,
+            Material: material,
+            Movable: (!instance.IsDynamic && instance.Active && (instance.Displacement is null) && (instance.Operands.Count == 0)),
+            Shadowless: shadowless
+        );
     }
 
-    // Whether two static instances' bound spheres are disjoint, so no point of either's surface lies on the other's: the
-    // squared distance against the squared radius sum, which takes no root. The square of a float sum is exact in double,
-    // so the comparison is exact against the squared distance; a negative sum (which no distance can fail to exceed) is
-    // disjoint outright.
-    private static bool Disjoint(in SdfInstanceRange left, in SdfInstanceRange right) {
-        if (!float.IsFinite(f: left.Radius) || !float.IsFinite(f: right.Radius)) { return false; }
-
-        var reach = (left.Radius + right.Radius);
-
-        return ((reach < 0f) || (Vector3.DistanceSquared(value1: left.Center, value2: right.Center) > (((double)reach) * reach)));
-    }
-
-    // The key of an instance's content: every fact of its range but its place, and its rows' keys.
-    private static UInt128 InstanceContentKey(SdfInstanceRange instance, ReadOnlySpan<Row> rows, ScratchList<uint> words, SdfInterner<object> nodes) {
+    // The key of an instance's content: every fact of its range but its place, and its rows' keys, or with `order` their
+    // order keys (Row.Order), which the bake-union order sorts by.
+    private static UInt128 InstanceKeyOf(SdfInstanceRange instance, ReadOnlySpan<Row> rows, ScratchList<uint> words, bool order) {
         words.Clear();
         words.Add(item: (instance.IsDynamic ? 1u : 0u) | (instance.Active ? 2u : 0u) | (instance.BakesSeparately ? 4u : 0u) | (instance.BoundInSlotFrame ? 8u : 0u) |
             (instance.RestPoseSkin ? 16u : 0u) | (instance.Fitted ? 32u : 0u) | ((instance.Displacement is not null) ? 64u : 0u) | ((instance.Box is not null) ? 128u : 0u) |
@@ -638,20 +733,18 @@ public sealed class SdfFieldGraph {
         using var keysLease = ScratchContext.OfThread.Rent<UInt128>(length: (Math.Clamp(value: instance.End, min: first, max: rows.Length) - first));
         var keys = keysLease.Span;
 
-        for (var index = 0; (index < keys.Length); index++) { keys[index] = rows[(first + index)].Key; }
+        for (var index = 0; (index < keys.Length); index++) { keys[index] = (order ? rows[(first + index)].Order : rows[(first + index)].Key); }
 
-        var key = SdfStructuralKey.Of(immediate: 0u, kind: InstanceKind, operands: keys, type: 0u, words: words.Span);
-
-        _ = nodes.Intern(key: key, make: static (_, _) => InstanceNode, state: 0);
-        return key;
+        return SdfStructuralKey.Of(immediate: 0u, kind: InstanceKind, operands: keys, type: 0u, words: words.Span);
     }
 
-    // The key of an instance at its place: its content's key with its range and its place-keyed facts.
-    private static UInt128 PlacementKey(UInt128 content, SdfInstanceRange instance, ScratchList<uint> words) {
+    // The key of an instance at its place: its content's key with its range and its place-keyed facts, its union named
+    // only by whether it bakes with the instance before it, since a union's ordinal is its emitter's numbering.
+    private static UInt128 PlacementKey(UInt128 content, SdfInstanceRange instance, bool joinsPrevious, ScratchList<uint> words) {
         words.Clear();
         words.Add(item: ((uint)instance.First));
         words.Add(item: ((uint)instance.End));
-        words.Add(item: (instance.BakesWithPrevious ? 1u : 0u) | (instance.JoinsPreviousObject ? 2u : 0u));
+        words.Add(item: (joinsPrevious ? 1u : 0u) | (instance.JoinsPreviousObject ? 2u : 0u));
         words.Add(item: ((uint)instance.Part));
         words.Add(item: ((uint)(instance.Part >> 32)));
         return SdfStructuralKey.Of(immediate: 0u, kind: PlacementKind, operands: [content], type: 0u, words: words.Span);
@@ -704,8 +797,9 @@ public sealed class SdfFieldGraph {
         }
 
         // A row's key: its every lane with the side-table values it reads, and a sampled field by the order this
-        // emission first names it in, which names it by place.
-        public UInt128 KeyOf(Row row, ScratchList<uint> words) {
+        // emission first names it in, which names it by place; and its order key (Row.Order), the same words with a
+        // shape's material id cleared.
+        public (UInt128 Key, UInt128 Order) KeyOf(Row row, ScratchList<uint> words) {
             var instruction = new SdfInstructionWords(instruction: row.Instruction);
 
             words.Clear();
@@ -743,7 +837,15 @@ public sealed class SdfFieldGraph {
                 }
                 words.Add(item: ((uint)ordinal));
             }
-            return SdfStructuralKey.Of(immediate: 0u, kind: RowKind, operands: [], type: 0u, words: words.Span);
+
+            var key = SdfStructuralKey.Of(immediate: 0u, kind: RowKind, operands: [], type: 0u, words: words.Span);
+
+            if ((row.Instruction.Op != SdfOp.ShapeBlend) || (row.Instruction.Material == 0u)) { return (key, key); }
+            // The instruction's words lead the key's words, so the cleared instruction overwrites them in place.
+            var cleared = new SdfInstructionWords(instruction: (row.Instruction with { Material = 0u }));
+
+            MemoryMarshal.Cast<SdfInstructionWords, uint>(span: new ReadOnlySpan<SdfInstructionWords>(reference: in cleared)).CopyTo(destination: words.Span);
+            return (key, SdfStructuralKey.Of(immediate: 0u, kind: RowKind, operands: [], type: 0u, words: words.Span));
         }
 
         public readonly (int InstructionIndex, Vector2[] Vertices)[] Polygons(ReadOnlySpan<int> finalOf) =>

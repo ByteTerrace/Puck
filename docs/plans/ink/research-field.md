@@ -310,7 +310,7 @@ The bake writes distance and material alongside the slot or gradient.
 **A draw is not an object.** An identity comparison is the obvious way to find
 object boundaries, and the record's identity is the draw's ordinal. Two rules
 break the equation of draw and object. A static creation bakes as one group
-whatever its shape count (`SdfInstanceRange.BakesWithPrevious`), so its parts
+whatever its shape count (`SdfInstanceRange.BakeUnion`), so its parts
 share a draw. And a large static mesh is cut into chunks along a grid whose
 cell starts at `SdfMeshChunks.Side` metres, each chunk a draw of its own, so
 one terrain sector is up to `SdfMeshChunks.MostChunks` draws. A detector

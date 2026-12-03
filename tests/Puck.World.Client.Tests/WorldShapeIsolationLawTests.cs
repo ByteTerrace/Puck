@@ -82,6 +82,8 @@ public sealed class WorldShapeIsolationLawTests {
 
         var instances = builder.Build().Instances;
 
-        Assert.Equal(expected: [false, true], actual: instances.Select(selector: static instance => instance.BakesWithPrevious));
+        Assert.Equal(expected: 2, actual: instances.Count);
+        Assert.True(instances[0].BakeUnion >= 0);
+        Assert.Equal(expected: instances[0].BakeUnion, actual: instances[1].BakeUnion);
     }
 }

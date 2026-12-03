@@ -750,22 +750,18 @@ public static partial class WorldPlacementStamper {
                 // The copy's shapes keep their tight instances but bake as one mesh, their union, so two plates that share
                 // a face draw it once rather than fighting over it. A warped shape bakes alone: its scope divides its field
                 // by its warp's bound, so beside an exact neighbour the union's field sags below a distance, and the bake
-                // reads the sag as a sheet it closes into slabs across the neighbour. The union is declared by membership
-                // (a bake union), so where a warped shape stands among the copy's shapes changes no group: the first pass
-                // emits the union's members, the second each warped shape alone.
+                // reads the sag as a sheet it closes into slabs across the neighbour. The shapes are emitted in their
+                // authored order, which decides which material wins where two surfaces tie, each warped shape standing
+                // apart from the union; the field graph moves a warped shape past the later members it commutes with, so
+                // where it stands splits the union only where its order can be seen (SdfFieldGraph).
                 var shapeCount = creation.Shapes!.Count;
                 var union = false;
 
-                for (var step = 0; (step < (2 * shapeCount)); step++) {
-                    var alone = (step >= shapeCount);
-                    var shapeIndex = (step % shapeCount);
+                for (var shapeIndex = 0; (shapeIndex < shapeCount); shapeIndex++) {
                     var shape = creation.Shapes[shapeIndex];
+                    var alone = BakesAlone(shape: shape);
 
-                    if (alone && union) {
-                        _ = builder.EndBakeUnion();
-                        union = false;
-                    }
-                    if (((hiddenOpaque is not null) && hiddenOpaque[shapeIndex]) || (BakesAlone(shape: shape) != alone)) {
+                    if ((hiddenOpaque is not null) && hiddenOpaque[shapeIndex]) {
                         continue;
                     }
                     // A fold's copies leave any shape-local sphere, so a domain-bearing shape keeps the
@@ -790,7 +786,8 @@ public static partial class WorldPlacementStamper {
                         boundCenter: boundCenter,
                         boundRadius: (boundRadius + PlacementBoundMargin),
                         detail: WorldShapeDetail.Of(scale: scale, shape: shape),
-                        box: ((box is { } tight) ? ((tight.Low - margin), (tight.High + margin)) : null)
+                        box: ((box is { } tight) ? ((tight.Low - margin), (tight.High + margin)) : null),
+                        apart: alone
                     );
                     CreationStampEmitter.EmitShapeStamp(
                         builder: builder,

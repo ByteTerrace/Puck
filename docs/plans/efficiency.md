@@ -7,7 +7,8 @@ uses it instead of repeating work. This plan carries that ruling through the
 engine's largest brute-force costs, starting with the mesh bake: a cold bake of
 the debug world made about 1.1 billion field samples and spent another 0.55
 billion walks of the field on four-tap gradient stencils (the bake's done line,
-`samples=` against `taps=`, which counted a gradient sample as five walks).
+`samples-dispatched=` against `taps-dispatched=`, which counted a gradient
+sample as five walks).
 
 ## 1. Gradients from one forward-mode walk
 
@@ -22,13 +23,17 @@ varies along the surface and the dual reads it as a constant) and lane erosion.
 The bake's start line names the program's ops that fall back
 (`stencil-ops=[…]`); with `none`, every gradient sample is one walk.
 
-**Counts.** The done line's `taps=` counts work units:
+**Counts.** The done line's `taps-dispatched=` counts work units:
 `SdfMeshBakeRequest.GradientCost` (two) for a gradient sample, one for any
 other, and a surface row priced at `SdfMeshBakeRequest.SurfaceProbes` gradient
-samples, so a cold bake's `taps` falls by three times its gradient samples
-(`kinds=[…surface:…,crease:…]`). Walks of the field are `samples=` plus four
-for each gradient sample whose program the start line lists ops for; a surface
-row's search takes as many walks as its probes, which `samples=` counts as one.
+samples, so a cold bake's taps fall by three times its gradient samples
+(`kinds=[…surface:…,crease:…]`). Walks of the field are `samples-dispatched=`
+plus four for each gradient sample whose program the start line lists ops for;
+a surface row's search takes as many walks as its probes, which
+`samples-dispatched=` counts as one. Both count what was dispatched, retried
+and retired work included, after the bounds skipped what they could in the
+time their measured rate allowed, so they vary with machine load; `refined=`
+and `merged=` count what landed.
 
 **Readings owed (the lead's quiet window).** A cold bake of the debug world on
 each backend, `puck_world_start` with a fresh `cacheDir`, `paused` and

@@ -204,6 +204,7 @@ public sealed partial class SdfProgramBuilder {
         m_objectKey = 0UL;
         m_bakeUnionMembers = -1;
         m_bakeUnionEnd = 0;
+        m_bakeUnions = 0;
         m_shapeCount = 0;
     }
 
@@ -223,7 +224,7 @@ public sealed partial class SdfProgramBuilder {
     // both sides (SDF_OP_RESET_POINT zeroes parityMaterialDelta).
     private (int InstructionIndex, int ReachPerUnit, SdfOp Op)? m_materialRecolor;
     private bool m_openInstanceActive;
-    private bool m_openInstanceBakesWithPrevious;
+    private int m_openInstanceBakeUnion = -1;
     private float m_openInstanceDetail;
     private (Vector3 Low, Vector3 High)? m_openInstanceBox;
     // The box the open instance's text glyphs span, in the frame their chains ride (world axes, Slot -1, or a dynamic
@@ -352,7 +353,7 @@ public sealed partial class SdfProgramBuilder {
         m_openInstanceFirst = m_instructions.Count;
         m_openInstanceIsDynamic = isDynamic;
         m_openInstanceActive = active;
-        m_openInstanceBakesWithPrevious = false;
+        m_openInstanceBakeUnion = -1;
         m_openInstanceDetail = 0f;
         m_openInstanceBox = null;
         m_openInstanceGlyphs = null;

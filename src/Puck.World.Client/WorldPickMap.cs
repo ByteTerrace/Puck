@@ -23,6 +23,16 @@ public sealed record WorldPickTarget(string? Placement, int? BodyIndex) {
     public ulong? Scatter { get; init; }
     /// <summary>Gets the transform slots reserved by this live stamp registration, or zero for a static placement.</summary>
     public int CreationSlots { get; init; }
+
+    /// <summary>Gets the target's name as a report prints it, in space-separated <c>key=value</c> pairs: the placement
+    /// (with its lattice occurrence after <c>#</c>) or the body, a streamed scatter instance's id, and the creation its
+    /// emission captured; empty for a target that names none of them.</summary>
+    public string Name => string.Join(separator: ' ', values: new[] {
+        ((Placement is { } placement) ? string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"placement={placement}{((Occurrence is { } occurrence) ? $"#{occurrence.ToString(provider: System.Globalization.CultureInfo.InvariantCulture)}" : string.Empty)}") : null),
+        ((BodyIndex is { } body) ? string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"body={body}") : null),
+        ((Scatter is { } scatter) ? string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"scatter={scatter}") : null),
+        ((Prototype is { } prototype) ? $"creation={prototype}" : null),
+    }.Where(predicate: static part => (part is not null)));
 }
 /// <summary>Builds the host lookup alongside program emission and publishes immutable snapshots for delayed GPU
 /// picks. Several SDF ordinals can name one placement, and meshes use their own draw ordinal table.</summary>
@@ -95,6 +105,7 @@ public sealed class WorldPickMapBuilder {
         // The label is formatted when a pick asks for it; a rebuilt emission stores only the palette slot.
         public string? MaterialName(uint identity, int material) => (((Resolve(identity: identity) is WorldPickTarget { Prototype: { } prototype }) && materials.TryGetValue(key: (prototype, material), value: out var slot))
             ? $"{prototype}.palette[{slot}]" : null);
+        public string? Name(uint identity) => ((Resolve(identity: identity) is WorldPickTarget { Name: { Length: > 0 } name }) ? name : null);
         public object? Resolve(uint identity) {
             var source = SdfVisibility.SourceOf(identity: identity);
 

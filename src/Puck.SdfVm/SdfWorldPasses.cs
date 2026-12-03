@@ -73,15 +73,16 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     public bool SamplesReads => true;
 
     /// <summary>Describes every distinct residency this package holds, including views resolved after the host's bake.</summary>
-    /// <param name="radius">The distance in metres within which a bake group counts as near its camera.</param>
-    /// <param name="host">The host residency whose composed source is supplied separately.</param>
-    /// <param name="composition">The host's composed frame source, when wrapped by another source.</param>
-    /// <returns>The residency reports, each beginning with its name and diagnostic identity.</returns>
-    public IReadOnlyList<string> DescribeResidencies(float radius, SdfWorldResidency host, SdfCompositionFrameSource? composition = null) {
+    /// <param name="describe">The description of one residency, its lines in order; called under the package's gate, so
+    /// it must not call back into this package.</param>
+    /// <returns>The residencies' lines, one residency's after another's.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="describe"/> is <see langword="null"/>.</exception>
+    public IReadOnlyList<string> DescribeResidencies(Func<SdfWorldResidency, IEnumerable<string>> describe) {
+        ArgumentNullException.ThrowIfNull(argument: describe);
         lock (m_gate) {
             var lines = new List<string>();
             foreach (var residency in m_residencies.Keys) {
-                lines.AddRange(residency.DescribeResidency(radius, ReferenceEquals(residency, host) ? composition : null));
+                lines.AddRange(collection: describe(arg: residency));
             }
             return lines;
         }

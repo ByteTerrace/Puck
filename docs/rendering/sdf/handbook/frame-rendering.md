@@ -1219,9 +1219,11 @@ while a bake is pending, sampling through the residency's background GPU work
 view. A group is
 the instances one rigid frame moves: every active instance riding one
 dynamic-transform slot, or one static copy, the run of a placement copy's shape
-instances that bake with the first (`SdfInstanceRange.BakesWithPrevious`, which
-a bake union, `SdfProgramBuilder.BeginBakeUnion`, sets on every member after its
-first; the static stamper opens one for a copy's unwarped shapes); the segments
+instances of one bake union (`SdfInstanceRange.BakeUnion`, which
+`SdfProgramBuilder.BeginBakeUnion` numbers; the static stamper opens one for a
+copy's shapes in their authored order, each warped shape standing apart, and the
+field graph moves a warped shape past the later members only where that order
+cannot be observed, so it splits the union otherwise); the segments
 no instance owns form one more group. A job of the background work is one batch
 (`SdfMeshPathBake.TryTake`): `sdf-mesh-bake-mask` writes each lattice's group
 selection into its instance mask words (a run selected as `-(first + 1)`, its

@@ -20,14 +20,19 @@ public static partial class MeshAuditLines {
     public readonly record struct Topology(int Folds, int Flipped, int Slivers, int OpenEdges, int NonManifoldEdges, int Crossings, int Uncovered);
 
     /// <summary>Returns a group's label: the scene's label, the prototype it is an instance of where the scene names
-    /// one, its sealed geometry and whether it was audited posed.</summary>
+    /// one, its keys as the bake's log lines and <c>world.residency groups</c> print them
+    /// (<see cref="SdfMeshBakeGroup.Keys"/>), its tier, and whether it was audited posed.</summary>
     /// <param name="scene">The scene's label for the group.</param>
     /// <param name="prototype">The prototype, or <see langword="null"/>.</param>
-    /// <param name="geometry">The group's sealed geometry hash.</param>
+    /// <param name="group">The sealed group.</param>
     /// <param name="posed">Whether the audit posed the group.</param>
     /// <returns>The label.</returns>
-    public static string Label(string scene, string? prototype, UInt128 geometry, bool posed) =>
-        string.Create(provider: CultureInfo.InvariantCulture, handler: $"{scene}{((prototype is null) ? string.Empty : $" prototype={prototype}")} geometry={geometry:x32}{(posed ? " posed" : string.Empty)}");
+    /// <exception cref="ArgumentNullException"><paramref name="group"/> is <see langword="null"/>.</exception>
+    public static string Label(string scene, string? prototype, SdfMeshBakeGroup group, bool posed) {
+        ArgumentNullException.ThrowIfNull(argument: group);
+
+        return string.Create(provider: CultureInfo.InvariantCulture, handler: $"{scene}{((prototype is null) ? string.Empty : $" prototype={prototype}")} {group.Keys} tier={group.Tier}{(posed ? " posed" : string.Empty)}");
+    }
 
     /// <summary>Returns a measured group's heading line, without its line end.</summary>
     /// <param name="ordinal">The group's ordinal in the audit.</param>

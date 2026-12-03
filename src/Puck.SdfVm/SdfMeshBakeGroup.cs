@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Numerics;
 using Puck.SignedDistance;
 
@@ -10,7 +11,7 @@ namespace Puck.SdfVm;
 /// groups to find their stored meshes and the field each was sampled from.
 /// <para>A dynamic group is the instances riding one slot, in that slot's frame; instances marked
 /// <see cref="SdfInstanceRange.BakesSeparately"/> keep their own group while sharing that frame. A static group is one instance, or the
-/// run of static instances that bake with the first (<see cref="SdfInstanceRange.BakesWithPrevious"/>), in world space; the
+/// run of adjacent static instances of one bake union (<see cref="SdfInstanceRange.BakeUnion"/>), in world space; the
 /// world group (<see cref="IsWorld"/>) is every segment no instance owns.</para>
 /// </summary>
 /// <param name="selector">The dynamic slot the group rides when non-negative; <c>-(index + 1)</c> of its first separate
@@ -420,7 +421,7 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
                     group.Glass &= glass;
                     group.CastsNoShadow &= shadowless;
                 }
-            } else if (instance.BakesWithPrevious && (instance.Displacement is null) && (staticRun is { } run) && !glass && !run.Glass && (shadowless == run.CastsNoShadow) && (run.Displacement is null) && ((-(run.Selector + 1) + run.Instances) == index)) {
+            } else if ((instance.BakeUnion >= 0) && (instance.Displacement is null) && (staticRun is { } run) && !glass && !run.Glass && (shadowless == run.CastsNoShadow) && (run.Displacement is null) && ((-(run.Selector + 1) + run.Instances) == index) && (all[(index - 1)].BakeUnion == instance.BakeUnion)) {
                 group = run;
                 group.Instances++;
                 group.Low = Vector3.Min(value1: group.Low, value2: (instance.Center - new Vector3(value: radius)));
@@ -675,6 +676,75 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
         }
 
         return indices;
+    }
+
+    /// <summary>Gets the group's keys as every report prints them, from the one place they are written: its shape
+    /// (<see cref="Shape"/>), which every tier and pose of the group shares, then its geometry (<see cref="Sealed"/>), the
+    /// key its mesh is stored under, which adds the tier and the poses its operands and skin members stand at.</summary>
+    public string Keys => string.Create(provider: CultureInfo.InvariantCulture, handler: $"shape={Shape:x32} geometry={Sealed.Hash:x32}");
+    /// <summary>Gets the frame inputs the group's geometry reads, comma-separated: <c>poses</c> (a static or world group
+    /// that reads a slot), <c>operands</c> and <c>sampled</c>; <c>none</c> for a group whose geometry reads none.</summary>
+    public string Reads {
+        get {
+            var reads = string.Join(separator: ",", values: new[] {
+                ((!Dynamic && Geometry.ReadsSlots) ? "poses" : null),
+                (Geometry.ReadsOperands ? "operands" : null),
+                (Geometry.ReadsSampled ? "sampled" : null),
+            }.Where(predicate: static read => (read is not null)));
+
+            return ((reads.Length == 0) ? "none" : reads);
+        }
+    }
+
+    /// <summary>Describes the group as <c>world.residency groups</c> lists it: its selector and kind (the world segments, a
+    /// dynamic slot, or a static run of instances), the name its host gives its first instance, its keys
+    /// (<see cref="Keys"/>), tier and rungs, its materials and instructions, the inputs it reads and the facts that
+    /// split it from its neighbours (glass, casting no shadow, displaced, clamped, fitted); then, with
+    /// <paramref name="instructions"/>, one line for each instruction its field holds, in program order
+    /// (<see cref="SdfInstruction.Describe"/>), a shape's material followed by its place among the group's materials and a
+    /// transform into a slot by that slot's offset from the group's own, as its geometry hashes them.</summary>
+    /// <param name="program">The program the group was planned from.</param>
+    /// <param name="name">The host's name for the group's first instance (<see cref="ISdfPickMap.Name"/>), or
+    /// <see langword="null"/> for none.</param>
+    /// <param name="instructions">Whether to list the instructions.</param>
+    /// <param name="output">The text to append to; each line ends with a newline.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="program"/> or <paramref name="output"/> is
+    /// <see langword="null"/>.</exception>
+    public void Describe(SdfProgram program, string? name, bool instructions, System.Text.StringBuilder output) {
+        ArgumentNullException.ThrowIfNull(argument: program);
+        ArgumentNullException.ThrowIfNull(argument: output);
+
+        var indices = InstructionIndices(program: program);
+        var kind = (IsWorld ? "world"
+            : Dynamic ? string.Create(provider: CultureInfo.InvariantCulture, handler: $"dynamic slot={Slot}{((Selector < 0) ? " separate" : string.Empty)}")
+            : string.Create(provider: CultureInfo.InvariantCulture, handler: $"{((Instances > 1) ? "union" : "static")} instances={FirstInstance}+{Instances}"));
+        var facts = string.Concat(values: new[] {
+            (Glass ? " glass" : null),
+            (CastsNoShadow ? " shadowless" : null),
+            ((Displacement is not null) ? " displaced" : null),
+            (Clamped ? " clamped" : null),
+            (Fitted ? " fitted" : null),
+        }.Where(predicate: static fact => (fact is not null)));
+
+        output.Append(provider: CultureInfo.InvariantCulture, handler: $"group={Selector} {kind} {(string.IsNullOrEmpty(value: name) ? "unnamed" : name)} {Keys} tier={Tier} rungs={FinestTier}-{CoarsestTier} materials={MaterialOrder.Length} instructions={indices.Count} reads={Reads}{facts}\n");
+        if (!instructions) { return; }
+
+        var rows = program.Instructions;
+
+        foreach (var index in indices) {
+            var instruction = rows[index];
+
+            output.Append(provider: CultureInfo.InvariantCulture, handler: $"  {index}: {instruction.Describe()}");
+            if ((instruction.Op == SdfOp.ShapeBlend) && (Array.IndexOf(array: MaterialOrder, value: ((int)instruction.Material)) is >= 0 and var place)) {
+                output.Append(provider: CultureInfo.InvariantCulture, handler: $" place={place}");
+            }
+            if ((SdfFieldOps.ResourcesOf(instruction: instruction) & SdfFieldResource.DynamicSlot) != 0) {
+                var slot = ((int)instruction.Data0.X);
+
+                output.Append(value: ((Dynamic && (slot == Slot)) ? " slot=own" : Dynamic ? string.Create(provider: CultureInfo.InvariantCulture, handler: $" slot={(slot - Slot):+0;-0}") : string.Create(provider: CultureInfo.InvariantCulture, handler: $" slot={slot}")));
+            }
+            output.Append(value: '\n');
+        }
     }
 
     // Seals the group: its tier, its operands' poses snapped to that tier's cell, its geometry, its materials, the pose
