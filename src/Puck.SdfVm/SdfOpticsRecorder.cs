@@ -21,12 +21,12 @@ internal sealed class SdfOpticsRecorder : SdfViewRecorder, IRenderGraphPackageRe
 
     private bool m_disposed;
 
-    public SdfOpticsRecorder(RenderGraphPackageRecorderContext context, RenderGraphPackageGroups groups, SdfWorldPasses owner, SdfWorldView view) : base(owner: owner, instance: context.Instance, view: view) {
+    public SdfOpticsRecorder(RenderGraphPackageRecorderContext context, RenderGraphPackageGroups groups, SdfWorldPasses owner, SdfWorldTables tables, SdfWorldView view) : base(owner: owner, instance: context.Instance, view: view) {
         m_context = context;
         m_owner = owner;
         m_kernel = ((context.Part == SdfWorldPackage.Display) ? SdfKernel.Display : (context.Part!.StartsWith(comparisonType: StringComparison.Ordinal, value: "bloom-down-") ? SdfKernel.BloomDown : SdfKernel.BloomUp));
         m_level = ((m_kernel == SdfKernel.Display) ? 0 : int.Parse(context.Part.AsSpan(start: (context.Part.LastIndexOf(value: '-') + 1)), CultureInfo.InvariantCulture));
-        m_sets = new RenderGraphPackageSets(context, groups, view.Residency.Tables!.Pipeline(kernel: m_kernel).GroupLayoutHandles);
+        m_sets = new RenderGraphPackageSets(context, groups, tables.Pipeline(kernel: m_kernel).GroupLayoutHandles);
         m_work = new RenderGraphPackageWorkCounters(context: context, sets: m_sets);
         m_sampler = context.Services.Bindings.CreateSampler(filter: GpuSamplerFilter.Linear);
         for (var slot = 0; (slot < context.InFlightFrames); slot++) {
