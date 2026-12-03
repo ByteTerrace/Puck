@@ -20,14 +20,14 @@
 //
 //   let library = [portalEntry(destination: "garden", document: "garden", title: "THE GARDEN", note: "A sunset plot.")]
 //   let portals = [portalOf(id: "portal-3", x: 0, z: 0, yaw: 180, look: portalStanding(color: "#245F5C"), library: library, route: 0)]
-//   references: portalReferences(library)
-//   destinations: portalDestinations(library)
-//   state { world { portalState(portals: portals) } }
+//   portalsPlaced(portals: portals, library: library)
 //
-// and the portal's placement and creation (`portalPrototypes`, `portalPlacements`). A portal with a library stands its
-// panel (panel.puck) at its right, a console listing the library and, last, MIRROR, so a player points the portal at any
-// entry or at nothing, as a display station browses its catalog; the world adds `portalPanels(portals)` to its panel set.
-// `to: entry` wires a portal to one entry for good, with no panel (a painting on a wall).
+// which writes the library's rows, the portals' creations and placements and their route cells (each piece is also a
+// template or function of its own: `portalReferences`, `portalPrototypes`, `portalState` and so on). A portal with a
+// library stands its panel (panel.puck) at its right, a console listing the library and, last, MIRROR, so a player
+// points the portal at any entry or at nothing, as a display station browses its catalog; the world adds
+// `portalPanels(portals)` to its panel set. `to: entry` wires a portal to one entry for good, with no panel (a painting
+// on a wall).
 //
 // A portal is a row (`portalOf` writes one with its defaults):
 //
@@ -107,7 +107,7 @@ function portalStanding(color, roughness = 0.45, specular = 0.2, post = 0.08, ti
 // A library entry: the destination `destination` names, opening the world document `document` (named from the root
 // document's directory) and setting a traveller down out of the face `arrival` there, with what a panel shows of it.
 // `fallback` is the colour its glass shows past the deepest window inside a window.
-function portalEntry(destination, document, title, note = "", arrival = "arrival/glass", fallback = "#10141B") = {
+function portalEntry(destination, document, title, note = "", arrival = "arrival/glass", fallback = portalFallbackSelf) = {
   destination: destination
   document: document
   counterpart: arrival
@@ -145,14 +145,9 @@ function portalOf(id, x, z, yaw, look, y = 0, site = frameIdentity, parent = nul
 // routes take as their fallback.
 function portalChoice(portal) = ((portal.route == null) ? length(portal.library) : portal.route)
 // Where a portal leads when it boots: its route's entry, or the mirror.
-function portalRouteOf(portal) = first(
-  range(0, length(portal.library)),
-  i => (i == portal.route),
-  i => portal.library[i],
-  portalMirror
-)
+function portalRouteOf(portal) = (portal.route == null) ? portalMirror : portal.library[portal.route]
 // The rings' widths out to ring `k`, and the frame's whole reach past the canvas.
-function portalRingInset(look, k) = reduce(range(0, k), 0, (sum, j) => (sum + look.rings[j].width))
+function portalRingInset(look, k) = sum(map(slice(look.rings, 0, k), ring => ring.width))
 function portalOuter(look) = (portalCanvasHalf[0] + portalRingInset(look, length(look.rings)))
 
 // One ring round the canvas, `width` wide from `inset` past it: two posts from the canvas's foot and a lintel over them,
@@ -196,9 +191,10 @@ template portalRing(label, inset, ring, slot) {
 // A portal's creation, named `label`: face 0, the canvas's rim, names the glass, which shows through the opening carved
 // out of it and stands `look.proud` before the creation's plane; then the look's rings, and the plaque, lettered with
 // `plaque` when it is not null, and the board over its lintel lettered with `title` when that is not null. Its palette is
-// the canvas's black, a row a ring, then the plaque's board, ink and post, then the title's board and ink.
+// the canvas's black, a row a ring, then the plaque's board, ink and post, then the title's board and ink
+// (`portalSlots`).
 template portalCreation(label, look, plaque = null, title = null) {
-  let board = (length(look.rings) + 1)
+  let slots = portalSlots(look)
   let outer = portalOuter(look)
   let titled = portalTitleOf(look)
   behavior {
@@ -239,18 +235,18 @@ template portalCreation(label, look, plaque = null, title = null) {
       y1: 1.4,
       z0: -0.025,
       z1: 0,
-      slot: board
+      slot: slots.board
     )
   }
   // A post plaque: a board on a post a step right of the frame, its face toward the door's front.
   if (plaque != null) and (look.plaque == "post") {
     shape Box "plaque-post" {
-      material: (board + 2)
+      material: slots.post
       position [portalPostX(look), 0.5, 0.015]
       scale [0.035, 0.5, 0.035]
     }
     shape Box "plaque" {
-      material: board
+      material: slots.board
       position [portalPostX(look), 1.3, 0]
       scale [0.5, 0.3, 0.015]
     }
@@ -266,11 +262,14 @@ template portalCreation(label, look, plaque = null, title = null) {
       y1: (portalHead(look) + portalTitleBoardHeight(titled)),
       z0: (0 - portalOuterRing(look).front),
       z1: portalOuterRing(look).back,
-      slot: (board + 3)
+      slot: slots.titleBoard
     )
   }
   textRuns: concat(portalPlaqueRuns(look, plaque), portalTitleRuns(look, title))
 }
+// The palette slots of a portal creation's rows past its rings.
+function portalSlots(look) = let board = length(look.rings) + 1 in
+{ board: board, ink: board + 1, post: board + 2, titleBoard: board + 3, titleInk: board + 4 }
 // The frame's outer ring, and the height of its head (the top of the outer lintel) over the creation's foot.
 function portalOuterRing(look) = look.rings[(length(look.rings) - 1)]
 function portalHead(look) = ((portalCanvasCentre + portalCanvasHalf[1]) + portalRingInset(look, length(look.rings)))
@@ -290,7 +289,7 @@ function portalTitleRuns(look, title) = ((title == null) ? [] : [
     emHeight: portalTitleOf(look).em
     depth: 0.004
     mode: "emboss"
-    material: (length(look.rings) + 5)
+    material: portalSlots(look).titleInk
     align: "center"
     anchor: "capMiddle"
     maxWidth: (2 * (portalOuter(look) - portalTitleOf(look).em))
@@ -315,7 +314,7 @@ function portalRun(text, at, em, depth, look, width) = {
   emHeight: em
   depth: depth
   mode: "emboss"
-  material: (length(look.rings) + 2)
+  material: portalSlots(look).ink
   align: "center"
   maxWidth: width
 }
@@ -376,13 +375,30 @@ function portalRoutes(portal) = (portal.panel ? {
 // `portalRoute-<id>`, holding the entry it starts on, so every set of portals a world places declares its own.
 template portalState(portals) {
   for portal in filter(portals, portal => (portal.panel != true)) {
-    row {
-      name: $"portalRoute-{portal.id}"
-      kind: Int
-      value: portalChoice(portal)
+    slot $"portalRoute-{portal.id}" = portalChoice(portal)
+  }
+}
+
+// A world's portals whole: the creations, placements and route cells of `portals`, and the `references` and
+// `destinations` of the `library` they lead into (by default the entries the portals themselves name). A world with
+// panels or rows of its own beside them writes those in its own sections, which compose with these.
+template portalsPlaced(portals, library = portalLibraryOf(portals)) {
+  references: portalReferences(library)
+  destinations: portalDestinations(library)
+  prototypes {
+    portalPrototypes(portals: portals)
+  }
+  placements {
+    portalPlacements(portals: portals)
+  }
+  state {
+    world {
+      portalState(portals: portals)
     }
   }
 }
+// Every entry `portals` may lead to, once each, in the portals' order.
+function portalLibraryOf(portals) = distinct(flatMap(portals, portal => portal.library))
 
 // A library's `references` and `destinations` rows: an entry's `document` opened as the destination its `destination`
 // names, persisted and global, so every portal routed to it opens the one world.
