@@ -363,7 +363,7 @@ public sealed partial class SdfWorldTables {
             return;
         }
 
-        // The first six of the nine float4 rows frame/sdf-screen-mapping.hlsli reads as ScreenMappingData: the warp's u and
+        // The first six of the ten float4 rows frame/sdf-screen-mapping.hlsli reads as ScreenMappingData: the warp's u and
         // v rows (coefficients of u, v and 1, then the face distance one warped unit spans), the image map's u and v rows
         // (coefficients, then whether the screen is mapped and whether it letterboxes), the crop (left, top, right,
         // bottom), and the crop inset by half a source pixel, which every sample is clamped to; then the seventh row's

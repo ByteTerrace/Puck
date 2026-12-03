@@ -16,7 +16,8 @@ namespace Puck.SdfVm;
 /// (<see cref="SdfMeshBakeReport"/>), which words, counts and writes what the bake says about itself and so changes no
 /// mesh, however its text or counters change; at the GPU region and its owed
 /// runs and bake-input transport, which allocate and carry a table's words rather than choose them, as the driver does; at
-/// host waits and work counters, which pace when the bake's work runs and count it, never what it makes; at
+/// host waits, measured GPU rates and work counters, which pace when and how much of the bake's work runs and count it,
+/// never what it makes; at
 /// memory accounting and storage (the process memory account and the machine's free memory, which pace when a group is
 /// admitted to hold its final lattice, never what it meshes, and the allocators and owned buffers that hold the words the
 /// bake's own code writes and reads), as the runtime's arrays are; at the kernels' interfaces and
@@ -82,6 +83,9 @@ public sealed class SdfMeshBakeClosure {
         "Puck.Abstractions.Waiting.WaitRecord",
         "Puck.Hosting.HostMemory",
         "Puck.Hosting.Jobs.MemoryAccount",
+        // A measured GPU rate prices whether a lattice's bounds pay for the sampling they skip (SdfMeshPathBake.SampleRate);
+        // a bound skips only blocks the surface cannot reach, so the rate decides the work, never the mesh.
+        "Puck.SdfVm.SdfGpuWorkRate",
         "Puck.SdfVm.SdfKernelInterfaces",
         "Puck.SdfVm.SdfMesh/Payload",
         "Puck.SdfVm.SdfMesh/Restorable",

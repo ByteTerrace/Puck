@@ -36,9 +36,12 @@ public sealed partial class SdfWorldPassesLawTests {
         }, building: () => rig.Selected.MeshIrradiance.HostWorking,
             reason: () => $"the history fill never ended: {rig.Selected.MeshIrradiance.Describe()}");
 
-        // The frame the fill ends moves the revision once, so the view settles with the final corrected probes, and then
-        // stands with the revision where it is.
+        // The first publication after the fill's worker goes idle carries the final corrected probes and moves the revision
+        // once (SdfMeshIrradiance's flush of a held publication), so the view settles with them, and then stands with the
+        // revision where it is. The loop above stops as soon as the worker is idle, which is usually before the frame that
+        // publishes.
         Assert.True(condition: (running > 0), userMessage: "the fill had ended before the law began");
+        if (tables.MeshIrradianceRevision == before) { rig.Produce(); }
         Assert.Equal(expected: (before + 1), actual: tables.MeshIrradianceRevision);
         Assert.False(condition: rig.Stood());
         rig.StandConverged();

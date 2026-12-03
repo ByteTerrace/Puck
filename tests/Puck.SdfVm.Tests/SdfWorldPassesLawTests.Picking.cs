@@ -10,9 +10,8 @@ using Xunit;
 namespace Puck.SdfVm.Tests;
 
 public sealed partial class SdfWorldPassesLawTests {
-    // A pick copies a record's first four words, an inspector its first six, through its normal.
-    private const int PickRecordBytes = 16;
-    private const int SurfaceRecordBytes = 24;
+    // A pick and an inspector both copy a record's first six words, through its normal (SdfWorldPickReadback).
+    private const int RecordBytes = 24;
 
     [Fact]
     public void PickingCopiesOnePixelOnlyOnDemandAndWaitsForCompletion() {
@@ -30,15 +29,15 @@ public sealed partial class SdfWorldPassesLawTests {
         var reads = 0;
 
         gpu.OnBufferCopy = (offset, bytes) => {
-            if (bytes == PickRecordBytes) {
+            if (bytes == RecordBytes) {
                 Assert.Equal(actual: offset, expected: (((24UL * 32) + 8) * SdfWorldPackage.VisibilityRecordByteLength));
                 copies++;
             }
         };
-        // The pick's readback is told by its name: the world's shadows read back a timestamp pair of the same length.
+        // The pick's readback is told by its name, not its length.
         gpu.WriteReadback = (name, bytes) => {
             if (name.Detail == "pick") {
-                Assert.Equal(expected: PickRecordBytes, actual: bytes.Length);
+                Assert.Equal(expected: RecordBytes, actual: bytes.Length);
                 BinaryPrimitives.WriteInt32LittleEndian(destination: bytes[8..], value: 173);
                 reads++;
             }
@@ -134,9 +133,9 @@ public sealed partial class SdfWorldPassesLawTests {
             reason: () => view.NotReadyReason, wait: view.Residency.WaitPipelineBuilds);
         var copies = new List<ulong>();
 
-        gpu.OnBufferCopy = (_, bytes) => { if (bytes is PickRecordBytes or SurfaceRecordBytes) { copies.Add(item: bytes); } };
-        gpu.WriteReadback = (_, bytes) => {
-            if (bytes.Length != SurfaceRecordBytes) { return; }
+        gpu.OnBufferCopy = (_, bytes) => { if (bytes == RecordBytes) { copies.Add(item: bytes); } };
+        gpu.WriteReadback = (name, bytes) => {
+            if (name.Detail != "pick") { return; }
             BinaryPrimitives.WriteSingleLittleEndian(destination: bytes, value: 4);
             BinaryPrimitives.WriteUInt32LittleEndian(destination: bytes[4..], value: SdfVisibility.IdentityOf(kind: SdfVisibilityKind.Mesh, source: 0));
             BinaryPrimitives.WriteUInt32LittleEndian(destination: bytes[20..], value: 32767);
@@ -158,19 +157,19 @@ public sealed partial class SdfWorldPassesLawTests {
         _ = view.Produce(context: in context);
         var result = picker.Result!.Value;
 
-        Assert.Equal(actual: copies, expected: new ulong[] { SurfaceRecordBytes });
+        Assert.Equal(actual: copies, expected: new ulong[] { RecordBytes });
         Assert.Equal(expected: captured, actual: result.Sample!.Value.Camera);
         Assert.Equal(expected: Vector3.UnitX, actual: result.Normal);
         var tangent = captured.TanHalfFieldOfView;
         var direction = Vector3.Normalize(value: ((captured.Forward + ((tangent / 32) * captured.Right)) - ((tangent / 32) * captured.Up)));
 
         Assert.True(condition: (Vector3.Distance(value1: (captured.Position + (4 * direction)), value2: result.Point!.Value) < 0.00001f));
-        // Ordinary hover switches back to the small copy even at the same coordinate.
+        // Ordinary hover copies the same record but answers without the inspector's camera or normal.
         _ = picker.Demand(x: 0.5f, y: 0.5f);
         _ = view.Produce(context: in context);
         ((FakeGpuDevice.Fence)gpu.LastSubmittedFence!).Completed = true;
         _ = view.Produce(context: in context);
-        Assert.Equal(actual: copies, expected: new ulong[] { SurfaceRecordBytes, PickRecordBytes });
+        Assert.Equal(actual: copies, expected: new ulong[] { RecordBytes, RecordBytes });
         Assert.Null(@object: picker.Result!.Value.Sample);
         Assert.Equal(expected: Vector3.Zero, actual: picker.Result.Value.Normal);
         _ = picker.Demand(surface: true, x: 0.5f, y: 0.5f);
@@ -205,7 +204,7 @@ public sealed partial class SdfWorldPassesLawTests {
         var picker = view.Passes.PickerOf(instance: SdfTestView.Instance);
 
         gpu.OnBufferCopy = (offset, bytes) => {
-            if (bytes == PickRecordBytes) {
+            if (bytes == RecordBytes) {
                 var pixel = (offset / SdfWorldPackage.VisibilityRecordByteLength);
 
                 copied.Add(item: (((uint)(pixel % Extent)), ((uint)(pixel / Extent))));

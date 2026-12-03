@@ -201,18 +201,20 @@ public sealed partial class SdfWorldResidency {
         // cores idle while the interpreter shades. Unused declarations, which only warm the cache, start once no active
         // program's build is queued or pending; demand is reconsidered meanwhile, so a declaration the camera turns to
         // joins the active set.
-        if (changed && m_shadeBuilds.Values.Any(e => !e.Started)) {
-            var visible = m_tables!.VisibleShadePrograms(frame);
-            int Priority(ShadeBuild entry) => visible.Contains(entry.Request.Programs[0].Identity) ? 0 : m_shadeActiveIdentities.Contains(entry.Request.Programs[0].Identity) ? 1 : 2;
-            var queued = m_shadeBuilds.Values.Where(e => !e.Started).OrderBy(Priority).ToArray();
-            var activeWaits = queued.Any(e => Priority(e) < 2) || m_shadeBuilds.Values.Any(e => e.Build.IsPending && Priority(e) < 2);
-            foreach (var entry in queued.Where(e => (Priority(e) < 2) || !activeWaits)) {
-                entry.Started = true;
-                StartShadeBuild(device, entry);
-                changed = true;
-            }
-        }
+        // The queueing's closures live in their own method: the compiler may allocate a method's closure environment at its
+        // entry, which would charge every frame, changed or not.
+        if (changed && m_shadeBuilds.Values.Any(e => !e.Started)) { StartQueuedShadeBuilds(device: device, frame: frame); }
         return changed;
+    }
+    private void StartQueuedShadeBuilds(IGpuDeviceContext device, SdfFrame frame) {
+        var visible = m_tables!.VisibleShadePrograms(frame);
+        int Priority(ShadeBuild entry) => visible.Contains(entry.Request.Programs[0].Identity) ? 0 : m_shadeActiveIdentities.Contains(entry.Request.Programs[0].Identity) ? 1 : 2;
+        var queued = m_shadeBuilds.Values.Where(e => !e.Started).OrderBy(Priority).ToArray();
+        var activeWaits = queued.Any(e => Priority(e) < 2) || m_shadeBuilds.Values.Any(e => e.Build.IsPending && Priority(e) < 2);
+        foreach (var entry in queued.Where(e => (Priority(e) < 2) || !activeWaits)) {
+            entry.Started = true;
+            StartShadeBuild(device, entry);
+        }
     }
 
     // The kernels each program's uses record it with, as readiness bits: the views kernel of the binning the residency
