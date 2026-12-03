@@ -112,8 +112,11 @@ public sealed partial class WorldRenderProbe : IGpuWorkRegistry, IWorldEngineRea
 
     private readonly WorldReadinessLatch m_readiness = new();
 
+    // A world's residency standing parked (SdfWorldResidency.StandsParked) is one no render or sight has wanted since it
+    // gave its tables back (a presentation whose every view is routed into another world's scene), so the engine owes
+    // nothing for it.
     private bool ConditionsHold => (
-        (Residency?.IsReady ?? false) &&
+        (Residency is { IsReady: true } or { StandsParked: true }) &&
         (Root?.Runtime is { Render.IsRendered: true, UnservedCaptureReason: null, FirstFramesCompleted: true })
     );
 

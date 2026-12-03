@@ -17,6 +17,13 @@ public sealed partial class WorldFramePresenter {
     // Each seat's routed scene and its view's index there, as the last Dress latched it; none for a seat presented
     // here.
     private readonly (WorldRoutedScene? Scene, int Index)[] m_seatRoutes = new (WorldRoutedScene?, int)[PlayerRoster.MaxSlots];
+    // How many bound seats the last Dress presented in this presentation's own world (SeatsHere).
+    private int m_seatsHere;
+
+    /// <summary>Gets how many bound seats the last Dress presented in this presentation's own world, rather than routed
+    /// into another world's scene: zero when every seat is presented elsewhere, so nothing a seat sees reads the boot
+    /// world's residency. Written by the frame thread and safe to read from any thread.</summary>
+    public int SeatsHere => Volatile.Read(location: ref m_seatsHere);
 
     private SdfFrame? m_dressedFrame;
     private readonly SdfFrame.Writer m_frameWriter = new();
