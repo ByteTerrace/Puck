@@ -454,7 +454,7 @@ public static partial class SdfFieldOps {
 
                 #ifdef SDF_DYNAMIC_TRANSFORMS
                     if (shapeBoundMeta.x == SDF_BOUND_DYNAMIC) {
-                        shapeBoundCenter = sdfDynamicBoundCenter(shapeBoundCenter, shapeBoundMeta.y);
+                        shapeBoundCenter = sdfDynamicChainCenter(shapeBoundCenter, shapeBoundMeta.y);
                         shapeBoundReady = true;
                     }
                 #endif

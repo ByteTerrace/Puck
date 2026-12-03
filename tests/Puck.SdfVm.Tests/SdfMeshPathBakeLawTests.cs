@@ -637,15 +637,15 @@ public sealed partial class SdfMeshPathBakeLawTests : IClassFixture<SdfMeshPathB
         });
     }
     // The bake kernel's answer to a batch: each lattice's samples, x fastest, grid or points, over the instances its
-    // selector names.
+    // selection names (one run: every group here is one static instance or one union of neighbours).
     private static byte[] Answer(SdfMeshBakeBatch batch, int[] materials, Shape[] shapes) {
         var bytes = new byte[batch.OutputBytes];
         var offset = 0;
 
         foreach (var lattice in batch.Lattices) {
-            var first = -(lattice.Selector + 1);
+            Assert.Equal(expected: 1, actual: lattice.Selection.RunCount);
+            var (first, count) = lattice.Selection.RunAt(index: 0);
             var spacing = lattice.TapSpacing;
-            var count = lattice.Instances;
 
             for (var local = 0; local < lattice.Samples; local++) {
                 var position = lattice.SampleAt(local: local);

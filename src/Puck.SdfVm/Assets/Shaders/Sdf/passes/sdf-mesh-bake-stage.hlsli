@@ -20,6 +20,9 @@
 // follow the value plane, in the order the contour consumes them.
 #ifndef SDF_MESH_BAKE_STAGE_HLSLI
 #define SDF_MESH_BAKE_STAGE_HLSLI
+// The walk answers from the lattice's selected instances and its staged poses alone, which its group's key covers: no
+// whole-program admission (mapCore's root-union skip) reaches a sample.
+#define SDF_GROUP_LOCAL_WALK
 #define SDF_DYNAMIC_TRANSFORMS
 #define SDF_MESH_BAKE_POSES
 #define SDF_INSTANCE_MASKS

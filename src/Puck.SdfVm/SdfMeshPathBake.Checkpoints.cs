@@ -25,10 +25,11 @@ public sealed partial class SdfMeshPathBake {
 
     // A group's geometry hash with what the bake reads beside it: the group's numeric palette and the pose rows its
     // lattices read, from the first slot they hold. The closure is the group's own. The geometry (SdfMeshGeometryBuilder)
-    // keys every row, side-table value, bound, pose role and per-shape Lipschitz clamp the group's walk reads; the walk
-    // reads no other instance (the lattice's instance mask) and no program-wide value (the program's step scale clamps a
-    // march, never a bake sample). So an edit keys again only the groups that read what it changed, and one canonical
-    // field (SdfFieldGraph) keys alike in every program that schedules it, wherever it stands there.
+    // keys every row, side-table value, bound, pose role, staged pose row and per-shape Lipschitz clamp the group's walk
+    // reads; the walk reads no other instance (the lattice's mask selects the group's own instances, SdfMeshBakeSelection)
+    // and no program-wide value (the program's step scale clamps a march, never a bake sample, and the bake's walk takes no
+    // whole-program skip, SDF_GROUP_LOCAL_WALK). So an edit keys again only the groups that read what it changed, and one
+    // canonical field (SdfFieldGraph) keys alike in every program that schedules it, wherever it stands there.
     private static SdfMeshGeometry GroupInput(Group group, UInt128 geometry) {
         var hash = new XxHash128();
         Span<byte> header = stackalloc byte[28];
@@ -79,11 +80,11 @@ public sealed partial class SdfMeshPathBake {
         BinaryPrimitives.WriteUInt128LittleEndian(destination: geometry, value: keys.Geometry);
         hash.Append(geometry);
         Span<byte> row = stackalloc byte[SdfMeshBakeBlock.LatticeBytes];
-        // The same packer that writes the dispatch: offsets into a batch are rebased to the start of this request, and a
-        // static run's selector, which names its first instance by its place in the program, is written as the run's first
-        // place, since the geometry keys the run's instances themselves.
-        var placeless = (((request.Selector < 0) && (request.Selector != SdfMeshBakeGroup.WorldSelector)) ? (request with { Selector = -1 }) : request);
-        SdfMeshBakeBlock.WriteLattice(row, in placeless, first: 0, poseBase: 0, poseFirst: keys.PoseFirst, poseRowCount: keys.PoseRowCount);
+        // The same packer that writes the dispatch: offsets into a batch are rebased to the start of this request, and the
+        // selected instances, which name instances by their places in the program, are written as none, since the geometry
+        // keys the selected instances' own instructions in order (SdfMeshBakeGroup.Selection is the list it hashed).
+        var placeless = (request.SamplesWorld ? request : (request with { Selection = SdfMeshBakeSelection.None }));
+        SdfMeshBakeBlock.WriteLattice(row, in placeless, first: 0, poseBase: 0, poseFirst: keys.PoseFirst, poseRowCount: keys.PoseRowCount, selectionBase: 0);
         hash.Append(row);
         hash.Append(MemoryMarshal.AsBytes(request.TableRows.Span));
         return hash.GetCurrentHashAsUInt128();

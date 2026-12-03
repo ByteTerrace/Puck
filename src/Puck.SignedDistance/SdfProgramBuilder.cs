@@ -205,6 +205,8 @@ public sealed partial class SdfProgramBuilder {
         m_bakeUnionMembers = -1;
         m_bakeUnionEnd = 0;
         m_bakeUnions = 0;
+        m_bakeUnionOwner = 0;
+        m_objectEpoch = 0;
         m_shapeCount = 0;
     }
 
@@ -327,7 +329,10 @@ public sealed partial class SdfProgramBuilder {
         // segment) re-checks against this smaller value, so repeated shapes never re-widen a clamp a scope required.
         m_positionalFold = (fold.InstructionIndex, fold.ReachPerUnit, clampedRaw);
     }
-    private void BeginInstanceCore(bool isDynamic, Vector3 center, float radius, int slot, bool active = true) {
+    // The one door every instance opens by, whatever entry point the caller used: it decides the instance's bake union,
+    // so a union's membership, its members' adjacency and its one source owner hold for BeginInstance and the scoped
+    // Instance alike. `apart` stands a static instance apart from the open union.
+    private void BeginInstanceCore(bool isDynamic, Vector3 center, float radius, int slot, bool active = true, bool apart = false) {
         if (
             isDynamic &&
             ((slot < 0) || (slot > SdfProgram.MaxDynamicTransformSlot))
@@ -349,11 +354,21 @@ public sealed partial class SdfProgramBuilder {
         if (isDynamic && (m_bakeUnionMembers >= 0)) {
             throw new InvalidOperationException(message: "A dynamic instance bakes in its slot's group, never in a bake union; end the union before beginning it.");
         }
+        // A union bakes as one mesh whose draw is bound to its first member's object, so its members share one source
+        // owner: an instance of another object than the union's last member begins a union of its own.
+        if ((m_bakeUnionMembers >= 0) && (m_bakeUnionOwner != m_objectEpoch)) {
+            m_bakeUnions++;
+            m_bakeUnionMembers = 0;
+            m_bakeUnionOwner = m_objectEpoch;
+        }
+        if ((m_bakeUnionMembers > 0) && (m_instructions.Count != m_bakeUnionEnd)) {
+            throw new InvalidOperationException(message: "A bake union's instances stand together: a world row was emitted inside the union, between two of its instances.");
+        }
 
         m_openInstanceFirst = m_instructions.Count;
         m_openInstanceIsDynamic = isDynamic;
         m_openInstanceActive = active;
-        m_openInstanceBakeUnion = -1;
+        m_openInstanceBakeUnion = (((m_bakeUnionMembers >= 0) && !isDynamic && !apart) ? (m_bakeUnions - 1) : -1);
         m_openInstanceDetail = 0f;
         m_openInstanceBox = null;
         m_openInstanceGlyphs = null;

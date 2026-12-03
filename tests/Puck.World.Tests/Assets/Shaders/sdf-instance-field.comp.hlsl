@@ -5,6 +5,7 @@
 // entry a leg at sdfInstanceMasks (its primary words, then its summary words) and the legs' dynamic slots at
 // sdfDynamicTransforms, and dispatches the probe once per leg, pushing the leg's first case and its case count.
 
+#define SDF_GROUP_LOCAL_WALK
 #define SDF_INSTANCE_MASKS
 #define SDF_DYNAMIC_TRANSFORMS
 #include "../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/isa/sdf-mesh-bake.interface.hlsli"

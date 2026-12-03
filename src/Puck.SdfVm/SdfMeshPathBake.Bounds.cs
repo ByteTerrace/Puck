@@ -158,8 +158,19 @@ public sealed partial class SdfMeshPathBake {
         }
     }
 
-    // Whether a group's GPU field is one its CPU field reads, so its bounds may stand in for samples.
-    private static bool Boundable(Group group) => ((group.GlyphCell <= 0f) && !group.Geometry.ContainsGlyph && (group.SampledSnapshots.Length == 0));
+    /// <summary>Returns whether a group's GPU field is one its CPU field reads, so the bake's interval and affine bounds
+    /// may stand in for its samples: the group's resource closure (<see cref="SdfMeshGeometryBuilder.Resources"/>, each
+    /// instruction asked with its shape and blend, the closure its geometry keys) holds nothing the CPU excerpt cannot see,
+    /// and no glyph is thickened. A group refused here samples every block, so its bounds never clear a block that holds
+    /// its kernel's surface.</summary>
+    /// <param name="group">The group.</param>
+    /// <returns>Whether the bounds may skip the group's samples.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="group"/> is <see langword="null"/>.</exception>
+    public static bool Boundable(SdfMeshBakeGroup group) {
+        ArgumentNullException.ThrowIfNull(argument: group);
+
+        return ((group.GlyphCell <= 0f) && ((group.Geometry.Resources & BoundUnseen) == 0));
+    }
 
     // In the take, under the gate: hands a group's grid lattice to the pool to be bounded before it is sampled, once: a
     // coarse search's lattice, or a final lattice before its first slab. True when the group is held by that job (or
@@ -186,16 +197,12 @@ public sealed partial class SdfMeshPathBake {
     }
 
     // The group's CPU field for the bake's field version, built once and kept on the group for its later stages; null when
-    // the field reads what the CPU cannot see or the evaluator refuses it. On the pool, holding the group.
+    // the evaluator refuses it. Only a group Boundable admits reaches here, so the excerpt reads every input the kernel
+    // does. On the pool, holding the group.
     private static SdfFieldEvaluator? CpuField(Group group, SdfProgram program, long field) {
         if ((group.BoundField is { } held) && (group.BoundFieldVersion == field)) { return held.Evaluator; }
 
-        var excerpt = SdfMeshAudit.Field(group: group, program: program);
-        SdfFieldEvaluator? evaluator = null;
-
-        if (!excerpt.Instructions.Any(predicate: static instruction => ((SdfFieldOps.ResourcesOf(value: instruction.Op) & BoundUnseen) != 0))) {
-            _ = SdfMeshAudit.TryEvaluator(field: out evaluator, program: excerpt, refusal: out _);
-        }
+        _ = SdfMeshAudit.TryEvaluator(field: out var evaluator, program: SdfMeshAudit.Field(group: group, program: program), refusal: out _);
         group.BoundField = new(Evaluator: evaluator);
         group.BoundFieldVersion = field;
         return evaluator;

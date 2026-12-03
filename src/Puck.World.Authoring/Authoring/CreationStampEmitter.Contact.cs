@@ -28,14 +28,16 @@ public static partial class CreationStampEmitter {
 
         return false;
     }
-    /// <summary>The blend a contact shape collides with: its authored blend, except that a smooth union collides as a hard
-    /// one under <see cref="CreationContact.Shapes"/>. Every reader of a contact shape's blend (the contact field's
-    /// emission and the collider set's choice between primitives and a field) asks here, so the two never disagree.</summary>
+    /// <summary>The blend a contact shape collides with: the blend the field composes it by
+    /// (<see cref="ShapeDocument.ComposedBlend"/>, a zero radius at its hard operator, as the render field admits it),
+    /// except that a smooth union collides as a hard one under <see cref="CreationContact.Shapes"/>. Every reader of a
+    /// contact shape's blend (the contact field's emission and the collider set's choice between primitives and a field)
+    /// asks here, so the two never disagree.</summary>
     /// <param name="document">The creation.</param>
     /// <param name="shape">One of its contact shapes.</param>
     /// <returns>The blend contact composes the shape with.</returns>
     public static SdfBlendOp ContactBlend(CreationDocument document, ShapeDocument shape) {
-        var blend = (shape.Blend ?? SdfBlendOp.Union);
+        var blend = shape.ComposedBlend;
 
         return (((SdfFieldBlends.SmoothFamilyOf(value: blend) == SdfBlendOp.SmoothUnion) && (document.Contact == CreationContact.Shapes)) ? SdfBlendOp.Union : blend);
     }

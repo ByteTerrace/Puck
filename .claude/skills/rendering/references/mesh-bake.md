@@ -489,6 +489,22 @@ warm meshes bypass it. Keep the sampled-output bound while allowing the input
 table to carry all the batch's poses. The posed-cube and growing-input-table
 laws exercise that boundary.
 
+- **Every input a group's samples or mesh read is in its sealed geometry.**
+  The one door is `SdfMeshBakeGroup.Seal`: it stages the pose rows
+  (`SdfMeshGeometryBuilder.StagePoseRows` hashes them as staged, and stages the
+  turn and a slot's lanes only where the geometry reads them) and the group's
+  selection (`SdfMeshBakeSelection`, the instances whose instructions the
+  geometry hashed), then seals. The finished mesh key and in-flight reuse read
+  `Sealed`, and the checkpoints read `GroupInput` over the same hash, so all
+  three see one closure. The kernel holds up its side: the mask selects exactly
+  the selection's runs (after the poses in the point table,
+  `SdfMeshBakeBatch.SelectionBase`), a chain's skip sphere is centred where the
+  staged chain puts it (`sdfDynamicChainCenter`, no turn), and the bake's walk
+  takes no whole-program skip (`SDF_GROUP_LOCAL_WALK`). CPU interval bounds
+  admit a group only when the geometry's resource closure
+  (`SdfMeshGeometryBuilder.Resources`, each instruction asked with its blend)
+  holds nothing they cannot see (`SdfMeshPathBake.Boundable`).
+
 - **Edge weathering reads the baked normal field.** `sdfMeshSurfaceNormal`
   supplies the visibility record's curvature through `sdfMeshMeanCurvature`:
   half the surface divergence of interpolated unit normals in world units.
