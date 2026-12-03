@@ -92,15 +92,21 @@ public sealed class SchemaBootstrapLawTests {
     public void ABootstrapModelTableRefusesInsteadOfInventingAnEmptyShape(bool lookup) {
         var source = File.ReadAllText(path: RepositoryPaths.Resolve(relativePath: "src/Puck.World.Schema/WorldModelShape.cs"));
         var parse = new CSharpParseOptions(preprocessorSymbols: ["PUCK_SCHEMA_BOOTSTRAP"]);
+        // The platform, and the Puck assemblies the shape's members name (its name fields, identifiers and attributes), as
+        // the bootstrap build references them; the model's own types come from the bootstrap source alone, which wins
+        // over the schema assembly's compiled copy of the same file.
+        var puck = new[] { typeof(Puck.Abstractions.Documents.DocumentNameAttribute).Assembly, typeof(Puck.Assets.Documents.DocumentIdentifier).Assembly, typeof(Puck.World.WorldNameField).Assembly }
+            .Select(selector: static assembly => assembly.Location);
         var references = ((string)AppContext.GetData(name: "TRUSTED_PLATFORM_ASSEMBLIES")!)
             .Split(separator: Path.PathSeparator)
             .Where(predicate: static path => !Path.GetFileName(path: path).StartsWith(comparisonType: StringComparison.Ordinal, value: "Puck."))
+            .Concat(second: puck)
             .Select(selector: static path => MetadataReference.CreateFromFile(path: path));
         var compilation = CSharpCompilation.Create(
             assemblyName: "SchemaBootstrapLawModel",
             syntaxTrees: [
                 CSharpSyntaxTree.ParseText(text: source, options: parse, cancellationToken: TestContext.Current.CancellationToken),
-                CSharpSyntaxTree.ParseText(text: "global using System; global using System.Collections.Generic; namespace Puck.World { public sealed class WorldDefinition { } public sealed class WorldJsonContext { } }", options: parse, cancellationToken: TestContext.Current.CancellationToken)
+                CSharpSyntaxTree.ParseText(text: "global using System; global using System.Collections.Generic;", options: parse, cancellationToken: TestContext.Current.CancellationToken)
             ],
             references: references,
             options: new CSharpCompilationOptions(outputKind: OutputKind.DynamicallyLinkedLibrary)

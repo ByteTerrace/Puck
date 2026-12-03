@@ -143,8 +143,11 @@ public sealed class HostStartTracker {
     // The holds other processes admitted, by holder process: an observation of each one's whole process tree.
     private readonly Dictionary<(int Id, long StartTicks), Observation> m_holds = [];
 
-    /// <summary>Gets the tracker of this process's host session, which the admission of a real machine reading uses.</summary>
-    public static HostStartTracker Session { get; } = new(leaseRoot: CliLease.RootAsync(Environment.CurrentDirectory).GetAwaiter().GetResult());
+    /// <summary>Gets the tracker of this process's host session, which the admission of a real machine reading uses. It
+    /// shares the lease root of the checkout this CLI runs in (found above the working directory or the CLI's own
+    /// directory), as every lease does, so a process started outside a checkout, an adapter in a temporary directory,
+    /// shares the same root.</summary>
+    public static HostStartTracker Session { get; } = new(leaseRoot: CliLease.RootAsync(checkout: (RepositoryPaths.FindRoot() ?? Environment.CurrentDirectory)).GetAwaiter().GetResult());
 
     private HostPeakWindow Window(HostStartProfile profile) {
         profile = profile.Class;

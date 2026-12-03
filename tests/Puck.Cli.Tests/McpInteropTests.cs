@@ -420,9 +420,9 @@ public sealed class McpInteropTests {
             }) {
                 var named = await StatusAsync(world: selector);
 
+                // The placements tell the Worlds apart; a call that named its World is not told which it reached.
                 Assert.True(condition: ((named.Status == "completed") && (Placements(status: named.Output) == placements)), userMessage: $"{selector}: {named.Status}: {named.Output}");
-                Assert.Equal(expected: process, actual: named.World!.Value.GetProperty(propertyName: "processId").GetInt32());
-                Assert.Equal(expected: idOf[process], actual: named.World.Value.GetProperty(propertyName: "attachmentId").GetString());
+                Assert.Null(@object: named.World);
             }
 
             var unnamed = await StatusAsync(world: null);
@@ -436,7 +436,7 @@ public sealed class McpInteropTests {
 
             var other = ((current == a.Id) ? b.Id : a.Id);
 
-            Assert.Equal(expected: other, actual: (await StatusAsync(world: other.ToString(provider: System.Globalization.CultureInfo.InvariantCulture))).World!.Value.GetProperty(propertyName: "processId").GetInt32());
+            Assert.Equal(expected: ((other == a.Id) ? baseline : (baseline + 1)), actual: Placements(status: (await StatusAsync(world: other.ToString(provider: System.Globalization.CultureInfo.InvariantCulture))).Output));
             Assert.Equal(expected: current, actual: (await StatusAsync(world: null)).World!.Value.GetProperty(propertyName: "processId").GetInt32());
 
             // A killed World leaves its capability file behind.
@@ -456,7 +456,7 @@ public sealed class McpInteropTests {
             var survivor = await StatusAsync(world: idOf[a.Id]);
 
             Assert.Equal(actual: survivor.Status, expected: "completed");
-            Assert.Equal(expected: a.Id, actual: survivor.World!.Value.GetProperty(propertyName: "processId").GetInt32());
+            Assert.Equal(expected: baseline, actual: Placements(status: survivor.Output));
             Assert.Equal(expected: a.Id, actual: (await StatusAsync(world: null)).World!.Value.GetProperty(propertyName: "processId").GetInt32());
         } finally {
             foreach (var process in new[] { a, b }) {
