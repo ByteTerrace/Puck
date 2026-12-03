@@ -42,11 +42,14 @@ public static class WorldPrepareCommand {
     /// the order the references reached them.</param>
     /// <param name="Needs">The derived products the definitions reference.</param>
     /// <param name="ShadeSets">Each world's declared shading program set.</param>
+    /// <param name="Reads">Every fact the composition read from the file system through the compile door
+    /// (<see cref="Puck.Assets.CompileInputs"/>): each import, basis, neighbour, library and asset it rests on.</param>
     public sealed record Composition(
         string PrimaryName,
         IReadOnlyList<(string Name, WorldDefinition Definition, string Directory)> Worlds,
         PlayerDerivedProducts.Needs Needs,
-        IReadOnlyList<IReadOnlyList<SdfShadeProgram>> ShadeSets
+        IReadOnlyList<IReadOnlyList<SdfShadeProgram>> ShadeSets,
+        IReadOnlyList<Puck.Assets.CompileInput> Reads
     );
 
     /// <summary>Resolves a primary world argument to its entry: a package folder's manifest entry, or the source or
@@ -84,6 +87,10 @@ public static class WorldPrepareCommand {
         var names = new Dictionary<string, string>(comparer: StringComparer.OrdinalIgnoreCase);
         var needs = new PlayerDerivedProducts.Needs();
         var shadeSets = new List<IReadOnlyList<SdfShadeProgram>>();
+        var reads = new Puck.Assets.CompileInputLog();
+        // Held compositions and compiles record the facts they rest on when served, so the log is whole whether or not
+        // anything was read afresh.
+        using var recording = Puck.Assets.CompileInputs.Record(log: reads);
 
         pending.Enqueue(item: Path.Combine(
             path1: root,
@@ -178,7 +185,7 @@ public static class WorldPrepareCommand {
             shadeSets.Add(item: WorldRenderSettings.DeclaredShades(definition: definition!));
             worlds.Add(item: (name, definition!, directory));
         }
-        return new Composition(Needs: needs, PrimaryName: primaryName, ShadeSets: shadeSets, Worlds: worlds);
+        return new Composition(Needs: needs, PrimaryName: primaryName, Reads: reads.Inputs, ShadeSets: shadeSets, Worlds: worlds);
     }
 
     /// <summary>Specializes the views and glass kernels for each declared program set exactly as a residency requests

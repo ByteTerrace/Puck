@@ -42,15 +42,31 @@ public sealed record WorldPackageManifest(string Id, string Name, string Entry) 
             : null);
     }
 
-    // Walks up from a directory to the nearest readable manifest and answers its id.
-    private static string? EnclosingId(string directory) {
-        for (var current = new DirectoryInfo(path: directory); (current is not null); current = current.Parent) {
-            if (TryRead(manifest: out var manifest, path: Path.Combine(path1: current.FullName, path2: FileName), reason: out _)) {
-                return manifest.Id;
+    // The id of the package a directory lies in, or null when it lies in none.
+    private static string? EnclosingId(string directory) => (TryFindRoot(manifest: out var manifest, path: directory, root: out _) ? manifest.Id : null);
+
+    /// <summary>Finds the package a path lies in: the nearest folder at or above it that holds a readable
+    /// <see cref="FileName"/>. This is the one definition of which package owns a file, so what a package carries is
+    /// what lies under its root.</summary>
+    /// <param name="path">A directory, or a file (whose directory is searched from).</param>
+    /// <param name="root">The package folder's full path on success.</param>
+    /// <param name="manifest">The package's manifest on success.</param>
+    /// <returns><see langword="true"/> when the path lies in a package.</returns>
+    public static bool TryFindRoot(string path, [NotNullWhen(returnValue: true)] out string? root, [NotNullWhen(returnValue: true)] out WorldPackageManifest? manifest) {
+        var start = (Directory.Exists(path: path) ? path : Path.GetDirectoryName(path: Path.GetFullPath(path: path)));
+
+        for (var current = ((start is null) ? null : new DirectoryInfo(path: start)); (current is not null); current = current.Parent) {
+            if (TryRead(manifest: out manifest, path: Path.Combine(path1: current.FullName, path2: FileName), reason: out _)) {
+                root = current.FullName;
+
+                return true;
             }
         }
 
-        return null;
+        root = null;
+        manifest = null;
+
+        return false;
     }
 
     /// <summary>Returns whether <paramref name="path"/> names a package: a folder, or a package manifest file.</summary>

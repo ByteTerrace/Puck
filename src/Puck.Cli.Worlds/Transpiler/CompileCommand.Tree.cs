@@ -22,9 +22,11 @@ public static partial class CompileCommand {
     // another stem emitting its name is refused with it before anything is written. The output directory is the tree's
     // alone: after every source compiled, a world document or compiled world there that this run did not
     // write belongs to a source that was renamed or deleted, and is removed so nothing can load it. Every other file of
-    // the tree is copied beside them (CopyTreeFiles). Which documents a source emits is not its file name, so the run
+    // the tree is copied beside them (CopyTreeFiles), or with `copy` only the folders and files it names, which is how a
+    // build ships the packages one world reads and no others (the names a run checks for collisions are then those of
+    // the folders `copy` names). Which documents a source emits is not its file name, so the run
     // reports what it wrote rather than leaving a caller to derive it from the sources' names.
-    private static int RunTree(string tree, string output, string? report, IReadOnlyList<string> paths, bool strict, bool validate) {
+    private static int RunTree(string tree, string output, string? report, IReadOnlyList<string> paths, IReadOnlyList<string>? copy, bool strict, bool validate) {
         var root = Path.GetFullPath(path: tree);
         var directory = Path.GetFullPath(path: output);
         // Each file this run wrote and the source that wrote it, so a second source claiming a document is refused.
@@ -58,12 +60,23 @@ public static partial class CompileCommand {
         // by (WorldCompileSession.TryCarriers over the name index): the source that emits it, whatever its stem, and
         // its document otherwise. Two files carrying one name are refused here, the one refusal this run gives them,
         // except a source beside the document of its own exact name, which wins.
-        if (!WorldCompileSession.TryCarriers(
+        if (copy is not null) {
+            foreach (var entry in copy) {
+                var full = Path.GetFullPath(path: entry);
+
+                if (!PuckPaths.IsWithin(path: full, root: root) || !(Directory.Exists(path: full) || File.Exists(path: full))) {
+                    Console.Error.WriteLine(value: $"error: --copy '{CliPaths.ToDisplay(fullPath: full)}' names no file or folder under the tree '{CliPaths.ToDisplay(fullPath: root)}'.");
+
+                    return 2;
+                }
+            }
+        }
+
+        if (!TryTreeCarriers(
             carriers: out var carriers,
-            directory: root,
-            libraries: out _,
-            option: SearchOption.AllDirectories,
-            reason: out var collision
+            copy: copy,
+            reason: out var collision,
+            root: root
         )) {
             Console.Error.WriteLine(value: $"error: {collision} Nothing was written.");
 
@@ -120,6 +133,7 @@ public static partial class CompileCommand {
         }
 
         var copied = CopyTreeFiles(
+            copy: copy,
             directory: directory,
             root: root,
             written: written
@@ -184,20 +198,17 @@ public static partial class CompileCommand {
     }
     // Whether a tree file is a source a tree run compiles: a world .puck source, selected by its schema: line and never
     // by folder or suffix, or a .world.json document. A cartridge source is the package's content, copied as it stands.
-    private static bool IsTreeSource(string file) => (WorldDocumentName.IsDocumentFile(path: file) || (
+    internal static bool IsTreeSource(string file) => (WorldDocumentName.IsDocumentFile(path: file) || (
         WorldDocumentName.IsSourceFile(path: file) &&
         WorldSourceIndex.IsWorldSourceFile(path: file)
     ));
     // Every other file of the tree lands at its own place under the output, so the output is the tree as a bootable
     // package: its manifest, the files its documents name (fonts, tunes, cartridges, pipeline sources a package key
     // reads beside the document), and anything else it carries. A world source, a compiled world, or a document a
-    // source carries, is the run's to compile or write, never a copy.
-    private static int CopyTreeFiles(string root, string directory, Dictionary<string, string> written) {
-        foreach (var file in Directory.EnumerateFiles(
-            path: root,
-            searchOption: SearchOption.AllDirectories,
-            searchPattern: "*"
-        ).Order(comparer: StringComparer.Ordinal)) {
+    // source carries, is the run's to compile or write, never a copy. With `copy`, the files are those of the folders
+    // and the files it names.
+    private static int CopyTreeFiles(string root, string directory, IReadOnlyList<string>? copy, Dictionary<string, string> written) {
+        foreach (var file in TreeFiles(copy: copy, root: root)) {
             if (IsTreeSource(file: file) || file.EndsWith(comparisonType: StringComparison.OrdinalIgnoreCase, value: CompiledWorld.Extension)) {
                 continue;
             }
@@ -227,6 +238,48 @@ public static partial class CompileCommand {
         }
 
         return 0;
+    }
+    // The files a run considers, in ordinal order: every file of the tree, or each file of the folders `copy` names
+    // (recursively) and each file it names itself.
+    private static IEnumerable<string> TreeFiles(string root, IReadOnlyList<string>? copy) => ((copy is null)
+        ? Directory.EnumerateFiles(path: root, searchOption: SearchOption.AllDirectories, searchPattern: "*").Order(comparer: StringComparer.Ordinal)
+        : copy.Select(selector: static entry => Path.GetFullPath(path: entry))
+            .SelectMany(selector: static full => (Directory.Exists(path: full)
+                ? Directory.EnumerateFiles(path: full, searchOption: SearchOption.AllDirectories, searchPattern: "*")
+                : [full]))
+            .Distinct(comparer: PuckPaths.Comparer)
+            .Order(comparer: StringComparer.Ordinal));
+    // The document names the tree carries (WorldCompileSession.TryCarriers), prefixed by their directory's place under the
+    // tree: those of the whole tree, or with `copy` those of each folder it names.
+    private static bool TryTreeCarriers(string root, IReadOnlyList<string>? copy, out IReadOnlyList<WorldDocumentCarrier> carriers, out string reason) {
+        var scopes = ((copy is null)
+            ? [root]
+            : copy.Select(selector: static entry => Path.GetFullPath(path: entry)).Where(predicate: static full => Directory.Exists(path: full)).Distinct(comparer: PuckPaths.Comparer).ToArray());
+        var all = new List<WorldDocumentCarrier>();
+
+        foreach (var scope in scopes) {
+            if (!WorldCompileSession.TryCarriers(
+                carriers: out var scoped,
+                directory: scope,
+                libraries: out _,
+                option: SearchOption.AllDirectories,
+                reason: out reason
+            )) {
+                carriers = [];
+
+                return false;
+            }
+
+            var relative = PuckPaths.Relative(path: scope, relativeTo: root);
+            var beside = ((relative == ".") ? string.Empty : (relative + "/"));
+
+            all.AddRange(collection: scoped.Select(selector: carrier => new WorldDocumentCarrier(Name: (beside + carrier.Name), Path: carrier.Path)));
+        }
+
+        carriers = all;
+        reason = string.Empty;
+
+        return true;
     }
     // Every pipeline a compiled world of the run names by source ships compiled, so no device compiles a shipped world's
     // pipeline: the source, resolved from the document's place in the tree as the World resolves it beside the shipped
