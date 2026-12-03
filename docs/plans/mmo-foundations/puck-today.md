@@ -421,7 +421,7 @@ sites above.
 
 **API users on the Azure path.** `EntraWorldAuthenticator` sends the user's
 Entra access token as the proof **[opened]**
-(`EntraWorldAuthenticator.Prove`):
+(its `Prove`):
 
 ```csharp
     public byte[] Prove(ReadOnlySpan<byte> challenge) {
@@ -433,7 +433,7 @@ Entra access token as the proof **[opened]**
 
 The server validates issuer, audience, signature and lifetime with no clock
 skew, requires the configured tenant, group and scope, and names the source
-`"{oid}/{session}"` **[opened]** (`EntraWorldAuthenticator.VerifyAsync`):
+`"{oid}/{session}"` **[opened]** (its `VerifyAsync`):
 
 ```csharp
             if (
@@ -452,8 +452,8 @@ skew, requires the configured tenant, group and scope, and names the source
 The token is echoed beside the challenge, not signed over it, so the proof is
 a bearer credential for the token's lifetime **[inference]** from the
 `Prove` concatenation. The client caches the token until two minutes before
-expiry (`EntraWorldAuthenticator.ReadClientToken`), and the session
-segment is a per-process GUID the client mints (`:31`) **[opened]**. The token
+expiry (its `ReadClientToken`), and the session
+segment is a per-process GUID the client mints **[opened]**. The token
 lifetime is Entra's policy and is not in this repository **[unverified]**. The
 deployed silo selects this provider with one group **[opened]**
 (`src/Puck.Azure.Resources/main.bicepparam`):
@@ -988,7 +988,7 @@ exist **[opened]**, with their reach **[inference]**:
 |---|---|---|
 | Claim validity window | `LocalKeySigningOracle` (five minutes), `MaximumClaimAge` | ends a live federation connection at expiry |
 | Admission edit | `WorldPeerHost.Credential.IsValid` re-verifies on a policy change | evicts a live connection within a second; per world |
-| Entra token lifetime and group | `EntraWorldAuthenticator.VerifyAsync` | per tenant; a removed user keeps any unexpired token |
+| Entra token lifetime and group | the Entra authenticator's `VerifyAsync` | per tenant; a removed user keeps any unexpired token |
 | Binding expiry | `IssuingKeyOptions.SubjectBindingValidity` (30 days) | unused by world code today |
 | Grant revoke | `world.revoke` (`src/Puck.World.Console/WorldGrantCommandModule.cs:61-65`) | one world's grants, not identity |
 
