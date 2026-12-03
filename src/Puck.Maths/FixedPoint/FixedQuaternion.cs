@@ -174,7 +174,7 @@ public readonly record struct FixedQuaternion(FixedQ4816 X, FixedQ4816 Y, FixedQ
 
     /// <summary>Folds the quaternion's raw components into a running hash, X, Y, Z then W.</summary>
     /// <param name="hash">The running hash, advanced in place.</param>
-    public void AppendHash(ref Fnv1aHash hash) {
+    public void AppendHash(ref ProbeHash hash) {
         hash.Add(value: X.Value);
         hash.Add(value: Y.Value);
         hash.Add(value: Z.Value);

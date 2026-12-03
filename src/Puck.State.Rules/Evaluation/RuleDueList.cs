@@ -598,14 +598,16 @@ internal sealed class RuleDueList {
                 }
                 if (m_memberEachRowReaders.TryGetValue(key: move.Row, value: out var cells)) {
                     foreach (var (reader, member) in cells) {
-                        if (move.Key.IsValid) {
+                        if (move.NamesCell) {
                             MarkMemberKey(index: reader, key: move.Key, member: member);
                         } else {
                             MarkMember(index: reader, member: member);
                         }
                     }
                 }
-                if (!move.Key.IsValid) {
+                // A membership or order move names a member for readers that follow numbers by key; a sweep takes
+                // every such move whole, since a member joining or leaving adds or drops one of its bindings.
+                if (!move.NamesCell) {
                     MarkReaders(index: m_wholeRowReaders, key: move.Row);
 
                     continue;

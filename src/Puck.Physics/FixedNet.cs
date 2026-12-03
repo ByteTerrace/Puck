@@ -833,7 +833,7 @@ public sealed class FixedNet {
     /// <summary>Folds the net's deterministic state into a hash: its awake flag, still time, touch and every node's
     /// offset and velocities in node order.</summary>
     /// <param name="hash">The hash.</param>
-    public void AppendStateHash(ref Fnv1aHash hash) {
+    public void AppendStateHash(ref ProbeHash hash) {
         hash.Add(value: (byte)(Awake ? 1 : 0));
         hash.Add(value: m_stillTicks);
         hash.Add(value: m_touch);
@@ -887,7 +887,7 @@ public sealed class FixedNet {
     // The fingerprint of a step's touch: every load and pusher it is handed, in order. A net that fell asleep under one
     // touch sleeps on while handed the same.
     private static ulong Fingerprint(ReadOnlySpan<FixedNetLoad> loads, ReadOnlySpan<FixedNetPusher> pushers) {
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         hash.Add(value: loads.Length);
         foreach (ref readonly var load in loads) {

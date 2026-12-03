@@ -54,11 +54,11 @@ public sealed class GamePrintout {
     /// <summary>Gets the image width in pixels (160).</summary>
     public int Width { get; }
 
-    /// <summary>Computes a stable 64-bit FNV-1a fingerprint over the dimensions, margins, palette, exposure, and every
+    /// <summary>Computes a stable 64-bit <c>ProbeHash</c> fingerprint over the dimensions, margins, palette, exposure, and every
     /// pixel — the deterministic identity a gate compares across two runs to prove the print is reproducible.</summary>
     /// <returns>The fingerprint.</returns>
     public ulong Fingerprint() {
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         hash.Add(value: ((byte)Width));
         hash.Add(value: ((byte)(Width >> 8)));

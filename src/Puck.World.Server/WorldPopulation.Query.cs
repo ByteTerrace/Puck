@@ -388,7 +388,7 @@ public sealed partial class WorldPopulation {
 
     /// <summary>Appends route state that can affect rule reads and subsequent producer motion. Goal fields are not
     /// state: a field is a function of its goal and the baked domains, whichever fields are resident.</summary>
-    internal void AppendNavigationStateHash(ref Fnv1aHash hash) {
+    internal void AppendNavigationStateHash(ref ProbeHash hash) {
         hash.Add(value: ((uint)Capacity));
         for (var index = 0; (index < Capacity); index++) {
             var entry = m_entries[index];

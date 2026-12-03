@@ -249,7 +249,7 @@ public sealed class WorldNets {
     }
     /// <summary>Folds every net's deterministic state into a hash, each after its placement's id.</summary>
     /// <param name="hash">The hash.</param>
-    public void AppendStateHash(ref Fnv1aHash hash) {
+    public void AppendStateHash(ref ProbeHash hash) {
         hash.Add(value: m_panels.Length);
         foreach (var panel in m_panels) {
             hash.Add(value: panel.Id.Length);

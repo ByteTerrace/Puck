@@ -1,17 +1,24 @@
 using Puck.Confinement;
-using System.Security.Cryptography;
+using Puck.Maths;
 
 
 namespace Puck.Shaders;
 
 public sealed partial class ShaderCompiler {
     // One atomic file binds the input key and the payload digest to the bytecode: the key's 32 bytes, the bytecode's
-    // SHA-256, then the bytecode. Neither a partial write nor a damaged or misnamed entry can be promoted into a freshly
-    // signed publication sidecar.
-    private const int CacheHeaderBytes = 64;
+    // 16-byte identity key (a damage check, not a trust boundary), then the bytecode. Neither a partial write nor a
+    // damaged or misnamed entry can be promoted into a freshly signed publication sidecar.
+    private const int CacheHeaderBytes = (32 + IdentityKeyBuilder.SizeInBytes);
     // The entry layout, which every key names (KeyOf). An entry laid out another way must be named another way, so a
     // compiler on another commit sharing the cache never reads it as bytecode: change this text with the layout.
-    private const string CacheEntryLayout = "entry: key (32 bytes), bytecode SHA-256 (32 bytes), bytecode";
+    private const string CacheEntryLayout = "entry: key (32 bytes), bytecode identity key (16 bytes), bytecode";
+
+    private static void WriteBytecodeKey(ReadOnlySpan<byte> bytecode, Span<byte> destination) {
+        var key = new IdentityKeyBuilder();
+
+        key.Append(content: bytecode);
+        key.KeyTo(destination: destination);
+    }
 
     // An entry's bytecode, or null when it is absent, unreadable or fails its key or digest. A verified entry is stamped as
     // used now, so a prune keeps it; every hit, and every publication a valid entry already holds, comes through here.
@@ -19,9 +26,16 @@ public sealed partial class ShaderCompiler {
         try {
             var entry = AtomicFile.ReadAllBytes(path: path);
 
-            if ((entry.Length <= CacheHeaderBytes) ||
-                !entry.AsSpan(length: 32, start: 0).SequenceEqual(other: Convert.FromHexString(s: Path.GetFileNameWithoutExtension(path: path))) ||
-                !entry.AsSpan(length: 32, start: 32).SequenceEqual(other: SHA256.HashData(source: entry.AsSpan(start: CacheHeaderBytes)))) {
+            if (entry.Length <= CacheHeaderBytes) {
+                return null;
+            }
+
+            Span<byte> expected = stackalloc byte[IdentityKeyBuilder.SizeInBytes];
+
+            WriteBytecodeKey(bytecode: entry.AsSpan(start: CacheHeaderBytes), destination: expected);
+
+            if (!entry.AsSpan(length: 32, start: 0).SequenceEqual(other: Convert.FromHexString(s: Path.GetFileNameWithoutExtension(path: path))) ||
+                !entry.AsSpan(length: IdentityKeyBuilder.SizeInBytes, start: 32).SequenceEqual(other: expected)) {
                 return null;
             }
 
@@ -43,7 +57,7 @@ public sealed partial class ShaderCompiler {
         var entry = new byte[(CacheHeaderBytes + bytes.Length)];
 
         Convert.FromHexString(s: Path.GetFileNameWithoutExtension(path: path)).CopyTo(array: entry, index: 0);
-        SHA256.HashData(source: bytes).CopyTo(array: entry, index: 32);
+        WriteBytecodeKey(bytecode: bytes, destination: entry.AsSpan(length: IdentityKeyBuilder.SizeInBytes, start: 32));
         bytes.CopyTo(array: entry, index: CacheHeaderBytes);
 
         // Published without replacing, so a peer that published the name first keeps it.

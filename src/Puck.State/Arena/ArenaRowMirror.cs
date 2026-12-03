@@ -31,12 +31,13 @@ public enum ArenaRowSync : byte {
 /// Follows one row's live numbers for an <see cref="IArenaRowFold"/>, so the fold's work is proportional to what
 /// changed rather than to the row. It keeps the number it last handed the fold under each key and, at each
 /// <see cref="Sync"/>, finds the keys whose number may differ from that copy: the cells the arena's committed change
-/// door reported since (<see cref="StateArena.TryReadCellMoves"/>), the keys the open scopes touch now
+/// door reported since (<see cref="StateArena.TryReadCellMoves"/>: written cells, and members that joined or left,
+/// whose order moves it can pass over), the keys the open scopes touch now
 /// (<see cref="StateArena.TryCollectOpenKeys"/>), and the keys they touched at the last sync, whose copied numbers a
-/// rewind may since have taken back with nothing reported. Where those cannot name the keys (the row's membership or
-/// order moved, the move feed overflowed, the open scopes changed the row in a way no key describes, a row that is not
-/// plainly keyed), it walks the row once and compares every cell with its copy instead, still handing the fold only
-/// what changed. It rebuilds the fold whole for a new arena, a row whose numbers move with the clock, a change set
+/// rewind may since have taken back with nothing reported. Where those cannot name the keys (a restore or another
+/// change taken whole, the move feed overflowed, the open scopes changed the row in a way no key describes, a row that
+/// is not plainly keyed), it walks the row once and compares every cell with its copy instead, still handing the fold
+/// only what changed. It rebuilds the fold whole for a new arena, a row whose numbers move with the clock, a change set
 /// larger than the row, or a fold that refuses a change.
 /// </summary>
 /// <remarks>
@@ -62,6 +63,7 @@ public sealed class ArenaRowMirror {
     private readonly Dictionary<CellKey, Held> m_held = [];
     private readonly List<ArenaCellMove> m_moves = [];
     private readonly List<CellKey> m_keys = [];
+    private readonly HashSet<CellKey> m_distinct = [];
     private readonly List<Change> m_changes = [];
     private long[] m_values = [];
     private StateArena? m_arena;
@@ -124,7 +126,7 @@ public sealed class ArenaRowMirror {
         // The keys an open scope wrote now: the copy settles on their uncommitted numbers, so they stay pending until
         // a later sync compares them again, after a commit the feed reports or a rewind nothing reports.
         var pending = m_pending.Count;
-        var open = (NamesKeys(arena: arena) && arena.TryCollectOpenKeys(keys: m_pending, rows: [RowOrdinal]));
+        var open = (NamesKeys(arena: arena) && arena.TryCollectOpenKeys(ignoreOrder: true, keys: m_pending, rows: [RowOrdinal]));
 
         if (adopted || timed || m_unkeyed) {
             Rebuild(arena: arena, fold: fold, time: in time);
@@ -135,12 +137,22 @@ public sealed class ArenaRowMirror {
 
         foreach (var move in CollectionsMarshal.AsSpan(list: m_moves)) {
             if (move.Row != RowOrdinal) { continue; }
-            if (!move.Key.IsValid) { walk = true; break; }
-            m_keys.Add(item: move.Key);
+            // A member that joined or left is compared like a written cell; a slots move changes no key's number, since
+            // every key it carried in or out has a member move of its own.
+            if (move.Kind is ArenaCellMoveKind.Cell or ArenaCellMoveKind.Member) {
+                m_keys.Add(item: move.Key);
+            } else if (move.Kind != ArenaCellMoveKind.Slots) {
+                walk = true;
+                break;
+            }
         }
         m_keys.AddRange(collection: m_pending);
         Settle(open: open, pending: pending);
-        walk |= (m_keys.Count > m_held.Count);
+        // A key is named once per write and once per open-scope entry, so the walk is weighed against the distinct
+        // keys alone.
+        m_distinct.Clear();
+        foreach (var key in CollectionsMarshal.AsSpan(list: m_keys)) { if (m_distinct.Count > m_held.Count) { break; } _ = m_distinct.Add(item: key); }
+        walk |= (m_distinct.Count > m_held.Count);
         m_changes.Clear();
         if (walk) {
             if (!TryWalk(arena: arena, time: in time)) {
@@ -149,7 +161,7 @@ public sealed class ArenaRowMirror {
             }
             Walks++;
         } else {
-            foreach (var key in CollectionsMarshal.AsSpan(list: m_keys)) { Compare(arena: arena, key: key, time: in time); }
+            foreach (var key in m_distinct) { Compare(arena: arena, key: key, time: in time); }
         }
         if (m_changes.Count == 0) {
             return ArenaRowSync.Unchanged;
@@ -169,7 +181,7 @@ public sealed class ArenaRowMirror {
     }
 
     // Whether the open scopes' journal can name the keys of the row it touched: a keyed row not held by a pool's
-    // instances. A scope that relinks the row's order still answers false from TryCollectOpenKeys itself.
+    // instances.
     private bool NamesKeys(StateArena arena) =>
         ((arena.Layout[RowOrdinal].Shape == RowShape.Keyed) && !arena.Catalog.IsPoolRow(rowOrdinal: RowOrdinal));
     // Keeps only the keys the open scopes touch now as pending, the earlier pending keys having been compared; when the
@@ -184,7 +196,7 @@ public sealed class ArenaRowMirror {
     }
     // Compares one key's live number with the copy, records the difference and settles the copy.
     private void Compare(StateArena arena, CellKey key, in ArenaTime time) {
-        var live = arena.TryReadLiveNumber(key: key, rowOrdinal: RowOrdinal, time: in time, value: out var value);
+        var live = arena.TryReadHeldNumber(key: key, rowOrdinal: RowOrdinal, time: in time, value: out var value);
         ref var held = ref CollectionsMarshal.GetValueRefOrNullRef(dictionary: m_held, key: key);
 
         if (System.Runtime.CompilerServices.Unsafe.IsNullRef(source: ref held)) {

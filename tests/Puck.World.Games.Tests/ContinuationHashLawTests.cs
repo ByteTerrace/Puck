@@ -10,7 +10,7 @@ namespace Puck.World.Games.Tests;
 
 /// <summary>
 /// The authoritative hash folds every body's simulation continuation from views of the live slots
-/// (<see cref="WorldPopulation.AppendContinuationHash(ref Fnv1aHash, bool)"/>), and the views fold exactly what the checkpoint's own
+/// (<see cref="WorldPopulation.AppendContinuationHash(ref ProbeHash, bool)"/>), and the views fold exactly what the checkpoint's own
 /// entries fold, section by section, slot by slot and segment by segment (<see cref="WorldAuthorityCheckpointCodec.AppendPopulationEntries"/> over
 /// <see cref="WorldPopulation.Capture"/>): over a carried body sweeping against a wall behind a walking carrier, and
 /// over a rigid ball that comes to rest, tick by tick, and over a seat driven by an owned identity carrying facts and
@@ -22,9 +22,9 @@ public sealed class ContinuationHashLawTests {
     // with every profile's records and facts copied into new instances, which the projection wire has never encoded:
     // an encoding remembered from an earlier write cannot stand in for the one these values write.
     private static ulong AssertStreamedFoldsTheCapturedEntries(WorldPopulation population, string context) {
-        var streamed = Fnv1aHash.Create();
-        var captured = Fnv1aHash.Create();
-        var copied = Fnv1aHash.Create();
+        var streamed = ProbeHash.Create();
+        var captured = ProbeHash.Create();
+        var copied = ProbeHash.Create();
         var entries = population.Capture().Entries;
 
         population.AppendContinuationHash(hash: ref streamed);
@@ -119,7 +119,7 @@ public sealed class ContinuationHashLawTests {
         // Warm: a holder keeps the bytes its digest was taken from only from its second encode on, so the fold is
         // steady once each body's held sections have been digested, moved and digested again.
         for (var warming = 0; (warming < 3); warming++) {
-            var warm = Fnv1aHash.Create();
+            var warm = ProbeHash.Create();
 
             fixture.Step();
             population.AppendContinuationHash(hash: ref warm);
@@ -130,7 +130,7 @@ public sealed class ContinuationHashLawTests {
         for (var tick = 0; (tick < 30); tick++) {
             fixture.Step();
 
-            var hash = Fnv1aHash.Create();
+            var hash = ProbeHash.Create();
             var before = GC.GetAllocatedBytesForCurrentThread();
 
             population.AppendContinuationHash(hash: ref hash);
@@ -197,12 +197,12 @@ public sealed class ContinuationHashLawTests {
         fixture.Step();
 
         var population = server.Population;
-        var warm = Fnv1aHash.Create();
+        var warm = ProbeHash.Create();
 
         population.AppendContinuationHash(hash: ref warm);
         Assert.Equal(
             actual: AllocationWindow.Least(window: () => {
-                var hash = Fnv1aHash.Create();
+                var hash = ProbeHash.Create();
 
                 population.AppendContinuationHash(hash: ref hash);
             }),

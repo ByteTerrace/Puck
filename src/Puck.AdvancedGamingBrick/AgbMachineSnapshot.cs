@@ -20,7 +20,7 @@ public readonly record struct AgbMachineIdentity(int Version, ulong BiosHash, ul
     /// snapshot of another format is rejected rather than misread.</summary>
     public const int CurrentVersion = 8;
 
-    /// <summary>Computes an identity for a BIOS image and cartridge ROM using a stable FNV-1a fingerprint.</summary>
+    /// <summary>Computes an identity for a BIOS image and cartridge ROM using a stable <see cref="Puck.Maths.ProbeHash"/> fingerprint.</summary>
     /// <param name="bios">The BIOS image bytes.</param>
     /// <param name="rom">The cartridge ROM bytes.</param>
     /// <param name="prefetchDisabled">Whether the bus suppresses game-pak prefetch.</param>
@@ -29,8 +29,8 @@ public readonly record struct AgbMachineIdentity(int Version, ulong BiosHash, ul
     public static AgbMachineIdentity Compute(ReadOnlySpan<byte> bios, ReadOnlySpan<byte> rom, bool prefetchDisabled = false, bool hasRtc = false) =>
         new(
             Version: CurrentVersion,
-            BiosHash: Fnv1aHash.Compute(values: bios),
-            RomHash: Fnv1aHash.Compute(values: rom),
+            BiosHash: ProbeHash.Compute(values: bios),
+            RomHash: ProbeHash.Compute(values: rom),
             RomLength: rom.Length,
             PrefetchDisabled: prefetchDisabled,
             HasRtc: hasRtc

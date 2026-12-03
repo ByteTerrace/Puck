@@ -874,7 +874,7 @@ public sealed partial class WorldCreationInstances {
         live.WakeRevision = live.View.Revision;
 
         // The pack's other inputs as one 64-bit digest: an unchanged version stands for unchanged inputs.
-        var version = Fnv1aHash.Create();
+        var version = ProbeHash.Create();
 
         version.Add(value: unchecked((uint)live.EffectiveCursor));
         version.Add(value: unchecked((uint)facts));

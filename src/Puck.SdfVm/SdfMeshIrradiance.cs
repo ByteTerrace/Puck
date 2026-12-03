@@ -2244,7 +2244,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         ? ((draw.Piece == 0) ? DrawElement(material: draw.Material, mesh: trace, objectToWorld: draw.FixedPlacement) : 0UL)
         : DrawElement(material: draw.Material, mesh: draw.Mesh, objectToWorld: draw.FixedPlacement));
     private static ulong DrawElement(SdfMesh mesh, in Matrix4x4 objectToWorld, int material) {
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         hash.Add(value: ReferenceSerial.Of(value: mesh));
         hash.AddBits(value: in objectToWorld);
@@ -2474,8 +2474,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         // (SdfLightKind.Face) bounces nothing, so its place and index, which are all its visibility bits read, join the
         // local key: a screen's face that comes, goes or moves owes the probes a relight for their bits without starting
         // an epoch, as an emitting patch the scene lands does.
-        var lit = Fnv1aHash.Create();
-        var faces = Fnv1aHash.Create();
+        var lit = ProbeHash.Create();
+        var faces = ProbeHash.Create();
         var gains = frame.IndirectGains;
 
         lit.AddBits(value: gains.Lights); lit.AddBits(value: gains.Emission); lit.AddBits(value: gains.Screens);
@@ -2507,7 +2507,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         // Local cube reuse also copies visibility bits. A directional leaving its slot must clear its old bit.
         lit.Add(value: roles.Value);
         var lightsKey = lit.Value;
-        var local = Fnv1aHash.Create();
+        var local = ProbeHash.Create();
 
         local.Add(value: lightsKey);
         local.Add(value: MaterialsKey(program: frame.Program));
@@ -2517,7 +2517,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         local.AddBits(value: frame.Exposure.BrightestGain);
         local.Add(value: faces.Value);
         var localKey = local.Value;
-        var whole = Fnv1aHash.Create();
+        var whole = ProbeHash.Create();
 
         whole.Add(value: localKey);
 
@@ -2609,7 +2609,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private ulong MaterialsKey(SdfProgram program) {
         if (ReferenceEquals(objA: program.Appearance, objB: m_materialsAppearance) && ReferenceEquals(objA: m_scene, objB: m_materialsScene)) { return m_materialsKey; }
 
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
         var materials = program.Appearance.Materials;
 
         foreach (var id in (m_scene?.Materials ?? [])) {
@@ -2639,7 +2639,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         return m_materialsKey;
     }
     // Folds a light whole, with its index: its explicit 64-byte record has no padding, so its bytes are its fields.
-    private static void AddLight(ref Fnv1aHash hash, int index, in SdfLight light) {
+    private static void AddLight(ref ProbeHash hash, int index, in SdfLight light) {
         hash.Add(value: unchecked((uint)index));
         hash.Add(values: MemoryMarshal.AsBytes(span: new ReadOnlySpan<SdfLight>(reference: in light)));
     }

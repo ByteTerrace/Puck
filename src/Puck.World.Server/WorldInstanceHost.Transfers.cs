@@ -1954,7 +1954,7 @@ public sealed partial class WorldInstanceHost {
         return seededAny;
     }
     private static ulong StableJunctionSeed(string authority, int entity, int generation) {
-        var hash = Puck.Maths.Fnv1aHash.Create();
+        var hash = Puck.Maths.ProbeHash.Create();
 
         WorldDeterministicHash.AddUtf8(
             hash: ref hash,

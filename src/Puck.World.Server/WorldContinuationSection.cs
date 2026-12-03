@@ -119,6 +119,6 @@ internal readonly struct ContinuationTableCodec<TSection, TElement> : ISectionTa
         writer.Reset();
         TSection.WriteTable(elements: elements, writer: writer);
         bytes = writer.WrittenSpan.Length;
-        return Fnv1aHash.Compute(values: writer.WrittenSpan);
+        return ProbeHash.Compute(values: writer.WrittenSpan);
     }
 }

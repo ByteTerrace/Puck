@@ -764,14 +764,14 @@ public sealed partial class WorldReplaySnapshot {
         }
     }
 
-    private static void AddLengthPrefixedUtf8(ref Fnv1aHash hash, string value) {
+    private static void AddLengthPrefixedUtf8(ref ProbeHash hash, string value) {
         var bytes = Encoding.UTF8.GetBytes(s: value);
 
         hash.Add(value: ((ulong)bytes.Length));
         hash.Add(values: bytes);
     }
     private static ulong ComputeTransferSignature(WorldReplayEntry.Transfer transfer) {
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         hash.Add(value: transfer.TransferId);
         AddLengthPrefixedUtf8(
@@ -2038,7 +2038,7 @@ public sealed partial class WorldReplaySnapshot {
         var digests = new List<WorldReplayMachineDigest>(capacity: checkpoint.Instances.Count);
 
         foreach (var instance in checkpoint.Instances) {
-            var hash = Fnv1aHash.Create();
+            var hash = ProbeHash.Create();
 
             hash.Add(value: ((byte)instance.Kind));
             hash.Add(values: instance.RuntimeState);
@@ -2095,7 +2095,7 @@ public sealed partial class WorldReplaySnapshot {
     public static ulong HashState(WorldPopulation population) {
         ArgumentNullException.ThrowIfNull(argument: population);
 
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         for (var index = 0; (index < population.Capacity); index++) {
             AppendBodyState(hash: ref hash, index: index, population: population);
@@ -2112,7 +2112,7 @@ public sealed partial class WorldReplaySnapshot {
     public static ulong HashBodies(WorldPopulation population, ReadOnlySpan<int> bodies) {
         ArgumentNullException.ThrowIfNull(argument: population);
 
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         foreach (var index in bodies) {
             if (((uint)index) < ((uint)population.Capacity)) {
@@ -2124,7 +2124,7 @@ public sealed partial class WorldReplaySnapshot {
     }
 
     // One slot's share of the population hash; an inactive slot folds nothing.
-    private static void AppendBodyState(ref Fnv1aHash hash, WorldPopulation population, int index) {
+    private static void AppendBodyState(ref ProbeHash hash, WorldPopulation population, int index) {
         {
             if (
                 !population.IsActive(index: index) ||

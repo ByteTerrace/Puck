@@ -33,7 +33,7 @@ public static class WorldTickWork {
     /// up with its allowance.</summary>
     public static WorkKind RuleSustainedOverrun { get; } = new(name: "world.tick.rule-sustained-overrun", unit: "count", workClass: WorkClass.Deterministic);
     /// <summary>Gets the kind counting continuation folds: one per hash that folded bodies' simulation continuations
-    /// (<see cref="WorldPopulation.AppendContinuationHash(ref Puck.Maths.Fnv1aHash, bool)"/>), the whole population's or a replay scope's.</summary>
+    /// (<see cref="WorldPopulation.AppendContinuationHash(ref Puck.Maths.ProbeHash, bool)"/>), the whole population's or a replay scope's.</summary>
     public static WorkKind ContinuationFolds { get; } = new(name: "world.tick.continuation-folds", unit: "count", workClass: WorkClass.Deterministic);
     /// <summary>Gets the kind counting the population slots a continuation fold visited to find the ones it folds.</summary>
     public static WorkKind ContinuationSlots { get; } = new(name: "world.tick.continuation-slots", unit: "count", workClass: WorkClass.Deterministic);

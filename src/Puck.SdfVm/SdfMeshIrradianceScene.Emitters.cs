@@ -128,7 +128,7 @@ public sealed partial class SdfMeshIrradianceScene {
             }
             foreach (var ((material, _, _, _), sum) in cells) {
                 var emitter = new SdfMeshEmitter(Area: sum.Area, Centroid: (sum.Centroid / sum.Area), Material: material, Normal: sum.Normal);
-                var hash = Fnv1aHash.Create();
+                var hash = ProbeHash.Create();
 
                 hash.AddBits(value: emitter.Centroid);
                 hash.AddBits(value: emitter.Normal);

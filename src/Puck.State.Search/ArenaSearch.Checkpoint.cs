@@ -9,11 +9,11 @@ public sealed partial class ArenaSearch {
     /// a restore, so it hashes beside the arena rather than beside the walk's scratch. The position is not folded
     /// here — the arena is the position, and a suspended job's open scopes are named by the candidates that opened
     /// them.</remarks>
-    public void AppendStateHash(ref Fnv1aHash hash) {
+    public void AppendStateHash(ref ProbeHash hash) {
         hash.Add(value: ((uint)m_jobs.Length));
 
         foreach (var job in m_jobs) {
-            hash.Add(value: Fnv1aHash.Compute(values: job.Plan.Name.AsSpan()));
+            hash.Add(value: ProbeHash.Compute(values: job.Plan.Name.AsSpan()));
             hash.Add(value: job.Stamp);
             hash.Add(value: ((byte)(job.Running
                 ? 1
@@ -271,7 +271,7 @@ public sealed partial class ArenaSearch {
         return true;
     }
 
-    private static void AddLevelTo(ref Fnv1aHash hash, Level level) {
+    private static void AddLevelTo(ref ProbeHash hash, Level level) {
         hash.Add(value: ((uint)level.Shape));
         hash.Add(value: ((uint)level.Token));
         hash.Add(value: ((uint)level.Target));

@@ -246,7 +246,7 @@ public sealed partial class WorldAudioDirector : IWorldAudioLever, IWorldAudioFr
     // requirements, pre-resolve static placements and literal gains, and arm the arrival trigger for synth-fed rows
     // (staged when the emitter enters support so culled rows do not drop their arrival trigger).
     private void Admit(EmitterPlan plan, string signatureToken) {
-        var signature = Fnv1aHash.Compute(values: signatureToken);
+        var signature = ProbeHash.Compute(values: signatureToken);
         var arrived = true;
 
         if (m_registry.TryGetValue(
@@ -284,7 +284,7 @@ public sealed partial class WorldAudioDirector : IWorldAudioLever, IWorldAudioFr
         ) {
             // The seed folds the key and the identity signature: the same authored content reproduces the voice bit
             // for bit; a content change re-seeds with the new identity.
-            plan.SynthSeed = (Fnv1aHash.Compute(values: plan.Key) ^ signature);
+            plan.SynthSeed = (ProbeHash.Compute(values: plan.Key) ^ signature);
             plan.IsLoopingSynth = (TryFindPatch(patchId: patchId, patch: out var patch) && (patch.DurationFrames == 0));
             plan.NeedsArrivalTrigger = (arrived || (plan.IsLoopingSynth && m_culledLoopingIds.Contains(item: plan.Id)));
         }
@@ -2065,7 +2065,7 @@ public sealed partial class WorldAudioDirector : IWorldAudioLever, IWorldAudioFr
                 // repeated cues of one event get distinct noise streams.
                 SubmitTrigger(
                     patchId: row.PatchId,
-                    seed: Fnv1aHash.Compute(values: eventToken) ^ ++m_cueOrdinal,
+                    seed: ProbeHash.Compute(values: eventToken) ^ ++m_cueOrdinal,
                     gainQ16: 65536,
                     emitterId: id,
                     cueArgument: argument,
@@ -2106,7 +2106,7 @@ public sealed partial class WorldAudioDirector : IWorldAudioLever, IWorldAudioFr
             m_lastCueByToken[key: WorldAudioCue.MusicEmbellishment] = patchId;
             SubmitTrigger(
                 patchId: patchId,
-                seed: Fnv1aHash.Compute(values: WorldAudioCue.MusicEmbellishment) ^ ++m_cueOrdinal,
+                seed: ProbeHash.Compute(values: WorldAudioCue.MusicEmbellishment) ^ ++m_cueOrdinal,
                 gainQ16: 65536,
                 emitterId: id
             );
@@ -2192,7 +2192,7 @@ public sealed partial class WorldAudioDirector : IWorldAudioLever, IWorldAudioFr
 
             // Masked to Pcg32XshRr.MaxStream: VoiceBabbler feeds this straight through as the jitter stream id,
             // which refuses past 2^63-1 — a raw 64-bit hash can set that top bit.
-            var identitySeed = Fnv1aHash.Compute(values: identityId) & Pcg32XshRr.MaxStream;
+            var identitySeed = ProbeHash.Compute(values: identityId) & Pcg32XshRr.MaxStream;
             var ticks = new ulong[syllableCount];
 
             VoiceBabbler.ComputeTriggerTicks(
@@ -2205,7 +2205,7 @@ public sealed partial class WorldAudioDirector : IWorldAudioLever, IWorldAudioFr
             );
 
             for (var syllableIndex = 0; (syllableIndex < syllableCount); syllableIndex++) {
-                var seedHash = Fnv1aHash.Create();
+                var seedHash = ProbeHash.Create();
 
                 seedHash.Add(value: identitySeed);
                 seedHash.Add(value: utteranceOrdinal);

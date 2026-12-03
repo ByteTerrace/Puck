@@ -232,7 +232,7 @@ public sealed class ArenaSearchTreeExpansionLawTests {
 
             RunToLanding(search: search);
 
-            var hash = Fnv1aHash.Create();
+            var hash = ProbeHash.Create();
 
             search.AppendStateHash(hash: ref hash);
 

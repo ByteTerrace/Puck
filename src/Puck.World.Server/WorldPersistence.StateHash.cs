@@ -39,7 +39,7 @@ public sealed partial class WorldPersistence {
         var definition = Host.Document.Definition;
 
         if (!ReferenceEquals(objA: m_declarationFor, objB: definition)) {
-            var hash = Fnv1aHash.Create();
+            var hash = ProbeHash.Create();
 
             AppendStateHashComponent(component: WorldStateHashComponent.Declaration, hash: ref hash, recompute: true, seed: 0UL, tick: 0UL);
             m_declarationDigest = hash.Value;
@@ -56,7 +56,7 @@ public sealed partial class WorldPersistence {
     // (DeclarationDigest), the input owners' retained rings afresh instead of from the digests their last writes
     // cached, and the bodies' sections afresh instead of from the digests their holders cache; every
     // other arm folds whole either way.
-    internal void AppendStateHashComponent(ref Fnv1aHash hash, WorldStateHashComponent component, ulong seed, ulong tick, bool recompute) {
+    internal void AppendStateHashComponent(ref ProbeHash hash, WorldStateHashComponent component, ulong seed, ulong tick, bool recompute) {
         switch (component) {
             case WorldStateHashComponent.Input:
                 Host.Input.AppendStateHash(hash: ref hash, recompute: recompute);
