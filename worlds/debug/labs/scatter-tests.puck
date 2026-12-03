@@ -21,21 +21,27 @@ state {
   }
 }
 
-// A lattice cell's index is its row along z times the lattice's 32 cells across, plus its place along x: cell 429 is
-// (13, 13), which holds the damp bowl's centre, and cell 441 is (25, 13), in the dry ground east of it.
+// The `moisture` row is host-owned: the field lattice holds its cells and the arena none, so a console cell write
+// reaches nothing and a rule edits it with a `paintField` effect. At tick 60 the bowl's centre cell dries and the dry
+// ground east of it gets wet. A lattice cell is placed by its place along x and along z, and its index is its row along
+// z times the lattice's 32 cells across plus its place along x: cell 429 is (13, 13), which holds the damp bowl's
+// centre, and cell 441 is (25, 13).
+rule "scatter-dry-bowl" {
+  when $tick == 60
+  mode: Level
+  paintField(field: moisture, x: 13, y: 0, z: 13, value: 0.0)
+  paintField(field: moisture, x: 25, y: 0, z: 13, value: 1.0)
+}
 
-// She walks north up the hill's foot through the scattered rocks, and the bowl dries while the dry ground beside it gets
-// wet. She ends standing on the ground or a rock, north of where she began and above the floor.
+// She walks north up the hill's foot through the scattered rocks, and the field is edited under her at tick 60. She ends
+// standing on the ground or a rock, north of where she began and above the floor, and the edited cells read back.
 test "a walker crosses the rocks, the moisture field is edited, and the timed override table settles" {
   when {
     ticks 10
     seat1: body.pose spawn:slope-band 0
     ticks 20
     seat1: body.fly 1 0 0 0 0 0 3
-    ticks 30
-    seat1: world.state.cell.set moisture 429 0.0
-    seat1: world.state.cell.set moisture 441 1.0
-    ticks 90
+    ticks 120
   }
   expect {
     fact(body, 0, Grounded) == 1
