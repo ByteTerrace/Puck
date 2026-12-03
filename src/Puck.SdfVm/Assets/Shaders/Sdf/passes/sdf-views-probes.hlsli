@@ -229,29 +229,29 @@ void sdfViewsListedAdd(inout uint4 ids0, inout uint4 ids1, inout uint4 ids2, ino
 }
 // One stage's occluded-light masks as the store walks them in light-index order: its level's table and mask width, each
 // of its eight corners' mask (SdfMeshLightNoMask for a corner it does not read), the mask word the walk stands at and
-// the bits of the corners' union there it has not taken. Its lights are its level's table entries, ascending, so the
-// walk visits each distinct light once.
+// the bits of the corners' union there it has not taken, with each corner's word there held so a light's take reads no
+// memory. Its lights are its level's table entries, ascending, so the walk visits each distinct light once.
 struct SdfViewsLightWalk {
     uint tableBase;
     uint words;
     uint masks[8];
+    uint held[8];
     uint word;
     uint bits;
 };
-// The union of a walk's corners' masks at its word.
-uint sdfViewsWalkUnion(SdfViewsLightWalk walk) {
-    uint bits = 0u;
-
+// Reads each corner's mask word at the walk's word into `held`, and their union into `bits`.
+void sdfViewsWalkLoad(inout SdfViewsLightWalk walk) {
+    walk.bits = 0u;
     [unroll] for (uint corner = 0u; (corner < 8u); corner++) {
-        bits |= ((walk.masks[corner] != SdfMeshLightNoMask) ? sdfMeshIrradianceLights[walk.masks[corner] + walk.word] : 0u);
+        walk.held[corner] = ((walk.masks[corner] != SdfMeshLightNoMask) ? sdfMeshIrradianceLights[walk.masks[corner] + walk.word] : 0u);
+        walk.bits |= walk.held[corner];
     }
-    return bits;
 }
 // Moves a walk to its next word holding a set bit, past its last word where none is left.
 void sdfViewsWalkSettle(inout SdfViewsLightWalk walk) {
     [loop] while ((walk.bits == 0u) && ((walk.word + 1u) < walk.words)) {
         walk.word++;
-        walk.bits = sdfViewsWalkUnion(walk);
+        sdfViewsWalkLoad(walk);
     }
 }
 // A stage's walk: `first` is its first corner (0 for the chosen stage, 8 for the remainder), read where the stage
@@ -267,7 +267,13 @@ SdfViewsLightWalk sdfViewsWalkOf(SdfMeshProbes probes, SdfMeshProbeStages stages
 
         walk.masks[corner] = ((measured && sdfMeshProbeAt(probes, stages, (first + corner), address)) ? sdfMeshLightMaskOf(keyed, address) : SdfMeshLightNoMask);
     }
-    walk.bits = ((walk.words != 0u) ? sdfViewsWalkUnion(walk) : 0u);
+    [unroll] for (uint clear = 0u; (clear < 8u); clear++) {
+        walk.held[clear] = 0u;
+    }
+    walk.bits = 0u;
+    if (walk.words != 0u) {
+        sdfViewsWalkLoad(walk);
+    }
     sdfViewsWalkSettle(walk);
     return walk;
 }
@@ -281,7 +287,7 @@ float sdfViewsWalkTake(inout SdfViewsLightWalk walk, SdfMeshProbes probes, uint 
     float occluded = 0.0;
 
     [unroll] for (uint corner = 0u; (corner < 8u); corner++) {
-        if ((walk.masks[corner] != SdfMeshLightNoMask) && ((sdfMeshIrradianceLights[walk.masks[corner] + walk.word] & bit) != 0u)) {
+        if ((walk.held[corner] & bit) != 0u) {
             occluded += sdfMeshProbeWeight(probes, (first + corner));
         }
     }
