@@ -12,4 +12,10 @@ public interface ISdfPickMap {
     /// <param name="material">The program-relative material index.</param>
     /// <returns>The immutable presentation name.</returns>
     string? MaterialName(uint identity, int material) => null;
+    /// <summary>Returns the host's name for what an identity shows, as authored (a placement and its creation, a body and
+    /// the creation it wears), written as space-separated <c>key=value</c> pairs a log line carries as they stand; or
+    /// <see langword="null"/> when the host names nothing there.</summary>
+    /// <param name="identity">The packed visibility kind and source.</param>
+    /// <returns>The name, or <see langword="null"/>.</returns>
+    string? Name(uint identity) => null;
 }

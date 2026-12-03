@@ -498,7 +498,15 @@ laws exercise that boundary.
   silently disables every material's `weathering.edge`.
 - **Groups are planned in one place.** `SdfMeshBakeGroup.Plan` forms a
   program's groups, geometry and pose rows; the bake and the mesh audit both
-  call it, so a change to grouping changes both.
+  call it, so a change to grouping changes both. Every report prints a group's
+  keys from `SdfMeshBakeGroup.Keys` (`shape=`, tier-independent, then
+  `geometry=`, the store key), so the `bake-begun` line, `mesh audit` and
+  `world.residency groups [filter]` agree on a key; `world.residency groups`
+  with a filter lists the matching groups' instructions
+  (`SdfMeshBakeGroup.Describe`), which is how two groups that should share a
+  key are diffed. The done line's `samples-dispatched=` and
+  `taps-dispatched=` count dispatched work, retries and retired groups
+  included, and vary with load; `refined=` and `merged=` count landings.
 - **A group's bound stops at the frame's far distance.** The plan clamps each
   instance's bound to a cube of the far distance about the instance's centre
   (`SdfMeshBakeGroup.Clamped`), and a world that authors no `render.farDistance`

@@ -4284,6 +4284,19 @@ plans its bake groups as the bake does (`SdfMeshBakeGroup.Plan`), and finds
 each group's mesh by its geometry under a bake identity. It never bakes and
 never writes the store, so it reads a store a running World owns.
 
+A World bakes each group at the tier its demand asks, not its finest, so with
+no `--tier`, `--eye` or `--cpu` the audit reads each group at the finest tier
+the store holds a mesh of it at, trying rung after rung from the finest. Each
+heading prints the group's keys as the bake prints them (`SdfMeshBakeGroup.Keys`):
+`shape=`, which every tier and pose of the group shares, then `geometry=`, the
+stored mesh's key, which the World's `bake-begun` line and `world.residency
+groups` print alike for the same group, then its `tier=`. A header line counts
+the plan's static, union, dynamic and world groups. The rest scene stands one
+body per creation look, while a World plans dynamic groups only for the bodies
+it has spawned, so the audit's group count differs from a World's bake by
+those dynamic groups; its static, union and world groups are the World's, and
+another line says how many groups the store holds at no tier.
+
 Its header also reads the rest scene's program as `mapCore` walks it: the
 segment directory's entries, how many a skip sphere bounds, how many carry a
 rigid-leaf plan and how many run the generic loop. It then counts the entries
@@ -4304,8 +4317,9 @@ these lines alone, with no bake.
 - `--prototype <id>...` keeps the groups of bodies wearing those creations
   (repeat it, or name several);
   `--group <text>` keeps the groups whose label holds the text, as a group's
-  heading prints it: a shape's name, or its `geometry=` hash, which singles
-  out one tier's group where several tiers share a label.
+  heading prints it: a shape's name, its `shape=` key, which matches the group
+  at whatever tier it is read, or its `geometry=` key, which singles out one
+  tier's group.
 - `--level <n>` audits the surface that forced render level draws (zero by
   default), clamped to each chunk's last available level. Only referenced
   vertices count. The error threshold and coverage lattice retain level zero's
@@ -4337,10 +4351,10 @@ these lines alone, with no bake.
   bake work.
 - `--tier <n>` plans every group at that detail tier (`SdfMeshTier`: tier
   `n`'s cell is 1 mm times two to the `n`), held to the rungs that change each
-  group's mesh; zero, the default, is each group's finest, the geometry's own
-  detail. With `--cpu` the bake refines no finer than the tier's cell;
-  without, the tier selects the stored mesh, since the tier is part of its
-  geometry. `--eye <x,y,z>` plans each group at the tier one eye there demands
+  group's mesh. With `--cpu` the bake refines no finer than the tier's cell,
+  zero being each group's finest, the geometry's own detail; without, the tier
+  selects the stored mesh, since the tier is part of its geometry, and zero, the
+  default, reads each group at the finest tier the store holds. `--eye <x,y,z>` plans each group at the tier one eye there demands
   (the coarsest whose cell stays under half a display pixel at the group's
   box), as a residency's bake plans it, with `--view-height <lines>` (1080 by
   default) at a 60-degree vertical field; it replaces `--tier`.
