@@ -437,12 +437,13 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     /// waits for the device, not for host work. Safe to read from any thread.</summary>
     internal bool AwaitsDevice => Volatile.Read(location: ref m_awaitsDevice);
     /// <summary>Describes what the coordinator waits on while it waits for the device (<see cref="AwaitsDevice"/>), for the
-    /// volume's settling term: the queries pending and in flight, why the latest take refused the head query (the tables
-    /// binding no background work, a scene upload under way, its scene's meshes not resident, the allowance) and the takes
-    /// asked; null while it waits on nothing. It takes no lock, since the volume reads it under its own gate, which a take
-    /// holds this client's gate across, so it reads a moment's state that may be torn. Safe to read from any thread.</summary>
+    /// volume's settling term: why the latest take refused the head query (the tables binding no background work, a scene
+    /// upload under way, its scene's meshes not resident, the allowance) and the queries pending and in flight; null while
+    /// it waits on nothing. Every figure is a moment's state, never a running total, so a reading that grows between two
+    /// captures names work that grew. It takes no lock, since the volume reads it under its own gate, which a take holds
+    /// this client's gate across, so it reads a moment's state that may be torn. Safe to read from any thread.</summary>
     internal string? DescribeWait() => (AwaitsDevice
-        ? FormattableString.Invariant($"device:{Volatile.Read(location: ref m_takeRefusal)}:pending={m_pending.Count}:in-flight={Volatile.Read(location: ref m_inFlight)}:asks={Volatile.Read(location: ref m_takeAsks)}")
+        ? FormattableString.Invariant($"device:{Volatile.Read(location: ref m_takeRefusal)}:pending={m_pending.Count}:in-flight={Volatile.Read(location: ref m_inFlight)}")
         : null);
     // A part submitted while the client stops is answered cancelled, as every pending job is, so its coordinator's window
     // never waits on a job that cannot be taken.
@@ -501,7 +502,6 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         job = null;
         estimatedSeconds = 0;
         lock (m_gate) {
-            m_takeAsks++;
             if (m_exclusive) { return Refused(reason: "exclusive"); }
             if (!tables.BindsBackgroundWork) { return Refused(reason: "unbound"); }
             if (ServeSceneUpload()) {
@@ -633,10 +633,9 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
             if (SdfMeshIrradianceScene.SameGpuContent(first: queued.Scene, second: scene)) { Cancel(job: queued); } else { m_pending.Enqueue(item: queued); }
         }
     }
-    // Why the latest take refused (TryTake), or "taken", and the takes asked of the client: what DescribeWait prints of a
-    // coordinator whose head query waits. Under the gate.
+    // Why the latest take refused (TryTake), or "taken": what DescribeWait prints of a coordinator whose head query waits.
+    // Under the gate.
     private string m_takeRefusal = "unasked";
-    private long m_takeAsks;
     // The refusals of each reason since the client was made, which DescribeJobs prints: what held the takes the
     // round trips' take times (GpuJobTakeNanoseconds) waited on. Under the gate.
     private readonly Dictionary<string, long> m_takeRefusals = new(comparer: StringComparer.Ordinal);

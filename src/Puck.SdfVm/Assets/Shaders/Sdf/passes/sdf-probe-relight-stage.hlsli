@@ -41,7 +41,7 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     uint hits = sdfProbeInput[input + 3] * SDF_PROBE_CACHE_WORDS + 2;
     uint flags = sdfProbeInput[input];
     uint draw = flags >> SDF_PROBE_RELIGHT_DRAW_SHIFT;
-    // A relight whose history is zero holds its correction: it draws no quarter (SdfMeshIrradiance.ProbeData.SampledHistory).
+    // A relight whose blend is zero holds its correction: it draws no quarter (SdfMeshProbeRelight.BlendOf).
     bool sampled = ((flags >> SDF_PROBE_RELIGHT_HISTORY_SHIFT) & SDF_PROBE_RELIGHT_HISTORY_MASK) != 0;
     bool valid = (flags & 1u) != 0;
     bool reuse = (flags & 2u) != 0;
