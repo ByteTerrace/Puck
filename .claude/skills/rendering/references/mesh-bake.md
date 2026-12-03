@@ -51,7 +51,21 @@ The wall total includes waits and suspension. The CPU total uses the operating
 system's per-thread CPU clock (`GetThreadTimes` on Windows and
 `CLOCK_THREAD_CPUTIME_ID` on Linux). If wall time grows while CPU time holds
 steady, the extra time was spent waiting. Small readings are subject to the
-clock's accounting granularity. Attach `dotnet-trace collect -p <World pid> --profile
+clock's accounting granularity. A stage's CPU counts only the thread that ran
+it, so a change that moves work between a fork's helpers and the bake's workers
+moves it into or out of a stage (a chunk's collapse is `land`'s); across such
+builds compare the stages' sum and `process-cpu=`, which counts every thread.
+
+Held mode (`--paused --lockstep`) pins the clocks, not the batches. A take forms
+its batch from the groups whose next lattice is ready when the service steps
+(`SdfGpuWork.Drive`, woken by a worker's offer or a job's completion), admission
+paces by measured wall times (`SdfMeshBakeBacklog`), and a lattice's bounds walk
+only while a measured GPU rate says they pay (`SdfMeshPathBake.SampleRate`). So
+`batches=`, `dispatches=`, `samples-dispatched=`, `taps-dispatched=` and
+`kinds=[…]` (dispatched work, a returned lattice's retry included) vary from
+run to run of one build. `refined=`, `edges=`, `softened=` and `merged=` count
+what landed, so they are the load-independent reading of what a held bake
+contoured. Attach `dotnet-trace collect -p <World pid> --profile
 dotnet-sampled-thread-time` during the bake and count only `CPU_TIME` leaves: it
 splits the World's processor time across stages and the work beside the bake (the
 desktop capture's readback scaling, the frame). A CPU change to `Land` is measured
@@ -319,8 +333,11 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
   The bake prices a surface row at `SdfMeshBakeRequest.SurfaceProbes` probes,
   and the batch rate it measures absorbs the rest.
 - **Signs are read once.** `SdfSampledLattice.FineInside` keeps each fine
-  sample's sign in a bit once read (`AnswerRefinement` clears them,
-  `CloseSample` keeps a closed sample's), and the contour's corner masks,
+  sample's sign in a bit once read (`AnswerRefinement` clears them, and
+  `CloseSample` forgets every sign its closing changes: the closed sample's and
+  those of the samples within the largest stride of the measured cells holding
+  it, which their stride cells may interpolate from it, `ForgetSigns`), and the
+  contour's corner masks,
   `CrossingEdges`, `SurfaceRows` and `CloseSheets`' line scans and face tests
   read signs through it; a value is computed only where its magnitude is used.
   One word holds 64 samples' bits and `PrimeSigns`' partitions read it from
@@ -346,10 +363,8 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
   coarse and measured values in its closed box (and an unmeasured cell's
   coarse corners), read after `CloseSheets`. `CrossingEdges` and `PrimeSigns`
   read the fine samples of marked blocks only, in the whole cell's z, y, x
-  order, so the lists are unchanged. A block holding a closed sample is always
-  marked, because `CloseSheets` caches signs through `FineInside` before it
-  closes the samples they interpolate, and only the closed sample's own sign is
-  refreshed.
+  order, so the lists are unchanged. A closed sample counts by its closed
+  value, since no sign cached before its closing outlives it.
 - **No edge is shared by more than two quads.** A cell's topology is its
   corner mask and six face bits (`SdfDualContouring.TopologyAt`, indexing
   `PatchOfEdge` and `PatchCount`). An ambiguous face separates its inside

@@ -2310,10 +2310,9 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     // measured samples on the same face, edge or corner of that stride cell as the sample, and so lie in the closed box
     // of any block a whole number of those strides a side; or, in a cell where no measured cell holds the sample, such a
     // sum of its coarse cell's corners. So a block's samples read only the coarse and measured values in its closed box,
-    // and in a cell that is not measured, the cell's coarse corners. The values are those CloseSheets left. CloseSheets
-    // caches signs through FineInside before it closes the samples those signs interpolate, and KeepSign refreshes only
-    // the closed sample's own sign, so a block holding a closed sample is always marked and the cached signs there are
-    // read as they stand.
+    // and in a cell that is not measured, the cell's coarse corners. The values are those CloseSheets left, a closed
+    // sample's closed value among them (MeasuredValue), and every sign FineInside cached from a value a closing changed
+    // is forgotten by it (ForgetSigns), so the signs CrossingEdges reads are the values' own.
     private void MarkSignBlocks() {
         m_signBlocks.Resize(length: 0, clear: false, preserve: false);
         if (m_factor < 2) { return; }
@@ -2347,15 +2346,14 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         if (!m_finiteValues) { return; }
 
         // Per listed cell, which of its blocks read a value inside, and which one not inside by SureInside; a doubtful
-        // value, or a closed sample, both.
+        // value both.
         using var signs = OwnedBuffer<ulong>.OfLength(allocator: m_allocator, clear: true, length: (2 * listed.Length), observer: m_observer);
         var inside = signs.GetSpan()[..listed.Length];
         var outside = signs.GetSpan()[listed.Length..];
 
         for (var slot = 0; (slot < m_fineValues.Length); slot++) {
             var value = MeasuredValue(slot: slot);
-            var closed = ((m_closedCount != 0) && !float.IsNaN(f: m_closedValues[slot]));
-            var (readsInside, readsOutside) = ((closed || (value < 0f)), (closed || !(value < SureInside)));
+            var (readsInside, readsOutside) = ((value < 0f), !(value < SureInside));
             var (x, y, z) = FineCoordinates(key: m_fineKeys[slot]);
             var (lowX, highX) = HoldersAlong(at: x, cells: cellsX);
             var (lowY, highY) = HoldersAlong(at: y, cells: cellsY);
@@ -3138,7 +3136,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         if (!float.IsNaN(f: m_closedValues[slot])) { return; }
         m_closedValues[slot] = value;
         m_closedCount++;
-        KeepSign(key: key, value: value);
+        ForgetSigns(x: x, y: y, z: z);
         // A closed sample changes the values its cells' fine samples read, so a fine crossing may lie in each.
         if (m_cellMarks.Length != 0) { MarkHolders(plane: CellPlane(plane: MixedPlane), x: x, y: y, z: z); }
     }
@@ -3760,8 +3758,8 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         return count;
     }
     // Whether a fine sample lies inside: FineValue's sign, kept per fine key once read, since the contour's corner masks
-    // and CloseSheets' line scans read each sample's sign many times. AnswerRefinement clears the signs and CloseSample
-    // keeps a closed sample's. Several threads read and write the signs at once (PrimeSigns' partitions), and one word
+    // and CloseSheets' line scans read each sample's sign many times. AnswerRefinement clears the signs, and CloseSample
+    // forgets those its closing changes (ForgetSigns). Several threads read and write the signs at once (PrimeSigns' partitions), and one word
     // holds 64 samples' bits, so a bit is published by Interlocked.Or, the sign before the known bit, and a reader that
     // sees the known bit (Volatile.Read) sees the sign. Every writer of one bit writes the same sign, since FineValue
     // reads only values CloseSheets has fixed. The words are sized before any parallel reader (SizeSigns, from
@@ -3798,15 +3796,42 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         m_signKnown.Resize(words);
         m_signInside.Resize(words);
     }
-    // Records a fine sample's new value's sign where FineInside has read its sign. CloseSheets calls it on one thread.
-    private void KeepSign(long key, float value) {
+    // Forgets the cached sign of every fine sample whose value reads the measured sample at (x, y, z), so FineInside reads
+    // each again from the values: the sample itself, and every sample a stride cell with it as a corner interpolates. Such
+    // a sample's finest measured holder (StrideHolder) holds (x, y, z) in its closed box and lies within its stride of it,
+    // so the box of the largest stride among the measured cells holding (x, y, z) covers them all. CloseSample calls it on
+    // one thread, before any parallel reader (PrimeSigns).
+    private void ForgetSigns(int x, int y, int z) {
         if (m_signKnown.Length == 0) { return; }
 
-        var word = ((int)key >> 6);
-        var bit = (1UL << ((int)key & 63));
+        var (cellsX, cellsY) = ((m_samplesX - 1), (m_samplesY - 1));
+        var (lowX, highX) = HoldersAlong(at: x, cells: cellsX);
+        var (lowY, highY) = HoldersAlong(at: y, cells: cellsY);
+        var (lowZ, highZ) = HoldersAlong(at: z, cells: (m_samplesZ - 1));
+        var reach = 0;
 
-        _ = ((value < 0f) ? Interlocked.Or(location1: ref m_signInside[word], value: bit) : Interlocked.And(location1: ref m_signInside[word], value: ~bit));
-        _ = Interlocked.Or(location1: ref m_signKnown[word], value: bit);
+        for (var cz = lowZ; (cz <= highZ); cz++) {
+            for (var cy = lowY; (cy <= highY); cy++) {
+                for (var cx = lowX; (cx <= highX); cx++) {
+                    reach = Math.Max(val1: reach, val2: m_strides[(cx + (cellsX * (cy + (cellsY * cz))))]);
+                }
+            }
+        }
+
+        var (lastX, lastY, lastZ) = ((cellsX * m_factor), (cellsY * m_factor), ((m_samplesZ - 1) * m_factor));
+        var known = m_signKnown.GetSpan();
+        var inside = m_signInside.GetSpan();
+
+        for (var fz = Math.Max(val1: 0, val2: (z - reach)); (fz <= Math.Min(val1: lastZ, val2: (z + reach))); fz++) {
+            for (var fy = Math.Max(val1: 0, val2: (y - reach)); (fy <= Math.Min(val1: lastY, val2: (y + reach))); fy++) {
+                for (var fx = Math.Max(val1: 0, val2: (x - reach)); (fx <= Math.Min(val1: lastX, val2: (x + reach))); fx++) {
+                    var key = ((int)FineKey(x: fx, y: fy, z: fz));
+
+                    BitWords.Remove(index: key, words: known);
+                    BitWords.Remove(index: key, words: inside);
+                }
+            }
+        }
     }
     // A fine sample's gradient: the one measured there, or else the trilinear interpolation of its coarse cell's corners'.
     private bool TryFineGradient(int x, int y, int z, out Vector3 gradient) {
