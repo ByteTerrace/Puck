@@ -184,7 +184,10 @@ public static class WorldPrepareCommand {
     /// <summary>Specializes the views and glass kernels for each declared program set exactly as a residency requests
     /// them (SdfWorldResidency's PrepareShade), for both targets, from the deployed tree a player compiles against, and
     /// exports them into the shipping cache beside <paramref name="output"/>, so a player's first boot finds them and
-    /// interprets only a program its documents did not declare. Each kernel is held to this host's interface here, and
+    /// interprets only a program its documents did not declare. A set of more than one program ships both units a
+    /// residency asks for: the boot unit holding every program as an arm (SdfShadePipelines.BuildBootAsync), which a cold
+    /// boot compiles first, and one unit a program, which it builds once booted and an edit rebuilds. Each kernel is held
+    /// to this host's interface here, and
     /// the bindings it was reflected to ship with it (<see cref="PreparedShaderBindings"/>), so a player without
     /// <c>dxcompiler.dll</c> admits a prewarmed DXIL kernel. The kernels are a cache whose miss the runtime derives
     /// again, so a target this machine's toolchain cannot compile (no dxc, a dxc without SPIR-V, an install without the
@@ -207,7 +210,10 @@ public static class WorldPrepareCommand {
                 using var reflector = new ShaderBytecodeReflector(toolchain: compiler.Toolchain);
 
                 foreach (var programs in distinct) {
-                    var plans = SdfShadeKernels.Plan(compiler: compiler, programs: programs, sources: sources, target: target);
+                    IReadOnlyList<(SdfKernel Kernel, ShaderOutputPlan Plan)> plans = [
+                        .. ((programs.Count > 1) ? SdfShadeKernels.Plan(compiler: compiler, programs: programs, set: true, sources: sources, target: target) : []),
+                        .. SdfShadeKernels.Plan(compiler: compiler, programs: programs, sources: sources, target: target),
+                    ];
                     var bytecodes = SdfShadeKernels.CompileAsync(compiler: compiler, plans: plans).GetAwaiter().GetResult();
 
                     for (var index = 0; (index < plans.Count); index++) {
