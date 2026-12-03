@@ -71,6 +71,9 @@ public static partial class WorldSessionLevers {
     /// unauthored default), packed shadow search rate/taps in lane B, packed shadow filter/glass frost taps in lane C, and
     /// contact-hardening texels in lane D.</summary>
     public const string SurfaceQuality = "surface-quality";
+    /// <summary>The residency-parking timings: pressed seconds in lane A (negative restores unauthored default), idle
+    /// seconds in lane B, parked-lighting lifetime in lane C and wake hold seconds in lane D.</summary>
+    public const string Parking = "parking";
     /// <summary>The quality table whose nested-view table the presentation runs, named in
     /// <see cref="WorldSessionLever.View"/> (<see cref="WorldRenderSettings.NestedTable"/>); no name runs the world's.</summary>
     public const string NestedTable = "nested-table";
@@ -150,6 +153,19 @@ public static partial class WorldSessionLevers {
             C: (row.ShadowFilterTaps | (row.GlassFrostTaps << 8)),
             D: row.ShadowContactTexels)
         : new(Section: WorldSection.Render, Name: SurfaceQuality, A: 0d);
+    /// <summary>Creates the one lever that installs residency-parking timings, or clears the override when a preset
+    /// authors none.</summary>
+    /// <param name="parking">The parking timings row, or <see langword="null"/> for none.</param>
+    /// <returns>The four timings in one accepted settings write.</returns>
+    public static WorldSessionLever ParkingPolicy(SdfResidencyParking? parking) => (parking is { } row)
+        ? new(
+            Section: WorldSection.Render,
+            Name: Parking,
+            A: row.PressedSeconds,
+            B: row.IdleSeconds,
+            C: row.ForgetLightingSeconds,
+            D: row.WakeHoldSeconds)
+        : new(Section: WorldSection.Render, Name: Parking, A: -1d);
     /// <summary>Creates the one lever that installs a preset's irradiance budget, or hands the volume back to each world's own
     /// for a preset that authors none.</summary>
     /// <param name="preset">The authored quality row.</param>
@@ -390,6 +406,23 @@ public static partial class WorldSessionLevers {
                 return;
             }
             settings.SurfaceQuality = surface;
+        });
+        sink.Register(name: Parking, setter: lever => {
+            if (lever.A < 0d) {
+                settings.Parking = null;
+                return;
+            }
+            var parking = new SdfResidencyParking(
+                PressedSeconds: lever.A,
+                IdleSeconds: lever.B,
+                ForgetLightingSeconds: lever.C,
+                WakeHoldSeconds: lever.D);
+
+            if (parking.Refusal(path: Parking) is { } refusal) {
+                WorldClientDiagnostics.Report(channel: "world.quality", text: $"{refusal} — lever dropped");
+                return;
+            }
+            settings.Parking = parking;
         });
         return sink;
     }

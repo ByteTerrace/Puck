@@ -325,9 +325,8 @@ in the budget; the refusal names the module instance that crossed the ceiling.
 **A rule's working value is a `local`.** `bind` collides with the input
 system's bindings and chords, authored in the same sources, and `let` is the
 language's compile-time constant, so a `let` inside a rule would read as
-evaluated at compile time. The declaration is `local name : Kind = expression`,
-read by its bare name, ceiling `MaxLocalsPerRule`, with no alias for an older
-spelling.
+evaluated at compile time. Declare it with `local name = expression` and read it
+by its bare name. The compiler assigns its scratch slot in declaration order.
 
 **Go ships at 19×19.** A 9×9 answer would rest on the 256-cell set the pattern
 algebra lowered to; C2 widened that carrier for reasons of its own. The debug

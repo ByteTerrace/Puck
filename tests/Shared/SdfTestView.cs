@@ -127,16 +127,18 @@ internal sealed class SdfTestView : IDisposable {
             reason: () => $"The irradiance volume never settled within {SettleFrames} frames: {Residency.MeshIrradiance.Describe()}"
         );
     }
-    // Produces frames until the irradiance volume is at rest (SdfMeshIrradiance.MeasurementPending): settled, and its
-    // history fill, which runs once nothing is owed, ended, so no buffer it allocates lands in a later frame.
+    // Produces frames until the residency is at rest: no mesh arriving (its bake, landing and copies done) and the
+    // irradiance volume at rest (SdfMeshIrradiance.MeasurementPending: settled, and its history fill, which runs once
+    // nothing is owed, ended), so no buffer either allocates or frees lands in a later frame. Between frames it waits
+    // only on work in flight on the pool, never on what a frame advances.
     public void SettleToRest(in FrameContext context) {
         var frameContext = context;
 
         TestLiveness.Within(
             frames: SettleFrames,
-            step: () => (Produce(context: in frameContext) && (Residency.MeshIrradiance.MeasurementPending() is null)),
-            building: () => Residency.MeshIrradiance.HostWorking,
-            reason: () => $"The irradiance volume never came to rest within {SettleFrames} frames: {Residency.MeshIrradiance.Describe()}"
+            step: () => (Produce(context: in frameContext) && !Residency.MeshesArriving && (Residency.MeshIrradiance.MeasurementPending() is null)),
+            building: () => (Residency.MeshIrradiance.HostWorking || (Residency.Tables?.MeshesPacking ?? false)),
+            reason: () => $"The residency never came to rest within {SettleFrames} frames: meshes arriving {Residency.MeshesArriving}; {Residency.MeshIrradiance.Describe()}"
         );
     }
     // Produces frames until the view has stood a converged period in a row and its irradiance volume has settled

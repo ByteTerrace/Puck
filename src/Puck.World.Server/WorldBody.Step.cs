@@ -1316,7 +1316,7 @@ public sealed partial class WorldBody {
         var magnitude = acceleration.Length;
 
         return (
-            (magnitude < MinFieldUpMagnitude) ||
+            !FieldOrients(magnitude: magnitude) ||
             (-FixedVector3.Dot(left: acceleration, right: normal) >= (m_walkableThreshold * magnitude))
         );
     }
@@ -1333,9 +1333,8 @@ public sealed partial class WorldBody {
         // next landing runs measures against. It decides by STEERING the held axis, never by replacing it — see
         // SteerUp for why reading the raw direction each tick does not survive a null surface.
         if (TrySolvedGravity(acceleration: out var acceleration)) {
-            // Below the floor the field carries no usable direction at all, so the held axis stands: the magnitude
-            // that would orient the body is the same one that has become too small to mean anything.
-            if (acceleration.Length >= MinFieldUpMagnitude) {
+            // Below the kit's floor the field carries no direction for this body, so the held axis stands.
+            if (FieldOrients(magnitude: acceleration.Length)) {
                 var down = acceleration.Normalize();
 
                 if (down != FixedVector3.Zero) {

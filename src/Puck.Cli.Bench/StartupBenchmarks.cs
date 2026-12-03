@@ -11,7 +11,7 @@ namespace Puck.Cli.Bench;
 // and pipe delivery are inside the capture interval, making it a conservative bound on visible-frame readiness.
 public static class StartupBenchmarks {
     public static Command Create(BenchHostSample? sampleHost) {
-        var worlds = new Argument<string[]>(name: "worlds") { Arity = ArgumentArity.ZeroOrMore, Description = "Worlds to boot: asset package folders, sources or documents. Default: the debug world's package, worlds/debug." };
+        var worlds = new Argument<string[]>(name: "worlds") { Arity = ArgumentArity.ZeroOrMore, Description = $"Worlds to boot: asset package folders, sources or documents. Default: the official world's package, {CliPaths.OfficialWorld}." };
         var artifact = new Option<string?>("--world-artifact") { Description = "Measure this Puck.World entry assembly instead of the build of the checkout's sources, which is built first, outside every sample, when no run has built that source state." };
         var output = new Option<string?>("--output") { Description = "Parent for a unique run directory containing report.json, transcripts, and captures." };
         var cache = new Option<string?>("--cache-dir") { Description = "World cache root shared across samples; an empty directory measures a cold boot followed by warm boots." };
@@ -50,8 +50,7 @@ public static class StartupBenchmarks {
         using var held = build;
         artifact = build.Path;
         if (worlds.Length == 0) {
-            // The debug world is the one live world; every other world is quarantined in experimental/.
-            worlds = [Path.Combine(path1: root, path2: WorldBenchmarks.DefaultWorldRelativePath)];
+            worlds = [Path.Combine(path1: root, path2: CliPaths.OfficialWorld)];
         }
         worlds = worlds.Select(selector: Path.GetFullPath).ToArray();
         if (worlds.Any(predicate: path => !(File.Exists(path: path) || Directory.Exists(path: path))) || (worlds.Distinct(comparer: PuckPaths.Comparer).Count() != worlds.Length)) {

@@ -12,8 +12,11 @@ namespace Puck.SdfVm;
 /// <param name="Casters">The distance, in metres, past an entry's square toward the light at which casters may lie;
 /// non-negative.</param>
 public readonly record struct SdfShadowCoverage(float Near, float Far, float Casters) {
-    /// <summary>The coverage a world that authors none renders with: 16 m near, 120 m far and 200 m of casters.</summary>
-    public static SdfShadowCoverage Default { get; } = new(Near: 16f, Far: 120f, Casters: 200f);
+    /// <summary>The inert coverage a world that authors none resolves to: zero reach, drawing no shadow cascades.</summary>
+    public static SdfShadowCoverage Default { get; } = default;
+
+    /// <summary>Gets whether the coverage carries positive near and far cascade reaches.</summary>
+    public bool IsActive => ((Near > 0f) && (Far > 0f));
 
     /// <summary>Returns the width, in metres, of one texel of an entry reaching <paramref name="reach"/> metres.</summary>
     /// <param name="reach">The entry's reach, in metres.</param>
@@ -26,6 +29,10 @@ public readonly record struct SdfShadowCoverage(float Near, float Far, float Cas
     /// <param name="texels">The texels along each side of an entry.</param>
     /// <returns>The description.</returns>
     public string Describe(float farDistance, int texels) {
+        if (!IsActive) {
+            return "shadows off (no render.shadowCoverage)";
+        }
+
         var far = MathF.Min(Far, farDistance);
         var near = MathF.Min(Near, far);
 

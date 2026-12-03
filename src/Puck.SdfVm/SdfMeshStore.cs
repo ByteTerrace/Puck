@@ -528,12 +528,18 @@ public sealed class SdfMeshStore {
     // How long a process that is ending waits for the store's writer to finish what is queued.
     private static readonly TimeSpan ExitDrain = TimeSpan.FromSeconds(seconds: 10);
 
-    /// <summary>Waits until every write the process's stores queued on their writer (checkpoints, sample sets and the
-    /// bounds' enforcement) has finished, those queued meanwhile included, or the timeout passes: a tool that reads the
-    /// store a bake just wrote, or holds it to its bound, waits here first. A process that ends waits by itself.</summary>
+    /// <summary>Waits until every write the process's stores queued on their writer (checkpoints, sample sets, recorded
+    /// identities, the account of a bake's misses and the bounds' enforcement) has finished, those queued meanwhile
+    /// included, or the timeout passes: a tool that reads the store a bake just wrote, or holds it to its bound, waits
+    /// here first. A process that ends waits by itself.</summary>
     /// <param name="timeout">The longest wait.</param>
     /// <returns><see langword="true"/> when no write is left unfinished.</returns>
     public static bool WaitForWrites(TimeSpan timeout) => Writes.WaitIdle(timeout: timeout);
+    /// <summary>Runs work that reads or writes the store's directory (recording a bake's identity, accounting for its
+    /// misses) on the store's writer, off the caller's thread, so <see cref="WaitForWrites"/> covers it. A writer that
+    /// already holds its most pending bytes runs nothing, and the store, a cache, stays as it was.</summary>
+    /// <param name="work">The work.</param>
+    internal void OnWriter(Action work) => _ = WriteLater(behind: Behind.Drop, bytes: 0L, write: work);
     // The writes no bake waits for (checkpoints, sample sets and the bounds' enforcement), run off the bake's workers on
     // at most two pool items, in the order they came, for every store of the process.
     private static readonly BoundedWorkQueue<Action> Writes = BoundedWorkQueue<Action>.DrainedAtExit(concurrency: 2, exitDrain: ExitDrain, run: static write => write());

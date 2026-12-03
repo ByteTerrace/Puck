@@ -275,6 +275,30 @@ public static partial class WorldDefinitionValidator {
             errors: errors
         );
 
+        if (gravity.TreeRaw is { } tree) {
+            RequireRange(
+                value: tree.OpeningAngle,
+                min: 0f,
+                max: 1f,
+                name: "gravity.tree.openingAngle",
+                errors: errors
+            );
+            RequireIntRange(
+                value: tree.LeafCapacity,
+                min: 1,
+                max: int.MaxValue,
+                name: "gravity.tree.leafCapacity",
+                errors: errors
+            );
+            RequireIntRange(
+                value: tree.MaximumDepth,
+                min: 1,
+                max: WorldGravityTree.MaxDepth,
+                name: "gravity.tree.maximumDepth",
+                errors: errors
+            );
+        }
+
         if (gravity.Attractors is null) {
             errors.Add(item: "gravity.attractors is required.");
 
@@ -505,18 +529,20 @@ public static partial class WorldDefinitionValidator {
             }
         }
     }
-    // The contact-solver tuning (SIM-AFFECTING). ContactSkin positive; MaxIterations 1..8 (above 8 is a solver
-    // pathology, not a choice); requirements are unique; MaxSlopeDegrees in (0, 90) — 0 grounds nothing, 90 grounds a
-    // wall; GradientProbe non-negative, and > 0 requires a field-selecting requirement.
+    // The contact-solver tuning (SIM-AFFECTING). ContactSkin non-negative (zero keeps no gap); MaxIterations 0..8 (the
+    // solver always runs one pass, and above 8 is a solver pathology, not a choice); requirements are unique;
+    // MaxSlopeDegrees in [0, 90] — 0 grounds only level ground, 90 every face that leans up at all (a vertical face
+    // never grounds, FixedContactPushMath's positive-alignment test); GradientProbe non-negative, and > 0 requires a
+    // field-selecting requirement.
     private static void ValidateCollision(WorldCollision collision, List<string> errors) {
-        RequirePositive(
+        RequireNonNegative(
             value: collision.ContactSkin,
             name: "collision.contactSkin",
             errors: errors
         );
         RequireIntRange(
             value: collision.MaxIterations,
-            min: 1,
+            min: 0,
             max: 8,
             name: "collision.maxIterations",
             errors: errors
@@ -543,9 +569,7 @@ public static partial class WorldDefinitionValidator {
             min: 0f,
             max: 90f,
             name: "collision.maxSlopeDegrees",
-            errors: errors,
-            minExclusive: true,
-            maxExclusive: true
+            errors: errors
         );
 
         RequireNonNegative(
@@ -1427,24 +1451,17 @@ public static partial class WorldDefinitionValidator {
             WorldSequence.R2
         );
     }
-    // Seat 0 is refused OnDemand — the session always needs a first player — and the array must name exactly
-    // population.localSeats entries, the same shape ValidateSeatSpawns enforces for the sibling per-seat row. A
-    // zero-seat world has no seat 0, so the eager-first-seat rule is vacuous rather than refusing an empty table.
-    private static void ValidateSeatActivation(IReadOnlyList<SeatActivationPolicy> seatActivation, int localSeats, List<string> errors) {
-        if (
-            (seatActivation is not { Count: var count }) ||
-            (count != localSeats)
-        ) {
-            errors.Add(item: $"bodies.seatActivation must contain exactly {localSeats} entries.");
-
+    // Each authored entry must be a defined policy. Any seat may start on demand, the first included, and the resolved
+    // list (WorldBodiesDefaults.SeatActivation) always names exactly population.localSeats seats.
+    private static void ValidateSeatActivation(IReadOnlyList<SeatActivationPolicy>? seatActivation, List<string> errors) {
+        if (seatActivation is null) {
             return;
         }
 
-        if (
-            (localSeats > 0) &&
-            (seatActivation[0] != SeatActivationPolicy.Eager)
-        ) {
-            errors.Add(item: "bodies.seatActivation[0] must be 'eager' — the session's first seat cannot start on-demand.");
+        for (var index = 0; (index < seatActivation.Count); index++) {
+            if (!Enum.IsDefined(value: seatActivation[index])) {
+                errors.Add(item: $"bodies.seatActivation[{index}] '{seatActivation[index]}' is not a defined policy.");
+            }
         }
     }
     private static void ValidateSeatSpawns(IReadOnlyList<string> seatSpawns, HashSet<string> spawnPointIds, int localSeats, List<string> errors, WorldSeatSpawnPose? pose) {
@@ -1476,8 +1493,22 @@ public static partial class WorldDefinitionValidator {
         if (population.Arrivals is not { } arrivals) {
             return;
         }
-        if ((arrivals.Spacing is { } spacing) && (!float.IsFinite(f: spacing) || (spacing <= 0f))) {
-            errors.Add(item: $"bodies.arrivals.spacing {spacing} must be a finite distance greater than zero.");
+        if (!Enum.IsDefined(value: arrivals.Fallback)) {
+            errors.Add(item: $"bodies.arrivals.fallback {arrivals.Fallback} is not Anchor or Refuse.");
+        }
+        if (!Enum.IsDefined(value: arrivals.WithoutSpawns)) {
+            errors.Add(item: $"bodies.arrivals.withoutSpawns {arrivals.WithoutSpawns} is not Seats or Refuse.");
+        } else if ((arrivals.WithoutSpawns == WorldArrivalAnchors.Refuse) && (arrivals.Spawns is not null)) {
+            errors.Add(item: "bodies.arrivals.withoutSpawns: Refuse admits no visitors, yet bodies.arrivals.spawns names where they arrive; author one or the other.");
+        }
+        if (arrivals.Spread is { } spread) {
+            if (!float.IsFinite(f: spread.Spacing) || (spread.Spacing <= 0f)) {
+                errors.Add(item: $"bodies.arrivals.spread.spacing {spread.Spacing} must be a finite distance greater than zero.");
+            } else if ((spread.Radius is { } radius) && (!float.IsFinite(f: radius) || (radius < 0f))) {
+                errors.Add(item: $"bodies.arrivals.spread.radius {radius} must be a finite distance of zero or more.");
+            } else if (FixedArrivalSpread.Compile(spread: spread).Points > FixedArrivalSpread.MaximumPoints) {
+                errors.Add(item: $"bodies.arrivals.spread holds more than {FixedArrivalSpread.MaximumPoints} points to search: at a spacing of {spread.Spacing} m its radius may reach at most about {(42f * spread.Spacing):0.##} m, or the spacing is too fine for fixed point.");
+            }
         }
         // An arrival's body is a peer body (never a local seat's, never past the capacity), named once, and the list holds
         // one for every visitor the networkPlayers cap admits, so the cap, not the list, is what turns a visitor away.

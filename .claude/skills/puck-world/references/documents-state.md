@@ -788,7 +788,13 @@ uses all four):
 - A row attaches to a carrier by the carrier's placement
   (`attach { placement: "<id>" }`, `WorldPlacementAttach.TryCarrier`), never
   by a body index a neighbouring import can shift. The placement must be
-  inhabited; `sizeBy`'s `$body` still needs `bodyIndex`.
+  inhabited; `sizeBy`'s `$body` still needs `bodyIndex`. A row a rule hands
+  from body to body (a rented handheld, a torch) names its holder's cell
+  instead (`attach { state: <row>, key: "<k>" }`): the declared Int cell holds
+  the carrier's 0-based index, as a rule's `cell:<row>:<key>` reference reads it
+  (`WorldBodiesLimits.BodyOfCell`), and -1 while nobody holds it, when the row
+  rides nothing. A pool of such rows is sized by what it stocks, never by the
+  bodies players could hold.
 - A spawn point's `parent` names a placement, and every reader is handed the
   pose in the world (`WorldSpawnPointFrames.Resolve`).
 - A rule's `poseCell` takes a `frame` placement, so a topology's cells are

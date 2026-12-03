@@ -8,7 +8,7 @@ namespace Puck.World;
 
 /// <summary>The tape's live state — what <see cref="WorldReplayTape"/> is doing with the running session.</summary>
 public enum WorldReplayMode {
-    /// <summary>Neither recording nor replaying; the loopback taps are detached and the session runs untouched.</summary>
+    /// <summary>Neither recording nor replaying; the capture taps are detached and the session runs untouched.</summary>
     Idle,
 
     /// <summary>The live session's per-tick server-input stream is being captured into the in-flight recording.</summary>
@@ -681,8 +681,9 @@ public sealed partial class WorldReplayTape {
     /// <see cref="Protocol.WorldGrant.KindMask"/> (and its <see cref="Protocol.WorldGrant.WriteMask"/> sibling) ride the
     /// shared grant/revoke leaf on tape.
     /// <para>On success: snapshots the record-start starting state (the live definition, the start checkpoint when
-    /// there is one, the mounted addon receipts, and the active seats) and attaches the loopback taps — intent, command, grant, revoke, session, and
-    /// mutation (submission-time via <see cref="Server.WorldServer.MutationTap"/>, its outcome patched in at drain
+    /// there is one, the mounted addon receipts, and the active seats) and attaches the capture taps — the loopback's intent tap, every
+    /// submission the server admits (<see cref="Server.WorldServer.SubmissionTap"/>: command, grant, revoke, session and the
+    /// rest, from the loopback, a socket peer or a forwarder alike), and mutation (submission-time via <see cref="Server.WorldServer.MutationTap"/>, its outcome patched in at drain
     /// via <see cref="Server.WorldServer.MutationOutcomeTap"/> — an addon row's mount/unmount/reload rides this same
     /// leaf as an ordinary <c>UpsertAddon</c>/<c>RemoveAddon</c> mutation, never a separate lifecycle leaf) plus
     /// rebuild (apply-time, <see cref="Server.WorldServer.RebuildTap"/> — see its own remarks for why) — so the next

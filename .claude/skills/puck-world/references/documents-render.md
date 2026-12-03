@@ -23,7 +23,8 @@ indirect binding walker. The [lighting handbook](../../../../docs/rendering/sdf/
 owns source and receiver semantics.
 
 `WorldRenderDefaults` (`WorldRenderDefaults.cs`), optional; `Absent` carries the
-engine defaults, including Medium indirect. The boot levers (`shadows`, `shadowLights`,
+neutral engine defaults (shadows off, Low sky, Off indirect, no shadow coverage,
+no residency parking, full `MaxFarDistance` far clip). The boot levers (`shadows`, `shadowLights`,
 `shadowFadeSlots`, `shadowFadeTicks`, `shadowOverflow`,
 `ambientOcclusion`, `renderScale`, `upscaleSharpness`, `temporal`,
 `dynamicResolution`, the `low`/`medium`/`high` presets, each also carrying a
@@ -42,7 +43,7 @@ so `world.row.set render {…}` lands on the next frame with no rebuild:
 (`WorldRenderFarDistance.Resolve`). `farDistance` is the depth every view's
 geometry ends at (the mesh raster's far plane, the bake's and the irradiance
 volume's reach, the fog and depth ramps' reach): nullable, absent resolves to
-the engine's pinned 40 (`SdfFrame.DefaultFarDistance`);
+the full representable range 8192 (`SdfFrame.DefaultFarDistance`);
 an authored value must lie in
 [`WorldRenderDefaults.MinFarDistance` 1, `MaxFarDistance` 8192], refused by
 `ValidateRenderFarDistance` as `render.farDistance <v> must be finite and

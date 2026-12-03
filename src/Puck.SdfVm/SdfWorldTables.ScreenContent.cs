@@ -306,10 +306,12 @@ public sealed partial class SdfWorldTables {
         var opening = (m_screenFaces[slot] == SdfScreenFace.Opening);
         var luminance = (opening ? 1f : ((float.IsFinite(f: brightness.Luminance) && (brightness.Luminance > 0f)) ? brightness.Luminance : SdfScreenEmission.DefaultLuminance));
         var adaptation = ((opening || !float.IsFinite(f: brightness.Adaptation)) ? 0f : Math.Clamp(value: brightness.Adaptation, min: 0f, max: 1f));
+        var windowAdaptation = ((opening && float.IsFinite(f: brightness.WindowAdaptation)) ? Math.Clamp(value: brightness.WindowAdaptation, min: 0f, max: 1f) : 0f);
+        Span<float> display = [adaptation, windowAdaptation];
 
         _ = m_screenMappingRegion.Write(bytes: MemoryMarshal.AsBytes(span: new ReadOnlySpan<float>(reference: in luminance)),
             offset: ((row + ScreenBoundOffset) + (sizeof(float) * 2)));
-        _ = m_screenMappingRegion.Write(bytes: MemoryMarshal.AsBytes(span: new ReadOnlySpan<float>(reference: in adaptation)),
+        _ = m_screenMappingRegion.Write(bytes: MemoryMarshal.AsBytes(span: display),
             offset: (row + ScreenDisplayOffset));
     }
     /// <summary>States whether a declared screen surface (see <see cref="SdfProgramBuilder"/>'s screen-surface
@@ -461,8 +463,10 @@ public sealed partial class SdfWorldTables {
     public void SetScreenRipple(int screenIndex, SdfScreenRipple? ripple) {
         if (!TryScreenSlot(screen: screenIndex, slot: out var slot)) { return; }
 
-        // The first row's x is whether the screen ripples and its y the clock; one row a contact follows (u, v, age,
-        // strength). KEEP IN SYNC with ScreenRippleData in frame/sdf-screen-mapping.hlsli.
+        // Row 0: enabled, clock, rate, lifetime. Rows 1..4: contacts (u, v, age, strength).
+        // Row 5 (wave): idleAmplitude, contactAmplitude, speed, ringLength.
+        // Row 6 (glow): glowColor.rgb * glow, edge.
+        // KEEP IN SYNC with ScreenRippleData in frame/sdf-screen-mapping.hlsli.
         Span<float> floats = stackalloc float[(SdfScreenRipple.Rows * 4)];
 
         floats.Clear();
@@ -470,12 +474,23 @@ public sealed partial class SdfWorldTables {
         floats[2] = m_screenRates[slot];
 
         if (ripple is { } set) {
+            var style = set.Style;
+
             floats[0] = 1f;
             floats[1] = set.Clock;
+            floats[3] = style.Lifetime;
             Pack(contact: set.Contact0, destination: floats[4..]);
             Pack(contact: set.Contact1, destination: floats[8..]);
             Pack(contact: set.Contact2, destination: floats[12..]);
             Pack(contact: set.Contact3, destination: floats[16..]);
+            floats[20] = style.IdleAmplitude;
+            floats[21] = style.ContactAmplitude;
+            floats[22] = style.Speed;
+            floats[23] = style.RingLength;
+            floats[24] = (style.GlowColor.X * style.Glow);
+            floats[25] = (style.GlowColor.Y * style.Glow);
+            floats[26] = (style.GlowColor.Z * style.Glow);
+            floats[27] = style.Edge;
         }
 
         _ = m_screenMappingRegion.Write(

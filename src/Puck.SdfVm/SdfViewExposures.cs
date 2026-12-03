@@ -18,7 +18,7 @@ namespace Puck.SdfVm;
 /// cut the first destination reading replaces the old target. An already presented view adapts to it at the author's
 /// rate, including when the destination's own camera lighting arrives. A view that publishes its luminance partially exposed
 /// (<see cref="SdfViewSnapshot.Unexposed"/>) still takes its exposure, which divides its display-referred terms, while
-/// its composite applies the window share of it (<see cref="SdfPhotometry.WindowAdaptation"/>); it meters its own image
+/// its composite applies the window share of it (<see cref="SdfViewSnapshot.WindowAdaptation"/>); it meters its own image
 /// at its whole exposure. Presentation only: no value here reaches simulation state.
 /// </summary>
 public sealed class SdfViewExposures {

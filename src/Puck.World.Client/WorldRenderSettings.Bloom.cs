@@ -34,7 +34,8 @@ public sealed partial class WorldRenderSettings {
     public CameraBloom ResolveBloom(WorldRenderDefaults render, CameraBloom? camera = null, float scale = 1f) {
         var authored = (camera ?? (render.Bloom ?? new CameraBloom()));
         var scatter = m_bloomOverride switch { false => 0f, true => ((authored.Scatter > 0f) ? authored.Scatter : .04f), _ => authored.Scatter };
+        var radius = (((m_bloomOverride == true) && !(authored.Radius > 0f)) ? .08f : authored.Radius);
 
-        return authored with { Scatter = Math.Clamp(max: 1f, min: 0f, value: (scatter * scale)) };
+        return authored with { Radius = radius, Scatter = Math.Clamp(max: 1f, min: 0f, value: (scatter * scale)) };
     }
 }

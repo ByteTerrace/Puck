@@ -167,7 +167,15 @@ same change.
   (`BodySupportMemo`, keyed by field, volume derivation, start, orientation, up
   and reach).
 - A kit change whose collider would embed the body steps it out along up or
-  world X/Z, never down (`WorldBody.EscapeEmbedding`).
+  world X/Z, never down, as far as the kit's authored `motion.embedEscape`
+  (`WorldBody.EscapeEmbedding`; zero, the default, leaves it to the ordinary
+  solve). The search is unswept. Its free-pose test and the growth clearance
+  (`FitsAtScale`) both measure against `RestingPush`, the world's contact skin
+  plus the resting band, never a world-unit constant of their own.
+- **Body pairs share a push by compliance.** Two solid locomotion bodies split
+  a depenetration in proportion to their kits' `pushCompliance`
+  (`WorldPopulation.SplitPairCorrection`): equal halves by default, a zero side
+  static to the other, a refused sweep counting as zero.
 
 ## Body-local time
 
@@ -279,9 +287,12 @@ witness after `kinematics:`. `worlds/debug/tree-walk-tests.puck` plays the
   drives the vertical channel (a field pulling toward the head lifts the body
   and clears `m_grounded`, as a jump does), and the rest fills
   `m_ballisticTangent`, the airborne velocity across the up that the drive
-  never shapes. The up turns toward the field only at a metre a second squared
-  and above (`MinFieldUpMagnitude`), so a faint field (a tide) moves a kit body
-  through the tangent without turning it.
+  never shapes. The up turns toward the field only at the kit's authored
+  `motion.upTurn.minField` and above (`FixedUpTurnRates.Orients`, the one test
+  the up steering, hold cones, ground test and `weightless` fact share; zero by
+  default, the standard kits' `orientingPull` a metre a second squared), so
+  under it a faint field (a tide) moves a kit body through the tangent without
+  turning it.
 - **An airborne body's ballistic velocity is world truth.** `SetUp` re-expresses
   the vertical channel and the tangent against a new up with their sum
   unchanged, and carries only the drive's planar velocity with the frame; on

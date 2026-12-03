@@ -335,8 +335,8 @@ public sealed class ReplayPendingLeverFlushLawTests {
         fixture.Step();
         tape.NoteTick();
 
-        // A pending GRANT, submitted straight through the loopback (GrantTap fires synchronously, inline — see
-        // LoopbackTransport.SubmitGrant's own remarks) with NO fixture.Step()/tape.NoteTick() afterward, so it never
+        // A pending GRANT, submitted straight through the loopback (the server's SubmissionTap fires synchronously, as
+        // the ordered domain applies it inline) with NO fixture.Step()/tape.NoteTick() afterward, so it never
         // closes onto a tick of its own — the identical "stranded in the open bucket" shape NoteRateLever's own
         // pause event used to strand in, but for a kind that is NOT provably harmless to relocate.
         transport.SubmitGrant(

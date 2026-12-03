@@ -383,6 +383,12 @@ public static partial class WorldDefinitionValidator {
 
         if (!Enum.IsDefined(value: defaults.Full)) {
             errors.Add(item: $"portals.portalDefaults.full '{defaults.Full}' is not a defined WorldTransferFullPolicy.");
+        } else if (defaults.Full == WorldTransferFullPolicy.Retry) {
+            if ((defaults.FullRetries < 1) || (defaults.FullRetries > WorldPortalDefaults.MaxFullRetries)) {
+                errors.Add(item: $"portals.portalDefaults.fullRetries {defaults.FullRetries} must be 1..{WorldPortalDefaults.MaxFullRetries} under full: Retry.");
+            }
+        } else if (defaults.FullRetries != 0) {
+            errors.Add(item: $"portals.portalDefaults.fullRetries {defaults.FullRetries} retries nothing under full: Refuse; author full: Retry or leave it 0.");
         }
     }
     /// <summary>Validates the <c>properties</c> section — the group-kind-name validated-vocabulary pattern

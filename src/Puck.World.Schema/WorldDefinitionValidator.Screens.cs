@@ -1469,11 +1469,31 @@ public static partial class WorldDefinitionValidator {
         }
 
         // A ripple refracts the opening's image, and only a window is an opening: a display's glass has its own treatment.
-        if (
-            session.Ripple &&
-            (session.Projection != WorldScreenProjection.Window)
-        ) {
-            errors.Add(item: $"{path}.session.ripple requires projection 'window': only an opening ripples.");
+        if (session.Ripple is { } ripple) {
+            if (session.Projection != WorldScreenProjection.Window) {
+                errors.Add(item: $"{path}.session.ripple requires projection 'window': only an opening ripples.");
+            }
+            if (!float.IsFinite(f: ripple.IdleAmplitude) || (ripple.IdleAmplitude < 0f)) { errors.Add(item: $"{path}.session.ripple.idleAmplitude must be finite and nonnegative."); }
+            if (!float.IsFinite(f: ripple.ContactAmplitude) || (ripple.ContactAmplitude < 0f)) { errors.Add(item: $"{path}.session.ripple.contactAmplitude must be finite and nonnegative."); }
+            if (!float.IsFinite(f: ripple.Speed) || (ripple.Speed < 0f)) { errors.Add(item: $"{path}.session.ripple.speed must be finite and nonnegative."); }
+            if (!float.IsFinite(f: ripple.RingLength) || (ripple.RingLength < 0f)) { errors.Add(item: $"{path}.session.ripple.ringLength must be finite and nonnegative."); }
+            if (!float.IsFinite(f: ripple.Lifetime) || (ripple.Lifetime < 0f)) { errors.Add(item: $"{path}.session.ripple.lifetime must be finite and nonnegative."); }
+            RequireRange(value: ripple.Edge, min: 0f, max: 0.5f, name: $"{path}.session.ripple.edge", errors: errors);
+            if (!float.IsFinite(f: ripple.Glow) || (ripple.Glow < 0f)) { errors.Add(item: $"{path}.session.ripple.glow must be finite and nonnegative."); }
+            RequireRange(value: ripple.TouchStrength, min: 0f, max: 1f, name: $"{path}.session.ripple.touchStrength", errors: errors);
+            RequireRange(value: ripple.CrossStrength, min: 0f, max: 1f, name: $"{path}.session.ripple.crossStrength", errors: errors);
+            if (!float.IsFinite(f: ripple.Reach) || (ripple.Reach < 0f)) { errors.Add(item: $"{path}.session.ripple.reach must be finite and nonnegative."); }
+            if (ripple.GlowColor is { } color) {
+                var rgb = (System.Numerics.Vector3)color;
+
+                if (!float.IsFinite(f: rgb.X) || (rgb.X < 0f) || !float.IsFinite(f: rgb.Y) || (rgb.Y < 0f) || !float.IsFinite(f: rgb.Z) || (rgb.Z < 0f)) {
+                    errors.Add(item: $"{path}.session.ripple.glowColor components must be finite and nonnegative.");
+                }
+            }
+        }
+        RequireRange(value: session.WindowAdaptation, min: 0f, max: 1f, name: $"{path}.session.windowAdaptation", errors: errors);
+        if ((session.WindowAdaptation != 0f) && (session.Projection != WorldScreenProjection.Window)) {
+            errors.Add(item: $"{path}.session.windowAdaptation requires projection 'window': only an opening adapts window exposure.");
         }
 
         if (
@@ -1663,6 +1683,9 @@ public static partial class WorldDefinitionValidator {
             );
         }
 
+        if ((views.DefaultCamera is { } defaultCamera) && !cameras.Contains(item: defaultCamera)) {
+            errors.Add(item: $"views.defaultCamera names camera '{defaultCamera}', which is not declared in cameras.");
+        }
         if (views.PatrolSamples is { } samples && (samples.Count > WorldPatrolSample.MaxAdditional ||
             samples.Any(sample => !(sample.X >= 0f && sample.X <= 1f && sample.Y >= 0f && sample.Y <= 1f)))) {
             errors.Add(item: $"views.patrolSamples accepts up to {WorldPatrolSample.MaxAdditional} viewport points with coordinates in [0, 1].");

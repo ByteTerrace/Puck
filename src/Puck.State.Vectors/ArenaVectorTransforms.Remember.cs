@@ -50,23 +50,20 @@ public static partial class ArenaVectorTransforms {
             return false;
         }
 
-        var count = into.Count;
+        var cursor = 0;
+        var queryNorm = SignedByteVectorFunctions.SumOfSquares(components: components.Span);
+        while (arena.TryNextCell(cursor: ref cursor, key: out var key, rowOrdinal: into.RowOrdinal)) {
+            if (arena.Keys[key: key] != request.Key &&
+                arena.TryReadVectorMemory(rowOrdinal: into.RowOrdinal, key: key, withNorm: true, components: out var stored, norm: out var norm) &&
+                SignedByteVectorFunctions.CosineFromProductsQ16(
+                    dot: SignedByteVectorFunctions.Dot(left: stored.Span, right: components.Span),
+                    sumA: norm,
+                    sumB: queryNorm
+                ) >= request.UnlessWithinQ16) {
+                refusal = default;
 
-        using var existingLease = arena.Scratch.Rent<NearestCandidate>(length: count);
-
-        var existing = existingLease.Span;
-        var gathered = GatherCandidates(from: in into, candidates: existing);
-
-        if (!VectorTransforms.TryRemember(
-            existingCells: existing[..gathered],
-            key: request.Key,
-            matchingKey: out _,
-            unlessWithinQ16: request.UnlessWithinQ16,
-            vector: components.Span
-        )) {
-            refusal = default;
-
-            return true;
+                return true;
+            }
         }
 
         var mark = arena.BeginScope();

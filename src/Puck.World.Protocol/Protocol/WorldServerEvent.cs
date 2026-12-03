@@ -15,6 +15,9 @@ namespace Puck.World.Protocol;
 /// <param name="IdentitySubject">The verified admission subject, or empty when no remote identity was admitted.</param>
 /// <param name="AuthorityTransferred">Whether this occupant arrived from another authority and must therefore be
 /// excluded from destination-authored census reconciliation.</param>
+/// <param name="ArrivalPlaced">Whether the occupant's transfer placed it (a mapped or posed arrival), so admission
+/// took no spawn from the destination's <c>bodies.arrivals</c> policy. Replay reads it to choose the arrival the live
+/// admission chose; a network join arrives as a transfer that is not placed.</param>
 /// <param name="PlacementId">The source-local inhabited placement claim, carried only so an aborted detach can restore
 /// the exact admission row; a committed destination admission starts without it.</param>
 /// <param name="TravelTurn">The occupant's accumulated arrival turn (<see cref="WorldFrameIsometry.AccumulateTurn"/>),
@@ -35,6 +38,7 @@ public readonly partial record struct WorldPeerEventEntry(
     [WireSent(Cap = WireLimits.MaxStringBytes)] string IdentityDomain,
     [WireSent(Cap = WireLimits.MaxStringBytes)] string IdentitySubject,
     [WireSent] bool AuthorityTransferred,
+    [WireSent] bool ArrivalPlaced,
     [WireSent(Cap = WireLimits.MaxStringBytes)] string? PlacementId,
     [WireSent, WireCheck(typeof(WorldFrameIsometry), nameof(WorldFrameIsometry.IsTurn))] Puck.Maths.FixedQ4816 TravelTurn,
     [WireSent] bool RemoteHuman,

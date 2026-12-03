@@ -263,15 +263,15 @@ worktree boot falls back to the committed test cartridges.
   only by naming its invariant (AGENTS.md lifts test requirements for the
   refactoring campaign); a feature is shown by running it
   ([decision](../../../../docs/decisions/engine-design.md#the-debug-world-is-the-engines-instrument)).
-  `puck sweep` boots `worlds/debug` unless `--world` names another, and
-  `--world` alone is not enough: the default sweep plan, `worlds/debug/sweep.json`,
-  drives the fresh debug world's gallery tools, tours its `debug.go` stops and runs
-  the gallery's and the labs' `*-tests.puck`, so a sweep of another root or a lab also
-  takes a `--plan` written for that world, or `--no-scenarios` with only the tools
-  and stops it defines.
-  `puck benchmark` without `--route` plays the standing set, and a world
-  that authors none of its routes takes its own `--route` (the gallery's are in
-  `worlds/gallery/route.puck`, a lab's in the lab). `puck sweep` reads the tools, reports, budgets and counters on a headless
+  `puck sweep` boots `worlds/debug` unless `--world` names another (`puck benchmark`
+  boots `worlds/official`), and `--world` alone is not enough: the default sweep plan,
+  `worlds/debug/sweep.json`, drives the fresh debug world's gallery tools, tours its
+  `debug.go` stops and runs the gallery's and the labs' `*-tests.puck`, so a sweep of
+  another root or a lab also takes a `--plan` written for that world, or
+  `--no-scenarios` with only the tools and stops it defines.
+  `puck benchmark` without `--route` plays the standing set, the gallery module's
+  `gallery-quick` and `gallery` routes, which the official world imports; a lab
+  takes its own `--world` and one of its routes. `puck sweep` reads the tools, reports, budgets and counters on a headless
   World (booted with `--paused` before its first tick and held between calls,
   so its ticks repeat), `--tour` (or `--attach <world>`) the rendered signals
   and the capture tour (each still pinned to a named tick, lockstep on,

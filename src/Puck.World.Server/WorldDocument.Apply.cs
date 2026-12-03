@@ -228,6 +228,7 @@ public sealed partial class WorldDocument {
             return stale;
         }
 
+        Host.SubmissionTap?.Invoke(arg1: envelope.Payload, arg2: envelope.Principal);
         switch (envelope.Payload) {
             case WorldSubmissionPayload.Command command:
                 ApplyCommand(
@@ -1888,11 +1889,19 @@ public sealed partial class WorldDocument {
 
                 break;
             case WorldCommand.EnqueueSegment segment:
-                body.EnqueueRun(
+                if (!body.EnqueueRun(
                     actor: segment.Principal,
                     intent: segment.Intent,
                     seconds: segment.Seconds
-                );
+                )) {
+                    var tapeFull = $"body:{command.EntityIndex}'s scripted tape already holds {WorldBody.MaxTapeSegments} segments, its limit; the segment {segment.Principal} queued is refused";
+
+                    Host.Output.Narrate(channel: "body.run denied", text: $"[body.run denied: {tapeFull}]");
+                    Host.Tick.NoteDriveRefusalIfTracked(
+                        command: command,
+                        reason: tapeFull
+                    );
+                }
 
                 break;
             case WorldCommand.PressChannel press:

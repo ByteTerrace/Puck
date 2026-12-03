@@ -271,11 +271,9 @@ the full text):
   is merged; its before and after timings were taken outside a quiet window
   and wait for a quiet re-reading.
 - **Steam Machine:** client/server play. `--authority-namespace` is merged.
-  `lane/wire-records` (generated wire codecs for the body and entry sections,
-  the entry, its tail and the population checkpoint, the grants, escrow,
-  crossings and host row sections with the commit, peer and grant leaves, and
-  the seat's own body sent as its difference from the continuation the owner
-  holds) waits to
+  `lane/wire-records` (generated wire codecs for every checkpoint section, a
+  domain cap on every list, and the seat's own body sent as its difference
+  from the continuation the owner holds) waits to
   merge; its verification runs (a headless gallery-root boot, a checkpoint
   round-trip state hash, own-body prediction over a remote seat) are the
   lead's. A loopback join of gallery-root showed four red steps: the visitor spawns at the world origin,
@@ -297,8 +295,8 @@ players in split screen (the standard player's per-seat-count layouts), sums
 its own body capacity and admits up to `officialVisitors` networked visitors
 through the standard visitor row, each granted Control over the toybox decks
 by screen name, its handhelds' screens, the shape displays' consoles and the
-game stations' tables (`galleryVisitorControls`). A visitor takes one of the
-bodies its rentals and torches serve (`bodies.arrivals.bodies`). The release
+game stations' tables (`galleryVisitorControls`). A visitor rents a handheld
+and takes a torch from the same device pools a seat does. The release
 builds, caches and hosts it. Still owed are the runs that show it plays as it
 reads: a headless boot, four seats in process, four seats joined to a hosted
 authority, a visitor engaging a toybox screen by name, and a visitor renting a
@@ -1605,8 +1603,8 @@ parity across machines, and the unbuilt steps above.
 - [high, M1] **What a visitor to the official world cannot yet work.** The
   official world admits visitors with Control over the toybox decks (by screen
   name), the shape displays' consoles and the game stations' tables
-  (`galleryVisitorControls` in `worlds/gallery/building/root.puck`), and the
-  handhelds' screens of the bodies its visitors take. The portals' panels join
+  (`galleryVisitorControls` in `worlds/gallery/building/root.puck`), and every
+  rental handheld's screen. The portals' panels join
   the controls once the library is wired (`panelControls`).
 - [high] **Cross-machine `gallery-quick` prediction and authority clock lag.**
   On a Steam Machine seat playing `gallery-quick` against a `gallery-root`
@@ -6158,18 +6156,6 @@ Looks and rules of play held in engine code:
   shadow roles and an unmeasured probe's fade to its measured value are looks
   of the same kind, by the lane's report.
 
-- [medium] A sky layer without an authored luminance reads
-  `SdfSky.DefaultLuminance`. Move that luminance to the standard sky recipes.
-- [medium] Author the share of its own exposure a window applies (`SdfPhotometry.WindowAdaptation`) through [the looks table](rendering-research/step-designs.md#where-each-look-is-authored).
-- [medium] The opening ripple's feel and look are engine constants: reach,
-  margin and strengths in `WorldOpeningRipples`, the lifetime and clock period
-  mirrored in C# and HLSL (`SdfScreenRipple`), and the amplitudes, speeds,
-  glow and idle waves as literals in `sdf-environment.hlsli`. Design one
-  `ripple` material carrying feel and look, with the standard's values as the
-  default; it changes the GPU data layout.
-- [medium] `WorldOverviewCamera.Resolve`, the view of a world with no local
-  seat or camera, bakes in its eye offset, target lift and field of view. Move
-  them into the standard's camera program over a neutral framing.
 - [medium] The clearance op: a blend falls back to whichever endpoint authors
   clearance regardless of weight (`SdfCameraProgram`); bound fade and
   target-migration bands skip the ordering checks literals get

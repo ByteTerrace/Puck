@@ -203,9 +203,9 @@ internal sealed partial class WorldPlacementCommandModule(WorldServer server, Wo
 
             any = true;
 
-            var carrier = (attach.TryCarrier(inhabitants: pop, index: out var carrierIndex)
+            var carrier = (attach.TryCarrier(carriers: pop, index: out var carrierIndex)
                 ? $"body={carrierIndex}"
-                : $"placement={attach.Placement}");
+                : attach.DescribeCarrier());
 
             if (WorldPlacementAttachment.TryResolve(
                 attach: attach,

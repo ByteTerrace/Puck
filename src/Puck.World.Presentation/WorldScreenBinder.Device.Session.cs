@@ -21,7 +21,7 @@ public sealed partial class WorldScreenBinder {
             mirror: feed.Mirror,
             effectiveCameraName: feed.EffectiveCamera,
             jobs: m_stamps.Jobs
-        ) { SkyLayers = SkyLayers, Session = Settings, ViewName = feed.RegistrationName };
+        ) { SkyLayers = SkyLayers, Session = Settings, ViewName = feed.RegistrationName, WindowAdaptation = feed.WindowAdaptation };
         var frameSource = new SdfCompositionFrameSource(
             dresser: emitter,
             emitters: [emitter],
@@ -254,6 +254,7 @@ public sealed partial class WorldScreenBinder {
                 Quality = (Settings?.NestedViewQuality(view: feed.RegistrationName) ?? default),
                 // A window shows the luminance beyond its glass, which the view looking through it exposes.
                 Unexposed = (feed.Projection == WorldScreenProjection.Window),
+                WindowAdaptation = feed.WindowAdaptation,
             },
             width: ((uint)(feed.Resolution?.Width ?? WorldViewInstances.DefaultSessionWidth))
         );

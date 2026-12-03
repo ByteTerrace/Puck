@@ -61,7 +61,7 @@ public sealed class StateKernelMatrixLawTests {
         }
     }
     [Fact]
-    public void TheExpressionMatrixCoversEveryCapacityBreakpointAndBothReadShapes() {
+    public void TheExpressionMatrixCoversItsSizeBreakpointsAndBothReadShapes() {
         Assert.Equal(
             Breakpoints.Cast<object?>(),
             Values<StateExpressionKernels>(property: nameof(StateExpressionKernels.Tokens))
@@ -76,7 +76,7 @@ public sealed class StateKernelMatrixLawTests {
         );
         AssertBreakpoints(
             capacities: Breakpoints,
-            maximum: RuleCapacity.MaxExpressionTokens
+            maximum: Breakpoints[^1]
         );
     }
     [Fact]

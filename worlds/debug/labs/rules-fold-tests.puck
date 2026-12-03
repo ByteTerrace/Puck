@@ -1,0 +1,64 @@
+schema: "puck.world.definition.v1"
+basis: "rules"
+documentId: "rules"
+
+let foldSize = 257
+let foldIndices = range(0, foldSize)
+
+state {
+  world {
+    table foldInput capacity(foldSize) = map(foldIndices, i => i - 128)
+    slot foldRequest = 0
+    slot foldLow = 0
+    slot foldHigh = 0
+    slot foldTotal = 0
+    slot foldPositive = 0
+    slot foldLast = 0
+  }
+}
+
+rule "rules-list-fold" {
+  local low = minimum(foldIndices, i => foldInput[i])
+  local high = maximum(foldIndices, i => foldInput[i])
+  local total = sum(foldIndices, i => foldInput[i])
+  local positive = count(foldIndices, i => foldInput[i] > 0)
+  for i in foldIndices {
+    local $"foldCopy{i}" = foldInput[i]
+  }
+  when foldRequest == 1
+  mode: Edge
+  foldLow = low
+  foldHigh = high
+  foldTotal = total
+  foldPositive = positive
+  foldLast = foldCopy256
+}
+
+test "the rule folds 257 initialized cells" {
+  when {
+    seat1: world.state.cell.set foldRequest 1
+    ticks 3
+  }
+  expect {
+    foldLow == -128
+    foldHigh == 128
+    foldTotal == 0
+    foldPositive == 128
+    foldLast == 128
+  }
+}
+
+test "each fold reads a changed cell at the end" {
+  when {
+    seat1: world.state.cell.set foldInput 256 -256
+    seat1: world.state.cell.set foldRequest 1
+    ticks 3
+  }
+  expect {
+    foldLow == -256
+    foldHigh == 127
+    foldTotal == -384
+    foldPositive == 127
+    foldLast == -256
+  }
+}

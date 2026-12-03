@@ -13,22 +13,27 @@ public static partial class BodyActionSpecFactory {
         new BodyPredicateFamily(type: typeof(ActionPredicate.CompareState)),
     ], corePredicates: false);
 
-    /// <summary>The most recency tests one lane's triggers, or one motion tuning's shaping and hold gates, allocate.
-    /// Each test is a recency clock a body carries and a transfer or checkpoint writes, so the count is bounded where
-    /// it is authored.</summary>
-    public const int MaxRecencySlots = 64;
+    /// <summary>The most recency tests one lane's triggers, or one motion tuning's shaping and hold gates, allocate: a
+    /// resource backstop, not an authoring limit. Each test is an eight-byte clock a body carries per lane and a
+    /// transfer or checkpoint writes; one gate holds at most <see cref="Puck.State.RuleCapacity.MaxPredicateTokens"/>
+    /// tokens, so this admits a lane whose recency tests fill one whole gate. A gate that would allocate past it is
+    /// refused at compile, naming the lane or row and the limit.</summary>
+    public const int MaxRecencySlots = Puck.State.RuleCapacity.MaxPredicateTokens;
 
     /// <summary>Compiles an action or shaping gate through the rule compiler, allocating one shared recency slot
     /// per authored recency test. The body's vocabulary resolves leaves; the rule compiler owns Boolean structure.</summary>
+    /// <param name="owner">The lane or row the gate belongs to, as a refusal names it.</param>
     /// <param name="predicate">The authored gate, or null for always.</param>
     /// <param name="recencyFacts">The lane's recency facts.</param>
     /// <param name="recencyWindows">The lane's recency windows.</param>
     /// <param name="stateSlots">The action-state slots, absent for a shaping gate.</param>
     /// <param name="channels">The shaping gate's channel table, absent for an action trigger.</param>
     /// <returns>The compiled rule gate.</returns>
-    public static CompiledGate CompileGate(ActionPredicate? predicate, List<ActionFact> recencyFacts,
+    /// <exception cref="InvalidOperationException">The gate would allocate more than <see cref="MaxRecencySlots"/>
+    /// recency tests for its lane or table.</exception>
+    public static CompiledGate CompileGate(string owner, ActionPredicate? predicate, List<ActionFact> recencyFacts,
         List<ulong> recencyWindows, IReadOnlyDictionary<string, int>? stateSlots = null, WorldChannelTable? channels = null) {
-        return RuleCompiler.CompileGate(predicate, "body gate",
+        return RuleCompiler.CompileGate(predicate, owner,
             new BodyGateContext(channels: channels, facts: recencyFacts, slots: stateSlots, windows: recencyWindows));
     }
 
@@ -56,7 +61,7 @@ public static partial class BodyActionSpecFactory {
                     break;
                 case WorldPredicate.Recently recently:
                     if (body.Facts.Count >= MaxRecencySlots) {
-                        throw new InvalidOperationException(message: $"Rule '{ruleName}' would allocate more than {MaxRecencySlots} recency tests for one lane or shaping table.");
+                        throw new InvalidOperationException(message: $"{ruleName} would allocate more than {MaxRecencySlots} recency tests, the limit for one lane or shaping table.");
                     }
                     operand = new ActionGateOperand.Recent(slot: body.Facts.Count);
                     body.Facts.Add(item: recently.Fact);

@@ -80,14 +80,14 @@ public static partial class WorldDocumentEmitter {
             if (unrolled.Node is { } chain) {
                 return chain;
             }
-            // Too long for any program to hold. A placeholder stands where the chain would, and the refusal is reported
+            // A placeholder stands where the deeply nested expression would, and the refusal is reported
             // only if the placeholder reaches the program (RefuseOverflow): a decided `and` or `or` drops it, as it
             // drops the chain written out.
             var overflow = new Syntax.SourceName(Name: "$fold");
 
             (m_overflows ??= new(comparer: ReferenceEqualityComparer.Instance))[overflow] = DiagnosticText.Compose(
-                fix: "Fold fewer elements in one expression, such as part of the list into each of several rule locals, or fold values the compiler knows in a 'let', which a document value evaluates at any length",
-                problem: $"{call.Name} over {items.Count.ToString(provider: System.Globalization.CultureInfo.InvariantCulture)} elements writes out an expression of more than {Puck.State.RuleCapacity.MaxExpressionTokens.ToString(provider: System.Globalization.CultureInfo.InvariantCulture)} instructions, the most one rule expression carries"
+                fix: "Use a row fold when the entries are live cells",
+                problem: $"{call.Name} over {items.Count.ToString(provider: System.Globalization.CultureInfo.InvariantCulture)} elements exceeds the nesting budget for this fold"
             );
             return overflow;
 
@@ -280,29 +280,44 @@ public static partial class WorldDocumentEmitter {
         private static bool ReadsName(SyntaxNode expression, string name) => (((expression is IdentifierExpressionNode identifier) && (identifier.Name == name)) ||
             expression.Children().Any(predicate: child => ReadsName(expression: child, name: name)));
 
-        // A part of a fold's chain: its syntax folded as Fold folds it (null once the chain outgrows every program),
-        // the fewest postfix instructions it compiles to (one per operator and per term, since each emits at least
-        // one), and for a term the syntax as written, whose shape says whether it already reads as a truth value.
-        private sealed record FoldTerm(Syntax.SyntaxNode? Node, int Instructions, Syntax.SyntaxNode? Written = null);
-        // The chain's steps, each folded as Fold folds that node once its parts are folded (FoldBinary, FoldChoice; a
-        // call is never folded), so the chain equals the written-out chain folded. A step whose chain needs more
-        // instructions than a rule expression carries (RuleCapacity.MaxExpressionTokens) ends the chain: the
-        // instructions of a part that is kept never shrink, since a decided `and` or `or` drops only its right side and a
-        // decided choice only a literal arm.
+        private sealed class FoldTerm(Syntax.SyntaxNode? Node, int Instructions, Syntax.SyntaxNode? Written = null) {
+            private readonly Syntax.SyntaxNode? m_node = Node;
+            public int Size => Instructions;
+            public Syntax.SyntaxNode? Original => Written;
+            public string? Operation { get; init; }
+            public List<Syntax.SyntaxNode>? Terms { get; init; }
+            public Syntax.SyntaxNode? Node => Terms is null ? m_node
+                : Operation == "+" ? new Syntax.SourceSum(Terms)
+                : new Syntax.SourceCall(Operation!, [.. Terms.Select(static term => new Syntax.SourceArgument(null, term))]);
+        }
+        // An arithmetic chain retains the order of the handwritten expression. Checked addition can fault
+        // on a prefix even if another grouping would fit, so every right operand follows that prefix.
         private sealed class OperandFoldSpelling : ListFoldSpelling<FoldTerm> {
-            private static readonly FoldTerm Overflow = new(Instructions: (Puck.State.RuleCapacity.MaxExpressionTokens + 1), Node: null);
+            private const int NestedFoldBudget = Syntax.MaxNesting;
+            private static readonly FoldTerm Overflow = new(Instructions: (NestedFoldBudget + 1), Node: null);
 
             public static OperandFoldSpelling Instance { get; } = new();
 
             public override FoldTerm Number(decimal value) => new(Instructions: 1, Node: new Syntax.Literal(Value: value));
-            public override FoldTerm Binary(FoldTerm left, string symbol, FoldTerm right) => (((left.Node is not { } leftNode) || (right.Node is not { } rightNode))
-                ? Overflow
-                : ((FoldBinary(left: leftNode, operation: symbol, right: rightNode) is { } folded)
-                    ? new(Instructions: 1, Node: folded)
-                    : Step(instructions: ((1 + left.Instructions) + right.Instructions), node: new Syntax.Binary(Left: leftNode, Operator: symbol, Right: rightNode))));
-            public override FoldTerm Call(string name, FoldTerm left, FoldTerm right) => (((left.Node is not { } leftNode) || (right.Node is not { } rightNode))
-                ? Overflow
-                : Step(instructions: ((1 + left.Instructions) + right.Instructions), node: new Syntax.SourceCall(Arguments: [new Syntax.SourceArgument(Name: null, Value: leftNode), new Syntax.SourceArgument(Name: null, Value: rightNode)], Name: name)));
+            public override FoldTerm Binary(FoldTerm left, string symbol, FoldTerm right) {
+                if ((symbol == "+") && (left.Terms is not null)) { return Append(symbol, left, right); }
+                if ((left.Node is not { } leftNode) || (right.Node is not { } rightNode)) { return Overflow; }
+                if (FoldBinary(left: leftNode, operation: symbol, right: rightNode) is { } folded) {
+                    return new(Instructions: 1, Node: folded);
+                }
+                return symbol == "+"
+                    ? Append(symbol, left, right)
+                    : Step(instructions: (1 + left.Size + right.Size), node: new Syntax.Binary(Left: leftNode, Operator: symbol, Right: rightNode));
+            }
+            public override FoldTerm Call(string name, FoldTerm left, FoldTerm right) => Append(name, left, right);
+
+            private static FoldTerm Append(string operation, FoldTerm left, FoldTerm right) {
+                if (left.Operation == operation && left.Terms is { } terms) {
+                    terms.Add(right.Node!);
+                    return left;
+                }
+                return new(Node: null, Instructions: 1) { Operation = operation, Terms = [left.Node!, right.Node!] };
+            }
             public override FoldTerm Choice(FoldTerm condition, FoldTerm whenTrue, FoldTerm whenFalse) {
                 if ((condition.Node is not { } test) || (whenTrue.Node is not { } chosen) || (whenFalse.Node is not { } otherwise)) {
                     return Overflow;
@@ -313,12 +328,12 @@ public static partial class WorldDocumentEmitter {
                     Syntax.Literal => new(Instructions: 1, Node: folded),
                     _ when ReferenceEquals(objA: folded, objB: chosen) => whenTrue,
                     _ when ReferenceEquals(objA: folded, objB: otherwise) => whenFalse,
-                    _ => Step(instructions: (((1 + condition.Instructions) + whenTrue.Instructions) + whenFalse.Instructions), node: folded),
+                    _ => Step(instructions: (1 + condition.Size + whenTrue.Size + whenFalse.Size), node: folded),
                 };
             }
-            public override bool IsTruth(FoldTerm term) => BooleanSyntax(node: (term.Written ?? term.Node)!);
+            public override bool IsTruth(FoldTerm term) => BooleanSyntax(node: (term.Original ?? term.Node)!);
 
-            private static FoldTerm Step(int instructions, Syntax.SyntaxNode node) => ((instructions > Puck.State.RuleCapacity.MaxExpressionTokens) ? Overflow : new(Instructions: instructions, Node: node));
+            private static FoldTerm Step(int instructions, Syntax.SyntaxNode node) => ((instructions > NestedFoldBudget) ? Overflow : new(Instructions: instructions, Node: node));
         }
     }
 }

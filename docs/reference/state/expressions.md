@@ -228,8 +228,8 @@ These are the same expressions a `when`, `if`, or `expect` gate reads.
 
 A `local` computes a value once per evaluation, in declaration order after any
 `forEach` key is bound. It may read earlier locals. Declarations precede the
-gate and effects; a late declaration is refused rather than moved. A rule
-declares at most 64 locals. Computed keys evaluate where they are used.
+gate and effects. The evaluator reserves scratch for the compiled locals and
+reuses it across firings. Computed keys evaluate where they are used.
 
 In `.puck` you never write a local's kind; the compiler infers it, and a `: Int`
 or `as Fixed` annotation is refused. Rows and earlier locals supply kinds.
@@ -361,9 +361,8 @@ evaluated once.
 
 ## Subprograms and calls
 
-A program carries at most 64 subprograms (`RuleCapacity.MaxSubprograms`), and
-each is bounded by the same 256-token ceiling as the program itself
-(`RuleCapacity.MaxExpressionTokens`). A `Call` instruction invokes a subprogram
+A program carries at most 64 subprograms (`RuleCapacity.MaxSubprograms`).
+A `Call` instruction invokes a subprogram
 with its arguments, which the body reads through `Argument`; a function takes at
 most 16 arguments (`RuleExpressions.MaxArguments`).
 
@@ -732,15 +731,13 @@ the document's own spelling.
 
 ## Limitations
 
-- An expression holds at most 256 postfix tokens and 64 subprograms, and a
-  function takes at most 16 arguments. A rule declares at most 64 locals.
+- An expression holds at most 64 subprograms, and a function takes at most 16
+  arguments. The evaluator bounds actual call and expression nesting.
 - Expressions compute in Int or Fixed. A `Bool` cell reads as Int 0 or 1, and a
   `Text` cell can't be read in an expression. Vectors reach expressions only
   through the vector functions.
-- A row fold nests at most once, and there's no `.puck` spelling for a
-  subprogram call. A fold over a compile-time list has no such limit, since it
-  is written out before the program is built; written out, it counts toward the
-  expression's 256 tokens like the chain an author pastes.
+- A row fold nests at most once. A compile-time list fold is expanded before
+  building the program, and arithmetic folds run their expanded chains in order.
 - Board mask functions and `board(mask, …)` handle topologies of at most 64
   cells, because an expression value is one 64-bit word.
 - `primeAt` covers the first 256 primes; `factorial` stops at 20; subsets stop

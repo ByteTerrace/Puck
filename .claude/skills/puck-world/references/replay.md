@@ -364,15 +364,19 @@ for pairing; a re-drive changes nothing at it. It is taped for every source row,
 before an emptied source is reaped. The
 peer events
 carry generation-bearing identities and
-the grants minted/revoked through the ordinary server doors. The
-`LoopbackTransport` taps (`IntentTap`/`CommandTap`/`GrantTap`/`RevokeTap`/
-`SessionTap`) fire BEFORE the server sees the write, so a grant the door
-refuses is still taped and reproduces as the identical refusal. **`MutationTap`
-lives on `WorldServer`, not the loopback**,
-firing in `ApplyEnvelope`'s `Mutation` arm — the one ingress a local write, an
+the grants minted/revoked through the ordinary server doors. **Submissions
+are taped on `WorldServer`, never on a transport**:
+`WorldServer.SubmissionTap` fires in `ApplyEnvelope` after the stale-session
+refusal and BEFORE the kind applies, the one ingress a local write, an
 admitted socket peer's write, and a traveller's submission forwarded by its
 source authority (`WorldLocalForwardedAuthority.TryApplySubmission`) all share, each
-carrying the acting principal its own envelope stamped. `MutationOutcomeTap`
+carrying the acting principal its own envelope stamped. The tape records the
+commands, grants, revokes, sessions, designations, undos, compositions and
+queries it reports, so a grant the door refuses is still taped and reproduces
+as the identical refusal, and a remote seat's `AdmitInput` (its input profile,
+which a socket or a forwarder carries) is on the receiving authority's tape.
+`LoopbackTransport.IntentTap` taps the local intent stream only.
+`MutationTap` fires in `ApplyEnvelope`'s `Mutation` arm. `MutationOutcomeTap`
 fires beside it, once the SAME tick's `Step` has drained and applied the
 mutation — the entry's `Outcome` field; `ApplyEnvelope` is the ONLY caller
 that ever threads a completion into `EnqueueMutation`'s `outcomeObserved`
@@ -380,8 +384,8 @@ parameter, so the two internal producers that reach `EnqueueMutation` directly
 (a guest's decoded act, a rule's `generate` effect) never populate one — both
 re-derive during the drive, so taping them (mutation OR outcome) would apply
 each twice. A tap that captured only the loopback
-would silently drop every forwarded mutation — the rule is that any kind
-reachable from a socket or a forwarder belongs on the server twin. `WorldServer.ServerEventTap` records each lifecycle event
+would silently drop every forwarded or socket submission, and every payload kind
+is reachable from both. `WorldServer.ServerEventTap` records each lifecycle event
 that is an authority input (a peer connection opened or closed, a session admitted, embodied or ended) after it
 takes effect, in drain order. A lifecycle event a recorded cause produces is never taped: a document install's
 inhabitant reconciliation (a mutation, a rebuild, a rule effect or a state write removing an inhabited placement),

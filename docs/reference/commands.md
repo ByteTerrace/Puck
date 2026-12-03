@@ -708,7 +708,7 @@ admission), the catalog stands in for the registry and refuses the same
 things. Names, parameters, defaults and templates are checked everywhere. The
 catalog is generated: after adding, renaming or changing the bindability or
 audience of a verb, run `puck verbs` (it boots a headless and a windowed World
-over `worlds/gallery/gallery.puck`, a GPU leg; `--headless-only` refreshes the headless verbs and keeps the rest).
+over `worlds/official`, a GPU leg; `--headless-only` refreshes the headless verbs and keeps the rest).
 
 An authored command runs with exactly its caller's authority. `run` is
 Simulation-routed, so a typed line folds into the tick lane like any

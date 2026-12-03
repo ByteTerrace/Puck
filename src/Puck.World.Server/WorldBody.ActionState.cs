@@ -597,7 +597,7 @@ public sealed partial class WorldBody {
             ActionFact.HoldingUnwalkable => HoldsUnwalkableSurface(gravity: ref gravity),
             ActionFact.Unsupported => HoldsFree(),
             ActionFact.Resting => m_resting,
-            ActionFact.Weightless => (gravity.Read(body: this).Has && (gravity.Magnitude < MinFieldUpMagnitude)),
+            ActionFact.Weightless => (gravity.Read(body: this).Has && !FieldOrients(magnitude: gravity.Magnitude)),
             _ => (m_affectingSubject >= 0),
         };
     }

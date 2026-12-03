@@ -218,17 +218,18 @@ half of that rule is `WorldToastPolicy`, which also withholds the toast from eve
   ([the Protocol README](../../../../src/Puck.World.Protocol/README.md)).
 - `AttachSink` is a subscribe (multi-sink via `WorldOutputHub`, with a primer
   snapshot to the newly attached sink only).
-- `LoopbackTransport` carries one replay tap per LOCAL submission kind
-  (`IntentTap`, `CommandTap`, `GrantTap`, `RevokeTap`, `SessionTap`,
-  `DesignationTap`, `UndoTap`, `CompositionTap`, `QueryTap`),
-  each firing immediately BEFORE the write reaches the server and after
-  canonical frame decode — a grant the door
-  refuses is still taped, so the refusal reproduces identically on replay (see
-  [replay.md](replay.md)). `Mutation` is the one kind reachable from a socket
-  peer or a federation forwarder too, so its tap (`MutationTap`, plus
-  `MutationOutcomeTap` for the accept/refuse verdict) lives on `WorldServer`
-  itself, firing from `ApplyEnvelope`'s dispatch rather than the loopback.
-  `WorldServer.ServerEventTap` separately records the
+- Every payload kind is reachable from the local loopback, an admitted socket
+  peer (`WorldPeerHost`) and a federation forwarder
+  (`WorldLocalForwardedAuthority.TryApplySubmission`), so the replay taps live
+  on `WorldServer`, never on a transport. `WorldServer.SubmissionTap` fires in
+  `ApplyEnvelope` after the stale-session refusal and before the kind applies,
+  so a grant the door refuses is still taped and the refusal reproduces
+  identically on replay (see [replay.md](replay.md)); the tape records commands,
+  grants, revokes, sessions, designations, undos, compositions and queries from
+  it. `LoopbackTransport.IntentTap` taps only the local intent stream; intents
+  from elsewhere arrive as federated images (`FederatedIntentTap`). A mutation
+  is taped by `MutationTap`, plus `MutationOutcomeTap` for the accept/refuse
+  verdict. `WorldServer.ServerEventTap` separately records the
   two server-event cases after their point of effect. `WorldServer.RebuildTap`
   and `ScreenOpTap` capture rebuilds and screen operations at their server apply
   points instead of at submission, because their CAS pin is not knowable any

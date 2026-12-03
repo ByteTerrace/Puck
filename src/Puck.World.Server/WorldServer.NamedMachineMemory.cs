@@ -9,7 +9,9 @@ namespace Puck.World.Server;
 /// <param name="Status">Availability of the most recent attempt.</param>
 /// <param name="LastValue">The last successfully transferred world value, or null before any success.</param>
 /// <param name="Reason">The provider or conversion refusal.</param>
-public readonly record struct WorldMachineBindingState(ulong Generation, MachineAccessStatus Status, long? LastValue, string? Reason);
+[Puck.Networking.WireRecord]
+public readonly partial record struct WorldMachineBindingState([Puck.Networking.WireSent] ulong Generation, [Puck.Networking.WireSent] MachineAccessStatus Status,
+    [Puck.Networking.WireSent] long? LastValue, [Puck.Networking.WireSent(Cap = Puck.Networking.WireLimits.MaxStringBytes)] string? Reason);
 public sealed partial class WorldServer {
     private readonly Dictionary<(string Machine, string Binding), BindingObservation> m_namedMemory = [];
 

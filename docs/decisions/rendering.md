@@ -1329,7 +1329,7 @@ Each view's composite multiplies its output by its exposure, so a dark lobby
 lit by its screens and a sunlit garden both read. A window onto another world
 and a sky layer's view carry the world beyond at an exposure between its own
 and the viewer's: the view beyond the glass applies its exposure to the window
-share (`SdfPhotometry.WindowAdaptation`, three quarters) and the view looking
+share (`SdfViewSnapshot.WindowAdaptation`, authored on `screens[].source.windowAdaptation`, neutral 0, standard 0.75) and the view looking
 through applies the rest of its own, so the window shows
 `L · E_viewer · (E_window / E_viewer)^share`, a sunlit garden seen from a dim
 room reading as a garden rather than white, and a night field seen from a lit
@@ -1339,7 +1339,7 @@ its picture, decoded from its working image, at its peak luminance; terms that a
 (the editor grid, an unbound screen's glass) are divided by the exposure. The
 stylized curvature terms (the ridge light, the cavity and the ink line) apply
 to the exposed colour at the strength of the surface's own exposed
-illumination against the white the meter aims for (`SdfExposure.ReferenceWhite`),
+illumination against the white the meter aims for (`SdfExposure.ReferenceWhiteOf`),
 so a lit room keeps its crisp edges and a dark room's edges stay as dark as its
 walls rather than drawing light lines across them. Exposure is presentation only: it reads presentation time and the
 rendered image, and nothing in simulation state depends on it.
@@ -1539,13 +1539,14 @@ checked before candidate allocation, counting still-live old and retired
 allocations; the installed graph is never released to satisfy admission. The
 numerical release limits are the owner's decision.
 
-**The release profile is the packaged candidate that ships the debug
+**The release profile is the packaged candidate that ships the official
 world**, the same candidate every other programme's release evidence names;
-its thresholds are measured against it, never inferred from one run. The
+a threshold is either a device's authored memory bar or measured against that
+candidate, never inferred from one run. The
 foundation releases independently of hybrid work when its gates pass.
 
-**The debug world is the live qualification world.** `worlds/debug` shows the
-features composing on both backends while the canaries under
+**The official world is the live qualification world.** `worlds/official` shows
+the features composing on both backends while the canaries under
 `experimental/tests/Puck.World.Canaries` are quarantined. A workload names the
 world it actually boots, and its observations establish only that world's
 behaviour under the exercised conditions.

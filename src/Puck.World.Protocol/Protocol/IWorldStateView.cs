@@ -71,6 +71,34 @@ public interface IWorldStateView {
     /// <returns>The version; zero for an ordinal the installed layout does not hold.</returns>
     ulong RowVersion(int ordinal);
 }
+/// <summary>Reads through any <see cref="IWorldStateView"/> by row name.</summary>
+public static class WorldStateViewReads {
+    /// <summary>Reads the body a numeric cell names by row name, as its stored truth reads at a tick: the reading a
+    /// presentation takes of an attached row's carrier cell (<see cref="WorldPlacementAttach.State"/>), converted as
+    /// the authority converts it (<see cref="WorldStateReader.TryWhole"/>, then
+    /// <see cref="WorldBodiesLimits.BodyOfCell"/> against <see cref="WorldBodiesLimits.IndexLimit"/>).</summary>
+    /// <param name="view">The state view read.</param>
+    /// <param name="rowName">The document-lane row.</param>
+    /// <param name="key">The cell, or <see langword="null"/> for the row's slot cell.</param>
+    /// <param name="tick">The simulation tick the read answers as of.</param>
+    /// <param name="engineTick">The engine tick the read answers as of.</param>
+    /// <param name="index">The 0-based body index the cell names, or <c>-1</c>.</param>
+    /// <returns><see langword="true"/> when the row resolves and its cell names a body index.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="view"/> or <paramref name="rowName"/> is
+    /// <see langword="null"/>.</exception>
+    public static bool TryReadBody(this IWorldStateView view, string rowName, string? key, ulong tick, ulong engineTick, out int index) {
+        ArgumentNullException.ThrowIfNull(argument: view);
+        ArgumentNullException.ThrowIfNull(argument: rowName);
+
+        index = ((view.TryResolveRow(ordinal: out var ordinal, rowName: rowName) &&
+            view.TryRead(engineTick: engineTick, key: key, ordinal: ordinal, sample: out var sample, target: true, tick: tick) &&
+            WorldStateReader.TryWhole(value: sample.Value, whole: out var whole))
+            ? WorldBodiesLimits.BodyOfCell(capacity: WorldBodiesLimits.IndexLimit, whole: whole)
+            : -1);
+
+        return (index >= 0);
+    }
+}
 /// <summary>How a cell's read value moves between ticks with no write to its stored value.</summary>
 public enum WorldStateMotion : byte {
     /// <summary>The value changes only when the stored value is written: no trait, or an easing follower at rest.</summary>

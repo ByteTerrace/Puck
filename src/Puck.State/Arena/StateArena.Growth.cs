@@ -144,6 +144,7 @@ public sealed partial class StateArena {
         m_memberKeys = keys;
         m_presence = presence;
         m_vectors = vectors;
+        m_vectorNorms = null;
         m_clockSet.ChangeLayout(next: next);
         m_nextSlots.ChangeLayout(next: next);
         m_previousSlots.ChangeLayout(next: next);

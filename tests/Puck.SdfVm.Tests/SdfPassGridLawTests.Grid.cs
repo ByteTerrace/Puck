@@ -41,6 +41,7 @@ public sealed partial class SdfPassGridLawTests : SdfWorldPassesTestBase {
         view.SettleToRest(context: in context);
         _ = view.Produce(context: in context);
         var buffers = gpu.BufferBytes;
+        var live = gpu.LiveBuffers;
         var pools = gpu.PoolsCreated.Count;
         var owned = node.OwnedBytes;
         var revision = node.WorkRevision;
@@ -66,6 +67,7 @@ public sealed partial class SdfPassGridLawTests : SdfWorldPassesTestBase {
                 // native graph its output, the reconstructing graph the dipped grid.
                 Assert.Same(expected: plan, actual: node.Plan);
                 Assert.Equal(expected: [(reconstructs ? ((uint)((Extent * ceiling) * dip)) : Extent)], actual: Grids(gpu: gpu, plan: plan));
+                Assert.True(condition: (gpu.BufferBytes == buffers), userMessage: $"buffers moved during the dip: gone [{string.Join(separator: ", ", values: live.Except(second: gpu.LiveBuffers))}], new [{string.Join(separator: ", ", values: gpu.LiveBuffers.Except(second: live))}]");
                 Assert.Equal(expected: (buffers, pools, owned, revision, created), actual: (gpu.BufferBytes, gpu.PoolsCreated.Count, node.OwnedBytes, node.WorkRevision, CreatedPipelines(pipelines: pipelines)));
             }
             Assert.False(condition: node.IsBuildingCandidate);

@@ -74,9 +74,14 @@ representable square.
 
 `OctreeGravityOptions.OpeningAngle`, shared by `FastMonopoleOptions` and `AdaptiveFmmOptions`, controls
 the speed/accuracy tradeoff. Smaller values open more cells. Zero delegates to
-the pairwise solver and is therefore bit-identical to the oracle. The defaults
-are `0.5` and `0.4` respectively, both on `UnitInterval32`'s closed unit
-interval.
+the pairwise solver and is therefore bit-identical to the oracle. A world
+authors the angle, leaf capacity and depth in `gravity.tree`
+(`WorldGravityTree`, compiled into `FixedWorldGravity.Tree`, which
+`FixedWorldGravity.CreateSolver` builds the options from); absent, the angle is
+zero, the exact answer. The standard's `monopoleTree` and `multipoleTree`
+(`worlds/standard/gravity.puck`) author the usual `0.5` and `0.4`. The options
+classes' parameterless constructors keep those values for kernel tests and
+benches only.
 
 ## Choose a gravity solver
 

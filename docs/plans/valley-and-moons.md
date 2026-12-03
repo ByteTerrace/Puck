@@ -202,8 +202,8 @@ Built by this feature:
   `flight` action an author expands into any kit, bound through the standard's `flight` channel. The Moth's flight
   mode is that template (`avatars/moth/contract.puck`), no longer her own rows.
 - A space mode (`ship.puck`'s `shipSpace` and `shipCamera`'s `spaceRig`): a body is `Weightless` where a world's
-  gravity field no longer pulls (`ActionFact.Weightless`, the same one metre a second squared under which a body keeps
-  the up it had), the ship's kit marks its `space` register by it, and a world selects the space kit by that register
+  gravity field pulls under the kit's `upTurn.minField` (`ActionFact.Weightless`; the standard kits author a metre a
+  second squared, under which a body also keeps the up it had), the ship's kit marks its `space` register by it, and a world selects the space kit by that register
   (`craft-form.puck`): a ship that coasts in vacuum, pitches further and frames its pilot from a longer boom behind a
   wider lens. The engine supplies only the fact; the medium's motion and camera are the standard's data.
 

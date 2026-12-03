@@ -244,14 +244,11 @@ public sealed class WorldInputHoldRuntime {
         }
     }
 
-    /// <summary>The fewest expired history entries a participant drops at once; the history compacts only when at
-    /// least this many, and at least half of it, have expired.</summary>
-    public const int HistoryCompactionFloor = 256;
+    private const int HistoryCompactionFloor = WorldInputHoldSettings.HistoryCompactionFloor;
 
-    /// <summary>The most entries a participant's history holds: either fewer than
-    /// <see cref="HistoryCompactionFloor"/> have expired ahead of the live window, or fewer than half the history has,
-    /// and the live window is at most one more than the largest ceiling
-    /// (<see cref="WorldInputHoldSettings.MaxCeilingTicks"/>).</summary>
+    /// <summary>The most entries a participant's history holds under the longest representable ceiling:
+    /// <see cref="WorldInputHoldSettings.HistoryBound"/> of <see cref="WorldInputHoldSettings.MaxCeilingTicks"/>, the
+    /// representable backstop a checkpoint reader admits before the history's own bytes bound it.</summary>
     public const int MaxHistory = ((2 * (WorldInputHoldSettings.MaxCeilingTicks + 1)) + HistoryCompactionFloor);
 
     private sealed class ParticipantState {

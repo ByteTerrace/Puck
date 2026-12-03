@@ -462,6 +462,16 @@ public sealed partial class WorldServer : IWorldServerHost {
     /// identically. The replay tape attaches only while armed; clients never receive this submission-only
     /// seam.</summary>
     public Action<WorldMutation, Principal>? MutationTap { get; set; }
+    /// <summary>Observes every submission <see cref="WorldDocument.ApplyEnvelope"/> admits past its stale-session
+    /// refusal, carrying the payload and the envelope's acting principal, before the payload's kind applies. Every
+    /// ingress reaches the authority through that one dispatch (the local loopback, an admitted socket peer and a
+    /// traveller's submission its source authority forwards), so a tape that records what this reports holds every
+    /// command, grant, session and other submission the authority took, whoever sent it, and a submission its door
+    /// goes on to refuse reproduces as the same refusal. A mutation, a rebuild and a screen op are reported here too;
+    /// each also has its own apply-time tap (<see cref="MutationTap"/>, <see cref="RebuildTap"/>,
+    /// <see cref="ScreenOpTap"/>) carrying what is known only once it applies, which is what a tape records for those
+    /// kinds. The replay tape attaches only while armed; clients never receive this submission-only seam.</summary>
+    public Action<WorldSubmissionPayload, Principal>? SubmissionTap { get; set; }
     /// <summary>Observes the accept/refuse OUTCOME of a mutation <see cref="MutationTap"/> already observed at
     /// submission, invoked once the SAME tick's <see cref="Step"/> has drained and applied it — never for the two
     /// internal producers <see cref="MutationTap"/> itself excludes (a mounted guest's decoded act, a world rule's
@@ -520,7 +530,7 @@ public sealed partial class WorldServer : IWorldServerHost {
     /// once <see cref="WorldDocument.ApplyRebuild"/> has resolved its candidate and computed its CAS content hash, but before any
     /// refusal gate (grant check, dirty-journal guard, validate, capacity, solids) runs — so a rebuild the door goes
     /// on to refuse is still taped and reproduces as the identical refusal on replay, matching
-    /// <see cref="ServerEventTap"/>/<c>LoopbackTransport</c>'s own taps. Apply-time, not submission-time, because
+    /// <see cref="ServerEventTap"/> and <see cref="SubmissionTap"/>. Apply-time, not submission-time, because
     /// Reset's hash (the base's own canonical bytes) is only knowable once <see cref="WorldDocument.ApplyRebuild"/> actually reads
     /// <c>m_base</c> — a value private to this server that can move between submission and drain (see
     /// <see cref="EnqueueRebuild"/>'s remarks). The replay tape attaches only while armed; clients never receive this
@@ -954,7 +964,7 @@ public sealed partial class WorldServer : IWorldServerHost {
         );
         m_profiles = profiles;
         m_transferEscrow = new WorldTransferEscrow(landingRefusal: landingRefusal, server: this);
-        population.Holds = m_transferEscrow.Custody.HeldPlacement;
+        population.Holds = m_transferEscrow.HeldSlot;
         m_envelope = envelope;
         // Adopt the population's boot-built field (the field provider compiled it once for the bodies it minted at
         // construction) — the server owns it from here without a second build.

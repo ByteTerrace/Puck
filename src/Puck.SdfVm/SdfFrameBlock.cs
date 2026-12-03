@@ -99,6 +99,8 @@ public static partial class SdfFrameBlock {
     private static readonly int MeterLuminance = Offset(member: SdfWorldPackage.MeterLuminance);
     private static readonly int MeterLight = Offset(member: SdfWorldPackage.MeterLight);
     private static readonly int LocalAdaptation = Offset(member: SdfWorldPackage.LocalAdaptation);
+    private static readonly int LocalReflectance = Offset(member: SdfWorldPackage.LocalReflectance);
+    private static readonly int LocalAdaptationRange = Offset(member: SdfWorldPackage.LocalAdaptationRange);
     private static readonly int SkyPeakLuminance = Offset(member: SdfWorldPackage.SkyPeakLuminance);
     private static readonly int FlowClock = Offset(member: SdfWorldPackage.FlowClock);
     private static readonly int WorldLanes = Offset(member: SdfWorldPackage.WorldLanes);
@@ -346,7 +348,7 @@ public static partial class SdfFrameBlock {
         // How much of its own exposure the view applies to the light it shaded: all of it for a view shown as it is, the
         // window share for one a window shows, and none for a sky layer's geometry, which its consumer's sky composes
         // in nits beside its own layers and exposes with them (SdfWorldPasses' Converts).
-        WriteSingle(block: block, offset: ExposeShare, value: (snapshot.Quality.GeometryOnly ? 0f : (snapshot.Unexposed ? SdfPhotometry.WindowAdaptation : 1f)));
+        WriteSingle(block: block, offset: ExposeShare, value: (snapshot.Quality.GeometryOnly ? 0f : (snapshot.Unexposed ? Math.Clamp(value: snapshot.WindowAdaptation, min: 0f, max: 1f) : 1f)));
         WriteSingle(block: block, offset: AirLight, value: (tables.Exposures?.AirLightOf(view: view) ?? 0f));
         WriteSingle(block: block, offset: MeterLuminance, value: (tables.Exposures?.MeteredOf(view: view) ?? 0f));
         Span<Vector4> meterLight = stackalloc Vector4[6];
@@ -354,6 +356,8 @@ public static partial class SdfFrameBlock {
         tables.Exposures?.LightOf(view: view, rows: meterLight);
         for (var axis = 0; (axis < 6); axis++) { WriteVector4(block: block, offset: (MeterLight + (axis * 16)), value: meterLight[axis]); }
         WriteSingle(block: block, offset: LocalAdaptation, value: ((frame.Exposure.Mode == SdfExposureMode.Auto) ? Math.Clamp(value: frame.Exposure.Local, min: 0f, max: 1f) : 0f));
+        WriteSingle(block: block, offset: LocalReflectance, value: ((float.IsFinite(f: frame.Exposure.LocalReflectance) && (frame.Exposure.LocalReflectance > 0f)) ? frame.Exposure.LocalReflectance : SdfExposure.DefaultLocalReflectance));
+        WriteSingle(block: block, offset: LocalAdaptationRange, value: ((float.IsFinite(f: frame.Exposure.LocalRange) && (frame.Exposure.LocalRange >= 0f)) ? frame.Exposure.LocalRange : SdfExposure.DefaultLocalRange));
         WriteSingle(block: block, offset: SkyPeakLuminance, value: (tables.Exposures?.SkyPeakLuminance ?? 0f));
         WriteSingle(block: block, offset: FlowClock, value: FlowClockOf(frame: frame));
         WriteVector4(block: block, offset: WorldLanes, value: WorldLanesOf(frame: frame));

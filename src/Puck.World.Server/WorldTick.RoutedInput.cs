@@ -1,13 +1,16 @@
 using Puck.Commands;
 using Puck.Maths;
+using Puck.Networking;
 using Puck.World.Protocol;
 
 namespace Puck.World.Server;
 
 /// <summary>A pending body-to-body fold derived from already admitted input. Its image uses the source mapping;
 /// delivery resolves logical names against the target's live mapping. It is not an ingress event stream.</summary>
-public readonly record struct WorldRoutedInput(int SourceBody, int SourceGeneration, int TargetBody, int TargetGeneration,
-    int PopulationRevision, Principal Principal, ulong Revision, ulong SourceEpoch, ulong TargetEpoch, ushort Mapping, PlayerIntent Image);
+[WireRecord]
+public readonly partial record struct WorldRoutedInput([WireSent] int SourceBody, [WireSent] int SourceGeneration, [WireSent] int TargetBody, [WireSent] int TargetGeneration,
+    [WireSent] int PopulationRevision, [WireSent] Principal Principal, [WireSent] ulong Revision, [WireSent] ulong SourceEpoch, [WireSent] ulong TargetEpoch,
+    [WireSent] ushort Mapping, [WireSent] PlayerIntent Image);
 public sealed partial class WorldTick {
     private void QueueRoutedInput(BodyRouteContribution contribution) {
         if ((Host.Body(index: contribution.SourceBody) is not { } source) || (Host.Body(index: contribution.TargetBody) is not { } target)) { return; }

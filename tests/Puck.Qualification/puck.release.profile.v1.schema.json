@@ -238,11 +238,19 @@
             ]
           },
           "peakDeviceLocalBytes": {
-            "description": "The most device-local bytes the World process may hold at once, read from every world.counters --json reading\u0027s gpu.memory.device-local.peak; null until the cell has a reading on the reference device to set it from.",
+            "description": "The most device-local bytes the World process may hold at once, read from every world.counters --json reading\u0027s gpu.memory.device-local.peak: a measured figure, or, in a document that sets Device, the figure the device\u0027s memory bar gives once puck qualify resolves it from the world. null when the cell has neither a bar nor a reading on the reference device to set it from.",
             "type": [
               "integer",
               "null"
             ]
+          },
+          "device": {
+            "description": "The render.devices profile of the workload\u0027s world whose memory bar bounds the cell\u0027s device-local peak, so the bound is the world\u0027s authored bar rather than a number retyped here: the profile\u0027s device memory bar, or its host memory bar for a unified-memory device that states one bar. The profile\u0027s frame bar names the cell\u0027s resolution. null for a cell bounded by a measured figure or by none; a document sets at most one of this and PeakDeviceLocalBytes.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           }
         },
         "required": [

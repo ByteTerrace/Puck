@@ -126,7 +126,7 @@ internal sealed class WorldMutationCommandModule(WorldServer server, IServerLink
         yield return Simulation(
             audience: CommandAudience.Anyone,
             name: "world.population.defaults",
-            description: $"Sets the census defaults (document-only; the live census stays the world.population verb): {WorldPopulationDefaultsForms.Spelling}, where <local> (1..4) is how many LEADING seats author 'eager' — seat 1 is always eager regardless, and every seat from <local> on authors 'onDemand'.",
+            description: $"Sets the census defaults (document-only; the live census stays the world.population verb): {WorldPopulationDefaultsForms.Spelling}, where <local> (0..4) is how many LEADING seats author 'eager', and every seat from <local> on authors 'onDemand'.",
             forms: WorldPopulationDefaultsForms,
             handler: (context, args) => {
                 if (
@@ -144,10 +144,10 @@ internal sealed class WorldMutationCommandModule(WorldServer server, IServerLink
                 }
 
                 if (
-                    (local < 1) ||
+                    (local < 0) ||
                     (local > WorldBodiesLimits.LocalSeatCount)
                 ) {
-                    return CommandResult.Error(output: $"[world.population.defaults: local must be 1..{WorldBodiesLimits.LocalSeatCount}]");
+                    return CommandResult.Error(output: $"[world.population.defaults: local must be 0..{WorldBodiesLimits.LocalSeatCount}]");
                 }
 
                 var seatActivation = new SeatActivationPolicy[WorldBodiesLimits.LocalSeatCount];

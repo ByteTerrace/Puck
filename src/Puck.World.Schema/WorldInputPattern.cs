@@ -34,6 +34,10 @@ public readonly record struct WorldInputPatternTerm(ushort Channel, WorldInputEv
 public sealed record WorldInputPatternStage(WorldInputPatternTerm[] Terms, FixedQ4816 Tolerance, ulong MinimumTicks, ulong? MaximumTicks);
 /// <summary>Immutable bounded matching program. No physical source or genre appears in its vocabulary.</summary>
 public sealed class CompiledWorldInputPattern {
+    /// <summary>The most input patterns a world declares: every owner keeps a match table per pattern, so the count
+    /// bounds each owner's matching state and its consumption groups.</summary>
+    public const int MaxPatterns = 64;
+
     /// <summary>Declared pattern identity.</summary>
     public required string Name { get; init; }
     /// <summary>Ordered stages.</summary>
@@ -65,7 +69,7 @@ public sealed class CompiledWorldInputPattern {
     }
     /// <summary>Compiles logical names, bounded stages, disjoint simultaneous predicates and consumption groups.</summary>
     public static CompiledWorldInputPattern[] Compile(WorldInputCatalog catalog, WorldInputHistory policy, IReadOnlyList<WorldInputPattern> declarations) {
-        if (declarations.Count > 64) { throw new ArgumentException(message: "inputPatterns exceeds 64 declared patterns"); }
+        if (declarations.Count > MaxPatterns) { throw new ArgumentException(message: $"inputPatterns declares {declarations.Count} patterns; the limit is {MaxPatterns}"); }
         var names = new HashSet<string>(comparer: StringComparer.Ordinal);
         var groups = new Dictionary<string, int>(comparer: StringComparer.Ordinal);
         var compiled = new CompiledWorldInputPattern[declarations.Count];

@@ -517,6 +517,11 @@
                     "description": "The ceiling on how fast a measured ground-contact normal may turn the up axis \u2014 a discontinuity filter, not a smoothing rate: it should sit an order of magnitude above the fastest curvature this kit\u0027s own top speed can walk, so ordinary running adopts the surface exactly and only a collider crease is spread across a few ticks. Each rate is non-negative, and a positive rate must stay positive after Q48.16 compilation.",
                     "type": "number",
                     "default": 0
+                  },
+                  "minField": {
+                    "description": "The weakest solved gravity field, in metres per second squared, that gives the body an up: a field at least this strong turns the up axis toward it, measures its hold cones and decides which surfaces are ground, and a weaker one moves the body without turning it and reads as the weightless fact. 0 (the default) lets every field that pulls at all orient the body, so only a body in no pull at all is weightless. Non-negative.",
+                    "type": "number",
+                    "default": 0
                   }
                 },
                 "additionalProperties": false,
@@ -613,6 +618,11 @@
                 "additionalProperties": false,
                 "default": null,
                 "title": "WorldMotionFactors"
+              },
+              "embedEscape": {
+                "description": "How far, in metres, a body that takes this kit while its new collider is embedded in static geometry (leaving a volumeless kit inside a wall, or taking a taller form under a low ceiling) may be moved to the nearest pose where it is free: searched in sixty-fourths of this distance along the body\u0027s up first, then world X and Z, never down, with no sweep along the way, so a reach longer than the geometry about the body can set it past a ceiling or a wall. Zero, the default, moves it nowhere: the ordinary contact solve resolves it from where it stands. Must be finite and non-negative.",
+                "type": "number",
+                "default": 0
               }
             },
             "required": [
@@ -1256,6 +1266,10 @@
             "additionalProperties": false,
             "default": null,
             "title": "WorldMount"
+          },
+          "pushCompliance": {
+            "type": "number",
+            "default": 1
           }
         },
         "required": [

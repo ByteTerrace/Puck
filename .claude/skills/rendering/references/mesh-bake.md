@@ -665,13 +665,14 @@ laws exercise that boundary.
   included, and vary with load; `refined=` and `merged=` count landings.
 - **A group's bound stops at the frame's far distance.** The plan clamps each
   instance's bound to a cube of the far distance about the instance's centre
-  (`SdfMeshBakeGroup.Clamped`), and a world that authors no `render.farDistance`
-  takes `SdfFrame.DefaultFarDistance`, 40 m. A creation placed at the origin
-  whose shapes stand hundreds of metres out (a valley wall sector) then bakes
-  empty on every backend and in `puck mesh audit --cpu` alike, and its entry in
-  the done line's `empty=[...]` says `bound clamped to the far distance`. A
-  scratch world cut from a larger one keeps that world's
-  `render.farDistance`, or its far terrain is no evidence about the bake.
+  (`SdfMeshBakeGroup.Clamped`); absent `render.farDistance` defaults to
+  `SdfFrame.DefaultFarDistance`, 8192 m (`WorldRenderDefaults.MaxFarDistance`).
+  A creation placed at the origin whose shapes stand past an authored tight
+  `render.farDistance` then bakes empty on every backend and in
+  `puck mesh audit --cpu` alike, and its entry in the done line's `empty=[...]`
+  says `bound clamped to the far distance`. A scratch world cut from a larger
+  one keeps that world's `render.farDistance`, or its far terrain is no evidence
+  about the bake.
 - **A static copy is one group.** Its shapes bake as their union, declared by
   membership (`SdfProgramBuilder.BeginBakeUnion`, which numbers each member's
   `SdfInstanceRange.BakeUnion`; a warped shape stands apart in its authored
