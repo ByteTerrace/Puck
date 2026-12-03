@@ -49,6 +49,7 @@ let lensRooms = map(range(0, (length(lensWalls) - 1)), i => {
   z: ((lensWalls[i].z + lensWalls[i + 1].z) / 2)
   slot: (i + 2)
 })
+let lensSealedZ = lensRooms[2].z
 let lensSealedHalf = 1.4
 let lensSealedHeight = 2.8
 // The palette: the walls' paint, the side walls', then one paint a room for its pillar, then the sealed room's shell and
@@ -158,8 +159,8 @@ prototypes {
         x1: lensSealedHalf,
         y0: 0,
         y1: lensSealedHeight,
-        z0: ((lensRooms[2].z - lensSealedHalf) - 0.2),
-        z1: (lensRooms[2].z - lensSealedHalf),
+        z0: ((lensSealedZ - lensSealedHalf) - 0.2),
+        z1: (lensSealedZ - lensSealedHalf),
         slot: 6
       )
       boundsBox(
@@ -168,8 +169,8 @@ prototypes {
         x1: lensSealedHalf,
         y0: 0,
         y1: lensSealedHeight,
-        z0: (lensRooms[2].z + lensSealedHalf),
-        z1: ((lensRooms[2].z + lensSealedHalf) + 0.2),
+        z0: (lensSealedZ + lensSealedHalf),
+        z1: ((lensSealedZ + lensSealedHalf) + 0.2),
         slot: 6
       )
       for side in [-1, 1] {
@@ -179,8 +180,8 @@ prototypes {
           x1: ((side * lensSealedHalf) + 0.1),
           y0: 0,
           y1: lensSealedHeight,
-          z0: (lensRooms[2].z - lensSealedHalf),
-          z1: (lensRooms[2].z + lensSealedHalf),
+          z0: (lensSealedZ - lensSealedHalf),
+          z1: (lensSealedZ + lensSealedHalf),
           slot: 6
         )
       }
@@ -190,13 +191,13 @@ prototypes {
         x1: (lensSealedHalf + 0.1),
         y0: lensSealedHeight,
         y1: (lensSealedHeight + 0.2),
-        z0: ((lensRooms[2].z - lensSealedHalf) - 0.2),
-        z1: ((lensRooms[2].z + lensSealedHalf) + 0.2),
+        z0: ((lensSealedZ - lensSealedHalf) - 0.2),
+        z1: ((lensSealedZ + lensSealedHalf) + 0.2),
         slot: 6
       )
       shape Sphere "sealed-figure" {
         material: 7
-        position [0, 1.4, lensRooms[2].z]
+        position [0, 1.4, lensSealedZ]
         scale [0.45, 0.45, 0.45]
       }
     }
@@ -221,6 +222,7 @@ function lensDoor(w, side) = {
   within: 0.6
 }
 function lensPress(channel) = { $type: "line", text: $"body.press {channel} 1 0.1" }
+let lensWallsBack = reverse(lensWalls)
 let lensRunRoute = {
   name: "lens-run"
   program: "walker"
@@ -243,8 +245,8 @@ let lensRunRoute = {
     }
     {
       name: "back through the rooms, a wall shallower at each of the last three"
-      steps: flatMap(range(0, length(lensWalls)), j => concat(
-        [lensDoor(lensWalls[(length(lensWalls) - 1) - j], -1), lensDoor(lensWalls[(length(lensWalls) - 1) - j], 1)],
+      steps: flatMap(range(0, length(lensWallsBack)), j => concat(
+        [lensDoor(lensWallsBack[j], -1), lensDoor(lensWallsBack[j], 1)],
         ((j < 3) ? [lensPress("lensOut")] : [])
       ))
     }

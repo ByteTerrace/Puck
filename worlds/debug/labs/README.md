@@ -658,14 +658,14 @@ solid hashed `jitter` colliders.
   `terrainMaterial` surface shading on `scatter-ground` and placement density
   in `scatter-rocks` and `scatter-tufts` through `terrainBandScatterDensity` /
   `terrainBandMask` (`terrain.puck` and `scatter.puck` in `worlds/standard/`).
-- Field-coupled thinning paints `moisture` across the `terrain_grid` lattice
+- Field-coupled thinning paints `moisture` across the `scatterGrid` lattice
   inside the concave `damp-bowl`, sampled directly by `field("moisture",
   surface.position)` in `moistTuftProgram()`, beside concave curvature
   weighting and distance-based progressive thinning (`thinFrom`..`thinTo`).
 - Streamed multi-variant collision and distant plateau streaming place
   `scatter-rocks` (`rock-boulder`, `rock-slab`) with zero-bake `materialOffset`
   across both the near hillside/cliff and `distant-plateau` (`> 120 m` from the
-  hero spawn), plus sparse `scatter_state` keyed overrides; `world.view.pick`
+  hero spawn), plus sparse `scatterState` keyed overrides; `world.view.pick`
   names a rock's key as `scatter=<id>`.
 - The scatter placements stand off the origin with bounds in their own frame,
   and `scatter-tufts` is turned 25 degrees, so a placement's position and turn

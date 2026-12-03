@@ -1,7 +1,8 @@
 // The camera operator's lab: cameras that ride things in the world and frame others, read where each frame draws what
 // they ride, on the stage's floor under a clear noon. Boot it with `--world worlds/debug/labs/camera-operator.puck`; the
-// seat starts a few steps south of the stage's middle, facing the lift and the crane. Each camera is the standard's `ridingCamera` (../../standard/camera.puck), shown in the
-// window with `view.override camera <name>` and back with `view.override camera auto`:
+// seat starts a few steps south of the stage's middle, facing the lift and the crane. Each camera is the standard's
+// `ridingCamera` (../../standard/camera.puck), shown in the window with `view.override camera <name>` and back with
+// `view.override camera auto`:
 //
 //   rear-view    rides a camera pod the Moth carries over her shoulder (an attached placement), looking back the way she
 //                came. It walks, turns and jumps with her.
@@ -89,7 +90,8 @@ cameras [
 ]
 
 // The lift climbs from the floor to its top and back at its speed, each leg timed from where the last ended on the
-// advancing clock, so the ride does not depend on the tick rate. The companion's own rows share the array form.
+// advancing clock, so the ride does not depend on the tick rate. Written as a list, since the standard companion's rows
+// are (../../standard/companion.puck), and one document's world rows take one form.
 state {
   world [
     { name: "labLiftClock", kind: "Fixed", value: "0", advance { perSecondNumerator: 1, perSecondDenominator: 1 } }
