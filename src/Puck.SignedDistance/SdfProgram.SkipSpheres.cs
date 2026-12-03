@@ -348,13 +348,31 @@ public sealed partial class SdfProgram {
 
         return boundaries;
     }
-    // AnalyzeBounds' merge rule: `current` is the earlier (lower-index) segment, `next` the one immediately after it. Two
-    // bounded segments of one owner merge when their spheres share a frame (both static, or both dynamic on one slot,
+    // AnalyzeBounds' merge rules: `current` is the earlier (lower-index) segment, `next` the one immediately after it.
+    //
+    // An entry that only opens scopes (an instance's leading PushFields, which SegmentRanges splits off before its first
+    // ResetPoint) joins an always-evaluated entry of the same owner after it, so the rigid plan carries the opens as that
+    // entry's head (IsRigidHead). Both entries always evaluate, and the merged one runs the same instructions in the same
+    // order, so the field is unchanged and the walk visits one entry in place of two. An open never joins a bounded entry:
+    // a skip of the merged entry would jump the push.
+    //
+    // Two bounded segments of one owner merge when their spheres share a frame (both static, or both dynamic on one slot,
     // whose centers are offsets the same slot position moves) and the sphere enclosing both is no wider than their radii
     // summed, which holds exactly when the two spheres touch or overlap. A sample outside the merged sphere, or inside
     // both members, then pays one directory test in place of two; only a sample inside the merged sphere but outside a
     // member tests that member's shapes needlessly, and the bound keeps that region to two touching spheres' enclosure.
-    private static bool TryMergeAdjacentSegments(in BoundRecord current, in BoundRecord next, out BoundRecord merged) {
+    private bool TryMergeAdjacentSegments(in BoundRecord current, in BoundRecord next, out BoundRecord merged) {
+        if (
+            (current.InstanceIndex == next.InstanceIndex) &&
+            (BoundModeNone == current.Mode) &&
+            (BoundModeNone == next.Mode) &&
+            IsRigidHead(first: current.Instruction, end: current.End)
+        ) {
+            merged = current with { End = next.End };
+
+            return true;
+        }
+
         var (mergedCenter, mergedRadius) = VectorFunctions.EncloseSpheres(
             centerA: current.Center,
             radiusA: current.Radius,

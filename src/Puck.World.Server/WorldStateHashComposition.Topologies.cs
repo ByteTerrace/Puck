@@ -6,7 +6,7 @@ public static partial class WorldStateHashComposition {
     /// <summary>Folds the lattice topologies a state section declares its board and field rows over.</summary>
     /// <param name="hash">The running hash.</param>
     /// <param name="state">The state section, or <see langword="null"/>.</param>
-    public static void AppendTopologies(ref Fnv1aHash hash, WorldStateSection? state) {
+    public static void AppendTopologies(ref ProbeHash hash, WorldStateSection? state) {
         var rows = state?.Lattices;
 
         hash.Add(value: (rows?.Count ?? 0));

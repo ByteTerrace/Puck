@@ -218,7 +218,10 @@
         }
       },
       "ByteTerrace.Puck.Maths": {
-        "type": "Project"
+        "type": "Project",
+        "dependencies": {
+          "System.IO.Hashing": "[11.*, )"
+        }
       },
       "puck.platform": {
         "type": "Project",

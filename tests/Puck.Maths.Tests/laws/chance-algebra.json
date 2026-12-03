@@ -112,6 +112,43 @@
     ]
   },
   {
+    "Id": "chance.bag-draw-accumulator-vs-rebuild",
+    "Tier": "Default",
+    "Members": [
+      { "Type": "Puck.Maths.BagDrawAccumulator", "Name": ".ctor" },
+      { "Type": "Puck.Maths.BagDrawAccumulator", "Name": "Add" },
+      { "Type": "Puck.Maths.BagDrawAccumulator", "Name": "Remove" },
+      { "Type": "Puck.Maths.BagDrawAccumulator", "Name": "Clear" },
+      { "Type": "Puck.Maths.BagDrawAccumulator", "Name": "Distribution" },
+      { "Type": "Puck.Maths.BagDrawAccumulator", "Name": "Holds" },
+      { "Type": "Puck.Maths.BagDrawAccumulator", "Name": "TableLength" },
+      { "Type": "Puck.Maths.BagDrawAccumulator", "Name": "Count" },
+      { "Type": "Puck.Maths.BagDrawAccumulator", "Name": "DrawCount" },
+      { "Type": "Puck.Maths.BagDrawAccumulator", "Name": "Minimum" },
+      { "Type": "Puck.Maths.BagDrawAccumulator", "Name": "Maximum" }
+    ],
+    "Legs": [
+      {
+        "Kind": "InTreeIndependent",
+        "Flavor": "None",
+        "Subject": "BagDrawAccumulator.Distribution after every step of seeded random add/remove sequences (draw counts 0 through 30, negative values, values near long.MaxValue / 2, a 600-unit work bound), the table kept by one multiplication by (1 + y x^v), by (1 + y x^v)^m for a group of two to four items, or one exact division by (1 + y x^v) per change",
+        "Against": "GeneratingFunction.FromBagDraw over the same items from scratch, a SECOND SHIPPED construction that sorts the bag into groups and fills its table by the sparse group product or the NTT product tree; neither derives its coefficients from the other",
+        "Shared": "",
+        "Citation": "the reference is pinned against brute-force subset enumeration by chance.gf-bag-draw-vs-brute-force. ENVELOPE: the refusal decision (binomial bound, closed forms, table capacity, work bound) is one shared settlement, GeneratingFunction.SettleBagDraw, so this leg shows refusals agree with the construction's, not that the settlement is right",
+        "Absolute": ""
+      },
+      {
+        "Kind": "Structural",
+        "Flavor": "None",
+        "Subject": "A bag walked past what the construction admits (a 30-item draw over a growing bag, a sum past long) and back answers exactly again, Clear leaves no residue, and Remove of an absent value or Add outside the room refuses",
+        "Against": "",
+        "Shared": "",
+        "Citation": "",
+        "Absolute": ""
+      }
+    ]
+  },
+  {
     "Id": "chance.gf-refusals-and-overflow",
     "Tier": "Default",
     "Members": [

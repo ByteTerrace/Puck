@@ -1003,8 +1003,8 @@ completion/abandon actions; none provides another row index, cursor or packer.
 
 Both helper flags were read. `SdfMeshIrradiance.StaticKey` is the existing
 static-row fold and journal consumer, not a new hash primitive. The search
-`puck search -M 0 'Fnv1aHash|HashCode.Combine' src/Puck.Maths/Fnv1aHash.cs src/Puck.SdfVm/SdfMeshIrradiance.cs`
-found the stable integer FNV accumulator and this presentation key's existing
+`puck search -M 0 'ProbeHash|HashCode.Combine' src/Puck.Maths/ProbeHash.cs src/Puck.SdfVm/SdfMeshIrradiance.cs`
+found the stable integer probe-hash accumulator and this presentation key's existing
 `HashCode.Combine` calls; R1a changes only its journal consumer.
 `SdfWorldTables.ServiceMemoryTrim` is the existing account callback servicing
 the arena. Searching `TrimUnused|TrimCaches|Lru` in that file, the arena and

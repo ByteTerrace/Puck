@@ -3,11 +3,30 @@ using Puck.Abstractions.Memory;
 
 namespace Puck.State;
 
+/// <summary>What one <see cref="ArenaCellMove"/> says changed.</summary>
+public enum ArenaCellMoveKind : byte {
+    /// <summary>The row changed in something no narrower kind describes (a cursor, a policy, a restore) and is taken
+    /// whole.</summary>
+    Row = 0,
+    /// <summary>A held cell's value, clock, behaviour or observation stamp changed; the move's key names the cell.</summary>
+    Cell,
+    /// <summary>The row is taken whole because a member joined or left it, or a member's value appeared or went away;
+    /// the move's key names that member.</summary>
+    Member,
+    /// <summary>The row is taken whole because its slots moved in a way that changes no member's value by itself: the
+    /// members' order, links or count, or a slot no member holds once the commit lands. Every key that joined or left
+    /// the row in the same commit has a <see cref="Member"/> move of its own.</summary>
+    Slots,
+}
 /// <summary>One committed change to a row's cells, as <see cref="StateArena.TryReadCellMoves"/> hands it to a reader.</summary>
 /// <param name="Row">The row's catalog ordinal.</param>
-/// <param name="Key">The changed cell's key, or the invalid default when the row changed in something other than a
-/// held cell's value (its members, their order, a cursor, a policy) and is taken whole.</param>
-public readonly record struct ArenaCellMove(int Row, CellKey Key);
+/// <param name="Key">The changed cell's key for a <see cref="ArenaCellMoveKind.Cell"/> move, the member that joined or
+/// left for a <see cref="ArenaCellMoveKind.Member"/> move, and the invalid default otherwise.</param>
+/// <param name="Kind">What changed; every kind but <see cref="ArenaCellMoveKind.Cell"/> takes the row whole.</param>
+public readonly record struct ArenaCellMove(int Row, CellKey Key, ArenaCellMoveKind Kind) {
+    /// <summary>Gets whether the move names one held cell rather than taking the row whole.</summary>
+    public bool NamesCell => (Kind == ArenaCellMoveKind.Cell);
+}
 /// <summary>Committed key changes since the carrier's owner last cleared it. Structural changes conservatively
 /// invalidate the whole row, including deleted keys and changed audience declarations.</summary>
 /// <remarks>Marking, testing, accumulating and clearing cost the changes the window holds, never the rows and keys

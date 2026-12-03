@@ -247,7 +247,7 @@ public sealed partial class StateArena {
         m_changeEpoch++;
         WindowOpaque(column: previous.Column, index: previous.Index);
         RetainWrite(components: components, differs: null, entry: previous);
-        MarkVersion(column: previous.Column, index: previous.Index);
+        MarkVersion(column: previous.Column, index: previous.Index, previousMemberKey: previous.Number);
     }
     private OutOfScopeChange BeginOutOfScope() => new(Epoch: ++m_changeEpoch);
     // One restored row of the change BeginOutOfScope opened. The restore's own undo group is the one it rewinds, so it

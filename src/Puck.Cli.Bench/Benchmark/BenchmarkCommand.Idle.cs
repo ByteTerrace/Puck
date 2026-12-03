@@ -252,7 +252,7 @@ public static partial class BenchmarkCommand {
 
         reading["failures"] = new JsonArray(items: failures.Select(static failure => (JsonNode?)failure).ToArray());
 
-        var report = BenchReport.Start(IdleVerb, ((build is null) ? new BenchBuild(Path: $"(attached {attach})", Version: "unstated", Sha256: string.Empty) : BenchBuild.Of(build.Path)), 1, new Dictionary<string, string> {
+        var report = BenchReport.Start(IdleVerb, ((build is null) ? new BenchBuild(Path: $"(attached {attach})", Version: "unstated", Identity: string.Empty) : BenchBuild.Of(build.Path)), 1, new Dictionary<string, string> {
             ["world"] = reading["world"]!.GetValue<string>(),
             ["ticks"] = ticks.ToString(CultureInfo.InvariantCulture),
             ["stateEdit"] = (parse.GetValue(options.StateEdit) ?? "(none)"),

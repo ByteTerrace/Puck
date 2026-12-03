@@ -1,5 +1,3 @@
-using Puck.Abstractions;
-using System.Buffers.Binary;
 using System.Globalization;
 using System.Text;
 using Puck.Abstractions.Gpu;
@@ -111,8 +109,8 @@ public static class SdfIsaHlsl {
     /// no data, and is not stamped.</summary>
     /// <returns>The HLSL text.</returns>
     public static string GenerateLayout() => DeclareField().Layout();
-    /// <summary>Returns the fingerprint of an instruction set: the first four bytes, little-endian, of the SHA-256 of the
-    /// UTF-8 text of its include, a NUL, and its described encoding.</summary>
+    /// <summary>Returns the fingerprint of an instruction set: the 64-bit <see cref="ProbeHash"/> of its include, a NUL
+    /// and its described encoding, folded to 32 bits.</summary>
     /// <param name="include">The include's stamped text (<see cref="GenerateLayout"/>).</param>
     /// <param name="encoding">The encoding's description (<see cref="SdfEncodingProbe.Describe()"/>).</param>
     /// <returns>The fingerprint.</returns>
@@ -122,14 +120,13 @@ public static class SdfIsaHlsl {
         ArgumentNullException.ThrowIfNull(argument: include);
         ArgumentNullException.ThrowIfNull(argument: encoding);
 
-        Span<byte> digest = stackalloc byte[ContentDigest.SizeInBytes];
+        var probe = ProbeHash.Create();
 
-        ContentDigest.HashText(
-            digest: digest,
-            text: $"{include}\0{encoding}"
-        );
+        probe.Add(values: include.AsSpan());
+        probe.Add(value: ((byte)0));
+        probe.Add(values: encoding.AsSpan());
 
-        return BinaryPrimitives.ReadUInt32LittleEndian(source: digest);
+        return PackedIntPair.FoldXor(value: probe.Value);
     }
     /// <summary>Returns the interface stamp (<see cref="Puck.Shaders.ShaderInterface.Stamp"/>) of an instruction set:
     /// <c>Isa</c> followed by its fingerprint in eight upper-case hexadecimal digits.</summary>
@@ -220,6 +217,14 @@ public static class SdfIsaHlsl {
         declarations.Count(
             name: "SDF_RIGID_LEAF_MAX_FOLD_RUN",
             value: SdfProgram.RigidLeafMaxFoldRun
+        );
+        declarations.Count(
+            name: "SDF_RIGID_PLAN_HEAD_SHIFT",
+            value: SdfProgram.RigidPlanHeadShift
+        );
+        declarations.Bits(
+            name: "SDF_RIGID_PLAN_TAIL_MASK",
+            value: SdfProgram.RigidPlanTailMask
         );
         declarations.Section(title: "The sampled-region shape's packed dims.");
         declarations.Bits(

@@ -3,6 +3,7 @@ using Puck.Assets.Documents;
 using Puck.World.Authoring;
 using Puck.Commands;
 using Puck.Assets;
+using Puck.Maths;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Puck.Abstractions.Documents;
@@ -1538,7 +1539,7 @@ public static class WorldProjectionContent {
             key: authority,
             valueFactory: static name => {
                 var directory = Path.Combine(path1: Shared.Root, path2: "authorities");
-                var root = Path.Combine(path1: directory, path2: ContentDigest.HexOfText(text: name)[..32]);
+                var root = Path.Combine(path1: directory, path2: IdentityKeyBuilder.HexOfText(text: name));
                 var created = new ContentAddressedStore(retention: Retention, root: root);
 
                 // The store is pinned for the life of this process, so no process's enforcement removes it; the least

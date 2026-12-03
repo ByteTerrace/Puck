@@ -67,10 +67,8 @@ It proves each authority's continuation from those inputs, not the host's choice
 which transfer to initiate. Wonderland's garden round trip exercises this boundary.
 Continuation encoding passes large checkpoint records by readonly reference and writes
 contiguous numeric lanes in one reservation, preserving the scalar codec's bytes.
-The FNV accumulator folds a zero four/eight-byte lane with the corresponding
-power of its prime; this preserves every digest and avoids a dependent multiply
-per zero byte. Nonzero span blocks keep a local accumulator and direct byte folds:
-a nested shifting loop regressed dense inputs in the paired kernel check.
+`ProbeHash` folds an integer lane through one `InvertibleBitMix` and a span through one XXH3 call, so no
+multiply per byte remains and an all-zero lane costs the same as any other.
 
 An in-place replay runs after the live scenario in the same process, so anything a
 checkpoint keeps only as equality with a process-local counter must come from a
@@ -527,7 +525,7 @@ the three verbs refuses while a recording is armed.
 
 ## The hash boundaries — what a MATCH proves
 
-`WorldReplaySnapshot.HashState(population)`: FNV-1a over active bodies in
+`WorldReplaySnapshot.HashState(population)`: a `ProbeHash` over active bodies in
 index order — per body the index, fixed position, all four orientation lanes,
 grounded-program yaw, rigid linear/angular velocity, rest hold and contact
 latches/miss streaks, and both carry-partner indices. This population digest is
@@ -553,7 +551,7 @@ It excludes the rest of the document, grants, journal, HUD/presentation,
 pending transport work, and screen-machine cores. It is not a whole-world
 checkpoint comparison. The cores are pinned once instead, at the tape's end:
 `replay.stop` captures the live host's checkpoint (one drain of every queued
-machine) and records each core image's FNV-1a digest
+machine) and records each core image's `ProbeHash` digest
 (`WorldReplaySnapshot.RecordedMachineDigests`, `MachineDigests`); the stop and
 verify re-drives digest the shadow's cores after the last tick and a drive
 that reaches the tape's end digests the live host's, each naming a core that

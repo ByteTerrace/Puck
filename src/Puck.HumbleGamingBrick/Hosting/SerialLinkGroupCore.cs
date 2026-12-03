@@ -28,7 +28,7 @@ internal sealed class SerialLinkGroupCore : IMachineGroupCore {
     private readonly StateWriter m_writer = new(capacity: 65_536);
     private byte[] m_firstScratch = [];
     private byte[] m_secondScratch = [];
-    private ulong m_trafficFingerprint = Fnv1aHash.Create().Value;
+    private ulong m_trafficFingerprint = ProbeHash.Create().Value;
 
     /// <summary>Wires two lent cores' serial ports as peers and anchors the pair-stepper at their current
     /// instants.</summary>
@@ -99,7 +99,7 @@ internal sealed class SerialLinkGroupCore : IMachineGroupCore {
             location: ref m_completedTransfers,
             value: (m_completedTransfers + 1)
         );
-        var fingerprint = Fnv1aHash.Resume(value: m_trafficFingerprint);
+        var fingerprint = ProbeHash.Resume(value: m_trafficFingerprint);
 
         fingerprint.Add(value: value);
         fingerprint.Add(value: port);

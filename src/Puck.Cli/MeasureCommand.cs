@@ -472,7 +472,7 @@ public static class MeasureCommand {
         if (command[0] == "bench") {
             var startupMetric = (command.Contains("--bake", StringComparer.Ordinal) ? "cold-bake" : "startup");
             // Dictionary keys are authored/runtime metric names. Derive numeric members from the report's serializer.
-            var report = BenchReport.Start("schema", new BenchBuild(Path: "", Sha256: "", Version: ""), 1, new Dictionary<string, string>()) with {
+            var report = BenchReport.Start("schema", new BenchBuild(Path: "", Identity: "", Version: ""), 1, new Dictionary<string, string>()) with {
                 Metrics = ((command[1] == "frames") ? FrameBenchmarks.MetricSchema(arguments: command[2..]) :
                     new Dictionary<string, BenchMetric> { [((command[1] == "startup") ? startupMetric : "<name>")] = BenchMetric.Of(samples: [0], unit: "ms") }),
             };

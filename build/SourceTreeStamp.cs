@@ -4,7 +4,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
-using System.Security.Cryptography;
 using System.Text;
 
 namespace Puck;
@@ -29,7 +28,6 @@ internal static class SourceTreeStamp {
 
     // The longest one git query may hold its caller.
     private const int GitMilliseconds = 15000;
-    private static readonly char[] HexDigits = "0123456789abcdef".ToCharArray();
 
     /// <summary>One path <c>git status</c> reports.</summary>
     public sealed class Change {
@@ -44,7 +42,7 @@ internal static class SourceTreeStamp {
         public string Entry { get; }
         /// <summary>The path relative to the checkout, forward-slashed.</summary>
         public string Path { get; }
-        /// <summary>The SHA-256 of the bytes on disk in lowercase hexadecimal, or <c>absent</c> for a deleted file.</summary>
+        /// <summary>Git's object id of the bytes on disk, or <c>absent</c> for a deleted file.</summary>
         public string Content { get; }
     }
 
@@ -85,7 +83,7 @@ internal static class SourceTreeStamp {
         }
 
         try {
-            tree = Fingerprint(ReadChanges(checkout, status));
+            tree = Fingerprint(checkout, ReadChanges(checkout, status));
         } catch (Exception exception) when ((exception is IOException) || (exception is UnauthorizedAccessException)) {
             reason = ("could not read a changed file: " + exception.Message);
 
@@ -95,12 +93,12 @@ internal static class SourceTreeStamp {
         return true;
     }
 
-    /// <summary>Turns <c>git status --porcelain=v1 -z --no-renames</c> output into its changes, each with the SHA-256 of
-    /// its bytes on disk, ordered by entry so the order git walked the tree in never matters.</summary>
+    /// <summary>Turns <c>git status --porcelain=v1 -z --no-renames</c> output into its changes, each with git's object id
+    /// of its bytes on disk, ordered by entry so the order git walked the tree in never matters.</summary>
     /// <param name="checkout">The checkout the paths are relative to.</param>
     /// <param name="status">The porcelain output.</param>
     /// <returns>The changes.</returns>
-    /// <exception cref="IOException">A changed file exists but could not be read.</exception>
+    /// <exception cref="IOException">Git could not read a changed file that exists.</exception>
     public static List<Change> ReadChanges(string checkout, string status) {
         var entries = new List<string>();
 
@@ -109,19 +107,35 @@ internal static class SourceTreeStamp {
         }
         entries.Sort(StringComparer.Ordinal);
 
-        var changes = new List<Change>(entries.Count);
+        var present = new List<int>(entries.Count);
+        var paths = new StringBuilder();
 
-        foreach (var entry in entries) {
-            var path = entry.Substring(3);
-            string content;
+        for (var index = 0; (index < entries.Count); index++) {
+            var path = entries[index].Substring(3);
 
-            try {
-                content = Sha256Hex(System.IO.Path.Combine(checkout, path));
-            } catch (Exception exception) when ((exception is FileNotFoundException) || (exception is DirectoryNotFoundException)) {
-                content = "absent";
+            if (File.Exists(System.IO.Path.Combine(checkout, path))) {
+                present.Add(index);
+                paths.Append(path).Append('\n');
             }
+        }
 
-            changes.Add(new Change(entry, path, content));
+        // Git names the content: one hash-object over every present file, with no clean filter, so the id is of the bytes
+        // the compiler reads and the stamp computes no hash of its own.
+        var ids = Array.Empty<string>();
+
+        if (present.Count != 0) {
+            if (!TryGit(checkout, new[] { "hash-object", "--no-filters", "--stdin-paths" }, paths.ToString(), out var stdout, out var reason)) { throw new IOException(reason); }
+            ids = stdout.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            if (ids.Length != present.Count) { throw new IOException("git hash-object named " + ids.Length + " of " + present.Count + " changed files."); }
+        }
+
+        var changes = new List<Change>(entries.Count);
+        var next = 0;
+
+        for (var index = 0; (index < entries.Count); index++) {
+            var content = (((next < present.Count) && (present[next] == index)) ? ids[next++].Trim() : "absent");
+
+            changes.Add(new Change(entries[index], entries[index].Substring(3), content));
         }
 
         return changes;
@@ -138,19 +152,25 @@ internal static class SourceTreeStamp {
         path.StartsWith(".claude/", StringComparison.Ordinal)
     );
 
-    /// <summary>Fingerprints the build inputs among a tree's changes.</summary>
+    /// <summary>Fingerprints the build inputs among a tree's changes: git's object id of their entries and content ids.</summary>
+    /// <param name="checkout">The checkout whose git names the fingerprint.</param>
     /// <param name="changes">The changes, as <see cref="ReadChanges"/> orders them.</param>
     /// <returns>Sixteen lowercase hexadecimal digits, or empty when no build input changed.</returns>
-    public static string Fingerprint(IEnumerable<Change> changes) {
-        using var hash = SHA256.Create();
+    /// <exception cref="IOException">Git could not name the fingerprint.</exception>
+    public static string Fingerprint(string checkout, IEnumerable<Change> changes) {
         var text = new StringBuilder();
 
         foreach (var change in changes) {
-            if (IsBuildInput(change.Path)) { text.Append(change.Entry).Append('\0').Append(change.Content).Append('\0'); }
+            if (IsBuildInput(change.Path)) { text.Append(change.Entry).Append('\n').Append(change.Content).Append('\n'); }
         }
         if (text.Length == 0) { return string.Empty; }
+        if (!TryGit(checkout, new[] { "hash-object", "--stdin" }, text.ToString(), out var stdout, out var reason)) { throw new IOException(reason); }
 
-        return Hex(hash.ComputeHash(Encoding.UTF8.GetBytes(text.ToString())), 8);
+        var id = stdout.Trim();
+
+        if (id.Length < 16) { throw new IOException("git hash-object answered '" + id + "'."); }
+
+        return id.Substring(0, 16).ToLowerInvariant();
     }
 
     /// <summary>Spells a tree identity: the commit's first twelve digits, then <c>clean</c> or <c>dirty:&lt;fingerprint&gt;</c>.</summary>
@@ -213,30 +233,12 @@ internal static class SourceTreeStamp {
         return (int.TryParse(count.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var behind) ? behind : null);
     }
 
-    /// <summary>Hashes a file's bytes.</summary>
-    /// <param name="path">The file.</param>
-    /// <returns>The SHA-256 in lowercase hexadecimal.</returns>
-    public static string Sha256Hex(string path) {
-        using var stream = File.OpenRead(path);
-        using var hash = SHA256.Create();
-
-        return Hex(hash.ComputeHash(stream), 32);
-    }
-
-    private static string Hex(byte[] bytes, int count) {
-        var text = new char[(count * 2)];
-
-        for (var index = 0; (index < count); index++) {
-            text[(index * 2)] = HexDigits[(bytes[index] >> 4)];
-            text[((index * 2) + 1)] = HexDigits[(bytes[index] & 0xF)];
-        }
-
-        return new string(text);
-    }
+    private static bool TryGit(string checkout, string[] arguments, out string stdout, out string reason) => TryGit(checkout, arguments, null, out stdout, out reason);
 
     // Runs one read-only git query in the checkout: no optional locks (a status never rewrites the index another process
-    // may hold), no standard input, both streams read as git writes them, and a bound past which git is killed.
-    private static bool TryGit(string checkout, string[] arguments, out string stdout, out string reason) {
+    // may hold), standard input written and closed before either stream is read, both streams read as git writes them,
+    // and a bound past which git is killed. Nothing writes to the object store: hash-object runs without -w.
+    private static bool TryGit(string checkout, string[] arguments, string? input, out string stdout, out string reason) {
         stdout = string.Empty;
         var start = new ProcessStartInfo("git") {
             CreateNoWindow = true,
@@ -269,10 +271,21 @@ internal static class SourceTreeStamp {
         }
 
         using (process) {
-            process.StandardInput.Close();
-
             var error = process.StandardError.ReadToEndAsync();
             var output = process.StandardOutput.ReadToEndAsync();
+
+            // The classic framework has no standard-input encoding setting, so the bytes go to the stream as UTF-8 without
+            // a byte-order mark, which git reads as part of the first path otherwise.
+            if (input is not null) {
+                var bytes = new UTF8Encoding(false).GetBytes(input);
+
+                try {
+                    process.StandardInput.BaseStream.Write(bytes, 0, bytes.Length);
+                } catch (IOException) {
+                    // Git exited before reading all of it; its exit code and standard error say why.
+                }
+            }
+            try { process.StandardInput.Close(); } catch (IOException) { }
 
             if (!process.WaitForExit(GitMilliseconds)) {
                 try { process.Kill(); } catch (InvalidOperationException) { }

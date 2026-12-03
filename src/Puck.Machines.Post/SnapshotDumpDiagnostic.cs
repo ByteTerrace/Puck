@@ -98,7 +98,7 @@ public static class SnapshotDumpDiagnostic {
 
         // The same repo fingerprint HashDivergenceReport hashes a snapshot with, so a --dump-snapshot fingerprint and a
         // --hash-divergence report describe the same instant the same way.
-        var fingerprint = Fnv1aHash.Compute(values: snapshot.Data);
+        var fingerprint = ProbeHash.Compute(values: snapshot.Data);
 
         Console.WriteLine(value: $"  dump-snapshot {romLabel} ({runDescription}) -> {imagePath} ({snapshot.Size:N0} bytes) [fingerprint 0x{fingerprint:X16}], sections -> {sectionsPath}");
 

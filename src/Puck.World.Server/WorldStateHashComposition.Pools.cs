@@ -6,7 +6,7 @@ public static partial class WorldStateHashComposition {
     private static readonly Puck.Abstractions.CodeDerivedTable<WorldStateSection, IdentityRecordHash> IdentityRecordHashes = new();
 
     /// <summary>Folds explicit identity ownership and logical-to-physical attachment declarations.</summary>
-    public static void AppendPoolBindings(ref Fnv1aHash hash, WorldDefinition definition) {
+    public static void AppendPoolBindings(ref ProbeHash hash, WorldDefinition definition) {
         var carriers = (definition.Properties?.Carriers ?? []);
         var records = (definition.Identity?.Travel ?? []);
 
@@ -32,7 +32,7 @@ public static partial class WorldStateHashComposition {
         }
     }
     /// <summary>Folds an identity's owned records, caching the immutable snapshot's digest between writes.</summary>
-    public static void AppendIdentityRecords(ref Fnv1aHash hash, WorldIdentity? identity) {
+    public static void AppendIdentityRecords(ref ProbeHash hash, WorldIdentity? identity) {
         if (identity?.RecordState is not { } records) {
             return;
         }
@@ -43,7 +43,7 @@ public static partial class WorldStateHashComposition {
     private sealed class IdentityRecordHash {
         public IdentityRecordHash(WorldStateSection section) {
             var arena = new StateArena(catalog: StateCatalog.Compile(section: section), section: section, time: ArenaTime.Origin);
-            var hash = Fnv1aHash.Create();
+            var hash = ProbeHash.Create();
 
             hash.Add(value: arena.ComputeHash());
             AppendDeclaration(hash: ref hash, state: section);
@@ -53,7 +53,7 @@ public static partial class WorldStateHashComposition {
         public ulong Value { get; }
     }
 
-    private static void AppendPoolDeclarations(ref Fnv1aHash hash, WorldStateSection? state) {
+    private static void AppendPoolDeclarations(ref ProbeHash hash, WorldStateSection? state) {
         if (state is not { Records.Count: > 0 } and not { Pools.Count: > 0 } and not { PairPools.Count: > 0 }) {
             return;
         }
@@ -104,7 +104,7 @@ public static partial class WorldStateHashComposition {
         // Initial populations and snapshots are arena values. Folding them here as well would make an export
         // differ from its live arena solely because publication changed the document representation.
     }
-    private static void AppendPoolDefault(ref Fnv1aHash hash, CellValue value) {
+    private static void AppendPoolDefault(ref ProbeHash hash, CellValue value) {
         hash.Add(value: ((byte)(value.HasValue ? 1 : 0)));
         if (!value.HasValue) {
             return;
