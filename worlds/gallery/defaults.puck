@@ -19,3 +19,12 @@ import "exposure"
 import "../standard/place"
 import "../standard/flashlight"
 import "../standard/size"
+
+// What a root that imports this fragment names of the documents above, re-exported because an import hands on only
+// what the imported document itself exports: the screens' material, the day's clocks and lever, the place carrier and
+// the torch's looks.
+exports {
+  bindings [crt]
+  reads [day, pair, altitude, place, `flashlight-none`, `flashlight-lit`, flashlight]
+  actions [day]
+}

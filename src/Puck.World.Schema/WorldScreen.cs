@@ -668,6 +668,17 @@ public sealed record WorldScreen(
         }
         return null;
     }
+    /// <summary>Returns the screen a list declares under a name (<see cref="Name"/>, compared ordinally); a null row,
+    /// which an unvalidated document can hold, names none.</summary>
+    /// <param name="screens">The declared screens.</param>
+    /// <param name="name">The screen's name.</param>
+    /// <returns>The first screen carrying the name, or <see langword="null"/> when none does.</returns>
+    public static WorldScreen? Find(IReadOnlyList<WorldScreen?> screens, string name) {
+        for (var position = 0; (position < screens.Count); position++) {
+            if (string.Equals(a: screens[position]?.Name, b: name, comparisonType: StringComparison.Ordinal)) { return screens[position]; }
+        }
+        return null;
+    }
     /// <summary>Gets the authored slab from a resolved screen in a placement frame.</summary>
     [JsonIgnore] public WorldScreen? Local { get; private init; }
 

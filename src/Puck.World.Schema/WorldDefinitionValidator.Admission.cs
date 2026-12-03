@@ -393,7 +393,7 @@ public static partial class WorldDefinitionValidator {
         }
         // A named screen subject holds only while a screen carries the name, so a name no screen declares is a row
         // nothing will ever reach.
-        if ((subject.Kind == GrantSubjectKind.Screen) && (subject.Id is { } screenName) && !DeclaresScreen(screens: screens, name: screenName)) {
+        if ((subject.Kind == GrantSubjectKind.Screen) && (subject.Id is { } screenName) && (WorldScreen.Find(screens: screens, name: screenName) is null)) {
             errors.Add(item: $"{path}.subject {subject.Describe()} names no screen; a screen row declares its name (screens[].name).");
         }
         // A row-scoped Mutate subject is deliberately NOT bound-checked against the live creations/placements rows:
@@ -413,14 +413,6 @@ public static partial class WorldDefinitionValidator {
                 errors.Add(item: $"{path}.subject {subject.Describe()} names a state reference rather than a row id — a '{Puck.Assets.Documents.DocumentIdentifier.ReferencePrefix}' token resolves to some other string at load, so the row it addresses can never equal the granted subject; name the resolved id.");
             }
         }
-    }
-    private static bool DeclaresScreen(IReadOnlyList<WorldScreen> screens, string name) {
-        for (var index = 0; (index < screens.Count); index++) {
-            if (string.Equals(a: screens[index]?.Name, b: name, comparisonType: StringComparison.Ordinal)) {
-                return true;
-            }
-        }
-        return false;
     }
     private static void ValidateGrants(IReadOnlyList<WorldGrant> grants, HashSet<string> addonNames, HashSet<string> groupIds, int populationCapacity, IReadOnlyList<WorldScreen> screens, int localSeats, List<string> errors) {
         var seen = new HashSet<(Grantee, WorldCapability, GrantSubject)>();

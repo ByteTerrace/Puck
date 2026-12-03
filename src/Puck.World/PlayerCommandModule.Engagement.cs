@@ -295,15 +295,8 @@ internal sealed partial class PlayerCommandModule {
     // The declared screen with the given engine index, or null when no screen declares it.
     private WorldScreen? FindScreen(CommandContext context, int screenIndex) =>
         WorldScreen.Find(screens: m_server.ReadView(context).Definition.Screens, index: screenIndex);
-    private WorldScreen? FindScreen(CommandContext context, string name) {
-        foreach (var screen in m_server.ReadView(context).Definition.Screens) {
-            if (string.Equals(a: screen.Name, b: name, comparisonType: StringComparison.Ordinal)) {
-                return screen;
-            }
-        }
-
-        return null;
-    }
+    private WorldScreen? FindScreen(CommandContext context, string name) =>
+        WorldScreen.Find(screens: m_server.ReadView(context).Definition.Screens, name: name);
     // Whether a trailing token spells the capture:on|off shape at all — used to decide whether the LAST token is a
     // capture argument (and so must be stripped before the body-index position is read) or genuinely the body
     // index itself.

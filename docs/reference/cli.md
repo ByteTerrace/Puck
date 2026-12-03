@@ -752,10 +752,11 @@ puck official serve --tree <dir> [--port 61102]
 Writes, serves, and verifies a `puck.official.manifest.v1` tree: the shipped browser-wasm
 engine (a `dotnet publish src/Puck.World.Browser -c Release`
 AppBundle), the world schema bundle (the same `WorldSchema.Export`/`Bundle` path
-`puck schema --bundle` uses), the authoring workspace, the world documents it
-authors, the one fully-composed root world (the document `puck`, resolved
-through its whole basis-and-imports graph, parsed, migrated, validated, and
-re-serialized), and every off-disk asset a music/table/tune/patch row
+`puck schema --bundle` uses), the authoring workspace (every package the
+`--worlds` package's entry reads, named relative to the worlds tree that holds
+the packages), the world documents it authors, the one fully-composed root
+world (the package manifest's entry, resolved through its whole
+basis-and-imports graph, parsed, migrated, validated, and re-serialized), and every off-disk asset a music/table/tune/patch row
 references—all content-addressed under
 `<tree>/objects/sha256/<hex[0..2]>/<hex64>` (the same layout `puck publish`'s
 dry-run and `Puck.Launcher.Release.DirectoryReleaseSource` already read) and
@@ -770,15 +771,16 @@ The manifest's `build.commit` and `build.dirty` name the worlds tree the build
 read, not the build of the CLI that ran it:
 
 - `build.commit` is the HEAD commit of the git checkout that holds the worlds
-  directory. A checkout is found by a `.git` entry in the worlds directory or
-  any directory above it. It is `none` when no checkout holds the directory,
-  or when the checkout's HEAD names no commit yet. Inside a checkout, a git
-  that cannot answer refuses the build rather than guessing.
-- `build.dirty` is true when `git status` reports anything under the worlds
-  directory: a tracked file modified, staged or deleted, or an untracked or
-  ignored file. Ignored files count because the build publishes every file
-  there, whatever git ignores. A change elsewhere in the checkout does not make
-  the tree dirty. A `none` build is always dirty, since no commit holds what it
+  tree (the directory holding the packages). A checkout is found by a `.git`
+  entry in that directory or any directory above it. It is `none` when no
+  checkout holds the directory, or when the checkout's HEAD names no commit
+  yet. Inside a checkout, a git that cannot answer refuses the build rather
+  than guessing.
+- `build.dirty` is true when `git status` under the worlds tree reports a file
+  the build reads: a tracked file modified, staged or deleted, or an untracked
+  or ignored file. Ignored files count because the build publishes every file
+  it reads, whatever git ignores. A change to a file the build never reads, or
+  elsewhere in the checkout, does not make the tree dirty. A `none` build is always dirty, since no commit holds what it
   read.
 
 A dirty tree is refused unless `--allow-dirty` is given. The immutable copy is
