@@ -32,8 +32,7 @@ internal sealed class SdfSurface {
     // point the planes of a face rounded within its cell share, or it merges a refined cell's fine vertices, which
     // interpolate that cell's coarse corners (Merge): a place no crossing pins to the surface. Empty where none is.
     public Memory<bool> Solved { get; init; }
-    // Per vertex, whether it lies inside its cell beside a sharp crease past it (Place's `beside`: -1 convex, +1 concave,
-    // 0 otherwise): cut off the crease, it may lie off both faces, and its quads turn across the crease. Empty where none does.
+    // Per vertex, whether it lies inside its cell beside a sharp crease past it or marks the line of a closing gap.
     public Memory<sbyte> Beside { get; init; }
     public int VertexCount => (Positions.Length / 3);
 }
@@ -228,13 +227,7 @@ internal static class SdfDualContouring {
         for (var z = 0; (z < cellsZ); z++) {
             for (var y = 0; (y < cellsY); y++) {
                 for (var x = 0; (x < cellsX); x++) {
-                    var mask = 0;
-
-                    for (var offset = 0; (offset < 8); offset++) {
-                        if (grid.Inside(corner: grid.Corner(x: (x + (offset & 1)), y: (y + ((offset >> 1) & 1)), z: (z + ((offset >> 2) & 1))))) {
-                            mask |= (1 << offset);
-                        }
-                    }
+                    var mask = MaskAt(grid: grid, x: x, y: y, z: z, stride: 1);
 
                     if (
                         (mask == 0) ||
@@ -756,7 +749,48 @@ internal static class SdfDualContouring {
         // those pieces split at their creases (SplitAtCreases).
         var surface = Merge(products: products, anchors: anchors, besides: besides, block: Block, patches: patches, cellVertex: CellVertex, features: features, grid: grid, handoffs: handoffs, normals: normals, owners: owners, positions: positions, quadAxes: quadAxes, quadCorners: quadCorners, quads: quads, solveds: solveds, planeData: planeData, planeStarts: planeStarts, planeEnds: planeEnds, returned: out var returned, unheld: null);
 
-        return ((returned is null) ? surface : Merge(products: products, anchors: anchors, besides: besides, block: Block, patches: patches, cellVertex: CellVertex, features: features, grid: grid, handoffs: handoffs, normals: normals, owners: owners, positions: positions, quadAxes: quadAxes, quadCorners: quadCorners, quads: quads, solveds: solveds, planeData: planeData, planeStarts: planeStarts, planeEnds: planeEnds, returned: out _, unheld: returned));
+        if (returned is null) { return surface; }
+
+        var split = Merge(products: products, anchors: anchors, besides: besides, block: Block, patches: patches, cellVertex: CellVertex, features: features, grid: grid, handoffs: handoffs, normals: normals, owners: owners, positions: positions, quadAxes: quadAxes, quadCorners: quadCorners, quads: quads, solveds: solveds, planeData: planeData, planeStarts: planeStarts, planeEnds: planeEnds, returned: out _, unheld: returned);
+        var (open, nonManifold) = SideDefects(split.Quads.Span, grid.Allocator, grid.Workspace);
+
+        if ((open == 0) && (nonManifold == 0)) { return split; }
+
+        // Splitting the ring's merged pieces along creases changes which fine quads survive. Two boundary runs can now
+        // map onto the same pair of piece vertices. Keep the settled unsplit contour if the
+        // crease retry worsens either kind of incidence. The same-resolution topology is decided before either merge.
+        var (oldOpen, oldNonManifold) = SideDefects(surface.Quads.Span, grid.Allocator, grid.Workspace);
+
+        return ((open <= oldOpen) && (nonManifold <= oldNonManifold)) ? split : surface;
+    }
+
+    // Count only the polygon sides. Triangulation chooses its diagonals after the merge.
+    private static (int Open, int NonManifold) SideDefects(ReadOnlySpan<int> quads, IAllocator? allocator, IAllocationObserver? observer) {
+        using var sides = new OwnedLongMap<byte>(allocator, observer, capacity: (quads.Length / 2));
+        var (open, nonManifold) = (0, 0);
+
+        for (var at = 0; (at < quads.Length); at += 4) {
+            for (var corner = 0; (corner < 4); corner++) {
+                var a = quads[at + corner];
+                var b = quads[at + ((corner + 1) & 3)];
+
+                if (a == b) { continue; }
+                var side = PackedIntPair.Pack(high: Math.Min(a, b), low: Math.Max(a, b));
+
+                if (!sides.TryGetValue(key: side, value: out var incidence)) {
+                    sides.Add(key: side, value: 1);
+                    open++;
+                } else if (incidence == 1) {
+                    sides.Set(key: side, value: 2);
+                    open--;
+                } else if (incidence == 2) {
+                    sides.Set(key: side, value: 3);
+                    nonManifold++;
+                }
+            }
+        }
+
+        return (open, nonManifold);
     }
     // The point of a merged piece its fine vertices' crossings (`planes`: world space nx, ny, nz, wx, wy, wz each) meet at:
     // on both fitted quadratic patches for a two-face crease (TryCurvedCrease), or where every tangent plane passes within
@@ -1423,9 +1457,15 @@ internal static class SdfDualContouring {
             if (!any) { break; }
         }
     }
-    /// <summary>Returns how many surface patches a cell with corner-sign mask <paramref name="mask"/> holds when each
-    /// of its ambiguous faces separates its inside corners: more than one where separate sheets cross it.</summary>
-    public static int PatchesOf(int mask) => PatchCount[mask];
+    // Refinement plans from the coarse lattice before it has rings. Use the topology that lattice would contour whole.
+    internal static int PatchesAt<TLattice>(TLattice grid, int x, int y, int z) where TLattice : ISdfContourLattice {
+        var mask = MaskAt(grid: grid, x: x, y: y, z: z, stride: 1);
+        if (DoubledFaces[mask] == 0) { return PatchCount[mask]; }
+
+        var neighbours = Inward(x: x, y: y, z: z, cellsX: grid.CellsX, cellsY: grid.CellsY, cellsZ: grid.CellsZ);
+
+        return PatchCount[TopologyAt(grid: grid, mask: mask, x: x, y: y, z: z, stride: 1, neighbours: neighbours)];
+    }
 
     private static (int X, int Y, int Z) Offset(int corner) =>
         (corner & 1, (corner >> 1) & 1, (corner >> 2) & 1);
@@ -1498,18 +1538,27 @@ internal static class SdfDualContouring {
 
                 (at[0], at[1], at[2]) = (x, y, z);
                 at[axis] += ((side == 0) ? -stride : stride);
-                var across = 0;
+                var across = MaskAt(grid: grid, x: at[0], y: at[1], z: at[2], stride: stride);
 
-                for (var corner = 0; (corner < 8); corner++) {
-                    if (grid.Inside(corner: grid.Corner(x: (at[0] + ((corner & 1) * stride)), y: (at[1] + (((corner >> 1) & 1) * stride)), z: (at[2] + (((corner >> 2) & 1) * stride))))) {
-                        across |= (1 << corner);
-                    }
-                }
                 if ((DoubledFaces[across] & FaceBit(axis: axis, side: (1 - side))) != 0) { faces |= FaceBit(axis: axis, side: side); }
             }
         }
 
         return (mask | (faces << 8));
+    }
+
+    private static int MaskAt<TLattice>(TLattice grid, int x, int y, int z, int stride) where TLattice : ISdfContourLattice {
+        var mask = 0;
+
+        for (var corner = 0; (corner < 8); corner++) {
+            var (dx, dy, dz) = Offset(corner: corner);
+
+            if (grid.Inside(corner: grid.Corner(x: (x + (dx * stride)), y: (y + (dy * stride)), z: (z + (dz * stride))))) {
+                mask |= (1 << corner);
+            }
+        }
+
+        return mask;
     }
     // The faces (FaceBit) of cell (x, y, z) of a grid of cells that have a cell across them inside the grid.
     private static int Inward(int x, int y, int z, int cellsX, int cellsY, int cellsZ) =>
@@ -1666,7 +1715,7 @@ internal static class SdfDualContouring {
         Span<double> crossingData = stackalloc double[(PlaneStride * CellEdges.Length)];
         // Each plane's unit normal in world space, which the vertex normal reads (NearNormal).
         Span<double> crossingNormals = stackalloc double[(3 * CellEdges.Length)];
-        // Each plane's point on the surface, in the cell's unit coordinates (Closes).
+        // Each plane's point on the surface, in the cell's unit coordinates (ClosingWalls).
         Span<double> crossingPoints = stackalloc double[(3 * CellEdges.Length)];
         var planeCount = 0;
         var lowWorld = grid.World(x: x, y: y, z: z);
@@ -1775,18 +1824,15 @@ internal static class SdfDualContouring {
         var cellCrossings = crossingData[..(PlaneStride * planeCount)];
         var result = mean;
         var ownFace = -1;
-        // A patch on both walls of a gap thinner than its cell (Closes) keeps its planes' point inside its cell, where the
-        // two walls' planes meet nearest the gap's narrow end, and is no crease: the walls' meeting line lies cells away
-        // along the gap, and the field check would move the vertex onto the nearer wall, turning the other wall's
-        // triangles against the field.
-        var closes = Closes(planes: cellPlanes, points: crossingPoints[..(3 * planeCount)]);
+        var closes = ClosingWalls(planes: cellPlanes, points: crossingPoints[..(3 * planeCount)], firstWall: out var firstWall, secondWall: out var secondWall);
 
         if (closes) {
-            if (cell.Solve(bias: MeanBias, x: out var gx, y: out var gy, z: out var gz)) {
-                var (lowClear, highClear) = Clear(edges: edges, mean: mean);
+            beside = SdfContour.ClosingGap;
+            var bounds = Clear(edges: edges, mean: mean);
+            var held = cell.Solve(bias: MeanBias, x: out var gx, y: out var gy, z: out var gz)
+                ? cell.Inside(high: bounds.Item2, low: bounds.Item1, planes: cellPlanes, x: gx, y: gy, z: gz) : mean;
 
-                result = cell.Inside(high: highClear, low: lowClear, planes: cellPlanes, x: gx, y: gy, z: gz);
-            }
+            result = ClosingPoint(firstWall, secondWall, held, bounds);
         } else if (cell.Solve(bias: MeanBias, x: out var sx, y: out var sy, z: out var sz)) {
             var inside = ((sx >= 0.0) && (sx <= 1.0) && (sy >= 0.0) && (sy <= 1.0) && (sz >= 0.0) && (sz <= 1.0));
             var placed = false;
@@ -1981,7 +2027,8 @@ internal static class SdfDualContouring {
     // they face each other across air, and every other crossing faces one of them. These are the walls of a gap the
     // samples catch in this cell and step over beyond it, as where two faces meet at a shallow angle or a ball rests on a
     // slab, and one vertex stands for both walls.
-    private static bool Closes(ReadOnlySpan<double> planes, ReadOnlySpan<double> points) {
+    private static bool ClosingWalls(ReadOnlySpan<double> planes, ReadOnlySpan<double> points, out Vector4 firstWall, out Vector4 secondWall) {
+        firstWall = secondWall = Vector4.Zero;
         var count = (planes.Length / 4);
         var (first, second, opposed) = (-1, -1, -CreaseCosine);
 
@@ -2005,10 +2052,66 @@ internal static class SdfDualContouring {
         var length = Math.Sqrt(d: (((mx * mx) + (my * my)) + (mz * mz)));
 
         for (var plane = 0; (plane < count); plane++) {
-            if (Math.Abs(value: (((planes[(4 * plane)] * mx) + (planes[((4 * plane) + 1)] * my)) + (planes[((4 * plane) + 2)] * mz))) < (0.5 * length)) { return false; }
+            var at = (4 * plane);
+            var facing = (((planes[at] * mx) + (planes[(at + 1)] * my)) + (planes[(at + 2)] * mz));
+
+            if (Math.Abs(value: facing) < (0.5 * length)) { return false; }
+            var equation = new Vector4((float)planes[at], (float)planes[(at + 1)], (float)planes[(at + 2)], (float)planes[(at + 3)]);
+
+            if (facing > 0.0) { firstWall += equation; } else { secondWall += equation; }
         }
 
+        firstWall /= new Vector3(firstWall.X, firstWall.Y, firstWall.Z).Length();
+        secondWall /= new Vector3(secondWall.X, secondWall.Y, secondWall.Z).Length();
         return true;
+    }
+
+    // Equal signed distances define the gap's midplane. On it the sum of the wall normals points toward wider air.
+    // Take the nearest point on the intersection of the two walls when that line reaches the cell. Otherwise hold
+    // the constrained solve's position along the gap and use the parallel line on its midplane through that position.
+    private static (double X, double Y, double Z) ClosingPoint(Vector4 firstWall, Vector4 secondWall, (double X, double Y, double Z) held, ((double X, double Y, double Z) Low, (double X, double Y, double Z) High) bounds) {
+        var (across, along) = (firstWall - secondWall, firstWall + secondWall);
+        var normal = new Vector3(across.X, across.Y, across.Z);
+        var opening = new Vector3(along.X, along.Y, along.Z);
+        var anchor = new Vector3((float)held.X, (float)held.Y, (float)held.Z);
+        var middle = anchor + (normal * ((across.W - Vector3.Dot(normal, anchor)) / normal.LengthSquared()));
+        var openingSquared = opening.LengthSquared();
+        var low = new Vector3((float)bounds.Low.X, (float)bounds.Low.Y, (float)bounds.Low.Z);
+        var high = new Vector3((float)bounds.High.X, (float)bounds.High.Y, (float)bounds.High.Z);
+
+        if (openingSquared > 1e-8f) {
+            var end = ((along.W - Vector3.Dot(opening, middle)) / openingSquared);
+            var meeting = middle + (opening * end);
+            var tangent = Vector3.Cross(normal, opening);
+            var (first, last) = LineWithin(meeting, tangent, low, high);
+
+            if (first <= last) {
+                middle = meeting + (tangent * Math.Clamp(0f, first, last));
+            }
+        }
+        // Allow rounding at the cell boundary. Keep the constrained solve when the projected point falls outside.
+        var bounded = Vector3.Clamp(middle, low, high);
+
+        return (Vector3.DistanceSquared(middle, bounded) <= 1e-12f) ? (bounded.X, bounded.Y, bounded.Z) : held;
+    }
+
+    private static (float First, float Last) LineWithin(Vector3 point, Vector3 direction, Vector3 low, Vector3 high) {
+        var (first, last) = (float.NegativeInfinity, float.PositiveInfinity);
+
+        for (var axis = 0; (axis < 3); axis++) {
+            var delta = direction[axis];
+
+            if (MathF.Abs(delta) <= 1e-8f) {
+                if ((point[axis] < low[axis]) || (point[axis] > high[axis])) { return (1f, 0f); }
+                continue;
+            }
+            var (a, b) = ((low[axis] - point[axis]) / delta, (high[axis] - point[axis]) / delta);
+
+            first = MathF.Max(first, MathF.Min(a, b));
+            last = MathF.Min(last, MathF.Max(a, b));
+        }
+
+        return (first, last);
     }
     // A cell's tangent planes as their normal equations (the six distinct entries A and the right-hand side B, in the
     // cell's unit coordinates) and its crossings' mean, which a bias on the diagonal draws the solution toward.

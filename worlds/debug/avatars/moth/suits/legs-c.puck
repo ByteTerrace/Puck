@@ -349,11 +349,12 @@ template legsCShapes(hasHeelJets = true) {
         }
       }
 
+      // Centre both plates on the tilted bore. The light seats through the floor and the core seats into the light.
       shape Prism $"heelLight-{side}" {
         id: base + 63
-        position: mirrorX(isRight, [-0.21, 0.104, 0.078])
+        position: mirrorX(isRight, [-0.21, 0.0863, 0.0912])
         rotation: legsCHeelNozzleTurn
-        scale [0.052, 0.016, 0.01]
+        scale [0.052, 0.016, 0.011]
         material: matBootCyan
         group: grpBoot(isRight)
         parent: $"boot-{side}"
@@ -365,7 +366,7 @@ template legsCShapes(hasHeelJets = true) {
 
       shape Prism $"heelCore-{side}" {
         id: base + 64
-        position: mirrorX(isRight, [-0.21, 0.103, 0.084])
+        position: mirrorX(isRight, [-0.21, 0.0888, 0.101])
         rotation: legsCHeelNozzleTurn
         scale [0.036, 0.0085, 0.008]
         material: matBootGlow

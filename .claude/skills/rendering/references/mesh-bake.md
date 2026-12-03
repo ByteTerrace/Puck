@@ -302,20 +302,24 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
   of its own. Flipping such a face only splits the patch that held all four
   edges, so it never makes another face double. The air the lattice caught at
   those corners becomes small closed pieces that `WithoutSpecks` drops, so the
-  gap closes to solid along that stretch and `puck mesh audit` counts the
-  closed air's crossings as uncovered; keeping the pieces instead turns twice
+  gap closes to solid along that stretch. The CPU audit counts a crossing as
+  `closed` if it would be covered by one of the discarded air surfaces.
+  Keeping the pieces instead turns twice
   the triangles. The rule reads both cells'
   signs the same way from either side and is asked only where the cell across
   contours at the same resolution (`SameResolution` in `ExtractRefined`); a
   quad between a refined cell and a whole one borrows the whole cell's nearest
-  patch and is outside it, and so is a merged piece. The asymptotic decider was
+  patch and is outside it, and so is a merged piece. Refinement planning uses
+  the topology of the whole coarse lattice to count patches. The asymptotic decider was
   measured in its place: it cut a quarter of the Moth's non-manifold edges and
   turned more of the gap's triangles. A patch whose two most opposed crossings
   face each other across air within 30 degrees of antiparallel, every crossing
-  within 60 degrees of that gap's normal (`Closes`), is a gap closing in its
-  cell: its vertex is the mean-biased least-squares point kept inside the cell,
-  neither solved nor a feature, so the field check leaves it between the walls
-  instead of pushing it onto one. What remains of the gap case is
+  within 60 degrees of that gap's normal (`ClosingWalls`), closes in its cell.
+  The vertex lies on the fitted walls' intersection when the line reaches the
+  cell. Otherwise it uses a parallel line that fits within their midplane.
+  The field check leaves the vertex in place between the two walls, and the
+  weld gives it the same priority as the vertex of a sharp crease.
+  What remains of the gap case is
   [open](../../../../docs/plans/rendering.md#the-contour-rule-for-cells-the-lattice-cannot-resolve).
 - **Features are placed and shaded as features.** A vertex whose crossings'
   planes all meet within `FeatureResidual` and turn by over 30 degrees is a
@@ -403,7 +407,8 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
     piece split into one piece per face (`SdfDualContouring.SplitAtCreases`).
     A piece the settle leaves alone keeps its one vertex: splitting every
     creased piece, or every piece holding two opposite sheets, turns more
-    triangles on the XOR and the range windows than it fixes.
+    triangles on the XOR and the range windows than it fixes. A crease retry
+    that worsens open or non-manifold edge counts gives back the first contour.
   - *The split* (`SdfSampledLattice.SelectDiagonals`) takes the diagonal whose
     triangles face out where only one's do, before any normal is read. Two
     quads that hold one pair of vertices as opposite corners (a merged vertex
@@ -433,9 +438,8 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
   `Beside`) keeps its place and takes the other. A weld is refused where it would
   join a quad's opposite corners, break the link condition (a neighbour the two
   share that no triangle between them holds), leave a quad that faced out along
-  its lattice edge with no split that does, or turn a surviving quad by more than
-  `WeldTurnCosine` (a small quad beside the move folds against its neighbours,
-  as on a closed sheet's rim). A quad the weld closes becomes a triangle or goes.
+  its lattice edge with no split that does, or turn a surviving quad by more
+  than `WeldTurnCosine`. A quad the weld closes becomes a triangle or goes.
 - **A crossing's gradient within a tap of a crease is a blend of the faces
   meeting there**, and its tangent plane is neither face's. A lattice plane that
   falls within a few tenths of a millimetre of a flat face (the narrowed box

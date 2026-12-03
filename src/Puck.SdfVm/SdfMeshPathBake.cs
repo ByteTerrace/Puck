@@ -405,10 +405,9 @@ public sealed partial class SdfMeshPathBake {
     /// groups).</summary>
     public IReadOnlySet<int>? Selection { get; init; }
 
-    /// <summary>Gets the observer handed each baked group's selector and the map of which cells its final lattice's refinement
-    /// flagged (<see cref="SdfSampledLattice.RefinementMap"/>), as the group's contour starts, on the thread running that
-    /// stage; <see langword="null"/>, a residency's bake, copies nothing. An offline audit sets it to ask whether a defect's
-    /// cell was ever flagged.</summary>
+    /// <summary>Gets the observer handed each baked group's selector and its refinement and closure evidence after the
+    /// contour is extracted, on the thread running that stage. An offline audit uses the evidence to identify flagged
+    /// cells and discarded air. A residency leaves the observer <see langword="null"/> and copies nothing.</summary>
     public Action<int, SdfRefinementMap>? RefinementObserver { get; init; }
 
     /// <summary>Gets the library the bake stores each group's mesh in and takes a group of geometry it holds from, rather
@@ -2869,12 +2868,13 @@ public sealed partial class SdfMeshPathBake {
 
         group.DiagnosticCell = lattice.ContourCell;
         group.RefinedCells = lattice.MeasuredCells;
-        RefinementObserver?.Invoke(arg1: group.Selector, arg2: lattice.RefinementMap());
+        var diagnostic = (RefinementObserver is null) ? null : lattice.RefinementMap();
         SdfContour? contour = null;
         var started = SdfMeshBakeReport.StageStart.Now();
 
         try {
-            contour = lattice.Contour(products: group.ContourProducts);
+            contour = lattice.Contour(products: group.ContourProducts, diagnostic: diagnostic);
+            if (diagnostic is not null) { RefinementObserver?.Invoke(arg1: group.Selector, arg2: diagnostic); }
         } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException)) {
             SdfMeshBakeReport.Refused(refusal: exception.Message, selector: group.Selector);
         }
@@ -3019,7 +3019,7 @@ public sealed partial class SdfMeshPathBake {
         gradient /= length;
         if (!(Vector3.Dot(vector1: gradient, vector2: projection.Outward(vertex: vertex)) > 0f)) { return false; }
         var beside = ((vertex < contour.Beside.Length) ? contour.Beside.Span[vertex] : ((sbyte)0));
-        var cut = (((beside < 0) && (distance < 0f)) || ((beside > 0) && (distance > 0f)));
+        var cut = (((beside == -1) && (distance < 0f)) || ((beside == 1) && (distance > 0f)));
         var point = projection.Move(amount: out var amount, contour: contour, displacement: (-distance * gradient), vertex: vertex);
 
         if (!(amount > 0f)) { return false; }

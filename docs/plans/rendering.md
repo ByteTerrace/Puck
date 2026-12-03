@@ -300,17 +300,14 @@ housing unioned into it 2.9 mm off the pocket's axis, turned off the lattice
 axes as the boot's is, and, more mildly, a ball resting on a slab. The contour
 now keeps such a gap manifold and closes it where the lattice catches it on a
 face diagonal ([mesh bake](../../.claude/skills/rendering/references/mesh-bake.md#contouring)),
-and places a cell's vertex between two walls that close in it (`Closes`).
+and places a cell's vertex at the line fitted to the two walls that close in
+it (`ClosingPoint`). A gap whose intersection lies beyond the cell gets a
+line on the midplane of the gap. The CPU audit reports crossings covered
+only by the discarded air surface as `closed`.
 What remains of the case:
-- The closing line still turns triangles against the field, about half as
-  many as before. On the unturned wedge most of them lie where the finished
-  contour's weld (`SdfContour.Weld`) joins the two walls' vertices across air
-  thinner than its reach; welding nothing there leaves fewer flips but a worse
-  score. A rule that places a closing line's vertices on the line itself, as
-  a crease's are, is the step left.
-- The boots' worst cluster is now where the light and core plates stand 1.5
-  mm and 5 mm proud of the bore's filleted floor (`heelBore`, `heelCore`):
-  vertices off the surface, not the gap.
+- The remaining reversals are measured on both the unturned and turned wedge
+  and on the boots. The weld holds the closing-line vertices as it holds the
+  vertices of a crease.
 - Closing in the lattice, as `SdfSampledLattice.CloseSheets` closes a thin
   sheet, was measured and does not help: the closing line still contours as
   teeth, because the crossings beside it keep the field's planes, and a ball
