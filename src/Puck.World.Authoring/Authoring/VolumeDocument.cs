@@ -12,8 +12,10 @@ public sealed record VolumeDensityStopDocument(float Density, string Color);
 /// <summary>A bounded participating medium carried beside a creation's shapes. Its parent names a shape frame,
 /// or null for the creation root. Ramp is evaluated against local density before ray integration.
 /// Disabled volumes are omitted by static and animated emission. Cloud volumes use Width as noise-cell size;
-/// Coverage and Softness control their density threshold and transition width. Scatter, in [0, 1], is the share of the
-/// medium's extinction that scatters the light-casting bodies' light toward the eye; absent scatters none. Axis, Spread,
+/// Coverage and Softness control their density threshold and transition width. The scene lights the medium: Scatter, in
+/// [0, 1], is its albedo, the share of its extinction that scatters the light about it toward the eye (absent,
+/// <see cref="SdfVolume.DefaultScatter"/>; zero shows only its emission), and Phase, in (-1, 1), the anisotropy it scatters
+/// the light-casting bodies' light by (absent, zero: alike every way). Axis, Spread,
 /// Fade, NoiseScale and NoiseDepth are flow-only controls: a flow's Width is its radius at the mouth, Spread its radius at
 /// the far end as a share of Width (absent, zero: the column tapers to a point), Fade the power of the remaining axial
 /// share its density falls by (absent, one: linearly to nothing), NoiseScale its noise-cell size in creation units
@@ -26,7 +28,7 @@ public sealed record VolumeDocument([property: JsonRequired] string Kind, [prope
     float? Axis = null, float? Width = null, float? Speed = null, uint? Seed = null, int? Steps = null,
     float? Intensity = null, float? Extinction = null, float? PulseAmplitude = null, float? PulseFrequency = null,
     [property: DocumentRenderLane] int? IntensityLane = null, bool Enabled = true, float? Coverage = null, float? Softness = null, float? Scatter = null,
-    float? Spread = null, float? Fade = null, float? NoiseScale = null, float? NoiseDepth = null) {
+    float? Spread = null, float? Fade = null, float? NoiseScale = null, float? NoiseDepth = null, float? Phase = null) {
     /// <summary>The bounded three-dimensional cloud density family.</summary>
     public const string CloudKind = "cloud";
     /// <summary>The default absorption coefficient.</summary>
@@ -83,10 +85,11 @@ public sealed record VolumeDocument([property: JsonRequired] string Kind, [prope
         IntensityLane,
         (Coverage ?? 0.55f),
         (Softness ?? 0.18f),
-        (Scatter ?? 0f),
+        (Scatter ?? SdfVolume.DefaultScatter),
         (Spread ?? 0f),
         (Fade ?? 1f),
         (NoiseScale * scale),
-        (NoiseDepth ?? 1f)
+        (NoiseDepth ?? 1f),
+        (Phase ?? 0f)
     );
 }

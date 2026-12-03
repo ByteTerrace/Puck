@@ -969,6 +969,8 @@ public sealed partial class SdfWorldResidency : IDisposable {
             Exposures.Hold();
         }
         tables.ViewExposures = Exposures;
+        VolumeLight.Stage(frame: m_frame, irradiance: MeshIrradiance);
+        tables.VolumeLight = VolumeLight;
 
         tables.UpdateTablesSignature();
         // The views render once every pipeline they record with is built; the residency is ready then.
@@ -1329,6 +1331,9 @@ public sealed partial class SdfWorldResidency : IDisposable {
     public SdfMeshIrradiance MeshIrradiance { get; private set; }
     /// <summary>Gets the exposure each view of the residency's latest frame maps the luminance it shades by.</summary>
     public SdfViewExposures Exposures { get; } = new();
+    /// <summary>Gets the scene's light about each bounded medium of the residency's latest frame, read once for the world
+    /// from its irradiance volume.</summary>
+    public SdfVolumeLight VolumeLight { get; } = new();
 
     /// <summary>Gets the irradiance volume the latest prepared frame's views read; disabled with indirect light
     /// off.</summary>
