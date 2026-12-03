@@ -3053,11 +3053,9 @@ under `.claude/scratch/`, or an absolute path to a markdown file outside the che
 
 Every prose `path:line`, `path:start-end` or `path#Lline` citation must name a
 file and a valid inclusive, one-based range. The checker reads Git blobs at
-HEAD, rather than uncommitted source edits. A standalone declaration
-`Citation revision: <revision>` selects the revision for subsequent citations;
-`path@revision:line` selects it for one citation. A missing revision fails.
+HEAD, rather than uncommitted source edits, and documents name no revision.
 Paths resolve relative to the document or repository, then by a unique suffix
-in that revision. A link's full target disambiguates its bare filename label;
+at HEAD. A link's full target disambiguates its bare filename label;
 links into another worktree are mapped to this repository's Git blobs. Compact
 lists such as `path:12`, `:24`, `:65` retain the preceding path on that line.
 

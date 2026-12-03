@@ -13,7 +13,8 @@ public readonly record struct WorldFlockStatistics(int Followers, int Updates, i
 /// <param name="Index">Observed population slot.</param>
 /// <param name="Generation">Observed occupant generation, preventing reuse from transferring the observation.</param>
 /// <param name="Position">Position in the frozen image at observation time.</param>
-public readonly record struct WorldFlockObservation(int Index, int Generation, FixedVector3 Position);
+[Puck.Networking.WireRecord]
+public readonly partial record struct WorldFlockObservation([Puck.Networking.WireSent] int Index, [Puck.Networking.WireSent] int Generation, [Puck.Networking.WireSent] FixedVector3 Position);
 public sealed partial class WorldPopulation {
     // The bodies as they stood before this step's first advance, or null for a world whose kits declare no producer:
     // every producer reads every other body through it (ReadProducerSensors), so a producer's view of the others is one

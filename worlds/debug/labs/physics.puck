@@ -20,7 +20,7 @@
 //
 // A body that falls off the floor's edge stands at the `physics-recovery` spawn again (../../standard/recovery.puck).
 // `debug.go <place>` poses a body at each place, facing its subject. Boot it with
-// `--world worlds/debug/labs/physics.puck`.
+// `--world worlds/debug/labs/physics.puck`; its `test` blocks at the end are its determinism proof.
 
 schema: "puck.world.definition.v1"
 basis: "stage"
@@ -61,6 +61,7 @@ let physicsStepHeights = [0.1, 0.2, 0.3, 0.35, 0.4, 0.5]
 let physicsSlopeAngles = [10, 20, 30, 40, 50, 58, 62, 70]
 let physicsSlopeLimit = 60
 let physicsStairs = [{ x: 19, riser: 0.25 }, { x: 23, riser: 0.35 }]
+let physicsStairTreads = 8
 // Low drums to stand on and tall ones to brush past, each rim sharp, rounded and chamfered.
 let physicsDrums = [
   { radius: 1, height: 0.25, rounding: 0, chamfer: 0 }
@@ -152,7 +153,8 @@ prototypes {
           material: physicsStone,
           landing: physicsOrange,
           x: flight.x,
-          riser: flight.riser
+          riser: flight.riser,
+          treads: physicsStairTreads
         )
       }
     }
@@ -316,3 +318,77 @@ screens [
     }
   }
 ]
+
+// Each test is a fresh World, and `puck test worlds/debug/labs/physics.puck --reproduce` replays every tick of each
+// with its schedule off and compares the states, so the rigid solver, the contact fields and the walker's step all
+// run twice and agree.
+
+// Pieces let go above the floor settle on it: the crates stand on their bases, the pucks lie flat, and the balls
+// let go at the ramp's top roll down it and the slab facing it, giving up height until they are well below where they
+// started, still between the slabs' far ends and never through the floor.
+test "stacked crates stand, pucks lie flat, and the balls roll the ramp down to the flat" {
+  when {
+    ticks 1200
+  }
+  expect {
+    bodyPosition(placement, `physics-crate--10-0`, y) > 0.2 and bodyPosition(placement, `physics-crate--10-0`, y) < 0.32
+    bodyPosition(placement, `physics-crate--10-2`, y) > 1.15 and bodyPosition(placement, `physics-crate--10-2`, y) < 1.35
+    bodyPosition(placement, `physics-crate--7-0`, y) > 0.2 and bodyPosition(placement, `physics-crate--7-0`, y) < 0.32
+    bodyPosition(placement, `physics-crate--7-3`, y) > 1.65 and bodyPosition(placement, `physics-crate--7-3`, y) < 1.85
+    for puck in map(range(0, physicsPucks), k => $"physics-puck-{k}") {
+      bodyPosition(placement, puck, y) > 0.03 and bodyPosition(placement, puck, y) < 0.12
+    }
+    for ball in map(range(0, physicsBalls), k => $"physics-ball-{k}") {
+      bodyPosition(placement, ball, y) > 0.15 and bodyPosition(placement, ball, y) < (slopeTop(physicsRampAngle) + 0.05)
+      bodyPosition(placement, ball, z) > (physicsRampAt[2] - slopeRun(physicsRampAngle) - 0.5)
+      bodyPosition(placement, ball, z) < (physicsRampAt[2] + physicsTroughFlat + slopeRun(physicsRampAngle) + 0.5)
+    }
+  }
+}
+
+// A walker run into the foot of a stack of crates meets a body she cannot step onto, since a crate is higher than her
+// step, and pushes it from its place.
+test "a walker run into a stack of crates moves the crate she meets" {
+  when {
+    ticks 200
+    seat1: body.pose -10 0 7 180 0 0 0
+    ticks 10
+    seat1: body.fly 1 0 0 0 0 0 1.5
+    ticks 90
+  }
+  expect {
+    (absolute(bodyPosition(placement, `physics-crate--10-0`, x) + 10) + absolute(bodyPosition(placement, `physics-crate--10-0`, z) - physicsPiecesZ)) > 0.25
+  }
+}
+
+// A walker flung at the walls across the lane is stopped by the first, which is 2 cm thick, and never reaches the
+// ones behind it (the walls stand at 12, 10.5 and 9 on z).
+test "a walker run at the thin walls stops at the first" {
+  when {
+    ticks 10
+    seat1: body.pose spawn:physics-walls 0
+    ticks 10
+    seat1: body.fly 1 0 0 0 0 0 3
+    ticks 120
+  }
+  expect {
+    bodyPosition(body, 0, z) > physicsWallsAt[2]
+    bodyPosition(body, 0, z) < (physicsWallsAt[2] + 1)
+  }
+}
+
+// A walker climbs the stairs whose risers are lower than her step height: run 1.5 s from 2 m before the first tread, she
+// stands at least four risers up (a metre) and no higher than the flight's two-metre top.
+test "a walker steps up the low flight of stairs" {
+  when {
+    ticks 10
+    seat1: body.pose physicsStairs[0].x 0 -2 0 0 0 0
+    ticks 10
+    seat1: body.fly 1 0 0 0 0 0 1.5
+    ticks 90
+  }
+  expect {
+    bodyPosition(body, 0, y) > 0.9
+    bodyPosition(body, 0, y) < (physicsStairs[0].riser * physicsStairTreads + 0.1)
+  }
+}

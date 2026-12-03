@@ -1,0 +1,64 @@
+// The scatter lab's determinism proof (scatter.puck): `puck test worlds/debug/labs/scatter-tests.puck --reproduce --jobs 1`
+// boots the lab with one change and replays each run twice. A walker crosses ground the solid rocks stand on, so the
+// authority builds the rocks' collision cells around her; midway the `moisture` field is edited, so the replay must
+// restore the lattice at its edited values; and the rocks' override table runs on the clock, so every tick the contact
+// cells are asked whether an override moved.
+//
+// The one change is the override table: here every override's value advances by one a second (its bounds still keep it in
+// -1..8), where the lab's table holds what is written. A written -1 removes a rock and a written value of one or more
+// picks variant `value - 1`, so an override left alone steps through the variants as the seconds pass. No instance is
+// overridden: a rock's key is the id `world.view.pick` reports as `scatter=`, which no rule or test step can learn yet
+// (open items, "A `stateTable` override has no gameplay path yet"), so the proof here is that a timed table settles and
+// replays, and that a keyed override is the proof once an id is reachable.
+
+schema: "puck.world.definition.v1"
+basis: "scatter"
+documentId: "scatter"
+
+state {
+  world {
+    table scatterState capacity(64) bounds(-1..8) advance(perSecond: 1)
+  }
+}
+
+// A lattice cell's index is its row along z times the lattice's 32 cells across, plus its place along x: cell 429 is
+// (13, 13), which holds the damp bowl's centre, and cell 441 is (25, 13), in the dry ground east of it.
+
+// She walks north up the hill's foot through the scattered rocks, and the bowl dries while the dry ground beside it gets
+// wet. She ends standing on the ground or a rock, north of where she began and above the floor.
+test "a walker crosses the rocks, the moisture field is edited, and the timed override table settles" {
+  when {
+    ticks 10
+    seat1: body.pose spawn:slope-band 0
+    ticks 20
+    seat1: body.fly 1 0 0 0 0 0 3
+    ticks 30
+    seat1: world.state.cell.set moisture 429 0.0
+    seat1: world.state.cell.set moisture 441 1.0
+    ticks 90
+  }
+  expect {
+    fact(body, 0, Grounded) == 1
+    bodyPosition(body, 0, y) > -0.5
+    bodyPosition(body, 0, z) < -27
+    moisture[429] == 0
+    moisture[441] == 1
+  }
+}
+
+// The far plateau's rocks are streamed in only around a body, so a walker posed there is the first to ask for their
+// collision cells.
+test "a walker posed at the far plateau finds the streamed rocks under her" {
+  when {
+    ticks 10
+    seat1: body.pose spawn:far-plateau 0
+    ticks 20
+    seat1: body.fly 1 0 0 0 0 0 2
+    ticks 90
+  }
+  expect {
+    fact(body, 0, Grounded) == 1
+    bodyPosition(body, 0, y) > -0.5
+    bodyPosition(body, 0, z) < -24
+  }
+}

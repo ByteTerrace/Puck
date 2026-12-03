@@ -394,7 +394,6 @@ public sealed partial class SdfMeshPathBake {
             var began = Stopwatch.GetTimestamp();
             var loading = Begin(group: group);
 
-            _ = Interlocked.Increment(location: ref BegunGroups);
             m_accounts.GateNested(held: (Stopwatch.GetTimestamp() - began), site: BakeGate.Begin);
 
             return (loading ? Started.Loading : Started.Baking);

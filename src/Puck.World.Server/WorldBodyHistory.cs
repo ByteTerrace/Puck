@@ -84,11 +84,15 @@ internal sealed class WorldBodyHistory {
 
 }
 
-/// <summary>Reconstructs a federation stream's body table against the acknowledged image named by each frame.</summary>
+/// <summary>Reconstructs a federation stream's body table against the acknowledged image named by each frame, and the
+/// owner's own-body continuations against the ones this receiver holds.</summary>
 public sealed class WorldSnapshotReceiver {
     private readonly WorldBodyHistory m_history = new();
+    private readonly WorldOwnBodyReceiver m_ownBodies = new();
 
-    /// <summary>Applies a full or delta body image after the stream ingress has admitted its stamp.</summary>
+    /// <summary>Applies a full or delta body image after the stream ingress has admitted its stamp, and rebuilds the
+    /// snapshot's own-body continuations; <see langword="false"/> when either does not rebuild, or a continuation does
+    /// not match the authority's digest.</summary>
     public bool TryReceive(WorldStreamStamp stamp, bool delta, ReadOnlySpan<byte> payload, out WorldSnapshot snapshot) {
         snapshot = default;
         var removed = ReadOnlySpan<byte>.Empty;
@@ -105,6 +109,8 @@ public sealed class WorldSnapshotReceiver {
             payload = payload[(12 + removed.Length)..];
         }
         if (!WorldFederationCodec.TryDecodeSnapshot(payload, out snapshot, out _)) { return false; }
+        if (!m_ownBodies.TryReceive(stamp, snapshot.OwnBodies, out var ownBodies, out _)) { return false; }
+        snapshot = snapshot with { OwnBodies = ownBodies };
 
         var updates = snapshot.Entries.Span;
         var last = -1;

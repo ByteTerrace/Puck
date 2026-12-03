@@ -68,6 +68,7 @@ public readonly record struct WorldInputAnswer(Principal Owner, ulong Epoch, uin
 /// <param name="EngineTick">The engine-tick boundary that tick completed at, where the body's next step starts.</param>
 /// <param name="Body">The body's 0-based index at the authority.</param>
 /// <param name="Generation">The body slot's activation generation.</param>
-/// <param name="Entry">The body's population entry in the authority checkpoint's own entry encoding; the memory is
-/// immutable.</param>
+/// <param name="Entry">The body's continuation as the authority's codec carries it, opaque to this protocol: the whole
+/// continuation in process and once a stream's receiver has rebuilt it, its stream payload (whole, or a difference from
+/// the continuation the recipient holds) on the federation wire. The memory is immutable.</param>
 public readonly record struct WorldOwnBody(Principal Owner, ulong Tick, ulong EngineTick, int Body, int Generation, ReadOnlyMemory<byte> Entry) : IWorldOwnedRecord;

@@ -160,7 +160,7 @@ public sealed class ContinuationSectionLawTests {
 
         private byte[] Encode<TSection>(in TSection section) where TSection : struct, IContinuationSection<TSection> {
             m_writer.Reset();
-            TSection.Write(section: in section, writer: m_writer);
+            TSection.Write(value: in section, writer: m_writer);
             return m_writer.WrittenSpan.ToArray();
         }
 
@@ -173,7 +173,7 @@ public sealed class ContinuationSectionLawTests {
                 var bytes = Encode(section: in after);
 
                 Assert.True(
-                    condition: (WorldAuthorityCheckpointCodec.SectionDigest(section: in before, writer: m_writer) != WorldAuthorityCheckpointCodec.SectionDigest(section: in after, writer: m_writer)),
+                    condition: (TSection.Digest(scratch: m_writer, value: in before) != TSection.Digest(scratch: m_writer, value: in after)),
                     userMessage: $"{name} does not reach the section's digest"
                 );
 
@@ -196,7 +196,7 @@ public sealed class ContinuationSectionLawTests {
         var entry = default(WorldPopulationEntryCheckpoint);
         var law = new SectionLaw();
 
-        WorldPopulationEntryCheckpoint.VisitSections(entry: ref entry, visitor: ref law);
+        WorldPopulationEntryCheckpoint.Walk(value: ref entry, visitor: ref law);
 
         Assert.Equal(expected: Enum.GetValues<WorldContinuationSectionKind>(), actual: law.Order);
         Assert.True(condition: (law.Fields > 200), userMessage: $"the law reached {law.Fields} fields");
