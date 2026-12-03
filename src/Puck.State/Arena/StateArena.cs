@@ -44,8 +44,7 @@ public sealed partial class StateArena {
     private ArenaColumnBuffer<int> m_previousSlots;
     private ArenaColumnBuffer<int> m_headSlots;
     private ArenaColumnBuffer<int> m_tailSlots;
-    private int[][] m_positions;
-    private ulong[] m_positionVersions;
+    private PositionTable?[] m_positions;
 
     private int[] m_reorderAt = [];
     private int[] m_reorderWhich = [];
@@ -164,8 +163,7 @@ public sealed partial class StateArena {
         m_previousSlots = new(column: ArenaColumn.PreviousSlot, layout: layout);
         m_headSlots = new(column: ArenaColumn.HeadSlot, layout: layout);
         m_tailSlots = new(column: ArenaColumn.TailSlot, layout: layout);
-        m_positions = new int[layout.RowCount][];
-        m_positionVersions = new ulong[layout.RowCount];
+        m_positions = new PositionTable?[layout.RowCount];
         m_memberCounts = new long[layout.RowCount];
         m_memberKeys = new int[layout.CellSlotCount];
         m_numbers = new long[layout.CellSlotCount];
@@ -177,6 +175,7 @@ public sealed partial class StateArena {
         m_rowGenerations = new ulong[layout.RowCount];
         m_rowVersions = new IndexVersions(count: layout.RowCount);
         m_deliveryRows = new bool[layout.RowCount];
+        m_cellMoveWatched = new bool[layout.RowCount];
         m_rows = NormalizeRows(
             bytes: out m_declarationVisibilityBytes,
             reason: out reason,
@@ -599,7 +598,9 @@ public sealed partial class StateArena {
         m_journal.CommitScope(mark: mark);
     }
     /// <summary>Returns a row's generation: a counter that moves on every mutation of the row, including a no-op
-    /// write and a rewind, so anything caching a derived answer over the row's storage invalidates on it.</summary>
+    /// write and a rewind, and on every mutation of a row its clock nests on (<see cref="StateCatalog.NestedClocks"/>),
+    /// whose line its live numbers read. Anything caching a derived answer over the row's storage, or over its live
+    /// numbers at fixed clocks, invalidates on it.</summary>
     /// <param name="rowOrdinal">The row's catalog ordinal.</param>
     /// <returns>The generation.</returns>
     public ulong RowGeneration(int rowOrdinal) => m_rowGenerations[rowOrdinal];
@@ -777,6 +778,18 @@ public sealed partial class StateArena {
 
             if (m_laneTouches.Length != 0) { NoteLaneTouch(row: row, column: column, index: index); }
             if (m_boardPlanes.Length != 0) { NoteBoardPlanes(row: row, column: column, index: index, before: before); }
+            BumpNestedGenerations(row: row);
+        }
+    }
+    // A row whose clock nests on another reads that row's line at every live read, so whatever moves the parent's
+    // storage moves what the nested row answers at the same clocks: its generation moves too, through every depth. A
+    // write that moves the line settles the nested rows itself (SettleNested); a load, a restore or a projection import
+    // of the parent alone reaches them only here.
+    private void BumpNestedGenerations(int row, int depth = 0) {
+        if (depth >= StateAdvance.MaxNestingDepth) { return; }
+        foreach (var child in m_catalog.NestedClocks(rowOrdinal: row)) {
+            m_rowGenerations[child]++;
+            BumpNestedGenerations(depth: (depth + 1), row: child);
         }
     }
     // previousMemberKey is what a MemberKey position held before the change (-1 for a free slot), which names the key

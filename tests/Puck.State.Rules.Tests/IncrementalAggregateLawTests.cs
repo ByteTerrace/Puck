@@ -273,4 +273,166 @@ public sealed class IncrementalAggregateLawTests {
         // The edits reached every case each fold can answer: values and refusals for the sums, and values for the rest.
         Assert.True(condition: outcomes.Contains(item: "Sum:Faulted") && outcomes.Contains(item: "Sum:Finite") && outcomes.Contains(item: "ArgMaximum:Faulted"), userMessage: string.Join(separator: ", ", values: outcomes));
     }
+
+    private sealed class SumFold : IArenaRowAnswer<long> {
+        private long m_sum;
+
+        public void Rebuild(ReadOnlySpan<long> values) {
+            m_sum = 0L;
+            foreach (var value in values) { m_sum += value; }
+        }
+        public bool TryChange(bool removes, long removed, bool adds, long added) {
+            if (removes) { m_sum -= removed; }
+            if (adds) { m_sum += added; }
+            return true;
+        }
+        public long Answer() => m_sum;
+    }
+    private static long Walked(ArenaEffectHost host, int row) => Cells(host: host, row: row).Sum(selector: static cell => cell.Value);
+
+    /// <summary>CONTRACT UNDER TEST: a cell a projection import writes outside every scope is reported under the key the
+    /// slot holds once the import lands: a slot whose key is replaced names the key that left and the one that joined,
+    /// and a free slot taken names the key that joined, so a kept fold over the row answers what the walk answers.</summary>
+    [Fact]
+    public void AProjectionImportNamesTheKeysItInstalls() {
+        var section = new StateSection(Rows: [new StateRow(Name: TransformFixture.Name(value: "bag"), Kind: CellKind.Int, Capacity: 4, Cells: [])]);
+        var context = TransformFixture.Context(section: section);
+        var host = TransformFixture.Host(context: context, section: section);
+        var arena = host.Arena;
+        var bag = TransformFixture.Ordinal(context: context, name: "bag");
+        var sum = Compile(context: context, infix: "sum(bag, x -> x)", kind: CellKind.Int);
+        var moves = new List<ArenaCellMove>();
+        var place = -1L;
+
+        arena.BeginProjectionRow(count: 2, rowOrdinal: bag);
+        arena.ImportProjectionCell(image: new ArenaCellImage(Key: TransformFixture.Name(value: "a"), Value: CellValue.Int(value: 7L)), position: 0, rowOrdinal: bag);
+        Assert.Equal(expected: 7L, actual: Walked(host: host, row: bag));
+        Assert.Equal(expected: 7L, actual: Evaluate(host: host, kind: CellKind.Int, program: sum));
+        _ = arena.TryReadCellMoves(into: moves, place: ref place);
+
+        arena.ImportProjectionCell(image: new ArenaCellImage(Key: TransformFixture.Name(value: "b"), Value: CellValue.Int(value: 11L)), position: 0, rowOrdinal: bag);
+        Assert.Equal(expected: 11L, actual: Walked(host: host, row: bag));
+        Assert.Equal(expected: 11L, actual: Evaluate(host: host, kind: CellKind.Int, program: sum));
+
+        arena.ImportProjectionCell(image: new ArenaCellImage(Key: TransformFixture.Name(value: "c"), Value: CellValue.Int(value: 5L)), position: 1, rowOrdinal: bag);
+        Assert.Equal(expected: 16L, actual: Walked(host: host, row: bag));
+        Assert.Equal(expected: 16L, actual: Evaluate(host: host, kind: CellKind.Int, program: sum));
+
+        Assert.True(condition: arena.TryReadCellMoves(into: moves, place: ref place));
+        var members = moves.Where(predicate: static move => (move.Kind == ArenaCellMoveKind.Member)).Select(selector: move => (move.Key.IsValid ? arena.Keys[move.Key].Value : "(none)")).ToHashSet();
+
+        Assert.True(condition: members.SetEquals(other: ["a", "b", "c"]), userMessage: $"the member moves named [{string.Join(separator: ", ", values: members)}]");
+    }
+
+    /// <summary>CONTRACT UNDER TEST: a kept fold over a row whose clock nests on another answers what the walk answers
+    /// after the parent alone is reloaded at the same tick, which moves the parent's line and so every nested value,
+    /// though nothing of the nested row's own storage moved.</summary>
+    [Fact]
+    public void AFoldOverANestedClockFollowsItsParentsReload() {
+        var parent = new StateRow(
+            Name: TransformFixture.Name(value: "parent"),
+            Kind: CellKind.Int,
+            Advance: new StateAdvance(PerSecondNumerator: 1L, PerSecondDenominator: 1L),
+            Cells: [new StateCell(Key: StateRow.SlotKey, Value: CellValue.Int(value: 0L))]
+        );
+        var section = new StateSection(Rows: [
+            parent,
+            new StateRow(
+                Name: TransformFixture.Name(value: "child"),
+                Kind: CellKind.Int,
+                Advance: new StateAdvance(PerSecondNumerator: 1L, PerSecondDenominator: 1L, By: "parent"),
+                Cells: [new StateCell(Key: StateRow.SlotKey, Value: CellValue.Int(value: 0L))]
+            ),
+        ]);
+        var context = TransformFixture.Context(section: section);
+        var host = TransformFixture.Host(context: context, section: section);
+        var child = TransformFixture.Ordinal(context: context, name: "child");
+        var sum = Compile(context: context, infix: "sum(child, x -> x)", kind: CellKind.Int);
+
+        host.Advance(engineTick: FixedTickConversion.TicksPerSecond, tick: 30UL);
+        Assert.Equal(expected: 1L, actual: Walked(host: host, row: child));
+        Assert.Equal(expected: 1L, actual: Evaluate(host: host, kind: CellKind.Int, program: sum));
+
+        Assert.True(condition: host.Arena.TryLoad(reason: out var reason, rows: [parent], time: host.Time), userMessage: reason);
+        Assert.Equal(expected: Walked(host: host, row: child), actual: Evaluate(host: host, kind: CellKind.Int, program: sum));
+    }
+
+    // Rows read first by many threads at once, each fold on its own row, so their first reads meet; repeated over fresh
+    // arenas, since a lost race shows only some of the time.
+    private const int RacingRows = 16;
+    private const int RaceTrials = 200;
+
+    private static void Race(int threads, Action<int> read) {
+        using var start = new Barrier(participantCount: threads);
+        var failure = (Exception?)null;
+        var running = Enumerable.Range(start: 0, count: threads).Select(selector: index => new Thread(start: () => {
+            try {
+                start.SignalAndWait();
+                read(obj: index);
+            } catch (Exception caught) {
+                _ = Interlocked.CompareExchange(location1: ref failure, value: caught, comparand: null);
+            }
+        })).ToArray();
+
+        foreach (var thread in running) { thread.Start(); }
+        foreach (var thread in running) { thread.Join(); }
+        if (failure is not null) { throw new InvalidOperationException(message: "a racing read failed", innerException: failure); }
+    }
+
+    /// <summary>CONTRACT UNDER TEST: folds on different rows whose first reads run at once each register their row with
+    /// the arena's move feed, so a later write to any of them reaches its fold.</summary>
+    [Fact]
+    public void FoldsFirstReadAtOnceEachHearTheirRow() {
+        var section = new StateSection(Rows: Enumerable.Range(start: 0, count: RacingRows).Select(selector: index => new StateRow(
+            Name: TransformFixture.Name(value: $"r{index}"),
+            Kind: CellKind.Int,
+            Capacity: 4,
+            Cells: [TransformFixture.Cell(key: "a", value: index), TransformFixture.Cell(key: "b", value: 1L)]
+        )).ToArray());
+        var context = TransformFixture.Context(section: section);
+        var rows = Enumerable.Range(start: 0, count: RacingRows).Select(selector: index => TransformFixture.Ordinal(context: context, name: $"r{index}")).ToArray();
+
+        for (var trial = 0; (trial < RaceTrials); ++trial) {
+            var host = TransformFixture.Host(context: context, section: section);
+            var arena = host.Arena;
+            var time = host.Time;
+            var key = arena.Keys.Intern(name: TransformFixture.Name(value: "a"));
+            var aggregates = Array.ConvertAll(array: rows, converter: row => new ArenaRowAggregate<SumFold, long>(create: static () => new SumFold(), rowOrdinal: row));
+
+            Race(read: index => aggregates[index].Read(arena: arena, scratch: Puck.Abstractions.Memory.ScratchContext.OfThread, time: in time), threads: RacingRows);
+            for (var index = 0; (index < RacingRows); ++index) {
+                Assert.True(condition: arena.TryWrite(key: key, operand: (100L + index), reason: out var reason, rowOrdinal: rows[index], write: StateWriteKind.Set), userMessage: reason);
+            }
+            for (var index = 0; (index < RacingRows); ++index) {
+                Assert.True(condition: (Walked(host: host, row: rows[index]) == aggregates[index].Read(arena: arena, scratch: Puck.Abstractions.Memory.ScratchContext.OfThread, time: in time)), userMessage: $"row r{index} answered stale in trial {trial}");
+            }
+        }
+    }
+
+    /// <summary>CONTRACT UNDER TEST: readers walking a linked row at once, none having walked it before, each read the
+    /// row's members in order, and leave the row's positions as a later reader finds them.</summary>
+    [Fact]
+    public void ReadersWalkingAColdLinkedRowAtOnceReadItsOrder() {
+        const int Members = 40;
+        var section = new StateSection(Rows: [new StateRow(Name: TransformFixture.Name(value: "bag"), Kind: CellKind.Int, Capacity: 48, Cells: [])]);
+        var context = TransformFixture.Context(section: section);
+        var bag = TransformFixture.Ordinal(context: context, name: "bag");
+        var expected = Enumerable.Range(start: 0, count: Members).Select(selector: static index => (long)index).ToArray();
+
+        for (var trial = 0; (trial < RaceTrials); ++trial) {
+            var host = TransformFixture.Host(context: context, section: section);
+            var walks = new long[8][];
+
+            // Members appended at the tail: no write reads an interior position, so no reader has derived the positions.
+            for (var index = 0; (index < Members); ++index) {
+                Assert.True(condition: host.Arena.TryMint(key: out _, name: TransformFixture.Name(value: $"c{index}"), reason: out var reason, rowOrdinal: bag, value: CellValue.Int(value: index)), userMessage: reason);
+            }
+
+            Race(read: index => walks[index] = Cells(host: host, row: bag).ConvertAll(converter: static cell => cell.Value).ToArray(), threads: walks.Length);
+            for (var index = 0; (index < walks.Length); ++index) {
+                Assert.True(condition: walks[index].SequenceEqual(second: expected), userMessage: $"reader {index} walked [{string.Join(separator: ", ", values: walks[index])}] in trial {trial}");
+            }
+            Assert.True(condition: Cells(host: host, row: bag).ConvertAll(converter: static cell => cell.Value).SequenceEqual(second: expected), userMessage: $"the row walked out of order after trial {trial}");
+        }
+    }
 }

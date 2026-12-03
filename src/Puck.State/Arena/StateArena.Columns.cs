@@ -242,11 +242,13 @@ public sealed partial class StateArena {
     // window and invalidates every undo group holding it; a direct write also hands what it overwrote to the
     // executing undo pass. Publication reads only the delivery marks (CopyChangedRows), so a writer that skips this
     // door changes state no session receives. The generation moves at every raw write, scoped or not, so each writer
-    // moves it itself.
+    // moves it itself. A direct write comes here after its raw write, with only the bytes it changed: the move it
+    // records reads the position as the commit leaves it (a slot's new key, the member now holding a value), exactly
+    // as SettleVersions does at a scope's commit, and previous (with components, for a vector) carries what left.
     private void MarkOutOfScope(in ArenaJournalEntry previous, ReadOnlySpan<sbyte> components = default) {
         m_changeEpoch++;
         WindowOpaque(column: previous.Column, index: previous.Index);
-        RetainWrite(components: components, differs: null, entry: previous);
+        RetainWrite(components: components, differs: true, entry: previous);
         MarkVersion(column: previous.Column, index: previous.Index, previousMemberKey: previous.Number);
     }
     private OutOfScopeChange BeginOutOfScope() => new(Epoch: ++m_changeEpoch);
@@ -286,8 +288,6 @@ public sealed partial class StateArena {
                 index: index,
                 previous: previous
             );
-        } else if (previous != value) {
-            MarkOutOfScope(previous: new ArenaJournalEntry(Column: column, Index: index, Number: previous, Reference: null));
         }
 
         WriteNumberRaw(
@@ -295,6 +295,9 @@ public sealed partial class StateArena {
             index: index,
             value: value
         );
+        if ((m_journal.Scopes == 0) && (previous != value)) {
+            MarkOutOfScope(previous: new ArenaJournalEntry(Column: column, Index: index, Number: previous, Reference: null));
+        }
         BumpGeneration(
             column: column,
             index: index
@@ -318,11 +321,6 @@ public sealed partial class StateArena {
                 index: index,
                 previous: previous
             );
-        } else if (!Equals(
-            objA: previous,
-            objB: value
-        )) {
-            MarkOutOfScope(previous: new ArenaJournalEntry(Column: column, Index: index, Number: 0L, Reference: previous));
         }
 
         WriteReferenceRaw(
@@ -330,6 +328,9 @@ public sealed partial class StateArena {
             index: index,
             value: value
         );
+        if ((m_journal.Scopes == 0) && !Equals(objA: previous, objB: value)) {
+            MarkOutOfScope(previous: new ArenaJournalEntry(Column: column, Index: index, Number: 0L, Reference: previous));
+        }
         BumpGeneration(
             column: column,
             index: index

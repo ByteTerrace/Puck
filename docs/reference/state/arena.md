@@ -413,7 +413,7 @@ they aren't interchangeable.
 | Counter | Moves when | Use it to |
 |---|---|---|
 | `RowVersion` | A committed change leaves the row's bytes different from what they held when the outermost scope opened, or an unscoped write changes a byte. | Prove a row's content unchanged between two evaluations. |
-| `RowGeneration` | Any mutation of the row, including a write of the same value and a rewind. | Invalidate a cached answer derived from the row's storage. |
+| `RowGeneration` | Any mutation of the row, including a write of the same value and a rewind, and any mutation of a row its clock nests on (`StateCatalog.NestedClocks`). | Invalidate a cached answer derived from the row's storage, or from its live numbers at fixed clocks. |
 | `RowStructureVersion` | A move of `RowVersion` that changed anything but a held cell's value, clock, behaviour or observation stamp: the row's members, their order, a cursor, a drawn mask, a cell's audience. | Prove a row holds the same cells in the same order, whatever their values. |
 
 A **structure version** takes a value no row has held before each time it
@@ -451,7 +451,17 @@ the row for delivery, which is all `CopyChangedRows` and publication read, moves
 its version once per change, makes the row opaque to an open change window, and
 ends the rewind of every undo group holding the row, except the group a rewind
 is restoring. A writer that skipped it would change state that no session
-receives.
+receives. An unscoped write passes the door after its bytes land, as a commit
+settles after its scope's writes, so the move it reports names the slot as the
+write leaves it: a projection import that replaces a slot's key names the key
+that left and the one that joined.
+
+A nested row's live numbers read its parent's line (`StateAdvance.By`), so a
+cache keyed on the nested row's generation and the clocks must hear the parent's
+changes too. A write that moves the parent's line settles the nested rows first
+(`SettleNested`), which writes them; a load, restore or projection import of the
+parent alone writes nothing of theirs, so every parent generation move also
+moves the generation of each row nested on it, at every depth.
 
 An unchanged version proves that stored values are unchanged. It doesn't prove
 that a tick-dependent or host-dependent read gives the same answer. Construction
@@ -517,6 +527,13 @@ larger than the row, or a fold that refuses a change rebuilds the fold from the
 row. The mirror reads a named key as the walk would (`TryReadHeldNumber`), so a
 member whose value is absent is held in both, as its stored zero.
 
+Readers on several threads may share an arena that no writer holds, so
+everything a read derives and stores in the arena is safe to derive at once.
+The watch flags `WatchCellMoves` sets are sized with the layout's rows, so two
+first reads on different rows each set their own. A linked row's position view
+is published together with the generation it answers for, and only once filled,
+so no reader trusts a view another reader has not finished.
+
 Three properties make the kept answer equal to a full recompute:
 
 - **One door.** Every committed change to a held cell passes `MarkVersion` or
@@ -557,7 +574,10 @@ row folds with a recompute after every edit of a seeded sequence of writes,
 mints, removals, reorders, positional inserts and nested scopes. The folds'
 oracle is the ordered walk, written out in the test. It also checks a slot
 freed and taken again by an equal value in one commit, where only the slot's
-key moved.
+key moved; a projection import that replaces a slot's key and one that takes a
+free slot; a fold over a nested clock after its parent alone is reloaded; and,
+over many fresh arenas, first reads racing on different rows and walks racing
+on one cold linked row.
 
 ## State hashing
 

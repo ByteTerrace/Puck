@@ -42,7 +42,9 @@ public sealed partial class StateArena {
     private const int CellMoveRoom = (1 << 14);
 
     private ArenaCellMove[]? m_cellMoves;
-    private bool[] m_cellMoveWatched = [];
+    // One flag per row, sized with the layout's rows (the constructor and an adoption, which no reader overlaps), so
+    // readers watching different rows at once each set their own flag and none can publish a copy over another's.
+    private bool[] m_cellMoveWatched;
     // How many moves the ring has ever taken; the entry for sequence s sits at s modulo the ring's length.
     private long m_cellMoveSequence;
     // The earliest place a reader may still resume from: every cell moved at once just before it.
@@ -53,13 +55,9 @@ public sealed partial class StateArena {
     /// unreported; a row no reader watches is not reported.</summary>
     /// <param name="rowOrdinal">The row's catalog ordinal; an ordinal the layout does not carry is ignored.</param>
     public void WatchCellMoves(int rowOrdinal) {
-        if (((uint)rowOrdinal) >= ((uint)m_layout.RowCount)) {
-            return;
+        if (((uint)rowOrdinal) < ((uint)m_cellMoveWatched.Length)) {
+            m_cellMoveWatched[rowOrdinal] = true;
         }
-        if (m_cellMoveWatched.Length < m_layout.RowCount) {
-            Array.Resize(array: ref m_cellMoveWatched, newSize: m_layout.RowCount);
-        }
-        m_cellMoveWatched[rowOrdinal] = true;
     }
     /// <summary>Hands a reader every cell of a watched row (<see cref="WatchCellMoves"/>) whose committed bytes changed
     /// since the place it kept, and moves its place on: the cell-level form of <see cref="TryReadMoves"/>. A change to
@@ -81,8 +79,9 @@ public sealed partial class StateArena {
         var sequence = m_cellMoveSequence;
 
         place = sequence;
-        if (m_cellMoves is not { } moves) {
-            m_cellMoves = new ArenaCellMove[CellMoveRoom];
+        if (Volatile.Read(location: ref m_cellMoves) is not { } moves) {
+            // Readers may first read at once; one ring is kept, and with no writer among them the floor is the same.
+            _ = Interlocked.CompareExchange(location1: ref m_cellMoves, value: new ArenaCellMove[CellMoveRoom], comparand: null);
             m_cellMoveFloor = sequence;
             m_moveReadsWhole.Increment();
 
