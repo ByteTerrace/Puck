@@ -1,10 +1,14 @@
-// Procedural scatter & ground-coupled placement proving lab:
-//   1. Shared terrain bands (`terrainBand` + `terrainMaterial` + `terrainBandScatterDensity`) coupling slope, altitude,
-//      and curvature between ground shaders and placement density;
-//   2. Physical field lattice `moisture` painted in a concave bowl, sampled identically by tuft/reed placement;
-//   3. Background streaming & progressive thinning (`thinFrom`..`thinTo`) across near zones and a distant >120m plateau;
-//   4. On-demand collision for streamed solid multi-variant rocks (`MaterialOffset`) and a solid hashed `jitter` placement;
-//   5. Live sparse state-table (`scatter_state`) override support.
+// The scatter lab (README.md): procedural scatter coupled to the ground it stands on, on a valley floor under a clear
+// noon. Boot it with `--world worlds/debug/labs/scatter.puck`. It holds:
+//
+//   1. shared terrain bands (`terrainBand`, `terrainMaterial` and `terrainBandScatterDensity`), so slope, altitude and
+//      curvature drive the ground's shading and the placements' density alike;
+//   2. a `moisture` field lattice painted in a concave bowl, which the tufts and reeds sample as the ground does;
+//   3. background streaming and progressive thinning (`thinFrom` to `thinTo`) across the near ground and a plateau more
+//      than 120 m off;
+//   4. collision built on demand for the streamed solid rocks of two variants (`materialOffset`), and a solid hashed
+//      `jitter` placement;
+//   5. a sparse state table (`scatterState`) whose keyed cells override single rocks while the world runs.
 
 schema: "puck.world.definition.v1"
 basis: "stage"
@@ -23,9 +27,27 @@ metadata {
   description: "Ground-coupled progressive blue-noise scatter, shared terrain bands, physical moisture fields, distant streaming, and solid hashed jitter."
 }
 
-let turfBand = terrainBand("#4B7A39", amount: 1, roughness: 0.94, specular: 0.02, slope: [0, 26], slopeWidth: 7, altitude: [-2, 6], altitudeWidth: 2)
+let turfBand = terrainBand(
+  "#4B7A39",
+  amount: 1,
+  roughness: 0.94,
+  specular: 0.02,
+  slope: [0, 26],
+  slopeWidth: 7,
+  altitude: [-2, 6],
+  altitudeWidth: 2
+)
 let rockBand = terrainBand("#7E776E", amount: 1, roughness: 0.96, specular: 0.03, slope: [20, 120], slopeWidth: 8)
-let ridgeBand = terrainBand("#AAA093", amount: 1, roughness: 0.95, specular: 0.03, slope: [0, 42], slopeWidth: 8, curvature: [0.035, 2], curvatureWidth: 0.04)
+let ridgeBand = terrainBand(
+  "#AAA093",
+  amount: 1,
+  roughness: 0.95,
+  specular: 0.03,
+  slope: [0, 42],
+  slopeWidth: 8,
+  curvature: [0.035, 2],
+  curvatureWidth: 0.04
+)
 let scatterBreakup = { scale: 0.06, jitter [5, 2, 0.015], variation: 0.1, seed: 9127 }
 
 function rockScatterProgram() = {
@@ -48,13 +70,13 @@ function moistTuftProgram() = {
 
 state {
   lattices [
-    field(name: "terrain_grid", origin: [-44, -4, -66], cellSize: 2, width: 32, depth: 24)
+    field(name: "scatterGrid", origin: [-44, -4, -66], cellSize: 2, width: 32, depth: 24)
   ]
   world {
     row {
       name: "moisture"
       kind: "Fixed"
-      domain: cellsOf(topology: terrain_grid)
+      domain: cellsOf(topology: scatterGrid)
       field {
         initial: 0.12
         min: 0
@@ -72,13 +94,7 @@ state {
         ]
       }
     }
-    row {
-      name: "scatter_state"
-      kind: "Int"
-      capacity: 64
-      min: -1
-      max: 8
-    }
+    table scatterState capacity(64) bounds(-1..8)
   }
 }
 
@@ -269,7 +285,7 @@ placements {
       streamRadius: 68,
       alignToSurface: 0.45,
       maxTiltDegrees: 14,
-      stateTable: "scatter_state",
+      stateTable: "scatterState",
       variants: [
         scatterVariant("rock-boulder", weight: 2, scaleRange: [0.65, 1.3], materialOffset: 0),
         scatterVariant("rock-slab", weight: 1, scaleRange: [0.8, 1.45], materialOffset: 1)
@@ -320,22 +336,28 @@ bodies {
   seatSpawns [hero]
 }
 
-cameras [
-  lookCamera("scatter-overview", [0, 14, 4], [10, 2, -40], 0.95)
-  lookCamera("scatter-slope-band", [10, 8, -20], [24, 2.5, -40], 0.85)
-  lookCamera("scatter-moisture-valley", [-16, 5, -21], [-17, -0.4, -40], 0.85)
-  lookCamera("scatter-far-stream", [134, 9.5, -14], [150, 3.2, -40], 0.85)
+// The fixed cameras, each with a layout of its own: the whole valley, the hill's slope band, the damp bowl and the far
+// plateau's streamed rocks.
+let scatterCameras = [
+  { name: "scatter-overview", eye [0, 14, 4], target [10, 2, -40], fov: 0.95 }
+  { name: "scatter-slope-band", eye [10, 8, -20], target [24, 2.5, -40], fov: 0.85 }
+  { name: "scatter-moisture-valley", eye [-16, 5, -21], target [-17, -0.4, -40], fov: 0.85 }
+  { name: "scatter-far-stream", eye [134, 9.5, -14], target [150, 3.2, -40], fov: 0.85 }
 ]
 
+cameras: map(scatterCameras, camera => lookCamera(camera.name, camera.eye, camera.target, camera.fov))
+
 views {
-  cameraLayout("scatter-overview")
-  cameraLayout("scatter-slope-band")
-  cameraLayout("scatter-moisture-valley")
-  cameraLayout("scatter-far-stream")
+  for camera in scatterCameras {
+    cameraLayout(camera.name)
+  }
 }
 
 commands [
-  goCommand(help: "Moves to one of the scatter lab places (hero, slope-band, moisture-valley, jitter-pad, far-plateau).", home: "hero")
+  goCommand(
+    help: "Moves to one of the scatter lab places (hero, slope-band, moisture-valley, jitter-pad, far-plateau).",
+    home: "hero"
+  )
 ]
 
 render {

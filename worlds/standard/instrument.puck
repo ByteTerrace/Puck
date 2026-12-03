@@ -41,8 +41,8 @@ function instrumentFamily(suspendedBy = []) = {
 }
 
 // `music` names the world's score row, `seats` is the number of local seats that may play (each seat's body is its
-// number minus one), and `phrase` is the steps the judge awaits, each a vent number from 1 to 4 on a beat (`rhythmPhrase`). `holds` are the chords
-// of `modifiers` that open the instrument page, one for each press order that opens it (the first inherits the resting
+// number minus one), and `phrase` is the steps the judge awaits, each a vent number from 1 to 4 on a beat
+// (`rhythmPhrase`). `holds` are the chords of `modifiers` that open the instrument page, one for each press order that opens it (the first inherits the resting
 // page and the rest inherit the first).
 template instrumentPlay(music, seats = 1, phrase = rhythmPhrase, windows = rhythmWindows, modifiers = padModifiers, holds = [
   ["lt", "rt"]

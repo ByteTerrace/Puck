@@ -63,7 +63,6 @@ public sealed class WorldCreationInstancesCompactionLawTests {
         pool.Emit(
             builder: builder,
             colors: WorldBakedColors.Of(definition: Fixtures.BuildGradientUpDocument(gradientUp: false)),
-
             slotBase: SlotBase
         );
         return builder.Build();

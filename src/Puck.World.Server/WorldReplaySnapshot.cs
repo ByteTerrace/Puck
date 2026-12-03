@@ -673,7 +673,7 @@ public sealed partial class WorldReplaySnapshot {
 
         var profile = entry.Profile;
 
-        if (!server.TransferEscrow.TryBindReplayed(bound: out var identity, reason: out var reason, taped: in profile)) {
+        if (!server.TransferEscrow.TryBindReplayed(bound: out var identity, reason: out var reason, taped: in profile, used: SeatSwitchTapedUsed)) {
             throw ReplayRefusal.SeatSwitchRefused.Raise(message: $"the recorded identity switch of body:{entry.Slot} to '{profile.Id}' could not bind its taped identity — {reason}");
         }
 
@@ -1371,12 +1371,12 @@ public sealed partial class WorldReplaySnapshot {
         );
     }
 
-    /// <summary>Reports, as a pinned seat's drift is reported, where the owned identity as it stands now differs from the
-    /// projection a re-driven home arrival's tape records the seat bound to after its adoption, or a finished live
-    /// drive's detached seat carried: the name, either rate, and every fact whose presence or value differs, in ordinal
-    /// key order. The re-drive binds the taped projection, so an edit made to the owned identity after the recording
-    /// does not reach it; this names the edit rather than letting it pass unseen. It reads the owned identity and
-    /// refuses nothing.</summary>
+    /// <summary>Reports, as a pinned seat's drift is reported, where the owned identity as it stands differs from the
+    /// projection a re-drive's replay binding (a home arrival's adoption, a recorded seat switch) binds, or a finished
+    /// live drive's detached seat carried: the name, either rate, and every fact whose presence or value differs, in
+    /// ordinal key order. The re-drive binds the taped projection, so an edit made to the owned identity after the
+    /// recording does not reach it; this names the edit rather than letting it pass unseen. It reads the owned identity
+    /// and refuses nothing.</summary>
     /// <param name="narrationHub">The hub the report is narrated through, or <see langword="null"/> for none.</param>
     /// <param name="taped">The identity rebuilt from the taped projection.</param>
     /// <param name="current">The owned identity as it stands now.</param>
@@ -1434,6 +1434,7 @@ public sealed partial class WorldReplaySnapshot {
 
     // What the report says the replay ran on, so a verdict on a recording reads as the recording and not the edit.
     internal const string HomeArrivalTapedUsed = "the home arrival used the TAPED projection, so this verdict reports the recording, not the edit";
+    internal const string SeatSwitchTapedUsed = "the seat switch used the TAPED projection, so this verdict reports the recording, not the edit";
     internal const string DriveEndTapedUsed = "the drive ran on the TAPED projection and its writes were discarded, so the seat is back on the live identity";
 
     private const string PinnedUsed = "the replay used the PINNED value, so this verdict reports the recording, not the edit";

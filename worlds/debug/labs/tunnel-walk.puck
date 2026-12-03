@@ -1,6 +1,6 @@
 // The escape tunnel's lab plan and its walks: where the lab (tunnel.puck) stands the tunnel's junction, branches and
 // mouths, and the routes the standard's `walker` seat program plays through them with seat 1's own controls, as a player
-// would. A module library: the lab and tunnel-tests.puck both read it, and it emits no document.
+// would. A module library: the lab and ../tunnel-tests.puck both read it, and it emits no document.
 //
 //   tunnel-walk  a body made small on the floor before the low hatch walks in through it, through the junction and up
 //                the ramp, out of the high hatch onto the balcony, then back in and down to the junction and on through
@@ -48,8 +48,7 @@ let tunnelWalkPace = "walk"
 let tunnelWalkWithin = 0.6
 
 function tunnelWalkWorld(p) = frameAt(labTunnelFrame, p)
-// A waypoint: its name, its point, the walker's size there (which scales how near it must come), and whether a test
-// reads the body's size on reaching it.
+// A waypoint: its name, its point in the world, and how near the walker must come, scaled by its size there.
 function tunnelWalkPoint(name, point, size) = {
   name: name
   point: tunnelWalkWorld(point)
@@ -129,7 +128,7 @@ let tunnelWalkRoute = {
         { $type: "pose", point: tunnelWalkWorld(tunnelWalkPadStart), yawDegrees: 90 }
         { $type: "rest", seconds: 1 }
       ] : []),
-      map(tunnelWalkSections[i].points, w => tunnelGo(w)),
+      map(tunnelWalkSections[i].points, tunnelGo),
       ((i == (length(tunnelWalkSections) - 1)) ? [{ $type: "rest", seconds: 6 }] : [])
     )
   })
@@ -145,7 +144,7 @@ let tunnelSlipRoute = {
           { $type: "pose", point: tunnelWalkWorld(tunnelSlipStart), yawDegrees: 90 }
           { $type: "rest", seconds: 2 }
         ],
-        map(tunnelSlip, w => tunnelGo(w))
+        map(tunnelSlip, tunnelGo)
       )
     }
   ]

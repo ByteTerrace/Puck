@@ -1,8 +1,8 @@
-// The tree's lab: the gallery tree (gallery/tree.puck) and its walkway alone, with just enough of the building for every
+// The tree's lab: the gallery tree (../gallery/tree.puck) and its walkway alone, with just enough of the building for every
 // branch to land: the hall's floor about the trunk, a stretch of balcony at each landing, the magic barrier behind each
 // level-1 landing and the doorway at each level-2 and level-3 landing, under the debug world's day. It bakes and settles
 // in a fraction of the debug world's time, so the tree is built, walked and judged here (AGENTS.md, the labs ruling);
-// `tree-walk-tests.puck` plays the walkway's route in it. Boot it with `--world worlds/debug/labs/tree.puck`.
+// `../tree-walk-tests.puck` plays the walkway's route in it. Boot it with `--world worlds/debug/labs/tree.puck`.
 //
 // Its document id is `lab-tree`.
 

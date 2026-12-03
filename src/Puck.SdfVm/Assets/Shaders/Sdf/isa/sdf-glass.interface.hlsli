@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-glass' (sha256/ac23772b73396f0d971d9f330b87005f99407837a0e2d01010e0d75a877054b2). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-glass' (sha256/406a7d358e2b4c3652b68c3ba41fb2ccb8c1feb4e6eaf6bc47bdf060fe3cc0b3). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_GLASS
 #define PUCK_SHADER_INTERFACE_SDF_GLASS
 
@@ -244,50 +244,50 @@ struct SdfGlassPass {
     [[vk::offset(3200)]] uint4 shadeBinWidths;
     [[vk::offset(3216)]] uint4 shadeDefault;
     [[vk::offset(3232)]] float4 shadeDemand;
-    [[vk::offset(3248)]] uint4 shadeIdentity[2];
-    [[vk::offset(3280)]] uint shadePrograms;
-    [[vk::offset(3284)]] uint shadeView;
-    [[vk::offset(3288)]] uint shadowFadeCount;
-    [[vk::offset(3292)]] uint _pad3292;
-    [[vk::offset(3296)]] int4 shadowRoles;
-    [[vk::offset(3312)]] uint shadowSlotCount;
-    [[vk::offset(3316)]] uint _pad3316;
-    [[vk::offset(3320)]] uint _pad3320;
-    [[vk::offset(3324)]] uint _pad3324;
-    [[vk::offset(3328)]] int4 shadowSlots;
-    [[vk::offset(3344)]] float skyPeakLuminance;
-    [[vk::offset(3348)]] uint _pad3348;
-    [[vk::offset(3352)]] uint _pad3352;
+    [[vk::offset(3248)]] uint4 shadeIdentity[1];
+    [[vk::offset(3264)]] uint shadePrograms;
+    [[vk::offset(3268)]] uint shadeView;
+    [[vk::offset(3272)]] uint shadowFadeCount;
+    [[vk::offset(3276)]] uint _pad3276;
+    [[vk::offset(3280)]] int4 shadowRoles;
+    [[vk::offset(3296)]] uint shadowSlotCount;
+    [[vk::offset(3300)]] uint _pad3300;
+    [[vk::offset(3304)]] uint _pad3304;
+    [[vk::offset(3308)]] uint _pad3308;
+    [[vk::offset(3312)]] int4 shadowSlots;
+    [[vk::offset(3328)]] float skyPeakLuminance;
+    [[vk::offset(3332)]] uint _pad3332;
+    [[vk::offset(3336)]] uint _pad3336;
+    [[vk::offset(3340)]] uint _pad3340;
+    [[vk::offset(3344)]] float3 stampFade;
     [[vk::offset(3356)]] uint _pad3356;
-    [[vk::offset(3360)]] float3 stampFade;
-    [[vk::offset(3372)]] uint _pad3372;
-    [[vk::offset(3376)]] uint4 surfaceQuality;
-    [[vk::offset(3392)]] float tanHalfFieldOfView;
-    [[vk::offset(3396)]] uint temporal;
-    [[vk::offset(3400)]] uint temporalMoved;
-    [[vk::offset(3404)]] float toonMode;
-    [[vk::offset(3408)]] uint viewBase;
-    [[vk::offset(3412)]] uint _pad3412;
-    [[vk::offset(3416)]] uint _pad3416;
-    [[vk::offset(3420)]] uint _pad3420;
-    [[vk::offset(3424)]] float4 viewClip;
-    [[vk::offset(3440)]] float3 viewForward;
+    [[vk::offset(3360)]] uint4 surfaceQuality;
+    [[vk::offset(3376)]] float tanHalfFieldOfView;
+    [[vk::offset(3380)]] uint temporal;
+    [[vk::offset(3384)]] uint temporalMoved;
+    [[vk::offset(3388)]] float toonMode;
+    [[vk::offset(3392)]] uint viewBase;
+    [[vk::offset(3396)]] uint _pad3396;
+    [[vk::offset(3400)]] uint _pad3400;
+    [[vk::offset(3404)]] uint _pad3404;
+    [[vk::offset(3408)]] float4 viewClip;
+    [[vk::offset(3424)]] float3 viewForward;
+    [[vk::offset(3436)]] uint _pad3436;
+    [[vk::offset(3440)]] float3 viewPosition;
     [[vk::offset(3452)]] uint _pad3452;
-    [[vk::offset(3456)]] float3 viewPosition;
+    [[vk::offset(3456)]] float3 viewRight;
     [[vk::offset(3468)]] uint _pad3468;
-    [[vk::offset(3472)]] float3 viewRight;
-    [[vk::offset(3484)]] uint _pad3484;
-    [[vk::offset(3488)]] float3 viewUp;
-    [[vk::offset(3500)]] uint viewportCount;
-    [[vk::offset(3504)]] uint4 viewsRate;
-    [[vk::offset(3520)]] uint workCounterRow;
-    [[vk::offset(3524)]] uint workCounterRowDetail;
-    [[vk::offset(3528)]] uint _pad3528;
-    [[vk::offset(3532)]] uint _pad3532;
-    [[vk::offset(3536)]] float4 worldLanes;
+    [[vk::offset(3472)]] float3 viewUp;
+    [[vk::offset(3484)]] uint viewportCount;
+    [[vk::offset(3488)]] uint4 viewsRate;
+    [[vk::offset(3504)]] uint workCounterRow;
+    [[vk::offset(3508)]] uint workCounterRowDetail;
+    [[vk::offset(3512)]] uint _pad3512;
+    [[vk::offset(3516)]] uint _pad3516;
+    [[vk::offset(3520)]] float4 worldLanes;
 };
-[[vk::binding(0, 3)]] ConstantBuffer<SdfGlassPass> passGroupIsaEF32B6E6 : register(b0, space3);
-#define passGroup passGroupIsaEF32B6E6
+[[vk::binding(0, 3)]] ConstantBuffer<SdfGlassPass> passGroupIsa417FE43F : register(b0, space3);
+#define passGroup passGroupIsa417FE43F
 [[vk::binding(1, 3)]] Texture2D<float4> lit : register(t1, space3);
 [[vk::binding(2, 3)]] StructuredBuffer<uint> sdfVisibilityRecords : register(t2, space3);
 [[vk::binding(3, 3)]] StructuredBuffer<uint> sdfGlassSums : register(t3, space3);

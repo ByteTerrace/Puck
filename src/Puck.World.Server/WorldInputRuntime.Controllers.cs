@@ -65,8 +65,10 @@ public sealed partial class WorldInputRuntime {
         var standing = StandingProgramOwner(body: body, target: target);
 
         // The same observation over standing facts: the admission would take the owner's steady branch and answer the
-        // projection it answered last.
+        // projection it answered last. It still records the observation's tick, checkpointed controller state the
+        // publish would have written, so an authority restored without the standing record admits to the same state.
         if ((standing?.Program is { Repeats: true } held) && (image == held.Image) && standing.Input.HoldsSteady(image: in held.Accepted)) {
+            if (standing.Controller is { } origin) { standing.Controller = origin with { ObservationTick = tick }; }
             WorldTickWork.Process.Add(WorldTickWork.InputAdmissionsSteady, 1);
             return held.Projection;
         }

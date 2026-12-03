@@ -92,7 +92,8 @@ template questWaypoints(questId, points, arrive = 3) {
     local dx = bodyPosition(each, x) - ($"{questId}WayX"[at] ?? 0)
     local dy = bodyPosition(each, y) - ($"{questId}WayY"[at] ?? 0)
     local dz = bodyPosition(each, z) - ($"{questId}WayZ"[at] ?? 0)
-    when questStatus(questId) == questActive and ($"{questId}Ways"[at] ?? 0) == 1 and (dx * dx + dy * dy + dz * dz) < (arrive * arrive)
+    local arrived = (dx * dx + dy * dy + dz * dz) < (arrive * arrive)
+    when questStatus(questId) == questActive and ($"{questId}Ways"[at] ?? 0) == 1 and arrived
     mode: Level
     setIdentityRecord(key: $each, pool: "quests", slot: recordFind(each, quests, quest, questId), fields: [
       { field: "step", expression: at + 1 }
@@ -102,28 +103,37 @@ template questWaypoints(questId, points, arrive = 3) {
 }
 
 // An owner's companion guides its owner along a waypoint quest (`questWaypoints`): while the owner follows `questId`,
-// the companion's guide (companion.puck) is the point of the step the owner has reached, in guide mode `guide` (3 leads the owner
-// toward it, 1 hovers over it, 2 hovers and pulses). A quest is the guide's lowest claim: a lock (lockon.puck's
+// the companion's guide (companion.puck) is the point of the step the owner has reached, in guide mode `guide` (3 leads
+// the owner toward it, 1 hovers over it, 2 hovers and pulses). A quest is the guide's lowest claim: a lock (lockon.puck's
 // `companionLock`), a ping (marks.puck's `companionMarks`) or a guide written by hand holds the guide while it stands,
 // and the quest takes it back once the guide is free again. Expand it beside `companion(owner: …)` in a world that
 // expands `questWaypoints(questId: …)`.
 template companionQuest(owner, questId, guide = 3) {
-  // The array form, as companion.puck's own rows are written, so it composes into the document beside the companion.
   state {
-    world [
-      { name: $"companionQuesting{owner}{questId}", kind: "Int", value: 0, min: 0, max: 1 }
-    ]
+    world {
+      slot $"companionQuesting{owner}{questId}" = 0 bounds(0..1)
+    }
   }
 
   rule $"companion{owner}-quest-{questId}" {
     local at = toInt(recordFind(body, owner, quests, quest, questId, step) ?? -1)
-    local following = (recordFind(body, owner, quests, quest, questId, status) ?? 0) == questActive and ($"{questId}Ways"[at] ?? 0) == 1
+    local following = (
+      (recordFind(body, owner, quests, quest, questId, status) ?? 0) == questActive and ($"{questId}Ways"[at] ?? 0) == 1
+    )
     local tx = $"{questId}WayX"[at] ?? 0
     local ty = $"{questId}WayY"[at] ?? 0
     local tz = $"{questId}WayZ"[at] ?? 0
     local held = $"companionQuesting{owner}{questId}" == 1
-    local free = $"companionGuiding{owner}"["body"] < 0 and $"companionGuiding{owner}"["ping"] == 0 and ($"companionGuiding{owner}"["mode"] == 0 or held)
-    when following and free and (not held or $"companionGuiding{owner}"["mode"] != guide or $"companionGuide{owner}"["x"] != tx or $"companionGuide{owner}"["y"] != ty or $"companionGuide{owner}"["z"] != tz)
+    local free = (
+      $"companionGuiding{owner}"["body"] < 0 and
+      $"companionGuiding{owner}"["ping"] == 0 and
+      ($"companionGuiding{owner}"["mode"] == 0 or held)
+    )
+    when following and free and (not held or
+        $"companionGuiding{owner}"["mode"] != guide or
+        $"companionGuide{owner}"["x"] != tx or
+        $"companionGuide{owner}"["y"] != ty or
+        $"companionGuide{owner}"["z"] != tz)
     mode: Level
     $"companionGuide{owner}"["x"] = tx
     $"companionGuide{owner}"["y"] = ty
@@ -137,7 +147,9 @@ template companionQuest(owner, questId, guide = 3) {
   // has taken the guide; it clears the guide only when nothing else holds it.
   rule $"companion{owner}-quest-{questId}-release" {
     local at = toInt(recordFind(body, owner, quests, quest, questId, step) ?? -1)
-    local following = (recordFind(body, owner, quests, quest, questId, status) ?? 0) == questActive and ($"{questId}Ways"[at] ?? 0) == 1
+    local following = (
+      (recordFind(body, owner, quests, quest, questId, status) ?? 0) == questActive and ($"{questId}Ways"[at] ?? 0) == 1
+    )
     local claimed = $"companionGuiding{owner}"["body"] >= 0 or $"companionGuiding{owner}"["ping"] == 1
     when $"companionQuesting{owner}{questId}" == 1 and (not following or claimed)
     mode: Level

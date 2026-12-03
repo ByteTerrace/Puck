@@ -173,6 +173,8 @@ public sealed unsafe class VulkanDeviceChainCleanupLawTests {
     private static List<string> Record(Action run) {
         NativeLog = [];
 
+        using var observation = NativeTraps.Observe(observer: static (_, _, _) => NativeLog!.Add(item: "unexpected native call"));
+
         try {
             run();
             return NativeLog;
@@ -243,13 +245,7 @@ public sealed unsafe class VulkanDeviceChainCleanupLawTests {
             return 0;
         }
 
-        return ((nint)((delegate* unmanaged[Cdecl]<nint, nint, nint, nint, nint>)&Trap));
-    }
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static nint Trap(nint first, nint second, nint third, nint fourth) {
-        NativeLog!.Add(item: "unexpected native call");
-
-        return 0;
+        return NativeTraps.Inert;
     }
 
     /// <summary>The injected failure; a link fails by throwing it before it creates anything.</summary>
@@ -414,9 +410,10 @@ public sealed unsafe class VulkanDeviceChainCleanupLawTests {
             (IndirectDraws && (extensionName == VulkanDeviceCommands.DrawIndirectCountExtension));
         public bool HasInstanceExtension(string extensionName, string? layerName) =>
             false;
-        // Required fragment demotion, draw parameters and storage-buffer non-uniform indexing, and no optional feature.
+        // Required fragment demotion, draw parameters, 64-bit atomics, timeline semaphores and storage-buffer non-uniform
+        // indexing, and no optional feature.
         public bool IsExtensionFeatureSupported(VulkanInstanceCommands instance, nint physicalDeviceHandle, uint structureType, int flag = 0) =>
-            ((structureType is 1000276000 or 1000063000 or 1000180000) || ((structureType == 1000161001) && (flag == 5)));
+            ((structureType is 1000276000 or 1000063000 or 1000180000 or 1000207000) || ((structureType == 1000161001) && (flag == 5)));
         public VkResult WaitIdle(VulkanDeviceCommands device) =>
             VkResult.Success;
     }

@@ -15,8 +15,7 @@
 // The character's own list is the identity's `companionRoster` record pool (identity.puck), a crossing pool the account
 // carries across worlds. Nothing writes it yet: keeping a kind's record once, and reading the pool back with `record(…)`
 // as the standard's marks do (marks.puck), waits for a way to meet and befriend a companion; until then a character
-// starts each session with the granted kinds. Saving through identity facts was tried and set aside: in the debug world
-// it priced the rules past the tick's work budget.
+// starts each session with the granted kinds.
 //
 // A companion's body wears its kind's look while its own `companionKind` register names the kind: the look
 // assignment's `companion` selector reads it (companion.puck's `companion(roster: true)` keeps it in step with its

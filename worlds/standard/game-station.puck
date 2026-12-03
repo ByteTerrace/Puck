@@ -77,8 +77,8 @@ let gameStationBoardMid = [
   ((gameStationBoard.z0 + gameStationBoard.z1) / 2)
 ]
 
-// The pick grid: 2.7 cm cells over the whole glass (a topology holds at most 4096 cells) from its near right corner, its columns running +X (column 0 at the
-// near player's right) and its rows +Z (row 0 nearest the near chair). A cell's centre in the station's frame is
+// The pick grid: 2.7 cm cells over the whole glass (a topology holds at most 4096 cells) from its near right corner,
+// its columns running +X (column 0 at the near player's right) and its rows +Z (row 0 nearest the near chair). A cell's centre in the station's frame is
 // `gameStationCellX` across and `gameStationCellZ` away.
 let gameStationCell = 0.027
 let gameStationColumns = 64
@@ -452,11 +452,9 @@ template gameStationState(stations, catalog, look = gameStationLook) {
     at = s
   }
   // Each station's pick grid: a board over its own topology of the same name, which its table anchors.
-  grid gameStationCells[count] dimensions(width: gameStationColumns, depth: gameStationRows) cellSize(gameStationCell) band(0.12) origin(
-    gameStationGlass.x0,
-    gameStationSurface,
-    gameStationGlass.z0
-  )
+  grid gameStationCells[count] dimensions(width: gameStationColumns, depth: gameStationRows) cellSize(gameStationCell) band(
+    0.12
+  ) origin(gameStationGlass.x0, gameStationSurface, gameStationGlass.z0)
   table gameStationGame capacity(count) = map(range(0, count), s => 0)
   table gameStationStatus capacity(count) = map(range(0, count), s => catalog[0].title)
   table gameStationPickOf[count] capacity(games) {
@@ -536,10 +534,11 @@ template gameStationRules(catalog) {
       onMenu ? ((rose & ~(gameStationBits.pick)) | (((rose & gameStationBits.pick) != 0) * onButton * tap)) : rose
     )
     local chosen = onButton ? button : -1
-    when (seat or gameStationDownOf[$member].near or gameStationPointerOf[$member].near != -1) and (gameStationDownOf[$member].near != now or
+    when ((seat or gameStationDownOf[$member].near or gameStationPointerOf[$member].near != -1) and
+      (gameStationDownOf[$member].near != now or
         gameStationEdgesOf[$member].near != edges or
         gameStationPointerOf[$member].near != pointed or
-        gameStationButton[$member] != chosen)
+        gameStationButton[$member] != chosen))
     mode: Level
     forEach: gameStationOf
     gameStationDownOf[$member].near = now
@@ -553,9 +552,10 @@ template gameStationRules(catalog) {
     local pointed = chairPointer(gameStationCells[$member], 2)
     local now = gameStationWord(gameStationCells[$member], 2)
     local edges = now & ~(gameStationDownOf[$member].far)
-    when (seat or gameStationDownOf[$member].far or gameStationPointerOf[$member].far != -1) and (gameStationDownOf[$member].far != now or
+    when ((seat or gameStationDownOf[$member].far or gameStationPointerOf[$member].far != -1) and
+      (gameStationDownOf[$member].far != now or
         gameStationEdgesOf[$member].far != edges or
-        gameStationPointerOf[$member].far != pointed)
+        gameStationPointerOf[$member].far != pointed))
     mode: Level
     forEach: gameStationOf
     gameStationDownOf[$member].far = now
@@ -565,7 +565,9 @@ template gameStationRules(catalog) {
 
   // A tap on a game's button shows that game, and `station.game` posts a game to the mailbox.
   rule "game-station-list" {
-    when (gameStationEdgesOf[$member].near & gameStationBits.list) != 0 and gameStationButton[$member] >= 0 and gameStationButton[$member] < games
+    when ((gameStationEdgesOf[$member].near & gameStationBits.list) != 0 and
+      gameStationButton[$member] >= 0 and
+      gameStationButton[$member] < games)
     mode: Level
     forEach: gameStationOf
     gameStationGame[$member] = gameStationButton[$member]

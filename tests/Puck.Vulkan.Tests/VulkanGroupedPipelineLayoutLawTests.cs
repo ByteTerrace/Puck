@@ -182,7 +182,7 @@ public sealed unsafe class VulkanGroupedPipelineLayoutLawTests {
             "vkCreateDescriptorSetLayout" => ((nint)((delegate* unmanaged[Cdecl]<nint, VkDescriptorSetLayoutCreateInfo*, nint, nint*, VkResult>)&CreateSetLayout)),
             "vkCreatePipelineLayout" => ((nint)((delegate* unmanaged[Cdecl]<nint, VkPipelineLayoutCreateInfo*, nint, nint*, VkResult>)&CreatePipelineLayout)),
             "vkDestroyDescriptorSetLayout" or "vkDestroyPipelineLayout" => ((nint)((delegate* unmanaged[Cdecl]<nint, nint, nint, void>)&Destroy)),
-            _ => ((nint)((delegate* unmanaged[Cdecl]<nint, nint, nint, nint, nint>)&Trap)),
+            _ => NativeTraps.Inert,
         };
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static VkResult CreateSetLayout(nint device, VkDescriptorSetLayoutCreateInfo* info, nint allocator, nint* handle) {
@@ -226,8 +226,6 @@ public sealed unsafe class VulkanGroupedPipelineLayoutLawTests {
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void Destroy(nint device, nint handle, nint allocator) =>
         Recorded!.Destroyed.Add(item: handle);
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static nint Trap(nint first, nint second, nint third, nint fourth) => 0;
 
     private sealed record Recording(int FailSetLayout) {
         public List<nint> Destroyed { get; } = [];

@@ -9,7 +9,7 @@
 //     Klondike and FreeCell from its menu. Its board is a holodeck: chess stands its 32 pieces on the glass as rigid
 //     bodies a seated player lifts and sets down (or anyone knocks over), and the settled board is judged; Klondike and
 //     FreeCell stand their 52 cards and deal from the station's own seeded stream once shown. Switching games releases
-//     one game's bodies and stands the other's. game-station.md says how to play and drive it;
+//     one game's bodies and stands the other's. ../game-station.md says how to play and drive it;
 //   - a floor, a sun and the Moth to walk it.
 //
 // The Go and Reversi tables are not here. ../go.puck and ../reversi.puck are whole documents of the gallery's board game
@@ -80,7 +80,6 @@ state {
     Black
   }
 }
-
 
 render {
   farDistance: 200

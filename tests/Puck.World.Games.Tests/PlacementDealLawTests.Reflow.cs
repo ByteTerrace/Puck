@@ -125,15 +125,11 @@ public sealed partial class PlacementDealLawTests {
         var template = document.Placements[0];
 
         document = document with { PlacementRowsRaw = [template with { Deal = template.Deal! with { Reflow = new WorldPlacementReflow() } }] };
-        using var fixture = Fixtures.FreshServer(document);
+        // A peer holds its rows only while it is admitted and live, so the law admits the peer it grants.
+        using var fixture = Fixtures.FreshServerWithPeer(document, out var peer);
 
         fixture.Step();
         OverlapChildren(fixture);
-        var peer = Principal.Peer(
-            generation: 1,
-            index: 4
-        );
-
         fixture.Server.Grant(
             new WorldGrant(
                 peer,
@@ -571,9 +567,13 @@ public sealed partial class PlacementDealLawTests {
         );
         using var rebuilt = Fixtures.FreshServer(fixture.Server.ExportDefinition());
 
+        // The bake's allocated bytes are the process's measurement, not the navigation's state: the first bake in a
+        // process pays its first calls, and a moved court's bake follows another path than a fresh boot's.
+        static string State(string description) => System.Text.RegularExpressions.Regex.Replace(input: description, pattern: @"allocated:\d+", replacement: "allocated:*");
+
         Assert.Equal(
-            after,
-            rebuilt.Server.Population.DescribeNavigation()
+            State(description: after),
+            State(description: rebuilt.Server.Population.DescribeNavigation())
         );
     }
     [InlineData(1, 100, 0)]
@@ -614,28 +614,44 @@ public sealed partial class PlacementDealLawTests {
     }
     [Fact]
     public void ReflowCannotCommitAfterPlacementAuthorityIsRevoked() {
-        using var fixture = Fixtures.FreshServer(ReflowDocument());
+        // The console is an operator, which a revoke of its own row leaves holding authority, so the law previews as an
+        // admitted peer and revokes the peer's placement row between the preview and the commit.
+        using var fixture = Fixtures.FreshServerWithPeer(ReflowDocument(), out var peer);
 
         fixture.Step();
         OverlapChildren(fixture);
+        var placements = new WorldGrant(
+            peer,
+            WorldCapability.Mutate,
+            GrantSubject.Section(section: WorldSection.Placements),
+            Exclusive: false,
+            Budget: 16,
+            KindMask: WorldMutationKindCatalog.KindsOf(section: WorldSection.Placements)
+        );
+
+        // Everything else the reflow's batch needs: the rows it reads and the payment it writes to `credits`.
+        WorldGrant[] rest = [
+            new(peer, WorldCapability.Observe, GrantSubject.State(name: RowName), Exclusive: false, Budget: 16),
+            new(peer, WorldCapability.Observe, GrantSubject.State(name: "credits"), Exclusive: false, Budget: 16),
+            new(peer, WorldCapability.Edit, GrantSubject.State(name: "credits"), Exclusive: false, Budget: 16),
+            new(peer, WorldCapability.Mutate, GrantSubject.Section(section: WorldSection.State), Exclusive: false, Budget: 16,
+                KindMask: WorldMutationKindCatalog.KindsOf(section: WorldSection.State)),
+        ];
+
+        fixture.Server.Grant(placements, Principal.Console);
+        foreach (var grant in rest) {
+            fixture.Server.Grant(grant, Principal.Console);
+        }
         Assert.True(
             condition: fixture.Server.TryPreviewReflow(
                 TemplateId,
-                Principal.Console,
+                peer,
                 out var proposal,
                 out var reason
             ),
             userMessage: reason
         );
-        fixture.Server.Revoke(
-            new WorldGrant(
-                Principal.Console,
-                WorldCapability.Mutate,
-                GrantSubject.Section(section: WorldSection.Placements),
-                Exclusive: false
-            ),
-            Principal.Console
-        );
+        fixture.Server.Revoke(placements, Principal.Console);
         fixture.Server.EnqueueMutation(proposal!.Mutation);
         fixture.Step();
         Assert.Equal(

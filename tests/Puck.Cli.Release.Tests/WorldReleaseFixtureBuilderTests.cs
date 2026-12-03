@@ -673,6 +673,10 @@ public sealed class WorldReleaseFixtureBuilderTests {
                 checkpoint.Server.LastCompletedTick
             );
         }
+        // A transition runs on a disposable copy, and the release group it records there is controller state: the
+        // qualification runner starts each transition from a copy without it (CopyFixture), since an owner container
+        // holds one group. The reverse transition here reuses the forward copy, so it drops that record first.
+        Directory.Delete(path: Path.Combine(metadataCopy, "store", owner.ToString(format: "D"), WorldOwnedWorldSync.HostedPrivateNamespace, "release-groups"), recursive: true);
         await transition.ApplyAsync(
             definition: silo,
             directory: metadataCopy,

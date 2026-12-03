@@ -9,9 +9,9 @@
 //   prototype "lamp-post" { occlusion: propOcclusion  document { ... } }
 //
 // `bodyOcclusion` is for a character or a creature: its solid is its kit's collider, or the one its box suggests (a
-// capsule for an upright body) where it has none, its contact shade a little short of black, and its shadow's edge widening a twentieth of its distance from
-// the body toward a lamp, as a bulb a few centimetres across gives at a few metres. `propOcclusion` is for furniture,
-// machines and exhibits: the box itself, which is what most of them are. Each reaches past its bounding sphere by that
-// sphere's radius, the engine's default.
+// capsule for an upright body) where it has none, its contact shade a little short of black, and its shadow's edge
+// widening a twentieth of its distance from the body toward a lamp, as a bulb a few centimetres across gives at a few
+// metres. `propOcclusion` is for furniture, machines and exhibits: the box itself, which is what most of them are. Each
+// reaches past its bounding sphere by that sphere's radius, the engine's default.
 let bodyOcclusion = { strength: 0.8, shadow: 0.85, softness: 0.05 }
 let propOcclusion = { strength: 0.75, shadow: 0.8, softness: 0.05, shape: Box }

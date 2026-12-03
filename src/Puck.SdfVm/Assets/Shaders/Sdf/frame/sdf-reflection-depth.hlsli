@@ -17,11 +17,12 @@
 // pass gathers with atomics into the range the recorder clears (SdfWorldPackage.ReflectionDepthGathered),
 // SDF_REFLECTION_GATHERED_PLANE_WORDS a texel: a word of the children seen (bit 0 one with covered pixels on no one plane,
 // bit 1 one on a plane), then the ordered keys of the greatest centre and slopes of its planar children taken about the
-// texel's centre, then the complements of the least ones' (sdfReflectOrderedKey). The planes of levels one to the group's
+// texel's centre, then the complements of the least ones' (puckOrderedFromFloat). The planes of levels one to the group's
 // level follow, SDF_REFLECTION_PLANE_WORDS a texel, written whole: zero at the centre where the block holds no one plane.
 #ifndef FRAME_SDF_REFLECTION_DEPTH_HLSLI
 #define FRAME_SDF_REFLECTION_DEPTH_HLSLI
 #include "Shared/component.hlsli"
+#include "Shared/ordered-float.hlsli"
 #include "sdf-mesh-pyramid.hlsli"
 #include "sdf-glass-bounds.hlsli"
 
@@ -95,21 +96,12 @@ float2 sdfReflectTexelCentre(uint level, uint2 texel) {
 float sdfReflectPlaneAt(SdfReflectPlane plane, float2 centre, float2 position) {
     return (plane.centre + dot(plane.slope, (position - centre)));
 }
-// A float's key whose unsigned order is the float's order, so an atomic maximum of keys is the maximum of the values.
-uint sdfReflectOrderedKey(float value) {
-    uint bits = asuint(value);
-
-    return (((bits & 0x80000000u) != 0u) ? ~bits : (bits | 0x80000000u));
-}
-float sdfReflectOrderedValue(uint key) {
-    return asfloat(((key & 0x80000000u) != 0u) ? (key & 0x7FFFFFFFu) : ~key);
-}
 // A gathered texel's plane from its words: the middle of its planar children's ranges, where every child it holds with
 // covered pixels lies on a plane and the ranges keep each point of the block within the tolerance of that middle; none
 // otherwise.
 SdfReflectPlane sdfReflectGatheredPlane(uint seen, uint3 greatest, uint3 least, uint level) {
-    float3 high = float3(sdfReflectOrderedValue(greatest.x), sdfReflectOrderedValue(greatest.y), sdfReflectOrderedValue(greatest.z));
-    float3 low = float3(sdfReflectOrderedValue(~least.x), sdfReflectOrderedValue(~least.y), sdfReflectOrderedValue(~least.z));
+    float3 high = float3(puckFloatFromOrdered(greatest.x), puckFloatFromOrdered(greatest.y), puckFloatFromOrdered(greatest.z));
+    float3 low = float3(puckFloatFromOrdered(~least.x), puckFloatFromOrdered(~least.y), puckFloatFromOrdered(~least.z));
     SdfReflectPlane plane;
 
     plane.centre = (0.5 * (high.x + low.x));

@@ -1,6 +1,4 @@
 using System.Reflection;
-using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 
 using Puck.Abstractions.Gpu;
 using Puck.Vulkan.Bindings;
@@ -100,10 +98,7 @@ public sealed unsafe class VulkanSurfaceReadbackLawTests {
         var commands = new VulkanDeviceCommands(
             deviceHandle: DeviceHandle,
             memory: null,
-            procedures: new VulkanProcResolver(
-                getDeviceProcAddr: &Resolve,
-                getInstanceProcAddr: &Resolve
-            )
+            procedures: NativeTraps.InertProcedures()
         );
         var context = new DeviceContext(device: new VulkanLogicalDevice(
             device: commands,
@@ -132,13 +127,6 @@ public sealed unsafe class VulkanSurfaceReadbackLawTests {
 
         return ((CallRecorder)((object)recording)).Calls;
     }
-    // Every entry point resolves to a trap: the recording API is a proxy, so nothing reaches a native command.
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static nint Resolve(nint handle, byte* name) =>
-        ((nint)((delegate* unmanaged[Cdecl]<nint, nint, nint, nint, nint>)&Trap));
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static nint Trap(nint first, nint second, nint third, nint fourth) => 0;
-
     public sealed record Call(string Name, IReadOnlyDictionary<string, object?> Arguments);
     public class CallRecorder : DispatchProxy {
         public List<Call> Calls { get; } = [];

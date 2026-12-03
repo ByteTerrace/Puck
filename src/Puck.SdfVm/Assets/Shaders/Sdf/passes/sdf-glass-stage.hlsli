@@ -335,7 +335,8 @@ bool sdfGlassPixelNeeds(uint2 pixel, uint slot, out bool gathers) {
 
 int sdfGlassProgramMaterial(uint2 pixel, uint slot) {
     int owner = -1;
-    uint4 identityA = 0u, identityB = 0u;
+    // A program's identity key is one header vector (SdfShadeProgram.IdentityVectors).
+    uint4 identity = 0u;
     uint word = sdfGlassSumWord(sdfGlassSlots(), slot, sdfGlassTilePlace(pixel));
     [loop] for (uint layer = 0u; layer < SDF_GLASS_LAYERS; layer++) {
         uint draw;
@@ -346,11 +347,10 @@ int sdfGlassProgramMaterial(uint2 pixel, uint slot) {
         int material = sdfMeshMaterial(hit);
         uint4 range = sdfShadeMaterialRange(material);
         if (range.y == 0u) continue;
-        uint4 a = sdfShadeRead(range.xy, SDF_SHADE_IDENTITY_VECTOR), b = sdfShadeRead(range.xy, SDF_SHADE_IDENTITY_VECTOR + 1u);
-        if (owner >= 0 && (any(a != identityA) || any(b != identityB))) return -1;
+        uint4 read = sdfShadeRead(range.xy, SDF_SHADE_IDENTITY_VECTOR);
+        if (owner >= 0 && any(read != identity)) return -1;
         owner = material;
-        identityA = a;
-        identityB = b;
+        identity = read;
     }
     return owner;
 }

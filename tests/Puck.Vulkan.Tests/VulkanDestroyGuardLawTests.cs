@@ -411,6 +411,8 @@ public sealed unsafe class VulkanDestroyGuardLawTests {
         RecordedCalls = [];
         RecordedStrayCalls = [];
 
+        using var observation = NativeTraps.Observe(observer: static (parent, handle, allocator) => RecordedStrayCalls!.Add(item: (parent, handle, allocator)));
+
         try {
             release();
             return (RecordedCalls, RecordedStrayCalls);
@@ -470,19 +472,13 @@ public sealed unsafe class VulkanDestroyGuardLawTests {
             b: field,
             comparisonType: StringComparison.OrdinalIgnoreCase
         )) is not { } entryPoint) {
-            return ((nint)((delegate* unmanaged[Cdecl]<nint, nint, nint, nint, nint>)&Trap));
+            return NativeTraps.Inert;
         }
 
         return (wired.Contains(value: entryPoint)
             ? ((nint)((delegate* unmanaged[Cdecl]<nint, nint, nint, void>)&RecordCall))
             : ((nint)((delegate* unmanaged[Cdecl]<nint, nint, nint, void>)&RecordStrayCall))
         );
-    }
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static nint Trap(nint first, nint second, nint third, nint fourth) {
-        RecordedStrayCalls!.Add(item: (first, second, third));
-
-        return 0;
     }
 
     private sealed record DeviceKind(string[] EntryPoints, Action<VulkanDeviceCommands, nint[]> Release);

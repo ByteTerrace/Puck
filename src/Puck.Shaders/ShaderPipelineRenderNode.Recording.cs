@@ -159,8 +159,9 @@ public sealed partial class ShaderPipelineRenderNode {
                 throw new InvalidOperationException(message: $"Instance '{m_name}' ended a frame whose record job never ran.");
             }
             if (m_open.Error is null) {
+                EmitUnclaimedJoint();
                 EmitOwedLanes();
-                m_open.Error = LaneError();
+                m_open.Error ??= LaneError();
             }
             if (m_open.Error is { } failed) {
                 if (!ContainsRecordFailure(error: failed.SourceException)) {
@@ -221,6 +222,7 @@ public sealed partial class ShaderPipelineRenderNode {
             var value = m_open.ExportValue;
 
             m_open = default;
+            ForgetJoint();
             try {
                 if ((exported is not null) && (m_exportOwed is null)) {
                     m_export!.EndWrite(
@@ -314,6 +316,7 @@ public sealed partial class ShaderPipelineRenderNode {
     // open is ended so the slot's next begin can reset it; a list that cannot be ended takes its pool with it, replaced
     // by a fresh one, since the slot's fence was waited before the recording began and nothing pending uses it.
     private void AbandonRecording() {
+        AwaitCarrier();
         if (!m_recording.Active) { return; }
 
         var slot = m_recording.Slot;

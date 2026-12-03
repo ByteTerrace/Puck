@@ -52,5 +52,8 @@ commands [
 
 // The rows the companions' guides read (companion.puck's `companionLock`, `companionMarks` and `companionQuest`).
 exports {
-  reads [lockTarget, pingOn, pingGroup, pingUntil, pingX, pingY, pingZ, labFlightWays, labFlightWayX, labFlightWayY, labFlightWayZ]
+  reads [
+    lockTarget, pingOn, pingGroup, pingUntil, pingX, pingY, pingZ, labFlightWays, labFlightWayX, labFlightWayY,
+    labFlightWayZ
+  ]
 }

@@ -168,11 +168,16 @@ public sealed class SdfKernelSetLawTests {
             actual: SdfIsaHlsl.FingerprintOf(encoding: encoding, include: (field + withRenderConstant))
         );
 
-        // The renderer's own vocabulary stays out of the field's include, which the bake compiles against.
+        // The renderer's own vocabulary stays out of the field's include, which the bake compiles against; the bake's own
+        // lattice record (SDF_MESH_BAKE_) is the bake's, so it is in the field's include and moves the bake's stamp.
+        var defines = field.Split(separator: '\n').Where(predicate: static line => line.StartsWith(value: "#define ", comparisonType: StringComparison.Ordinal)).ToArray();
+
         foreach (var prefix in ((ReadOnlySpan<string>)["SDF_LIGHT_", "SDF_MESH_", "SDF_VISIBILITY_", "SDF_DEBUG_VIEW_", "SDF_SKY_", "SDF_AIR_", "SDF_INDIRECT_SOURCES_"])) {
-            Assert.DoesNotContain(actualString: field, expectedSubstring: ("#define " + prefix));
+            Assert.DoesNotContain(collection: defines, filter: line => (line.StartsWith(value: ("#define " + prefix), comparisonType: StringComparison.Ordinal) &&
+                !line.StartsWith(value: "#define SDF_MESH_BAKE_", comparisonType: StringComparison.Ordinal)));
             Assert.Contains(actualString: render, expectedSubstring: ("#define " + prefix));
         }
+        Assert.Contains(collection: defines, filter: static line => line.StartsWith(value: "#define SDF_MESH_BAKE_", comparisonType: StringComparison.Ordinal));
     }
     // A value only the shader reads is in the generated include and in no stamp, so retuning one leaves the stamps as
     // they are and a running host accepts the reloaded kernels; every layout and every scale the host packs or decodes

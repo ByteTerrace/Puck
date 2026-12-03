@@ -159,13 +159,11 @@ public sealed unsafe class VulkanGroupedBindingLawTests {
     private static nint Resolve(nint handle, byte* name) =>
         Encoding.UTF8.GetString(bytes: MemoryMarshal.CreateReadOnlySpanFromNullTerminated(value: name)) switch {
             "vkCmdBindDescriptorSets" => ((nint)((delegate* unmanaged[Cdecl]<nint, uint, nint, uint, uint, nint*, uint, nint, void>)&BindDescriptorSets)),
-            _ => ((nint)((delegate* unmanaged[Cdecl]<nint, nint, nint, nint, nint>)&Trap)),
+            _ => NativeTraps.Inert,
         };
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void BindDescriptorSets(nint commandBuffer, uint bindPoint, nint layout, uint firstSet, uint count, nint* sets, uint dynamicCount, nint dynamicOffsets) =>
         Binds!.Add(item: (bindPoint, firstSet, count, sets[0]));
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static nint Trap(nint first, nint second, nint third, nint fourth) => 0;
 
     private sealed class Rig {
         public Rig() {

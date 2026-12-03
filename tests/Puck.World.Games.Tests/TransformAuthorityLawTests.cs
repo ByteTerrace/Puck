@@ -22,17 +22,14 @@ public sealed class TransformAuthorityLawTests {
         );
 
         var tokens = CellName.Parse(candidate: "tokens");
-        using var fixture = Fixtures.FreshServer(definition: Fixtures.BuildDocument() with {
+        // A peer holds its rows only while it is admitted and live, so the law admits the peer it grants.
+        using var fixture = Fixtures.FreshServerWithPeer(peer: out var peer, definition: Fixtures.BuildDocument() with {
             StateRaw = new WorldStateSection(World: [
                 new WorldStateRow(Capacity: 4, Cells: [Cell(key: "a", value: 1L), Cell(key: "b", value: 2L), Cell(key: "c", value: 3L)], Kind: CellKind.Int, Name: tokens),
                 new WorldStateRow(Capacity: 4, Cells: [Cell(key: "a", value: 3L), Cell(key: "b", value: 1L), Cell(key: "c", value: 2L)], Domain: new StateDomain.KeysOf(Row: tokens), Kind: CellKind.Int, Name: CellName.Parse(candidate: "rank")),
                 new WorldStateRow(Capacity: 4, Cells: [Member(key: "a"), Member(key: "b"), Member(key: "c")], Domain: new StateDomain.KeysOf(Ordered: true, Row: tokens), Kind: CellKind.Bool, Name: CellName.Parse(candidate: "deck")),
             ]),
         });
-        var peer = Principal.Peer(
-            generation: 1,
-            index: 4
-        );
         var sort = new StateTransform.Sort(
             By: [new SortKey(Row: "rank")],
             Row: "deck"

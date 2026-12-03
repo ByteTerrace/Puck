@@ -12,9 +12,9 @@
 //             `labFlight` quest, a lap of the lab in the air whose steps each companion leads its owner toward
 //             (`lab.flight`, companion-guides.puck).
 //   gadgets   each companion carries the standard hand torch (`companion.torch <owner> 1`, best seen with the sky held at
-//             night, `lab.sky.night`), and
-//             seat 1's carries a camera (`companion0-camera`) that films her: a HUD frame in the window's corner shows it,
-//             and so does the left wrist glass of her worn screen while her menu is open.
+//             night, `lab.sky.night`), and seat 1's carries a camera (`companion0-camera`) that films her: a HUD frame
+//             in the window's corner shows it, and so does the left wrist glass of her worn screen while her menu is
+//             open.
 //   players   each seat's companion follows its own owner and wears that owner's active roster kind; the menu's
 //             companions page swaps it.
 //
@@ -38,6 +38,7 @@ import "../../standard/lockon"
 import "../../standard/marks"
 import "../../standard/quests"
 import "../../standard/seat-programs"
+import "../../standard/worn-screen"
 import "lab-kit"
 import "companion-plan"
 import "companion-guides"
@@ -207,7 +208,10 @@ commands [
 
 // What the route's console lines write as seat 1.
 grants: map(
-  ["labSwing", "labFlightStart", "labTime", "companionGuide0", "companionGuiding0", "companionTorch0", "companionTorch1"],
+  [
+    "labSwing", "labFlightStart", "labTime", "companionGuide0", "companionGuiding0", "companionTorch0",
+    "companionTorch1"
+  ],
   row => { capability: Edit, grantee: "seat1", subject: $"state:{row}" }
 )
 
@@ -215,25 +219,7 @@ grants: map(
 
 // Seat 1's worn screen's left glass (../../standard/worn-screen.puck, on her mech suit's forearm) shows her companion's
 // camera while her menu raises the arm and opens its cover.
-screens [
-  {
-    index: 0
-    origin [0, 1, 0]
-    right [1, 0, 0]
-    up [0, 1, 0]
-    halfWidth: 0.07
-    halfHeight: 0.055
-    halfDepth: 0.0045
-    round: 0
-    source: view(cameraName: `companion0-camera`)
-    route { engageable: false, engageRadius: 0 }
-    carry {
-      look: "moth"
-      shape: "wornScreenGlass-left"
-      face: Back
-    }
-  }
-]
+screens [wornScreenFeed(index: 0, source: view(cameraName: `companion0-camera`), look: "moth")]
 
 // The companion's camera in the window's top-right corner.
 hud {
@@ -294,7 +280,11 @@ prototypes {
       for n in range(1, (companionLabTreads + 1)) {
         shape Box $"tread-{n}" {
           material: labStone
-          position [0, ((companionLabRiser * n) / 2), (companionLabStairFoot - ((companionLabTread * (n - 1)) + (companionLabTread / 2)))]
+          position [
+            0,
+            ((companionLabRiser * n) / 2),
+            (companionLabStairFoot - ((companionLabTread * (n - 1)) + (companionLabTread / 2)))
+          ]
           scale [2, ((companionLabRiser * n) / 2), (companionLabTread / 2)]
         }
       }
@@ -337,54 +327,31 @@ prototypes {
       }
     }
   }
-  prototype "companion-lab-bell" {
-    document {
-      name: "companion-lab-bell"
-      schema: "puck.creation.v2"
-      palette [
-        { color: "#3B4048", roughness: 0.6, specular: 0.04 }
-        { color: "#B8862E", roughness: 0.35, specular: 0.5, metal: 0.8 }
-      ]
-      shape Cylinder "post" {
-        material: 0
-        position [0, 1.3, 0]
-        scale [0.06, 1.3, 0.06]
-      }
-      shape Box "arm" {
-        material: 0
-        position [0.25, 2.55, 0]
-        scale [0.3, 0.04, 0.04]
-      }
-      shape Ellipsoid "bell" {
-        material: 1
-        position [0.45, 2.3, 0]
-        scale [0.16, 0.2, 0.16]
-      }
-    }
-  }
-  // The bell while it rings: its body glows warm.
-  prototype "companion-lab-bell-ringing" {
-    document {
-      name: "companion-lab-bell-ringing"
-      schema: "puck.creation.v2"
-      palette [
-        { color: "#3B4048", roughness: 0.6, specular: 0.04 }
-        { color: "#F2C14E", roughness: 0.35, specular: 0.5, emissive: 600 }
-      ]
-      shape Cylinder "post" {
-        material: 0
-        position [0, 1.3, 0]
-        scale [0.06, 1.3, 0.06]
-      }
-      shape Box "arm" {
-        material: 0
-        position [0.25, 2.55, 0]
-        scale [0.3, 0.04, 0.04]
-      }
-      shape Ellipsoid "bell" {
-        material: 1
-        position [0.45, 2.3, 0]
-        scale [0.16, 0.2, 0.16]
+  // The bell at rest in brass, and while it rings, its body glowing warm.
+  for bell in [
+    { id: "companion-lab-bell", metal { color: "#B8862E", roughness: 0.35, specular: 0.5, metal: 0.8 } }
+    { id: "companion-lab-bell-ringing", metal { color: "#F2C14E", roughness: 0.35, specular: 0.5, emissive: 600 } }
+  ] {
+    prototype $"{bell.id}" {
+      document {
+        name: bell.id
+        schema: "puck.creation.v2"
+        palette [{ color: "#3B4048", roughness: 0.6, specular: 0.04 }, bell.metal]
+        shape Cylinder "post" {
+          material: 0
+          position [0, 1.3, 0]
+          scale [0.06, 1.3, 0.06]
+        }
+        shape Box "arm" {
+          material: 0
+          position [0.25, 2.55, 0]
+          scale [0.3, 0.04, 0.04]
+        }
+        shape Ellipsoid "bell" {
+          material: 1
+          position [0.45, 2.3, 0]
+          scale [0.16, 0.2, 0.16]
+        }
       }
     }
   }
@@ -506,7 +473,10 @@ placements {
     position: companionLabBell
     solid
     respond [
-      { when: state(state: companionSound, key: level, comparison: Greater, value: 0), prototypeId: "companion-lab-bell-ringing" }
+      {
+        when: state(state: companionSound, key: level, comparison: Greater, value: 0)
+        prototypeId: "companion-lab-bell-ringing"
+      }
     ]
   }
   placement "companion-lab-lantern" {
@@ -543,7 +513,10 @@ placements {
 
 // ---- The route ----
 
-function weave(pace) = map(companionLabWeave, point => { $type: "go", point: point, pace: pace, direct: true, within: 0.4 })
+function weave(pace) = map(
+  companionLabWeave,
+  point => { $type: "go", point: point, pace: pace, direct: true, within: 0.4 }
+)
 
 routes [
   {
@@ -564,8 +537,20 @@ routes [
         name: "it follows up the stair, across the deck and off its edge"
         steps [
           { $type: "go", point [0, 0, (companionLabStairFoot + 0.5)], pace: "", direct: true, within: 0.4 }
-          { $type: "go", point [0, companionLabDeckHeight, (companionLabDeckFrom - 1)], pace: "", direct: true, within: 0.4 }
-          { $type: "go", point [0, companionLabDeckHeight, (companionLabDeckTo + 0.6)], pace: "boost", direct: true, within: 0.4 }
+          {
+            $type: "go"
+            point [0, companionLabDeckHeight, (companionLabDeckFrom - 1)]
+            pace: ""
+            direct: true
+            within: 0.4
+          }
+          {
+            $type: "go"
+            point [0, companionLabDeckHeight, (companionLabDeckTo + 0.6)]
+            pace: "boost"
+            direct: true
+            within: 0.4
+          }
           { $type: "go", point [0, 0, (companionLabDeckTo - 2)], pace: "", direct: true, within: 0.4 }
         ]
       }
@@ -578,7 +563,13 @@ routes [
           { $type: "rest", seconds: 1.5 }
           { $type: "line", text: "body.press jump 1 0.25" }
           { $type: "rest", seconds: 1.5 }
-          { $type: "go", point [0, companionLabLedge.height, (companionLabLedge.z - 1)], pace: "boost", direct: true, within: 0.4 }
+          {
+            $type: "go"
+            point [0, companionLabLedge.height, (companionLabLedge.z - 1)]
+            pace: "boost"
+            direct: true
+            within: 0.4
+          }
           { $type: "go", point [0, 0, (companionLabTower.z + 6.5)], pace: "", direct: true, within: 0.4 }
         ]
       }
@@ -637,7 +628,13 @@ routes [
           { $type: "rest", seconds: 4 }
           { $type: "line", text: $"companion.guide 0 {companionLabLead[0]} 2 {companionLabLead[2]} 3" }
           { $type: "rest", seconds: 1 }
-          { $type: "go", point [(companionLabLead[0] - 2), 0, (companionLabLead[2] + 3)], pace: "", direct: true, within: 0.5 }
+          {
+            $type: "go"
+            point [(companionLabLead[0] - 2), 0, (companionLabLead[2] + 3)]
+            pace: ""
+            direct: true
+            within: 0.5
+          }
           { $type: "line", text: "companion.guide.clear 0" }
           { $type: "rest", seconds: 2 }
         ]

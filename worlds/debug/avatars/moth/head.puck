@@ -260,16 +260,17 @@ template mothEye(name, side, baseId, eyeGroup, s, at, parentName, skin, white, i
     }
   }
 
+  // Seat the inner cap into the skin while keeping the brow's arch and outer tip in place.
   shape Sweep $"brow-{name}" {
     id: baseId + 10
-    position: mothHeadPoint(at, s, [side * 0.02992, 1.8241, -0.22005])
+    position: mothHeadPoint(at, s, [side * 0.02992, 1.8241, -0.21205])
     material: hair
     group: 6
     parent: parentName
     curve {
       a [0, 0, 0]
-      b: map([side * 0.04048, 0.02332, -0.0072], v => v * s)
-      c: map([side * 0.09988, 0.00132, 0.02655], v => v * s)
+      b: map([side * 0.04048, 0.02332, -0.0152], v => v * s)
+      c: map([side * 0.09988, 0.00132, 0.01855], v => v * s)
       radiusStart: 0.007 * s
       radiusEnd: 0.0035 * s
     }

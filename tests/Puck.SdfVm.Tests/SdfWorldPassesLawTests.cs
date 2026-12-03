@@ -191,6 +191,9 @@ public sealed partial class SdfWorldPassesLawTests {
             // This fixture installs ordinary view/cache factories only. Environment laws add their actual producer
             // and explicitly enable Sky; a finite solve must never pretend an absent producer supplied its map.
             IndirectSources = SdfIndirectSources.Direct | SdfIndirectSources.Feedback | SdfIndirectSources.Emission,
+            // The views read only the coarsest level, so a view's first lighting traces that far window, not every probe
+            // of all three: these laws count the passes, buffers and pools a change runs, which no finer level changes.
+            IndirectLevels = 1,
         };
     }
 

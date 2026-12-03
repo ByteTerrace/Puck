@@ -267,7 +267,7 @@ public sealed class MachineCartridgeLawTests {
         );
     }
     [Fact]
-    public void AMalformedCartridgeRefusesTheBindWithTheForgesOwnMessage() {
+    public void AMalformedCartridgeRefusesItsMachineWithTheForgesOwnMessage() {
         using var files = new TemporaryDirectory();
         var good = Puck.GamingBricks.Transpiler.CartridgeSource.Lower(content: File.ReadAllBytes(path: CartridgePath(file: "hgb-mirror.cgb.puck")), sourcePath: CartridgePath(file: "hgb-mirror.cgb.puck"));
 
@@ -283,19 +283,22 @@ public sealed class MachineCartridgeLawTests {
             text: good.ToJsonString()
         );
         var forgeMessage = Assert.Throws<DocumentValidationException>(testCode: () => CartridgeDocuments.Parse(utf8: File.ReadAllBytes(path: badPath))).Message.ReplaceLineEndings(replacementText: " ");
-        var refusal = Assert.Throws<ArgumentException>(testCode: () => Fixtures.FreshServer(
+        using var fixture = Fixtures.FreshServer(
             definition: WithMachineScreen(
                 contentPath: badPath,
                 engine: CgbEngine,
                 options: "cgb"
             ),
             machineCatalog: TestMachines.Catalog()
-        ));
+        );
+        var cabinet = fixture.Server.Machines.InstanceState(name: "cabinet");
 
-        // Declared at boot: the slot faults by name with the forge's message and never boots.
+        // Declared at boot: the world boots, and the machine alone is refused, its fault carrying the forge's message.
+        Assert.NotNull(@object: cabinet);
+        Assert.Equal(expected: Puck.Abstractions.Machines.MachineRuntimeStatus.Refused, actual: cabinet.Value.Status);
         Assert.Contains(
             expectedSubstring: forgeMessage,
-            actualString: refusal.Message,
+            actualString: cabinet.Value.Fault,
             comparisonType: StringComparison.Ordinal
         );
     }

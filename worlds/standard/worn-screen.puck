@@ -88,6 +88,24 @@ function wornScreenGlass(side, kinds, shape = wornScreenShape) = (menuGlass with
   paints: menuScreenPaints(parent: $"wornScreenGlass-{side}", half: shape.screen.half, kinds: kinds)
 })
 
+// A world screen row (for `screens`, at `index`) that shows `source`, a camera's view say, on the worn glass of `side`
+// whenever a body wears `look`: the glass's box draws the picture from its outward face, its cover hiding it until the
+// menu raises the arm. Nobody engages it. While no body wears the look, its slab stands a metre over the world's
+// origin at the default glass's size.
+function wornScreenFeed(index, source, look, side = "left") = {
+  index: index
+  origin [0, 1, 0]
+  right [1, 0, 0]
+  up [0, 1, 0]
+  halfWidth: wornScreenShape.screen.half[0]
+  halfHeight: wornScreenShape.screen.half[1]
+  halfDepth: wornScreenShape.screen.depth
+  round: 0
+  source: source
+  route { engageable: false, engageRadius: 0 }
+  carry { look: look, shape: $"wornScreenGlass-{side}", face: Back }
+}
+
 // The swings the arm wearing the screen adds to raise it, `part` "upper" for its upper arm and "fore" for its forearm,
 // turning about the mount's shoulder and elbow.
 function wornScreenSwings(part, mount, side, isRight, pose = wornScreenPose) = ((part == "upper") ? [

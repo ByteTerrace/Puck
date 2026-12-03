@@ -44,42 +44,35 @@ generators [
   shuffleStreamGenerator(name: "dealerStrat", mode: "Stratified")
 ]
 
-let windowCloth = "#1F6D72"
-let spreadCloth = "#7B263B"
-let fractionCloth = "#24477F"
+// The three tables in a row 3 m north of the floor's middle, each with its felt and a spawn point 2.2 m before it.
+let chanceTables = [
+  { spawn: "windows", id: "chance-window-table", cloth: "#1F6D72", x: -2.6 }
+  { spawn: "spread", id: "chance-spread-table", cloth: "#7B263B", x: 0 }
+  { spawn: "fractions", id: "chance-fraction-table", cloth: "#24477F", x: 2.6 }
+]
+let chanceTableZ = -3
 
 prototypes {
-  chanceTablePrototype(id: "chance-window-table", cloth: windowCloth)
-  chanceTablePrototype(id: "chance-spread-table", cloth: spreadCloth)
-  chanceTablePrototype(id: "chance-fraction-table", cloth: fractionCloth)
+  for table in chanceTables {
+    chanceTablePrototype(id: table.id, cloth: table.cloth)
+  }
 }
 
 placements {
-  placement "chance-window-table" {
-    prototype: "chance-window-table"
-    position [-2.6, -0.5, -3.0]
-    solid
-  }
-  placement "chance-spread-table" {
-    prototype: "chance-spread-table"
-    position [0.0, -0.5, -3.0]
-    solid
-  }
-  placement "chance-fraction-table" {
-    prototype: "chance-fraction-table"
-    position [2.6, -0.5, -3.0]
-    solid
+  for table in chanceTables {
+    placement $"{table.id}" {
+      prototype: table.id
+      position [table.x, -0.5, chanceTableZ]
+      solid
+    }
   }
 }
 
 // Each spawn faces the tables, which stand north of it (yaw 0 faces -Z).
-spawnPoints [
-  { id: "hero", position [0, 0, 2.2], yawDegrees: 0 }
-  { id: "chance", position [0, 0, 2.2], yawDegrees: 0 }
-  { id: "windows", position [-2.6, 0, -0.8], yawDegrees: 0 }
-  { id: "spread", position [0.0, 0, -0.8], yawDegrees: 0 }
-  { id: "fractions", position [2.6, 0, -0.8], yawDegrees: 0 }
-]
+spawnPoints: concat(
+  [{ id: "hero", position [0, 0, 2.2], yawDegrees: 0 }, { id: "chance", position [0, 0, 2.2], yawDegrees: 0 }],
+  map(chanceTables, table => { id: table.spawn, position [table.x, 0, chanceTableZ + 2.2], yawDegrees: 0 })
+)
 
 bodies {
   seatSpawns [hero]
@@ -185,34 +178,25 @@ rule "win-verify-replay-and-finish" {
   winCtrl.phase = 3
 }
 
-rule "win-burst-push-first" {
-  when $tick == 2
-  mode: Level
-  push winBurst = 30
+// The burst window takes 30 at tick 2 and 45 at tick 5, and is read with both held (tick 6), with only the second
+// (tick 12, the first's ten ticks past) and with neither (tick 16).
+for entry in [{ name: "first", tick: 2, value: 30 }, { name: "second", tick: 5, value: 45 }] {
+  rule $"win-burst-push-{entry.name}" {
+    when $tick == entry.tick
+    mode: Level
+    push winBurst = entry.value
+  }
 }
-
-rule "win-burst-push-second" {
-  when $tick == 5
-  mode: Level
-  push winBurst = 45
-}
-
-rule "win-burst-sample-peak" {
-  when $tick == 6
-  mode: Level
-  winTrace.burstPeak = winBurst
-}
-
-rule "win-burst-sample-mid" {
-  when $tick == 12
-  mode: Level
-  winTrace.burstMid = winBurst
-}
-
-rule "win-burst-sample-expired" {
-  when $tick == 16
-  mode: Level
-  winTrace.burstExpired = winBurst
+for sample in [
+  { name: "peak", tick: 6, cell: "burstPeak" }
+  { name: "mid", tick: 12, cell: "burstMid" }
+  { name: "expired", tick: 16, cell: "burstExpired" }
+] {
+  rule $"win-burst-sample-{sample.name}" {
+    when $tick == sample.tick
+    mode: Level
+    winTrace[sample.cell] = winBurst
+  }
 }
 
 // ---- Table 2: Evenly spread loot vs plain uniform (1,000 draws) + 2D spawn + stratified shuffle ----
@@ -299,13 +283,33 @@ rule "chance-fractions-compute" {
 // it, so the rows step a cell apart and a line of up to 30 characters fits the panel's width.
 let chanceRows = [
   { id: "title", style: Primary, text: "Table odds and spread" }
-  { id: "odds-3d6", style: Accent, text: "3d6 >= 14: {state.frac3d6.num} in {state.frac3d6.den} ({state.frac3d6.against} to {state.frac3d6.num})" }
+  {
+    id: "odds-3d6"
+    style: Accent
+    text: "3d6 >= 14: {state.frac3d6.num} in {state.frac3d6.den} ({state.frac3d6.against} to {state.frac3d6.num})"
+  }
   { id: "exact-3d6", style: Dim, text: "  exact {state.frac3d6.exactNum}/{state.frac3d6.exactDen}" }
-  { id: "odds-deck20", style: Accent, text: "Pair = 20: {state.fracDeck20.num} in {state.fracDeck20.den} ({state.fracDeck20.against} to {state.fracDeck20.num})" }
-  { id: "exact-deck20", style: Dim, text: "  2 of 52 cards, exact {state.fracDeck20.reducedNum}/{state.fracDeck20.reducedDen}" }
-  { id: "odds-bag17", style: Positive, text: "Bag pair >= 17: {state.fracBag17.num} in {state.fracBag17.den} ({state.fracBag17.against} to {state.fracBag17.num})" }
+  {
+    id: "odds-deck20"
+    style: Accent
+    text: "Pair = 20: {state.fracDeck20.num} in {state.fracDeck20.den} ({state.fracDeck20.against} to {state.fracDeck20.num})"
+  }
+  {
+    id: "exact-deck20"
+    style: Dim
+    text: "  2 of 52 cards, exact {state.fracDeck20.reducedNum}/{state.fracDeck20.reducedDen}"
+  }
+  {
+    id: "odds-bag17"
+    style: Positive
+    text: "Bag pair >= 17: {state.fracBag17.num} in {state.fracBag17.den} ({state.fracBag17.against} to {state.fracBag17.num})"
+  }
   { id: "loot-title", style: Dim, text: "10% loot, longest dry run:" }
-  { id: "loot-dry", style: Dim, text: "plain {state.lootUniform.maxDry}  R1 {state.lootLd.maxDry}  strat {state.lootStrat.maxDry}" }
+  {
+    id: "loot-dry"
+    style: Dim
+    text: "plain {state.lootUniform.maxDry}  R1 {state.lootLd.maxDry}  strat {state.lootStrat.maxDry}"
+  }
 ]
 let chanceRowHeight = 0.075
 let chanceRowStep = (chanceRowHeight * 1.5)

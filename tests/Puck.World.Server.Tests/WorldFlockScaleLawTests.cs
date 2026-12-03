@@ -486,7 +486,6 @@ public sealed class WorldFlockScaleLawTests(ITestOutputHelper output) {
             entries[index] = new EntitySnapshot(
                 Active: true,
                 BodyColor: Vector3.One,
-
                 Continuity: EntityContinuity.Continuous,
                 Index: index,
                 Kit: 0,

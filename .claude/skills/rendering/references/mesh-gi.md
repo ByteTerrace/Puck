@@ -104,9 +104,13 @@ Partial interleaved sweeps neither certify convergence nor consume the
 full-window `MaxSweeps` limit.
 
 A capture that replaces the one before it past steady motion (a clock
-scrubbed, a lamp switched, a light or a material edited) is a jump
-(`Lighting.Jump`). A jump of the light itself (the directionals,
-`DirectionalsJump`, or the lights' key, which leaves the scene's materials out
+scrubbed, a lamp switched, a sky recoloured, a light or a material edited) is a
+jump (`Lighting.Jump`, `Jumps`): a directional turned or changed past its
+bounds, a lit sky texel's channel changed by more than `JumpShare`, or the local
+key moved. A jump clears every relit probe's correction, which was measured
+under the light it replaced; a sky step that kept it would hold the old sky's
+correction under the new sky for good, since a relight under held lighting
+samples none. A jump of the light itself (the directionals, or the lights' key, which leaves the scene's materials out
 so that groups landing with new materials move nothing) starts a new lighting
 epoch (`Lighting.Epoch`). Every probe relit under an earlier epoch is due
 (`ChangeOf`), and its key word's low bits (`SdfMeshIrradianceProbe.EpochMask`)
@@ -997,7 +1001,7 @@ relight reads it, and it moved past the bound authored for it.
   map (`SdfSkyEnvironment.IsLit`), so its drift recaptures nothing and the
   probes do not follow it.
 - **A counted change is a change in full.** It moves the version, it is a jump
-  or a new epoch where `DirectionalsJump` and the lights' key say so, and each
+  or a new epoch where `Jumps` and the lights' key say so, and each
   probe is due, or waits for its age deadline, by `ChangeOf`'s per-probe bounds.
 
 `MeasurementPending`, which the settled stamp and the edit loop's `lit` read,

@@ -65,7 +65,9 @@ template groundScatter(bounds, minSpacing, cellSize = 32, streamRadius = 96, pro
 }
 
 // Emits a spherical/radial procedural scatter block (for moons and round bodies) inside a placement.
-template radialScatter(radius, minSpacing, altitudeMin = -4, altitudeMax = 12, cellSize = 32, streamRadius = 96, program = { density: 1 }, variants = [], alignToSurface = 1, randomYaw = 360, maxTiltDegrees = 0, thinFrom = 0, thinTo = 0, seed = 0, stateTable = "", maxPerCell = 256) {
+template radialScatter(radius, minSpacing, altitudeMin = -4, altitudeMax = 12, cellSize = 32, streamRadius = 96, program = {
+  density: 1
+}, variants = [], alignToSurface = 1, randomYaw = 360, maxTiltDegrees = 0, thinFrom = 0, thinTo = 0, seed = 0, stateTable = "", maxPerCell = 256) {
   scatter {
     domain: Radial
     radius: radius

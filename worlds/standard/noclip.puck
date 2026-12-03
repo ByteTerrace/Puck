@@ -1,9 +1,9 @@
-// Noclip, an author's escape hatch for any avatar: a player's `noclip` channel switches their body's collision off and on.
-// No key is bound to it; `body.press noclip` from the console presses it. While it is on, the body runs the `noclip` kit,
-// which has no collider and overlaps every other body, so it passes through walls, floors, placements and bodies and flies
-// where the camera aims. Switching it off hands the body back the kit its world selects for it, colliding again where it
-// is; if that kit's collider finds it inside something, the engine steps it out to the nearest free pose up or sideways,
-// never down through the floor.
+// Noclip, an author's escape hatch for any avatar: a player's `noclip` channel switches their body's collision off and
+// on. No key is bound to it; `body.press noclip` from the console presses it. While it is on, the body runs the
+// `noclip` kit, which has no collider and overlaps every other body, so it passes through walls, floors, placements and
+// bodies and flies where the camera aims. Switching it off hands the body back the kit its world selects for it,
+// colliding again where it is; if that kit's collider finds it inside something, the engine steps it out to the
+// nearest free pose up or sideways, never down through the floor.
 //
 // The kit follows the body's `noclip` register through the kit assignment's `noclip` selector, which reads ahead of any
 // selector the world composes after it. A world whose player owns suits composes this before its player (the player
@@ -112,8 +112,8 @@ rule "noclip-toggle" {
 }
 
 // While noclip is on it holds the body (`sizeHold` 2), so the size fields (size-field.puck) give it its full size and
-// speed wherever it flies; when it goes off the hold drops to 1, so a body that switches it off inside a small place keeps
-// its size until it walks out of the field's zones.
+// speed wherever it flies; when it goes off the hold drops to 1, so a body that switches it off inside a small place
+// keeps its size until it walks out of the field's zones.
 rule "noclip-size-hold" {
   local hold = bodyState(each, sizeHold)
   local target = (bodyState(each, noclip) == 1) ? 2.0 : ((hold == 2) ? 1.0 : hold)

@@ -247,6 +247,12 @@ public static partial class CreationCanonicalizer {
                 errors,
                 (path + ".scatter")
             );
+            if ((volume.Phase is { } phase) && !(float.IsFinite(f: phase) && (MathF.Abs(x: phase) < 1f))) {
+                errors.Add(item: new(
+                    Message: "phase must lie strictly between -1 and 1.",
+                    Path: (path + ".phase")
+                ));
+            }
             ValidateUnitRange(
                 volume.PulseAmplitude,
                 "pulseAmplitude",

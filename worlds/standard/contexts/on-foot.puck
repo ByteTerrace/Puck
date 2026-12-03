@@ -3,7 +3,7 @@
 //
 // `onFootControls()` is a binding overlay row: the resting page (`base`, labelled Move by the play wheel's row) of the
 // default group (`play`), which every other context's page inherits or replaces. A world lists it in its
-// `bindingOverlays` after the row that carries its bar (the standard's controls.puck does), and refines an entry by
+// `bindingOverlays` after the row that carries its bar (the standard's ../controls.puck does), and refines an entry by
 // overlay id, page id and source.
 //
 //   import "../standard/contexts/on-foot"
@@ -12,7 +12,7 @@
 // The keyboard binds only WASD, Left Shift and Space; the pad's binds are the neutral page's (no trigger or shoulder
 // modifier held), and the rest of what a body does is reached through the console (`body.press <channel>`, the verbs).
 //
-// The entry ids are the standard's action names, which the bar's icon row is keyed by (controls.puck's `barIcons`), so
+// The entry ids are the standard's action names, which the bar's icon row is keyed by (../controls.puck's `barIcons`), so
 // another context's entry that names the same action wears the same icon.
 //
 // Jetpack flight is this context too: the `flight` channel switches flight mode (../player/actions.puck's

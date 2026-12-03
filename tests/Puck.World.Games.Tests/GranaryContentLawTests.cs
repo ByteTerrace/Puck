@@ -19,6 +19,10 @@ public sealed class GranaryContentLawTests(ITestOutputHelper output) {
         schema: "puck.world.definition.v1"
         basis: "stage"
         import "granaries"
+
+        bodies {
+          seatSpawns [stage]
+        }
         """;
 
     private static readonly Lazy<WorldDefinition> CourtOnce = new(valueFactory: LoadStageGranaries);

@@ -39,11 +39,8 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
     /// coarse corners. Empty when the contour records none. A vertex <see cref="SplitAtCreases"/> appends records
     /// none.</summary>
     public Memory<bool> Solved { get; init; }
-    /// <summary>Gets, per vertex, whether the contour placed it inside its cell beside a sharp crease that lies past the
-    /// cell (-1 beside a convex crease, +1 beside a concave crease, zero otherwise), where it may lie off both faces and
-    /// its quads turn across the crease: moved onto the surface, it stays a crease vertex (<see cref="Features"/>) so
-    /// <see cref="SplitAtCreases"/> shades each face's quads as that face. Empty when the contour records none. A vertex
-    /// <see cref="SplitAtCreases"/> appends records none.</summary>
+    /// <summary>Gets whether each vertex lies beside a sharp convex (-1) or concave (1) crease, on a gap's closing
+    /// line (2), or neither (0). A vertex <see cref="SplitAtCreases"/> appends records none.</summary>
     public Memory<sbyte> Beside { get; init; }
     /// <summary>Gets, per quad, the lattice edge the quad crosses as a signed axis (<see cref="SdfContourFacing.Axis"/>):
     /// the direction its triangles face out along. Empty for a contour that records none, whose quads are then judged by
@@ -66,6 +63,7 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
     public bool HasPatches => !Patches.IsEmpty;
 
     internal RentedScope? Products { get; init; }
+    internal const sbyte ClosingGap = 2;
 
     // A lifted chamfer's corner meets its neighboring bevel at 31.4 degrees, although the bevel meets the main face at
     // 45. Leave room below that smaller turn for sampled triangle normals; using 32 blended the corner across its rim.
@@ -80,7 +78,7 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
     // a crease stands off it and the crowding where creases meet, short of moving a surface a fraction of a cell the
     // lattice resolves.
     private const float WeldCells = 0.15f;
-    // The cosine of the most a quad that survives a weld may turn (Weld): thirty degrees.
+    // The cosine of the most a quad that survives a weld may turn (Weld): fifteen degrees.
     private const float WeldTurnCosine = 0.966f;
 
     /// <summary>Selects each quad's outward-facing diagonal from its current vertex positions and normals. Call again
@@ -98,7 +96,7 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
     public SdfContour Finished(Vector3 cell, IAllocationObserver? workspace = null, IAllocator? allocator = null) {
         var welded = Weld(allocator: allocator, distance: (WeldCells * MathF.Min(x: cell.X, y: MathF.Min(x: cell.Y, y: cell.Z))), workspace: workspace);
 
-        welded.SelectDiagonals(allocator: allocator, workspace: workspace);
+        SdfSampledLattice.SelectDiagonals(contour: welded, allocator: allocator, workspace: workspace, welded: !ReferenceEquals(this, welded));
 
         return welded.SplitAtCreases(allocator: allocator, workspace: workspace);
     }
@@ -106,8 +104,8 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
     /// <paramref name="distance"/> welded into one vertex, shortest first: the vertices of neighbouring cells that the
     /// lattice cannot tell apart, as where a row of cells beside a crease places its vertices a few hundredths of a cell
     /// off the crease's own row, or where several cells crowd the point two creases meet. The vertex a crossing pins to a
-    /// crease (<see cref="Features"/>, not <see cref="Beside"/>) keeps its place and takes the other; two of one kind meet
-    /// at their midpoint. A quad the weld closes to a triangle stays one, and a quad it closes to fewer corners goes. A
+    /// crease (<see cref="Features"/>) or on a closing line (<see cref="Beside"/>) keeps its place and takes the other.
+    /// Two of one kind meet at their midpoint. A quad the weld closes to a triangle stays one, and a quad it closes to fewer corners goes. A
     /// weld is refused where it would join two quad corners that do not share an edge, join two vertices with a
     /// neighbour that no triangle between them holds (the link condition, which keeps the surface manifold), or turn a
     /// quad that faces out along its lattice edge (<see cref="SdfContourFacing.Splits"/>) so that neither split
@@ -216,7 +214,7 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
 
             return (SdfContourFacing.Splits(axis: QuadAxes.Span[quad], patches: patches.GetSpan(), positions: positions.GetSpan(), quad: corners) is not (false, false));
         }
-        int Rank(int vertex) => ((features[vertex] && (beside[vertex] == 0)) ? 2 : (features[vertex] ? 1 : 0));
+        int Rank(int vertex) => ((beside[vertex] == ClosingGap) || (features[vertex] && (beside[vertex] == 0))) ? 2 : (features[vertex] ? 1 : 0);
         // A quad's area normal about its corners as the welds so far place them (Newell's sum), zero for one closed to
         // fewer than three corners.
         Vector3 Facing(int quad) {
@@ -238,8 +236,6 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
         foreach (var (_, first, second) in candidates) {
             var (a, b) = (Find(vertex: first), Find(vertex: second));
 
-            // Only a crease's crowding welds: two vertices no crease placed lie on one smooth face or a closed sheet, whose
-            // short edges are the surface's own detail.
             if ((a == b) || !(Vector3.DistanceSquared(value1: At(values: positions, vertex: a), value2: At(values: positions, vertex: b)) < limit)) { continue; }
 
             affected.Clear();
@@ -450,7 +446,8 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
     /// meeting at it rather than as a band of blended normals. Any other vertex gives such a vertex to the corners of the
     /// quads that face more than 25 degrees from its own normal: a vertex on a rounding narrower than its cell carries the
     /// rounding's normal, which the faces beyond it would otherwise blend across a cell. A quad folded against its own
-    /// vertices' normals neither splits nor lends its facing.</summary>
+    /// vertices' normals neither splits nor lends its facing. At a closing line the lattice can establish which way
+    /// the face points because the shared vertex represents both walls.</summary>
     /// <param name="workspace">The workspace owner charged for the split's native scratch, or null for unmetered work.</param>
     /// <returns>The contour with the split vertices appended and its quads renumbered to them; this contour when nothing
     /// splits.</returns>
@@ -508,9 +505,22 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
             var outward = (((At(values: normals.Span, vertex: quads.Span[(4 * quad)]) + At(values: normals.Span, vertex: quads.Span[((4 * quad) + 1)])) +
                 At(values: normals.Span, vertex: quads.Span[((4 * quad) + 2)])) + At(values: normals.Span, vertex: quads.Span[((4 * quad) + 3)]));
 
-            // A quad folded against its own vertices' normals has no facing to shade by: it keeps their normals and
-            // lends its facing to no split.
-            facings[quad] = ((Vector3.Dot(vector1: facing, vector2: outward) > 0f) ? facing : Vector3.Zero);
+            var facesOut = (Vector3.Dot(vector1: facing, vector2: outward) > 0f);
+
+            if (!facesOut && HasBeside && (quad < axisList.Length)) {
+                var corners = quads.Span.Slice(start: (4 * quad), length: 4);
+
+                foreach (var vertex in corners) {
+                    if (Beside.Span[vertex] != ClosingGap) { continue; }
+
+                    // A closing-line vertex represents both walls. Use the lattice orientation to decide whether
+                    // a face that meets it can supply a shading normal for its side of the line.
+                    facesOut = SdfContourFacing.Splits(axis: axisList[quad], patches: Patches.Span, positions: positions.Span, quad: corners).First;
+                    break;
+                }
+            }
+
+            facings[quad] = (facesOut ? facing : Vector3.Zero);
         }
 
         // The quads around each vertex, as compressed rows.
@@ -1190,21 +1200,12 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         // Crossed cells holding more than one surface patch. A cell whose outside corners disagree on the material is not
         // refined for that: the material cut (SdfMeshMaterialCut) searches each boundary on the mesh's own edges, and fine
         // cells along a concave seam between two materials merge into collinear vertices whose quads fold.
+        var coarseLattice = new Lattice(owner: this);
+
         for (var z = 0; (z < cellsZ); z++) {
             for (var y = 0; (y < cellsY); y++) {
                 for (var x = 0; (x < cellsX); x++) {
-                    var mask = 0;
-
-                    for (var offset = 0; (offset < 8); offset++) {
-                        if (Values[Index(x: (x + (offset & 1)), y: (y + ((offset >> 1) & 1)), z: (z + ((offset >> 2) & 1)))] < 0f) {
-                            mask |= (1 << offset);
-                        }
-                    }
-
-                    if ((mask == 0) || (mask == 0xFF)) {
-                        continue;
-                    }
-                    if (SdfDualContouring.PatchesOf(mask: mask) > 1) {
+                    if (SdfDualContouring.PatchesAt(grid: coarseLattice, x: x, y: y, z: z) > 1) {
                         measured[CellIndex(x: x, y: y, z: z)] = true;
                         any = true;
                     }
@@ -3300,7 +3301,8 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     /// cells' fine signs, vertex placement, piece merging, the facing tests and the diagonal choice), asked before each, or
     /// <see langword="null"/> to ask whether the runtime's thread pool has work queued (<see cref="PoolFork.Idle"/>); the
     /// surface is the same whatever it answers.</param>
-    public SdfContour Contour(RentedScope? products = null, Func<bool>? helpersIdle = null) {
+    /// <param name="diagnostic">An optional map to receive the surface of the air this contour closes.</param>
+    public SdfContour Contour(RentedScope? products = null, Func<bool>? helpersIdle = null, SdfRefinementMap? diagnostic = null) {
         PrepareCrossings(helpersIdle: helpersIdle);
         var surface = ((m_factor > 1)
             ? SdfDualContouring.ExtractRefined(helpersIdle: helpersIdle, products: products, grid: new Lattice(owner: this))
@@ -3316,7 +3318,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         var quads = surface.Quads;
         var axes = surface.QuadAxes;
 
-        (quads, materials, axes) = WithoutSpecks(products: products, axes: axes, materials: materials, positions: positions, quads: quads);
+        (quads, materials, axes) = WithoutSpecks(products: products, axes: axes, materials: materials, positions: positions, quads: quads, diagnostic: diagnostic);
 
         var contour = new SdfContour(
             Normals: normals,
@@ -3340,7 +3342,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     // The fewest quads one partition of SelectDiagonals' first pass holds, so a small contour runs as one partition.
     private const int LeastDiagonalRun = 4096;
 
-    internal static void SelectDiagonals(SdfContour contour, IAllocationObserver? workspace = null, IAllocator? allocator = null, Func<bool>? helpersIdle = null) {
+    internal static void SelectDiagonals(SdfContour contour, IAllocationObserver? workspace = null, IAllocator? allocator = null, Func<bool>? helpersIdle = null, bool welded = false) {
         var quads = contour.Quads;
 
         // A quad's split reads only the vertices and writes only its own four slots, so the quads split in runs on other
@@ -3363,35 +3365,69 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         });
 
         // A merged vertex stands for several cells, so two quads can hold one pair of vertices as opposite corners; split
-        // along that pair both, they make an edge four triangles hold. The later quad takes its other diagonal where that
-        // split faces out too. Only a vertex no crossing pins (SdfContour.Solved, which every merged vertex is) can be
-        // such a corner.
+        // along that pair both, they make an edge four triangles hold. Welds can also create shared diagonals, including
+        // on vertices the field check never moved. Before welding, only a merged vertex can be such a corner.
+        // After welding either quad can yield its diagonal. The alternate must face out and take no edge reserved
+        // by a side or another quad's preferred split, including a quad the pass has yet to visit.
         var solved = contour.Solved;
-        OwnedLongMap<byte>? taken = null;
+        OwnedLongMap<int>? taken = null;
+        OwnedLongMap<byte>? reserved = null;
         var claimants = 0;
+
+        static long Edge(int a, int b) => PackedIntPair.Pack(high: Math.Min(a, b), low: Math.Max(a, b));
 
         // The set holds at most one entry per quad that can claim a diagonal, so it is sized once, not grown by doubling.
         for (var quad = 0; (quad < contour.QuadCount); quad++) {
             var at = (4 * quad);
             var (a, c, d) = (quads.Span[at], quads.Span[(at + 2)], quads.Span[(at + 3)]);
 
-            if ((c != d) && (((a < solved.Length) && solved.Span[a]) || ((c < solved.Length) && solved.Span[c]))) { claimants++; }
+            if ((c != d) && (welded || ((a < solved.Length) && solved.Span[a]) || ((c < solved.Length) && solved.Span[c]))) { claimants++; }
+        }
+        bool Switch(int quad, OwnedLongMap<int> claims) {
+            var at = (4 * quad);
+            var corners = quads.Span.Slice(start: at, length: 4);
+            var alternate = Edge(corners[1], corners[3]);
+
+            if ((quad < contour.QuadAxes.Length) && !SdfContourFacing.Splits(axis: contour.QuadAxes.Span[quad], patches: contour.Patches.Span, positions: contour.Positions.Span, quad: corners).Second) { return false; }
+            if (welded ? !Reserve(alternate) : !claims.TryAdd(key: alternate, value: quad)) { return false; }
+
+            (corners[0], corners[1], corners[2], corners[3]) = (corners[1], corners[2], corners[3], corners[0]);
+            return true;
+        }
+        bool Reserve(long edge) {
+            if (reserved is null) {
+                reserved = new OwnedLongMap<byte>(allocator: allocator, capacity: (3 * contour.QuadCount), observer: workspace);
+
+                for (var start = 0; (start < quads.Length); start += 4) {
+                    var polygon = quads.Span.Slice(start: start, length: 4);
+
+                    for (var corner = 0; (corner < 4); corner++) {
+                        _ = reserved.TryAdd(key: Edge(polygon[corner], polygon[((corner + 1) & 3)]), value: 0);
+                    }
+                    if (polygon[2] != polygon[3]) { _ = reserved.TryAdd(key: Edge(polygon[0], polygon[2]), value: 0); }
+                }
+            }
+
+            return reserved.TryAdd(key: edge, value: 0);
         }
         try {
             for (var quad = 0; (quad < contour.QuadCount); quad++) {
                 var at = (4 * quad);
-                var (a, b, c, d) = (quads.Span[at], quads.Span[(at + 1)], quads.Span[(at + 2)], quads.Span[(at + 3)]);
+                var (a, c, d) = (quads.Span[at], quads.Span[(at + 2)], quads.Span[(at + 3)]);
 
-                if ((c == d) || !(((a < solved.Length) && solved.Span[a]) || ((c < solved.Length) && solved.Span[c]))) { continue; }
-                taken ??= new OwnedLongMap<byte>(allocator: allocator, capacity: (claimants + (claimants >> 2)), observer: workspace);
-                if (taken.TryAdd(key: PackedIntPair.Pack(high: Math.Min(val1: a, val2: c), low: Math.Max(val1: a, val2: c)), value: 0)) { continue; }
-                if ((quad < contour.QuadAxes.Length) && !SdfContourFacing.Splits(axis: contour.QuadAxes.Span[quad], patches: contour.Patches.Span, positions: contour.Positions.Span, quad: quads.Span.Slice(length: 4, start: at)).Second) { continue; }
-                if (taken.TryAdd(key: PackedIntPair.Pack(high: Math.Min(val1: b, val2: d), low: Math.Max(val1: b, val2: d)), value: 0)) {
-                    (quads.Span[at], quads.Span[(at + 1)], quads.Span[(at + 2)], quads.Span[(at + 3)]) = (b, c, d, a);
+                if ((c == d) || !(welded || ((a < solved.Length) && solved.Span[a]) || ((c < solved.Length) && solved.Span[c]))) { continue; }
+                taken ??= new OwnedLongMap<int>(allocator: allocator, capacity: (claimants + (claimants >> 2)), observer: workspace);
+                var edge = Edge(a, c);
+
+                if (!taken.TryGetValue(key: edge, value: out var prior)) {
+                    taken.Add(key: edge, value: quad);
+                } else if (!Switch(quad, taken) && welded && Switch(prior, taken)) {
+                    taken.Set(key: edge, value: quad);
                 }
             }
         } finally {
             taken?.Dispose();
+            reserved?.Dispose();
         }
     }
 
@@ -3500,7 +3536,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     // Drops the specks a sheet thinner than the finest cell leaves where it thins to a knife edge (the top of a shell cut
     // where its inside meets its outside): pieces of the surface apart from the rest, each smaller than two lattice cells
     // across and holding under a hundredth of the largest piece's quads. A whole surface that small, a part's own, stays.
-    private (Memory<int> Quads, Memory<int> Materials, Memory<sbyte> Axes) WithoutSpecks(Memory<int> quads, Memory<int> materials, Memory<sbyte> axes, Memory<float> positions, RentedScope? products) {
+    private (Memory<int> Quads, Memory<int> Materials, Memory<sbyte> Axes) WithoutSpecks(Memory<int> quads, Memory<int> materials, Memory<sbyte> axes, Memory<float> positions, RentedScope? products, SdfRefinementMap? diagnostic) {
         var quadCount = materials.Length;
         var vertexCount = (positions.Length / 3);
         using var pieceSets = new DisjointSet(count: vertexCount, owner: m_observer);
@@ -3548,12 +3584,33 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
             return (quads, materials, axes);
         }
 
+        // A hole's faces point into enclosed air, so its signed volume is negative. Keep diagnostic evidence only for
+        // those discarded pieces. A dropped island of solid must still count as missing in the audit.
+        var volumes = (diagnostic is null) ? null : new Dictionary<int, double>(specks.Count);
+        var removed = (diagnostic is null) ? null : new List<(int Root, Vector3 A, Vector3 B, Vector3 C, Vector3 D)>();
+
         using var keptQuads = new OwnedBuffer<int>(m_allocator, m_observer, capacity: quads.Length);
         using var keptMaterials = new OwnedBuffer<int>(m_allocator, m_observer, capacity: quadCount);
         using var keptAxes = new OwnedBuffer<sbyte>(m_allocator, m_observer, capacity: quadCount);
 
         for (var quad = 0; (quad < quadCount); quad++) {
-            if (specks.TryGetValue(key: Root(vertex: quads.Span[(4 * quad)]), value: out _)) { continue; }
+            var at = (4 * quad);
+            var root = Root(vertex: quads.Span[at]);
+
+            if (specks.TryGetValue(key: root, value: out _)) {
+                if (removed is not null && volumes is not null) {
+                    var a = SdfContour.At(values: positions.Span, vertex: quads.Span[at]);
+                    var b = SdfContour.At(values: positions.Span, vertex: quads.Span[(at + 1)]);
+                    var c = SdfContour.At(values: positions.Span, vertex: quads.Span[(at + 2)]);
+                    var d = SdfContour.At(values: positions.Span, vertex: quads.Span[(at + 3)]);
+                    var origin = pieces[pieceOf.NumberOf(root)].Low;
+                    var volume = Vector3.Dot(a - origin, Vector3.Cross(b - origin, c - origin) + Vector3.Cross(c - origin, d - origin));
+
+                    volumes[root] = (volumes.GetValueOrDefault(root) + volume);
+                    removed.Add((root, a, b, c, d));
+                }
+                continue;
+            }
             for (var corner = 0; (corner < 4); corner++) {
                 keptQuads.Add(item: quads.Span[((4 * quad) + corner)]);
             }
@@ -3561,6 +3618,22 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
             keptAxes.Add(item: axes.Span[quad]);
         }
 
+        if (diagnostic is not null && removed is not null && volumes is not null) {
+            var air = new List<Vector3>();
+
+            foreach (var (root, a, b, c, d) in removed) {
+                if (volumes[root] >= 0.0) { continue; }
+                air.Add(a);
+                air.Add(b);
+                air.Add(c);
+                if (c != d) {
+                    air.Add(a);
+                    air.Add(c);
+                    air.Add(d);
+                }
+            }
+            diagnostic.ClosedAir = air.ToArray();
+        }
         return (RentedScope.Copy<int>(products, keptQuads.GetSpan()), RentedScope.Copy<int>(products, keptMaterials.GetSpan()), RentedScope.Copy<sbyte>(products, keptAxes.GetSpan()));
     }
     private int Index(int x, int y, int z) => BoxCells3.Flatten(x: x, y: y, z: z, width: m_samplesX, height: m_samplesY);

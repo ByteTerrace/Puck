@@ -370,9 +370,9 @@ placements {
 
 ### State declarations
 
-`state.world` is authored either as today's array (`world [ {...}, {...} ]`) or as a declaration block
-(`world { ... }`), never both authoring the same section twice — the second authoring of `world` (either form)
-is PUCK050. Only `state.world` accepts declarations; `state.body`/`state.identity` are unrelated per-participant
+`state.world` is authored as an array (`world [ {...}, {...} ]`) or as a declaration block (`world { ... }`), and
+every writing of it composes, either form beside the other (a template's array beside the document's block): their
+rows append in order, and a row name declared twice across them is PUCK051. Only `state.world` accepts declarations; `state.body`/`state.identity` are unrelated per-participant
 slot lanes, and `table`/`slot`/`pile`/`grid` anywhere else in the document (including `state.body`/`state.identity`)
 is PUCK049. Inside the block, five statements are admitted — `table`, `slot`, `pile`, `grid` and `row`, each a row
 of [the construct table](../../docs/reference/world-vocabulary.md), which carries every modifier each one takes.
@@ -498,8 +498,7 @@ shape is core, though every one of these particular messages is raised by the wo
 |---|---|
 | PUCK005 | An unrecognized `Kind` (`UnknownKindAnnotation`, shared with the rest of the language). |
 | PUCK049 | `table`/`slot`/`pile`/`grid` outside `state.world`. |
-| PUCK050 | `state.world` authored more than once (array + block, block + block, or array + array). |
-| PUCK051 | A duplicate row name in one `state.world`, or a duplicate cell key in one table/grid. |
+| PUCK051 | A duplicate row name across the writings of one `state.world` (array form and declaration blocks alike), or a duplicate cell key in one table/grid. |
 | PUCK052 | A row name or cell/token key carrying the reserved `$` prefix. |
 | PUCK113 | A declared name carrying `$` past its first character or `~` anywhere — the [generated-name](../../docs/reference/dsl.md#generated-names) spellings — or a world or source file name carrying `~`. Raised once the document lowers, for every declaration the name registry lists, every row `id`, every declared cell key and every reference or destination `name` the compiler did not generate itself, and where a rule scope, `stabilize` group or `workflow` names what it holds. |
 | PUCK115 | An `enum` member spelled like a `let` or a module parameter in the same scope, or a bare read of a member two enums declare (`Rook` in both `Piece` and `Tower`). A bare member reads as its ordinal, so it cannot keep a second meaning; rename one, or read the member qualified by its enum's name. A member of an enum the basis declares is refused at the `basis` line. |

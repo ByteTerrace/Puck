@@ -3,10 +3,10 @@
 // station (../game-stations.puck): the twelve play one set of rules, each with its own state, piece bodies, topology and
 // search job, and a move at one station never restarts another's search (a search job judges its own station's bindings
 // alone, and restarts only when a row they read changes). Every station's computer plays both sides from its own opening
-// (chess-station.puck's `autoplay`), so all twelve lift pieces, settle and judge continuously,
-// 384 rigid piece bodies in all; a game that stops passing turns (a draw limit, a mate) is set up afresh, every body
-// standing on its starting square again. The stations open in four groups of three, eight ticks apart, so the worst tick
-// sees three stations changing together.
+// (../../games/chess-station.puck's `autoplay`), so all twelve lift pieces, settle and judge continuously, 384 rigid
+// piece bodies in all; a game that stops passing turns (a draw limit, a mate) is set up afresh, every body standing on
+// its starting square again. The stations open in four groups of three, eight ticks apart, so the worst tick sees three
+// stations changing together.
 //
 // Boot it with `--world worlds/debug/labs/board-games-stress.puck`; the seat starts at the first station's near chair.
 // What to read while it plays: `world.budget.rules --spent` (the sheet's total against the tick's ceiling and the top
@@ -36,7 +36,7 @@ metadata {
 let stressColumns = 4
 let stressRows = 3
 let stressSpacing = 4
-let stressStations = map(range(0, 12), index => {
+let stressStations = map(range(0, stressColumns * stressRows), index => {
   id: $"s{index}"
   at [
     (index % stressColumns - (stressColumns - 1) / 2) * stressSpacing,
@@ -68,7 +68,7 @@ let stressOpenings = [
   [8, 24]
 ]
 
-gameStationRoom(stations: stressStations, autoplay: map(range(0, 12), index => stressAutoplay(index)))
+gameStationRoom(stations: stressStations, autoplay: map(range(0, length(stressStations)), stressAutoplay))
 
 state {
   // The chess game's vocabularies (../game-stations.puck's header).
@@ -95,7 +95,6 @@ state {
     Black
   }
 }
-
 
 render {
   farDistance: 200

@@ -224,15 +224,26 @@ internal sealed class WorldShadeLowering {
             return null;
         }
     });
-    // A program already in its document form (`{ name, outputs: [...] }`, as a decompiled document writes it): admitted as written.
-    private static JsonNode? TryAdmittedSpatial(ExpressionNode expression, DocumentScope scope) {
-        if ((expression is not ObjectExpressionNode written) || !written.Properties.Any(predicate: static p => (p.Name == "outputs"))) { return null; }
-        var value = DocumentLowering.EvaluateValue(expression, scope);
+    /// <summary>Admits a placement's spatial program already lowered in its document form (<c>name</c> and
+    /// <c>outputs</c>, as a decompiled document writes it, in block or value spelling), as written.</summary>
+    /// <param name="value">The lowered document form.</param>
+    /// <param name="scope">The scope it was lowered in.</param>
+    /// <param name="span">The source span a refusal is reported at.</param>
+    /// <returns>The definition's JSON, or <see langword="null"/> after reporting a diagnostic.</returns>
+    public static JsonNode? AdmitSpatial(JsonNode? value, DocumentScope scope, SourceSpan span) =>
+        SpatialProgram(scope: scope, span: span, lower: _ => Admitted(value: value));
+    // A spatial program's document form (`{ name, outputs: [...] }`) is a member a source names `outputs`, which no output is.
+    internal static bool IsDocumentForm(IEnumerable<string> members) => members.Contains(value: "outputs", comparer: StringComparer.Ordinal);
+    private static JsonNode? TryAdmittedSpatial(ExpressionNode expression, DocumentScope scope) =>
+        (((expression is ObjectExpressionNode written) && IsDocumentForm(members: written.Properties.Select(selector: static p => p.Name)))
+            ? Admitted(value: DocumentLowering.EvaluateValue(expression, scope))
+            : null);
+    private static JsonNode Admitted(JsonNode? value) {
         var definition = value.Deserialize(jsonTypeInfo: WorldJsonContext.Default.SdfSpatialDefinition)
             ?? throw new SdfShadeException(code: "PUCK127", message: "A spatial program written as data needs a name and outputs.");
 
         _ = SdfSpatialProgram.Of(definition: definition);
-        return value;
+        return value!;
     }
     // A program value: a binding of one, a function returning one, a record of outputs, or a scalar standing for the density.
     private void SpatialRoot(ExpressionNode expression, DocumentScope scope) {

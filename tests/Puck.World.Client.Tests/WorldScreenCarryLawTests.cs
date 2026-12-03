@@ -112,7 +112,6 @@ public sealed class WorldScreenCarryLawTests {
             Entries: new[] { new EntitySnapshot(
                 Active: true,
                 BodyColor: Vector3.One,
-
                 Continuity: EntityContinuity.Continuous,
                 Facts: Physics.Motion.BodyFacts.Grounded,
                 Generation: 1,
@@ -175,7 +174,6 @@ public sealed class WorldScreenCarryLawTests {
         pool.Emit(
             builder: builder,
             colors: new WorldBakedColors(mirror: client.StateMirror),
-
             screens: heldWorld.Screens,
             slotBase: 0
         );
@@ -330,7 +328,6 @@ public sealed class WorldScreenCarryLawTests {
                     Entries: ((EntitySnapshot[])[new EntitySnapshot(
                         Active: true,
                         BodyColor: Vector3.One,
-
                         Continuity: EntityContinuity.Continuous,
                         Generation: 1,
                         Index: 0,

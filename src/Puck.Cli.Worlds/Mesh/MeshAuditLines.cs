@@ -17,7 +17,8 @@ public static partial class MeshAuditLines {
     /// <param name="NonManifoldEdges">The non-manifold edges.</param>
     /// <param name="Crossings">The field's surface crossings sampled.</param>
     /// <param name="Uncovered">The crossings no triangle covers.</param>
-    public readonly record struct Topology(int Folds, int Flipped, int Slivers, int OpenEdges, int NonManifoldEdges, int Crossings, int Uncovered);
+    /// <param name="Closed">The crossings covered only by the bake's discarded air surfaces.</param>
+    public readonly record struct Topology(int Folds, int Flipped, int Slivers, int OpenEdges, int NonManifoldEdges, int Crossings, int Uncovered, int Closed);
 
     /// <summary>Returns a group's label: the scene's label, the prototype it is an instance of where the scene names
     /// one, its keys as the bake's log lines and <c>world.residency groups</c> print them
@@ -75,7 +76,7 @@ public static partial class MeshAuditLines {
     public static string TopologyLine(SdfMeshAuditReport report) {
         ArgumentNullException.ThrowIfNull(argument: report);
 
-        return string.Create(provider: CultureInfo.InvariantCulture, handler: $"  topology: {report.Folds} folds ({report.CreaseFolds} on the field's creases), {report.Flipped} flipped, {report.Slivers} slivers, {report.OpenEdges} open edges, {report.NonManifoldEdges} non-manifold edges; surface: {report.Crossings} crossings, {report.MissingCrossings} uncovered");
+        return string.Create(provider: CultureInfo.InvariantCulture, handler: $"  topology: {report.Folds} folds ({report.CreaseFolds} on the field's creases), {report.Flipped} flipped, {report.Slivers} slivers, {report.OpenEdges} open edges, {report.NonManifoldEdges} non-manifold edges; surface: {report.Crossings} crossings, {report.MissingCrossings} uncovered, {report.ClosedCrossings} closed");
     }
 
     /// <summary>Returns a mesh's levels line, without its line end: the triangles each level draws, its pieces' summed, and
@@ -168,6 +169,7 @@ public static partial class MeshAuditLines {
         if (TopologyPattern().Match(input: line) is { Success: true } match) {
             topology = new Topology(
                 Crossings: Count(match: match, name: "crossings"),
+                Closed: Count(match: match, name: "closed"),
                 Flipped: Count(match: match, name: "flipped"),
                 Folds: Count(match: match, name: "folds"),
                 NonManifoldEdges: Count(match: match, name: "nonmanifold"),
@@ -186,6 +188,6 @@ public static partial class MeshAuditLines {
 
     [GeneratedRegex(pattern: @"^group \d+ .*\bprototype=(?<prototype>\S+) .*: \d+ triangles, .*\bscore (?<score>\d+(?:\.\d+)?)", options: RegexOptions.CultureInvariant)]
     private static partial Regex HeadingPattern();
-    [GeneratedRegex(pattern: @"^  topology: (?<folds>\d+) folds(?: \(\d+ on the field's creases\))?, (?<flipped>\d+) flipped, (?<slivers>\d+) slivers, (?<open>\d+) open edges, (?<nonmanifold>\d+) non-manifold edges; surface: (?<crossings>\d+) crossings, (?<uncovered>\d+) uncovered", options: RegexOptions.CultureInvariant)]
+    [GeneratedRegex(pattern: @"^  topology: (?<folds>\d+) folds(?: \(\d+ on the field's creases\))?, (?<flipped>\d+) flipped, (?<slivers>\d+) slivers, (?<open>\d+) open edges, (?<nonmanifold>\d+) non-manifold edges; surface: (?<crossings>\d+) crossings, (?<uncovered>\d+) uncovered, (?<closed>\d+) closed", options: RegexOptions.CultureInvariant)]
     private static partial Regex TopologyPattern();
 }

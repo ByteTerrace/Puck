@@ -1291,9 +1291,11 @@ template shellPrototypes(frame, has) {
             z1: well.z1
           )
         }
+        // Carry both side fascias across the bridge fascia's end faces. The three pieces then join across faces all
+        // the way down, including below the slab.
         boundsBox(
           label: "fascia-south",
-          x0: naveWest,
+          x0: (naveWest - 0.2),
           x1: galleryEast,
           y0: ((galleryStorey * k) - shellFascia),
           y1: galleryFloor[k],
@@ -1303,7 +1305,7 @@ template shellPrototypes(frame, has) {
         )
         boundsBox(
           label: "fascia-north",
-          x0: naveWest,
+          x0: (naveWest - 0.2),
           x1: galleryEast,
           y0: ((galleryStorey * k) - shellFascia),
           y1: galleryFloor[k],

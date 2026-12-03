@@ -9,8 +9,8 @@
 //   rules     its authored behaviour (`companion`): what it notices, where a guide sends it, how it glows. They
 //             project everything into the owner's sense row, `companionSense<owner>`, every tick.
 //   driver    the pinned addon (addons/companion.wat) that flies the body: following its owner along their route,
-//             idling, evading, and flying to the guide point when one is set, facing the way it flies. It reads only the sense row and the two
-//             poses its grants name, so the same driver serves every world and every owner.
+//             idling, evading, and flying to the guide point when one is set, facing the way it flies. It reads only
+//             the sense row and the two poses its grants name, so the same driver serves every world and every owner.
 //
 // The guide is the companion's priority input: a point, a body or a place (a place is its point), with a mode.
 // Quests, lock-on and a player's marks write it (quests.puck's `companionQuest`, lockon.puck's `companionLock`, marks.puck's
@@ -173,7 +173,11 @@ template companionDesign(population, interests = [], threatSeconds = 0.6s) {
     world [
       // A swing at the companion: a world point and velocity, in metres and metres a second, armed for
       // `threatSeconds`. A tracked hand writes the same cells the console's `companion.threat` does.
-      { name: "companionThreat", kind: "Fixed", cells: map(["active", "x", "y", "z", "vx", "vy", "vz"], k => { key: k, value: 0 }) }
+      {
+        name: "companionThreat"
+        kind: "Fixed"
+        cells: map(["active", "x", "y", "z", "vx", "vy", "vz"], k => { key: k, value: 0 })
+      }
       { name: "companionThreatUntil", kind: "Int", value: 0 }
       // A sound a companion turns toward: a world point and a loudness, 0 to 1. A world's rule writes it at a cue's
       // edge and `companionSoundUntil` ends it.
@@ -181,11 +185,36 @@ template companionDesign(population, interests = [], threatSeconds = 0.6s) {
       { name: "companionSoundUntil", kind: "Int", value: 0 }
       // The world's interests, one entry per index: `companionInterests` holds each index, and the four rows beside
       // it are keyed alike, so one fold over the indices reads every entry (the senses' `argmin`).
-      { name: "companionInterests", kind: "Int", capacity: maximum(1, length(interests)), cells: map(range(0, length(interests)), i => { key: $"{i}", value: i }) }
-      { name: "companionInterestX", kind: "Fixed", capacity: maximum(1, length(interests)), cells: map(range(0, length(interests)), i => { key: $"{i}", value: interests[i].x }) }
-      { name: "companionInterestY", kind: "Fixed", capacity: maximum(1, length(interests)), cells: map(range(0, length(interests)), i => { key: $"{i}", value: interests[i].y }) }
-      { name: "companionInterestZ", kind: "Fixed", capacity: maximum(1, length(interests)), cells: map(range(0, length(interests)), i => { key: $"{i}", value: interests[i].z }) }
-      { name: "companionInterestKind", kind: "Int", capacity: maximum(1, length(interests)), cells: map(range(0, length(interests)), i => { key: $"{i}", value: interests[i].kind }) }
+      {
+        name: "companionInterests"
+        kind: "Int"
+        capacity: maximum(1, length(interests))
+        cells: map(range(0, length(interests)), i => { key: $"{i}", value: i })
+      }
+      {
+        name: "companionInterestX"
+        kind: "Fixed"
+        capacity: maximum(1, length(interests))
+        cells: map(range(0, length(interests)), i => { key: $"{i}", value: interests[i].x })
+      }
+      {
+        name: "companionInterestY"
+        kind: "Fixed"
+        capacity: maximum(1, length(interests))
+        cells: map(range(0, length(interests)), i => { key: $"{i}", value: interests[i].y })
+      }
+      {
+        name: "companionInterestZ"
+        kind: "Fixed"
+        capacity: maximum(1, length(interests))
+        cells: map(range(0, length(interests)), i => { key: $"{i}", value: interests[i].z })
+      }
+      {
+        name: "companionInterestKind"
+        kind: "Int"
+        capacity: maximum(1, length(interests))
+        cells: map(range(0, length(interests)), i => { key: $"{i}", value: interests[i].kind })
+      }
       // Every population slot a neighbour may hold; `nearest` skips inactive bodies and the asking body itself.
       { name: "companionBodies", kind: "Int", cells: map(range(0, population), i => { key: $"{i}", value: 1 }) }
     ]
@@ -247,7 +276,12 @@ template companionDesign(population, interests = [], threatSeconds = 0.6s) {
     {
       name: "companion.ping"
       help: "Mark a world point briefly: the owner's companion hovers and pulses over it until the ping lapses."
-      parameters [{ name: "owner", kind: Number }, { name: "x", kind: Number }, { name: "y", kind: Number }, { name: "z", kind: Number }]
+      parameters [
+        { name: "owner", kind: Number }
+        { name: "x", kind: Number }
+        { name: "y", kind: Number }
+        { name: "z", kind: Number }
+      ]
       lines [
         "world.state.cell.set companionGuide{owner} x {x}", "world.state.cell.set companionGuide{owner} y {y}"
         "world.state.cell.set companionGuide{owner} z {z}", "world.state.cell.set companionGuiding{owner} body -1"
@@ -259,7 +293,9 @@ template companionDesign(population, interests = [], threatSeconds = 0.6s) {
       name: "companion.guide.clear"
       help: "Clear an owner's companion guide, returning it to its owner and its curiosity."
       parameters [{ name: "owner", kind: Number }]
-      lines ["world.state.cell.set companionGuiding{owner} ping 0", "world.state.cell.set companionGuiding{owner} mode 0"]
+      lines [
+        "world.state.cell.set companionGuiding{owner} ping 0", "world.state.cell.set companionGuiding{owner} mode 0"
+      ]
     }
   ]
 }
@@ -319,19 +355,29 @@ template companion(owner, slot, position, attention = 4, lead = 3, ping = 6s, ro
 
   state {
     world [
-      { name: $"companionSense{owner}", kind: "Fixed", cells: map(companionSenseKeys, k => { key: k, value: ((k == "near") ? -1 : 0) }) }
-      { name: $"companionGlow{owner}", kind: "Fixed", cells: [
-        { key: "level", value: 0.7 }, { key: "phase", value: 0 }, { key: "speed", value: 0 }
-        { key: "x", value: position[0] }, { key: "y", value: position[1] }, { key: "z", value: position[2] }
-      ] }
-      { name: $"companionNeighbour{owner}", kind: "Int", cells: [{ key: "body", value: -1 }] }
+      {
+        name: $"companionSense{owner}"
+        kind: "Fixed"
+        cells: map(companionSenseKeys, k => { key: k, value: ((k == "near") ? -1 : 0) })
+      }
+      {name: $"companionGlow{owner}", kind: "Fixed", cells [
+          { key: "level", value: 0.7 }, { key: "phase", value: 0 }, { key: "speed", value: 0 }
+          { key: "x", value: position[0] }, { key: "y", value: position[1] }, { key: "z", value: position[2] }
+        ]
+      }
+      { name: $"companionNeighbour{owner}", kind: "Int", cells [{ key: "body", value: -1 }] }
       // How far, in metres, its curiosity reaches from its owner's head: `attention` until a rule (an unlock such as
       // `companionSight`) writes another reach.
       { name: $"companionReach{owner}", kind: "Fixed", value: attention }
-      { name: $"companionGuide{owner}", kind: "Fixed", cells: [{ key: "x", value: 0 }, { key: "y", value: 0 }, { key: "z", value: 0 }] }
-      { name: $"companionGuiding{owner}", kind: "Int", cells: [
-        { key: "mode", value: 0 }, { key: "body", value: -1 }, { key: "ping", value: 0 }, { key: "until", value: 0 }
-      ] }
+      {
+        name: $"companionGuide{owner}"
+        kind: "Fixed"
+        cells [{ key: "x", value: 0 }, { key: "y", value: 0 }, { key: "z", value: 0 }]
+      }
+      {name: $"companionGuiding{owner}", kind: "Int", cells [
+          { key: "mode", value: 0 }, { key: "body", value: -1 }, { key: "ping", value: 0 }, { key: "until", value: 0 }
+        ]
+      }
     ]
   }
 
@@ -341,11 +387,18 @@ template companion(owner, slot, position, attention = 4, lead = 3, ping = 6s, ro
     local ox = bodyPosition(body, owner, x)
     local oy = bodyPosition(body, owner, y) + 1.5
     local oz = bodyPosition(body, owner, z)
-    local interest = argmin(companionInterests, i -> (companionInterestX[i] - ox) * (companionInterestX[i] - ox) + (companionInterestY[i] - oy) * (companionInterestY[i] - oy) + (companionInterestZ[i] - oz) * (companionInterestZ[i] - oz)) ?? -1
+    local interest = argmin(
+      companionInterests,
+      i => (companionInterestX[i] - ox) * (companionInterestX[i] - ox) +
+        (companionInterestY[i] - oy) * (companionInterestY[i] - oy) +
+        (companionInterestZ[i] - oz) * (companionInterestZ[i] - oz)
+    ) ?? -1
     local dx = companionInterestX[interest] - ox
     local dy = companionInterestY[interest] - oy
     local dz = companionInterestZ[interest] - oz
-    local noticed = (interest >= 0) and ((dx * dx + dy * dy + dz * dz) < ($"companionReach{owner}" * $"companionReach{owner}"))
+    local noticed = (
+      (interest >= 0) and ((dx * dx + dy * dy + dz * dz) < ($"companionReach{owner}" * $"companionReach{owner}"))
+    )
     when 1
     mode: Level
     $"companionSense{owner}"["active"] = companionThreat.active
@@ -405,7 +458,9 @@ template companion(owner, slot, position, attention = 4, lead = 3, ping = 6s, ro
     local guiding = $"companionGuiding{owner}"["mode"]
     local onBody = $"companionGuiding{owner}"["body"] >= 0
     local tx = onBody ? bodyPosition(cell, $"companionGuiding{owner}", body, x) : $"companionGuide{owner}"["x"]
-    local ty = onBody ? (bodyPosition(cell, $"companionGuiding{owner}", body, y) + 2.1) : ($"companionGuide{owner}"["y"] + 0.45)
+    local ty = (
+      onBody ? (bodyPosition(cell, $"companionGuiding{owner}", body, y) + 2.1) : ($"companionGuide{owner}"["y"] + 0.45)
+    )
     local tz = onBody ? bodyPosition(cell, $"companionGuiding{owner}", body, z) : $"companionGuide{owner}"["z"]
     local ox = bodyPosition(body, owner, x)
     local oz = bodyPosition(body, owner, z)
@@ -454,7 +509,9 @@ template companion(owner, slot, position, attention = 4, lead = 3, ping = 6s, ro
     if $"companionGlow{owner}"["phase"] >= 1 {
       $"companionGlow{owner}"["phase"] -= 1
     }
-    $"companionGlow{owner}"["level"] = 0.5 + pace * 0.2 + $"companionGlow{owner}"["phase"] * (1 - $"companionGlow{owner}"["phase"]) * (1 + marking * 3)
+    $"companionGlow{owner}"["level"] = (
+      0.5 + pace * 0.2 + $"companionGlow{owner}"["phase"] * (1 - $"companionGlow{owner}"["phase"]) * (1 + marking * 3)
+    )
     $"companionGlow{owner}"["speed"] = pace
     $"companionGlow{owner}"["x"] = cx
     $"companionGlow{owner}"["y"] = cy
@@ -533,7 +590,8 @@ template companionGadgets() {
 // `flashlight-lit`, so a world importing this imports flashlight.puck) under its body at `carry`, in its own frame, and
 // faces the point `ahead` metres before its owner, so the beam falls on the ground its owner is about to cross. Facing
 // is the walk program's (motion.puck's `faceAt`), which outranks the driver's own facing along its flight: its flight
-// goes on in world axes wherever it faces, and its driver never learns of the torch. `slot` is the companion's population slot, as `companion` names it.
+// goes on in world axes wherever it faces, and its driver never learns of the torch. `slot` is the companion's
+// population slot, as `companion` names it.
 template companionTorch(owner, slot, carry = [0, -0.05, -0.1], ahead = 4) {
   state {
     world [
@@ -581,7 +639,9 @@ template companionTorch(owner, slot, carry = [0, -0.05, -0.1], ahead = 4) {
 // `eyeOffset` is its eye in the companion's frame, `aim` the offset from its owner's root it aims at, `fov` its vertical
 // field of view in radians, and `response` the `dynamics` row its boom eases on (camera.puck's `cameraOperatorResponse`
 // authors `camera-operator`; null holds it rigid). `slot` is the companion's population slot, as `companion` names it.
-template companionCamera(owner, slot, name = null, carry = [0, 0.255, 0], eyeOffset = [0, 0.255, -0.04], aim = [0, 1.2, 0], fov = 1.0, response = "camera-operator") {
+template companionCamera(owner, slot, name = null, carry = [0, 0.255, 0], eyeOffset = [0, 0.255, -0.04], aim = [
+  0, 1.2, 0
+], fov = 1.0, response = "camera-operator") {
   placements {
     placement $"companion{owner}-camera" {
       prototype: "companion-camera-pod"

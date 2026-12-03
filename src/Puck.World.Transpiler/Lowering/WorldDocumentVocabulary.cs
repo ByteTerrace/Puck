@@ -79,11 +79,14 @@ public sealed class WorldDocumentVocabulary(WorldConstructTable? constructs = nu
     );
     /// <inheritdoc />
     public bool TryLowerValue(ExpressionNode expression, DocumentScope scope, string? fieldKey, out System.Text.Json.Nodes.JsonNode? value) {
-        if (fieldKey == "shade") {
+        // A program member held null clears what a basis brings, as any member held null does, so it is no program to lower.
+        var held = (expression is LiteralExpressionNode { Value: null });
+
+        if ((fieldKey == "shade") && !held) {
             value = WorldShadeLowering.Lower(expression: expression, scope: scope);
             return true;
         }
-        if ((DocumentLowering.MemberContext(scope: scope) is Type spatialType) && (spatialType == typeof(Puck.SignedDistance.SdfSpatialDefinition))) {
+        if (!held && (DocumentLowering.MemberContext(scope: scope) is Type spatialType) && (spatialType == typeof(Puck.SignedDistance.SdfSpatialDefinition))) {
             value = WorldShadeLowering.LowerSpatial(expression: expression, scope: scope);
             return true;
         }

@@ -48,7 +48,6 @@ public sealed class InPlaceCarryPresentationLawTests {
         Entries: new[] { new EntitySnapshot(
             Active: true,
             BodyColor: Vector3.One,
-
             Continuity: continuity,
             Generation: 1,
             Index: 0,

@@ -120,11 +120,18 @@ function dashAction(speed = 14, duration = 0.2, cooldown = 0.8) = noAction with 
 // Move to a destination proven by the body's contact field. The path bends toward its swept
 // clearance point by via. Shape, duration, arrival speed and grip are properties of this action.
 function contactTravel(query, seconds, curve) = timedMove(
-  right: 0, forward: 0, yawDegrees: 0, durationSeconds: seconds, curve: curve, exclusive: true, contact: query
+  right: 0,
+  forward: 0,
+  yawDegrees: 0,
+  durationSeconds: seconds,
+  curve: curve,
+  exclusive: true,
+  contact: query
 )
 function supportTravel(direction, height, depth, reach, carry, seconds, curve) = contactTravel(
   { sample: Support, direction: direction, height: height, depth: depth, reach: reach, carry: carry, via: 0.5 },
-  seconds, curve
+  seconds,
+  curve
 )
 
 // Mantle: on any surface, with no grip needed, a body driven into a ledge pulls itself up over it. In the air it takes
@@ -178,8 +185,8 @@ function staminaRestore(rate = 3) = {
 // `driveSeconds`, so brushing one is not a grab; in the air it takes it at once, but not within `airGrabSeconds` of
 // leaving the ground. Stamina is the `stamina` counter, `staminaMax` full: `moveSpend` a second drains while it moves
 // on the face and `restSpend` while it hangs, and a jump on the face is a leap along it that costs `jumpCost` and
-// carries it `jumpSpeed` metres a second for `jumpSeconds`, ending back on the hold. Emptied, the body is `winded`: it lets go, and cannot
-// climb until the wheel has refilled. Letting go starts `climbRest`, `regrabSeconds` long. At the top, where the face
+// carries it `jumpSpeed` metres a second for `jumpSeconds`, ending back on the hold. Emptied, the body is `winded`: it
+// lets go, and cannot climb until the wheel has refilled. Letting go starts `climbRest`, `regrabSeconds` long. At the top, where the face
 // ends within `mantleHeight` of its feet, it is carried `mantleDepth` in over the edge in `mantleSeconds` (the climb's
 // own mantle, which `mantling` times as the mantle action's does); where a face ends with nowhere to stand it hangs at
 // its edge. At an outside corner it swings round onto the face past it in `cornerSeconds`. Which surfaces can be
@@ -248,8 +255,19 @@ function climbAction(speed = 2.2, cone = [60, 120], reach = 0.8, pull = 6, drive
             fact: "HoldingUnwalkable"
             mode: "Level"
             effects [
-              contactTravel({ sample: Grip, direction: HeldSide, reach: cornerDepth, depth: cornerDepth, via: 1, bind: true, face: true },
-                cornerSeconds, Smoothstep)
+              contactTravel(
+                {
+                  sample: Grip
+                  direction: HeldSide
+                  reach: cornerDepth
+                  depth: cornerDepth
+                  via: 1
+                  bind: true
+                  face: true
+                },
+                cornerSeconds,
+                Smoothstep
+              )
             ]
           }
           // A jump press on the face is a leap along it: the trigger fires on the edge of "on a face and jump held",

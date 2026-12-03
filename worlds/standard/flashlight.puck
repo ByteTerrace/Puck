@@ -1,7 +1,8 @@
 // A hand torch every player can switch on and off: the `flashlight` channel flips the body's `flashlight` cell (the
-// standard binds no key to it; `body.press flashlight` presses it), and while it is 1 the body carries a lit torch at its right shoulder, aimed where it faces. The torch is a creation that
-// carries its own light (a prototype's `lights`), so the light stands at the torch's lens, moves with the body and goes
-// out when the placement's response puts the torch away: nothing keeps a world light in step with it by hand.
+// standard binds no key to it; `body.press flashlight` presses it), and while it is 1 the body carries a lit torch at
+// its right shoulder, aimed where it faces. The torch is a creation that carries its own light (a prototype's
+// `lights`), so the light stands at the torch's lens, moves with the body and goes out when the placement's response
+// puts the torch away: nothing keeps a world light in step with it by hand.
 //
 // A document fragment: a world imports it and every body in `flashlightBodies` (the seats' and visitors' bodies) gets
 // its torch. A world overrides the look by id (the `flashlight-lit` prototype) or the key by the overlay's id.
@@ -9,7 +10,7 @@
 // The torch's shapes, its carry offset and its light's place and aim are in the engine frame a body faces in: a body
 // faces -Z, so +X is its right.
 
-// The bodies that carry a torch: the debug world's seats and visitors (gallery/layout.puck's rentalBodies).
+// The bodies that carry a torch: the debug world's seats and visitors (../debug/gallery/layout.puck's rentalBodies).
 let flashlightBodies = range(0, 12)
 // Where the torch rides on its body, in the body's frame: at the right shoulder, a little ahead of the chest.
 let flashlightCarry = [0.2, 1.25, -0.32]
@@ -29,12 +30,7 @@ exports {
 state {
   world {
     // Each body's torch: 1 while it is switched on.
-    row {
-      name: "flashlight"
-      kind: Int
-      capacity: length(flashlightBodies)
-      cells: map(flashlightBodies, b => { key: $"{b}", value: 0 })
-    }
+    table flashlight capacity(length(flashlightBodies)) = map(flashlightBodies, b => 0)
   }
 }
 
@@ -64,7 +60,7 @@ prototypes {
       }
       shape Cylinder "flashlight-lens" {
         material: 1
-        position [0, 0, (flashlightLength / 2)]
+        position [0, 0, (0 - (flashlightLength / 2))]
         rotation [-0.7071068, 0, 0, 0.7071068]
         scale [(flashlightRadius * 0.8), 0.003, (flashlightRadius * 0.8)]
         detail: true

@@ -12,7 +12,7 @@
 // pointer surface: a finger, a pen or a mouse click all arrive as contacts (forEach: contacts(<surface>)), the one door
 // each takes. A drag on the steps scrolls them with the finger, and a flick lets them run on and slow (`learnFriction`
 // a tick); the wheel scrolls them for a seat engaged at the panel's terminal (the standard's `scroll` channel, which
-// terminal.puck binds to the wheel, live in the world's `inputModes`).
+// contexts/terminal.puck binds to the wheel, live in the world's `inputModes`).
 //
 // A panel's subject is a row of the world's subject table, the index the world writes to the panel's `learnSubject`
 // cell (a station's chosen exhibit). The table, `learnSubjectsState(subjects)`, holds each subject's formula reference
@@ -95,24 +95,33 @@ function learnDirectives(key, colors = learnColors) = [
   $"@color live {colors.live}"
   $"@color quiet {colors.quiet}"
 ]
-function learnMathsText(key, colors = learnColors) = join(concat(learnDirectives(key, colors), [
-  $"@formula {{state.learnFormula.{key}}} equation"
-  $"@formula {{state.learnFormula.{key}}} values"
-  ""
-  $"@formula {{state.learnFormula.{key}}} steps"
-]), "\n")
-function learnTermsText(key, glossary = learnGlossary, colors = learnColors) = join(concat(
-  learnDirectives(key, colors),
-  map(glossary, entry => $"@meaning {entry.name} {entry.meaning}"),
-  [$"@formula {{state.learnFormula.{key}}} terms"]
-), "\n")
+function learnMathsText(key, colors = learnColors) = join(
+  concat(learnDirectives(key, colors), [
+    $"@formula {{state.learnFormula.{key}}} equation"
+    $"@formula {{state.learnFormula.{key}}} values"
+    ""
+    $"@formula {{state.learnFormula.{key}}} steps"
+  ]),
+  "\n"
+)
+function learnTermsText(key, glossary = learnGlossary, colors = learnColors) = join(
+  concat(
+    learnDirectives(key, colors),
+    map(glossary, entry => $"@meaning {entry.name} {entry.meaning}"),
+    [$"@formula {{state.learnFormula.{key}}} terms"]
+  ),
+  "\n"
+)
 function learnScrollText(key) = $"{{state.learnScroll.{key}}}"
 function learnSentenceText(key) = $"{{state.learnSentence.{key}}}"
 function learnToggleText(key) = $"{{state.learnToggle.{key}}}"
 function learnScrubText(key) = $"{{state.learnScrubTerm.{key}}}  {{state.learnValue.{key}}}"
 // The scrub bar's ticks, a text paint's template read with `markup: true`: `learnBarCells` vertical bars, each in its
 // `learnBarInk` colour.
-function learnBarText(key, cells = learnBarCells) = join(map(range(0, cells), i => $"[color={{state.learnBarInk.{key}-{i}}}]|[/color]"), "")
+function learnBarText(key, cells = learnBarCells) = join(
+  map(range(0, cells), i => $"[color={{state.learnBarInk.{key}-{i}}}]|[/color]"),
+  ""
+)
 
 // One subject of the table: no formula, no sentence and nothing to scrub unless it says so.
 function learnSubjectOf(subject) = ({ formula: "", sentence: "", scrub: null } with subject)
@@ -124,30 +133,11 @@ template learnSubjectsState(subjects) {
   let rows = map(subjects, subject => learnSubjectOf(subject))
   let indices = range(0, length(rows))
 
-  row {
-    name: "learnSubjectFormulas"
-    kind: "Text"
-    capacity: length(rows)
-    cells: map(indices, i => { key: $"{i}", value: rows[i].formula })
-  }
-  row {
-    name: "learnSubjectSentences"
-    kind: "Text"
-    capacity: length(rows)
-    cells: map(indices, i => { key: $"{i}", value: rows[i].sentence })
-  }
-  row {
-    name: "learnSubjectTerms"
-    kind: "Text"
-    capacity: length(rows)
-    cells: map(indices, i => { key: $"{i}", value: ((rows[i].scrub == null) ? "" : rows[i].scrub.term) })
-  }
-  row {
-    name: "learnSubjectScrubs"
-    kind: Int
-    capacity: length(rows)
-    cells: map(indices, i => { key: $"{i}", value: ((rows[i].scrub == null) ? 0 : 1) })
-  }
+  table learnSubjectFormulas = map(rows, row => row.formula)
+  table learnSubjectSentences = map(rows, row => row.sentence)
+  table learnSubjectTerms = map(rows, row => (row.scrub == null) ? "" : row.scrub.term)
+  table learnSubjectScrubs = map(rows, row => (row.scrub == null) ? 0 : 1)
+  // The Fixed rows are written out: a declaration reads a list of whole values as Int.
   row {
     name: "learnSubjectValues"
     kind: "Fixed"
@@ -178,7 +168,9 @@ template learnSubjectsState(subjects) {
 
 // Every panel's own cells, keyed by `keys`.
 template learnPanelState(keys) {
-  for name in ["learnSubject", "learnOpen", "learnPress", "learnLastTick", "learnScrubbing", "learnScrubOn", "learnView"] {
+  for name in [
+    "learnSubject", "learnOpen", "learnPress", "learnLastTick", "learnScrubbing", "learnScrubOn", "learnView"
+  ] {
     table $"{name}" capacity(length(keys)) {
       for key in keys {
         [key] = 0
@@ -209,13 +201,13 @@ template learnPanelState(keys) {
     name: "learnBarInk"
     kind: "Text"
     capacity: (length(keys) * learnBarCells)
-    cells: reduce(map(keys, key => map(range(0, learnBarCells), i => { key: $"{key}-{i}", value: learnColors.track })), [], (all, next) => concat(all, next))
+    cells: flatMap(keys, key => map(range(0, learnBarCells), i => { key: $"{key}-{i}", value: learnColors.track }))
   }
   row {
     name: "learnBarInks"
     kind: "Text"
     capacity: 2
-    cells: [{ key: "lit", value: learnColors.fill }, { key: "dim", value: learnColors.track }]
+    cells [{ key: "lit", value: learnColors.fill }, { key: "dim", value: learnColors.track }]
   }
   for name in ["learnFormula", "learnSentence", "learnScrubTerm"] {
     table $"{name}" capacity(length(keys)) {
@@ -248,7 +240,12 @@ template learnPanel(key, surface, terminal, drag, scrubFrom, scrubTo) {
     local view = (learnOpen[key] * 65536) + learnSubject[key] + 1
     when learnView[key] != view
     mode: Level
-    setState(state: learnSentence, key: $"{key}", fromState: learnSubjectSentences, fromKey: $"$cell:learnSubject:{key}")
+    setState(
+      state: learnSentence,
+      key: $"{key}",
+      fromState: learnSubjectSentences,
+      fromKey: $"$cell:learnSubject:{key}"
+    )
     setState(state: learnScrubTerm, key: $"{key}", fromState: learnSubjectTerms, fromKey: $"$cell:learnSubject:{key}")
     setState(state: learnScrubOn, key: $"{key}", fromState: learnSubjectScrubs, fromKey: $"$cell:learnSubject:{key}")
     setState(state: learnFormula, key: $"{key}", fromState: learnSubjectFormulas, fromKey: $"$cell:learnSubject:{key}")
@@ -269,7 +266,10 @@ template learnPanel(key, surface, terminal, drag, scrubFrom, scrubTo) {
   // number, so a firing closes its own.
   rule $"learn-value-{key}" {
     local value = learnSize[learnSubject[key]] * learnSubjectValues[learnSubject[key]]
-    local fill = (learnSize[learnSubject[key]] - learnSubjectLeast[learnSubject[key]]) / maximum(1 - learnSubjectLeast[learnSubject[key]], 0.01)
+    local fill = (
+      (learnSize[learnSubject[key]] - learnSubjectLeast[learnSubject[key]]) /
+      maximum(1 - learnSubjectLeast[learnSubject[key]], 0.01)
+    )
     when learnValue[key] != value or learnAmount[learnSubject[key]] != value or learnBarAt[key] != fill
     mode: Level
     learnValue[key] = value
@@ -286,6 +286,8 @@ template learnPanel(key, surface, terminal, drag, scrubFrom, scrubTo) {
   // The screen's contacts: the buttons on a lift, a drag on the steps, a touch on the scrub bar.
   rule $"learn-{key}" {
     forEach: contacts(surface)
+    // A touch on the scrub bar, or one that began there.
+    local scrubbing = learnScrubbing[key] == 1 or contact(each, region, scrub) == 1
     when contact(each, phase) > 0 and terminalConsoleOpen[number] == 0
     mode: Level
     if learnOpen[key] == 0 {
@@ -315,7 +317,10 @@ template learnPanel(key, surface, terminal, drag, scrubFrom, scrubTo) {
       }
       if contact(each, phase) == 2 and learnPress[key] == 1 {
         learnScroll[key] = clamp(learnScroll[key] + ((learnLastY[key] - contact(each, y)) * drag), 0, 1)
-        learnVelocity[key] = ((learnLastY[key] - contact(each, y)) * drag) / ((($tick - learnLastTick[key]) > 1) ? ($tick - learnLastTick[key]) : 1)
+        learnVelocity[key] = (
+          ((learnLastY[key] - contact(each, y)) * drag) /
+          ((($tick - learnLastTick[key]) > 1) ? ($tick - learnLastTick[key]) : 1)
+        )
         learnLastY[key] = contact(each, y)
         learnLastTick[key] = $tick
       }
@@ -325,15 +330,16 @@ template learnPanel(key, surface, terminal, drag, scrubFrom, scrubTo) {
           learnVelocity[key] = 0
         }
       }
-      // A touch on the scrub bar, or one that began there, sets the share where it stands, between the subject's least
-      // share and its whole size.
-      if contact(each, phase) <= 2 and learnScrubOn[key] == 1 and (learnScrubbing[key] == 1 or contact(each, region, scrub) == 1) {
+      // A scrubbing touch sets the share where it stands, between the subject's least share and its whole size.
+      if contact(each, phase) <= 2 and learnScrubOn[key] == 1 and scrubbing {
         learnScrubbing[key] = 1
-        learnSize[learnSubject[key]] = learnSubjectLeast[learnSubject[key]] + ((1 - learnSubjectLeast[learnSubject[key]]) * clamp(
-          (contact(each, x) - scrubFrom) / (scrubTo - scrubFrom),
-          0,
-          1
-        ))
+        learnSize[learnSubject[key]] = (
+          learnSubjectLeast[learnSubject[key]] +
+          (
+            (1 - learnSubjectLeast[learnSubject[key]]) *
+            clamp((contact(each, x) - scrubFrom) / (scrubTo - scrubFrom), 0, 1)
+          )
+        )
       }
       if contact(each, phase) >= 3 {
         learnScrubbing[key] = 0
@@ -342,18 +348,20 @@ template learnPanel(key, surface, terminal, drag, scrubFrom, scrubTo) {
   }
   // A flick runs on, slowing each tick, and stops at either end.
   rule $"learn-flick-{key}" {
-    when learnVelocity[key] != 0 and learnPress[key] == 0
+    local scroll = clamp(learnScroll[key] + learnVelocity[key], 0, 1)
+    local velocity = learnVelocity[key] * learnFriction
+    when learnVelocity[key] and learnPress[key] == 0
     mode: Level
-    learnScroll[key] = clamp(learnScroll[key] + learnVelocity[key], 0, 1)
-    learnVelocity[key] = learnVelocity[key] * learnFriction
-    if abs(learnVelocity[key]) < learnRest or (learnScroll[key] + learnVelocity[key]) <= 0 or (learnScroll[key] + learnVelocity[key]) >= 1 {
+    learnScroll[key] = scroll
+    learnVelocity[key] = velocity
+    if abs(velocity) < learnRest or (scroll + velocity) <= 0 or (scroll + velocity) >= 1 {
       learnVelocity[key] = 0
     }
   }
   // The wheel of a seat engaged at the panel's terminal scrolls the steps while the maths shows.
   rule $"learn-wheel-{key}" {
     forEach: $players
-    when terminalAt[$each] == terminal and channel(each, scroll) != 0 and learnOpen[key] == 2
+    when terminalAt[$each] == terminal and channel(each, scroll) and learnOpen[key] == 2
     mode: Level
     learnScroll[key] = clamp(learnScroll[key] - (channel(each, scroll) * learnWheelStep), 0, 1)
     learnVelocity[key] = 0

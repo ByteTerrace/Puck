@@ -82,7 +82,8 @@ let holodeckRows = { live: "holodeckLive", at: "holodeckAt", shown: "holodeckSho
 
 // The body under `$each` stands and exists. Read inside a rule sweeping the pool's roster; `pool` is the pool's key (a
 // literal, or the binding that spells it).
-function holodeckStands(pool, live = holodeckLive, at = holodeckAt, shown = holodeckShown, since = holodeckSince) = ((shown[pool] == 1) and
+function holodeckStands(pool, live = holodeckLive, at = holodeckAt, shown = holodeckShown, since = holodeckSince) = ((shown[pool] ==
+  1) and
   (live[$each] == 1) and
   ($tick >= maximum(since[pool], 0 - at[$each])))
 
@@ -166,8 +167,11 @@ template holodeckState(bodies, pools, shown = 0, rows = holodeckRows) {
 // body's look by writing the cell and asking for the body afresh (released one tick, asked for the next), so the
 // presentation reads the new creation when the body is admitted again. `looks` is a list of `{ name, prototype }`, the
 // prototype the look starts with.
-function holodeckLooks(looks, scale = 1) = map(looks, look =>
-  stillLook(look.name, creation(prototypeId: $"state.holodeckLook.{look.name}"), scale) with { transition: holodeckTransition })
+function holodeckLooks(looks, scale = 1) = map(looks, look => stillLook(
+  look.name,
+  creation(prototypeId: $"state.holodeckLook.{look.name}"),
+  scale
+) with { transition: holodeckTransition })
 template holodeckLookState(looks) {
   row {
     name: "holodeckLook"

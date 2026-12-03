@@ -27,7 +27,8 @@ SOLVED A0 B1 C2 D1 E1 F0 t111 n06 e1
 The status word, each guest's initial and table, `t` the open tables (digit 0
 is table 0), `n` how many seatings the pins and tables allow, and `e` 1 when that
 count is exact (0 when its own budget ran out first and it is a lower bound).
-The solve counts after it answers, so a refused solve leaves the previous count. `help seating` lists the verbs. The solve names a `refusal` slot
+The solve counts after it answers, so a refused solve leaves the previous count.
+`help seating` lists the verbs. The solve names a `refusal` slot
 (`world.state seatingVerdict`: 0 answered, 1 the search proved no seating exists,
 2 the budget ran out), so one rule branches on the verdict instead of pairing
 the solve with a second rule behind the same gate.

@@ -16,7 +16,9 @@ public sealed class SdfShadeEmissionTests {
             new("==", [integer, new("constant", Type: SdfShadeType.UInt, Bits: [0])]))]));
         var selectedHlsl = SdfShadeHlsl.Emit(selected, SdfShadePhase.Light);
         Assert.DoesNotContain("[0u]", selectedHlsl);
-        Assert.Contains("sdfShadeRead(slice,", selectedHlsl);
+        // A specialized arm writes the constant as the literal of its bits, never a read of the program's slice.
+        Assert.DoesNotContain("sdfShadeRead(slice,", selectedHlsl);
+        Assert.Contains("uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u).x", selectedHlsl);
         var vector = SdfShadeProgram.Compile(new("vector", [], [new(SdfShadePhase.Surface, "roughness",
             new("component", [new("input", Name: "surface.position")], Name: "1"))]));
         Assert.Contains("sdfShadeComponent(uint4(asuint(v0), 0u), 1u)", SdfShadeHlsl.Emit(vector, SdfShadePhase.Surface));

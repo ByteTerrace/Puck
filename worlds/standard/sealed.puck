@@ -11,9 +11,10 @@
 // A seat writes its own row (`world.state.cell.set auctionIn2 bid 45`) and reads its own receipt there. A rule of the
 // game collects it: it reads the field, moves the value where the game keeps it (a row only the authority reads, or one
 // the game's audience widens later), puts the field back to `empty` and adds one to `taken`, in one firing
-// (`collectSealed`, used by ../games/auction.puck's `auction-collect-<s>` rules). What the move learns (whether there was a value, when it
-// arrived, what it was) stays in the rows the rules write, under the policy those rows declare. A writer never writes a
-// row it cannot read whole, so its write has no outcome that depends on a cell it may not read.
+// (`collectSealed`, used by ../games/auction.puck's `auction-collect-<s>` rules). What the move learns (whether there was
+// a value, when it arrived, what it was) stays in the rows the rules write, under the policy those rows declare. A
+// writer never writes a row it cannot read whole, so its write has no outcome that depends on a cell it may not read.
+// The rows are written out, not declared with `table`, because a declaration carries no `visibility`.
 
 template sealedInbox(name, seats, fields, empty = 0, texts = []) {
   for s in range(1, seats + 1) {

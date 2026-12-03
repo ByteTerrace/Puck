@@ -67,7 +67,7 @@ prototypes {
         position [0, 0.3, 0]
         scale [0.3, 2.2, 0.3]
       }
-      // The visor across its face, on the +Z side it faces.
+      // The visor across its face, on the -Z side it faces.
       shape Box "visor" {
         material: 1
         position [0, 1.5, -0.27]

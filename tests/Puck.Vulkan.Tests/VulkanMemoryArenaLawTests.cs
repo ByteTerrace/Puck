@@ -220,10 +220,8 @@ public sealed unsafe class VulkanMemoryArenaLawTests {
         "vkDestroyBuffer" => ((nint)((delegate* unmanaged[Cdecl]<nint, nint, nint, void>)&DestroyBuffer)),
         "vkDestroyImage" => ((nint)((delegate* unmanaged[Cdecl]<nint, nint, nint, void>)&DestroyImage)),
         "vkQueueSubmit" => ((nint)((delegate* unmanaged[Cdecl]<nint, uint, nint, nint, VkResult>)&Submit)),
-        _ => ((nint)((delegate* unmanaged[Cdecl]<void>)&Trap)),
+        _ => NativeTraps.Fatal,
     });
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static void Trap() => Environment.FailFast(message: "The arena law reached an unwired native entry point.");
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static VkResult AllocateMemory(nint device, VkMemoryAllocateInfo* info, nint allocator, nint* memory) {
         *memory = NextMemory++;

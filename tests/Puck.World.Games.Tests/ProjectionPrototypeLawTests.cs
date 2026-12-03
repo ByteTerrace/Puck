@@ -14,9 +14,13 @@ public sealed class ProjectionPrototypeLawTests {
     private static WorldProjectionDelivery Compose(WorldProjectionFeed feed, WorldFixture fixture) => feed.Compose(
         definition: fixture.Server.Definition, authority: "boot", revision: 1,
         arena: fixture.Server.Arena, time: fixture.Server.DeliveryTime);
-    private static void Hold(WorldProjectionHold hold, WorldProjectionDelivery delivery) {
-        Assert.All(collection: WorldProjectionDelta.Tree(utf8Json: delivery.Payload)["prototypes"]!.AsArray(),
+    // A prototype row names its body by content pin; the payload's provenance carries a document hash of its own, so the
+    // law reads the rows rather than the payload's text.
+    private static void AssertPrototypeReferences(byte[] payload) =>
+        Assert.All(collection: Assert.IsType<JsonArray>(@object: WorldProjectionDelta.Tree(utf8Json: payload)["prototypes"]),
             action: row => Assert.False(condition: row!.AsObject().ContainsKey(propertyName: "document"), userMessage: "a projection carries prototype references, not inline bodies"));
+    private static void Hold(WorldProjectionHold hold, WorldProjectionDelivery delivery) {
+        AssertPrototypeReferences(payload: delivery.Payload);
         Assert.True(condition: hold.TryHold(utf8Json: delivery.Payload, definition: out _, reason: out var reason), userMessage: reason);
     }
 
@@ -49,7 +53,7 @@ public sealed class ProjectionPrototypeLawTests {
             var changed = Compose(feed: feed, fixture: fixture);
 
             Assert.Equal(expected: WorldProjectionDeliveryKind.Delta, actual: changed.Kind);
-            Assert.DoesNotContain(expectedSubstring: "\"document\"", actualString: System.Text.Encoding.UTF8.GetString(bytes: changed.Payload));
+            AssertPrototypeReferences(payload: changed.Payload);
             Assert.True(condition: hold.TryApply(utf8Json: changed.Payload, definition: out _, valuesOnly: out _, timelineOnly: out _, reason: out var reason), userMessage: reason);
         }
         Assert.Equal(expected: 1L, actual: work.Read(kind: WorldProjectionWork.PrototypeFetches));

@@ -348,8 +348,11 @@ and re-applied through `WorldServer.TryApplyInPlaceCrossing`), and
 of the tick it is recorded on). Every switch and every home adoption a re-drive binds under one identity id binds the one
 identity the escrow's replay binding gives that id (`WorldTransferEscrow.TryBindReplayed`: a replay's account copy's own
 identity, or over a live account one detached identity for the whole re-drive, cleared
-only by a restore), as the live seats shared the catalog's one object; a slot the re-drive's population holds no active
-local seat at refuses by name (`SeatSwitchRefused`) when applied.
+only by a restore), as the live seats shared the catalog's one object. That door's invariant: the identity it binds
+projects exactly the taped projection (`WorldIdentity.TryCarryExactly` rewrites it in place, and the door refuses one
+that still projects anything else), so a tape verified over a copy taken after the recording never reads what the
+account gained since; the account identity's difference from the tape before the binding is narrated as drift. A slot
+the re-drive's population holds no active local seat at refuses by name (`SeatSwitchRefused`) when applied.
 `Departure` is one source body a crossing detached, or restored in a rollback,
 taped by `WorldServer.DepartureTap` inside the authority operation that did it,
 so it keeps the decision's own position however long the crossing then stays in

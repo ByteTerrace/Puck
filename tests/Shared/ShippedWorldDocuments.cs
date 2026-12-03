@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Puck.World;
 using Puck.World.Transpiler;
 using Puck.World.Transpiler.Composition;
@@ -36,48 +37,52 @@ internal static class ShippedWorldDocuments {
             .Select(selector: static carrier => carrier.Path)
             .Distinct(comparer: StringComparer.Ordinal)
             .Concat(second: libraries)
-            .Where(predicate: static path => !IsQuarantined(path: path))
+            .Where(predicate: static path => !ReachesQuarantined(path: path))
             .Order(comparer: StringComparer.Ordinal)]
         : throw new InvalidDataException(message: reason)
     );
-    /// <summary>Determines whether <paramref name="path"/> names the quarantined legacy debug world or a world whose
-    /// basis chain reaches it. Quarantined worlds must never be compiled or booted by automated verification, so the
+    /// <summary>Determines whether <paramref name="path"/> names a document the checkout holds out of validation
+    /// (<c>build/HeldWorlds.txt</c>, the debug world while the gallery is the focus) or a world whose basis chain
+    /// reaches one. Compiling such a world compiles the held one, which automated verification must never do, so the
     /// chain is read from each file's parsed <c>basis:</c> header and resolved as the composer resolves a name beside
-    /// its referrer, compiling nothing.</summary>
+    /// its referrer, compiling nothing. A gate that only compiles filters on this; a law that boots a world filters on
+    /// <see cref="ReachesQuarantined"/>.</summary>
     /// <param name="path">The file path to inspect.</param>
     /// <returns><see langword="true"/> when the file is quarantined.</returns>
     public static bool IsQuarantined(string path) {
         ArgumentException.ThrowIfNullOrWhiteSpace(argument: path);
 
-        var indices = new Dictionary<string, WorldDirectoryClaims>(comparer: StringComparer.OrdinalIgnoreCase);
-        var visited = new HashSet<string>(comparer: StringComparer.OrdinalIgnoreCase);
-
-        for (var current = Path.GetFullPath(path: path); ;) {
-            var normalized = current.Replace(
-                newChar: '/',
-                oldChar: Path.DirectorySeparatorChar
-            );
-
-            if (
-                normalized.EndsWith(comparisonType: StringComparison.OrdinalIgnoreCase, value: "/debug/debug.puck") ||
-                normalized.EndsWith(comparisonType: StringComparison.OrdinalIgnoreCase, value: "/debug/debug.world.json")
-            ) {
-                return true;
-            }
-            if (
-                !visited.Add(item: current) ||
-                (References(path: current).Basis is not { } basis) ||
-                (TryResolveImportedPath(indices: indices, reference: basis, referrer: current) is not { } next)
-            ) {
-                return false;
-            }
-
-            current = next;
-        }
+        return Reaches(
+            followReferences: false,
+            held: HeldDocuments(path: path),
+            indices: new Dictionary<string, WorldDirectoryClaims>(comparer: StringComparer.OrdinalIgnoreCase),
+            path: Path.GetFullPath(path: path),
+            visited: new HashSet<string>(comparer: StringComparer.OrdinalIgnoreCase)
+        );
     }
-    /// <summary>Walks syntactic <c>import</c> declarations starting from quarantined documents under
-    /// <paramref name="directory"/> (and recursively through imported fragments) without compiling any quarantined file,
-    /// returning the resolved full file paths of imported fragments and libraries they account for.</summary>
+    /// <summary>Determines whether booting the world at <paramref name="path"/> would start a quarantined one
+    /// (<see cref="IsQuarantined"/>): the world is quarantined itself, or its references reach one, directly or through
+    /// the documents they reach in turn. A portal, a screen, a sky layer, an adjacency or a followed row starts the
+    /// world it names, and a boot proves its borders against its neighbours' documents, so a world that names a held
+    /// document composes it. Only a world whose basis chain is clear is composed, to read the references it holds, and
+    /// a held document is never composed.</summary>
+    /// <param name="path">The file path to inspect.</param>
+    /// <returns><see langword="true"/> when booting the world would reach a quarantined document.</returns>
+    public static bool ReachesQuarantined(string path) {
+        ArgumentException.ThrowIfNullOrWhiteSpace(argument: path);
+
+        return Reaches(
+            followReferences: true,
+            held: HeldDocuments(path: path),
+            indices: new Dictionary<string, WorldDirectoryClaims>(comparer: StringComparer.OrdinalIgnoreCase),
+            path: Path.GetFullPath(path: path),
+            visited: new HashSet<string>(comparer: StringComparer.OrdinalIgnoreCase)
+        );
+    }
+    /// <summary>Walks syntactic <c>import</c> declarations starting from the documents under
+    /// <paramref name="directory"/> that <see cref="Files"/> leaves out (<see cref="ReachesQuarantined"/>), and
+    /// recursively through imported fragments, without compiling any quarantined file, returning the resolved full file
+    /// paths of imported fragments and libraries they account for.</summary>
     /// <param name="directory">The directory to scan (typically <see cref="WorldDirectory"/>).</param>
     /// <returns>The resolved file paths referenced by quarantined worlds.</returns>
     public static IReadOnlySet<string> QuarantinedImportTargets(string directory) {
@@ -101,7 +106,7 @@ internal static class ShippedWorldDocuments {
                     comparisonType: StringComparison.OrdinalIgnoreCase,
                     value: ".world.json"
                 )) &&
-                IsQuarantined(path: candidate)
+                ReachesQuarantined(path: candidate)
             ) {
                 var full = Path.GetFullPath(path: candidate);
 
@@ -137,6 +142,84 @@ internal static class ShippedWorldDocuments {
         return targets;
     }
 
+    // The documents the checkout holding `path` holds out of validation, named by the document each carries (the full
+    // path without the source's or the document file's suffix): none outside a checkout or in one without the list.
+    private static HashSet<string> HeldDocuments(string path) {
+        var held = new HashSet<string>(comparer: StringComparer.OrdinalIgnoreCase);
+
+        if (RepositoryPaths.FindRootAbove(start: (Path.GetDirectoryName(path: Path.GetFullPath(path: path)) ?? path)) is not { } root) {
+            return held;
+        }
+
+        var list = Path.Combine(path1: root, path2: "build/HeldWorlds.txt");
+
+        if (File.Exists(path: list)) {
+            foreach (var line in File.ReadAllLines(path: list).Select(selector: static line => line.Trim())) {
+                if ((line.Length > 0) && !line.StartsWith(value: '#')) {
+                    _ = held.Add(item: DocumentOf(path: Path.GetFullPath(path: Path.Combine(path1: root, path2: line))));
+                }
+            }
+        }
+
+        return held;
+    }
+    private static string DocumentOf(string path) => ((WorldDocumentName.IsSourceFile(path: path) || WorldDocumentName.IsDocumentFile(path: path))
+        ? WorldDocumentName.OfCarrierFile(path: path)
+        : path
+    );
+    // Whether the document at `path` is held or its basis chain reaches a held document, and, with `followReferences`,
+    // whether the references of the world it composes to reach one, through the documents they reach in turn.
+    // `visited` keeps a reference cycle from looping: a document already on the walk adds nothing the walk has not
+    // already asked, since a derived document's composition carries its basis chain's references.
+    private static bool Reaches(bool followReferences, string path, HashSet<string> held, Dictionary<string, WorldDirectoryClaims> indices, HashSet<string> visited) {
+        if (visited.Contains(item: path)) {
+            return false;
+        }
+
+        var current = path;
+
+        while (true) {
+            if (held.Contains(item: DocumentOf(path: current))) {
+                return true;
+            }
+            if (
+                !visited.Add(item: current) ||
+                (References(path: current).Basis is not { } basis) ||
+                (TryResolveImportedPath(indices: indices, reference: basis, referrer: current) is not { } next)
+            ) {
+                break;
+            }
+
+            current = next;
+        }
+
+        // A module library emits no document and holds no references of its own; the sources importing it carry them.
+        // Without `followReferences` the basis chain is all the walk reads.
+        if (!followReferences || (WorldDocumentName.IsSourceFile(path: path) && (WorldSourceIndex.Declaration(path: path) is { EmitsDocument: false, Worlds.Count: 0 }))) {
+            return false;
+        }
+
+        JsonObject? composed;
+
+        try {
+            composed = (JsonNode.Parse(utf8Json: Composed(path: path)) as JsonObject);
+        } catch (Exception exception) when (exception is InvalidDataException or InvalidOperationException or JsonException) {
+            // A document that does not compose names no reference; its own law reports why it does not.
+            return false;
+        }
+
+        foreach (var row in ((composed?["references"] as JsonArray) ?? [])) {
+            if (
+                ((row?["document"] as JsonValue)?.TryGetValue<string>(value: out var reference) is true) &&
+                (TryResolveImportedPath(indices: indices, reference: reference, referrer: path) is { } target) &&
+                Reaches(followReferences: true, held: held, indices: indices, path: target, visited: visited)
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
     // The basis and imports a file names: a source's from its parse (a source that does not parse names none, and its
     // compile reports why), a document's from its JSON.
     private static (string? Basis, IReadOnlyList<string> Imports) References(string path) {

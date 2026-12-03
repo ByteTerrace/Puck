@@ -116,6 +116,7 @@ public sealed record SdfMeshAuditCluster(Vector3 Center, Vector3 Extent, float S
 /// <param name="NonManifoldEdges">The edges more than two triangles hold.</param>
 /// <param name="Crossings">The points of the field's zero set the audit found on its lattice.</param>
 /// <param name="MissingCrossings">The crossings farther than a cell from every triangle.</param>
+/// <param name="ClosedCrossings">The crossings covered only by the air surfaces the bake discarded.</param>
 /// <param name="Clusters">The worst clusters of flagged samples, worst first.</param>
 /// <param name="Score">The sum of every flagged sample's severity.</param>
 public sealed record SdfMeshAuditReport(
@@ -137,6 +138,7 @@ public sealed record SdfMeshAuditReport(
     int NonManifoldEdges,
     int Crossings,
     int MissingCrossings,
+    int ClosedCrossings,
     IReadOnlyList<SdfMeshAuditCluster> Clusters,
     float Score
 ) {
@@ -626,7 +628,7 @@ public static class SdfMeshAudit {
             }
         }
 
-        var (crossings, missing) = Missing(accounted: ((accounted is null) ? null : (accountedHeld.Positions, accountedHeld.Indices)), cell: cell, defects: defects, field: field, flagged: flagged, indices: indices, mesh: reference, options: options, positions: positions);
+        var (crossings, missing, closed) = Missing(accounted: ((accounted is null) ? null : (accountedHeld.Positions, accountedHeld.Indices)), cell: cell, closedAir: refinement?.ClosedAir ?? default, defects: defects, field: field, flagged: flagged, indices: indices, mesh: reference, options: options, positions: positions);
         var clusters = Cluster(cell: cell, flagged: flagged)
             .Take(count: options.Clusters)
             .Select(selector: cluster => cluster with { Shapes = Nearest(count: options.Shapes, probes: cluster.Probes, shapes: shapes) })
@@ -637,6 +639,7 @@ public static class SdfMeshAudit {
             CentroidError: Statistic(over: threshold, values: centroidErrors),
             Clusters: clusters,
             Crossings: crossings,
+            ClosedCrossings: closed,
             Flipped: flipped,
             Folds: folds,
             SlopeDeficit: Statistic(over: (1f - options.LooseSlope), values: deficits),
@@ -900,8 +903,8 @@ public static class SdfMeshAudit {
 
     // The field's zero set on a lattice over the mesh's box: each lattice edge whose ends differ in sign holds a crossing,
     // refined by bisection and flagged where no triangle, of the mesh or of the accounted surface, lies within a cell of it.
-    private static (int Crossings, int Missing) Missing(SdfFieldEvaluator field, SdfMesh mesh, ReadOnlySpan<Vector3> positions, ReadOnlySpan<uint> indices, float cell, SdfMeshAuditOptions options, List<Sample> flagged, List<(SdfMeshDefectClass Class, Vector3 Position)> defects, (ReadOnlyMemory<Vector3> Positions, ReadOnlyMemory<uint> Indices)? accounted) {
-        if ((positions.Length == 0) || !(cell > 0f)) { return (0, 0); }
+    private static (int Crossings, int Missing, int Closed) Missing(SdfFieldEvaluator field, SdfMesh mesh, ReadOnlySpan<Vector3> positions, ReadOnlySpan<uint> indices, float cell, SdfMeshAuditOptions options, List<Sample> flagged, List<(SdfMeshDefectClass Class, Vector3 Position)> defects, (ReadOnlyMemory<Vector3> Positions, ReadOnlyMemory<uint> Indices)? accounted, ReadOnlyMemory<Vector3> closedAir) {
+        if ((positions.Length == 0) || !(cell > 0f)) { return default; }
 
         var low = (mesh.PositionLow - new Vector3(value: (3f * cell)));
         var high = (mesh.PositionHigh + new Vector3(value: (3f * cell)));
@@ -924,8 +927,13 @@ public static class SdfMeshAudit {
 
         using var triangles = new SdfMeshTriangleGrid(cellSize: (2f * cell), indices: indices, positions: positions);
         using var excused = ((accounted is not { } surface) ? null : new SdfMeshTriangleGrid(cellSize: (2f * cell), indices: surface.Indices.Span, positions: surface.Positions.Span));
+        var closedIndices = new uint[closedAir.Length];
+
+        for (var corner = 0; (corner < closedIndices.Length); corner++) { closedIndices[corner] = (uint)corner; }
+        using var closures = (closedAir.IsEmpty ? null : new SdfMeshTriangleGrid(cellSize: (2f * cell), indices: closedIndices, positions: closedAir.Span));
         var crossings = 0;
         var missing = 0;
+        var closed = 0;
 
         void Edge(int x0, int y0, int z0, int x1, int y1, int z1, ReadOnlySpan<Vector3> mesh, ReadOnlySpan<uint> corners) {
             var v0 = values[At(x: x0, y: y0, z: z0)];
@@ -947,6 +955,10 @@ public static class SdfMeshAudit {
 
             crossings++;
             if ((nearest > cell) && ((excused is null) || (excused.Nearest(indices: accounted!.Value.Indices.Span, point: crossing, positions: accounted.Value.Positions.Span, reach: (4f * cell)) > cell))) {
+                if ((closures is not null) && (closures.Nearest(indices: closedIndices, point: crossing, positions: closedAir.Span, reach: (2f * cell)) <= cell)) {
+                    closed++;
+                    return;
+                }
                 missing++;
                 flagged.Add(item: new Sample(Kind: SampleKind.Missing, Position: crossing, Severity: (nearest / cell), Value: nearest));
                 defects.Add(item: (SdfMeshDefectClass.ShortTip, crossing));
@@ -963,7 +975,7 @@ public static class SdfMeshAudit {
             }
         }
 
-        return (crossings, missing);
+        return (crossings, missing, closed);
     }
     // The flagged samples joined into clusters, each sample with every other within a cell and a half (five millimetres
     // at the least), worst first; ties fall to the cluster nearest the frame's origin along x, then y, then z.

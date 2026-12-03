@@ -430,7 +430,6 @@ public sealed class CredentialEvictionLawTests {
                 DeadlineSourceTick: 60,
                 Members: [new WorldTransferReservationMember(
                     BodyColor: default,
-
                     Identity: null,
                     Mobility: mobility,
                     PreferredSlot: 4,

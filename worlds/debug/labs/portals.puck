@@ -2,8 +2,7 @@
 // points it (../../standard/panel.puck), on a bare floor, booted alone so a change to either bakes and boots without the
 // building. Walk up to the panel at its right, press the context button (E, or the pad's RB) and tap a row on its list,
 // and the portal leads there instead, its glass showing it at once, for everyone, since the panel's choice is the world
-// state the door reads. The gallery's level 3
-// stands twelve of the same portal (../gallery/portals.puck).
+// state the door reads. The gallery's level 3 stands twelve of the same portal (../gallery/portals.puck).
 //
 // Boot it with `--world worlds/debug/labs/portals.puck`. Its library is one world that does not exist, so the lab
 // links to no other world and shows the mirror and the fallback alone.
@@ -32,7 +31,12 @@ labText()
 // that does not exist, so choosing it shows the fallback: the portal cannot reach it, and stands a mirror instead, for
 // its glass and its crossing alike. The panel lists it, then MIRROR.
 let labLibrary = [
-  portalEntry(destination: "nowhere", document: "nowhere", title: "NOWHERE", note: "A world that does not exist: the portal cannot reach it and falls back to the mirror.")
+  portalEntry(
+    destination: "nowhere",
+    document: "nowhere",
+    title: "NOWHERE",
+    note: "A world that does not exist: the portal cannot reach it and falls back to the mirror."
+  )
 ]
 
 // The one portal: freestanding at the floor's middle, its glass facing +z, its panel at its right.
@@ -48,8 +52,7 @@ let labPortals = [
 ]
 let labPanels = panelSet(portalPanels(labPortals))
 
-references: portalReferences(labLibrary)
-destinations: portalDestinations(labLibrary)
+portalsPlaced(portals: labPortals)
 
 // The seat boots at the panel, so the context button works it at once; `portal` stands before the portal's glass.
 spawnPoints: concat(
@@ -81,18 +84,15 @@ inputModes {
 }
 
 prototypes {
-  portalPrototypes(portals: labPortals)
   panelPrototypes(panels: labPanels)
 }
 
 placements {
-  portalPlacements(portals: labPortals)
   panelPlacements(panels: labPanels)
 }
 
 state {
   world {
-    portalState(portals: labPortals)
     panelState(panels: labPanels)
   }
 }

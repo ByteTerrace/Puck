@@ -235,8 +235,12 @@ public sealed partial class SdfWorldTables {
             floats[(b + 18)] = motion.Pulse;
             floats[(b + 20)] = (volume.IntensityLane ?? -1); floats[(b + 21)] = volume.Ramp.Count;
             floats[(b + 22)] = ((float)volume.Kind); floats[(b + 23)] = motion.AdvectionZ;
-            floats[(b + 40)] = volume.Coverage; floats[(b + 41)] = volume.Softness; floats[(b + 42)] = volume.Scatter;
+            floats[(b + 40)] = volume.Coverage; floats[(b + 41)] = volume.Softness; floats[(b + 42)] = volume.Scatter; floats[(b + 43)] = volume.Phase;
             floats[(b + 44)] = volume.Spread; floats[(b + 45)] = volume.Fade; floats[(b + 46)] = volume.NoiseCell; floats[(b + 47)] = volume.NoiseDepth;
+            // Rows 12 to 14: the scene's light about the medium (SdfVolumeLight.RowsOf), zero until it is sampled.
+            if (VolumeLight is { } volumeLight) {
+                MemoryMarshal.Cast<Vector4, float>(span: volumeLight.RowsOf(index: index)).CopyTo(destination: floats.Slice(start: (b + 48), length: 12));
+            }
             for (var stop = 0; (stop < volume.Ramp.Count); stop++) {
                 var row = ((b + 24) + (stop * 4));
                 var value = volume.Ramp[stop];
@@ -247,6 +251,9 @@ public sealed partial class SdfWorldTables {
         }
     }
 
+    /// <summary>Gets or sets the scene's light about each bounded medium, which the volume table packs beside it; none packs
+    /// every medium unlit by the scene, showing only its emission.</summary>
+    public SdfVolumeLight? VolumeLight { get; set; }
     /// <summary>Gets or sets the SDF debug view mode every pass block carries; 0 renders the final lit image.</summary>
     public int DebugMode { get; set; }
     /// <summary>Gets or sets what the debug view reads beside its mode, which every pass block carries.</summary>

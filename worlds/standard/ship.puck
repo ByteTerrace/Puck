@@ -104,9 +104,7 @@ function shipSpaceActions() = {
 // where the pilot's own body is held and `exit` where it is set down, in the ship's own axes (+X right, +Y up, -Z
 // ahead). `camera` is the camera program the pilot takes while aboard (`shipCamera`'s rig).
 template shipFlight(kit = "ship", cruise = 60, boost = 4, taxi = 4, approach = 22, flare = 14, settle = 3, turn = 1.4, roll = 0.35, seat = [
-  0
-  0.7
-  0.2
+  0, 0.7, 0.2
 ], exit = [3, 0.4, 0], camera = "ship-camera") {
   // The collider's middle above the skids' line. A surface hold's reach is measured from there, so each reach below
   // is this plus the height over the ground the hold should take hold at.
@@ -214,9 +212,7 @@ template shipFlight(kit = "ship", cruise = 60, boost = 4, taxi = 4, approach = 2
 // it had. The pilot's camera is `camera` (a wider, longer `shipCamera` rig), so the view opens out as the ship leaves the
 // air. `seat` and `exit` are the ship's own (`shipFlight`).
 template shipSpace(kit = "ship-space", cruise = 120, boost = 4, drift = 2, turn = 1.4, maxPitch = 1.5, seat = [
-  0
-  0.7
-  0.2
+  0, 0.7, 0.2
 ], exit = [3, 0.4, 0], camera = "ship-space-camera") {
   let middle = 1.5
 
@@ -269,7 +265,9 @@ template shipSpace(kit = "ship-space", cruise = 120, boost = 4, drift = 2, turn 
 // (`spaceFieldOfView`). Both follow on one looser response (`ship-boom`) than a walker's, since a ship moves fast and
 // turns wide. Near ground the boom shortens to `minimumBoom` before it rises, and the first-person eye is the
 // cockpit's. Distances are full-size metres in the ship's own axes, angles radians.
-template shipCamera(rig = "ship-camera", distance = 12, pitch = 0.2, pivot = [0, 1.6, 0], target = [0, 3.4, 0], fieldOfView = 1.05, minimumBoom = 5.5, maxRise = 0.5, eyePoint = [0, 2.0, -0.9], frequency = 2.6, spaceRig = "ship-space-camera", spaceDistance = 20, spacePitch = 0.15, spaceFieldOfView = 1.2) {
+template shipCamera(rig = "ship-camera", distance = 12, pitch = 0.2, pivot = [0, 1.6, 0], target = [0, 3.4, 0], fieldOfView = 1.05, minimumBoom = 5.5, maxRise = 0.5, eyePoint = [
+  0, 2.0, -0.9
+], frequency = 2.6, spaceRig = "ship-space-camera", spaceDistance = 20, spacePitch = 0.15, spaceFieldOfView = 1.2) {
   export binding `ship-boom`
 
   dynamics [
@@ -277,35 +275,38 @@ template shipCamera(rig = "ship-camera", distance = 12, pitch = 0.2, pivot = [0,
   ]
 
   views {
-    programs: map([
-      { name: rig, distance: distance, pitch: pitch, fieldOfView: fieldOfView }
-      { name: spaceRig, distance: spaceDistance, pitch: spacePitch, fieldOfView: spaceFieldOfView }
-    ], view => {
-      name: view["name"]
-      version: "puck.camera.program.v1"
-      operations [
-        orbit(distance: view["distance"], pitch: view["pitch"], pivotOffset: pivot, yaw: 0)
-        lookAt(focusDistance: view["distance"], subject: reference(), targetOffset: target, worldAxes: true)
-        clearance(
-          cutaway: 0,
-          eyeRadius: 0.4,
-          surfaceSkin: 0.15,
-          maxRise: maxRise,
-          minimumBoom: minimumBoom,
-          fadeStart: 0,
-          fadeEnd: 0,
-          closeTargetOffset: target,
-          closeTargetStartFraction: 0.6,
-          closeTargetFullFraction: 0.3,
-          nearMargin: 0.05,
-          retractionSkin: 0.05,
-          obstructedTargetSkin: 0
-        )
-        fieldOfView(fieldOfViewRadians: view["fieldOfView"])
-        dynamics(row: `ship-boom`)
-        firstPerson(eyePoint: eyePoint, active: 0, transitionSeconds: 0.5, hideRadius: 3)
-      ]
-    })
+    programs: map(
+      [
+        { name: rig, distance: distance, pitch: pitch, fieldOfView: fieldOfView }
+        { name: spaceRig, distance: spaceDistance, pitch: spacePitch, fieldOfView: spaceFieldOfView }
+      ],
+      view => {
+        name: view["name"]
+        version: "puck.camera.program.v1"
+        operations [
+          orbit(distance: view["distance"], pitch: view["pitch"], pivotOffset: pivot, yaw: 0)
+          lookAt(focusDistance: view["distance"], subject: reference(), targetOffset: target, worldAxes: true)
+          clearance(
+            cutaway: 0,
+            eyeRadius: 0.4,
+            surfaceSkin: 0.15,
+            maxRise: maxRise,
+            minimumBoom: minimumBoom,
+            fadeStart: 0,
+            fadeEnd: 0,
+            closeTargetOffset: target,
+            closeTargetStartFraction: 0.6,
+            closeTargetFullFraction: 0.3,
+            nearMargin: 0.05,
+            retractionSkin: 0.05,
+            obstructedTargetSkin: 0
+          )
+          fieldOfView(fieldOfViewRadians: view["fieldOfView"])
+          dynamics(row: `ship-boom`)
+          firstPerson(eyePoint: eyePoint, active: 0, transitionSeconds: 0.5, hideRadius: 3)
+        ]
+      }
+    )
   }
 }
 

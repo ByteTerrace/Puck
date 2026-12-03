@@ -3,6 +3,7 @@ using System.Runtime.ExceptionServices;
 using Puck.Abstractions.Memory;
 using Puck.Abstractions.Gpu;
 using Puck.Hosting;
+using Puck.Hosting.Jobs;
 
 namespace Puck.Shaders;
 
@@ -13,6 +14,8 @@ namespace Puck.Shaders;
 // once the walk ends each run is cut into lanes by the weight its passes' emissions took last frame, and each lane emits
 // its passes into a command list of its own (EmitLane), on whichever thread the runtime's fork runs it. The frame's lists
 // are submitted in the order the walk made them, so the queue sees every pass in pass order whichever thread recorded it.
+// A frame with one run in a runtime leaves it to a joint instead (ShaderPipelineRenderNode.Joint.cs), whose lanes emit
+// several instances' runs stage by stage (EmitStages).
 //
 // The invariant the lanes rest on: an emission writes nothing another emission or the decision reads. One door enforces
 // the node's side: everything a pass changes in the node (the tracker's overrides, history cursors, aliases, cadence,
@@ -80,10 +83,17 @@ public sealed partial class ShaderPipelineRenderNode {
     // A stretch of the frame's lists: a serial list (RunCount zero), or a run of emissions whose first lane continues the
     // serial list before it.
     private readonly record struct FrameSegment(nint List, int Extra, int RunStart, int RunCount);
-    // One lane's emissions and the list it records them into and ends.
+    // One lane's stages and the list it records them into and ends. A lane of the node's own run emits its emissions
+    // First to First + Count - 1; a joint lane (ShaderPipelineRenderNode.Joint.cs) emits those stages of every member's
+    // joined run, Members holding the joint's nodes, this node first.
     private sealed class EmissionLane {
         public int First;
         public int Count;
+        public ShaderPipelineRenderNode[]? Members;
+        public int MemberCount;
+        // The passes it emits and their emission time last frame, which the runtime orders its fork by.
+        public int Passes;
+        public long Weight;
         public nint List;
         // The list's place among the frame's further lists, or -1 for the slot's first list.
         public int Extra;
@@ -155,7 +165,10 @@ public sealed partial class ShaderPipelineRenderNode {
         m_passesRecordedSerially = 0;
         m_serialList = command;
         m_segments.Add(item: new FrameSegment(Extra: -1, List: command, RunCount: 0, RunStart: 0));
-        m_lanesEnabled = ((EmitLaneLimit > 1) && !m_initializationPending);
+        ForgetJoint();
+        // A run the runtime may join with other instances' is queued whatever the threads, since the joint's gain is
+        // on the queue, not in the recording.
+        m_lanesEnabled = (((EmitLaneLimit > 1) || JoinsRun) && !m_initializationPending);
         ArrayCapacity.EnsureLength(array: ref m_passEmitTicks, required: m_passes.Length);
     }
     // The list a pass that is not emitted apart records into: the current serial list, or a new one after a run.
@@ -296,6 +309,11 @@ public sealed partial class ShaderPipelineRenderNode {
     // or a new one after a closing run.
     private nint PlanEmissions(int slot, List<nint> commands) {
         var tail = SerialList(slot: slot);
+
+        if (LeaveRunToJoint(commands: commands)) {
+            return tail;
+        }
+
         var lanes = 0;
 
         foreach (var segment in m_segments) {
@@ -322,65 +340,69 @@ public sealed partial class ShaderPipelineRenderNode {
     }
     // Cuts one run into lanes of about `target` weight each, its first lane continuing the serial list before it.
     private void CutRun(FrameSegment segment, int slot, long target, List<nint> commands) {
-        var weight = 0L;
+        var weights = CutWeights(count: segment.RunCount);
 
-        for (var at = segment.RunStart; (at < (segment.RunStart + segment.RunCount)); at++) {
-            weight += m_passEmitTicks[m_emissions[at].Pass];
+        for (var at = 0; (at < segment.RunCount); at++) {
+            weights[at] = m_passEmitTicks[m_emissions[(segment.RunStart + at)].Pass];
         }
 
-        var count = ((int)Math.Clamp(value: (weight / Math.Max(val1: target, val2: 1L)), min: 1L, max: Math.Min(val1: segment.RunCount, val2: EmitLaneLimit)));
-        var share = (weight / count);
-        var first = segment.RunStart;
-        var end = (segment.RunStart + segment.RunCount);
+        var count = PartitionRuns.CutByWeight(ends: m_cutEnds, limit: EmitLaneLimit, target: target, weights: weights);
+        var first = 0;
 
         for (var lane = 0; (lane < count); lane++) {
-            var last = (lane == (count - 1));
-            var stop = first + 1;
-            var held = m_passEmitTicks[m_emissions[first].Pass];
-
-            // Leave at least one emission for each lane after this one.
-            while (!last && (stop < (end - (count - lane - 1))) && (held < share)) {
-                held += m_passEmitTicks[m_emissions[stop].Pass];
-                stop++;
-            }
-            if (last) { stop = end; }
-
             var (list, extra) = ((lane == 0) ? (segment.List, segment.Extra) : TakeExtraList(slot: slot));
 
             commands.Add(item: list);
-            AddLane(begins: (lane != 0), count: (stop - first), extra: extra, first: first, list: list);
-            first = stop;
+            AddLane(begins: (lane != 0), count: (m_cutEnds[lane] - first), extra: extra, first: (segment.RunStart + first), list: list, members: null, memberCount: 1);
+            first = m_cutEnds[lane];
         }
     }
-    private void AddLane(int first, int count, nint list, int extra, bool begins) {
+    // The cut's scratch for `count` items: their weights, to fill, and room for the runs' ends.
+    private Span<long> CutWeights(int count) {
+        ArrayCapacity.EnsureScratch(array: ref m_cutWeights, required: count);
+        ArrayCapacity.EnsureScratch(array: ref m_cutEnds, required: count);
+        return m_cutWeights.AsSpan(start: 0, length: count);
+    }
+    private long[] m_cutWeights = [];
+    private int[] m_cutEnds = [];
+    // Adds a lane over stages `first` to `first + count - 1`: of this node's emissions, or of every member's joined run.
+    private void AddLane(int first, int count, nint list, int extra, bool begins, ShaderPipelineRenderNode[]? members, int memberCount) {
         if (m_laneCount == m_lanes.Count) { m_lanes.Add(item: new EmissionLane()); }
 
         var lane = m_lanes[m_laneCount++];
 
         lane.First = first;
         lane.Count = count;
+        lane.Members = members;
+        lane.MemberCount = memberCount;
         lane.List = list;
         lane.Extra = extra;
         lane.Begins = begins;
         lane.Emitted = false;
         lane.Ticks = 0L;
         lane.Error = null;
+        lane.Passes = 0;
+        lane.Weight = 0L;
+
+        var self = this;
+
+        foreach (var member in LaneMembers(lane: lane, self: ref self)) {
+            for (var stage = first; (stage < Math.Min(val1: (first + count), val2: member.m_emissions.Count)); stage++) {
+                lane.Passes++;
+                lane.Weight += member.m_passEmitTicks[member.m_emissions[stage].Pass];
+            }
+        }
     }
+    // The nodes whose emissions a lane holds: its joint's members, or this node alone.
+    private static ReadOnlySpan<ShaderPipelineRenderNode> LaneMembers(EmissionLane lane, ref ShaderPipelineRenderNode self) =>
+        ((lane.Members is { } members) ? members.AsSpan(start: 0, length: lane.MemberCount) : new ReadOnlySpan<ShaderPipelineRenderNode>(reference: ref self));
 
     // The lanes the open frame's recording left to emit, each a partition the runtime's fork runs.
     internal int EmitLanes => ((m_open.Pending && (m_open.Error is null)) ? m_laneCount : 0);
-    // The emissions one lane holds, and its weight by last frame's emissions, which the runtime orders its fork by.
-    internal int LanePasses(int lane) => m_lanes[lane].Count;
-    internal long LaneWeight(int lane) {
-        var held = m_lanes[lane];
-        var weight = 0L;
-
-        for (var at = held.First; (at < (held.First + held.Count)); at++) {
-            weight += m_passEmitTicks[m_emissions[at].Pass];
-        }
-        return Math.Max(val1: weight, val2: 1L);
-    }
-    // Emits one lane's passes into its list and ends the list, on any thread, beside the node's other lanes. It never
+    // The passes one lane holds, and its weight by last frame's emissions, which the runtime orders its fork by.
+    internal int LanePasses(int lane) => m_lanes[lane].Passes;
+    internal long LaneWeight(int lane) => Math.Max(val1: m_lanes[lane].Weight, val2: 1L);
+    // Emits one lane's stages into its list and ends the list, on any thread, beside the node's other lanes. It never
     // throws: what it throws is kept for EndFrame, which handles it as a failed recording.
     internal void EmitLane(int lane) {
         var held = m_lanes[lane];
@@ -389,8 +411,6 @@ public sealed partial class ShaderPipelineRenderNode {
         held.Emitted = true;
 
         var started = Stopwatch.GetTimestamp();
-        var slot = m_open.Job.Slot;
-        var recorder = m_gpu.Recorder;
 
         if (held.Begins) {
             // A list the lane never began is not open, so neither an end below nor an abandonment touches it.
@@ -404,13 +424,9 @@ public sealed partial class ShaderPipelineRenderNode {
             }
         }
         try {
-            for (var at = held.First; (at < (held.First + held.Count)); at++) {
-                var begun = Stopwatch.GetTimestamp();
-                var emission = m_emissions[at];
+            var self = this;
 
-                EmitPass(command: held.List, emission: in emission, recorder: recorder, slot: slot);
-                m_passEmitTicks[emission.Pass] = (Stopwatch.GetTimestamp() - begun);
-            }
+            EmitStages(end: (held.First + held.Count), first: held.First, list: held.List, members: LaneMembers(lane: held, self: ref self));
         } catch (Exception error) {
             held.Error = ExceptionDispatchInfo.Capture(source: error);
         }
@@ -422,50 +438,118 @@ public sealed partial class ShaderPipelineRenderNode {
         }
         held.Ticks = (Stopwatch.GetTimestamp() - started);
     }
-    // Emits one decided pass inside its ledger pass: the counters' clear when it is the frame's first, its debug group and
-    // timestamps, its reads' and writes' barriers, the recorder's emission and its readback copies, in RecordPasses' order.
-    private void EmitPass(nint command, in PassEmission emission, IGpuRecorder recorder, int slot) {
-        var pass = m_passes[emission.Pass];
-        var ops = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: m_emitOps);
+    // Emits stages `first` to `end - 1` of every member into one list, a stage at a time: each member's counter clear when
+    // the stage is its frame's first recorded pass, then every member's planned barriers as one barrier run, every
+    // member's opening timestamp, each member's emission inside its debug group with its closing timestamp, and every
+    // member's readback copies. A member takes part in the stages its emissions reach. Each member's own commands keep
+    // RecordPasses' order (barriers, emission, readbacks, then the next pass's barriers), so one member alone emits its
+    // passes as they were decided; members together share each stage's barrier run, so no member's barrier separates
+    // another member's emissions of the stage and the queue runs those emissions side by side. That is sound only for
+    // members that write nothing another member reads or writes, which the runtime's joint holds
+    // (RenderGraphRuntime.Joints.cs). The opening timestamps all precede the stage's emissions, so a member's timed span
+    // starts where the stage's work starts rather than where the member before it ended.
+    private static void EmitStages(ReadOnlySpan<ShaderPipelineRenderNode> members, int first, int end, nint list) {
+        // A barrier run is the backend's, keyed by the list, so every member's barriers join the one the leader opens.
+        var barriers = members[0].m_gpu.Recorder;
 
-        if (emission.ClearsCounters) {
-            m_passes[0].KernelCounters!.RecordClear(commandBuffer: command, recorder: recorder, slot: slot);
-        }
-        m_work.EnterLane(pass: emission.Pass);
-        try {
-            recorder.BeginDebugGroup(commandBufferHandle: command, label: pass.Label);
-            BeginTiming(command: command, pass: emission.Pass, slot: slot);
-            if (emission.PreCount > 0) {
-                recorder.BeginBarriers(commandBufferHandle: command);
-                try {
-                    foreach (ref readonly var op in ops.Slice(start: emission.PreStart, length: emission.PreCount)) {
-                        EmitBarrier(barrier: op.Barrier, command: command, recorder: recorder, target: op.Target);
-                    }
-                } finally {
-                    recorder.EndBarriers(commandBufferHandle: command);
+        for (var stage = first; (stage < end); stage++) {
+            var barred = false;
+
+            foreach (var member in members) {
+                if (stage < member.m_emissions.Count) {
+                    member.EmitClear(list: list, stage: stage);
+                    barred |= (member.m_emissions[stage].PreCount > 0);
                 }
             }
+            if (barred) {
+                barriers.BeginBarriers(commandBufferHandle: list);
+                try {
+                    foreach (var member in members) {
+                        if (stage < member.m_emissions.Count) { member.EmitOps(after: false, list: list, stage: stage); }
+                    }
+                } finally {
+                    barriers.EndBarriers(commandBufferHandle: list);
+                }
+            }
+            foreach (var member in members) {
+                if (stage < member.m_emissions.Count) { member.EmitOpening(list: list, stage: stage); }
+            }
+            foreach (var member in members) {
+                if (stage < member.m_emissions.Count) { member.EmitBody(list: list, stage: stage); }
+            }
+            foreach (var member in members) {
+                if (stage < member.m_emissions.Count) { member.EmitOps(after: true, list: list, stage: stage); }
+            }
+        }
+    }
+    // The frame's kernel counters' clear, ahead of the frame's first recorded pass.
+    private void EmitClear(nint list, int stage) {
+        if (m_emissions[stage].ClearsCounters) {
+            m_passes[0].KernelCounters!.RecordClear(commandBuffer: list, recorder: m_gpu.Recorder, slot: m_open.Job.Slot);
+        }
+    }
+    // A decided pass's planned barriers (before its emission) or its readback copies and their barriers (after), counted
+    // under its pass.
+    private void EmitOps(nint list, int stage, bool after) {
+        var emission = m_emissions[stage];
+        var (start, count) = (after ? (emission.PostStart, emission.PostCount) : (emission.PreStart, emission.PreCount));
+
+        if (count == 0) { return; }
+
+        var recorder = m_gpu.Recorder;
+        var ops = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: m_emitOps).Slice(start: start, length: count);
+
+        m_work.EnterLane(pass: emission.Pass);
+        try {
+            foreach (ref readonly var op in ops) {
+                if (op.Copies) {
+                    EmitCopy(command: list, readback: in op.Readback, recorder: recorder, source: op.Source);
+                } else {
+                    EmitBarrier(barrier: op.Barrier, command: list, recorder: recorder, target: op.Target);
+                }
+            }
+        } finally {
+            m_work.LeaveLane();
+        }
+    }
+    // A decided pass's opening timestamp.
+    private void EmitOpening(nint list, int stage) {
+        var pass = m_emissions[stage].Pass;
+
+        m_work.EnterLane(pass: pass);
+        try {
+            BeginTiming(command: list, pass: pass, slot: m_open.Job.Slot);
+        } finally {
+            m_work.LeaveLane();
+        }
+    }
+    // A decided pass's emission, inside its debug group, and its closing timestamp; times the emission for the next
+    // frame's cut.
+    private void EmitBody(nint list, int stage) {
+        var begun = Stopwatch.GetTimestamp();
+        var emission = m_emissions[stage];
+        var pass = m_passes[emission.Pass];
+        var recorder = m_gpu.Recorder;
+        var slot = m_open.Job.Slot;
+
+        m_work.EnterLane(pass: emission.Pass);
+        try {
+            recorder.BeginDebugGroup(commandBufferHandle: list, label: pass.Label);
             if (emission.Emits) {
                 ((IRenderGraphPackageEmitter)pass.Package!).Emit(recording: RecordingOf(
-                    command: command,
+                    command: list,
                     emission: in emission,
                     passBlock: m_emitBlocks.AsSpan(start: emission.BlockStart, length: emission.BlockLength),
                     reads: null,
                     slot: slot
                 ));
             }
-            foreach (ref readonly var op in ops.Slice(start: emission.PostStart, length: emission.PostCount)) {
-                if (op.Copies) {
-                    EmitCopy(command: command, readback: in op.Readback, recorder: recorder, source: op.Source);
-                } else {
-                    EmitBarrier(barrier: op.Barrier, command: command, recorder: recorder, target: op.Target);
-                }
-            }
-            EndTiming(command: command, mark: false, pass: emission.Pass, slot: slot);
-            recorder.EndDebugGroup(commandBufferHandle: command);
+            EndTiming(command: list, mark: false, pass: emission.Pass, slot: slot);
+            recorder.EndDebugGroup(commandBufferHandle: list);
         } finally {
             m_work.LeaveLane();
         }
+        m_passEmitTicks[emission.Pass] = (Stopwatch.GetTimestamp() - begun);
     }
     // Emits every lane the runtime did not, inline, so a frame ended outside a runtime's wave commits whole.
     private void EmitOwedLanes() {

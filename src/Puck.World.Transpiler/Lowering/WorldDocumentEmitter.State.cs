@@ -83,17 +83,7 @@ public static partial class WorldDocumentEmitter {
                 continue;
             }
 
-            if (stmt is PropertyNode { Name: "world" } prop) {
-                if (scope.Annotations.ContainsKey(key: "StateWorldDeclarationBlock")) {
-                    scope.Diagnostics.ReportError(
-                        code: PuckDiagnosticCodes.StateWorldSectionMixed,
-                        message: "'state.world' is authored more than once — write it either as the array form ('world [ ]') or the declaration block ('world { }'), never both",
-                        span: prop.Span
-                    );
-                    continue;
-                }
-                scope.Annotations["StateWorldArrayForm"] = true;
-            }
+            var rowsBefore = ((stateObj["world"] as JsonArray)?.Count ?? 0);
 
             scope.CurrentPointer = statePointer;
             ProcessStatement(
@@ -101,6 +91,23 @@ public static partial class WorldDocumentEmitter {
                 statement: stmt,
                 target: stateObj
             );
+
+            // The array form composes with declaration blocks as a second writing of any section does: its rows append,
+            // and a row name stays unique across every writing of `state.world` in this scope.
+            if ((stmt is PropertyNode { Name: "world" } prop) && (stateObj["world"] is JsonArray written)) {
+                var seenNames = StateWorldNames(scope: scope);
+
+                for (var index = rowsBefore; (index < written.Count); index++) {
+                    if ((written[index] is JsonObject { } row) && (row["name"] is JsonValue rowName) &&
+                        rowName.TryGetValue<string>(value: out var name) && !seenNames.Add(item: name)) {
+                        scope.Diagnostics.ReportError(
+                            code: PuckDiagnosticCodes.StateDeclarationDuplicateName,
+                            message: $"'state.world' declares row '{name}' more than once",
+                            span: prop.Span
+                        );
+                    }
+                }
+            }
         }
 
         CanonicalizeFixedCells(world: (stateObj["world"] as JsonArray));
@@ -132,26 +139,23 @@ public static partial class WorldDocumentEmitter {
             }
         }
     }
+    // The row names every writing of `state.world` in this scope has declared, array form and declaration blocks alike.
+    private static HashSet<string> StateWorldNames(DocumentScope scope) {
+        if (scope.Annotations.TryGetValue(key: "StateWorldNames", value: out var declared) && (declared is HashSet<string> names)) {
+            return names;
+        }
+
+        names = new HashSet<string>(comparer: StringComparer.Ordinal);
+        scope.Annotations["StateWorldNames"] = names;
+
+        return names;
+    }
     private static void LowerStateWorldBlock(BlockNode block, JsonObject stateObj, DocumentScope scope, string statePointer) {
         // Authoring is judged per scope: rows a `use` stamped here were authored by that module, so a block written
-        // beside them appends to them rather than authoring the section twice. Declaration blocks compose as every other
-        // section written twice does (a template's block beside the document's own appends to it), and a row name is
-        // unique across all of them.
-        if (scope.Annotations.ContainsKey(key: "StateWorldArrayForm")) {
-            scope.Diagnostics.ReportError(
-                code: PuckDiagnosticCodes.StateWorldSectionMixed,
-                message: "'state.world' is authored more than once — write it either as the array form ('world [ ]') or the declaration block ('world { }'), never both",
-                span: block.Span
-            );
-
-            return;
-        }
-
-        if (!scope.Annotations.TryGetValue(key: "StateWorldDeclarationBlock", value: out var declared) || (declared is not HashSet<string> seenNames)) {
-            seenNames = new HashSet<string>(comparer: StringComparer.Ordinal);
-            scope.Annotations["StateWorldDeclarationBlock"] = seenNames;
-        }
-
+        // beside them appends to them rather than authoring the section twice. Declaration blocks and the array form
+        // compose as every other section written twice does (a template's block beside the document's own appends to
+        // it), and a row name is unique across all of them.
+        var seenNames = StateWorldNames(scope: scope);
         JsonArray worldArr;
 
         if (stateObj["world"] is JsonArray existingArr) {

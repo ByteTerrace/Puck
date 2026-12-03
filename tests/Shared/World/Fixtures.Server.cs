@@ -39,11 +39,10 @@ internal static partial class Fixtures {
         Assert.True(condition: SpinWait.SpinUntil(condition: () => pending.IsCompleted, timeout: TimeSpan.FromMinutes(minutes: 1)), userMessage: "the sink's first document never finished composing");
         server.ExecuteAuthorityOperation(operation: sink.DeliverComposedDocument);
     }
-    /// <summary>Starts a world with a live replica peer, and room to admit three more through <see cref="AdmitPeer"/>.
+    /// <summary>Starts a world with a live replica peer, and room to admit three more through <see cref="AdmitPeer(WorldFixture)"/>.
     /// The admission grants no mutation or row access.</summary>
     public static WorldFixture FreshServerWithPeer(WorldDefinition definition, out Principal peer) {
-        var fixture = FreshServer(definition with { Admission = [PeerAdmission],
-            PopulationRaw = definition.Population with { CapacityRaw = 8, NetworkPlayers = 4 } });
+        var fixture = FreshServer(WithPeerRoom(definition: definition));
         try {
             peer = fixture.AdmitPeer();
             return fixture;
@@ -56,8 +55,19 @@ internal static partial class Fixtures {
     /// host admits a connection.</summary>
     /// <param name="fixture">The running world.</param>
     /// <returns>The admitted peer's principal.</returns>
-    public static Principal AdmitPeer(this WorldFixture fixture) {
-        var server = fixture.Server;
+    public static Principal AdmitPeer(this WorldFixture fixture) => AdmitPeer(server: fixture.Server);
+    /// <summary>Gives a document the admission entry and the network seats <see cref="AdmitPeer(WorldServer)"/> admits
+    /// replica peers through: room for four.</summary>
+    /// <param name="definition">The document.</param>
+    /// <returns>The document with the peer admission and network seats.</returns>
+    public static WorldDefinition WithPeerRoom(WorldDefinition definition) => (definition with { Admission = [PeerAdmission],
+        PopulationRaw = definition.Population with { CapacityRaw = 8, NetworkPlayers = 4 } });
+    /// <summary>Admits one live replica peer into a server whose document <see cref="WithPeerRoom"/> prepared, as a
+    /// socket host admits a connection. A peer principal no connection holds is a stale session, refused before any
+    /// grant is read.</summary>
+    /// <param name="server">The running server.</param>
+    /// <returns>The admitted peer's principal.</returns>
+    public static Principal AdmitPeer(WorldServer server) {
         Assert.True(WorldAdmissionDoor.TryMatchOAuthEntry(server.Definition.Admission, PeerAdmission.Domain, PeerAdmission.Subject!, out var verdict));
         Assert.True(server.TryAdmitPeerConnection(verdict, server.Definition.Admission, out var admitted, out var reason), reason);
         Assert.True(server.IsLivePeer(admitted.Identity));

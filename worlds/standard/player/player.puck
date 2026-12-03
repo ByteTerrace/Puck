@@ -137,7 +137,7 @@ template playerKit(form) {
 }
 
 // The player: everything the module authors from one avatar's contract (see the head of this file). `rig` names the
-// chase camera's rig, `wall` its framing on a wall (camera.puck's `wallFraming`) and `focus` its framing while the
+// chase camera's rig, `wall` its framing on a wall (../camera.puck's `wallFraming`) and `focus` its framing while the
 // menu is open (../worn-screen.puck's `wornScreenFocus`). The `suit` register holds the worn form's value, and the
 // `suit` channel's press steps it to the next the avatar owns, its own body counting as one.
 template player(avatar, rig = "player-camera", wall = wallFraming(), focus = null) {

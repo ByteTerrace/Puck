@@ -36,21 +36,13 @@ public static class SdfPickVolumes {
         if (volumes.Count == 0) { return []; }
 
         var owners = frame.VolumeOwners;
-        var transforms = frame.DynamicTransforms;
         var boxes = new List<SdfPickVolumeBox>(capacity: volumes.Count);
 
         for (var index = 0; (index < volumes.Count); index++) {
             var volume = volumes[index];
-            var (center, rotation) = (volume.Position, volume.Rotation);
 
-            if (volume.DynamicSlot != SdfProgram.NoDynamicTransformSlot) {
-                if (((uint)volume.DynamicSlot) >= ((uint)transforms.Count)) { continue; }
-                var slot = transforms[volume.DynamicSlot];
-
-                center = (slot.Position + Vector3.Transform(value: center, rotation: slot.Orientation));
-                rotation = (slot.Orientation * rotation);
-            }
-            boxes.Add(item: new SdfPickVolumeBox(Center: center, Index: index, Owner: ((index < owners.Count) ? owners[index] : null), Rotation: rotation, Volume: volume));
+            if (volume.PosedBy(transforms: frame.DynamicTransforms) is not { } posed) { continue; }
+            boxes.Add(item: new SdfPickVolumeBox(Center: posed.Center, Index: index, Owner: ((index < owners.Count) ? owners[index] : null), Rotation: posed.Rotation, Volume: volume));
         }
         return [.. boxes];
     }

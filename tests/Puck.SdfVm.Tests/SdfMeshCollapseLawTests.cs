@@ -203,7 +203,9 @@ public sealed class SdfMeshCollapseLawTests {
 
         Assert.InRange(actual: clusters.Count, low: 2, high: SdfMeshClusters.MostClusters);
         Assert.InRange(actual: clusters.Levels, low: 2, high: Math.Min(val1: SdfMeshClusters.MostLevels, val2: (levelled.Levels.Count + 1)));
-        HoldsChain(levelled: levelled, mesh: large);
+        // The brute-force distance checks compare every sampled vertex with every triangle, so over a mesh this large
+        // they sample a sparse stride of them: the chain's contract itself is held whole on the smaller meshes above.
+        HoldsChain(levelled: levelled, mesh: large, stride: 257);
 
         // Each clustered level's triangles are its clusters' runs, each run within its cluster's box; and every position
         // two clusters share at level zero is a vertex of both at every clustered level.
@@ -341,14 +343,14 @@ public sealed class SdfMeshCollapseLawTests {
         select new Vector3(x: x, y: y, z: z);
     // Each level of a chain holds the contract of one run of the collapse, the runs in order: a run that saves too little
     // keeps no level (SdfMeshCollapse.KeptShare), so the n-th level is the n-th run's or a later one's.
-    private static void HoldsChain(SdfMesh mesh, SdfMesh levelled) {
+    private static void HoldsChain(SdfMesh mesh, SdfMesh levelled, int stride = 1) {
         var run = 0;
 
         for (var number = 1; (number <= levelled.Levels.Count); number++) {
             string? violation = null;
 
             for (; (run < SdfMeshCollapse.CellShares.Length); run++) {
-                violation = Violation(degrees: SdfMeshCollapse.NormalDegrees[run], levelled: levelled, mesh: mesh, number: number, share: SdfMeshCollapse.CellShares[run]);
+                violation = Violation(degrees: SdfMeshCollapse.NormalDegrees[run], levelled: levelled, mesh: mesh, number: number, share: SdfMeshCollapse.CellShares[run], stride: stride);
                 if (violation is null) { break; }
             }
 
@@ -365,7 +367,9 @@ public sealed class SdfMeshCollapseLawTests {
     private static void Holds(SdfMesh mesh, SdfMesh levelled, int number, float share, float degrees) =>
         Assert.Null(@object: Violation(degrees: degrees, levelled: levelled, mesh: mesh, number: number, share: share));
     // The first breach of a level's contract (Holds), or null where it holds.
-    private static string? Violation(SdfMesh mesh, SdfMesh levelled, int number, float share, float degrees) {
+    // A stride above one samples every stride-th corner and level triangle in the two distance checks, which compare each
+    // with every triangle of the other mesh; every other check is whole.
+    private static string? Violation(SdfMesh mesh, SdfMesh levelled, int number, float share, float degrees, int stride = 1) {
         var level = levelled.Levels[(number - 1)];
         var cell = mesh.BakeCell.X;
         var ownPositions = mesh.Positions.Span;
@@ -391,7 +395,7 @@ public sealed class SdfMeshCollapseLawTests {
         var own = mesh.Indices.Span;
         var sharp = Sharp(mesh: mesh);
 
-        for (var corner = 0; (corner < own.Length); corner++) {
+        for (var corner = 0; (corner < own.Length); corner += stride) {
             var vertex = ((int)own[corner]);
             var material = (materials.IsEmpty ? 0u : materials[(corner / 3)]);
             var nearest = double.PositiveInfinity;
@@ -417,7 +421,7 @@ public sealed class SdfMeshCollapseLawTests {
 
         // The other way: each level triangle's centroid and edge midpoints lie within the error of the mesh's own
         // triangles of its material.
-        for (var triangle = 0; (triangle < level.TriangleCount); triangle++) {
+        for (var triangle = 0; (triangle < level.TriangleCount); triangle += stride) {
             var (a, b, c) = (positions[((int)indices[(3 * triangle)])], positions[((int)indices[((3 * triangle) + 1)])], positions[((int)indices[((3 * triangle) + 2)])]);
             var material = (levelMaterials.IsEmpty ? 0u : levelMaterials[triangle]);
 

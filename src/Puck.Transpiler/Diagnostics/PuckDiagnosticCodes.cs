@@ -155,11 +155,9 @@ public static class PuckDiagnosticCodes {
     /// <summary>PUCK049: a <c>table</c>/<c>slot</c>/<c>pile</c>/<c>grid</c> declaration outside <c>state.world</c> —
     /// in <c>state.body</c>, <c>state.identity</c>, or anywhere else the owning vocabulary does not admit one.</summary>
     public const string StateDeclarationOutsideWorld = "PUCK049";
-    /// <summary>PUCK050: <c>state.world</c> authored as both the array form and a declaration block. Declaration blocks
-    /// compose: a second block (a template's, beside the document's own) appends its rows.</summary>
-    public const string StateWorldSectionMixed = "PUCK050";
-    /// <summary>PUCK051: a declaration reusing a row name already declared in the same <c>state.world</c>, or a
-    /// <c>table</c>/<c>grid</c> cell reusing a key already declared in the same row.</summary>
+    /// <summary>PUCK051: a row name already declared in the same <c>state.world</c> (by a declaration block or the
+    /// array form, which compose), or a <c>table</c>/<c>grid</c> cell reusing a key already declared in the same
+    /// row.</summary>
     public const string StateDeclarationDuplicateName = "PUCK051";
     /// <summary>PUCK052: a declared row name or cell key carrying the reserved <c>$</c> prefix.</summary>
     public const string StateDeclarationReservedKey = "PUCK052";

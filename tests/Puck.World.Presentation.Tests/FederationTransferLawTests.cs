@@ -72,7 +72,7 @@ public sealed partial class FederationTransferLawTests {
                     Identity: null,
                     Source: default,
                     BodyColor: default,
-                    Mobility:Mobility(index: 0)
+                    Mobility: Mobility(index: 0)
                 )]
         );
 

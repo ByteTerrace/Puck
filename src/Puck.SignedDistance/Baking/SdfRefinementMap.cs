@@ -25,9 +25,8 @@ public enum SdfCellFlag {
 
 /// <summary>
 /// Which coarse cells of a final lattice <see cref="SdfSampledLattice.Refine"/> flagged for finer sampling, which cells
-/// contour fine from them, and which it left at the lattice's own spacing, copied at the moment the lattice's contour
-/// starts so a diagnostic can ask, for a point a defect lies at, whether the bake ever noticed the cell. It is a read-only
-/// view: it carries no field values and never feeds the bake.
+/// contour fine from them, which it left at the lattice's own spacing, and the closed air removed from its contour.
+/// This diagnostic carries no field values and never feeds the bake.
 /// </summary>
 public sealed class SdfRefinementMap {
     private readonly bool[] m_measured;
@@ -70,6 +69,8 @@ public sealed class SdfRefinementMap {
     public int GapRequests { get; internal init; }
     /// <summary>Gets the count of gap regions admitted at their requested sample spacing.</summary>
     public int GapPlans { get; internal init; }
+    /// <summary>Gets the discarded contours that enclosed air, in bake-frame coordinates, three vertices per triangle.</summary>
+    public ReadOnlyMemory<Vector3> ClosedAir { get; internal set; }
 
     /// <summary>Reads what the refinement did with the coarse cell that holds a point.</summary>
     /// <param name="point">The point, in the lattice's frame.</param>

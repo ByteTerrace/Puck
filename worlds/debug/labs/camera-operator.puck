@@ -1,7 +1,8 @@
 // The camera operator's lab: cameras that ride things in the world and frame others, read where each frame draws what
 // they ride, on the stage's floor under a clear noon. Boot it with `--world worlds/debug/labs/camera-operator.puck`; the
-// seat starts a few steps south of the stage's middle, facing the lift and the crane. Each camera is the standard's `ridingCamera` (../../standard/camera.puck), shown in the
-// window with `view.override camera <name>` and back with `view.override camera auto`:
+// seat starts a few steps south of the stage's middle, facing the lift and the crane. Each camera is the standard's
+// `ridingCamera` (../../standard/camera.puck), shown in the window with `view.override camera <name>` and back with
+// `view.override camera auto`:
 //
 //   rear-view    rides a camera pod the Moth carries over her shoulder (an attached placement), looking back the way she
 //                came. It walks, turns and jumps with her.
@@ -29,6 +30,7 @@ import "../../standard/skies"
 import "../../standard/benchmark"
 import "../../standard/camera"
 import "../../standard/companion"
+import "../../standard/worn-screen"
 
 metadata {
   title: "Camera operator lab"
@@ -63,13 +65,34 @@ cameraOperatorResponse()
 cameras [
   // The pod's lens looks along its own forward, which its carry turns to face behind her.
   ridingCamera(name: "rear-view", rides: placement(placementId: "lab-rear-pod"), fov: 1.2, focusDistance: 8)
-  ridingCamera(name: "operator", rides: entity(index: operatorBody), frames: seat(), aim: [0, 1.2, 0], response: "camera-operator")
-  ridingCamera(name: "lift-camera", rides: placement(placementId: "lab-lift"), eyeOffset: [0, 1.6, 0], frames: seat(), aim: [0, 1, 0], fov: 0.9)
-  ridingCamera(name: "crane-camera", rides: placement(placementId: "lab-crane", shapeId: labCraneTip), eyeOffset: [0, -0.2, 0], frames: seat(), aim: [0, 1, 0], fov: 0.8)
+  ridingCamera(
+    name: "operator",
+    rides: entity(index: operatorBody),
+    frames: seat(),
+    aim: [0, 1.2, 0],
+    response: "camera-operator"
+  )
+  ridingCamera(
+    name: "lift-camera",
+    rides: placement(placementId: "lab-lift"),
+    eyeOffset: [0, 1.6, 0],
+    frames: seat(),
+    aim: [0, 1, 0],
+    fov: 0.9
+  )
+  ridingCamera(
+    name: "crane-camera",
+    rides: placement(placementId: "lab-crane", shapeId: labCraneTip),
+    eyeOffset: [0, -0.2, 0],
+    frames: seat(),
+    aim: [0, 1, 0],
+    fov: 0.8
+  )
 ]
 
 // The lift climbs from the floor to its top and back at its speed, each leg timed from where the last ended on the
-// advancing clock, so the ride does not depend on the tick rate. The companion's own rows share the array form.
+// advancing clock, so the ride does not depend on the tick rate. Written as a list, since the standard companion's rows
+// are (../../standard/companion.puck), and one document's world rows take one form.
 state {
   world [
     { name: "labLiftClock", kind: "Fixed", value: "0", advance { perSecondNumerator: 1, perSecondDenominator: 1 } }
@@ -195,25 +218,7 @@ prototypes {
 // The worn screen's left glass (../../standard/worn-screen.puck, on her mech suit's forearm) shows the rear view: its
 // glass reads from its outward face, and the look carries it whenever she wears the suit. The cover hides it until the
 // menu raises the arm.
-screens [
-  {
-    index: 0
-    origin [0, 1, 0]
-    right [1, 0, 0]
-    up [0, 1, 0]
-    halfWidth: 0.07
-    halfHeight: 0.055
-    halfDepth: 0.0045
-    round: 0
-    source: view(cameraName: `rear-view`)
-    route { engageable: false, engageRadius: 0 }
-    carry {
-      look: "moth"
-      shape: "wornScreenGlass-left"
-      face: Back
-    }
-  }
-]
+screens [wornScreenFeed(index: 0, source: view(cameraName: `rear-view`), look: "moth")]
 
 // The operator's feed in the window's top-right corner.
 hud {

@@ -135,9 +135,8 @@ template playerMarks(place, seats = 4, members = null, audience = "group", capac
       local mx = record(body, s, marks, $each, x) ?? 0
       local my = record(body, s, marks, $each, y) ?? 0
       local mz = record(body, s, marks, $each, z) ?? 0
-      when $"markOn{s}"[$each] != here or (here == 1 and ($"markX{s}"[$each] != mx or
-            $"markY{s}"[$each] != my or
-            $"markZ{s}"[$each] != mz))
+      local moved = $"markX{s}"[$each] != mx or $"markY{s}"[$each] != my or $"markZ{s}"[$each] != mz
+      when $"markOn{s}"[$each] != here or (here == 1 and moved)
       mode: Level
       forEach: markSlots
       $"markOn{s}"[$each] = here
@@ -160,11 +159,10 @@ template playerMarks(place, seats = 4, members = null, audience = "group", capac
 // pulsing, until the ping lapses (companion.puck's guide, ping mode). Expand it beside `companion(owner: …)` in a world
 // that expands `playerMarks`. A lock-on guide outranks it (lockon.puck's `companionLock`).
 template companionMarks(owner, capacity = 16) {
-  // The array form, as companion.puck's own rows are written, so it composes into the document beside the companion.
   state {
-    world [
-      { name: $"companionPingSeen{owner}", kind: "Int", capacity: capacity, cells [] }
-    ]
+    world {
+      table $"companionPingSeen{owner}" capacity(capacity)
+    }
   }
 
   rule $"companion{owner}-pings" {

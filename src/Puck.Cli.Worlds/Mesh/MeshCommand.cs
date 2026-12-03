@@ -200,10 +200,16 @@ public static class MeshCommand {
         var taps = new Dictionary<int, MeshCpuTaps>();
         var refinements = new ConcurrentDictionary<int, SdfRefinementMap>();
         var baked = (request.Cpu ? MeshCpuBake.Bake(evaluations: evaluations, farDistance: farDistance, groups: selected, refinements: refinements, scene: scene, taps: taps, tier: tier) : null);
+        // A CPU bake can share one geometry between several selectors. Its closure evidence is in that geometry's frame.
+        var byGeometry = new Dictionary<SdfMeshGeometry, SdfRefinementMap>();
+
+        foreach (var group in selected) {
+            if (refinements.TryGetValue(key: group.Selector, value: out var map)) { _ = byGeometry.TryAdd(key: group.Sealed, value: map); }
+        }
         // An operand's pose was planned into its group's geometry, so that group's mesh is posed by no member pose.
         IReadOnlyDictionary<int, Puck.SignedDistance.DynamicTransform> MemberPoses(SdfMeshBakeGroup group) => (group.Geometry.ReadsOperands ? NoPoses : poses);
         // A posed mesh is no longer in the lattice's frame, so no map reads its cells.
-        SdfRefinementMap? RefinementOf(SdfMeshBakeGroup group) => (((MemberPoses(group: group).Count == 0) && refinements.TryGetValue(key: group.Selector, value: out var map)) ? map : null);
+        SdfRefinementMap? RefinementOf(SdfMeshBakeGroup group) => ((MemberPoses(group: group).Count == 0) ? byGeometry.GetValueOrDefault(key: group.Sealed) : null);
 
         _ = Parallel.For(fromInclusive: 0, toExclusive: groups.Count, body: ordinal => {
             var group = groups[ordinal];

@@ -42,7 +42,7 @@ import "architecture"
 import "contexts/terminal"
 import "frame"
 
-let screenStandby = { color: [0.02, 0.025, 0.03], keyShare: 0.15 }
+let screenStandby = { color [0.02, 0.025, 0.03], keyShare: 0.15 }
 
 // The console's tilt back from vertical, degrees, and the glass's half extents across and up its face, metres.
 let panelTilt = 30
@@ -126,10 +126,26 @@ function panelLine(panel, entry) = $"[color={{state.panelInk.{panel.base + entry
 function panelPaints(panel, page) = [
   panelFill(panel, { x0: panelColumn.x0, x1: panelColumn.x1, y0: 0.15, y1: panelBar.y1 }, consoleLook.frame, 0.04)
   panelFill(panel, { x0: (panelColumn.x0 + 0.04), x1: 0.1, y0: panelBar.y0, y1: panelBar.y1 }, consoleLook.frame)
-  panelFill(panel, { x0: panelColumn.x1, x1: (panelColumn.x1 + 0.04), y0: (panelBar.y0 - 0.04), y1: panelBar.y0 }, consoleLook.frame)
-  panelFill(panel, { x0: panelColumn.x1, x1: (panelColumn.x1 + 0.16), y0: (panelBar.y0 - 0.16), y1: panelBar.y0 }, consoleLook.field, 0.04)
+  panelFill(
+    panel,
+    { x0: panelColumn.x1, x1: (panelColumn.x1 + 0.04), y0: (panelBar.y0 - 0.04), y1: panelBar.y0 },
+    consoleLook.frame
+  )
+  panelFill(
+    panel,
+    { x0: panelColumn.x1, x1: (panelColumn.x1 + 0.16), y0: (panelBar.y0 - 0.16), y1: panelBar.y0 },
+    consoleLook.field,
+    0.04
+  )
   panelFill(panel, { x0: 0.13, x1: 0.48, y0: panelBar.y0, y1: panelBar.y1 }, consoleLook.frame, 0.025)
-  panelText(panel, { x0: 0.15, x1: 0.46, y0: panelBar.y0, y1: panelBar.y1 }, panel.title, consoleLook.ink, 0.03, "right")
+  panelText(
+    panel,
+    { x0: 0.15, x1: 0.46, y0: panelBar.y0, y1: panelBar.y1 },
+    panel.title,
+    consoleLook.ink,
+    0.03,
+    "right"
+  )
   panelFill(panel, panelPrev, consoleLook.cream, 0.016)
   panelFill(panel, panelNext, consoleLook.teal, 0.016)
   panelText(panel, panelInset(panelPrev), "PREV", consoleLook.ink, 0.022, "right")
@@ -147,8 +163,22 @@ function panelPaints(panel, page) = [
     spacing: (panelRowPitch / (panelListEm * faceFontLine))
   )
   panelFill(panel, { x0: 0.135, x1: 0.145, y0: panelList.y0, y1: panelList.y1 }, consoleLook.frame, 0.005)
-  panelText(panel, { x0: panelDetail.x0, x1: panelDetail.x1, y0: 0.175, y1: 0.205 }, "CHOSEN", consoleLook.quiet, 0.02, "left")
-  panelText(panel, { x0: panelDetail.x0, x1: panelDetail.x1, y0: 0.095, y1: 0.17 }, $"{{state.panelTitle.{panel.id}}}", consoleLook.lit, 0.042, "left")
+  panelText(
+    panel,
+    { x0: panelDetail.x0, x1: panelDetail.x1, y0: 0.175, y1: 0.205 },
+    "CHOSEN",
+    consoleLook.quiet,
+    0.02,
+    "left"
+  )
+  panelText(
+    panel,
+    { x0: panelDetail.x0, x1: panelDetail.x1, y0: 0.095, y1: 0.17 },
+    $"{{state.panelTitle.{panel.id}}}",
+    consoleLook.lit,
+    0.042,
+    "left"
+  )
   panelText(
     panel,
     { x0: panelDetail.x0, x1: panelDetail.x1, y0: -0.265, y1: 0.085 },
@@ -313,11 +343,24 @@ template panelStateRows(panels) {
   panelCells(panels: panels, name: "panelBase", values: map(panels, panel => panel.base))
   panelCells(panels: panels, name: "panelCount", values: map(panels, panel => length(panel.entries)))
   panelCells(panels: panels, name: "panelLast", values: map(panels, panel => (panelPages(panel) - 1)))
-  panelCells(panels: panels, name: "panelTitle", kind: "Text", values: map(panels, panel => panel.entries[panel.choice].title))
-  panelCells(panels: panels, name: "panelNote", kind: "Text", values: map(panels, panel => panel.entries[panel.choice].note))
+  panelCells(
+    panels: panels,
+    name: "panelTitle",
+    kind: "Text",
+    values: map(panels, panel => panel.entries[panel.choice].title)
+  )
+  panelCells(
+    panels: panels,
+    name: "panelNote",
+    kind: "Text",
+    values: map(panels, panel => panel.entries[panel.choice].note)
+  )
   panelRunCells(
     name: "panelInk",
-    values: flatMap(panels, panel => map(range(0, length(panel.entries)), i => ((i == panel.choice) ? consoleLook.lit : consoleLook.dim)))
+    values: flatMap(
+      panels,
+      panel => map(range(0, length(panel.entries)), i => ((i == panel.choice) ? consoleLook.lit : consoleLook.dim))
+    )
   )
   panelRunCells(name: "panelTitles", values: map(panelRun(panels), entry => entry.title))
   panelRunCells(name: "panelNotes", values: map(panelRun(panels), entry => entry.note))
@@ -346,14 +389,17 @@ template panelRuleSet(panels) {
       forEach: contacts($"{panel.id}-panel-screen")
       when contact(each, phase) == 3
       mode: Level
-      panelTap[$"{panel.id}"] = (contact(each, region, list) == 1) ? (contact(each, row, list) + 1) : (0 - (contact(each, region, next) + 2 * contact(each, region, prev)))
+      panelTap[$"{panel.id}"] = (
+        (contact(each, region, list) == 1) ? (contact(each, row, list) + 1) :
+        (0 - (contact(each, region, next) + 2 * contact(each, region, prev)))
+      )
     }
   }
   rule "panel-tap" {
     forEach: panelTap
     local tap = panelTap[$each]
     local chosen = panelPage[$each] * panelRows + tap - 1
-    when panelTap[$each] != 0
+    when panelTap[$each]
     mode: Level
     if tap > 0 and chosen < panelCount[$each] {
       panelChoice[$each] = chosen
@@ -371,7 +417,9 @@ template panelRuleSet(panels) {
     forEach: panelChoice
     local was = panelBase[$each] + panelShownAt[$each]
     local now = panelBase[$each] + panelChoice[$each]
-    when panelShownAt[$each] != panelChoice[$each] and panelChoice[$each] >= 0 and panelChoice[$each] < panelCount[$each]
+    when (panelShownAt[$each] != panelChoice[$each] and
+      panelChoice[$each] >= 0 and
+      panelChoice[$each] < panelCount[$each])
     mode: Level
     setState(state: panelInk, key: (was + 0), fromState: panelInks, fromKey: dim)
     setState(state: panelInk, key: (now + 0), fromState: panelInks, fromKey: lit)

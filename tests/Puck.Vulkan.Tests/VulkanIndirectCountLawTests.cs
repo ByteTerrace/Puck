@@ -72,8 +72,10 @@ public sealed unsafe class VulkanIndirectCountLawTests {
                 maxDrawCount: 3U,
                 pipelineLayoutHandle: 0x7000
             );
-            Assert.Equal(expected: [10u, 15u, 20u], actual: Bases);
-            Assert.Equal(expected: [44UL, 64UL, 84UL], actual: Draws.Select(static draw => draw.Offset));
+            // Each record's pushed base is its first word, and its draw reads from its index count word on.
+            Assert.Equal(expected: [.. Enumerable.Range(start: 0, count: 3).Select(static record => ((uint)(10 + (record * GpuDrawIndirectCommand.Words))))], actual: Bases);
+            Assert.Equal(expected: [.. Enumerable.Range(start: 0, count: 3).Select(static record => ((ulong)(40 + (GpuDrawIndirectCommand.IndexCountWord * sizeof(uint)) + (record * GpuDrawIndirectCommand.StrideBytes))))],
+                actual: Draws.Select(static draw => draw.Offset));
             Assert.All(collection: Draws, action: static draw => Assert.Equal(expected: 1u, actual: draw.MaxDrawCount));
         } finally {
             Draws = null;
@@ -131,7 +133,7 @@ public sealed unsafe class VulkanIndirectCountLawTests {
             "vkCmdDrawIndexedIndirectCountKHR" => ((nint)((delegate* unmanaged[Cdecl]<nint, nint, ulong, nint, ulong, uint, uint, void>)&DrawIndirectCount)),
             "vkCmdDrawIndexedIndirect" => ((nint)((delegate* unmanaged[Cdecl]<nint, nint, ulong, uint, uint, void>)&DrawIndirect)),
             "vkCmdPushConstants" => ((nint)((delegate* unmanaged[Cdecl]<nint, nint, uint, uint, uint, void*, void>)&Push)),
-            _ => ((nint)((delegate* unmanaged[Cdecl]<nint, nint, nint, nint, nint>)&Trap)),
+            _ => NativeTraps.Inert,
         };
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void DrawIndirectCount(nint commandBuffer, nint buffer, ulong offset, nint countBuffer, ulong countOffset, uint maxDrawCount, uint stride) =>
@@ -142,8 +144,6 @@ public sealed unsafe class VulkanIndirectCountLawTests {
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void Push(nint commandBuffer, nint layout, uint stages, uint offset, uint bytes, void* data) =>
         Bases!.Add(*(uint*)data);
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static nint Trap(nint first, nint second, nint third, nint fourth) => 0;
 
     private sealed class DeviceContext(VulkanLogicalDevice device) : IVulkanDeviceContext {
         public VulkanInstance Instance => throw new NotSupportedException();

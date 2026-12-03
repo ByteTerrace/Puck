@@ -48,15 +48,13 @@ let lightsLampRadius = 0.08
 let lightsLampPower = 450
 let lightsFloorColor = "#9E9A92"
 let lightsStemColor = "#262A30"
-let lightsAmber = "#FFB066"
-let lightsGold = "#FFE1A8"
-let lightsMint = "#8CFFD6"
-let lightsIce = "#8CB8FF"
+// The colour bands along the row, `lightsBandSize` lamps each, repeating from the west end.
+let lightsBandSize = 16
 let lightsBands = [
-  { name: "amber", color: lightsAmber }
-  { name: "gold", color: lightsGold }
-  { name: "mint", color: lightsMint }
-  { name: "ice", color: lightsIce }
+  { name: "amber", color: "#FFB066" }
+  { name: "gold", color: "#FFE1A8" }
+  { name: "mint", color: "#8CFFD6" }
+  { name: "ice", color: "#8CB8FF" }
 ]
 
 function lightsX(i) = ((i - ((lightsCount - 1) / 2.0)) * lightsStep)
@@ -107,7 +105,7 @@ commands: concat(
     {
       name: "lights.look"
       help: "Frames the middle, west or east stretch of the 512-lamp row (center, west, east) or sights down the avenue (row) with the operator camera; view.override camera auto hands the view back."
-      parameters [{ name: "view", kind: Choice, values ["center", "west", "east", "row"], default: "row" }]
+      parameters [{ name: "view", kind: Choice, values: map(lightsLooks, look => look.name), default: "row" }]
       lines ["run lights.look-{view}"]
     }
   ],
@@ -125,8 +123,7 @@ commands: concat(
 labFloor(halfX: 145, halfZ: 24, color: lightsFloorColor)
 
 prototypes {
-  for b in range(0, length(lightsBands)) {
-    let band = lightsBands[b]
+  for band in lightsBands {
     prototype $"lights-post-{band.name}" {
       document {
         name: $"lights-post-{band.name}"
@@ -161,16 +158,10 @@ prototypes {
 }
 
 placements {
-  for rep in range(0, 8) {
-    for b in range(0, length(lightsBands)) {
-      let band = lightsBands[b]
-      for j in range(0, 16) {
-        let i = ((((rep * length(lightsBands)) + b) * 16) + j)
-        placement $"lights-post-{i}" {
-          prototype: $"lights-post-{band.name}"
-          position [lightsX(i), 0, lightsRowZ]
-        }
-      }
+  for i in range(0, lightsCount) {
+    placement $"lights-post-{i}" {
+      prototype: $"lights-post-{lightsBands[floor(i / lightsBandSize) % length(lightsBands)].name}"
+      position [lightsX(i), 0, lightsRowZ]
     }
   }
 }

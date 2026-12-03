@@ -1,6 +1,6 @@
 // The standard's graphics presets: `world.quality low|medium|high` applies one, each writing its shadow tier and slot
-// policy, its distant shadow map, its ambient-occlusion switch, its temporal-reconstruction switch, its dynamic-resolution switch (off in every
-// preset), its scalar render ceiling, its render-scale floor and its sky tier (`world.sky-quality`) into the live render
+// policy, its distant shadow map, its ambient-occlusion switch, its temporal-reconstruction switch, its
+// dynamic-resolution switch (off in every preset), its scalar render ceiling, its render-scale floor and its sky tier (`world.sky-quality`) into the live render
 // levers. The independently counted sky field stays Full at every tier; Half remains an authored option. The irradiance
 // volume is Medium at Low and Medium and High at High: its probes occlude the traced lights, the reflected sky and, in a
 // view with no cascade, the sun, so no tier goes without it. Every tier lets the volume's background rays take the ray
@@ -83,8 +83,8 @@ render {
   // and dropping it would drop that light's shadow. Its cascades draw 1024 texels a side (`shadowTexels`), half the
   // engine's 2048: each entry's depth, exit and glass layers then hold a quarter of the memory and a quarter of the fill,
   // and the near cascade's texel, about 3 cm, still lies under the 4 by 4 filter's penumbra at the 2060's three-quarter
-  // render scale, so every world's shadows on the card hold a quarter of what they would. Every nested view takes the 2060's render scale as its ceiling, and
-  // its own nested table gives up more than the world's: a view up to half the display's height draws half-size
+  // render scale, so every world's shadows on the card hold a quarter of what they would. Every nested view takes the
+  // 2060's render scale as its ceiling, and its own nested table gives up more than the world's: a view up to half the display's height draws half-size
   // cascades, one up to a third quarter-size cascades, and one smaller than a postcard draws none and renders at half
   // its size, where the fixed cost of a view dominates its pixels. The world behind a view up to a third of the display's
   // height measures the irradiance volume's far level alone, where the world's own table keeps the storey level too: a
