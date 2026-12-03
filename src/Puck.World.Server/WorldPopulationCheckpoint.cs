@@ -9,12 +9,12 @@ public sealed partial record WorldPopulationCheckpoint(
     [WireSent] int SimulatedCount,
     [WireSent] int Revision,
     [WireSent] byte SeatKit,
-    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount)] IReadOnlyList<WorldPopulationEntryCheckpoint> Entries,
+    [WireSent(Cap = WorldBodiesLimits.IndexLimit)] IReadOnlyList<WorldPopulationEntryCheckpoint> Entries,
     [WireSent(Cap = WorldBodiesLimits.IndexLimit)] int[] Generations,
     [WireSent(Cap = WorldBodiesLimits.IndexLimit)] int[] EventBodies,
     [WireSent(Cap = WorldBodiesLimits.IndexLimit)] IReadOnlyList<(int Body, FixedVector3? Acceleration)> SleepingGravity,
-    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount)] WorldAttachedSolidCheckpoint[]? AttachedSolids = null,
-    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount)] WorldNetCheckpoint[]? Nets = null);
+    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxAuthoredRows)] WorldAttachedSolidCheckpoint[]? AttachedSolids = null,
+    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxAuthoredRows)] WorldNetCheckpoint[]? Nets = null);
 /// <summary>The last sampled pose and size of a moving solid, before the next tick samples its carrier and state again.</summary>
 [Puck.Networking.WireRecord]
 public sealed partial record WorldAttachedSolidCheckpoint([Puck.Networking.WireSent] bool Resolved, [Puck.Networking.WireSent] FixedVector3 Origin,

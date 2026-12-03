@@ -8,7 +8,7 @@ namespace Puck.World.Server;
 /// <param name="Entries">The remembered (placement id, verdict) pairs.</param>
 [WireRecord]
 public sealed partial record WorldBoardEnforcementCheckpoint(
-    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount, StringCap = WireLimits.MaxStringBytes)] IReadOnlyList<(string PlacementId, long Verdict)> Entries
+    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxAuthoredRows, StringCap = WireLimits.MaxStringBytes)] IReadOnlyList<(string PlacementId, long Verdict)> Entries
 ) {
     /// <summary>Gets an empty image, for a checkpoint captured before this section existed.</summary>
     public static WorldBoardEnforcementCheckpoint Empty { get; } = new(Entries: []);

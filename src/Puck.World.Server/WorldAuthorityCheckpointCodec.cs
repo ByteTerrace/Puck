@@ -21,9 +21,6 @@ public static partial class WorldAuthorityCheckpointCodec {
     // "PCKP" — Puck Checkpoint.
     private const uint Magic = 0x504B4350U;
 
-    /// <summary>The admission bound for a variable-length authority collection.</summary>
-    public const int MaxCollectionCount = 1_000_000;
-
     private const int MaxHashChars = 128;
 
     /// <summary>The shared admission bound for an ordinary checkpoint section.</summary>
@@ -39,6 +36,13 @@ public static partial class WorldAuthorityCheckpointCodec {
     /// journal, buffered inputs and ops, latches and decisions the authority grows at run time): the server section's
     /// byte budget, which every element takes at least one byte of.</summary>
     public const int MaxServerSectionElements = MaxServerSectionBytes;
+
+    /// <summary>The most rows of one kind a served document authors (machines, screens, cable links and their members,
+    /// adjacencies, region and board placements, attached solids, placement nets): every row takes at least the two
+    /// bytes of an empty JSON object in the document, which the server section carries within
+    /// <see cref="MaxSectionBytes"/>. A table with one entry per such row is bounded by it, so no authored cap is
+    /// needed behind it.</summary>
+    public const int MaxAuthoredRows = (MaxSectionBytes / 2);
 
     /// <summary>The most undo entries, turns or groups an arena's undo history retains: every group's worst case is
     /// charged against the undo journal's byte ceiling, an entry's worth at least, when the group is configured.</summary>

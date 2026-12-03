@@ -18,7 +18,7 @@ namespace Puck.World.Server;
 public readonly partial record struct WorldPopulationEntryTail(
     [WireSent] bool ContactFieldObservationCurrent,
     [WireSent] WorldIdentityProjection? Profile,
-    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount)] ReadOnlyMemory<long> Registers
+    [WireSent(Cap = Puck.State.StateCapacity.MaxBodySlots)] ReadOnlyMemory<long> Registers
 );
 /// <summary>One entity-table slot's checkpointed simulation state (<see cref="WorldPopulation.Capture"/>): the slot's
 /// sections and a tail. Read-back-only outcome strings and the resolved look row are left for the next write to the
