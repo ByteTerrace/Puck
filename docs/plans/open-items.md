@@ -112,12 +112,6 @@ lead checks it against this list. The newest report doesn't set the order.
    start [Next](#next) from the top as lane slots free. Use the
    [gallery benchmark](benchmark.md#what-the-lead-runs) to judge changes in
    motion.
-5. Delete the remote branch `partner/station-text`. Its one commit, the shape
-   stations' plain-words copy, never applied (it stood more than a thousand
-   commits behind); the stations' copy has since been redone on the current
-   files, so compare the branch's wording with
-   `worlds/debug/shapes.puck` and `worlds/debug/shape-station.puck`, carry over
-   any line still better, then delete it.
 
 **Focus.** The CPU, GPU and memory foundation and what the owner has placed
 within it: [AGENTS.md](../../AGENTS.md#change-is-the-default) holds the list
