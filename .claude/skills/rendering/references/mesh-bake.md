@@ -51,7 +51,21 @@ The wall total includes waits and suspension. The CPU total uses the operating
 system's per-thread CPU clock (`GetThreadTimes` on Windows and
 `CLOCK_THREAD_CPUTIME_ID` on Linux). If wall time grows while CPU time holds
 steady, the extra time was spent waiting. Small readings are subject to the
-clock's accounting granularity. Attach `dotnet-trace collect -p <World pid> --profile
+clock's accounting granularity. A stage's CPU counts only the thread that ran
+it, so a change that moves work between a fork's helpers and the bake's workers
+moves it into or out of a stage (a chunk's collapse is `land`'s); across such
+builds compare the stages' sum and `process-cpu=`, which counts every thread.
+
+Held mode (`--paused --lockstep`) pins the clocks, not the batches. A take forms
+its batch from the groups whose next lattice is ready when the service steps
+(`SdfGpuWork.Drive`, woken by a worker's offer or a job's completion), admission
+paces by measured wall times (`SdfMeshBakeBacklog`), and a lattice's bounds walk
+only while a measured GPU rate says they pay (`SdfMeshPathBake.SampleRate`). So
+`batches=`, `dispatches=`, `samples-dispatched=`, `taps-dispatched=` and
+`kinds=[…]` (dispatched work, a returned lattice's retry included) vary from
+run to run of one build. `refined=`, `edges=`, `softened=` and `merged=` count
+what landed, so they are the load-independent reading of what a held bake
+contoured. Attach `dotnet-trace collect -p <World pid> --profile
 dotnet-sampled-thread-time` during the bake and count only `CPU_TIME` leaves: it
 splits the World's processor time across stages and the work beside the bake (the
 desktop capture's readback scaling, the frame). A CPU change to `Land` is measured
@@ -117,7 +131,14 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
   `SdfDualContouring.ExtractRefined` consume that same coarse-cell/fine-cell order.
   Fine signs cannot change between that preparation and contouring. Coarse
   vertices remain interleaved in their original order; appending all fine
-  vertices afterward changes the payload.
+  vertices afterward changes the payload. `ExtractRefined` numbers every
+  vertex in that order first, serially (`OwnerOf` numbers blocks as it meets
+  them), then places them in runs of cells (`VertexPlacement`), on other
+  threads only while `helpersIdle` says so (`SdfMeshPathBake.WorkersIdle` in
+  the bake): each run writes only its own vertices' slots and keeps its tangent
+  planes and handoffs in lists of its own, joined in run order, so the surface
+  is the serial one whichever thread placed which run. `Place` reads values
+  and crossings, not `FineInside`'s sign cache.
   Adjacent fine cells in an X row reuse their common face's four sign bits. The
   row reads its first face, then one new face per cell, after `CloseSheets` has
   fixed every sign; it retains the original cell and edge enumeration order.
@@ -144,7 +165,9 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
   the maximum. Shared edge midpoints precede the unshared centroid.
   Forward checks measure the removed vertex's samples first, then every other
   tracked sample; `ListSources` lists the second phase only once a measure has
-  passed the first, since the removed vertex's own samples decide most refusals. An original vertex retained by its tracked triangle witnesses
+  passed the first; the first phase keeps the other samples as it walks the
+  fan's sample chains (`m_deferred`), so the second lists them without walking
+  again. An original vertex retained by its tracked triangle witnesses
   its own position, normal and material exactly; the other samples choose their
   nearest admissible witness. Ordering avoids later work when an early sample
   refuses the collapse. A nearest point already beyond the current distance
@@ -152,8 +175,12 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
 - **Retry refused edges only after their inputs change.** `Collapser.Pass` keys
   each rejection by its directed edge and the revisions of what the refusal read
   (`Collapser.Outcome`): the collapsing place's fan always, the neighbour's fan
-  only for a link refusal, and the level's budget only for a measured one, so a
-  shape or link refusal stands into the next level. Every other check reads the
+  only for a link refusal, and the level's budget only for a refusal whose test
+  reads the level's bounds (the measures, and the turn test's alignment floor,
+  which follows the level's normal bound: `AlignedLevel`), so a shape or link
+  refusal stands into the next level. A new test that reads the level's error or
+  cosine names the budget it stands through (`m_refusedThrough`) and returns
+  `RefusedMeasure`, or its refusal blocks the coarser levels that would pass it. Every other check reads the
   place's own fan, its tracked and line samples and the neighbour's fixed
   position; a new check that reads the neighbour's fan returns `RefusedLinks`. A
   corner's third face mapped to a neighbour's vertex (`CopyAt`) reads the neighbour's
@@ -175,21 +202,14 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
   if that turn is still to come (`TakeWoken`). A new input a kept refusal reads
   must wake or disqualify a quiet place, or it stays out on a stale refusal.
   `sdf.collapse.quiet` counts the places left out beside `priced`.
-- **A large pass measures its candidates side by side, and takes exactly the serial
-  pass's collapses.** `Collapser.Speculate` measures a block of a pass's candidates
-  on workers (`Collapser(Collapser shared)`: the tables shared, read only; every
-  scratch list its own) through `PoolFork`, recording each refusal and where a
-  collapse would be taken; `TryPlace` then takes the block in order, using a record
-  only while `Clean` finds no place of the candidate's fan stamped by a commit of
-  the block (`m_blockStamp`, written in `Commit` for both fans), and measuring
-  everything else, the taken collapse included, again. A measure therefore writes
-  nothing shared, and a commit that writes outside its two fans, or a measure that
-  reads outside the place's fan, must stamp or check those places in the same change,
-  or a stale record stands. A block speculates only while the runtime's pool has no
-  queued work (`PoolFork.Saturated`), since a fork no thread helps costs its caller
-  the repeated measures for nothing. The audit's group and level lines, and the
-  `sdf.collapse` counters but the load-dependent `speculated` and `redone`, match a
-  serial bake's.
+- **A pass takes its candidates in order on one thread.** Measuring candidates
+  on other threads ahead of their turn and checking the records afterwards does
+  not pay: the collapsing thread must measure every taken collapse again (only
+  it may commit) and every candidate an earlier commit's fans reached, so much
+  of the helpers' work is repeated or thrown away, and what it saves the
+  collapsing thread is small beside the processor time it takes from the bake's
+  other groups. Parallelism inside one collapse needs sets of
+  places whose fans share nothing, committed independently.
   A `Dictionary<long, …>`
   keyed by two packed places takes `PackedIntPairComparer.Instance`: long's own hash folds the halves,
   and neighbouring places collided until the refusal lookups dominated a mesh.
@@ -243,10 +263,11 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
   under the slab at the coarse cell, drawn or lost by where the coarse samples
   fell. A sheet thinner than the coarse cell survives any refinement and none
   of the coarse contour.
-- **Crossings stay on their lattice edges.** Before measuring crossing normals,
-  `SdfSampledLattice.CrossingPoints` and `AnswerCrossings` bracket each zero along
-  its sign-changing edge through the bake's existing point batches. Both the
-  contour and its gradient requests use that root. Projecting a linear estimate
+- **Crossings stay on their lattice edges.** `SdfSampledLattice.SurfaceRows`
+  names every row the contour reads: the corner samples whose gradients it
+  reads, then each sign-changing edge, whose zero the gradient kernel brackets
+  along the edge, so the contour's crossing and its tangent plane come from
+  that root. Projecting a linear estimate
   along its nearest normal can land on another face of a corner, supplying the
   wrong tangent plane and serrating the rim. A transition ring's edge is
   searched too, bracketed by the signs its interpolated ends give the contour's
@@ -257,14 +278,33 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
   interpolated end says it does (a coarse cell's corners interpolate the two
   wedges of an XOR's pinch as one solid), and the search then ends against
   that end, off the surface: a crossing whose bracket still ends at an
-  interpolated value (`CrossingRoot.Bracketed`) and whose field there does not
-  read zero gives no plane (`Lattice.TryCrossingNormal`). Its measured
+  interpolated value (the flags of `SdfEdgeRoot`'s answer lack `BracketedFlag`) and
+  whose field there does not read zero gives no plane
+  (`Lattice.TryCrossingNormal`). Its measured
   gradient is the nearer face's, and a plane through the lattice point along it
   stands up to a fine cell off that face and keeps a merged piece's planes from
   meeting at its crease. Only samples displaced by `CloseSheets` keep their lattice
   interpolation: their intentional surface differs from the original field.
-  The search (`CrossingRoot`) is a safeguarded Newton iteration over dual
-  trials: a crossing round is a gradient points lattice, each trial one walk
+- **One search rule, two readers.** The search is defined once, as a formula
+  machine (`SdfFieldFormulas.EdgeRoot`, a single-precision state machine the
+  formula generator lowers like every other formula), and the catalogue
+  generator writes both readers from it: the host's (`SdfEdgeRoot`, whose
+  `Search` drives rows in lockstep through a probe delegate, as
+  `SdfMeshCpuField`, the field levels and the laws' stand-ins read it) and the
+  kernel's (`isa/sdf-edge-root.hlsli`, which `passes/sdf-mesh-bake-stage.hlsli`
+  runs for a surface lattice). A surface lattice is a gradient points lattice
+  whose mode word sets bit 2: its record's height word names where its edge
+  rows start in the point table (`SdfMeshBakeBatch.EdgeBase`), each row its
+  start sample's point plus an edge row (`SdfEdgeRoot.EdgeRow`), and a row
+  whose edge row is zero is a plain sample, answered by one probe. Each row
+  writes its value and `SdfEdgeRoot.AnswerWords` words (gradient, position,
+  flags), so every row's search, however many probes it takes, is one readback
+  round trip; the gradient corners come first, so a wave holds plain rows or
+  searched rows rather than both. Change the rule in the machine, never in a
+  reader: a hand edit to the generated include is overwritten, and
+  `puck shaders generate --check` refuses it.
+  The search is a safeguarded Newton iteration over dual
+  trials, each trial one walk
   of the field in forward mode, and a round measures one trial at Newton's
   estimate (the linear one first). It ends at a landing whose estimated error
   is under half an 8,192th of the edge: the step itself, or for a step under a
@@ -277,20 +317,54 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
   rounds it is cut in thirds, two trials a round, so no search passes eleven
   rounds. The trial whose Newton step is least carries the crossing's gradient
   where it lies within a 64th of the edge of the root, with its value carried to
-  the root by its slope, and `GradientPoints` measures only the crossings no
-  trial measured (closed edges, an end reading an exact zero). The
+  the root by its slope; any other search (an end reading an exact zero, a root
+  no trial lies near) takes one final probe at its root, and a closed edge is a
+  plain row at its linear crossing. The
   `ACrossingLandsWithinASixteenThousandthOfItsEdgeInAFewRounds` law holds the
   bound and the cost (a float field takes 1.5 to 2 trials a root; the CPU bake,
-  whose fixed-point taps fail the quadratic check, about 3.5). Each round is a
-  readback round trip of the group, and only the groups the memory account
-  admits hold a final lattice, so a group's rounds bound its latency: a search
-  must not trade fewer samples for more rounds than its worst root needs (a
-  one-trial secant search's worst roots took up to 37).
+  whose fixed-point taps fail the quadratic check, about 3.5), and
+  `SdfEdgeRootLawTests` the bracket, the round limit and the plain row. The
+  rounds now cost the kernel's loop, not readbacks: a row's probes run through
+  the gradient kernel's one `mapCore` call site, at most
+  `SdfEdgeRoot.MostProbes` times five walks (a probe whose walk keeps no
+  derivatives takes the four taps too), and a wave waits for its slowest row,
+  so a search must still not trade fewer samples for more rounds than its
+  worst root needs (a one-trial secant search's worst roots took up to 37).
+  The bake prices a surface row at `SdfMeshBakeRequest.SurfaceProbes` probes,
+  and the batch rate it measures absorbs the rest.
 - **Signs are read once.** `SdfSampledLattice.FineInside` keeps each fine
-  sample's sign in a bit once read (`AnswerRefinement` clears them,
-  `CloseSample` keeps a closed sample's), and the contour's corner masks,
-  `CrossingEdges`, `GradientPoints` and `CloseSheets`' line scans and face tests
+  sample's sign in a bit once read (`AnswerRefinement` clears them, and
+  `CloseSample` forgets every sign its closing changes: the closed sample's and
+  those of the samples within the largest stride of the measured cells holding
+  it, which their stride cells may interpolate from it, `ForgetSigns`), and the
+  contour's corner masks,
+  `CrossingEdges`, `SurfaceRows` and `CloseSheets`' line scans and face tests
   read signs through it; a value is computed only where its magnitude is used.
+  One word holds 64 samples' bits and `PrimeSigns`' partitions read it from
+  several threads, so a bit is published with `Interlocked.Or`, the sign before
+  the known bit, and read with `Volatile.Read`; the cache is sized on one
+  thread before any of them (`SizeSigns`).
+- **The crossings walk only the cells a crossing may lie in.**
+  `SdfSampledLattice.MarkCells` keeps three planes of a bit per coarse cell
+  (crossed corners, refined, and of a refined cell, mixed), and
+  `CrossingEdges`, `ListGradientSamples` and `MarkSignBlocks` walk their set bits
+  in cell order, so their lists are those of a whole-lattice walk. A refined
+  cell is mixed unless every value its fine samples are built from (its coarse
+  corners and the measured samples in or on its box) lies below `SureInside`
+  or none lies below zero, because each fine value is a measured one or a sum
+  of those by weights of one sign summing to one; a value that is not finite
+  marks every refined cell, since a zero weight times it is not zero.
+  `CloseSample` marks the cells about each sample it closes, so the plane
+  stays a superset through `CloseSheets`.
+- **A mixed cell walks only its sign blocks that may change sign.**
+  `SdfSampledLattice.MarkSignBlocks` splits each mixed refined cell into at
+  most four blocks a side, each a whole number of the strides its samples
+  interpolate (`SignBlockSide`), and marks a block by the same rule from the
+  coarse and measured values in its closed box (and an unmeasured cell's
+  coarse corners), read after `CloseSheets`. `CrossingEdges` and `PrimeSigns`
+  read the fine samples of marked blocks only, in the whole cell's z, y, x
+  order, so the lists are unchanged. A closed sample counts by its closed
+  value, since no sign cached before its closing outlives it.
 - **No edge is shared by more than two quads.** A cell's topology is its
   corner mask and six face bits (`SdfDualContouring.TopologyAt`, indexing
   `PatchOfEdge` and `PatchCount`). An ambiguous face separates its inside
@@ -403,12 +477,21 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
     piece split into one piece per face (`SdfDualContouring.SplitAtCreases`).
     A piece the settle leaves alone keeps its one vertex: splitting every
     creased piece, or every piece holding two opposite sheets, turns more
-    triangles on the XOR and the range windows than it fixes.
+    triangles on the XOR and the range windows than it fixes. Each settle
+    round tests every quad's facing first, in runs on other threads while
+    `helpersIdle` allows, and the walk in quad order tests again only a quad
+    with a vertex returned earlier in that round (`returnedAt`); a new write
+    to a position outside a return, or a facing test that reads more than its
+    quad's four vertices, breaks that equality. Merge places its pieces the
+    same way, each partition writing only its own merged slots and keeping its
+    hand-offs, joined in partition order.
   - *The split* (`SdfSampledLattice.SelectDiagonals`) takes the diagonal whose
     triangles face out where only one's do, before any normal is read. Two
     quads that hold one pair of vertices as opposite corners (a merged vertex
     stands for several cells) would both split along that pair, an edge four
-    triangles hold; the later quad takes its other diagonal.
+    triangles hold; the later quad takes its other diagonal. The first choice
+    reads only the vertices and writes only its quad, so the quads are split in
+    runs on other threads; the pair check stays in quad order.
   - *The field check's moves* (`ContourProjection.Move`) are clipped before a
     triangle that faces out stops doing so, beside the clip against its
     original facing.
@@ -453,7 +536,12 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
   (`SdfSampledLattice.CloseSheets`): left to their samples they hole, fray into
   slivers where they thin, and their two faces cross. An acute wedge reads as a
   sheet along a line near its tip; a line a few fine steps beside it inside for
-  two steps tells it apart (`Thickens`), or its rim closes into lumps. Only
+  two steps tells it apart (`Thickens`), or its rim closes into lumps. The second
+  slit pass visits only the measured samples within a step of a first-pass
+  closing (`Revisit`): a closing only turns samples inside, which only makes
+  `Sheet` false, so a face with no closed corner reads as it did. A new test in
+  `Sheet` or the face loop that a closing can turn true breaks that and must
+  widen the revisited set. Only
   features and single-face cells read crossing normals: elsewhere (a fillet
   under the cell) they smudge flat faces, so other vertices keep the
   interpolated gradients. Such a vertex on a fillet under the cell carries the
@@ -573,7 +661,10 @@ laws exercise that boundary.
   5 to 17 seconds while the runtime injected threads. The done line's
   `tail=` is the seconds from the last moment work was queued behind every
   worker to the bake's end: the serial tail in which the largest groups finish
-  alone. A completed batch's readback is copied out by a reader of its own,
+  alone. Its `process-cpu=` is the process's processor time on every thread
+  over the bake, the runtime thread pool's included, which the stages' per-thread
+  `cpu=` never sees; compare totals across builds there, never one stage's.
+  A completed batch's readback is copied out by a reader of its own,
   never behind the pool (`SdfMeshBakeGpuWork.Complete`'s `Readers`, a
   `BoundedWorkQueue` of a reader a slot on the host's thread pool), and its slot
   is released as soon as the copy is taken, so neither the frame thread nor a
@@ -777,6 +868,21 @@ laws exercise that boundary.
   decode joins their indices for whole-group queries (the audit), and a published (native) parent keeps none, since the
   region, the irradiance scene and the store all read the chunks. Dynamic groups and glass stay whole; glass skips collapse because its pass always draws level
   zero. The existing per-draw box cull and detail selector apply to each chunk without shader changes.
+- **A chunked mesh lands on the bake's pool, a stage a chunk.** `SdfMeshPathBake.Land`
+  merges and bins the contour (`SdfMeshChunks.Split`), then queues each chunk's
+  collapse as a stage of the group (`LandPieces`, `LandPiece`), largest first; the
+  workers take them by the group's rank like its other stages, and among work of
+  equal rank the larger piece first (`TakeWork`, the queued stage's size). The worker
+  that levels the last chunk joins them (`SdfMeshChunks.Pieces.Join`, in chunk order)
+  and publishes the mesh, so the result is independent of which workers ran which
+  chunk; a chunk's exception is rethrown there as the lowest-numbered one, as
+  `PoolFork` rethrows a fork's. No worker waits on a join, and no chunk runs on the
+  runtime's thread pool beside the bake's own workers, where it ran unaccounted
+  (`stages=[land …]` times only the thread that runs a stage) and above the
+  workers' priority. `SdfMeshChunks.Bake`, which forks the chunks through
+  `PoolFork`, stays for callers off the pool (the far product, laws). The bake
+  workers are the bake's job pool: `JobPool` belongs to the frame and the tick,
+  whose workers a stage of seconds must not take (`PoolFork`'s summary).
 - **A glass instance is a group of its own** (`SdfMeshBakeGroup.Glass`, from
   `SdfProgram.IsGlassRange`): it never joins a static run and no instance joins
   it, whatever either declares, and a dynamic group is glass only while every
@@ -1608,7 +1714,7 @@ laws exercise that boundary.
   stages queued and on their way against what the workers drain in an
   admission's lead. Gradients are measured only at the
   samples `SdfDualContouring` reads a normal at
-  (`SdfSampledLattice.GradientPoints`): a cell's normal reads its own eight
+  (`SdfSampledLattice.SurfaceRows`): a cell's normal reads its own eight
   corners, so no other sample needs one.
 - **A mesh never depends on how its lattices are cut.** A slab keeps its final
   lattice's origin and names its first plane in the lattice's mode word, so its
@@ -1789,8 +1895,8 @@ laws exercise that boundary.
   `SdfMeshBakeClosure` supplies the bake's roots and transport boundaries, while
   compiled-world chunks and generated machine images use the same walker with their own roots.
   The closure starts from production entry methods. The contour walk stops at
-  `SdfMeshPathBake.SimplificationStage.Run` and the simplification walk starts
-  there. The sampling walk starts from the batch methods that pack the dispatch inputs. The final closure reaches group/geometry planning, lattice refinement,
+  `SdfMeshPathBake.SimplificationStage` and the simplification walk starts at
+  every method of it (`Split`, `Level`, `Join`, `Run`). The sampling walk starts from the batch methods that pack the dispatch inputs. The final closure reaches group/geometry planning, lattice refinement,
   contours, material cuts, skin and levels. It follows every call, delegate and override of a type the bake constructs
   across the `Puck` assemblies `Puck.SdfVm` references; a call through an abstract or interface member reaches only the
   implementations the walk constructs, since the call runs on an instance some code made (a lane the bake posts its

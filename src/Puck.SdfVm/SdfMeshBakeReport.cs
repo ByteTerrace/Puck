@@ -105,10 +105,8 @@ internal static class SdfMeshBakeReport {
     /// <summary>The counters the done line reports. A bake clears them as a new bake starts; the threads that count
     /// into them each own a field, or add through <see cref="Interlocked"/> (the stage ticks).</summary>
     public sealed class Accounts {
-        /// <summary>The samples answered by the lattices of each kind: coarse and refining grids, final slabs, the final
-        /// lattice's fine samples, crossing rounds and gradients, the field check's vertices, material points and skin
-        /// points.</summary>
-        public readonly long[] KindSamples = new long[8];
+        /// <summary>The samples answered by the lattices of each <see cref="Kind"/>, indexed by it.</summary>
+        public readonly long[] KindSamples = new long[Enum.GetValues<Kind>().Length];
         /// <summary>Stopwatch ticks each stage spent, summed over the threads that ran it: its wall time, waits and
         /// preemption included.</summary>
         public readonly long[] StageTicks = new long[Enum.GetValues<Stage>().Length];
@@ -135,6 +133,9 @@ internal static class SdfMeshBakeReport {
         // line reports the bake's window: every thread's, the bake's workers dominating it while they run.
         private long m_allocatedAtStart;
         private TimeSpan m_pausedAtStart;
+        // The process's processor time on every thread when the bake started, the runtime thread pool's included, which the
+        // stages' per-thread clocks never see (a fork's helpers).
+        private TimeSpan m_processorAtStart;
         private int m_gen0AtStart;
         private int m_gen1AtStart;
         private int m_gen2AtStart;
@@ -250,6 +251,7 @@ internal static class SdfMeshBakeReport {
             GateNestedTicks = 0L;
             m_allocatedAtStart = GC.GetTotalAllocatedBytes(precise: false);
             m_pausedAtStart = GC.GetTotalPauseDuration();
+            m_processorAtStart = Environment.CpuUsage.TotalTime;
             m_gen0AtStart = GC.CollectionCount(generation: 0);
             m_gen1AtStart = GC.CollectionCount(generation: 1);
             m_gen2AtStart = GC.CollectionCount(generation: 2);
@@ -326,7 +328,7 @@ internal static class SdfMeshBakeReport {
             var takes = Math.Max(val1: 1L, val2: Takes);
             var kinds = string.Join(separator: ",", values: Enumerable.Range(start: 0, count: KindNames.Length).Select(selector: kind => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{KindNames[kind]}:{KindSamples[kind]}")));
 
-            return string.Create(provider: CultureInfo.InvariantCulture, handler: $" joined=[groups:{Joined},landed:{JoinedLanded},abandoned:{JoinedAbandoned},stalled:{JoinedStalled},samples-saved:{SamplesSaved}] {DescribeCheckpoints()} kinds=[{kinds}] bound=[lattices:{BoundLattices},refused:{BoundRefused},priced-out:{BoundPricedOut},walks:{BoundWalks},affine-walks:{BoundAffineWalks},affine-settled:{BoundAffineSettled},skipped:{BoundSkipped}] materials=[decided:{MaterialsDecided},walks:{MaterialWalks}] stages=[{stages}] batches={Batches} takes={Takes} idle={IdleTakes} stop=[taps:{StopTaps},samples:{StopSamples},batch:{StopBatch},readback:{StopReadback},drained:{StopDrained}] host-refusals=[readback-waits:{ReadbackWaits},refine-waits:{Interlocked.Read(location: ref RefinementWaits)},copy-waits:{CopyWaits},readmitted:{Readmissions}] per-take=[waiting:{(WaitingGroups / ((double)takes)):0.0},flying:{(FlyingGroups / ((double)takes)):0.0},working:{(WorkingGroups / ((double)takes)):0.0}]{dispatches?.Invoke()} frame-gate=[max:{((FrameGateWaitMax * 1000d) / Stopwatch.Frequency):0.00}ms,total:{((FrameGateWaitTotal * 1000d) / Stopwatch.Frequency):0.0}ms,over-1ms:{FrameGateWaitsSlow}] gate=[{DescribeGate()}] managed=[{DescribeManaged()}] tail={PoolTailSeconds():0.0}s");
+            return string.Create(provider: CultureInfo.InvariantCulture, handler: $" joined=[groups:{Joined},landed:{JoinedLanded},abandoned:{JoinedAbandoned},stalled:{JoinedStalled},samples-saved:{SamplesSaved}] {DescribeCheckpoints()} kinds=[{kinds}] bound=[lattices:{BoundLattices},refused:{BoundRefused},priced-out:{BoundPricedOut},walks:{BoundWalks},affine-walks:{BoundAffineWalks},affine-settled:{BoundAffineSettled},skipped:{BoundSkipped}] materials=[decided:{MaterialsDecided},walks:{MaterialWalks}] stages=[{stages}] batches={Batches} takes={Takes} idle={IdleTakes} stop=[taps:{StopTaps},samples:{StopSamples},batch:{StopBatch},readback:{StopReadback},drained:{StopDrained}] host-refusals=[readback-waits:{ReadbackWaits},refine-waits:{Interlocked.Read(location: ref RefinementWaits)},copy-waits:{CopyWaits},readmitted:{Readmissions}] per-take=[waiting:{(WaitingGroups / ((double)takes)):0.0},flying:{(FlyingGroups / ((double)takes)):0.0},working:{(WorkingGroups / ((double)takes)):0.0}]{dispatches?.Invoke()} frame-gate=[max:{((FrameGateWaitMax * 1000d) / Stopwatch.Frequency):0.00}ms,total:{((FrameGateWaitTotal * 1000d) / Stopwatch.Frequency):0.0}ms,over-1ms:{FrameGateWaitsSlow}] gate=[{DescribeGate()}] managed=[{DescribeManaged()}] process-cpu={(Environment.CpuUsage.TotalTime - m_processorAtStart).TotalSeconds:0.0}s tail={PoolTailSeconds():0.0}s");
         }
         // Each gate site entered: its entries, the milliseconds it waited and held in all, and its longest hold.
         private string DescribeGate() {
@@ -402,7 +404,24 @@ internal static class SdfMeshBakeReport {
         return ((at == 0L) ? 0d : Stopwatch.GetElapsedTime(startingTimestamp: at).TotalSeconds);
     }
 
-    private static readonly string[] KindNames = ["refine", "slab", "fine", "crossing", "gradient", "crease", "material", "skin"];
+    /// <summary>The kinds of lattice whose answered samples the done line counts (<see cref="Accounts.KindSamples"/>).</summary>
+    public enum Kind {
+        /// <summary>A coarse or refining grid's samples.</summary>
+        Refine,
+        /// <summary>A final lattice's slab samples.</summary>
+        Slab,
+        /// <summary>A final lattice's fine samples.</summary>
+        Fine,
+        /// <summary>A final lattice's surface rows: its edges' root searches and the samples whose gradients the contour reads.</summary>
+        Surface,
+        /// <summary>The field check's vertices.</summary>
+        Crease,
+        /// <summary>The material cut's points.</summary>
+        Material,
+    }
+
+    // Each kind's name on the done line, in Kind's order.
+    private static readonly string[] KindNames = ["refine", "slab", "fine", "surface", "crease", "material"];
 
     /// <summary>Writes the line a restart, resample or promotion that began work opens its bake with, and has the store
     /// explain, off the calling thread, why it missed or record what it now holds.</summary>

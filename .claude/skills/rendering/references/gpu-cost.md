@@ -76,9 +76,10 @@ registers there ([KHR-PEP], [MS-DXIL]). `spirv-dis <kernel>.spv` and
 intermediate code only, though an `alloca` in the DXIL is a dynamically indexed
 local array, which NVIDIA places in local memory (the local-array rule below):
 count them over every kernel after a shader change. Read the driver's numbers
-one of these ways, as a GPU leg under `puck lease gpu`, windowed, after
-`world.wait bakes` and `[sdf.mesh-gi] done`; that leg is the lead's, so a lane
-asks for the reading as a verification request.
+one of these ways. A reading on a device is a GPU leg under `puck lease gpu`,
+windowed, after `world.wait bakes` and `[sdf.mesh-gi] done`; that leg is the
+lead's, so a lane asks for it as a verification request. The offline RADV
+route below opens no GPU.
 
 **Specialized programs, live.** `world.shaders.status` prints one
 `[world.shaders.kernel: ...]` line per specialized kernel of each program:
@@ -96,6 +97,32 @@ driver's every statistic on standard error. For one program's specialized
 kernels, `puck shaders specialize <world> --target spirv --compile --tree
 <Sdf tree> --out <dir>` then `kernel-statistics --directory <dir>/<program>`
 (`--tree` reads a source tree; without it the deployed one).
+
+**RADV offline, no GPU.** On Linux, Mesa's no-op DRM shim lets RADV and ACO
+compile pipelines for a named AMD chip with no GPU opened, so the reading needs
+no lease and a lane takes it itself: `LD_PRELOAD=/usr/lib/libamdgpu_noop_drm_shim.so
+AMDGPU_GPU_ID=navi33 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/radeon_icd.x86_64.json
+dotnet <cli>/Puck.Cli.dll kernel-statistics --directory <passes> --kernel <stem>`
+(the shim ships with Mesa builds that enable drm-shim; `AMDGPU_GPU_ID` names the
+chip). It gives the device's own figures (the Steam Machine's Navi 33 read the
+same as on hardware) and takes no timing. `--directory` reads a folder of
+`*.comp.spv`, so a kernel compiled by hand with the build's DXC options
+(`ShaderCompiler.Identity.cs`) measures in seconds. Adding `RADV_DEBUG=nocache,shaders`
+writes the NIR and ACO IR to standard error; a backward liveness pass over the
+ACO IR at the `Pre-Sched VGPRs` peak lists every value held through it. What it
+showed about the bake kernels' loops, each measured:
+
+- A read-only buffer load inside a loop is hoisted or merged with an earlier
+  load of the same address, so re-reading it after a walk holds it through the
+  walk all the same. A value meant to be read back goes to workgroup memory.
+- A workgroup-memory value read before a walk is forwarded to its reads after
+  the walk unless a fence (`GroupMemoryBarrier()`) lies between them.
+- A per-lane condition held through a walk costs two SGPRs on wave64, and a
+  comparison computed before the walk is reused after it: a value needed on
+  both sides (a tap's direction) is recomputed after the walk by a different
+  expression (`sdfBakeTapTimes`) rather than compared again.
+- A buffer descriptor whose first use dominates the loop stays live through it;
+  a buffer read back inside the loop did the same.
 
 **In process, every pipeline (Vulkan).** A World whose device names its objects
 (`--capture-tool renderdoc` or `--debug-layers`) writes each compute pipeline's

@@ -33,6 +33,11 @@ public sealed class SdfFieldSliceLawTests {
             var field = ((lattice.Selector == int.MinValue) ? world : instances);
             var spacing = lattice.TapSpacing;
 
+            if (lattice.Searches) {
+                _ = lattice.Search(output: bytes.AsSpan(offset, lattice.OutputBytes), probe: SdfMeshBakeTaps.Probe(field: field, spacing: spacing));
+                offset += lattice.OutputBytes;
+                continue;
+            }
             for (var local = 0; local < lattice.Samples; local++) {
                 var position = lattice.SampleAt(local: local);
                 var gradient = (lattice.Gradients ? SdfMeshBakeTaps.Gradient(field: field, point: position, spacing: spacing) : Vector3.Zero);

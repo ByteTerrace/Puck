@@ -19,6 +19,29 @@ public sealed class SdfFieldCatalogueGenerator : IIncrementalGenerator {
             transform: static (entry, cancellationToken) => Read(entry, cancellationToken)
         );
         context.RegisterSourceOutput(entries.Collect(), static (output, entries) => Emit(output, entries));
+
+        // A formula machine's host reader completes the struct that names its definition (SdfFormulaMachine).
+        var machines = context.SyntaxProvider.ForAttributeWithMetadataName(
+            fullyQualifiedMetadataName: FieldNamespace + ".SdfFormulaMachineAttribute",
+            predicate: static (node, _) => node is StructDeclarationSyntax,
+            transform: static (machine, _) => new Machine(
+                machine.TargetSymbol.ContainingNamespace.ToDisplayString(),
+                machine.TargetSymbol.Name,
+                (string)machine.Attributes[0].ConstructorArguments[0].Value!,
+                machine.TargetNode.GetLocation()
+            )
+        );
+        context.RegisterSourceOutput(machines, static (output, machine) => EmitMachine(output, machine));
+    }
+
+    private static void EmitMachine(SourceProductionContext context, Machine machine) {
+        var definition = typeof(SdfFieldFormulas).GetField(machine.Definition, System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)?.GetValue(null) as SdfFormulaMachine;
+
+        if (definition is null || definition.Name != machine.Struct) {
+            context.ReportDiagnostic(Diagnostic.Create(InvalidMachine, machine.Location, machine.Definition, machine.Struct));
+            return;
+        }
+        context.AddSource(machine.Struct + ".Machine.g.cs", definition.EmitCSharp(machine.Namespace, machine.Definition));
     }
 
     private static Entry Read(GeneratorAttributeSyntaxContext context, CancellationToken cancellationToken) {
@@ -116,6 +139,15 @@ public sealed class SdfFieldCatalogueGenerator : IIncrementalGenerator {
         id: "PUCKFIELD003",
         title: "Field reader must match the formula",
         messageFormat: "Declare the Formula reader exactly when the entry names a shared formula",
+        category: "Puck.Field",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    private static readonly DiagnosticDescriptor InvalidMachine = new(
+        id: "PUCKFIELD004",
+        title: "Formula machine must name a shared definition",
+        messageFormat: "'{0}' must name a static SdfFormulaMachine field of SdfFieldFormulas whose name is '{1}'",
         category: "Puck.Field",
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true
@@ -345,4 +377,6 @@ public sealed class SdfFieldCatalogueGenerator : IIncrementalGenerator {
     private sealed record Facet(string Name, string Type, string? Constant, Location Location);
     // An entry's property that names a shared formula, and the SdfFieldFormulas field it names.
     private sealed record FormulaUse(string Property, string Field);
+    // A struct a formula machine completes: its namespace and name, and the SdfFieldFormulas field it names.
+    private sealed record Machine(string Namespace, string Struct, string Definition, Location Location);
 }

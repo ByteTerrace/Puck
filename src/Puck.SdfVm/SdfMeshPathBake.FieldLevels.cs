@@ -146,17 +146,16 @@ public sealed partial class SdfMeshPathBake {
         }
 
         var spacing = SdfMeshBakeTaps.Spacing(cell: lattice.ContourCell);
+        var (rows, edges) = lattice.SurfaceRows();
+        var rowValues = new float[rows.Length];
+        var rowAnswers = new float[(rows.Length * (int)SdfEdgeRoot.AnswerWords)];
 
-        for (var crossings = lattice.CrossingPoints(); (crossings.Length > 0); crossings = lattice.CrossingPoints()) {
-            var (crossingValues, crossingGradients) = LevelGradients(field: field, iso: IsoAt, points: Xyz(points: crossings.Span), spacing: spacing);
-
-            lattice.AnswerCrossings(first: 0, gradients: crossingGradients, values: crossingValues);
-        }
-
-        var gradientPoints = Xyz(points: lattice.GradientPoints().Span);
-        var (gradientValues, gradients) = LevelGradients(field: field, iso: IsoAt, points: gradientPoints, spacing: spacing);
-
-        lattice.AnswerGradients(first: 0, gradients: gradients, values: gradientValues);
+        // Each probe's value less the level's iso-value there, as the refinement's fine samples read it.
+        _ = SdfEdgeRoot.Search(answers: rowAnswers, edges: edges.Span, points: rows.Span, values: rowValues, probe: (points, probed, gradients, tapped) => {
+            _ = field.Gradients(gradients: gradients, points: points, spacing: spacing, values: probed, work: SdfMeshLevelWork.Contour);
+            for (var index = 0; (index < points.Length); index++) { probed[index] -= IsoAt(point: points[index]); }
+        });
+        lattice.AnswerSurface(answers: rowAnswers, first: 0, values: rowValues);
 
         SdfContour contour;
 

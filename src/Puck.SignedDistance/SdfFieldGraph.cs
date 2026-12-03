@@ -727,10 +727,13 @@ public sealed class SdfFieldGraph {
             }
         }
 
-        using var keysLease = ScratchContext.OfThread.Rent<UInt128>(length: (instance.End - instance.First));
+        // A range outside the stream reaches here only on the way to the constructor's refusal (Admit schedules it as
+        // emitted), so its key reads the rows it overlaps.
+        var first = Math.Clamp(value: instance.First, min: 0, max: rows.Length);
+        using var keysLease = ScratchContext.OfThread.Rent<UInt128>(length: (Math.Clamp(value: instance.End, min: first, max: rows.Length) - first));
         var keys = keysLease.Span;
 
-        for (var index = 0; (index < keys.Length); index++) { keys[index] = (order ? rows[(instance.First + index)].Order : rows[(instance.First + index)].Key); }
+        for (var index = 0; (index < keys.Length); index++) { keys[index] = (order ? rows[(first + index)].Order : rows[(first + index)].Key); }
 
         return SdfStructuralKey.Of(immediate: 0u, kind: InstanceKind, operands: keys, type: 0u, words: words.Span);
     }

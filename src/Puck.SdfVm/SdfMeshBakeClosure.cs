@@ -83,8 +83,9 @@ public sealed class SdfMeshBakeClosure {
         "Puck.Abstractions.Waiting.WaitRecord",
         "Puck.Hosting.HostMemory",
         "Puck.Hosting.Jobs.MemoryAccount",
-        // A measured GPU rate prices whether a lattice's bounds pay for the sampling they skip (SdfMeshPathBake.SampleRate);
-        // a bound skips only blocks the surface cannot reach, so the rate decides the work, never the mesh.
+        // A measured GPU rate prices whether a lattice's bounds go on walking (SdfMeshPathBake.SampleRate, Classify); a bound
+        // skips only blocks the surface cannot reach and sampling a block is always correct, so the rate moves only the work,
+        // never the mesh.
         "Puck.SdfVm.SdfGpuWorkRate",
         "Puck.SdfVm.SdfKernelInterfaces",
         "Puck.SdfVm.SdfMesh/Payload",
@@ -172,7 +173,7 @@ public sealed class SdfMeshBakeClosure {
             ("Puck.SdfVm", typeof(SdfMeshStoreDecoder).FullName!, nameof(SdfMeshStoreDecoder.TryDecode)),
         ]);
         var simplified = Puck.Assets.CodeIdentity.Of(directory: directory, stopTypes: StopTypes, roots: [
-            ("Puck.SdfVm", simplification, nameof(SdfMeshPathBake.SimplificationStage.Run)),
+            ("Puck.SdfVm", simplification, null),
         ]);
         return new SdfMeshBakeClosure(
             Puck.Assets.CodeIdentity.Of(directory: directory, roots: BakeRoots, stopTypes: StopTypes), ReadEntryVersion(directory: directory),

@@ -1,5 +1,6 @@
 using Puck.Confinement;
 using Puck.Shaders;
+using Puck.SignedDistance.Baking;
 
 namespace Puck.SdfVm;
 
@@ -11,7 +12,7 @@ public sealed record ShaderDeclaration(string Path, Func<string> Generate);
 /// The one list of every HLSL declaration the C# model owns, and the generator the kernel builds and
 /// <c>puck shaders generate</c> both run: <c>sdf-isa.hlsli</c> (<see cref="SdfIsaHlsl"/>), the field's dispatch and operand
 /// includes (<see cref="SdfFieldHlsl"/>) and <c>sdf-render.hlsli</c>
-/// (<see cref="SdfRenderHlsl"/>), the sky's kind table
+/// (<see cref="SdfRenderHlsl"/>), the bake's edge-root search (<see cref="SdfEdgeRoot.GenerateHlsl"/>), the sky's kind table
 /// (<c>sdf-sky-kinds.hlsli</c> and <c>sky/sdf-sky-kind-table.hlsli</c>, <see cref="SdfSkyKindsHlsl"/>), the R2 dither's
 /// increments (<see cref="ShaderLowDiscrepancyHlsl"/>), the Y'CbCr and Rec. 709 luma weights (<see cref="ShaderLumaHlsl"/>), the instruction
 /// set's recorded
@@ -110,6 +111,7 @@ public static class ShaderDeclarations {
             new ShaderDeclaration(Generate: SdfRenderHlsl.Generate, Path: $"{SdfKernelInterfaces.KernelDirectory}/isa/{SdfRenderHlsl.FileName}"),
             new ShaderDeclaration(Generate: SdfShadeHlsl.Generate, Path: $"{SdfKernelInterfaces.KernelDirectory}/isa/{SdfShadeHlsl.FileName}"),
             new ShaderDeclaration(Generate: SdfMeshBakeTapsHlsl.Generate, Path: $"{SdfKernelInterfaces.KernelDirectory}/isa/{SdfMeshBakeTapsHlsl.FileName}"),
+            new ShaderDeclaration(Generate: SdfEdgeRoot.GenerateHlsl, Path: $"{SdfKernelInterfaces.KernelDirectory}/isa/{SdfEdgeRoot.HlslFileName}"),
             new ShaderDeclaration(Generate: () => SdfIsaHlsl.GenerateFingerprintSource(field: field, fingerprint: fingerprint), Path: SdfIsaHlsl.FingerprintSourcePath),
             new ShaderDeclaration(Generate: SdfSkyKindsHlsl.Generate, Path: $"{SdfKernelInterfaces.KernelDirectory}/isa/{SdfSkyKindsHlsl.FileName}"),
             new ShaderDeclaration(Generate: SdfSkyKindsHlsl.GenerateTable, Path: $"{SdfKernelInterfaces.KernelDirectory}/sky/{SdfSkyKindsHlsl.TableFileName}"),
