@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Vulkan.Bindings;
 using Puck.Vulkan.Interfaces;
 
@@ -32,7 +33,7 @@ public static class VulkanFenceWait {
             return result;
         }
 
-        Console.Error.WriteLine(value: $"[vulkan] a fence did not signal within {TimeoutNanoseconds / 1_000_000_000UL} seconds; reporting the device lost (hung).");
+        EngineDiagnostics.For(source: "Puck.Vulkan")?.WriteLine(value: $"[vulkan] a fence did not signal within {TimeoutNanoseconds / 1_000_000_000UL} seconds; reporting the device lost (hung).");
 
         return VkResult.ErrorDeviceLost;
     }

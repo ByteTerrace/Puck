@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using Puck.Abstractions;
 using Puck.Abstractions.Memory;
 using Puck.Maths;
 using Puck.SignedDistance;
@@ -704,7 +705,7 @@ public sealed partial class SdfMeshPathBake {
 
             if (!float.IsFinite(f: pixel) || (demanded >= drawing.Tier)) { continue; }
             if (missed++ == 0) {
-                Console.Error.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture,
+                EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture,
                     handler: $"[sdf.mesh-bake] watch-missed residency={Residency} {group.State()} drawn-tier={drawing.Tier} demanded-tier={demanded} pixel={pixel:0.####} stored-pixel={stored:0.####} demanded-before={group.DemandedTier} measured-at={group.Watch.Stamp} frustum-watch={group.FrustumWatch}"));
             }
             group.DemandPixel = pixel;

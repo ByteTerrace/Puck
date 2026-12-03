@@ -16,7 +16,7 @@ namespace Puck.SdfVm.Tests;
 /// world it crosses into from the first frame after it arrives. A residency sized for more instances moves the counter,
 /// and the view holds its last image while its passes rebuild against it.
 /// </summary>
-public sealed partial class SdfWorldPassesLawTests {
+public sealed partial class SdfPassResidencyLawTests : SdfWorldPassesTestBase {
     private const int FollowedInstances = 8;
 
     [InlineData(FollowedInstances, true, false)]

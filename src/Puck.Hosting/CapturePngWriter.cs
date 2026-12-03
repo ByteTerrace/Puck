@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 
+using Puck.Abstractions;
 using Puck.Assets;
 
 namespace Puck.Hosting;
@@ -39,7 +40,7 @@ public sealed class CapturePngWriter {
             return;
         }
 
-        Console.Error.WriteLine(value: $"[capture] skipped, Puck.Assets is unavailable — no file written to {path}");
+        EngineDiagnostics.For(source: "Puck.Hosting")?.WriteLine(value: $"[capture] skipped, Puck.Assets is unavailable — no file written to {path}");
 
         throw new NotSupportedException(message: "PNG capture is unavailable.");
     }
@@ -65,7 +66,7 @@ public sealed class CapturePngWriter {
 
             return true;
         } catch (Exception exception) when ((exception is FileLoadException or FileNotFoundException or TypeLoadException or BadImageFormatException or TypeInitializationException)) {
-            Console.Error.WriteLine(value: $"[capture] WARNING: Puck.Assets is unavailable ({exception.GetType().Name}: {exception.Message}) — frame capture skipped, render continues without it.");
+            EngineDiagnostics.For(source: "Puck.Hosting")?.WriteLine(value: $"[capture] WARNING: Puck.Assets is unavailable ({exception.GetType().Name}: {exception.Message}) — frame capture skipped, render continues without it.");
 
             m_unavailable = true;
 

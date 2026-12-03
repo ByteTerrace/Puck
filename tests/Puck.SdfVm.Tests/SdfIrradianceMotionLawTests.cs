@@ -6,7 +6,7 @@ namespace Puck.SdfVm.Tests;
 
 /// <summary>Laws for what motion owes the irradiance volume: work in proportion to what a change can reach, and a settle
 /// verdict that counts that work and nothing past it.</summary>
-public sealed partial class SdfMeshIrradianceLawTests {
+public sealed class SdfIrradianceMotionLawTests : SdfMeshIrradianceTestBase {
     // A dynamic block 1 m on a side standing 3 m in front of the camera on the lower floor, turned `degrees` about its
     // own vertical axis, as a turntable turns an exhibit: the same identity every frame, so it is one body that moves.
     private static SdfMeshDraw TurningBody(object identity, float degrees) {

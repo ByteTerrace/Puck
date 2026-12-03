@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Puck.SdfVm.Tests;
 
-public sealed partial class SdfMeshIrradianceLawTests {
+public sealed class SdfIrradianceWallsLawTests : SdfMeshIrradianceTestBase {
     /// <summary>THE LAW: a room's inside reads none of the probes standing outside its walls. Traced over the debug world's
     /// Wonderland room on open ground (walls 0.3 m thick under a roof, the room's floor 5 cm over the ground), every receiver
     /// along the floor at the north wall's foot, low on that wall, and on both walls beside the north-west corner, takes

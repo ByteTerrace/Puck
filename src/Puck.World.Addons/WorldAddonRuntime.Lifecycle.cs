@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Commands;
 using Puck.Scripting;
 using Puck.World.Protocol;
@@ -158,7 +159,7 @@ public sealed partial class WorldAddonRuntime {
 
             if (!addon.DisclosureOverflowReported) {
                 addon.DisclosureOverflowReported = true;
-                Console.Error.WriteLine(value: $"[world.addon: {addon.Instance.Name} materializes {count} disclosable grant(s) but its input ring carries only {budget} beyond the tick cell — the disclosure is deferred and will not fit until the ring grows or the grants narrow]");
+                EngineDiagnostics.For(source: "Puck.World.Addons")?.WriteLine(value: $"[world.addon: {addon.Instance.Name} materializes {count} disclosable grant(s) but its input ring carries only {budget} beyond the tick cell — the disclosure is deferred and will not fit until the ring grows or the grants narrow]");
             }
 
             return;
@@ -441,7 +442,7 @@ public sealed partial class WorldAddonRuntime {
             if (!m_server.Extensions.IsReplaying) {
                 foreach (var line in install.Narration) {
                     if (line() is { } text) {
-                        Console.Error.WriteLine(value: text);
+                        EngineDiagnostics.For(source: "Puck.World.Addons")?.WriteLine(value: text);
                     }
                 }
             }

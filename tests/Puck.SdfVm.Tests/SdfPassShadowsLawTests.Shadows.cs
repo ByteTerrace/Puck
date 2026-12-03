@@ -7,7 +7,7 @@ using Xunit;
 
 namespace Puck.SdfVm.Tests;
 
-public sealed partial class SdfWorldPassesLawTests {
+public sealed partial class SdfPassShadowsLawTests : SdfWorldPassesTestBase {
     // Each shadow resolution halves the cascades' texels a side, and a restriction keeps the coarser of two.
     [Fact]
     public void AShadowResolutionHalvesTheTexelsAndARestrictionKeepsTheCoarser() {

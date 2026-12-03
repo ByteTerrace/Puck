@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Puck.SdfVm.Tests;
 
-public sealed partial class SdfWorldPassesLawTests {
+public sealed partial class SdfPassCaptureLawTests : SdfWorldPassesTestBase {
     [Fact]
     public void CapturingOneResidencyDoesNotFreezeAnUnrelatedHeldOrLaterResolvedSource() {
         var gpu = new FakeGpuDevice();

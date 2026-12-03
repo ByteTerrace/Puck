@@ -8,7 +8,7 @@ using Xunit;
 
 namespace Puck.SdfVm.Tests;
 
-public sealed partial class SdfWorldPassesLawTests {
+public sealed partial class SdfPassCadenceLawTests : SdfWorldPassesTestBase {
     [InlineData(false)]
     [InlineData(true)]
     [Theory]

@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Puck.SdfVm.Tests;
 
-public sealed partial class SdfWorldPassesLawTests {
+public sealed class SdfPassSubmissionLawTests : SdfWorldPassesTestBase {
     // A program's identity is its content's hash, so each name reads its own input.
     private static SdfShadeDispatch ShadePlan(string name) => SdfShadeDispatch.Plan(width: 8, height: 8, lights: 0, glass: false,
         programs: [SdfShadeProgram.Compile(new(name, [], [new(SdfShadePhase.Surface, "roughness", new("input", Name: name switch {

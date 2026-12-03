@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Puck.SdfVm.Tests;
 
-public sealed partial class SdfWorldPassesLawTests {
+public sealed partial class SdfPassResidencyLawTests : SdfWorldPassesTestBase {
     [Fact]
     public void AFailedSynchronousLeaseAcquireReleasesEveryLeaseItTook() {
         var gpu = new FakeGpuDevice();

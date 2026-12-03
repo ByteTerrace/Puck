@@ -188,7 +188,7 @@ public sealed partial class WorldRoutedPresentationLawTests {
         var revision = counter.Revision;
 
         // Another view of the same residency is one the passes record as built: they follow it, so the counter stays
-        // put. SdfWorldPassesLawTests also records both bindings and checks when the instance may stand.
+        // put. SdfPassResidencyLawTests also records both bindings and checks when the instance may stand.
         index = 0;
         passes.BeginFrame(context: default);
         Assert.Same(actual: passes.CounterOf(instance: "world$2"), expected: counter);

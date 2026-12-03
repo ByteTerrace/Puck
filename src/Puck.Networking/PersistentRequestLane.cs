@@ -529,7 +529,7 @@ public sealed class PersistentRequestLane<TRequestKind, TResponseKind> : IDispos
                 try {
                     onUnavailable(obj: exception);
                 } catch (Exception callbackException) {
-                    Console.Error.WriteLine(value: $"[persistent-request-lane onUnavailable callback threw — {callbackException.GetType().Name}: {callbackException.Message.ReplaceLineEndings(replacementText: " ")}]");
+                    EngineDiagnostics.For(source: "Puck.Networking")?.WriteLine(value: $"[persistent-request-lane onUnavailable callback threw — {callbackException.GetType().Name}: {callbackException.Message.ReplaceLineEndings(replacementText: " ")}]");
                 }
             });
         }

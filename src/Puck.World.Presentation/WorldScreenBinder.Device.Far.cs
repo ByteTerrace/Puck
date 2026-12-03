@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using Puck.Abstractions;
 using Puck.Abstractions.Memory;
 using Puck.Maths;
 using Puck.SdfVm;
@@ -101,11 +102,11 @@ public sealed partial class WorldScreenBinder {
                 // after a wait, as a bake's group is readmitted, rather than marked built with nothing to show.
                 state.RetrySeconds = ExponentialBackoff.Next(ceiling: FarRetryCeilingSeconds, current: state.RetrySeconds, first: FarRetrySeconds);
                 state.RetryAt = (Stopwatch.GetTimestamp() + (state.RetrySeconds * Stopwatch.Frequency));
-                Console.Error.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[world.far: {instance} waits {state.RetrySeconds} s for memory: {refused.Message}]"));
+                EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[world.far: {instance} waits {state.RetrySeconds} s for memory: {refused.Message}]"));
                 return;
             } else if (building.Exception is { } fault) {
                 state.Fault = fault.GetBaseException().Message;
-                Console.Error.WriteLine(value: $"[world.far: {instance} build failed: {state.Fault}]");
+                EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[world.far: {instance} build failed: {state.Fault}]");
             }
             state.BuiltFor = state.BuildingRevision;
             // Every finished build moves the version, so a view waiting on it replans: to the product, or to the world

@@ -107,12 +107,13 @@ public sealed class DerivedBytes {
                 return entry;
             }
         } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
-        var watch = Stopwatch.StartNew();
+        var started = Stopwatch.GetTimestamp();
         var bytes = derive();
         try { store?.SetDerived(kind: m_name, inputHash: identity, outputHash: store.Put(content: bytes)); }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
         if (prewarm) { Publish(bytes); }
-        Console.Error.WriteLine(value: $"[derived] {m_name} {inputs}: miss; hits={Interlocked.Read(location: ref m_hits)} misses={Interlocked.Increment(location: ref m_misses)} deriveMs={watch.Elapsed.TotalMilliseconds:F3}");
+        var misses = Interlocked.Increment(location: ref m_misses);
+        EngineDiagnostics.For(source: "Puck.Assets")?.WriteLine(value: $"[derived] {m_name} {inputs}: miss; hits={Interlocked.Read(location: ref m_hits)} misses={misses} deriveMs={Stopwatch.GetElapsedTime(startingTimestamp: started).TotalMilliseconds:F3}");
         return bytes;
 
         void Publish(byte[] content) {
@@ -123,5 +124,8 @@ public sealed class DerivedBytes {
         }
     }
 
-    private void Hit(string inputs) => Console.Error.WriteLine(value: $"[derived] {m_name} {inputs}: hit; hits={Interlocked.Increment(location: ref m_hits)} misses={Interlocked.Read(location: ref m_misses)}");
+    private void Hit(string inputs) {
+        var hits = Interlocked.Increment(location: ref m_hits);
+        EngineDiagnostics.For(source: "Puck.Assets")?.WriteLine(value: $"[derived] {m_name} {inputs}: hit; hits={hits} misses={Interlocked.Read(location: ref m_misses)}");
+    }
 }

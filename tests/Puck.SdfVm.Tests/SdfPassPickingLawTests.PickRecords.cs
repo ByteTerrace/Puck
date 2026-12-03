@@ -7,7 +7,7 @@ using Xunit;
 
 namespace Puck.SdfVm.Tests;
 
-public sealed partial class SdfWorldPassesLawTests {
+public sealed partial class SdfPassPickingLawTests : SdfWorldPassesTestBase {
     // A pick reads the record its copy took: the surface pass writes every record of the render extent each frame, so the
     // record under the sample is the frame's own, and the answer carries its ray parameter, identity and material.
     [Fact]

@@ -10,7 +10,7 @@ namespace Puck.SdfVm.Tests;
 /// <summary>The relight's laws: the budget never leaves the worker spinning and a lockstep frame takes over its work;
 /// the bounce converges over the whole window, colour included; a camera sample relights from where it was traced; and
 /// a dim colour channel of the sky still relights.</summary>
-public sealed partial class SdfMeshIrradianceLawTests {
+public sealed partial class SdfIrradianceRelightLawTests : SdfMeshIrradianceTestBase {
     private static Vector3 Radiance(ReadOnlySpan<uint> probe, int face) {
         Span<float> channels = stackalloc float[3];
 
@@ -199,18 +199,6 @@ public sealed partial class SdfMeshIrradianceLawTests {
         _ = fresh.Stage(bakePending: false, frame: frame, tier: SdfIndirectTier.High, write: _ => { });
         Assert.True(condition: fresh.SampleLuminance(forward: Vector3.UnitX, luminance: out var traced, position: origin, skyVisibility: out _, source: out _));
         Assert.Equal(expected: traced, actual: relit, tolerance: (1.0e-4f * traced));
-    }
-
-    // A uniform sky of one colour, in nits.
-    private static SdfSky UniformSky(Vector3 color) {
-        var sky = new SdfSky();
-        var gradient = new SdfSkyGradient { Count = 2u };
-
-        sky.ClearLayers();
-        gradient.SetStop(color: color, elevation: -1f, index: 0);
-        gradient.SetStop(color: color, elevation: 1f, index: 1);
-        _ = sky.Add(label: "uniform", parameters: gradient, visibility: SdfSkyVisibility.Both);
-        return sky;
     }
 
     [Theory]

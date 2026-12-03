@@ -1,4 +1,5 @@
 using System.Runtime.ExceptionServices;
+using Puck.Abstractions;
 using Puck.Abstractions.Gpu;
 using Puck.Hosting;
 using Puck.Shaders;
@@ -253,7 +254,7 @@ internal sealed class SdfWorldPipelineSource(SdfWorldPipelineCatalog catalog) {
                 b: refusal.Message,
                 comparisonType: StringComparison.Ordinal
             )) {
-                Console.Error.WriteLine(value: $"[{label}] engine build refused, retried when its inputs change: {refusal.Message}");
+                EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: $"[{label}] engine build refused, retried when its inputs change: {refusal.Message}");
             }
 
             // The key is read again: the attempt may have taken the lease or installed the set it failed with, and a

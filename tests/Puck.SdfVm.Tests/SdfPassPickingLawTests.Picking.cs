@@ -1,15 +1,13 @@
 using System.Buffers.Binary;
 using System.Numerics;
 using Puck.Abstractions.Cameras;
-using Puck.Abstractions.Gpu;
-using Puck.Hosting;
 using Puck.Shaders;
 using Puck.Testing;
 using Xunit;
 
 namespace Puck.SdfVm.Tests;
 
-public sealed partial class SdfWorldPassesLawTests {
+public sealed partial class SdfPassPickingLawTests : SdfWorldPassesTestBase {
     // A pick and an inspector both copy a record's first six words, through its normal (SdfWorldPickReadback).
     private const int RecordBytes = 24;
 
@@ -312,19 +310,5 @@ public sealed partial class SdfWorldPassesLawTests {
         _ = view.Produce(context: in context);
         _ = view.Produce(context: in context);
         Assert.Equal(expected: second, actual: picker.Result?.Request);
-    }
-
-    private static FrameContext ContextOf(IGpuDeviceContext gpu) {
-        if (gpu is FakeGpuDevice { WriteReadback: null } fake) {
-            // The common sphere fixture has a receiver. Zero-reader laws provide their own completed census.
-            fake.WriteReadback = static (name, bytes) => {
-                if ((name.Detail == "indirect-deferred") && (bytes.Length >= (2 * sizeof(uint)))) {
-                    BinaryPrimitives.WriteUInt32LittleEndian(destination: bytes[sizeof(uint)..], value: 1u);
-                }
-            };
-        }
-        return new(AccumulatorTicks: 0, DeltaTicks: 0, ElapsedTicks: 0, FrameDeltaTicks: 0,
-            Host: new HostContext(capabilities: new Dictionary<Type, object> { [typeof(IGpuDeviceContext)] = gpu }),
-            StepTicks: 0, TargetHeight: Extent, TargetWidth: Extent);
     }
 }

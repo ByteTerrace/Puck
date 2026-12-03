@@ -8,7 +8,7 @@ namespace Puck.SdfVm.Tests;
 
 // What moves a still view's render inputs is named: an edit to a light moves the tables' lights and nothing else moves the
 // frames after it, so a still scene that keeps rendering names its cause in world.cadence's status.
-public sealed partial class SdfWorldPassesLawTests {
+public sealed partial class SdfPassCadenceLawTests : SdfWorldPassesTestBase {
     // The history fill's publications leave the views' signature alone while every probe stays within the convergence
     // bound, and the publication after the fill ends moves it once, so a still view takes one settle with the final
     // corrected probes and then stands (SdfMeshIrradiance.Publish).

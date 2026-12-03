@@ -313,7 +313,7 @@ internal abstract class Win32SourceReaderCameraGraph<TStream> : Win32CameraGraph
                     );
                 }
 
-                Console.Error.WriteLine(value: $"[camera] '{m_name}' read loop stopped (0x{hr:X8}); the device may have been disconnected.");
+                EngineDiagnostics.For(source: "Puck.Platform.Windows")?.WriteLine(value: $"[camera] '{m_name}' read loop stopped (0x{hr:X8}); the device may have been disconnected.");
 
                 return;
             }
@@ -323,7 +323,7 @@ internal abstract class Win32SourceReaderCameraGraph<TStream> : Win32CameraGraph
                     throw new InvalidOperationException(message: $"'{m_name}' reported a source-reader error before its first frame");
                 }
 
-                Console.Error.WriteLine(value: $"[camera] '{m_name}' reported a source-reader error; the live feed has stopped.");
+                EngineDiagnostics.For(source: "Puck.Platform.Windows")?.WriteLine(value: $"[camera] '{m_name}' reported a source-reader error; the live feed has stopped.");
 
                 return;
             }
@@ -333,7 +333,7 @@ internal abstract class Win32SourceReaderCameraGraph<TStream> : Win32CameraGraph
                     throw new InvalidOperationException(message: $"'{m_name}' changed format before its first frame");
                 }
 
-                Console.Error.WriteLine(value: $"[camera] '{m_name}' changed format; the cached frame layout is no longer valid.");
+                EngineDiagnostics.For(source: "Puck.Platform.Windows")?.WriteLine(value: $"[camera] '{m_name}' changed format; the cached frame layout is no longer valid.");
 
                 return;
             }
@@ -343,7 +343,7 @@ internal abstract class Win32SourceReaderCameraGraph<TStream> : Win32CameraGraph
                     throw new InvalidOperationException(message: $"'{m_name}' ended before its first frame");
                 }
 
-                Console.Error.WriteLine(value: $"[camera] '{m_name}' reported end of stream; the live feed has stopped.");
+                EngineDiagnostics.For(source: "Puck.Platform.Windows")?.WriteLine(value: $"[camera] '{m_name}' reported end of stream; the live feed has stopped.");
 
                 return;
             }
@@ -651,7 +651,7 @@ internal sealed class Win32SourceReaderPixelGraph : Win32SourceReaderCameraGraph
         }
 
         m_layoutFaultLogged = true;
-        Console.Error.WriteLine(value: $"[camera] dropped malformed {m_width}x{m_height} frame: buffer {length} bytes, stride {m_defaultStride}.");
+        EngineDiagnostics.For(source: "Puck.Platform.Windows")?.WriteLine(value: $"[camera] dropped malformed {m_width}x{m_height} frame: buffer {length} bytes, stride {m_defaultStride}.");
     }
     // One-shot format telemetry: the buffer length against the tightly packed expectation (row padding) and the
     // default stride's sign (orientation) — the two layout facts a new device can change silently.

@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Puck.SdfVm.Tests;
 
-public sealed partial class SdfMeshIrradianceLawTests {
+public sealed class SdfMeshIrradianceScenePlacementLawTests : SdfMeshIrradianceTestBase {
     /// <summary>THE LAW: a scene the probe service could not bind is built again though the static draws it was built from
     /// stand unchanged, once the pending scene interval has passed: the rebuild reads what the region holds now, so the
     /// probe service's admission never cancels and lists a head on the same unbindable scene for good.</summary>

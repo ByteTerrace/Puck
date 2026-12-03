@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using Puck.Abstractions;
 using Puck.SdfVm;
 using Puck.World.Protocol;
 
@@ -153,7 +154,7 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
 
     // Prints the line of a loop that settled while another held the latest and became the latest again.
     private void Report(WorldIterationLoop? resumed) {
-        if ((resumed is not null) && (m_probe is { } probe)) { Console.Error.WriteLine(value: $"[world.iteration] {Line(loop: resumed, probe: probe)}"); }
+        if ((resumed is not null) && (m_probe is { } probe)) { EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[world.iteration] {Line(loop: resumed, probe: probe)}"); }
     }
 
     // The residency the first seat's view renders through, the world's own when no other answers.
@@ -245,7 +246,7 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
         if (!Lit(loop: loop, volume: residency.MeshIrradiance)) { return; }
         loop.Lit = now;
         loop.WorkAtLit = ReadWork();
-        if (report) { Console.Error.WriteLine(value: $"[world.iteration] {Line(loop: loop, probe: probe)}"); }
+        if (report) { EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[world.iteration] {Line(loop: loop, probe: probe)}"); }
     }
 
     // Whether the volume shows the loop's light: it answered a frame after the one that carried the edit, so it captured

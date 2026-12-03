@@ -8,7 +8,7 @@ using Xunit;
 
 namespace Puck.SdfVm.Tests;
 
-public sealed partial class SdfWorldPassesLawTests {
+public sealed partial class SdfPassShadowsLawTests : SdfWorldPassesTestBase {
     // The views kernel serves every fade capacity: its recorder writes the live frame's fade count whatever capacity the
     // graph was planned at, and the kernel lights each outgoing handoff from its slot's cascade.
     [Fact]

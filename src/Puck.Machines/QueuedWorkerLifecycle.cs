@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Puck.Abstractions;
 using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Machines;
 using Puck.Abstractions.Waiting;
@@ -292,7 +293,7 @@ public sealed class QueuedWorkerLifecycle<TWorkItem> where TWorkItem : IQueuedWo
             Monitor.PulseAll(obj: m_workLock);
         }
 
-        Console.Error.WriteLine(value: $"[{m_workerName}] {m_role} stopped ({exception.GetType().Name}: {exception.Message})");
+        EngineDiagnostics.For(source: "Puck.Machines")?.WriteLine(value: $"[{m_workerName}] {m_role} stopped ({exception.GetType().Name}: {exception.Message})");
     }
     /// <summary>Opens an empty queue and starts the owning thread on <paramref name="body"/>.</summary>
     /// <param name="body">The worker loop.</param>
