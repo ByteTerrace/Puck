@@ -5,15 +5,20 @@ using Puck.Maths;
 namespace Puck.Shaders;
 
 public sealed partial class ShaderCompiler {
-    // One atomic file binds the input key and the payload digest to the bytecode: the key's 32 bytes, the bytecode's
-    // 16-byte identity key (a damage check, not a trust boundary), then the bytecode. Neither a partial write nor a
-    // damaged or misnamed entry can be promoted into a freshly signed publication sidecar.
-    private const int CacheHeaderBytes = (32 + IdentityKeyBuilder.SizeInBytes);
+    /// <summary>The bytes a cache entry holds ahead of its bytecode: the input key's 32 bytes, then the bytecode's
+    /// identity key (<see cref="IdentityKeyBuilder"/>, a damage check, not a trust boundary). One atomic file binds them to
+    /// the bytecode, so neither a partial write nor a damaged or misnamed entry can be promoted into a freshly signed
+    /// publication sidecar.</summary>
+    public const int CacheHeaderBytes = (32 + IdentityKeyBuilder.SizeInBytes);
     // The entry layout, which every key names (KeyOf). An entry laid out another way must be named another way, so a
     // compiler on another commit sharing the cache never reads it as bytecode: change this text with the layout.
     private const string CacheEntryLayout = "entry: key (32 bytes), bytecode identity key (16 bytes), bytecode";
 
-    private static void WriteBytecodeKey(ReadOnlySpan<byte> bytecode, Span<byte> destination) {
+    /// <summary>Writes the identity key a cache entry holds for its bytecode, after the input key
+    /// (<see cref="CacheHeaderBytes"/>).</summary>
+    /// <param name="bytecode">The bytecode.</param>
+    /// <param name="destination">The <see cref="IdentityKeyBuilder.SizeInBytes"/> bytes the key is written to.</param>
+    public static void WriteBytecodeKey(ReadOnlySpan<byte> bytecode, Span<byte> destination) {
         var key = new IdentityKeyBuilder();
 
         key.Append(content: bytecode);

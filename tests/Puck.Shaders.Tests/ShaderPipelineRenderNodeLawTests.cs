@@ -342,13 +342,14 @@ public sealed partial class ShaderPipelineRenderNodeLawTests : IDisposable {
             );
             Assert.True(condition: node.IsReady);
 
-            // Ownership: everything the candidate created before the failure was disposed exactly once, and nothing the
-            // installed graph owns was touched.
+            // Ownership: the failure landed on the candidate's creation it was armed for, everything the candidate created
+            // was disposed exactly once, and nothing the installed graph owns was touched. The passes build side by side,
+            // so passes beside the failing one may create objects after it; the build releases those too.
             var candidate = gpu.CreatedObjects.Skip(count: installed.Length).ToArray();
 
             Assert.Equal(
                 expected: (failAt - 1),
-                actual: candidate.Length
+                actual: (gpu.CreatedBeforeFailure - installed.Length)
             );
             Assert.All(
                 action: static created => Assert.Equal(
