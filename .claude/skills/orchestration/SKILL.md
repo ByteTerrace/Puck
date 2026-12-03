@@ -202,7 +202,17 @@ timing as a request. The lead runs a bulk window on the merged tip every few hou
 ten merges: the full build, the test suites, a headless boot, windowed boots on both backends, the
 `world.iteration` loops and queued counter checks, stills at the key places, and quiet-machine
 timing. A failure goes to a fix lane; no lane waits for the window, and the window never slips while
-merges pile up.
+merges pile up. Fan-out is bounded by verification, not by coding: past ten merges with no window,
+the window runs before any new brief ([the audit](references/process-audit.md)).
+
+**The window reads the world, not only the build** (the owner's correction: a hole in the gallery's
+ground, plain from its layout's arithmetic, went unseen by every agent that built or reviewed it).
+Each window walks the gallery and every changed lab as a player would: spawn, turn around, walk to
+each place, and read the signs and plaques against what stands there. Each finding is checked
+against the document's numbers, not judged from pixels alone. `puck reach` runs inside `compile
+--validate`, so a spawn or place no walk reaches fails validation. A defect that arithmetic shows (a
+gap, an overlap, a sign naming the wrong thing, text facing a wall, placeholder text) gets a static
+check where one can hold it, so the next agent cannot miss it.
 
 **Three phases, each with its own evidence** (the owner's ruling: a measurement on a noisy machine
 has no value, and measurement must never become the bottleneck):
