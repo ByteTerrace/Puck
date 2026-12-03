@@ -355,9 +355,13 @@ let cityLampSpots = concat(
 
 // The lamps' power: on (`cityLampLumens`) from half past six in the evening to six in the morning, off by day.
 state {
-  world [
-    { name: "cityLamps", kind: "Fixed", value: "0" }
-  ]
+  world {
+    row {
+      name: "cityLamps"
+      kind: "Fixed"
+      value: 0
+    }
+  }
 }
 rule "city-lamps-on" {
   when cityDay >= (18.5 / 24) or cityDay < (6 / 24)

@@ -146,88 +146,84 @@ template citizenLooks(coats, hats, skin = "#E2B48C", trousers = "#4A4038") {
 // released it routes from where it stands to the anchor its group is at, which may have moved on meanwhile.
 template citizenSchedule(people, phases, clock, groups = 12, groupDayFraction = 0.00347) {
   state {
-    world [
+    world {
       citizenAnchorRow(name: "citizenHomeX", people: people, values: map(people, p => p.home[0]))
       citizenAnchorRow(name: "citizenHomeZ", people: people, values: map(people, p => p.home[1]))
       citizenAnchorRow(name: "citizenWorkX", people: people, values: map(people, p => p.work[0]))
       citizenAnchorRow(name: "citizenWorkZ", people: people, values: map(people, p => p.work[1]))
       citizenAnchorRow(name: "citizenMarketX", people: people, values: map(people, p => p.market[0]))
       citizenAnchorRow(name: "citizenMarketZ", people: people, values: map(people, p => p.market[1]))
-      {
-        name: "citizenGroup"
-        kind: "Int"
-        capacity: length(people)
-        cells: map(people, p => { key: $"{p.key}", value: p.group })
+      table citizenGroup {
+        for p in people {
+          $"{p.key}" = p.group
+        }
       }
-      {
-        name: "citizenVisits"
-        kind: "Int"
-        capacity: length(people)
-        cells: map(people, p => { key: $"{p.key}", value: 0 })
+      table citizenVisits {
+        for p in people {
+          $"{p.key}" = 0
+        }
       }
-      {
-        name: "citizenAt"
-        kind: "Int"
-        capacity: length(people)
-        cells: map(people, p => { key: $"{p.key}", value: 0 })
+      table citizenAt {
+        for p in people {
+          $"{p.key}" = 0
+        }
       }
-      {
+      // Written out because a shift of zero for group 0 must still make the row Fixed.
+      row {
         name: "citizenGroupShift"
         kind: "Fixed"
         capacity: groups
         cells: map(range(0, groups), g => { key: $"{g}", value: (round(g * groupDayFraction * 65536) / 65536) })
       }
-      {
-        name: "citizenGroupAnchor"
-        kind: "Int"
-        capacity: groups
-        cells: map(range(0, groups), g => { key: $"{g}", value: 0 })
-      }
-    ]
+      table citizenGroupAnchor = map(range(0, groups), g => 0)
+    }
   }
 
   for (phase, i) in phases {
-    for code in [(phase.anchor == "home") ? 1 : ((phase.anchor == "work") ? 2 : 3)] {
-      for daytime in filter([phase], p => p.from < p.to) {
-        rule $"citizen-phase-{i}" {
-          when clock >= ((phase.from / 24) + citizenGroupShift[$each]) and clock < ((phase.to / 24) + citizenGroupShift[$each])
-          mode: Edge
-          forEach: citizenGroupShift
-          citizenGroupAnchor[$each] = code
-        }
+    let code = (phase.anchor == "home") ? 1 : ((phase.anchor == "work") ? 2 : 3)
+    if phase.from < phase.to {
+      rule $"citizen-phase-{i}" {
+        when clock >= ((phase.from / 24) + citizenGroupShift[$each]) and clock < ((phase.to / 24) + citizenGroupShift[$each])
+        mode: Edge
+        forEach: citizenGroupShift
+        citizenGroupAnchor[$each] = code
       }
-      for overnight in filter([phase], p => p.from > p.to) {
-        rule $"citizen-phase-{i}" {
-          when clock >= ((phase.from / 24) + citizenGroupShift[$each]) or clock < ((phase.to / 24) + citizenGroupShift[$each])
-          mode: Edge
-          forEach: citizenGroupShift
-          citizenGroupAnchor[$each] = code
-        }
+    }
+    if phase.from > phase.to {
+      rule $"citizen-phase-{i}" {
+        when clock >= ((phase.from / 24) + citizenGroupShift[$each]) or clock < ((phase.to / 24) + citizenGroupShift[$each])
+        mode: Edge
+        forEach: citizenGroupShift
+        citizenGroupAnchor[$each] = code
       }
     }
   }
 
   rule "citizen-go" {
-    when citizenGroupAnchor[citizenGroup[$each]] != 0 and citizenAt[$each] != citizenGroupAnchor[citizenGroup[$each]] and producer(each, possessed) == 0
-    mode: Level
     forEach: citizenGroup
+    local anchor = citizenGroupAnchor[citizenGroup[$each]]
+    when anchor != 0 and citizenAt[$each] != anchor and producer(each, possessed) == 0
+    mode: Level
     designate(
       key: $each,
       kind: Point,
       register: "errand",
-      pointX: citizenGroupAnchor[citizenGroup[$each]] == 1 ? citizenHomeX[$each] : (citizenGroupAnchor[citizenGroup[$each]] == 2 ? citizenWorkX[$each] : citizenMarketX[$each]),
+      pointX: anchor == 1 ? citizenHomeX[$each] : (anchor == 2 ? citizenWorkX[$each] : citizenMarketX[$each]),
       pointY: 0,
-      pointZ: citizenGroupAnchor[citizenGroup[$each]] == 1 ? citizenHomeZ[$each] : (citizenGroupAnchor[citizenGroup[$each]] == 2 ? citizenWorkZ[$each] : citizenMarketZ[$each])
+      pointZ: anchor == 1 ? citizenHomeZ[$each] : (anchor == 2 ? citizenWorkZ[$each] : citizenMarketZ[$each])
     )
-    citizenAt[$each] = citizenGroupAnchor[citizenGroup[$each]]
-    citizenVisits[$each] = citizenVisits[$each] + 1
+    citizenAt[$each] = anchor
+    citizenVisits[$each] += 1
   }
 }
 
-// One anchor coordinate of every citizen as a Fixed row keyed by body number, each value on a 1/1024 m step.
-function citizenAnchorRow(name, people, values) = {
-  name: name
-  kind: "Fixed"
-  capacity: length(people)
-  cells: map(range(0, length(people)), i => { key: $"{people[i].key}", value: (round(values[i] * 1024) / 1024) })
+// One anchor coordinate of every citizen as a Fixed row keyed by body number, each value on a 1/1024 m step: written
+// out, since a declaration would read a row whose coordinates are all whole metres as Int.
+template citizenAnchorRow(name, people, values) {
+  row {
+    name: name
+    kind: "Fixed"
+    capacity: length(people)
+    cells: map(range(0, length(people)), i => { key: $"{people[i].key}", value: (round(values[i] * 1024) / 1024) })
+  }
 }
