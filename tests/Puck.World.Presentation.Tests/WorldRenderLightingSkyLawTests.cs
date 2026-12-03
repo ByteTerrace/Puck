@@ -900,9 +900,9 @@ public sealed partial class WorldRenderLightingSkyLawTests {
             expected: Fixtures.SceneLight(red: 0x10, green: 0x10, blue: 0x18),
             actual: resolved.Lights.Curvature.InkColor
         );
-        // Curvature alone leaves the pinned lights in place.
+        // Curvature alone adds no light to a scene that authors none.
         Assert.Equal(
-            expected: 1,
+            expected: 0,
             actual: resolved.Lights.Count
         );
     }

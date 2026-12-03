@@ -134,6 +134,8 @@ public sealed partial class ProjectionAnchorLawTests {
 
         using var lease = server.AttachSink(sink: sink);
 
+        // A generation's first document is composed off the tick; it is sent before the world moves on.
+        Fixtures.DeliverComposedDocument(server: server, sink: sink);
         await DrainAsync(hold: hold, sink: sink);
 
         // Run until the window holds a keyframe to return to, draining the viewer as it goes.
@@ -199,6 +201,8 @@ public sealed partial class ProjectionAnchorLawTests {
             report = harness.SeekAndProve(target: target);
         }
 
+        // The seek opens a generation, whose document is composed off the tick like the first.
+        Fixtures.DeliverComposedDocument(server: server, sink: sink);
         await DrainAsync(hold: hold, sink: sink);
 
         // The door and the span the variant names.
@@ -231,6 +235,7 @@ public sealed partial class ProjectionAnchorLawTests {
         var freshHold = new WorldProjectionHold();
 
         using (server.AttachSink(sink: fresh)) {
+            Fixtures.DeliverComposedDocument(server: server, sink: fresh);
             await DrainAsync(hold: freshHold, sink: fresh);
         }
 

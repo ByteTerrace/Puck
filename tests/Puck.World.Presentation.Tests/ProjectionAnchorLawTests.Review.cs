@@ -156,6 +156,9 @@ public sealed partial class ProjectionAnchorLawTests {
         Assert.Equal(expected: 1L, actual: work.Read(kind: WorldProjectionWork.AnchorRowsRetained));
 
         if (hidden) {
+            // The first document, composed off the tick at the attach, is sent before the row is hidden; the step's
+            // composition is the one the hidden row refuses.
+            Fixtures.DeliverComposedDocument(server: fixture.Server, sink: sink);
             fixture.Server.EnqueueMutation(mutation: new WorldMutation.UpsertStateRow(Principal: Principal.Console, Row: Row(raw: 32768L, visibility: new StateVisibility(Readers: ["seat1"]))));
             fixture.Step();
             Assert.Equal(expected: WorldFederationProjectionSink.DisclosureDetachReason, actual: sink.DetachReason);
@@ -184,6 +187,9 @@ public sealed partial class ProjectionAnchorLawTests {
             tier: WorldDisclosureTier.Presentation
         );
         using var lease = fixture.Server.AttachSink(sink: sink);
+
+        // The first document, composed off the tick, is sent first, so only the deliveries below can queue anything.
+        Fixtures.DeliverComposedDocument(server: fixture.Server, sink: sink);
         var installed = fixture.Server.Definition;
         // A look named by a state reference whose row the delivered document does not hold cannot be flattened.
         var unflattenable = (installed with {

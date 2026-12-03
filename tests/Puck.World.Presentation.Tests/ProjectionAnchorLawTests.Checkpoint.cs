@@ -29,6 +29,7 @@ public sealed partial class ProjectionAnchorLawTests {
         );
         using var lease = fixture.Server.AttachSink(sink: sink);
 
+        Fixtures.DeliverComposedDocument(server: fixture.Server, sink: sink);
         for (var index = 0; (index < 4); index++) {
             fixture.Step();
         }
@@ -37,6 +38,8 @@ public sealed partial class ProjectionAnchorLawTests {
         fixture.Server.EnqueueMutation(mutation: new WorldMutation.UpsertStateCell(Principal: Principal.Console, Row: Clock, Key: WorldStateRow.SlotKey.Value, Value: 458752L, Kind: WorldDocumentWriteKind.Set));
         fixture.Step();
         fixture.Server.RestoreCheckpoint(checkpoint: checkpoint!);
+        // The restore opens a generation, whose document is composed off the tick and sent once composed.
+        Fixtures.DeliverComposedDocument(server: fixture.Server, sink: sink);
         fixture.Step();
         Assert.Null(@object: sink.DetachReason);
 
