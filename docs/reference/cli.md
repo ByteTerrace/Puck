@@ -137,6 +137,7 @@ half of these rules on every command, with no exemptions.
 | [`puck publish`](#puck-publishunsigned-release-source-trees) | writes an unsigned `puck.release.manifest.v1` release-source tree from one runtime identifier's built output. |
 | [`puck pull-request`](#puck-pull-requestautomatic-pr-formatting) | the formatting bot's two halves: `format` prepares a pull request's formatting artifact, and `submit-format` is CI's trusted applier. |
 | [`puck qualify`](#puck-qualifypackage-qualification) | qualifies a producer-built `Puck.World` package against a release profile: the functional canaries on the package's own World, then the stability matrix offscreen, each cell judged pass, fail or blocked. |
+| [`puck reach`](#puck-reachspawn-and-walk-reach) | checks offline that every seat spawn, spawn point and route point of a world stands on ground clear of solids, that the seats boot facing room to walk, and that every spawn point, route destination and route point is walked to, naming each one that is not with the gap. |
 | [`puck references`](#puck-referencessemantic-symbol-queries) | semantic symbol queries: references, implementers, overrides, derived types. |
 | [`puck registry`](#puck-registryworld-name-registry) | the world name registry `docs/world-name-registry.md`, generated from `WorldNameRegistry` over the document model and checked against it. |
 | [`puck scan`](#puck-scansource-sweep) | source sweep over the parsed tree: comments, comment smells, synchronization sites, clones, identity counters, exact cache keys, and a branch's duplicate techniques. |
@@ -4235,6 +4236,41 @@ even with `--prototype` or when text prevents render-clamp inspection. It report
 the unsupported operation, including residual nonuniform `Scale`. Non-solid
 placements and unplaced prototypes need no contact representation. Acceptance
 does not imply render/contact parity: presentation-only facets remain omitted.
+
+## `puck reach`—spawn and walk reach
+
+`puck reach <world>... [--cell <metres>] [--limit <n>]` loads each world as a
+boot composes it and runs `WorldWalkReach.Check` (`Puck.World.Server`) over it:
+navigation surface domains laid over the ground the world's points stand on,
+baked against the world's static solids with the seat kit's own collider, its
+step height and the world's slope limit. Nothing boots and nothing moves. It
+reports one line a world (the seats walked from, how many targets were reached,
+the bands and cells baked, and the walking body's girth), then its findings by
+kind:
+
+- `embedded`: a seat spawn, spawn point or route pose or `go` point stands
+  inside a solid, even lifted a step.
+- `ungrounded`: one stands over no ground within its step (with the drop, or
+  nothing within 64 m).
+- `faces-wall`: a seat boots facing a wall within half a metre, at its feet and
+  at its middle (a table or console it stands at is no wall).
+- `faces-away`: a seat boots with every point the check walks to behind its
+  heading and nothing standing just before it.
+- `unreached`: a spawn point, a place a route walks to (a `go` place or
+  corridor, a crossing's `until`, a capture) or a walked route point lies where
+  no seat (or the route's previous point) walks, with the nearest ground reached
+  and how far across and up it lies.
+- `no-ground`: such a place holds no walkable ground at all.
+
+A finding is a claim to read, never a refusal: a point reached by climbing,
+flight, a lift or a crossing reads as unreached, and the walking body keeps its
+authored size, so a world whose size field shrinks or grows a body (a scaled
+gallery root, the tunnel's bores) reads its sized stretches as embedded or
+unreached. Solids that move (a lift car, a door leaf) are no static ground.
+`--cell` is the finest cell (0.25 m by default), doubled while the ground would
+take more cells than the check's ceiling; `--limit` caps the lines shown per
+kind (0 shows all). Exit codes: 0 no finding, 1 a finding or a world that did
+not load, 2 a usage error.
 
 ## `puck mesh audit`—baked-mesh audit
 

@@ -18,7 +18,7 @@
 //      "1 in 11 (10 to 1)", and "2 in 5 (3 to 2)".
 
 schema: "puck.world.definition.v1"
-basis: "../stage"
+basis: "stage"
 documentId: "chance"
 
 import "lab-standard"
@@ -72,13 +72,18 @@ placements {
   }
 }
 
+// Each spawn faces the tables, which stand north of it (yaw 0 faces -Z).
 spawnPoints [
-  { id: "hero", position [0, 0, 2.2], yawDegrees: 180 }
-  { id: "chance", position [0, 0, 2.2], yawDegrees: 180 }
-  { id: "windows", position [-2.6, 0, -0.8], yawDegrees: 180 }
-  { id: "spread", position [0.0, 0, -0.8], yawDegrees: 180 }
-  { id: "fractions", position [2.6, 0, -0.8], yawDegrees: 180 }
+  { id: "hero", position [0, 0, 2.2], yawDegrees: 0 }
+  { id: "chance", position [0, 0, 2.2], yawDegrees: 0 }
+  { id: "windows", position [-2.6, 0, -0.8], yawDegrees: 0 }
+  { id: "spread", position [0.0, 0, -0.8], yawDegrees: 0 }
+  { id: "fractions", position [2.6, 0, -0.8], yawDegrees: 0 }
 ]
+
+bodies {
+  seatSpawns [hero]
+}
 
 let chanceScores = [12, 8, 19, 15, 21, 9, 25, 11, 14, 18, 7, 22]
 

@@ -20,7 +20,7 @@
 // Its document id is `camera-operator-lab`.
 
 schema: "puck.world.definition.v1"
-basis: "../stage"
+basis: "stage"
 documentId: "camera-operator-lab"
 
 import "lab-standard"
@@ -46,9 +46,15 @@ let labCraneReach = 3.2
 let labCraneHeight = 2.8
 let labCraneTip = 3
 
+// A few steps south of the stage's middle, facing the lift and the crane north of it (yaw 0 faces -Z). The seats boot on
+// the stage itself.
 spawnPoints [
-  { id: "camera-operator", position [0, 0, 4], yawDegrees: 180 }
+  { id: "camera-operator", position [0, 0, 4], yawDegrees: 0 }
 ]
+
+bodies {
+  seatSpawns [stage]
+}
 
 companionDesign(population: 8)
 companion(owner: 0, slot: operatorBody, position: [-1.2, 1.52, 5], roster: true)

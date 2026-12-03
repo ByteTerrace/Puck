@@ -3,6 +3,7 @@ using System.Text;
 
 using Puck.Cli.Creation;
 using Puck.Cli.Mesh;
+using Puck.Cli.Reach;
 using Puck.Cli.Registry;
 using Puck.Cli.Test;
 using Puck.Cli.Transpiler;
@@ -20,7 +21,7 @@ public static class WorldsRoot {
     public const string CompilerAssembly = "Puck.Cli.Worlds.dll";
 
     /// <summary>Creates this assembly's verbs.</summary>
-    /// <returns>compile, creation, decompile, disclosure, embed, eval, kernel-statistics, lint, lsp, mesh, migrate, registry, test, verbs and vocabulary.</returns>
+    /// <returns>compile, creation, decompile, disclosure, embed, eval, kernel-statistics, lint, lsp, mesh, migrate, reach, registry, test, verbs and vocabulary.</returns>
     public static IEnumerable<Command> Verbs() => [
         CompileCommand.Create(),
         CreationCommand.Create(),
@@ -33,6 +34,7 @@ public static class WorldsRoot {
         MeshCommand.Create(),
         EvalCommand.Create(),
         PuckMigrateCommand.Create(),
+        ReachCommand.Create(),
         RegistryCommand.Create(),
         TestCommand.Create(),
         VerbsCommand.Create(),

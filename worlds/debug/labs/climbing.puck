@@ -17,7 +17,7 @@
 // Boot it with `--world worlds/debug/labs/climbing.puck`.
 
 schema: "puck.world.definition.v1"
-basis: "../stage"
+basis: "stage"
 documentId: "lab-climbing"
 
 import "../still-noon"

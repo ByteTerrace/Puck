@@ -45,7 +45,8 @@ let avatarDoors = [
 references: portalReferences(map(avatarDoors, door => door.library[0]))
 destinations: portalDestinations(map(avatarDoors, door => door.library[0]))
 
-spawnPoints: concat([{ id: "hero", position [0, 0, 4], yawDegrees: 180 }], portalSpawns(avatarDoors))
+// The seats boot on the floor facing the door to the visit (yaw 0 faces -Z).
+spawnPoints: concat([{ id: "hero", position [0, 0, 4], yawDegrees: 0 }], portalSpawns(avatarDoors))
 
 commands [
   goCommand(

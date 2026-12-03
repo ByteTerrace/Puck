@@ -3,7 +3,7 @@
 // walker arrives as the walker; one claiming nothing wears this world's own avatar, the Moth.
 
 schema: "puck.world.definition.v1"
-basis: "../stage"
+basis: "stage"
 documentId: "lab-avatars-visit"
 
 import "../still-noon"
@@ -43,7 +43,8 @@ let visitDoors = [
 references: portalReferences(map(visitDoors, door => door.library[0]))
 destinations: portalDestinations(map(visitDoors, door => door.library[0]))
 
-spawnPoints: concat([{ id: "hero", position [0, 0, 4], yawDegrees: 180 }], portalSpawns(visitDoors))
+// The seats boot on the floor facing the door home (yaw 0 faces -Z).
+spawnPoints: concat([{ id: "hero", position [0, 0, 4], yawDegrees: 0 }], portalSpawns(visitDoors))
 
 commands [
   goCommand(

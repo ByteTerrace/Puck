@@ -8,7 +8,7 @@
 // size. Boot it with `--world worlds/debug/gallery-root.puck`.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
+basis: "set"
 documentId: "gallery"
 
 import "day-alone"

@@ -14,7 +14,7 @@
 // Its document id is `lab-tunnel`.
 
 schema: "puck.world.definition.v1"
-basis: "../stage"
+basis: "stage"
 documentId: "lab-tunnel"
 
 import "../day-alone"
@@ -70,6 +70,10 @@ spawnPoints [
   { id: "tunnel-hatch-low", parent: tunnel, position: tunnelWalkPadStart, yawDegrees: 90 }
   { id: "tunnel-hatch-high", parent: tunnel, position [2.5, labTunnelBalconyTop, labTunnelHighZ], yawDegrees: 90 }
 ]
+
+bodies {
+  seatSpawns [hero]
+}
 
 commands [goCommand(help: "Poses a body at one of the lab's places: hero, tunnel-hatch-low or tunnel-hatch-high.")]
 

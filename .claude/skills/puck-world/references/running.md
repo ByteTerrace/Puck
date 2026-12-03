@@ -109,8 +109,8 @@ worktree boot falls back to the committed test cartridges.
   their own.
 - **Presentation modes** (`host.presentation`): windowed, `offscreen` (GPU
   composition to images, what `puck parity` boots) and `none`
-  (`WorldSimulation`, full authority, no GPU, so no capture). The stage
-  (`stage.puck`, the basis of the debug world and the gallery roots) authors `Windowed`, so they boot windowed. `--headless`
+  (`WorldSimulation`, full authority, no GPU, so no capture). The debug
+  set (`set.puck`, under the debug world, the labs and the gallery roots) authors `Windowed`, so they boot windowed. `--headless`
   (or `--headless true`) forces `none` for one run and `--headless false`
   forces windowed; offscreen is a document's `host.presentation`. Check the
   effective mode, overrides included.

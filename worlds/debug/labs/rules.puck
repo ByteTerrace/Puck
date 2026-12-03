@@ -21,7 +21,7 @@
 // restarts an edge.
 
 schema: "puck.world.definition.v1"
-basis: "../stage"
+basis: "stage"
 documentId: "rules"
 
 import "lab-standard"
