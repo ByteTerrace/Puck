@@ -602,12 +602,12 @@ template stairFlight(label, material, x0, x1, foot, head, y0, rise, risers, soff
 // `depth` about the origin. Its arguments are written facing +Z, the first flight climbing -Z up the +X half from the
 // front edge to a half landing `landing` deep across the back, and the second climbing +Z up the -X half back to the
 // front edge, where it arrives on the next floor `rise` up; a teal spine between the flights and a glass wall in a teal
-// post along the outside of the first flight. Copies stacked a storey apart make one stair, each storey's first flight solid to its foot under the
-// next storey's and its second a slab over the one below. `guard` 1 is the top storey's piece, whose next floor has no
-// flight to start: it carries the spine and the glass up into a guard round the well, with a rail across the first
-// flight's head. `size0` and `size1` are the sizes a body takes at the storey's foot and head on the standard's size
-// curve (the stair's riser schedule), the half landing taking the curve's middle, so each flight grows finer toward
-// the smaller. Boxes joined by union, so it collides as drawn.
+// post along the outside of the first flight. Copies stacked a storey apart make one stair, each storey's first flight
+// solid to its foot under the next storey's and its second a slab over the one below. `guard` 1 is the top storey's
+// piece, whose next floor has no flight to start: it carries the spine and the glass up into a guard round the well,
+// with a rail across the first flight's head. `size0` and `size1` are the sizes a body takes at the storey's foot and
+// head on the standard's size curve (the stair's riser schedule), the half landing taking the curve's middle, so each
+// flight grows finer toward the smaller. Boxes joined by union, so it collides as drawn.
 template switchbackStair(base, width = 5, depth = 6.25, landing = 2.5, rise = 4.5, risers = 18, spine = 0.2, guard = 0, rail = 1.1, size0 = 1, size1 = 1) {
   let front = (depth / 2)
   let back = (0 - (depth / 2))
@@ -680,10 +680,11 @@ template switchbackStair(base, width = 5, depth = 6.25, landing = 2.5, rise = 4.
 // One storey of a spiral stair round a teal newel at the origin: `risers` treads climbing `rise` in a turn of `turn`
 // degrees (written facing +Z: positive turns from +X toward +Z, and 90 is the front), starting `start` degrees round
 // from the floor the stair stands on. Each tread is a terracotta slab `thickness` deep from the newel out to `radius`,
-// wide enough at its rim to meet the next, so each riser is closed; the last is the next floor's landing step, reaching `reach` past the
-// rim so it meets that floor's edge. Glass panes stand at the rim of every tread but the two either side of that
-// landing step under a brass handrail that climbs with them, so a body steps off only onto the next floor. With a turn
-// of 360 copies stacked a storey apart make one stair, each storey's landing step under the next storey's start.
+// wide enough at its rim to meet the next, so each riser is closed; the last is the next floor's landing step,
+// reaching `reach` past the rim so it meets that floor's edge. Glass panes stand at the rim of every tread but the two
+// either side of that landing step under a brass handrail that climbs with them, so a body steps off only onto the
+// next floor. With a turn of 360 copies stacked a storey apart make one stair, each storey's landing step under the
+// next storey's start.
 // `size0` and `size1` are the sizes a body takes at the storey's foot and head (the stair's riser schedule): the treads
 // then grow finer toward the smaller, each turning as far as it rises, so every tread's centre stays on the one helix
 // and the panes and handrail keep their even steps along it, each pane reaching half a step below its tread's top so

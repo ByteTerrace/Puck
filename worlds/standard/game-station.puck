@@ -78,8 +78,8 @@ let gameStationBoardMid = [
 ]
 
 // The pick grid: 2.7 cm cells over the whole glass (a topology holds at most 4096 cells) from its near right corner,
-// its columns running +X (column 0 at the near player's right) and its rows +Z (row 0 nearest the near chair). A cell's centre in the station's frame is
-// `gameStationCellX` across and `gameStationCellZ` away.
+// its columns running +X (column 0 at the near player's right) and its rows +Z (row 0 nearest the near chair). A
+// cell's centre in the station's frame is `gameStationCellX` across and `gameStationCellZ` away.
 let gameStationCell = 0.027
 let gameStationColumns = 64
 let gameStationRows = 60

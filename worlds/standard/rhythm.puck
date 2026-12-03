@@ -8,12 +8,12 @@
 // (sub-tick, plus the seat's calibration), and by which beat that was. The presses a step admitted are judged oldest
 // first, so presses that share a step each count, up to `pressesPerStep` of them (the work sheet prices the rule at that
 // many firings). The first press after a phrase ends starts a new one and is its first step's beat; each later step is
-// due that many beats after the first (`beat` in the phrase). A press that lands on the awaited step's beat with the awaited note inside a window is a hit worth the window's grade
-// (`perfect` 3, `good` 2, `ok` 1). Any other press on the beat, or the right note outside every window, is a miss. A press
-// before its step's beat is a stray miss and leaves the step awaited. A beat that passes with no press at all is a miss
-// for its step. A hit adds its grade to the phrase's strength and clears the run of misses. A miss lowers the strength by
-// one (never below zero) and the phrase continues, and `missLimit` misses in a row end it. The last step judged
-// completes it.
+// due that many beats after the first (`beat` in the phrase). A press that lands on the awaited step's beat with the
+// awaited note inside a window is a hit worth the window's grade (`perfect` 3, `good` 2, `ok` 1). Any other press on the
+// beat, or the right note outside every window, is a miss. A press before its step's beat is a stray miss and leaves the
+// step awaited. A beat that passes with no press at all is a miss for its step. A hit adds its grade to the phrase's
+// strength and clears the run of misses. A miss lowers the strength by one (never below zero) and the phrase continues,
+// and `missLimit` misses in a row end it. The last step judged completes it.
 //
 // The state is one keyed Int row named `judge`, with these cells for each seat `<s>` (1-based):
 //

@@ -15,8 +15,8 @@
 // Whether the world pauses while the menu is open is the world's pause policy (docs/plans/hub-and-saves.md, gap 10), not
 // this library's; the body keeps every movement control while it is open. At a machine the pad's Menu button is the
 // machine's Start, and holding it for `hold` opens the menu (docs/decisions/play.md, "Menu and an emulated console's
-// Start"). The step buttons (the d-pad's up and down) move the mark on a page and the page buttons (the d-pad's left and right) turn
-// the pages; confirm (the pad's South) acts on the marked line.
+// Start"). The step buttons (the d-pad's up and down) move the mark on a page and the page buttons (the d-pad's left
+// and right) turn the pages; confirm (the pad's South) acts on the marked line.
 //
 // The screen's arm, cover and camera are presentation: the rules write aims keyed by body, each eased by a dynamics row,
 // which the rig and the camera read. Which forearm carries the screen is the player's: the `wornScreenSide` body register
