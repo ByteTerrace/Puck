@@ -41,6 +41,12 @@ World's publish target regenerates the runtime-specific dependency manifest in
 the publish directory; the portable build's manifest must remain unchanged.
 The target hooks the pinned SDK's dependency selection, so an SDK update must
 verify a real launch of this no-build artifact, including its runtime libraries.
+The artifact's `worlds/` holds the packages the official world reads and no
+others: `puck compile --tree worlds --entry worlds/official` composes each named
+entry and ships the packages its composition reads, the shipment
+`puck world player` plans, so a world that no entry reads is never compiled by
+the release. A consumer that needs another world's package adds its entry to that
+step.
 CI boots the official world headlessly from the published artifact and requires a
 clean console verdict before uploading it. This checks host packaging, not GPU
 rendering: the download needs .NET 11 and suitable graphics hardware to run, and

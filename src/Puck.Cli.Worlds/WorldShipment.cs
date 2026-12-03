@@ -70,4 +70,36 @@ public sealed record WorldShipment(IReadOnlyList<string> Packages, IReadOnlyList
         }
         return new WorldShipment(Files: files, Packages: [.. packages.Order(comparer: StringComparer.Ordinal)], Sources: sources);
     }
+
+    /// <summary>Plans the shipment of several world entries that share one worlds directory: the union of what each
+    /// entry's composition reads, so a package two entries read ships once.</summary>
+    /// <param name="entries">Each entry, as <see cref="WorldPrepareCommand.TryResolvePrimary"/> takes it: a package folder
+    /// (its manifest names the entry), or a world source or document inside one.</param>
+    /// <param name="tree">The authored worlds directory the build mirrors: the parent of the packages.</param>
+    /// <returns>The shipment.</returns>
+    /// <exception cref="InvalidDataException">An entry names no world, an entry cannot be composed, or a composition read
+    /// a file outside <paramref name="tree"/> that a build would have to ship.</exception>
+    public static WorldShipment OfEntries(IReadOnlyList<string> entries, string tree) {
+        ArgumentNullException.ThrowIfNull(argument: entries);
+
+        var shipments = new List<WorldShipment>();
+
+        foreach (var named in entries) {
+            var primary = Path.GetFullPath(path: named);
+
+            if (!WorldPrepareCommand.TryResolvePrimary(primary: primary, entry: out var entry, reason: out var reason)) {
+                throw new InvalidDataException(message: $"--entry {named}: {reason}");
+            }
+
+            shipments.Add(item: Of(composed: WorldPrepareCommand.Compose(primary: entry), tree: tree));
+        }
+
+        static IReadOnlyList<string> Union(IEnumerable<IReadOnlyList<string>> lists) => [.. lists.SelectMany(selector: static list => list).Distinct(comparer: PuckPaths.Comparer).Order(comparer: StringComparer.Ordinal)];
+
+        return new WorldShipment(
+            Files: Union(lists: shipments.Select(selector: static shipment => shipment.Files)),
+            Packages: Union(lists: shipments.Select(selector: static shipment => shipment.Packages)),
+            Sources: Union(lists: shipments.Select(selector: static shipment => shipment.Sources))
+        );
+    }
 }

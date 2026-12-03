@@ -4694,7 +4694,7 @@ sources are formatted by [`puck format`](#puck-formatthe-one-formatter), the one
 formatter for every source kind.
 
 ```text
-puck compile [<source.puck|document.world.json>...] [--output <out.json-or-directory>] [--tree <root> [--copy <path>...] [--written <report>] [--check]] [--validate [--budget <lines>]] [--measure] [--strict] [--update-assets]
+puck compile [<source.puck|document.world.json>...] [--output <out.json-or-directory>] [--tree <root> [--entry <world>...] [--copy <path>...] [--written <report>] [--check]] [--validate [--budget <lines>]] [--measure] [--strict] [--update-assets]
 puck decompile <source.json> [--output <out.puck>] [--overwrite] [--embeddings <file.embeddings.json>]
 puck embed lock <path> [--check] [--provider <installed-type>] [--settings <json-file>] [--batch-size <n>]
 puck embed probe <path> <text> [--space <name>] [--top <n>] [--provider <installed-type>] [--settings <json-file>]
@@ -4766,13 +4766,21 @@ run succeeds; the run removes the report before it starts, so a failed run
 leaves none. Which documents a source emits, and under which names, is not its
 file name, so a caller reads the report rather than deriving it from the
 sources' names. A release publish runs the tree form over the worlds directory
-(`puck compile --tree worlds --output <publish>/worlds`), so a package and the
-packages it imports by relative path (the debug world's `../standard/…`) keep
-their authored layout. `--copy <path>` (repeatable) replaces "every other file of
+for the entries it ships (`puck compile --tree worlds --entry worlds/official --output <publish>/worlds`),
+so a package and the packages it imports by relative path keep their authored
+layout. `--copy <path>` (repeatable) replaces "every other file of
 the tree" with the files under the folders and the files it names, and checks
 document names for collisions only in those folders: a build that ships the packages one
 world reads (`puck world player`) names exactly those packages, and with no source
 paths the sources are the tree sources among those files.
+`--entry <world>` (repeatable) names what the run ships by the worlds, never by
+the tree: each entry (a package folder, or a world source or document inside one)
+is composed, every file the composition reads is recorded, and the run compiles
+the sources among them and copies the packages they lie in whole, the same
+shipment `puck world player` plans (`WorldShipment`), unioned over the entries.
+A package no entry reads is never composed, compiled or copied, so a world
+that no longer composes is harmless to a build that does not ship it. It requires `--tree`
+and takes no source paths and no `--copy`.
 `--check` compiles the tree into a scratch directory and compares it with
 `--output` instead of writing there. It exits 1 naming each file a fresh run
 writes that the output lacks or holds with other bytes, and each document,

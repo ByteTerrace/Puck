@@ -19,12 +19,15 @@ the matrix.
 ## Running it
 
 Publish the World the way CI's artifact producer does, then qualify the
-output directory:
+output directory. The artifact's `worlds/` holds the packages the official
+world reads, so a profile workload names a world of those packages; the release
+profile's workload still names the debug world, which that shipment does not
+carry, and `puck qualify` refuses it until the profile is retargeted:
 
 ```text
 dotnet build src/Puck.World -c Release -p:PuckShaderSpirvEnabled=true
 dotnet publish src/Puck.World -c Release --no-build --no-restore -p:PuckShaderSpirvEnabled=true -p:AppendRuntimeIdentifierToOutputPath=false -o artifacts/world
-puck compile --tree worlds --output artifacts/world/worlds
+puck compile --tree worlds --entry worlds/official --output artifacts/world/worlds
 puck qualify artifacts/world --profile tests/Puck.Qualification/release.profile.json
 ```
 
