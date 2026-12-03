@@ -73,11 +73,12 @@ public sealed partial class SdfMeshPathBake {
 
     private static long ProgressCount;
 
-    private static readonly List<(Group Group, Action Work)> WorkQueue = [];
+    // Each queued stage with its size: the triangles of a mesh piece it levels (LandPieces), zero for any other stage.
+    private static readonly List<(Group Group, Action Work, int Size)> WorkQueue = [];
     private static readonly Queue<Action> AnswerQueue = new();
-    // The pool's backlog as time, which paces admission: the workers time each queued stage, and a group's first
-    // queued stage times its lead from admission.
-    private static readonly SdfMeshBakeBacklog PoolBacklog = new();
+    // The work items taken and not yet finished, under WorkGate: with both queues empty, the pool holds no work when this
+    // is zero (PoolIdle).
+    private static int RunningItems;
 
     // The workers: one a processor.
     private static readonly int Workers = Math.Max(val1: 1, val2: Environment.ProcessorCount);
@@ -88,6 +89,10 @@ public sealed partial class SdfMeshPathBake {
     private static readonly Semaphore WorkWake = new(initialCount: 0, maximumCount: int.MaxValue);
     private static int IdleWorkers;
     private static int PendingWakes;
+    // Whether a worker waits with no wake on its way, read without the gate as a hint: a stage's forks (the contour's
+    // placement, the surface rows) take helpers only then, since while every worker is busy the runtime's thread pool
+    // reads idle but its threads would only take processors from the workers.
+    private static readonly Func<bool> WorkersIdle = static () => (Volatile.Read(location: ref IdleWorkers) > Volatile.Read(location: ref PendingWakes));
     // What the bake counts for its done line, and what that line says (SdfMeshBakeReport, outside the bake's code identity):
     // the stage ticks, the samples of each kind, the takes made while a group still owed a lattice and what ended each
     // take's batch, the groups waiting on a dispatch, in flight and on the workers, and the frame thread's waits on the
@@ -443,11 +448,11 @@ public sealed partial class SdfMeshPathBake {
     // Queues a group's work off the frame's thread, taken by priority (TakeWork) or, urgent, before any other in the
     // order it came, and starts a worker for it if one is free. Work that takes the bake's gate waits while a caller
     // holds it, as a restart does.
-    private bool Schedule(Group group, Action work) {
+    private bool Schedule(Group group, Action work, int size = 0) {
         if (!group.QueueWork()) { return false; }
         // The first stage queued after a group's admission ends its lead.
         EndLead(group: group);
-        Enqueue(group: group, urgent: false, work: work);
+        Enqueue(group: group, size: size, urgent: false, work: work);
         return true;
     }
 
@@ -464,7 +469,7 @@ public sealed partial class SdfMeshPathBake {
     // refused starts its group's final lattice again under a larger admission (Readmit); any other stage that throws
     // finishes its group with no new mesh (Fail), so its reservation and workspace are released and the bake still
     // settles. An urgent answer runs even once its group retires, since it holds its answered samples and lets them go.
-    private void Enqueue(Group group, Action work, bool urgent) {
+    private void Enqueue(Group group, Action work, bool urgent, int size = 0) {
         void Run() {
             try {
                 if (urgent || !group.Retired) { work(); }
@@ -486,7 +491,7 @@ public sealed partial class SdfMeshPathBake {
             if (urgent) {
                 AnswerQueue.Enqueue(item: Run);
             } else {
-                WorkQueue.Add(item: (group, Run));
+                WorkQueue.Add(item: (group, Run, size));
             }
             StartWorkers();
         }
@@ -518,11 +523,14 @@ public sealed partial class SdfMeshPathBake {
     private static int QueuedStages() {
         lock (WorkGate) { return WorkQueue.Count; }
     }
-    // Whether the pool's stages, those queued and those of groups admitted and still on their way (awaiting), keep every
-    // worker busy for the lead a newly admitted group takes before its first stage (SdfMeshBakeBacklog): a group
-    // admitted beyond that would only hold its lattice in the queue. Both sides are wall time, so the answer is the
-    // same whenever the take asks, on a fast frame or a slow one.
-    private static bool Backlogged(int queued, int awaiting) => PoolBacklog.Holds(stages: (queued + awaiting), workers: Workers);
+    // Whether the pool's stages, those queued and those of groups admitted and still on their way (awaiting), fill the
+    // rounds of the workers an admission's lead is priced at (SdfMeshBakeBacklog): a group admitted beyond that would only
+    // hold its lattice in the queue. Counts only, so the answer is the same on a fast frame or a slow one.
+    private static bool Backlogged(int queued, int awaiting) => SdfMeshBakeBacklog.Holds(stages: (queued + awaiting), workers: Workers);
+    // Whether the pool holds no work: nothing queued, answered or running.
+    private static bool PoolIdle() {
+        lock (WorkGate) { return ((WorkQueue.Count + AnswerQueue.Count + RunningItems) == 0); }
+    }
     // Wakes idle workers for the queued work no woken worker will take, starting the workers on the first call. Called
     // only with WorkGate held, after work is queued.
     private static void StartWorkers() {
@@ -599,7 +607,7 @@ public sealed partial class SdfMeshPathBake {
     private static void Work() {
         Puck.Hosting.Jobs.MemoryAccount.NeverWaitOnThisThread();
         while (true) {
-            if (TakeWork(stage: out var stage) is not { } work) {
+            if (TakeWork() is not { } work) {
                 // Idle only with nothing queued, under the gate the queuing side wakes idle workers under, so no work
                 // queued meanwhile goes unwoken.
                 lock (WorkGate) {
@@ -617,8 +625,6 @@ public sealed partial class SdfMeshPathBake {
                 continue;
             }
 
-            var began = Stopwatch.GetTimestamp();
-
             // A work item that throws has already settled what it owns (a group's stage fails its group; an answer
             // returns its batch's unanswered lattices), so the line names the fault, out of memory included, and the
             // worker carries on rather than ending silently.
@@ -627,19 +633,20 @@ public sealed partial class SdfMeshPathBake {
             } catch (Exception exception) {
                 SdfMeshBakeReport.WorkFailed(exception: exception);
             } finally {
-                if (stage) { PoolBacklog.ObserveStage(seconds: Stopwatch.GetElapsedTime(startingTimestamp: began).TotalSeconds); }
+                lock (WorkGate) { RunningItems--; }
                 Progressed();
             }
         }
     }
     // Takes the earliest queued answer, else the queued work whose group ranks highest (RankOf: in view first, then by
-    // priority), the earliest queued among equals, or null when none is queued; it says whether the work is a queued
-    // stage, which the backlog times. A group's rank is read as the frame thread last left it.
-    private static Action? TakeWork(out bool stage) {
-        stage = false;
+    // priority), the largest (a mesh piece's triangles, LandPieces) and then the earliest queued among equals, or null when
+    // none is queued. A taken item counts as running (RunningItems) until its worker finishes it. A group's rank is read
+    // as the frame thread last left it.
+    private static Action? TakeWork() {
         lock (WorkGate) {
             if (AnswerQueue.TryDequeue(result: out var answer)) {
                 if ((AnswerQueue.Count + WorkQueue.Count) > 0) { SdfMeshBakeReport.PoolSaturated(); }
+                RunningItems++;
                 return answer;
             }
 
@@ -648,8 +655,12 @@ public sealed partial class SdfMeshPathBake {
             // Work of a group its bake no longer plans (a program replaced it, or its residency was released) is dropped
             // before it runs.
             _ = WorkQueue.RemoveAll(match: static item => { if (!item.Group.Retired) { return false; } item.Group.EndWork(); return true; });
+            var bestRank = float.NegativeInfinity;
+
             for (var index = 0; (index < WorkQueue.Count); index++) {
-                if ((best < 0) || (RankOf(group: WorkQueue[index].Group) > RankOf(group: WorkQueue[best].Group))) { best = index; }
+                var rank = RankOf(group: WorkQueue[index].Group);
+
+                if ((best < 0) || (rank > bestRank) || ((rank == bestRank) && (WorkQueue[index].Size > WorkQueue[best].Size))) { (best, bestRank) = (index, rank); }
             }
             if (best < 0) { return null; }
 
@@ -659,7 +670,7 @@ public sealed partial class SdfMeshPathBake {
             // Work still queued behind this take means every worker is busy: the tail the done line reports starts
             // after the last such take.
             if (WorkQueue.Count > 0) { SdfMeshBakeReport.PoolSaturated(); }
-            stage = true;
+            RunningItems++;
             return work;
         }
     }

@@ -14,4 +14,11 @@ float3 sdfBakeTap(uint tap) {
     }
 }
 
+// A tap's direction times a value, for taps 1 to SDF_BAKE_GRADIENT_TAPS, read from each axis's mask of the taps that run
+// its positive way rather than through sdfBakeTap's switch, so a kernel that needs a tap's direction on both sides of a
+// field walk recomputes it after the walk instead of holding the direction, or the switch's comparisons, through it.
+float3 sdfBakeTapTimes(uint tap, float value) {
+    return value * (float3((uint3(0x12u, 0x18u, 0x14u) >> tap) & 1u) * 2.0 - 1.0);
+}
+
 #endif

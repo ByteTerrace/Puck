@@ -862,9 +862,11 @@ runs a 16×16 shared-tile stage (`SdfWorldPackage.SurfaceTileEdge`,
 and call no field query. The table in
 [kernels](kernels.md#the-frame) says what each writes.
 
-The mesh bake's kernels (`sdf-mesh-bake-mask`, and the two samplers that share
-`passes/sdf-mesh-bake-stage.hlsli`: `sdf-mesh-bake` for values and
-`sdf-mesh-bake-gradient` for gradients, each one `mapCore` call site) are no pass of a view: they run as the residency's
+The mesh bake's kernels (`sdf-mesh-bake-mask`, and the three samplers that share
+`passes/sdf-mesh-bake-stage.hlsli`: `sdf-mesh-bake` for values,
+`sdf-mesh-bake-gradient` for gradients and `sdf-mesh-bake-surface` for a surface lattice's edge-root searches, whose
+state it holds in groupshared memory across each walk so the walk keeps the gradient kernel's registers, each one
+`mapCore` call site) are no pass of a view: they run as the residency's
 background GPU work (`SdfGpuWork`, its bake client `SdfMeshBakeGpuWork`), a
 ring of slots each submitted on its own fence and refilled when a slot's job
 completes and its readback is released, stepped on the frame thread at the top

@@ -62,7 +62,10 @@ frame and tick share one thread today.
   pass reads once are an enumerator, not a filled list
   (`ProgressiveBlueNoise.Region2D`, `WorldScatterGenerator.CellsTouching`).
   The analyzer's HOT001 refuses a capturing sort lambda in a runtime project,
-  and HOT002 a string a loop makes only to look up or compare
+  and HOT002 a string a loop makes only to look up or compare. HOT003 refuses a
+  LINQ `ToArray`, `ToList`, `Distinct` or the like that a method marked
+  `[HotPath]`, or a method it calls on every call, makes on every call: a new
+  frame or tick entry point carries the mark
   ([the rules](../../../../src/Puck.Analyzers/README.md)).
 - **Check:** zero `gen0` in `host.frames` across a standing and a walking read,
   and `puck bench world` at 0 B median. A hot allocation law uses

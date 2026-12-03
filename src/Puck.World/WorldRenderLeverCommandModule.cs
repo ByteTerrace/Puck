@@ -813,8 +813,8 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
                     if ((fileAt == (args.Count - 1)) || (((fileAt < 0) ? args.Count : fileAt) > 2)) { return WorldResidencyForms.Refuse(args: in args); }
                     if (fileAt > 0) {
                         // A file is written on the machine the World runs on, which only a local principal may reach.
-                        if (!CommandAudience.Local.Admits(principal: context.Principal)) {
-                            return CommandResult.Error(output: $"[world.residency: --file writes on the host's machine, {CommandAudience.Local.Describe()}]");
+                        if (CommandAudience.Local.RefuseForm(principal: context.Principal, verb: "world.residency", form: "--file writes on the host's machine") is { } refusal) {
+                            return refusal;
                         }
                         file = PuckPaths.Normalize(path: args.Tail(start: (fileAt + 1)));
                     }

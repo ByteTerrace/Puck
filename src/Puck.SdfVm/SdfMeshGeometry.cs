@@ -1,6 +1,7 @@
 using System.IO.Hashing;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using Puck.Abstractions;
 using Puck.Maths;
 using Puck.SignedDistance;
 
@@ -91,6 +92,12 @@ public sealed class SdfMeshGeometryBuilder(bool dynamic) {
     private static readonly IReadOnlyDictionary<int, DynamicTransform> NoPoses = new Dictionary<int, DynamicTransform>();
     // The slot the chain being appended rides, whose lanes a lane erosion reads; -1 under none.
     private int m_chainSlot = -1;
+    // The slots whose lanes an appended instruction reads (AppendLanes), the only lanes StagePoseRows stages; null under
+    // none.
+    private HashSet<int>? m_laneSlots;
+    // Whether an instance's world-axis bound offset keyed the turn into the group's frame (BoundTurn), the only case the
+    // kernel's staged turn changes a sample.
+    private bool m_keysBoundTurn;
 
     private bool m_restPoseSkin;
 
@@ -219,11 +226,7 @@ public sealed class SdfMeshGeometryBuilder(bool dynamic) {
     private static XxHash128 RentHasher() {
         // The most builders alive at once, as a plan holds every group's builder until it seals them all, sizes the spares
         // the pool keeps, so the next plan rents its hashers rather than allocating them.
-        var outstanding = Interlocked.Increment(location: ref OutstandingHashers);
-
-        for (var most = Volatile.Read(location: ref MostOutstandingHashers); (outstanding > most); most = Volatile.Read(location: ref MostOutstandingHashers)) {
-            if (Interlocked.CompareExchange(comparand: most, location1: ref MostOutstandingHashers, value: outstanding) == most) { break; }
-        }
+        _ = InterlockedPeak.Raise(location: ref MostOutstandingHashers, value: Interlocked.Increment(location: ref OutstandingHashers));
         if (SpareHashers.TryDequeue(result: out var hasher)) {
             _ = Interlocked.Decrement(location: ref SpareHasherCount);
 
@@ -271,21 +274,36 @@ public sealed class SdfMeshGeometryBuilder(bool dynamic) {
     /// geometry was appended from. A slot the frame held no transform for is absent.</summary>
     public IReadOnlyDictionary<int, DynamicTransform> Poses => (((IReadOnlyDictionary<int, DynamicTransform>?)m_poses) ?? NoPoses);
 
-    /// <summary>Writes the poses (<see cref="Poses"/>) into pose rows from a first slot, three rows a slot as the
-    /// dynamic-transform table lays one out: position, orientation, lanes. A slot between two kept ones is left as the
-    /// rows hold it.</summary>
-    /// <param name="rows">The rows, from the first slot's first row.</param>
-    /// <param name="first">The slot the rows start at, at most the lowest kept slot.</param>
-    public void WritePoseRows(Span<Vector4> rows, int first) {
-        if (m_poses is null) { return; }
+    /// <summary>Stages the rows the bake kernel reads in place of the frame's transforms and appends them to the geometry,
+    /// which therefore keys every row a lattice of the group reads beside the program: first the turn from world axes into
+    /// the group's frame where an instance's world-axis bound offset reads it (the geometry keyed that turn), the identity
+    /// otherwise; then, from the lowest kept slot (<see cref="PoseSlots"/>), three rows a slot as the dynamic-transform
+    /// table lays one out: its position, its orientation, and its lanes where an appended instruction reads them, zero
+    /// otherwise. A slot between two kept ones holds the identity. Call once, after the last append, operands and tier
+    /// included, and before <see cref="Seal"/>.</summary>
+    /// <param name="first">Receives the slot the rows' second row starts at, or -1 when no slot is kept.</param>
+    /// <returns>The rows; empty when no slot is kept.</returns>
+    public Vector4[] StagePoseRows(out int first) {
+        var (low, high) = PoseSlots;
 
-        foreach (var (slot, pose) in m_poses) {
-            var row = (3 * (slot - first));
+        first = low;
+        if (low < 0) { return []; }
+
+        var rows = new Vector4[(1 + (3 * ((high - low) + 1)))];
+        var turn = (m_keysBoundTurn ? BoundTurn : Quaternion.Identity);
+
+        rows[0] = new Vector4(w: turn.W, x: turn.X, y: turn.Y, z: turn.Z);
+        for (var row = 2; (row < rows.Length); row += 3) { rows[row] = new Vector4(w: 1f, x: 0f, y: 0f, z: 0f); }
+        foreach (var (slot, pose) in m_poses!) {
+            var row = (1 + (3 * (slot - low)));
 
             rows[row] = new Vector4(value: pose.Position, w: 0f);
             rows[(row + 1)] = new Vector4(x: pose.Orientation.X, y: pose.Orientation.Y, z: pose.Orientation.Z, w: pose.Orientation.W);
-            rows[(row + 2)] = pose.Lanes;
+            rows[(row + 2)] = (((m_laneSlots is { } read) && read.Contains(item: slot)) ? pose.Lanes : Vector4.Zero);
         }
+        HashGeometry(fact: Fact.StagedPoses, source: MemoryMarshal.AsBytes(span: rows.AsSpan()));
+
+        return rows;
     }
 
     /// <summary>Gets each sampled field the appended instructions read, by its handle in the program
@@ -325,6 +343,11 @@ public sealed class SdfMeshGeometryBuilder(bool dynamic) {
     /// <summary>Gets whether an appended instruction reads a dynamic slot, so the geometry depends on the frame's
     /// transforms.</summary>
     public bool ReadsSlots { get; private set; }
+    /// <summary>Gets every input the appended instructions read, each instruction asked with its shape and blend
+    /// (<see cref="SdfFieldOps.ResourcesOf(SdfInstruction)"/>): the closure the geometry keys, which a reader that sees
+    /// fewer inputs than the bake kernel (the bake's interval bounds) is admitted against, so a morph pop's slot lanes,
+    /// which its op alone does not name, are never missed.</summary>
+    public SdfFieldResource Resources { get; private set; }
     /// <summary>Gets whether an appended shape samples a glyph. Such a group's geometry holds the content identity of the
     /// atlas pixels the glyphs sample (<see cref="SdfProgram.GlyphAtlas"/>), and the group uses a tighter crease and
     /// material-edge error budget at every distance to protect counters and thin strokes while simplifying face
@@ -412,6 +435,7 @@ public sealed class SdfMeshGeometryBuilder(bool dynamic) {
                 } else {
                     var boundTurn = BoundTurn;
 
+                    m_keysBoundTurn = true;
                     Hash(fact: Fact.BoundTurn, source: MemoryMarshal.AsBytes(span: new ReadOnlySpan<Quaternion>(reference: in boundTurn)));
                 }
             }
@@ -505,6 +529,7 @@ public sealed class SdfMeshGeometryBuilder(bool dynamic) {
         // group by their content, and so is the stroke the bake's lettering stroke rule takes its glyphs to have.
         var resources = SdfFieldOps.ResourcesOf(instruction: instruction);
 
+        Resources |= resources;
         if (trackOpenMaterials) {
             m_materialsOpen |= SdfFieldOps.TexturesMaterials(instruction: instruction);
         }
@@ -582,6 +607,8 @@ public sealed class SdfMeshGeometryBuilder(bool dynamic) {
     }
     // Appends the lanes of the slot the chain rides, which a lane erosion or a morph reads; zero under none.
     private void AppendLanes(IReadOnlyList<DynamicTransform> transforms) {
+        if (m_chainSlot >= 0) { (m_laneSlots ??= []).Add(item: m_chainSlot); }
+
         var lanes = new Rounded4(steps: PositionSteps, value: (((m_chainSlot >= 0) && (m_chainSlot < transforms.Count)) ? transforms[m_chainSlot].Lanes : Vector4.Zero));
 
         Hash(fact: Fact.Lanes, source: MemoryMarshal.AsBytes(span: new ReadOnlySpan<Rounded4>(reference: in lanes)));
@@ -675,6 +702,7 @@ public sealed class SdfMeshGeometryBuilder(bool dynamic) {
         ShapeStepScale,
         ScaleRungs,
         MaterialVariant,
+        StagedPoses,
     }
     // An operand's key as the bytes the geometry hashes: its slot's offset from the group's own, the steps its pose
     // rounds to, and that pose rounded.

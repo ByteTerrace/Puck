@@ -6,14 +6,12 @@
 // the motion exhibits' console controls) inside its `state.world` block. The displays stand inside the gallery
 // (gallery/gallery.puck), where its plan puts them (gallery/layout.puck, gallery.md):
 //
-//   level 0  shape and surface, in six pairs from the west: glass and warps II under the bridge, cel styles with palette
-//            channels and wear,
-//            sweeps and facets with parameter forms, primitives at a uniform scale and extruded profiles, stretched
-//            primitives and revolved profiles, every shape blend and the domain folds
-//   level 1  open: its balconies hold no displays yet
-//   level 2  motion: the stamp pool's rotation, swings, slides, moving blends, paints, IK and frames; the
-//            board game room fills its south gallery (gallery.md)
-//   level 3  open: its galleries hold no displays yet
+//   level 0  shape and surface, in six pairs from the west (`galleryDisplayRows` says which two stand in each bay):
+//            glass and warps, surfaces and shading styles, tubes and shape variations, basic shapes and pulled
+//            outlines, stretched shapes and spun outlines, joins and patterns
+//   level 1  the toybox: no displays (its floor holds the deck stations, handheld rentals, little house and time puzzles)
+//   level 2  the board game room: no displays
+//   level 3  the painting portals: no displays
 //
 // A board over the lift door names each level. Each display has a spawn point before its console, named
 // after its turntable's placement, and each exhibit one at the same place named after it (gallerySpawns says how she
@@ -109,15 +107,19 @@ let galleryLevels = [
     title: "LEVEL 0  SHAPE AND SURFACE"
     what: "glass, warps, shading, surfaces, reshaping, basic shapes, outlines, joins, patterns, motion"
   }
-  { level: 1, title: "LEVEL 1  TOYBOX", what: "deck stations: arcade cabinets and television sets" }
+  {
+    level: 1
+    title: "LEVEL 1  TOYBOX"
+    what: "deck stations, handheld rentals, the little house and the time puzzles"
+  }
   { level: 2, title: "LEVEL 2  GAMES", what: "the board game room" }
-  { level: 3, title: "LEVEL 3  GALLERIES", what: "open galleries over the nave" }
+  { level: 3, title: "LEVEL 3  PORTALS", what: "twelve painting portals on the outer walls" }
 ]
 
 // The display stations in walking order, each showing one group of the gallery's exhibits: its id (the key of its state
 // cells and the stem of its placements' names), its sign's title and what the group shows, its level, where it stands
 // in the building's frame and the yaw its console faces (layout.puck's display lines), its exhibits in order, and the
-// exhibit it shows when the world starts (`default`, any exhibit of the catalog). All twelve stand on level 0, one to
+// exhibit it shows when the world starts (`default`, an exhibit of its own group). All twelve stand on level 0, one to
 // each showcase bay's side, and their defaults are the gallery's showpieces, the plain sphere among them: the first
 // shape anyone draws, the one every other exhibit departs from. The stamp pool's motion exhibits list on the blends'
 // and the stretched shapes' consoles.
@@ -131,11 +133,11 @@ let galleryDisplayRows = [
     x: bayX(showcaseBays[4]), z: tileZ(showcaseRowSouth), yaw: 180
   }
   {
-    id: "extruded", title: "Pulled outlines", level: 0, names: extrudeRow, what: "Flat outlines pulled out into solids", default: "shape-jitter-tumble"
+    id: "extruded", title: "Pulled outlines", level: 0, names: extrudeRow, what: "Flat outlines pulled out into solids", default: "shape-path-fill"
     x: bayX(showcaseBays[3]), z: tileZ(showcaseRowNorth), yaw: 0
   }
   {
-    id: "revolved", title: "Spun outlines", level: 0, names: revolveRow, what: "Flat outlines spun round an axis into rings", default: "shape-morph"
+    id: "revolved", title: "Spun outlines", level: 0, names: revolveRow, what: "Flat outlines spun round an axis into rings", default: "shape-revolve-convex"
     x: bayX(showcaseBays[4]), z: tileZ(showcaseRowNorth), yaw: 0
   }
   {
@@ -163,7 +165,7 @@ let galleryDisplayRows = [
     x: bayX(showcaseBays[1]), z: tileZ(showcaseRowNorth), yaw: 0
   }
   {
-    id: "styles", title: "Shading styles", level: 0, names: styleRow, default: "shape-volume-flow"
+    id: "styles", title: "Shading styles", level: 0, names: styleRow, default: "shape-cel"
     what: "Cartoon and smooth shading, a test card and tiles"
     x: bayX(showcaseBays[1]), z: tileZ(showcaseRowSouth), yaw: 180
   }

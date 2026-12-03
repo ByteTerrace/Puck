@@ -271,8 +271,7 @@ offline after its signs were primed in parallel.
 The unit bound is 2 ms of work, a design parameter measured when the pool
 lands (open question 3). Which queued bake actions exceed it is unknown from
 the code: the bake's worker (`SdfMeshPathBake.Work`) runs whatever action was
-queued and times each as one figure for the pool's backlog
-(`SdfMeshBakeBacklog.ObserveStage`), so J1 measures each action kind's
+queued, so J1 measures each action kind's
 duration and splits those over the bound; the Bake proportional to change
 packet's narrower closure shrinks them anyway.
 

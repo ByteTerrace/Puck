@@ -1,20 +1,41 @@
 import "layout"
 
-// A room's plan box, extending half a metre below the floor.
+// A room's plan box over (x0, x1) by (z0, z1), from half a metre below its floor to 3.7 m above it, 0.3 m short of the
+// floor above's box. A storey's place takes the whole footprint with the projecting wing's strip on every level, so on
+// the levels under the wing it holds the forecourt too.
 function storeyPlace(name, level, x0, x1, z0, z1) = {
   id: name
   at [((x0 + x1) / 2), (galleryFloor[level] + 1.6), ((z0 + z1) / 2)]
   half [((x1 - x0) / 2), 2.1, ((z1 - z0) / 2)]
 }
 
+function galleryStoreyId(level) = $"gallery-level-{level}"
+
 let galleryStoreyPlaces = map(range(0, 4), level => storeyPlace(
-  $"gallery-level-{level}", level, galleryWestIn, galleryEast, (wingSouth + galleryWall), galleryNorth
+  galleryStoreyId(level), level, galleryWestIn, galleryEast, (wingSouth + galleryWall), galleryNorth
 ))
+
+// The building's inside as one place: within the walls' inner faces, from half a metre under level 0's floor to the
+// roof, every storey round the nave's void. The wing's strip over the forecourt stays out, so no stretch of ground
+// outside the walls lies in it. A screen any storey can see across the void names it as the place its watchers stand
+// in (toybox.puck's decks).
+let galleryInteriorPlace = {
+  id: "gallery-interior"
+  at [((galleryWestIn + galleryEast) / 2), ((galleryFloor[0] - 0.5 + galleryRoof) / 2), ((galleryWall + galleryNorth) / 2)]
+  half [((galleryEast - galleryWestIn) / 2), ((galleryRoof - (galleryFloor[0] - 0.5)) / 2), ((galleryNorth - galleryWall) / 2)]
+}
+
+// The building's own places, which every world that stands the gallery declares (root.puck, ../places.puck).
+let galleryBuildingPlaces = concat([galleryInteriorPlace], galleryStoreyPlaces)
+
+// The id of the placement that carries a place's region, which `galleryRegions` declares and a rule, a route or a
+// machine's attention names.
+function galleryPlaceRegion(id) = $"place-{id}"
 
 template galleryRegions(places) {
   placements {
     for place in places {
-      placement $"place-{place.id}" {
+      placement $"{galleryPlaceRegion(place.id)}" {
         prototype: "place"
         parent: "gallery"
         position: place.at

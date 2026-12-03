@@ -884,9 +884,8 @@ public static partial class RuleCompiler {
         return new ResolvedOperand(
             describe: name,
             operand: new BagOddsOperand(
-                drawCount: draws,
+                distribution: context.BagDraw(drawCount: draws, rowOrdinal: ResolveRowOrdinal(context: context, name: rowName)),
                 query: query,
-                rowOrdinal: ResolveRowOrdinal(context: context, name: rowName),
                 target: target,
                 targetProgram: targetProgram,
                 valueSpan: (((row.Min is { } least) && (row.Max is { } greatest) && (unchecked(greatest - least) >= 0L)) ? (greatest - least) : null)

@@ -7,9 +7,11 @@ using Puck.Shaders;
 using Puck.SignedDistance;
 using Puck.SignedDistance.Baking;
 using Puck.Abstractions.Gpu;
+using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Memory;
 using Puck.Hosting.Jobs;
 using BakeGate = Puck.SdfVm.SdfMeshBakeReport.Gate;
+using BakeKind = Puck.SdfVm.SdfMeshBakeReport.Kind;
 using BakeStage = Puck.SdfVm.SdfMeshBakeReport.Stage;
 
 namespace Puck.SdfVm;
@@ -19,8 +21,9 @@ namespace Puck.SdfVm;
 /// non-negative <paramref name="Selector"/>.</param>
 /// <param name="Cell">The spacing between samples along each axis, in world units.</param>
 /// <param name="Dims">The samples along each axis.</param>
-/// <param name="Selector">A dynamic-transform slot whose instances the bake samples when non-negative, the run of
-/// <see cref="Instances"/> instances from <c>-(Selector + 1)</c> on otherwise.</param>
+/// <param name="Selector">The selector of the group the lattice answers (<see cref="SdfMeshBakeGroup.Selector"/>), which
+/// names the group to its answerer; the instances it samples are its <see cref="Selection"/>, and
+/// <see cref="SdfMeshBakeGroup.WorldSelector"/> samples the segments no instance owns.</param>
 /// <param name="Gradients">Whether the sampler measures the field's gradient at each sample: a points lattice's, at the
 /// samples of the final lattice its contour reads one at.</param>
 public readonly record struct SdfMeshBakeRequest(Vector3 Origin, Vector3 Cell, (int X, int Y, int Z) Dims, int Selector, bool Gradients) {
@@ -42,10 +45,14 @@ public readonly record struct SdfMeshBakeRequest(Vector3 Origin, Vector3 Cell, (
     internal uint OutputMode => WithGradient ? 3u : MaterialOnly ? 2u : WithMaterial || Slab >= 0 ? 1u : 0u;
     /// <summary>Number of bytes occupied by this lattice's output planes.</summary>
     public int OutputBytes => checked(Samples * sizeof(uint) * OutputWordsPerSample);
-    internal int OutputWordsPerSample => OutputMode switch { 1 => 2, 3 => 4, _ => 1 };
+    internal int OutputWordsPerSample => OutputMode switch { 1 => 2, 3 => (Searches ? (1 + (int)SdfEdgeRoot.AnswerWords) : 4), _ => 1 };
 
     /// <summary>Writes the selected fields of one CPU sample into this lattice's output planes.</summary>
+    /// <exception cref="InvalidOperationException">The lattice searches edges (<see cref="Searches"/>), whose samples
+    /// <see cref="Search"/> answers.</exception>
     public void WriteSample(Span<byte> output, int local, float value, int material, Vector3 gradient) {
+        if (Searches) { throw new InvalidOperationException(message: "A surface lattice's samples are its rows' searches; answer them with Search."); }
+
         var words = MemoryMarshal.Cast<byte, int>(output);
         var mode = OutputMode;
         words[local] = mode == 2 ? material : BitConverter.SingleToInt32Bits(value);
@@ -53,16 +60,74 @@ public readonly record struct SdfMeshBakeRequest(Vector3 Origin, Vector3 Cell, (
         if (mode == 3) { MemoryMarshal.Cast<int, Vector3>(words[Samples..])[local] = gradient; }
     }
 
+    /// <summary>Gets the edge rows a surface lattice searches, one a point (<see cref="SdfEdgeRoot.EdgeRow"/>; all zero
+    /// for a plain sample), in the frame <see cref="Origin"/> is in; empty for every other lattice.</summary>
+    public ReadOnlyMemory<Vector4> Edges {
+        get => m_edges;
+        init {
+            m_edges = value;
+            SearchedRows = SearchedIn(edges: value.Span);
+        }
+    }
+    private readonly ReadOnlyMemory<Vector4> m_edges;
+
+    /// <summary>Gets the rows of <see cref="Edges"/> the surface kernel searches: those whose edge row is not all zero.
+    /// The rest are plain samples, answered by the gradient kernel.</summary>
+    public int SearchedRows { get; private init; }
+    // The instructions of the field the lattice's group samples, which its kernels' measured work is counted in
+    // (SdfMeshBakeGpuWork); zero for a lattice no group asked.
+    internal int Instructions { get; init; }
+
+    // The rows of an edge table that are searched, not plain samples.
+    internal static int SearchedIn(ReadOnlySpan<Vector4> edges) {
+        var searched = 0;
+
+        foreach (var edge in edges) { searched += ((edge != Vector4.Zero) ? 1 : 0); }
+        return searched;
+    }
+
+    /// <summary>Gets whether the lattice searches its points' edges for their roots (a surface lattice of
+    /// <see cref="SdfSampledLattice.SurfaceRows"/>), each sample answering its root's value and
+    /// <see cref="SdfEdgeRoot.AnswerWords"/> words after the value plane.</summary>
+    public bool Searches => WithGradient && !Edges.IsEmpty;
+
+    /// <summary>Answers a surface lattice on the CPU as the bake kernel answers it: every row searched by the rule both
+    /// readers share (<see cref="SdfEdgeRoot.Search"/>), written in the kernel's output layout.</summary>
+    /// <param name="output">The lattice's output planes, at least <see cref="OutputBytes"/> bytes.</param>
+    /// <param name="probe">The field's reader, in the frame <see cref="Origin"/> is in.</param>
+    /// <param name="tapped">One byte a sample, set to one where any of its probes took the four taps; empty to mark none.</param>
+    /// <returns>The probes taken.</returns>
+    /// <exception cref="InvalidOperationException">The lattice searches no edges.</exception>
+    public long Search(Span<byte> output, SdfEdgeRootProbe probe, Span<byte> tapped = default) {
+        if (!Searches) { throw new InvalidOperationException(message: "Only a surface lattice searches its rows."); }
+
+        var words = MemoryMarshal.Cast<byte, float>(output[..OutputBytes]);
+
+        return SdfEdgeRoot.Search(answers: words[Samples..], edges: Edges.Span, points: Points.Span, probe: probe, stepScale: StepScale, tapped: tapped, values: words[..Samples]);
+    }
+
+    /// <summary>Gets the step scale of the field a surface lattice searches, in its frame: the reciprocal of the field's
+    /// Lipschitz bound (<see cref="SdfProgram.StepScale"/>), so a measured end's value proves an edge holds no root
+    /// (<see cref="SdfEdgeRoot.Search"/>); zero proves nothing.</summary>
+    public float StepScale { get; init; }
+
     /// <summary>The work a sample that measures the gradient costs, in samples that do not: one walk of the field in
     /// forward mode (sdf-mesh-bake-gradient.comp.hlsl), whose value carries three partials through every operation. A
     /// sample whose walk meets an operation that keeps no derivatives still takes the stencil's five walks; the rate the
     /// bake measures its batches at absorbs them.</summary>
     public const int GradientCost = 2;
 
-    /// <summary>Gets the work the dispatch makes, in field walks of a sample that measures no gradient: one a sample, and
-    /// <see cref="GradientCost"/> a sample that measures the gradient.</summary>
+    /// <summary>The probes a surface lattice's row takes on average, as the bake prices it: one for a plain sample, about
+    /// three for an edge's search (its Newton trials and, where none lies near the root, a final probe), in rows that are
+    /// about half of each. A row's own search takes up to <see cref="SdfEdgeRoot.MostProbes"/>; the rate the bake
+    /// measures its batches at absorbs the difference.</summary>
+    public const int SurfaceProbes = 2;
+
+    /// <summary>Gets the work the dispatch makes, in field walks of a sample that measures no gradient: one a sample,
+    /// <see cref="GradientCost"/> a sample that measures the gradient, and <see cref="SurfaceProbes"/> times that a
+    /// surface lattice's row.</summary>
     public int Taps => (TapsPerSample * Samples);
-    internal int TapsPerSample => Gradients ? GradientCost : 1;
+    internal int TapsPerSample => Gradients ? (GradientCost * (Searches ? SurfaceProbes : 1)) : 1;
     internal int GpuTapsPerSample => WithGradient ? TapsPerSample : 1;
 
     /// <summary>Gets the first plane along Z of its group's final lattice that a slab of it samples, or -1 for any other
@@ -122,7 +187,7 @@ public readonly record struct SdfMeshBakeRequest(Vector3 Origin, Vector3 Cell, (
     // A dispatch window keeps the original grid coordinates. Explicit point and block rows are uploaded only where
     // the window reads them; for a block window, the grid offset is relative to its first uploaded block.
     internal SdfMeshBakeRequest SampleWindow(int first, int count) {
-        if (!Points.IsEmpty) { return this with { Points = Points.Slice(first, count), Dims = (count, 1, 1) }; }
+        if (!Points.IsEmpty) { return this with { Points = Points.Slice(first, count), Edges = (Edges.IsEmpty ? Edges : Edges.Slice(first, count)), Dims = (count, 1, 1) }; }
         if (Blocks.IsEmpty) { return this with { Window = (first, count) }; }
 
         var depth = BlockDepth;
@@ -145,10 +210,13 @@ public readonly record struct SdfMeshBakeRequest(Vector3 Origin, Vector3 Cell, (
         return (block, (within % Dims.X), ((within / Dims.X) % Dims.Y), (within / (Dims.X * Dims.Y)));
     }
 
-    /// <summary>Gets the run of instances a static selector names, from the instance <c>-(Selector + 1)</c> on: the
-    /// instances of one rigid copy, which bake as one mesh (<see cref="SdfInstanceRange.BakeUnion"/>). One for
-    /// every other selector.</summary>
-    public int Instances { get; init; } = 1;
+    /// <summary>Gets the instances the lattice samples, which its mask selects alone: its group's
+    /// (<see cref="SdfMeshBakeGroup.Selection"/>), none for the world selector, whose lattice samples the segments no
+    /// instance owns.</summary>
+    public SdfMeshBakeSelection Selection { get; init; } = SdfMeshBakeSelection.None;
+    /// <summary>Gets whether the lattice samples the segments no instance owns (<see cref="SdfMeshBakeGroup.WorldSelector"/>)
+    /// rather than its selected instances.</summary>
+    public bool SamplesWorld => (Selector == SdfMeshBakeGroup.WorldSelector);
 
     /// <summary>Gets the cell the bake kernel thickens the lattice's glyphs to and the thinnest stroke it takes them to
     /// have, in units of a glyph's distance scale (the lettering stroke rule, <c>sdfGlyph</c>): its group's
@@ -210,25 +278,10 @@ public sealed record SdfMeshBakeBatch(SdfMeshBakeRequest[] Lattices, object[] Ti
         }
     }
 
-    /// <summary>Gets the input prefix the batch reads: explicit points and block corners at their lattices' first sample offsets, then saved poses after
-    /// all samples. Grid samples without poses need no input rows, including trailing grid samples.</summary>
-    public int InputRows {
-        get {
-            var first = 0;
-            var required = 0;
-
-            foreach (var lattice in Lattices) {
-                if (!lattice.TableRows.IsEmpty) { required = Math.Max(val1: required, val2: checked((first + lattice.TableRows.Length))); }
-                first = checked((first + lattice.Samples));
-            }
-            foreach (var (_, rows) in Poses) {
-                first = checked((first + rows.Length));
-                if (!rows.IsEmpty) { required = Math.Max(val1: required, val2: first); }
-            }
-
-            return required;
-        }
-    }
+    /// <summary>Gets the input prefix the batch reads: the end of its last non-empty point-table run
+    /// (<see cref="PointRuns"/>). Grid samples without poses, edge rows or a selection need no input rows, including
+    /// trailing grid samples.</summary>
+    public int InputRows => Runs(into: null);
     /// <summary>Gets the bake whose groups the batch's lattices answer, which its readback completes or abandons whatever
     /// residency the pass that dispatched it records by then; <see langword="null"/> for a batch no bake took.</summary>
     public SdfMeshPathBake? Bake { get; internal init; }
@@ -256,25 +309,59 @@ public sealed record SdfMeshBakeBatch(SdfMeshBakeRequest[] Lattices, object[] Ti
         if (Bake is not { } bake) { return States[lattice]; }
         return bake.TicketOf(batch: this, lattice: lattice);
     }
-    /// <summary>Returns the runs of the batch's point table: each points lattice's points or block slab's corners at its first sample's place in
-    /// the dispatch, then each lattice's poses from <see cref="PoseBase"/>, in table rows of one <see cref="Vector4"/>.
-    /// The rows between the runs are never read, so a table that holds the runs alone leaves no row the bake kernel reads
-    /// stale.</summary>
+    /// <summary>Returns the runs of the batch's point table, in table rows of one <see cref="Vector4"/>, in this order:
+    /// each points lattice's points or block slab's corners at its first sample's place in the dispatch; then each
+    /// lattice's poses from <see cref="PoseBase"/>; then each surface lattice's edge rows from <see cref="EdgeBase"/>; then
+    /// each lattice's selected instances' runs from <see cref="SelectionBase"/>. The rows between the runs are never read,
+    /// so a table that holds the runs alone leaves no row the bake kernels read stale. KEEP IN SYNC with the readers of
+    /// those bases: <c>sdf-mesh-bake-stage.hlsli</c> (edge rows at the lattice record's offset 36) and
+    /// <c>sdf-mesh-bake-mask.comp.hlsl</c> (selection runs at offset 28), as <see cref="SdfMeshBakeBlock"/> lays the
+    /// record out.</summary>
     /// <returns>The first table row of each run and its rows, in table order; empty when the batch reads no table.</returns>
     public (int Row, ReadOnlyMemory<Vector4> Rows)[] PointRuns() {
         var runs = new List<(int Row, ReadOnlyMemory<Vector4> Rows)>();
-        var first = 0;
 
-        foreach (var lattice in Lattices) {
-            if (!lattice.TableRows.IsEmpty) { runs.Add(item: (first, lattice.TableRows)); }
-            first += lattice.Samples;
-        }
-        for (var index = 0; (index < Poses.Length); index++) {
-            if (!Poses[index].Rows.IsEmpty) { runs.Add(item: (PoseBase(lattice: index), Poses[index].Rows)); }
-        }
-
+        _ = Runs(into: runs);
         return [.. runs];
     }
+    // The walk of the point table's layout that InputRows and PointRuns read: the samples' own rows, then each section
+    // from its base (Base), each lattice's run where the rows before it end (RowsOf, which Base sums too), in dispatch
+    // order. Adds each non-empty run to `into` when given and returns the end of the last one, zero for none.
+    private int Runs(List<(int Row, ReadOnlyMemory<Vector4> Rows)>? into) {
+        var required = 0;
+
+        void Add(int row, ReadOnlyMemory<Vector4> rows) {
+            if (rows.IsEmpty) { return; }
+            into?.Add(item: (row, rows));
+            required = Math.Max(val1: required, val2: checked((row + rows.Length)));
+        }
+
+        var first = 0;
+        foreach (var lattice in Lattices) {
+            Add(row: first, rows: lattice.TableRows);
+            first = checked((first + lattice.Samples));
+        }
+        foreach (var section in (ReadOnlySpan<Section>)[Section.Poses, Section.Edges, Section.Selections]) {
+            first = Base(section: section, lattice: 0);
+            for (var index = 0; (index < RunsIn(section: section)); index++) {
+                var rows = RowsOf(section: section, lattice: index);
+
+                Add(row: first, rows: rows);
+                first = checked((first + rows.Length));
+            }
+        }
+
+        return required;
+    }
+    // The edge rows a lattice puts in the point table: a surface lattice's, none for any other.
+    private static ReadOnlyMemory<Vector4> EdgeRowsOf(in SdfMeshBakeRequest lattice) => (lattice.Searches ? lattice.Edges : ReadOnlyMemory<Vector4>.Empty);
+    /// <summary>Returns the point table entry a lattice's selected instances' runs start at
+    /// (<see cref="SdfMeshBakeRequest.Selection"/>, one run a row): after every sample's point, every lattice's poses,
+    /// every surface lattice's edge rows and every earlier lattice's selection (<see cref="PointRuns"/>). The mask kernel
+    /// reads it from the lattice's record (<see cref="SdfMeshBakeBlock.Write"/>).</summary>
+    /// <param name="lattice">The lattice's index in <see cref="Lattices"/>.</param>
+    /// <returns>The entry.</returns>
+    public int SelectionBase(int lattice) => Base(section: Section.Selections, lattice: lattice);
     /// <summary>Writes the batch's point table (<see cref="PointRuns"/>) into a table of rows, as an answerer on the CPU
     /// reads it.</summary>
     /// <param name="table">The table, at least <see cref="InputRows"/> rows.</param>
@@ -289,11 +376,31 @@ public sealed record SdfMeshBakeBatch(SdfMeshBakeRequest[] Lattices, object[] Ti
     /// lattice's poses.</summary>
     /// <param name="lattice">The lattice's index in <see cref="Lattices"/>.</param>
     /// <returns>The entry.</returns>
-    public int PoseBase(int lattice) {
-        var entry = Samples;
+    public int PoseBase(int lattice) => Base(section: Section.Poses, lattice: lattice);
+    /// <summary>Returns the point table entry a surface lattice's edge rows start at: after every sample's point, every
+    /// lattice's poses and every earlier surface lattice's edge rows. The bake kernel reads it from the lattice's record
+    /// (<see cref="SdfMeshBakeBlock.Write"/>).</summary>
+    /// <param name="lattice">The lattice's index in <see cref="Lattices"/>.</param>
+    /// <returns>The entry.</returns>
+    public int EdgeBase(int lattice) => Base(section: Section.Edges, lattice: lattice);
 
-        for (var index = 0; (index < Math.Min(val1: lattice, val2: Poses.Length)); index++) {
-            entry += Poses[index].Rows.Length;
+    // The point table's sections after the samples' own rows, in table order (PointRuns).
+    private enum Section { Poses, Edges, Selections }
+    // The entries a section holds one run each of: one a lattice, a pose run only for each lattice Poses names.
+    private int RunsIn(Section section) => ((section == Section.Poses) ? Poses.Length : Lattices.Length);
+    // The rows a section's run of one lattice puts in the point table, the one rule Runs and Base both read.
+    private ReadOnlyMemory<Vector4> RowsOf(Section section, int lattice) => section switch {
+        Section.Poses => Poses[lattice].Rows,
+        Section.Edges => EdgeRowsOf(lattice: Lattices[lattice]),
+        _ => Lattices[lattice].Selection.Rows,
+    };
+    // The point table entry a lattice's run of a section starts at: after the section before it and every earlier
+    // lattice's run of this one; the first section follows every sample's row.
+    private int Base(Section section, int lattice) {
+        var entry = ((section == Section.Poses) ? Samples : Base(section: (section - 1), lattice: RunsIn(section: (section - 1))));
+
+        for (var index = 0; (index < Math.Min(val1: lattice, val2: RunsIn(section: section))); index++) {
+            entry = checked((entry + RowsOf(section: section, lattice: index).Length));
         }
 
         return entry;
@@ -324,8 +431,10 @@ public enum SdfMeshBakeTicket {
 /// the cells the surface can cross until the box stops shrinking, then a final lattice of at most 65 samples a side
 /// whose spacing follows the box's own proportions (a union's cubic, keeping each of its shapes at the resolution its own
 /// lattice would give it), sampled in slabs of whole planes, values and materials; then the fine samples
-/// of the cells the final lattice cannot resolve (<see cref="SdfSampledLattice.Refine"/>), and then gradients at the
-/// samples a contour reads one at alone (<see cref="SdfSampledLattice.GradientPoints"/>). The final samples contour on
+/// of the cells the final lattice cannot resolve (<see cref="SdfSampledLattice.Refine"/>), and then the surface rows a
+/// contour reads alone (<see cref="SdfSampledLattice.SurfaceRows"/>): each sign-changing edge's root, searched whole in
+/// the surface kernel (<see cref="SdfKernel.MeshBakeSurface"/>), and the gradients about it, one round trip for every
+/// row. The final samples contour on
 /// the thread pool (<see cref="SdfSampledLattice"/>) and split at their creases (<see cref="SdfContour.SplitAtCreases"/>).
 /// A dynamic group bakes in its slot's frame: its box, lattices and points are in that frame, and the kernel reads every
 /// transform through the poses the group's geometry hashed (<see cref="SdfMeshGeometryBuilder.Poses"/>), never the frame
@@ -1108,21 +1217,66 @@ public sealed partial class SdfMeshPathBake {
 
     // GPU takes price a dispatch in instruction work. A first lattice past the allowance is taken alone, with
     // SplitSampleWork set so the client can dispatch windows of it under this and later allowances.
-    internal bool TryTakeGpu(SdfProgram field, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out SdfMeshBakeBatch? batch, long mostWork, bool queued, bool owedOnly, bool canSplit, out long heldWork) {
+    internal bool TryTakeGpu(SdfProgram field, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out SdfMeshBakeBatch? batch, long mostWork, bool queued, bool owedOnly, bool canSplit, BakePrice price, out long heldWork, bool exact = false) {
         if (owedOnly && OwedGroups == 0) {
             batch = null;
             heldWork = 0L;
             return false;
         }
-        return TryTake(field, out batch, new TakeLimit(mostWork, Gpu: true, Queued: queued, CanSplit: canSplit), owedOnly, out heldWork);
+        return TryTake(field, out batch, new TakeLimit(mostWork, Gpu: true, Queued: queued, CanSplit: canSplit, Exact: exact) { Price = price }, owedOnly, out heldWork);
+    }
+    // Whether no producer of a lattice is working and no answer is outstanding: no group contouring or in flight, every
+    // readback byte returned, and the pool holding nothing queued or running. An exact take (SdfGpuWorkAllowance.Exact)
+    // waits for this, so the lattices it finds ready are exactly those the work so far leaves, not those the answers' timing
+    // has reached.
+    private bool ProducersRested() {
+        var (flying, working, _, _, _) = m_tally.Read();
+
+        return ((flying == 0) && (working == 0) && (ReadbackRoom == ReadbackBytes) && PoolIdle());
     }
 
     // Allow for the interpreter's per-sample setup even on an empty span. The prior prices these units at 4 ns.
     internal const int SampleSetupWork = 16;
 
-    private readonly record struct TakeLimit(long Most, bool Gpu = false, bool Queued = false, bool CanSplit = true) {
+    /// <summary>The GPU price of a lattice's samples by the kernel that answers them, in field work: a value sample's one
+    /// walk of <see cref="SampleSetupWork"/> and the field's instructions, a plain gradient sample's walk times
+    /// <see cref="Gradient"/>, and a searched surface row's walk times <see cref="Search"/>. Before any measurement those
+    /// are <see cref="SdfMeshBakeRequest.GradientCost"/> and that times <see cref="SdfMeshBakeRequest.SurfaceProbes"/>;
+    /// the bake's client learns them from its kernels' measured times (<see cref="SdfMeshBakeGpuWork"/>).</summary>
+    /// <param name="Gradient">A plain gradient sample's walks, in value samples' walks.</param>
+    /// <param name="Search">A searched surface row's walks, in value samples' walks.</param>
+    internal readonly record struct BakePrice(double Gradient, double Search) {
+        /// <summary>Gets the price before any kernel has been measured.</summary>
+        public static BakePrice Prior => new(Gradient: SdfMeshBakeRequest.GradientCost, Search: (SdfMeshBakeRequest.GradientCost * SdfMeshBakeRequest.SurfaceProbes));
+
+        /// <summary>Returns the work of a lattice's samples over a field of <paramref name="instructions"/> instructions,
+        /// at least one.</summary>
+        public long Of(in SdfMeshBakeRequest request, int instructions) {
+            var walk = (double)(SampleSetupWork + instructions);
+
+            if (!request.WithGradient) { return Math.Max(val1: 1L, val2: ((long)walk * request.Samples)); }
+            var searched = request.SearchedRows;
+
+            return Math.Max(val1: 1L, val2: (long)Math.Ceiling(walk * (((request.Samples - searched) * Gradient) + (searched * Search))));
+        }
+        /// <summary>Returns the work of one plain sample and of one searched row of a lattice whose samples average
+        /// <paramref name="perSample"/>, each at least one: the shares this price gives them of the lattice's work.</summary>
+        public (long Plain, long Searched) RowWork(in SdfMeshBakeRequest request, long perSample) {
+            var searched = request.SearchedRows;
+            var weight = (((request.Samples - searched) * Gradient) + (searched * Search));
+
+            if (!request.Searches || !(weight > 0.0)) { return (perSample, perSample); }
+            var walk = ((((double)perSample) * request.Samples) / weight);
+
+            return (Math.Max(val1: 1L, val2: (long)Math.Round(walk * Gradient)), Math.Max(val1: 1L, val2: (long)Math.Round(walk * Search)));
+        }
+    }
+
+    private readonly record struct TakeLimit(long Most, bool Gpu = false, bool Queued = false, bool CanSplit = true, bool Exact = false) {
+        public BakePrice Price { get; init; } = BakePrice.Prior;
+
         public long PerSample(in SdfMeshBakeRequest request, int instructions) => Gpu
-            ? ((long)SampleSetupWork + instructions) * request.GpuTapsPerSample
+            ? Price.Of(in request, instructions).CeilingDivide(divisor: (long)Math.Max(val1: 1, val2: request.Samples))
             : request.TapsPerSample;
 
         public bool Admits(long used, long work, long perSample, out long held) {
@@ -1196,6 +1350,7 @@ public sealed partial class SdfMeshPathBake {
         using var gate = EnterFrameGate(site: BakeGate.Take);
         try {
             if ((field is null) || !ReferenceEquals(objA: field, objB: m_program)) { return false; }
+            if (limit.Exact && !ProducersRested()) { return false; }
             // Work that finishes from here on offers the next take.
             Volatile.Write(location: ref m_offered, value: 0);
             // A take asked with the program bound is what tells a waiter on this bake's shares that a frame drives it; a
@@ -1367,7 +1522,7 @@ public sealed partial class SdfMeshPathBake {
                     }
                     group.DeferredReported = false;
                     group.Admitted = true;
-                    group.MarkAdmitted(timestamp: Stopwatch.GetTimestamp());
+                    group.MarkAdmitted();
                     admitted++;
                     awaiting++;
                 }
@@ -1553,7 +1708,7 @@ public sealed partial class SdfMeshPathBake {
             // Invariant: a dispatched request and the group workspace its points lie in (a final lattice's point
             // buffer, the group's crease and material points) belong to whoever holds its ticket: the take until
             // dispatch, this reader while the ticket is Decoding, and the group's answer job once it is Answered. That
-            // job runs the group's next stage, which rewrites or frees those points (ChooseCrossings, Contour), so the
+            // job runs the group's next stage, which rewrites or frees those points (ChooseSurface, Contour), so the
             // reader reads the request and the group only inside Receive, before the ticket moves on; what the reader
             // needs of the group beyond that the take fixed in the batch (Poses, Keeps).
             if (batch.Tickets[index] is Group group) {
@@ -1622,9 +1777,10 @@ public sealed partial class SdfMeshPathBake {
     }
 
     // One lattice's answer, read in place from its slice of the answered samples (AnsweredSamples), whose reference it
-    // holds until its group's answer job disposes it: each sample's value and material, or its value and gradient, or,
-    // for a points lattice without gradients, the slot that won at the point. A final lattice's slab answers nothing
-    // here: the reader copied it into the lattice (Decode).
+    // holds until its group's answer job disposes it: each sample's value and material, or its value and gradient, or a
+    // surface row's value and search answer (Gradients holds the words past the values either way), or, for a points
+    // lattice without gradients, the slot that won at the point. A final lattice's slab answers nothing here: the reader
+    // copied it into the lattice (Decode).
     private sealed class Answer(AnsweredSamples samples, int offset, in SdfMeshBakeRequest request) : IDisposable {
         private readonly AnsweredSamples m_samples = samples.Share();
         private readonly int m_offset = offset;
@@ -1683,11 +1839,11 @@ public sealed partial class SdfMeshPathBake {
 
         if (!request.Points.IsEmpty) {
             if (group.Final is { } final) {
-                AnswerFinal(final: final, gradients: answer.Gradients, group: group, materials: materials, request: in request, values: values);
+                AnswerFinal(answers: answer.Gradients, final: final, group: group, materials: materials, request: in request, values: values);
             } else if (group.Creases is not null) {
                 AnswerCreases(gradients: answer.Gradients, group: group, request: in request, values: values);
             } else {
-                AnswerPoints(group: group, kind: 6, materials: materials, request: in request);
+                AnswerPoints(group: group, materials: materials, request: in request);
             }
         } else if (request.Slab >= 0) {
             AnswerSlab(group, in request);
@@ -2274,13 +2430,14 @@ public sealed partial class SdfMeshPathBake {
 
         return RequestOf(cell: cell, dims: dims, gradients: gradients, group: group, origin: group.Low);
     }
-    // A lattice of a group: the one place a request takes its group's selector, frame, instance run and glyph
+    // A lattice of a group: the one place a request takes its group's selector, frame, selected instances and glyph
     // thickening (SdfMeshBakeRequest.Glyphs), so every lattice of the group samples one field.
     private static SdfMeshBakeRequest RequestOf(Group group, Vector3 cell, (int X, int Y, int Z) dims, bool gradients, Vector3 origin) =>
         new(Cell: cell, Dims: dims, Gradients: gradients, Origin: origin, Selector: group.Selector) {
             FrameSlot = (group.Dynamic ? group.Slot : -1),
             Glyphs = (group.GlyphCell, group.Geometry.GlyphStroke),
-            Instances = group.Instances,
+            Instructions = group.FieldInstructions,
+            Selection = group.Selection,
         };
     // Whether a sheet thinner than the spacing passes between any two samples of a lattice (SdfSampledLattice.SheetsBetween).
     private static bool SheetBetween(in SdfMeshBakeRequest lattice, ReadOnlySpan<float> values) => Array.Exists(array: SdfSampledLattice.SheetsBetween(cell: lattice.Cell, dims: lattice.Dims, values: values), match: static mask => (mask != 0));
@@ -2305,7 +2462,7 @@ public sealed partial class SdfMeshPathBake {
         var sheetLow = new Vector3(value: float.PositiveInfinity);
         var sheetHigh = new Vector3(value: float.NegativeInfinity);
 
-        int Index(int x, int y, int z) => (x + (sx * (y + (sy * z))));
+        int Index(int x, int y, int z) => BoxCells3.Flatten(x: x, y: y, z: z, width: sx, height: sy);
 
         for (var z = 0; (z < sz); z++) {
             for (var y = 0; (y < sy); y++) {
@@ -2349,7 +2506,7 @@ public sealed partial class SdfMeshPathBake {
                 group.InFlight = false;
                 return;
             }
-            m_accounts.KindSamples[0] += dispatched;
+            m_accounts.KindSamples[(int)BakeKind.Refine] += dispatched;
             if (empty) {
                 group.InFlight = false;
                 group.FoundNoSurface(how: $" after {group.Refinements} refinements");
@@ -2542,7 +2699,7 @@ public sealed partial class SdfMeshPathBake {
     }
     // A final lattice over a group's box with cubic cells past the per-axis cap: `finest` apart where that fits
     // UnionSamples and coarser where it does not, never coarser than `widest`; then no plane along Z holds more than
-    // UnionPlaneSamples and no axis more samples than a slab's first plane can name (SdfMeshBakeBlock.MaxSlabPlanes),
+    // UnionPlaneSamples and no axis more samples than a slab's first plane can name (SdfMeshBakeLattice.MaxSlabPlanes),
     // whatever `widest` says. Every axis keeps `minimum` samples.
     private static SdfMeshBakeRequest BudgetedLattice(Group group, float widest, float finest, int minimum = FinalMinimum) {
         var extent = Vector3.Max(value1: (group.High - group.Low), value2: new Vector3(value: 1.0e-4f));
@@ -2552,7 +2709,7 @@ public sealed partial class SdfMeshPathBake {
                 x: MathF.Min(x: widest, y: MathF.Max(x: finest, y: MathF.Cbrt(x: (((extent.X * extent.Y) * extent.Z) / UnionSamples)))),
                 y: MathF.Sqrt(x: ((extent.X * extent.Y) / UnionPlaneSamples))
             ),
-            y: (longest / (SdfMeshBakeBlock.MaxSlabPlanes - 2))
+            y: (longest / (SdfMeshBakeLattice.MaxSlabPlanes - 2))
         );
 
         return Spanning(dims: SdfMeshLattice.Dims(cell: cell, extent: extent, minimum: minimum), extent: extent, gradients: false, group: group);
@@ -2614,7 +2771,7 @@ public sealed partial class SdfMeshPathBake {
         using (EnterGate(site: BakeGate.Slab)) {
             group.InFlight = false;
             if (!GroupList.Holds(group: group)) { return; }
-            m_accounts.KindSamples[1] += request.Samples;
+            m_accounts.KindSamples[(int)BakeKind.Slab] += request.Samples;
             if (!complete) {
                 group.Next = SlabOf(group: group);
                 return;
@@ -2684,7 +2841,7 @@ public sealed partial class SdfMeshPathBake {
             try {
                 if (final.PlannedFine > 0L) { points = final.Sampled!.RefinePlanned(); }
                 if (points.Length == 0) {
-                    points = ChooseCrossingPoints(final: final);
+                    points = ChooseSurfaceRows(final: final);
                 } else {
                     final.Stage = FinalStage.Refinement;
                 }
@@ -2783,37 +2940,38 @@ public sealed partial class SdfMeshPathBake {
 
         return checked(SampledPeakOf(final: final) + SdfSampledLattice.PlanBytes(samplesX: x, samplesY: y, samplesZ: z));
     }
-    // The next chunk of a group's fine, crossing-root or gradient samples, as many as a frame's share of field evaluations
-    // takes. A crossing trial measures its gradient with its value, from which its search takes its next Newton estimate
-    // and the crossing its gradient (SdfSampledLattice.AnswerCrossings). Gradient taps are spaced by the contour's finest
-    // cell.
-    private static SdfMeshBakeRequest FinalChunk(Group group, FinalLattice final) {
-        var gradients = (final.Stage != FinalStage.Refinement);
-        var count = Math.Clamp(value: (LatticeTaps / (gradients ? SdfMeshBakeRequest.GradientCost : 1)), min: 1, max: (final.Points.Length - final.Answered));
+    // The next chunk of a group's fine samples or surface rows, as many as a frame's share of field evaluations takes. A
+    // surface row's search runs whole in the surface kernel (SdfSampledLattice.SurfaceRows), so the rows take one round
+    // trip however many probes their searches take; a chunk is priced at SurfaceProbes probes a row. Gradient taps are
+    // spaced by the contour's finest cell. The rows' searches prove edges empty by the adopted field's step scale: a
+    // group's lattice lies in the world's frame or rigidly in its slot's, so the field's Lipschitz bound holds there.
+    private SdfMeshBakeRequest FinalChunk(Group group, FinalLattice final) {
+        var surface = (final.Stage == FinalStage.Surface);
+        var count = Math.Clamp(value: (LatticeTaps / (surface ? (SdfMeshBakeRequest.GradientCost * SdfMeshBakeRequest.SurfaceProbes) : 1)), min: 1, max: (final.Points.Length - final.Answered));
 
-        return RequestOf(cell: final.Sampled!.ContourCell, dims: (count, 1, 1), gradients: gradients, group: group, origin: Vector3.Zero) with {
-            WithMaterial = final.Stage == FinalStage.Refinement,
+        return RequestOf(cell: final.Sampled!.ContourCell, dims: (count, 1, 1), gradients: surface, group: group, origin: Vector3.Zero) with {
+            WithMaterial = !surface,
             Points = final.Points.Slice(start: final.Answered, length: count),
+            Edges = (surface ? final.Edges.Slice(start: final.Answered, length: count) : default),
+            StepScale = ((surface && (Volatile.Read(location: ref m_program) is { } program)) ? program.StepScale : 0f),
         };
     }
-    // Answers fine samples, a round of edge-root values, or gradients. The next crossing round and the final gradients
-    // are chosen on the thread pool; once every gradient is answered, the group contours there.
-    private void AnswerFinal(Group group, FinalLattice final, in SdfMeshBakeRequest request, ReadOnlySpan<float> values, ReadOnlySpan<int> materials, ReadOnlySpan<float> gradients) {
+    // Answers fine samples or surface rows. The surface rows are chosen on the thread pool once the fine samples are
+    // answered; once every row is answered, the group contours there.
+    private void AnswerFinal(Group group, FinalLattice final, in SdfMeshBakeRequest request, ReadOnlySpan<float> values, ReadOnlySpan<int> materials, ReadOnlySpan<float> answers) {
         var sampled = final.Sampled!;
 
         if (final.Stage == FinalStage.Refinement) {
             sampled.AnswerRefinement(first: final.Answered, materials: materials, values: values);
-        } else if (final.Stage == FinalStage.Crossings) {
-            sampled.AnswerCrossings(first: final.Answered, gradients: gradients, values: values);
         } else {
-            sampled.AnswerGradients(first: final.Answered, gradients: gradients!, values: values);
+            sampled.AnswerSurface(answers: answers, first: final.Answered, values: values);
         }
         final.Answered += request.Samples;
 
         using (EnterGate(site: BakeGate.Final)) {
             group.InFlight = false;
             if (!GroupList.Holds(group: group)) { return; }
-            m_accounts.KindSamples[(2 + ((int)final.Stage))] += request.Samples;
+            m_accounts.KindSamples[(int)((final.Stage == FinalStage.Refinement) ? BakeKind.Fine : BakeKind.Surface)] += request.Samples;
             if (final.Answered < final.Points.Length) {
                 group.Next = FinalChunk(final: final, group: group);
                 return;
@@ -2821,25 +2979,27 @@ public sealed partial class SdfMeshPathBake {
 
             group.Next = null;
             group.Contouring = true;
-            if (final.Stage != FinalStage.Gradients) {
-                ScheduleChooseCrossings(final: final, group: group);
+            if (final.Stage == FinalStage.Refinement) {
+                ScheduleChooseSurface(final: final, group: group);
                 return;
             }
 
             ScheduleContour(group: group, lattice: sampled);
         }
     }
-    // Locates zeroes along the lattice edges before measuring their tangent planes. An off-edge normal projection of a
-    // linear estimate can instead land on a different face of a corner, supplying the contour with the wrong plane.
-    private static ReadOnlyMemory<Vector4> ChooseCrossingPoints(FinalLattice final) {
-        var points = final.Sampled!.CrossingPoints();
+    // The rows the contour reads its surface at: each sign-changing edge's root, searched along the edge by the surface
+    // kernel, and the gradients of the samples about it. An off-edge normal projection of a linear estimate can instead
+    // land on a different face of a corner, supplying the contour with the wrong plane.
+    private static ReadOnlyMemory<Vector4> ChooseSurfaceRows(FinalLattice final) {
+        var (points, edges) = final.Sampled!.SurfaceRows(helpersIdle: WorkersIdle);
 
-        final.Stage = ((points.Length > 0) ? FinalStage.Crossings : FinalStage.Gradients);
-        return ((points.Length > 0) ? points : final.Sampled.GradientPoints());
+        final.Stage = FinalStage.Surface;
+        final.Edges = edges;
+        return points;
     }
-    private void ChooseCrossings(Group group, FinalLattice final) {
+    private void ChooseSurface(Group group, FinalLattice final) {
         var started = SdfMeshBakeReport.StageStart.Now();
-        var points = ChooseCrossingPoints(final: final);
+        var points = ChooseSurfaceRows(final: final);
 
         Account(detail: new(Count: points.Length, Dims: final.Lattice.Dims, Factor: final.Sampled!.Refinement, Measured: final.Sampled.MeasuredCells), group: group, since: started, stage: BakeStage.Crossings);
         final.Points = points;
@@ -2848,8 +3008,8 @@ public sealed partial class SdfMeshPathBake {
             group.Contouring = false;
             if (!GroupList.Holds(group: group)) { return; }
             final.Answered = 0;
-            // A refined lattice whose fine samples left no cell crossed has neither crossings nor gradients to answer:
-            // it contours at once (to nothing), since a chunk of no points is no request.
+            // A refined lattice whose fine samples left no cell crossed has no surface row to answer: it contours at once
+            // (to nothing), since a chunk of no points is no request.
             if (points.Length == 0) {
                 group.Next = null;
                 group.Contouring = true;
@@ -2873,7 +3033,7 @@ public sealed partial class SdfMeshPathBake {
         var started = SdfMeshBakeReport.StageStart.Now();
 
         try {
-            contour = lattice.Contour(products: group.ContourProducts, diagnostic: diagnostic);
+            contour = lattice.Contour(helpersIdle: WorkersIdle, products: group.ContourProducts, diagnostic: diagnostic);
             if (diagnostic is not null) { RefinementObserver?.Invoke(arg1: group.Selector, arg2: diagnostic); }
         } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException)) {
             SdfMeshBakeReport.Refused(refusal: exception.Message, selector: group.Selector);
@@ -2988,7 +3148,7 @@ public sealed partial class SdfMeshPathBake {
         using (EnterGate(site: BakeGate.Creases)) {
             group.InFlight = false;
             if (!GroupList.Holds(group: group)) { return; }
-            m_accounts.KindSamples[5] += request.Samples;
+            m_accounts.KindSamples[(int)BakeKind.Crease] += request.Samples;
             m_accounts.Softened += softened;
             if (more) {
                 group.Next = PointsChunk(gradients: true, group: group);
@@ -3002,7 +3162,7 @@ public sealed partial class SdfMeshPathBake {
     // A stage's scheduling is a method of its own: a lambda that captures a parameter makes its method allocate the
     // closure on entry, before any early return, and the answer methods return early on every chunk but a round's last.
     private void ScheduleLoad(Group group) => Schedule(group: group, work: () => Load(group: group));
-    private void ScheduleChooseCrossings(Group group, FinalLattice final) => Schedule(group: group, work: () => ChooseCrossings(final: final, group: group));
+    private void ScheduleChooseSurface(Group group, FinalLattice final) => Schedule(group: group, work: () => ChooseSurface(final: final, group: group));
     private void ScheduleContour(Group group, SdfSampledLattice lattice) => Schedule(group: group, work: () => Contour(group: group, lattice: lattice));
     private void ScheduleSplit(Group group) => Schedule(group: group, work: () => Split(group: group));
     private void ScheduleAdvance(Group group) => Schedule(group: group, work: () => Advance(group: group));
@@ -3088,13 +3248,13 @@ public sealed partial class SdfMeshPathBake {
     }
     // Answers a chunk of a group's material points; once a round's every point is answered, its material cut takes them
     // on the thread pool (Advance).
-    private void AnswerPoints(Group group, in SdfMeshBakeRequest request, ReadOnlySpan<int> materials, int kind) {
+    private void AnswerPoints(Group group, in SdfMeshBakeRequest request, ReadOnlySpan<int> materials) {
         materials[..request.Samples].CopyTo(destination: group.PointMaterials.GetSpan()[group.PointsAnswered..]);
         group.PointsAnswered += request.Samples;
         using (EnterGate(site: BakeGate.Points)) {
             group.InFlight = false;
             if (!GroupList.Holds(group: group)) { return; }
-            m_accounts.KindSamples[kind] += request.Samples;
+            m_accounts.KindSamples[(int)BakeKind.Material] += request.Samples;
             if (group.PointsAnswered < group.Points!.Length) {
                 group.Next = PointsChunk(gradients: false, group: group);
                 return;
@@ -3235,20 +3395,96 @@ public sealed partial class SdfMeshPathBake {
     }
     // Lands a group's finished mesh, its coplanar triangles merged into the polygons they tile (SdfMeshPlanarMerge) and its
     // coarser levels collapsed from those (SdfMeshCollapse): in the library, which keeps it for another program or
-    // residency and its store, and as the group's drawn mesh.
+    // residency and its store, and as the group's drawn mesh. A mesh cut into several pieces (SdfMeshChunks.Split) levels
+    // each piece as a pool stage of its own (LandPieces); any other is simplified here, on this worker.
     private void Land(Group group, SdfMesh? mesh) {
+        if (mesh is null) {
+            PublishMesh(group: group, mesh: null, merged: 0);
+            return;
+        }
+
+        var contoured = mesh.TriangleCount;
+        var started = SdfMeshBakeReport.StageStart.Now();
+
+        if (SimplificationStage.Split(mesh, group.Dynamic, group.Glass, group.Instances, group.Memory, group.Allocator, Library.SurfaceOnly) is not { } pieces) {
+            Landed(contoured: contoured, group: group, mesh: SimplificationStage.Run(mesh, group.Glass, group.Geometry.ContainsGlyph, group.Memory, group.Allocator, Library.SurfaceOnly), started: started);
+            return;
+        }
+        if (pieces.Count == 1) {
+            SimplificationStage.Level(pieces, part: 0, group.Geometry.ContainsGlyph, group.Memory, group.Allocator);
+            Landed(contoured: contoured, group: group, mesh: SimplificationStage.Join(pieces), started: started);
+            return;
+        }
         var merged = 0;
 
-        if (mesh is not null) {
-            var contoured = mesh.TriangleCount;
-            var started = SdfMeshBakeReport.StageStart.Now();
+        for (var part = 0; (part < pieces.Count); part++) { merged += pieces.TriangleCount(part: part); }
+        Account(detail: new(Count: contoured, Kept: merged), group: group, since: started, stage: BakeStage.Land);
+        LandPieces(contoured: contoured, group: group, pieces: pieces);
+    }
+    // Finishes a group's landing with its simplified mesh: the land stage's last account, the simplified checkpoint, and
+    // the mesh published.
+    private void Landed(Group group, SdfMesh mesh, int contoured, SdfMeshBakeReport.StageStart started) {
+        Account(detail: new(Count: contoured, Kept: mesh.TriangleCount), group: group, since: started, stage: BakeStage.Land);
+        KeepCheckpoint(group, mesh, simplified: true);
+        PublishMesh(group: group, mesh: mesh, merged: (contoured - mesh.TriangleCount));
+    }
 
-            mesh = SimplificationStage.Run(mesh, group.Dynamic, group.Glass, group.Instances, group.Geometry.ContainsGlyph, group.Memory, group.Allocator, Library.SurfaceOnly);
-            merged = (contoured - mesh.TriangleCount);
-            Account(detail: new(Count: contoured, Kept: mesh.TriangleCount), group: group, since: started, stage: BakeStage.Land);
-            KeepCheckpoint(group, mesh, simplified: true);
+    // Queues each piece of a group's mesh as a pool stage that levels it (LandPiece), largest first, which the workers take
+    // by the group's rank like any of its stages and, among work of equal rank, the larger first (TakeWork). The worker
+    // that levels the last piece joins them and publishes the mesh. A group retired meanwhile levels no further piece and
+    // publishes nothing.
+    //
+    // Invariant: the landed mesh is the same function of the contour whichever workers level the pieces and in whatever
+    // order they finish. Enforced by SdfMeshChunks.Pieces, the one holder of the pieces: each piece's levels read only its
+    // own input (its open edges fixed), Level writes only its own slot, and Join reads the slots in piece order once the
+    // landing's count (PieceLanding.Finish) shows every piece levelled. A piece that throws is rethrown on the last worker
+    // as the lowest-numbered failure, as PoolFork rethrows a fork's, so the stage fails or readmits its group as before.
+    private void LandPieces(SdfMeshChunks.Pieces pieces, Group group, int contoured) {
+        var landing = new PieceLanding(contoured: contoured, pieces: pieces);
+        var order = new (int Triangles, int Part)[pieces.Count];
+
+        for (var part = 0; (part < order.Length); part++) { order[part] = (-pieces.TriangleCount(part: part), part); }
+        order.AsSpan().Sort(comparer: default(Puck.Abstractions.Collections.ItemThenIndexOrder<int>));
+        foreach (var (_, part) in order) {
+            if (!SchedulePiece(group: group, landing: landing, part: part)) { return; }
         }
-        PublishMesh(group, mesh, merged);
+    }
+    // Its own method, so each piece's closure captures its own part.
+    private bool SchedulePiece(Group group, PieceLanding landing, int part) => Schedule(group: group, size: landing.Pieces.TriangleCount(part: part), work: () => LandPiece(group: group, landing: landing, part: part));
+    // Levels one piece of a group's mesh, on the pool; the last piece's worker joins them and lands the mesh.
+    private void LandPiece(Group group, PieceLanding landing, int part) {
+        var started = SdfMeshBakeReport.StageStart.Now();
+        var triangles = landing.Pieces.TriangleCount(part: part);
+
+        try {
+            SimplificationStage.Level(landing.Pieces, part, group.Geometry.ContainsGlyph, group.Memory, group.Allocator);
+        } catch (Exception exception) {
+            landing.Fail(exception: exception, part: part);
+        }
+        Account(detail: new(Count: triangles, Kept: triangles), group: group, since: started, stage: BakeStage.Land);
+        if (!landing.Finish()) { return; }
+        landing.Rethrow();
+        started = SdfMeshBakeReport.StageStart.Now();
+        Landed(contoured: landing.Contoured, group: group, mesh: SimplificationStage.Join(landing.Pieces), started: started);
+    }
+    // A group's mesh being levelled piece by piece on the pool (LandPieces): the pieces, the contour's triangle count, the
+    // pieces still to level, and the lowest-numbered piece that threw.
+    private sealed class PieceLanding(SdfMeshChunks.Pieces pieces, int contoured) {
+        private readonly Lock m_failureGate = new();
+        private int m_left = pieces.Count;
+        private PartitionFailure m_failure;
+
+        public SdfMeshChunks.Pieces Pieces { get; } = pieces;
+        public int Contoured { get; } = contoured;
+
+        public void Fail(int part, Exception exception) {
+            lock (m_failureGate) { m_failure.Record(error: exception, partition: part); }
+        }
+        // Counts a piece levelled, or failed; true for the last, whose worker then sees every piece's slot and failure.
+        public bool Finish() => (Interlocked.Decrement(location: ref m_left) == 0);
+        public void Rethrow() {
+            lock (m_failureGate) { m_failure.Rethrow(); }
+        }
     }
 
     // Publishes a group's mesh: copies it into the library's storage under the process account and lands it. The group's
@@ -3900,22 +4136,19 @@ public sealed partial class SdfMeshPathBake {
 
         private bool m_admitted;
         private bool m_parked;
-        // When the group was admitted (a Stopwatch timestamp), until its first stage is queued: its lead, which the
-        // pool's backlog measures, and the mark of a group still on its way to the workers. Zero otherwise.
-        private long m_admittedAt;
+        // Set from the group's admission until its first stage is queued: the mark of a group still on its way to the
+        // workers, which the pool's backlog counts as a stage (SdfMeshBakeBacklog).
+        private int m_awaitsStage;
 
-        public bool AwaitsStage => (Volatile.Read(location: ref m_admittedAt) != 0L);
+        public bool AwaitsStage => (Volatile.Read(location: ref m_awaitsStage) != 0);
 
-        public void MarkAdmitted(long timestamp) {
-            Volatile.Write(location: ref m_admittedAt, value: timestamp);
+        public void MarkAdmitted() {
+            Volatile.Write(location: ref m_awaitsStage, value: 1);
             Settle();
         }
-        public long TakeAdmittedAt() {
-            var at = Interlocked.Exchange(location1: ref m_admittedAt, value: 0L);
-
+        public void EndAwaiting() {
+            _ = Interlocked.Exchange(location1: ref m_awaitsStage, value: 0);
             Settle();
-
-            return at;
         }
         public bool DeferredReported { get; set; }
         // The least peak the group's admission reserves, raised each time the account refused one of its stages
@@ -4302,6 +4535,9 @@ public sealed partial class SdfMeshPathBake {
         // lattice writes the next, which the group's running stage does on its worker before the gate publishes the
         // round's first chunk.
         public ReadOnlyMemory<Vector4> Points { get; set; }
+        // The surface rows' edge rows, one a point of Points, the lattice's own storage as Points is
+        // (SdfSampledLattice.SurfaceRows); empty for the fine samples.
+        public ReadOnlyMemory<Vector4> Edges { get; set; }
 
         public void Dispose() { Sampled?.Dispose(); m_values.Dispose(); m_materials.Dispose(); }
 
@@ -4327,7 +4563,6 @@ public sealed partial class SdfMeshPathBake {
     }
     private enum FinalStage {
         Refinement,
-        Crossings,
-        Gradients,
+        Surface,
     }
 }

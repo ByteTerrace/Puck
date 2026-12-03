@@ -11,6 +11,13 @@ internal sealed class SdfFieldCatalogueAttribute(string name, bool unsigned) : A
     public bool Unsigned { get; } = unsigned;
 }
 
+// Marks the struct the Roslyn generator completes with a formula machine's host reader: definition names the static
+// SdfFormulaMachine field of SdfFieldFormulas, whose name is the struct's.
+[AttributeUsage(AttributeTargets.Struct)]
+internal sealed class SdfFormulaMachineAttribute(string definition) : Attribute {
+    public string Definition { get; } = definition;
+}
+
 /// <summary>Instruction payload vectors a shader action reads.</summary>
 [Flags]
 public enum SdfShaderOperands {

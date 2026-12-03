@@ -23,7 +23,7 @@ public sealed class SdfMeshArrivalLawTests(ITestOutputHelper output) {
             (SdfMeshIrradianceProbe.ProbeWords * 4L), 1, services.BufferFactory, services.Bindings,
             services.Recorder, null, default);
 
-        PublishIrradiance(rig.Engine, feedback.Buffer(slot: 0), true);
+        PublishIrradiance(rig.Engine, feedback.Buffer(slot: 0), moved: true);
         rig.Engine.RetireBackgroundResource(replaced: feedback);
         ServiceTrim(tables: rig.Engine);
         ServiceTrim(tables: rig.Engine); // A hidden residency may service retirements repeatedly before its next upload.

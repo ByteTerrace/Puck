@@ -259,6 +259,7 @@ internal static partial class Subjects {
                     var idx = BoxCells3.IndexOf(dims: dims, cell: (x, y, z));
 
                     if ((idx != cursor) || seen[idx]) { return $"cell ({x},{y},{z}) mapped to {idx}, expected {cursor}"; }
+                    if (BoxCells3.Flatten(x: x, y: y, z: z, width: dims.X, height: dims.Y) != cursor) { return $"Flatten mapped cell ({x},{y},{z}) off {cursor}"; }
                     seen[idx] = true;
                     cursor++;
                 }

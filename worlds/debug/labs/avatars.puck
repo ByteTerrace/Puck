@@ -13,12 +13,11 @@
 // Boot it with `--world worlds/debug/labs/avatars.puck`. The lab links to the visit alone, which links back here.
 
 schema: "puck.world.definition.v1"
+basis: "../set"
 documentId: "lab-avatars"
 
-// The labs' midday and its sky mode, as every lab lights itself; lab-standard.puck's controls and noclip are the Moth's set,
-// whose kit assignment the walker's own replaces, so the home takes its sky alone.
 import "../still-noon"
-import "lab-time"
+import "lab-standard"
 import "../../standard/walker"
 import "../../standard/portal"
 import "lab-kit"
@@ -29,6 +28,16 @@ metadata {
 }
 
 labFloor(halfX: 12, halfZ: 12)
+labText()
+
+// Where a seat boots: facing the door to the visit, with a sign ahead on its left saying what the home is.
+labSign(
+  id: "home-sign",
+  title: "AVATAR LAB: HOME",
+  note: "The plain walker's world. Claim it with identity.avatar walker, then walk through the door: the visit admits you as the walker, held to its 3 m/s.",
+  x: -2.8,
+  z: 1.5
+)
 
 // The door to the visit: a portal wired to it for good, setting a traveller down out of the visit's own door.
 let avatarDoors = [
@@ -61,27 +70,8 @@ bodies {
   seatSpawns [hero]
 }
 
-host {
-  backend: auto
-  exitAfterSeconds: 0
-  fullscreen: false
-  height: 900
-  journalDepth: 2000
-  presentMode: Vsync
-  presentation: Windowed
-  surfaceFormat: r8g8b8a8
-  targetHertz: 60
-  width: 1280
-}
-
-gravity {
-  attractors []
-  gravitationalConstant: 0
-  isActive: true
-  softeningLength: 0.5
-  solver: Pairwise
-  uniform [0, -18, 0]
-}
+// The set's player cycles the Moth's suits; the home wears the walker alone.
+rules []
 
 prototypes {
   portalPrototypes(portals: avatarDoors)

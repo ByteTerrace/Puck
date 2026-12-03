@@ -70,7 +70,7 @@ public static class ShapeEmission {
         ArgumentNullException.ThrowIfNull(shape);
 
         var facetScale = frame.FacetScale;
-        var blend = (shape.Blend ?? SdfBlendOp.Union);
+        var blend = shape.ComposedBlend;
         var smooth = (shape.SmoothRadius * facetScale);
         var dilate = ((shape.Dilate ?? 0f) * facetScale);
         var onion = ((shape.Onion ?? 0f) * facetScale);

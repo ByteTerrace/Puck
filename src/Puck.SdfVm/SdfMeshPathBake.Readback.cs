@@ -1,4 +1,5 @@
 using System.Buffers;
+using Puck.Abstractions;
 using Puck.Abstractions.Memory;
 using Puck.Hosting.Jobs;
 using Puck.Shaders;
@@ -90,6 +91,24 @@ public sealed partial class SdfMeshPathBake {
     internal void NoteMaskReused() => _ = Interlocked.Increment(location: ref m_accounts.MasksReused);
     // Adds a dispatch's measured GPU time (Accounts.GpuMicroseconds); on the thread that answers its job.
     internal void NoteGpu(double seconds) => _ = Interlocked.Add(location1: ref m_accounts.GpuMicroseconds, value: (long)(seconds * 1e6));
+    // Adds one measured job's parts (Accounts.KernelMicroseconds, KernelRows, KernelWork), indexed by
+    // SdfMeshBakeReport.Kernel; on the thread that answers its job.
+    internal void NoteKernels(ReadOnlySpan<double> seconds, ReadOnlySpan<long> rows, ReadOnlySpan<long> work) {
+        for (var kernel = 0; (kernel < m_accounts.KernelRows.Length); kernel++) {
+            _ = Interlocked.Add(location1: ref m_accounts.KernelMicroseconds[kernel], value: (long)(seconds[kernel] * 1e6));
+            _ = Interlocked.Add(location1: ref m_accounts.KernelRows[kernel], value: rows[kernel]);
+            _ = Interlocked.Add(location1: ref m_accounts.KernelWork[kernel], value: work[kernel]);
+        }
+    }
+    // Adds a job's answered searches (Accounts.SurfaceSearched and the rest); on the thread that reads its answers.
+    internal void NoteSearches(long searched, long walks, long longest, long pulled, long unpulled) {
+        if (searched == 0L) { return; }
+        _ = Interlocked.Add(location1: ref m_accounts.SurfaceSearched, value: searched);
+        _ = Interlocked.Add(location1: ref m_accounts.SurfaceWalks, value: walks);
+        _ = Interlocked.Add(location1: ref m_accounts.SurfacePulledWalks, value: pulled);
+        _ = Interlocked.Add(location1: ref m_accounts.SurfaceUnpulledWalks, value: unpulled);
+        _ = InterlockedPeak.Raise(location: ref m_accounts.SurfaceLongest, value: longest);
+    }
     // Gives back the output bytes a batch or probe was granted, once their storage is freed or was never made.
     internal void ReleaseReadback(long bytes) {
         if (bytes == 0L) { return; }

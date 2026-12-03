@@ -169,7 +169,7 @@ A Puck-native combination pairs **Barbier et al.'s Lipschitz pruning** with **Ke
 - Prune dead union/subtraction branches, dead relief masks (where mask weight is provably zero across the brick, skipping noise evaluation completely), and dead shapes whose lower bound exceeds the brick's upper bound on the winning distance.
 - Emit a compact per-brick **shortened instruction list** (or active-instruction bitset) that the fine lattice samples, crossing root brackets (up to eleven rounds), and 5-tap gradient batches all reuse.
 
-Notice how well this fits Puck's multi-round bake: crossing root refinement (`SdfSampledLattice.CrossingPoints`) and tetrahedral gradients re-evaluate the field many times in the exact same small cells. Pruning once per coarse brick amortizes across coarse refinement, crossing bisection, and gradient taps—and costs zero shader compilation time, keeping edits instant.
+Notice how well this fits Puck's multi-round bake: crossing root refinement (`SdfSampledLattice.SurfaceRows`) and tetrahedral gradients re-evaluate the field many times in the exact same small cells. Pruning once per coarse brick amortizes across coarse refinement, crossing bisection, and gradient taps—and costs zero shader compilation time, keeping edits instant.
 
 #### 3. Interpret first, specialize behind—only if `field-measure` shows interpreter dispatch dominates after pruning (borrowed from *Dr.Jit* / *Material Maker* + Puck's `SdfShadeProgram` tiering)
 

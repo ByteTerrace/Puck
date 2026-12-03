@@ -34,6 +34,10 @@ public enum SdfKernel {
     /// <summary>The mesh bake's field sampler over the lattices that ask a gradient: the same walk in forward mode, a
     /// value and its analytic gradient from one interpretation (field/sdf-dual.hlsli).</summary>
     MeshBakeGradient,
+    /// <summary>The mesh bake's edge-root search over a surface lattice's searched rows: the same forward-mode walk at
+    /// each probe of the search (<see cref="Puck.SignedDistance.Baking.SdfEdgeRoot"/>), which runs whole in one
+    /// dispatch.</summary>
+    MeshBakeSurface,
     /// <summary>The shadow block reduction: each block of a shadow layer pair's fitted plane, depth bounds and glass
     /// flag, which the residency's shadow upload dispatches after each drawing into the pair and the surface pass
     /// classifies receivers by.</summary>

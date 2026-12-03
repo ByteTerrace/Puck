@@ -1,8 +1,10 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Puck.Abstractions.Gpu;
 using Puck.Hosting.Jobs;
 using Puck.Maths;
 using Puck.Shaders;
+using Puck.SignedDistance.Baking;
 
 namespace Puck.SdfVm;
 
@@ -47,6 +49,17 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
     private readonly SlotResources[] m_slots = new SlotResources[SdfGpuWork.SlotCount];
     private readonly byte[] m_block = new byte[SdfMeshBakeBlock.SizeBytes];
     private readonly SdfGpuWorkRate m_rate = new(priorSecondsPerUnit: 4e-9 / SdfMeshPathBake.SampleSetupWork, rise: SdfGpuWorkRate.Fall);
+    // The value, gradient and surface kernels' own rates, each over its rows' prior-priced work (KernelWork) and its span
+    // of the jobs' timestamps: what the price (Price) learns each kernel's walks a row from.
+    private readonly SdfGpuWorkRate[] m_kernelRates = [
+        new(priorSecondsPerUnit: 4e-9 / SdfMeshPathBake.SampleSetupWork, rise: SdfGpuWorkRate.Fall),
+        new(priorSecondsPerUnit: 4e-9 / SdfMeshPathBake.SampleSetupWork, rise: SdfGpuWorkRate.Fall),
+        new(priorSecondsPerUnit: 4e-9 / SdfMeshPathBake.SampleSetupWork, rise: SdfGpuWorkRate.Fall),
+    ];
+    // The most and least a measured kernel's price may stray from its prior, so one odd reading never prices a kind
+    // beyond reason.
+    private const double MostPriceRatio = 16.0;
+    private const double LeastPriceRatio = 0.25;
 
     private bool m_disposed;
 
@@ -78,7 +91,7 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
         m_tables = tables;
         m_bake = bake;
         m_captureArm = capture;
-        bake.SampleRate = m_rate;
+        bake.SamplesOnGpu = true;
         m_gpu = tables.Gpu;
 
         using var scope = new GpuCreationScope();
@@ -134,13 +147,15 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
         job = TryResume(field, mostWork, allowance.Queued, owed, ref held);
         if (job is null) {
             ref var pending = ref (owed ? ref m_owedSampling : ref m_backgroundSampling);
-            if (!m_bake.TryTakeGpu(field, out var batch, mostWork, allowance.Queued, owed, canSplit: pending is null, out var heldWork)) {
+            var price = Price;
+
+            if (!m_bake.TryTakeGpu(field, out var batch, mostWork, allowance.Queued, owed, canSplit: pending is null, price: price, heldWork: out var heldWork, exact: allowance.Exact)) {
                 var waits = ((heldWork == 0L) ? held : heldWork);
 
                 estimatedSeconds = m_rate.SecondsOf(units: ((waits == 0L) ? 0L : Math.Max(val1: waits, val2: m_rate.LeastUnits(most: long.MaxValue))));
                 return false;
             }
-            job = batch.SplitSampleWork == 0L ? batch : (pending = new Sampling(field, batch)).Take(mostWork);
+            job = batch.SplitSampleWork == 0L ? batch : (pending = new Sampling(field, batch, price)).Take(mostWork);
         }
         if (job is BakeWindow window) { m_bake.NoteWindow(samples: window.Batch.Samples); }
         estimatedSeconds = m_rate.SecondsOf(DispatchOf(job).GpuWork);
@@ -168,8 +183,8 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
         var masks = recording.DeviceBuffer(bytes: Math.Max(val1: maskBytes, val2: sizeof(uint)), part: MasksPart, usage: GpuBufferUsage.Storage);
         var samplesBuffer = recording.DeviceBuffer(bytes: Math.Max(val1: sampleBytes, val2: sizeof(uint)), part: SamplesPart, usage: GpuBufferUsage.Storage);
 
-        // A split lattice's windows share one instance mask (a function of the lattice's selector and the program's
-        // instance directory alone, never of its sample window), so a window this slot's mask buffer already holds the
+        // A split lattice's windows share one instance mask (a function of the lattice's selection and the program's
+        // instance count alone, never of its sample window), so a window this slot's mask buffer already holds the
         // mask for, written by an earlier window of the same lattice under the same program, dispatches no mask: the
         // earlier window's fence signaled before this slot was handed out again, so its writes stand.
         var window = job as BakeWindow;
@@ -220,11 +235,14 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
         var mask = m_tables.Pipeline(kernel: SdfKernel.MeshBakeMask);
         var sampler = m_tables.Pipeline(kernel: SdfKernel.MeshBake);
         var gradientSampler = m_tables.Pipeline(kernel: SdfKernel.MeshBakeGradient);
+        var surfaceSampler = m_tables.Pipeline(kernel: SdfKernel.MeshBakeSurface);
         var values = false;
         var gradients = false;
+        var searches = false;
 
         foreach (var lattice in batch.Lattices) {
             if (lattice.WithGradient) { gradients = true; } else { values = true; }
+            searches |= lattice.Searches;
         }
 
         if (!masked) {
@@ -237,19 +255,35 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
                 sourceAccessMask: GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
                 destinationAccessMask: GpuAccess.ShaderRead, destinationStageMask: GpuStage.ComputeShader);
         }
+        recording.Mark();
         recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: samplesBuffer.BufferHandle,
             sourceAccessMask: GpuAccess.TransferRead, sourceStageMask: GpuStage.Transfer,
             destinationAccessMask: GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
-        // The two samplers write disjoint lattices' words, each leaving the other's samples alone.
-        if (values) {
-            Bind(commandBuffer: commandBuffer, pass: slot.BakeSet, pipeline: sampler, recorder: recorder, world: world);
-            recorder.Dispatch(commandBufferHandle: commandBuffer, groupCountX: ((uint)samples.CeilingDivide(divisor: 64)), groupCountY: 1, groupCountZ: 1);
+        // The three samplers write disjoint rows' words, each leaving the others' samples alone: the value sampler the
+        // lattices that ask no gradient, the gradient sampler every other one's plain samples, and the surface sampler
+        // the rows a surface lattice searches. Each is marked when it completes (Kernel), and each waits for the one
+        // before it, so its span on the queue is its own work, not the overlap of two.
+        var groups = ((uint)samples.CeilingDivide(divisor: 64));
+        var dispatched = false;
+
+        void Sample(IGpuComputePipeline pipeline, uint count) {
+            if (dispatched) {
+                recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: samplesBuffer.BufferHandle,
+                    sourceAccessMask: GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
+                    destinationAccessMask: GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
+            }
+            Bind(commandBuffer: commandBuffer, pass: slot.BakeSet, pipeline: pipeline, recorder: recorder, world: world);
+            recorder.Dispatch(commandBufferHandle: commandBuffer, groupCountX: count, groupCountY: 1, groupCountZ: 1);
+            dispatched = true;
         }
-        if (gradients) {
-            Bind(commandBuffer: commandBuffer, pass: slot.BakeSet, pipeline: gradientSampler, recorder: recorder, world: world);
-            recorder.Dispatch(commandBufferHandle: commandBuffer, groupCountX: ((uint)samples.CeilingDivide(divisor: 64)), groupCountY: 1, groupCountZ: 1);
-            RecordCapture(batch: batch, groups: ((uint)samples.CeilingDivide(divisor: 64)), masks: masks, program: program, recording: in recording);
-        }
+
+        if (values) { Sample(pipeline: sampler, count: groups); }
+        recording.Mark();
+        if (gradients) { Sample(pipeline: gradientSampler, count: groups); }
+        recording.Mark();
+        if (searches) { Sample(pipeline: surfaceSampler, count: SurfaceGroups(groups: groups)); }
+        recording.Mark();
+        if (gradients) { RecordCapture(batch: batch, groups: groups, masks: masks, program: program, recording: in recording); }
         recording.CopyToReadback(bytes: sampleBytes, source: samplesBuffer);
         // Recorded whole: the slot's mask buffer holds this job's lattice's mask once it runs. A job handed back before
         // here never ran, and the buffer keeps the mask it held.
@@ -265,9 +299,151 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
         if (readback.Measured && readback.GpuSeconds is { } seconds) {
             m_rate.Observe(DispatchOf(job).GpuWork, seconds, readback.EstimatedSeconds);
             m_bake.NoteGpu(seconds: seconds);
+            NoteKernels(batch: DispatchOf(job), readback: readback);
         }
         Readers.Enqueue(item: () => Read(job, readback));
     }
+
+    /// <summary>Gets the price the next take charges each kind of sample (<see cref="SdfMeshPathBake.BakePrice"/>): the
+    /// prior's walks a row times how much more or less a unit of each kernel's prior-priced work has measured than a
+    /// unit of the value kernel's, once both have been measured.</summary>
+    internal SdfMeshPathBake.BakePrice Price {
+        get {
+            var prior = SdfMeshPathBake.BakePrice.Prior;
+            var value = m_kernelRates[0];
+
+            if (!value.Measured) { return prior; }
+            var unit = value.SecondsPerUnit;
+
+            double Of(SdfGpuWorkRate rate, double walks) => (rate.Measured ? (walks * Math.Clamp(value: (rate.SecondsPerUnit / unit), min: LeastPriceRatio, max: MostPriceRatio)) : walks);
+
+            return new(Gradient: Of(rate: m_kernelRates[1], walks: prior.Gradient), Search: Of(rate: m_kernelRates[2], walks: prior.Search));
+        }
+    }
+
+    // Counts a measured job's parts (SdfMeshBakeReport.Kernel): each kernel's rows and their prior-priced work, a walk
+    // of the field's instructions times the kernel's prior walks a row, and each part's span of the job's timestamps
+    // (Record marks each), which also teaches each kernel's rate.
+    private void NoteKernels(SdfMeshBakeBatch batch, SdfGpuWorkReadback readback) {
+        const int Kernels = 5;
+        var prior = SdfMeshPathBake.BakePrice.Prior;
+        Span<long> rows = stackalloc long[Kernels];
+        Span<long> work = stackalloc long[Kernels];
+        Span<double> seconds = stackalloc double[Kernels];
+
+        rows[(int)SdfMeshBakeReport.Kernel.Mask] = batch.Lattices.Length;
+        foreach (var lattice in batch.Lattices) {
+            var walk = (SdfMeshPathBake.SampleSetupWork + lattice.Instructions);
+
+            if (!lattice.WithGradient) {
+                rows[(int)SdfMeshBakeReport.Kernel.Value] += lattice.Samples;
+                work[(int)SdfMeshBakeReport.Kernel.Value] += ((long)walk * lattice.Samples);
+                continue;
+            }
+
+            var searched = lattice.SearchedRows;
+
+            rows[(int)SdfMeshBakeReport.Kernel.Gradient] += (lattice.Samples - searched);
+            work[(int)SdfMeshBakeReport.Kernel.Gradient] += (long)(walk * prior.Gradient * (lattice.Samples - searched));
+            rows[(int)SdfMeshBakeReport.Kernel.Surface] += searched;
+            work[(int)SdfMeshBakeReport.Kernel.Surface] += (long)(walk * prior.Search * searched);
+        }
+        if (readback.SpanCount == Kernels) {
+            for (var kernel = 0; (kernel < Kernels); kernel++) { seconds[kernel] = readback.SpanSeconds(span: kernel); }
+            for (var kernel = (int)SdfMeshBakeReport.Kernel.Value; (kernel <= (int)SdfMeshBakeReport.Kernel.Surface); kernel++) {
+                m_kernelRates[kernel - (int)SdfMeshBakeReport.Kernel.Value].Observe(units: work[kernel], seconds: seconds[kernel]);
+            }
+        }
+        m_bake.NoteKernels(rows: rows, seconds: seconds, work: work);
+    }
+
+    // The surface kernel's searches in a job's answers, from each searched row's flags (SdfEdgeRoot.WalkUnit): the rows,
+    // their walks and the most a row took, and the walks the kernel's threads stood for with each workgroup taking its
+    // rows as threads free (SdfEdgeRoot.GroupRows) and with each thread searching one row to the end. A plain row's flags
+    // carry no walks.
+    private struct SearchTally {
+        public long Searched;
+        public long Walks;
+        public long Longest;
+        public long Pulled;
+        public long Unpulled;
+        private long m_group;
+        private long m_groupWalks;
+        private long m_groupLongest;
+        private long m_wave;
+        private long m_waveLongest;
+
+        public SearchTally() {
+            m_group = -1L;
+            m_wave = -1L;
+        }
+
+        // Adds a lattice's answers: a row's flags are the last of its answer's words, after the value plane; `first` is
+        // the lattice's first sample among its dispatch's, which places its rows in the kernel's workgroups.
+        public void Add(ReadOnlySpan<float> answers, int rows, long first) {
+            for (var row = 0; (row < rows); row++) {
+                var walks = (((int)answers[((row * (int)SdfEdgeRoot.AnswerWords) + ((int)SdfEdgeRoot.AnswerWords - 1))]) / (int)SdfEdgeRoot.WalkUnit);
+
+                if (walks <= 0) { continue; }
+                var index = (first + row);
+
+                if ((index / SdfEdgeRoot.GroupRows) != m_group) {
+                    CloseGroup();
+                    m_group = (index / SdfEdgeRoot.GroupRows);
+                }
+                if ((index / 64L) != m_wave) {
+                    Unpulled += (64L * m_waveLongest);
+                    m_waveLongest = 0L;
+                    m_wave = (index / 64L);
+                }
+                m_groupWalks += walks;
+                m_groupLongest = Math.Max(val1: m_groupLongest, val2: walks);
+                m_waveLongest = Math.Max(val1: m_waveLongest, val2: walks);
+                Searched++;
+                Walks += walks;
+                Longest = Math.Max(val1: Longest, val2: walks);
+            }
+        }
+        public void Finish(SdfMeshPathBake bake) {
+            CloseGroup();
+            Unpulled += (64L * m_waveLongest);
+            m_waveLongest = 0L;
+            bake.NoteSearches(longest: Longest, pulled: Pulled, searched: Searched, unpulled: Unpulled, walks: Walks);
+        }
+        private void CloseGroup() {
+            Pulled += (64L * Math.Max(val1: m_groupWalks.CeilingDivide(divisor: 64L), val2: m_groupLongest));
+            m_groupWalks = 0L;
+            m_groupLongest = 0L;
+        }
+    }
+    // Tallies a whole batch's searches from its samples, the lattices' outputs back to back.
+    private void TallySearches(SdfMeshBakeBatch batch, ReadOnlySpan<byte> samples) {
+        var tally = new SearchTally();
+        var offset = 0;
+        var first = 0L;
+
+        foreach (var lattice in batch.Lattices) {
+            if (lattice.Searches) {
+                var answers = MemoryMarshal.Cast<byte, float>(samples.Slice(start: (offset + (lattice.Samples * sizeof(uint))), length: (lattice.Samples * (int)SdfEdgeRoot.AnswerWords * sizeof(float))));
+
+                tally.Add(answers: answers, first: first, rows: lattice.Samples);
+            }
+            offset += lattice.OutputBytes;
+            first += lattice.Samples;
+        }
+        tally.Finish(bake: m_bake);
+    }
+    // Tallies one window's searches from its rows' answers, its dispatch's only lattice.
+    private static void TallySearches(SdfMeshPathBake bake, ReadOnlySpan<float> answers, int rows) {
+        var tally = new SearchTally();
+
+        tally.Add(answers: answers, first: 0L, rows: rows);
+        tally.Finish(bake: bake);
+    }
+
+    // The surface kernel's workgroups over the samples the other kernels' 64-invocation workgroups cover: each takes
+    // SdfEdgeRoot.GroupRows rows (passes/sdf-mesh-bake-stage.hlsli).
+    internal static uint SurfaceGroups(uint groups) => ((uint)((groups * 64UL).CeilingDivide(divisor: (ulong)SdfEdgeRoot.GroupRows)));
 
     // The readers that copy completed batches out of their slots, at most one a slot, on the host's pool: a slot frees as
     // soon as its fence signals and a reader copies it, while every bake worker is busy contouring.
@@ -293,6 +469,7 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
                 }
                 if (window is null) {
                     samples = m_bake.CopySamples(batch: batch, fill: static (destination, source) => source.Read(destination: destination), length: readback.Length, state: readback);
+                    TallySearches(batch: batch, samples: samples.Storage.GetSpan());
                 } else {
                     unsettled = false;
                     window.Owner.Answer(m_bake, window, readback);

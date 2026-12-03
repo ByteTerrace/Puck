@@ -1,5 +1,4 @@
 using Puck.Abstractions.Jobs;
-using System.Runtime.ExceptionServices;
 using Puck.Abstractions.Waiting;
 using Puck.Maths;
 
@@ -465,8 +464,7 @@ public sealed class JobPool : IDisposable {
     // One fork's error policy, shared by the inline and the parallel path: run every partition, keep the exception of
     // the lowest-numbered one that threw, and rethrow it once all have run.
     private struct PartitionFault {
-        private ExceptionDispatchInfo? m_error;
-        private int m_partition;
+        private PartitionFailure m_failure;
 
         public static bool TryRun(IJobPartitions body, int partition, out Exception? error) {
             PartitionDepth++;
@@ -486,12 +484,7 @@ public sealed class JobPool : IDisposable {
                 Record(error: error!, partition: partition);
             }
         }
-        public void Record(Exception error, int partition) {
-            if ((m_error is null) || (partition < m_partition)) {
-                m_error = ExceptionDispatchInfo.Capture(source: error);
-                m_partition = partition;
-            }
-        }
-        public readonly void Rethrow() => m_error?.Throw();
+        public void Record(Exception error, int partition) => m_failure.Record(error: error, partition: partition);
+        public readonly void Rethrow() => m_failure.Rethrow();
     }
 }

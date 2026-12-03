@@ -13,7 +13,10 @@ namespace Puck.World.Server;
 /// <param name="EffectUnits">The effect units those firings spent, their doors' units included.</param>
 /// <param name="Doors">The doors those firings charged (<see cref="RuleCost.Doors"/>), each
 /// <see cref="RuleWorkBudget.DoorUnits"/> of <paramref name="EffectUnits"/>.</param>
-public readonly record struct WorldRuleSpent(long Ticks, long Sweeps, long SetupUnits, long Judged, long CheckUnits, long Firings, long EffectUnits, long Doors);
+/// <param name="HostUnits">The units the host's own pass beside the rules spent, the units the calibration's host figure
+/// prices (<see cref="RuleCostCalibration.Host"/>): the decisions' perception image, its freezes and its neighbourhood
+/// rebuilds.</param>
+public readonly record struct WorldRuleSpent(long Ticks, long Sweeps, long SetupUnits, long Judged, long CheckUnits, long Firings, long EffectUnits, long Doors, long HostUnits = 0L);
 public sealed partial class WorldRuleHost {
     // A line keeps its rule and latch rather than its spelled schedule: only the lines a sheet shows are spelled.
     private readonly record struct SpentLine(string Name, bool IsInteraction, RuleLatch.RuleSpent Spent, long Work, CompiledRule Rule, RuleLatch Latch);
@@ -35,7 +38,7 @@ public sealed partial class WorldRuleHost {
     /// <returns>The totals.</returns>
     public WorldRuleSpent SpentTotals() {
         var prices = SpentPrices();
-        var totals = new WorldRuleSpent(Ticks: m_ruleGateHeld.SpentTicks, Sweeps: 0L, SetupUnits: 0L, Judged: 0L, CheckUnits: 0L, Firings: 0L, EffectUnits: 0L, Doors: 0L);
+        var totals = new WorldRuleSpent(Ticks: m_ruleGateHeld.SpentTicks, Sweeps: 0L, SetupUnits: 0L, Judged: 0L, CheckUnits: 0L, Firings: 0L, EffectUnits: 0L, Doors: 0L, HostUnits: (m_decisionPerception?.Work ?? 0L));
 
         m_evaluator.SettleSpent();
         Sum(compiled: m_rules, isInteraction: false, latch: m_ruleGateHeld);

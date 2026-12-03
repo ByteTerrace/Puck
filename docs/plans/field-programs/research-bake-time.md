@@ -217,8 +217,8 @@ allocating fresh arrays and hash tables for each group and stage:
 | `SdfMeshCollapse.Collapser` (`Levels`) | 7.1 + 1.2 |
 | `SdfContour.SplitAtCreases` (from `Finished` and `Split`) | 4.4 + 3.6 |
 | `SdfMeshMaterialCut.Build` | 4.2 |
-| `SdfSampledLattice.CrossingPoints` (two callers) | 4.0 + 2.2 |
-| `SdfSampledLattice.GradientPoints` and its `Add` | 3.9 + 3.7 + 1.0 |
+| The lattice's crossing rounds, `CrossingPoints` (two callers; its rows are now `SdfSampledLattice.SurfaceRows`') | 4.0 + 2.2 |
+| The lattice's gradient rows, `GradientPoints` and its `Add` (now `SdfSampledLattice.SurfaceRows`' first rows) | 3.9 + 3.7 + 1.0 |
 
 By type the largest are `int[]` (22.7 GB on the large-object heap, 8.1 GB on
 the small), `double[]` (15.8 GB large, 14.2 GB small), `Triangle[]` (9.9 GB)

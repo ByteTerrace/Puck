@@ -929,6 +929,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
     // The preparation's second half (RunPack), which keeps to the residency's own state: packs the frame, or stages the
     // meshes that landed for a frame that stands, then stages shading, the bake's view of the tables, lighting and
     // exposure. Returns whether the tables hold a frame the views can render.
+    [HotPath]
     private bool PackPrepared(in FrameContext context, IGpuDeviceContext device, SdfFrame frame) {
         var tables = m_tables!;
 

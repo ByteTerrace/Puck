@@ -138,6 +138,28 @@ public sealed class SeamBlendLawTests {
             expected: materialB
         );
     }
+    // A groove or pipe keeps its own operator at a zero radius (SdfFieldBlends.ZeroRadiusFormOf): its seam still combines
+    // its operands' slopes as a round seam does, which a scope's pop scales its field by, so the field graph never
+    // hardens it, while a zero-radius smooth blend admits as its hard operator.
+    [InlineData(SdfBlendOp.GrooveUnion, SdfBlendOp.GrooveUnion)]
+    [InlineData(SdfBlendOp.PipeUnion, SdfBlendOp.PipeUnion)]
+    [InlineData(SdfBlendOp.GrooveSubtraction, SdfBlendOp.GrooveSubtraction)]
+    [InlineData(SdfBlendOp.PipeSubtraction, SdfBlendOp.PipeSubtraction)]
+    [InlineData(SdfBlendOp.SmoothUnion, SdfBlendOp.Union)]
+    [Theory]
+    public void AZeroRadiusGrooveOrPipeStaysUnhardened(SdfBlendOp blend, SdfBlendOp admitted) {
+        var builder = new SdfProgramBuilder();
+        var material = builder.AddMaterial(material: new(Vector3.One));
+
+        builder.Plane(Vector3.UnitX, 0f, material);
+        builder.ResetPoint().Plane(Vector3.UnitY, 0f, material, blend, 0f);
+
+        var blends = builder.Build().Instructions.Where(predicate: static instruction => (instruction.Op == SdfOp.ShapeBlend)).Select(selector: static instruction => (SdfBlendOp)instruction.Blend).ToArray();
+
+        Assert.Equal(expected: admitted, actual: SdfFieldBlends.ZeroRadiusFormOf(value: blend));
+        Assert.Contains(expected: admitted, collection: blends);
+        if (admitted != blend) { Assert.DoesNotContain(expected: blend, collection: blends); }
+    }
     [InlineData(SdfBlendOp.GrooveUnion)]
     [InlineData(SdfBlendOp.PipeUnion)]
     [InlineData(SdfBlendOp.GrooveSubtraction)]

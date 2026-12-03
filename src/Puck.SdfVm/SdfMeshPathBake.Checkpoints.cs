@@ -25,10 +25,11 @@ public sealed partial class SdfMeshPathBake {
 
     // A group's geometry hash with what the bake reads beside it: the group's numeric palette and the pose rows its
     // lattices read, from the first slot they hold. The closure is the group's own. The geometry (SdfMeshGeometryBuilder)
-    // keys every row, side-table value, bound, pose role and per-shape Lipschitz clamp the group's walk reads; the walk
-    // reads no other instance (the lattice's instance mask) and no program-wide value (the program's step scale clamps a
-    // march, never a bake sample). So an edit keys again only the groups that read what it changed, and one canonical
-    // field (SdfFieldGraph) keys alike in every program that schedules it, wherever it stands there.
+    // keys every row, side-table value, bound, pose role, staged pose row and per-shape Lipschitz clamp the group's walk
+    // reads; the walk reads no other instance (the lattice's mask selects the group's own instances, SdfMeshBakeSelection)
+    // and no program-wide value (the program's step scale clamps a march, never a bake sample, and the bake's walk takes no
+    // whole-program skip, SDF_GROUP_LOCAL_WALK). So an edit keys again only the groups that read what it changed, and one
+    // canonical field (SdfFieldGraph) keys alike in every program that schedules it, wherever it stands there.
     private static SdfMeshGeometry GroupInput(Group group, UInt128 geometry) {
         var hash = new XxHash128();
         Span<byte> header = stackalloc byte[28];
@@ -79,13 +80,14 @@ public sealed partial class SdfMeshPathBake {
         BinaryPrimitives.WriteUInt128LittleEndian(destination: geometry, value: keys.Geometry);
         hash.Append(geometry);
         Span<byte> row = stackalloc byte[SdfMeshBakeBlock.LatticeBytes];
-        // The same packer that writes the dispatch: offsets into a batch are rebased to the start of this request, and a
-        // static run's selector, which names its first instance by its place in the program, is written as the run's first
-        // place, since the geometry keys the run's instances themselves.
-        var placeless = (((request.Selector < 0) && (request.Selector != SdfMeshBakeGroup.WorldSelector)) ? (request with { Selector = -1 }) : request);
-        SdfMeshBakeBlock.WriteLattice(row, in placeless, first: 0, poseBase: 0, poseFirst: keys.PoseFirst, poseRowCount: keys.PoseRowCount);
+        // The same packer that writes the dispatch: offsets into a batch are rebased to the start of this request, and the
+        // selected instances, which name instances by their places in the program, are written as none, since the geometry
+        // keys the selected instances' own instructions in order (SdfMeshBakeGroup.Selection is the list it hashed).
+        var placeless = (request.SamplesWorld ? request : (request with { Selection = SdfMeshBakeSelection.None }));
+        SdfMeshBakeBlock.WriteLattice(row, in placeless, first: 0, poseBase: 0, poseFirst: keys.PoseFirst, poseRowCount: keys.PoseRowCount, selectionBase: 0);
         hash.Append(row);
         hash.Append(MemoryMarshal.AsBytes(request.TableRows.Span));
+        hash.Append(MemoryMarshal.AsBytes(request.Edges.Span));
         return hash.GetCurrentHashAsUInt128();
     }
 
@@ -149,13 +151,19 @@ public sealed partial class SdfMeshPathBake {
         if (StageCodeCurrent(group)) { Library.StoreEmpty(geometry: group.Sealed, identity: group.Identity, persist: true); }
     }
 
-    // The simplifier consumes all shape inputs through this call. The contour closure stops here, and the simplifier
-    // closure starts here. Calling another simplification routine upstream makes it part of the contour closure.
+    // The simplifier consumes all shape inputs through these calls. The contour closure stops at this type, and the
+    // simplifier closure starts at every method of it. Calling another simplification routine upstream makes it part of the
+    // contour closure.
     internal static class SimplificationStage {
-        internal static SdfMesh Run(SdfMesh mesh, bool dynamic, bool glass, int instances, bool preserveFeatures, IAllocationObserver? owner, IAllocator? allocator, bool surfaceOnly) {
-            if (!surfaceOnly && !dynamic && !glass && ((instances > 1) || (mesh.TriangleCount >= SdfMeshChunks.WholeTriangles))) {
-                return SdfMeshChunks.Bake(mesh, preserveFeatures, owner, allocator);
-            }
+        // The pieces a static mesh is levelled in apart (SdfMeshChunks.Split), each levelled once (Level) and then joined
+        // (Join); null for a mesh Run simplifies whole.
+        internal static SdfMeshChunks.Pieces? Split(SdfMesh mesh, bool dynamic, bool glass, int instances, IAllocationObserver? owner, IAllocator? allocator, bool surfaceOnly) =>
+            ((!surfaceOnly && !dynamic && !glass && ((instances > 1) || (mesh.TriangleCount >= SdfMeshChunks.WholeTriangles))) ? SdfMeshChunks.Split(allocator: allocator, mesh: mesh, owner: owner) : null);
+        internal static void Level(SdfMeshChunks.Pieces pieces, int part, bool preserveFeatures, IAllocationObserver? owner, IAllocator? allocator) =>
+            pieces.Level(allocator: allocator, owner: owner, part: part, preserveFeatures: preserveFeatures);
+        internal static SdfMesh Join(SdfMeshChunks.Pieces pieces) => pieces.Join();
+        // Simplifies a mesh Split leaves whole.
+        internal static SdfMesh Run(SdfMesh mesh, bool glass, bool preserveFeatures, IAllocationObserver? owner, IAllocator? allocator, bool surfaceOnly) {
             if (glass && !preserveFeatures) {
                 // Glass shades and measures thickness from its base mesh. Fit near-coplanar faces within half the
                 // smallest contour cell and the silhouette budget before merging, so normal noise cannot keep their grid.
@@ -173,7 +181,7 @@ public sealed partial class SdfMeshPathBake {
     // hold no set of (SdfMeshStore.MayHoldSamples, no file read; on a cold store, every lattice) dispatches in this take.
     // Any other is probed on the bake's pool ahead of every queued stage, an answer's place (LoadSamples), which hashes
     // its points; a miss there hands it back to the next take, which dispatches it unprobed. A probe is never a stage
-    // (Schedule), so a group's lead (SdfMeshBakeBacklog.ObserveLead) runs from its admission to its first real stage. An
+    // (Schedule), so a group stays awaiting its stage (SdfMeshBakeBacklog) from its admission to its first real stage. An
     // answered probe never consumes GPU dispatch budget.
     private bool ProbeSamples(Group group, in SdfMeshBakeRequest request, SampleKeys? keys) {
         if (keys is null) { return false; }

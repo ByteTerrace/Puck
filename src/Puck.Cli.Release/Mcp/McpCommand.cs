@@ -74,7 +74,8 @@ public static class McpCommand {
                 Backend = world.Backend,
                 Checkout = world.Checkout,
                 // The World publishes its attachment file in its temporary directory, which must be the one the adapter follows.
-                Environment = new Dictionary<string, string?>(comparer: StringComparer.Ordinal) { ["TEMP"] = world.TemporaryDirectory, ["TMP"] = world.TemporaryDirectory, ["TMPDIR"] = world.TemporaryDirectory },
+                // The driver and profiler variables the start admitted come first, so none can name a temporary directory.
+                Environment = new Dictionary<string, string?>(collection: (world.Environment ?? new Dictionary<string, string>()).Select(selector: static variable => KeyValuePair.Create(key: variable.Key, value: (string?)variable.Value)), comparer: StringComparer.Ordinal) { ["TEMP"] = world.TemporaryDirectory, ["TMP"] = world.TemporaryDirectory, ["TMPDIR"] = world.TemporaryDirectory },
                 Holder = world.Holder,
                 Lane = world.Lane,
                 OwnerDevices = world.OwnerPlay,

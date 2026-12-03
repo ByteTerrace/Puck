@@ -285,7 +285,8 @@ template galleryHall(frame, has) {
       flawPrototype()
     }
 
-    // A floor's light switch, its plate facing +Z in its own frame. A warm indicator is on; a green locator glow
+    // A floor's light switch, its plate on the wall at z 0 and its rocker and indicator standing out toward -Z, the
+    // creation's front, which its placement turns into the room. A warm indicator is on; a green locator glow
     // (findable in the dark) is off.
     for state in hallSwitchStates {
       prototype $"hall-switch-{state.name}" {

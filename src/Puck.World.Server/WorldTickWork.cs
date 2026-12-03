@@ -72,6 +72,10 @@ public static class WorldTickWork {
     /// <summary>Gets the kind counting the spatial neighbourhoods built over a frozen image, one per cell width a query
     /// asked for since the freeze.</summary>
     public static WorkKind PerceptionGrids { get; } = new(name: "world.tick.perception-grids", unit: "count", workClass: WorkClass.Deterministic);
+    /// <summary>Gets the kind counting the work units the perception images spent, the units a decision's perception is
+    /// priced in (<see cref="WorldPerceptionImage.Work"/>): a slot a freeze visited, and each unit a neighbourhood's
+    /// rebuild reported.</summary>
+    public static WorkKind PerceptionWork { get; } = new(name: "world.tick.perception-work", unit: "units", workClass: WorkClass.Deterministic);
     /// <summary>Gets the kind counting the tag-row cells a <c>nearest</c> read walked.</summary>
     public static WorkKind NearestCells { get; } = new(name: "world.tick.nearest-cells", unit: "count", workClass: WorkClass.Deterministic);
     /// <summary>Gets the kind counting the deal templates the placement deal sweep dealt again.</summary>
@@ -142,7 +146,7 @@ public static class WorldTickWork {
             FederatedBatches, FederatedRetimed, FederatedStale, FederatedRestarts, FederatedCarried,
             InputAdmissions, InputAdmissionsStanding, InputAdmissionsSteady, InputRefreshes, InputRefreshesStanding,
             InputSynchronizations, InputSynchronizationsStanding,
-            FactDerives, FactSlots, RegionSweepOverflow, RuleCarriedTicks, RuleSustainedOverrun, ContinuationFolds, ContinuationSlots, ContinuationEncodes, ContinuationBytes, PerceptionFreezes, PerceptionPoints, PerceptionGrids, NearestCells, DealRedeals,
+            FactDerives, FactSlots, RegionSweepOverflow, RuleCarriedTicks, RuleSustainedOverrun, ContinuationFolds, ContinuationSlots, ContinuationEncodes, ContinuationBytes, PerceptionFreezes, PerceptionPoints, PerceptionGrids, PerceptionWork, NearestCells, DealRedeals,
             ContinuationProfiles, ContinuationProfileBytes, ContinuationTailBytes, .. SectionEncodes, .. SectionBytes,
             .. SectionComparedBytes, .. SectionFilteredCompares, .. SectionUnchangedEncodes,
         ],

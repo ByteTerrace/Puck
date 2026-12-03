@@ -281,6 +281,18 @@ public static class SdfIsaHlsl {
         declarations.Real(name: "SDF_GLYPH_THICKEN_CELLS", value: SdfProgramBuilder.GlyphThickenCells);
         declarations.Real(name: "SDF_GLYPH_HOLD_CELLS", value: SdfProgramBuilder.GlyphHoldCells);
         declarations.Real(name: "SDF_GLYPH_WIDEN_SHARE", value: SdfProgramBuilder.GlyphWidenShare);
+        declarations.Section(title: "The mesh bake's lattice record (SdfMeshBakeLattice, which tables every word): its rows, the world lattice's selection word, and the mode word's fields.");
+        declarations.Count(name: "SDF_MESH_BAKE_LATTICE_ROWS", value: SdfMeshBakeLattice.Rows);
+        declarations.Bits(name: "SDF_MESH_BAKE_WORLD_SELECTION", value: SdfMeshBakeLattice.WorldSelection);
+        declarations.Bits(name: "SDF_MESH_BAKE_MODE_MASK", value: SdfMeshBakeLattice.ModeMask);
+        declarations.Count(name: "SDF_MESH_BAKE_MODE_GRID", value: SdfMeshBakeLattice.ModeGrid);
+        declarations.Count(name: "SDF_MESH_BAKE_MODE_BLOCKS", value: SdfMeshBakeLattice.ModeBlocks);
+        declarations.Count(name: "SDF_MESH_BAKE_MODE_POINTS", value: SdfMeshBakeLattice.ModePoints);
+        declarations.Count(name: "SDF_MESH_BAKE_MODE_GRADIENTS", value: SdfMeshBakeLattice.ModeGradients);
+        declarations.Count(name: "SDF_MESH_BAKE_PLANE_SHIFT", value: SdfMeshBakeLattice.PlaneShift);
+        declarations.Bits(name: "SDF_MESH_BAKE_PLANE_MASK", value: SdfMeshBakeLattice.PlaneMask);
+        declarations.Bits(name: "SDF_MESH_BAKE_SEARCH_FLAG", value: SdfMeshBakeLattice.SearchFlag);
+        declarations.Count(name: "SDF_MESH_BAKE_RUN_SHIFT", value: SdfMeshBakeLattice.RunShift);
         declarations.Section(title: "The integer hash (Pcg3dLatticeNoise): PCG3D's LCG step, the stream decorrelators, and the 3D value noise's seed streams.");
         declarations.Bits(name: "SDF_PCG_MULTIPLIER", value: Pcg3dLatticeNoise.PcgMultiplier);
         declarations.Bits(name: "SDF_PCG_INCREMENT", value: Pcg3dLatticeNoise.PcgIncrement);

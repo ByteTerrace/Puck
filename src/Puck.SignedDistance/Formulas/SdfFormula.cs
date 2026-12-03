@@ -27,6 +27,8 @@ internal enum SdfFormulaOp {
     ScaledRatio, Power, FiniteOr, Ellipse2D, Equal, Less, LessEqual, Greater, GreaterEqual, And, Select, Call,
     Round, Floor, MultiplyComponents, DivideComponents, RotateInverse, Smoothstep, Fbm3, CellDistance, Sqrt, Detach,
     SweepSearch, Sin, Cos, Exp2, Component, WithComponent,
+    // The machine reader's conditions (SdfFormulaMachine): either, not, and whether a float is finite.
+    Or, Not, Finite,
 }
 
 // An operand a catalogue formula reads from its instruction: the C# argument (a CompiledInstruction lane) and the
@@ -66,9 +68,12 @@ internal readonly record struct SdfValue<T>(SdfFormulaNode Node) : ISdfFormulaVa
     public static SdfValue<SdfCondition> operator >=(SdfValue<T> a, SdfValue<T> b) => SdfValue<SdfCondition>.Of(SdfFormulaOp.GreaterEqual, a, b);
     // Conditions only.
     public static SdfValue<T> operator &(SdfValue<T> a, SdfValue<T> b) => Of(SdfFormulaOp.And, a, b);
+    // Conditions only, and only in a machine (SdfFormulaMachine): the field's readers have no lowering of either.
+    public static SdfValue<T> operator |(SdfValue<T> a, SdfValue<T> b) => Of(SdfFormulaOp.Or, a, b);
+    public static SdfValue<T> operator !(SdfValue<T> value) => Of(SdfFormulaOp.Not, value);
 }
 
-internal class SdfFormula {
+internal partial class SdfFormula {
     // The Q48.16 grid both readers' literals round to: C# takes the nearest raw (ties to even, as FixedQ4816.FromDouble
     // rounds), HLSL the nearest float to the same decimal.
     private const double FixedScale = 65536.0;
@@ -90,7 +95,7 @@ internal class SdfFormula {
 
     private string NameIn(bool shader) => shader ? Name : char.ToUpperInvariant(Name[0]) + Name.Substring(1);
 
-    private static SdfValue<T> Reference<T>(string name) where T : struct, ISdfFormulaType =>
+    internal static SdfValue<T> Reference<T>(string name) where T : struct, ISdfFormulaType =>
         new(new SdfFormulaNode(SdfFormulaOp.Name, SdfValue<T>.Kind, name, []));
 
     // A catalogue formula's input, bound to an instruction operand.
@@ -333,7 +338,8 @@ internal class SdfFormula {
         SdfFormulaOp.Name => names.TryGetValue(node.Text, out var active) && active,
         // A detached value is read as a constant: its derivative is taken as zero (SdfFieldFormulas.Detach).
         SdfFormulaOp.Literal or SdfFormulaOp.Constant or SdfFormulaOp.Round or SdfFormulaOp.Floor or SdfFormulaOp.Detach => false,
-        SdfFormulaOp.Equal or SdfFormulaOp.Less or SdfFormulaOp.LessEqual or SdfFormulaOp.Greater or SdfFormulaOp.GreaterEqual or SdfFormulaOp.And => false,
+        SdfFormulaOp.Equal or SdfFormulaOp.Less or SdfFormulaOp.LessEqual or SdfFormulaOp.Greater or SdfFormulaOp.GreaterEqual or SdfFormulaOp.And
+            or SdfFormulaOp.Or or SdfFormulaOp.Not or SdfFormulaOp.Finite => false,
         // The call's arguments are named by the callee's parameters, which are the same on both targets.
         SdfFormulaOp.Call => node.Function!.ResultActive(mask: node.Inputs.Select(input => Active(input, names)).ToArray(), shader: true),
         _ => node.Inputs.Any(input => Active(input, names)),
@@ -729,7 +735,7 @@ internal class SdfFormula {
     private static string Call(string name, IEnumerable<string> arguments) => name + "(" + string.Join(", ", arguments) + ")";
 
     private static string TypeName(SdfFormulaType type, bool shader) => type switch {
-        SdfFormulaType.Scalar => shader ? "float" : "FixedQ4816",
+        SdfFormulaType.Scalar => (shader || Single) ? "float" : "FixedQ4816",
         SdfFormulaType.Vector2 => shader ? "float2" : "FixedVector2",
         SdfFormulaType.Vector3 => shader ? "float3" : "FixedVector3",
         SdfFormulaType.Condition => Widening ? "WideMask" : "bool",
@@ -740,13 +746,16 @@ internal class SdfFormula {
 
     // inputs renders each operand; by default the same reader's text, the dual reader's plain values otherwise.
     private static string Render(SdfFormulaNode node, bool shader, Func<SdfFormulaNode, string>? inputs = null) {
+        if (Single && !SingleOps.Contains(node.Op)) { throw new InvalidOperationException($"Formula operation {node.Op} has no single-precision lowering."); }
         var operand = inputs ?? (input => Render(input, shader));
         string At(int index) => operand(node.Inputs[index]);
         string Binary(string op) => $"({At(0)} {op} {At(1)})";
         string Arguments() => string.Join(", ", node.Inputs.Select(operand));
-        // A scalar or vector intrinsic: HLSL's lower-case overload, or the C# carrier's static method of that name.
+        // A scalar or vector intrinsic: HLSL's lower-case overload, MathF's for a single-precision C# scalar, or the C#
+        // carrier's static method of that name.
         string Math(string name) => shader
             ? $"{name.ToLowerInvariant()}({Arguments()})"
+            : Single ? $"MathF.{name}({Arguments()})"
             : $"{TypeName(node.Inputs[0].Type, shader: false)}.{name}({Arguments()})";
         string Member(string name) => At(0) + "." + (shader ? name.ToLowerInvariant() : name);
         return node.Op switch {
@@ -765,7 +774,9 @@ internal class SdfFormula {
             SdfFormulaOp.Abs => Math("Abs"),
             SdfFormulaOp.Min => Math("Min"),
             SdfFormulaOp.Max => Math("Max"),
-            SdfFormulaOp.Clamp => Math("Clamp"),
+            // A single-precision clamp is HLSL's min(max(x, low), high), which never throws on crossed bounds as
+            // MathF.Clamp would.
+            SdfFormulaOp.Clamp => (Single && !shader) ? $"MathF.Min(MathF.Max({At(0)}, {At(1)}), {At(2)})" : Math("Clamp"),
             SdfFormulaOp.Lerp => Math("Lerp"),
             SdfFormulaOp.Dot => Math("Dot"),
             SdfFormulaOp.Length => shader ? $"length({At(0)})" : Member("Length"),
@@ -831,6 +842,12 @@ internal class SdfFormula {
             SdfFormulaOp.Greater => Binary(">"),
             SdfFormulaOp.GreaterEqual => Binary(">="),
             SdfFormulaOp.And => Binary(Widening ? "&" : "&&"),
+            SdfFormulaOp.Or => Binary("||"),
+            SdfFormulaOp.Not => $"(!{At(0)})",
+            // The shader tests the exponent's bits, which no fast-math setting folds away; a fixed carrier is always finite.
+            SdfFormulaOp.Finite => shader
+                ? $"((asuint({At(0)}) & 0x7F800000u) != 0x7F800000u)"
+                : Single ? $"float.IsFinite({At(0)})" : "true",
             SdfFormulaOp.Select => Widening ? $"Wide.Select({At(0)}, {At(1)}, {At(2)})" : $"({At(0)} ? {At(1)} : {At(2)})",
             SdfFormulaOp.Call => Call(node.Function!.NameIn(shader), node.Inputs.Select(operand)
                 .Concat(!shader && !Widening && node.Function!.UsesPower ? ["ref powerWork"] : [])),
@@ -839,6 +856,12 @@ internal class SdfFormula {
     }
 
     private static string RenderLiteral(double value, bool shader) {
+        if (Single) {
+            // Both readers parse the same single's shortest round-trip text, so a literal is one float on both.
+            var single = ((float)value).ToString("R", CultureInfo.InvariantCulture);
+            var real = (single.IndexOf('.') >= 0 || single.IndexOf('E') >= 0) ? single : single + ".0";
+            return shader ? real : real + "f";
+        }
         if (shader) {
             var text = value.ToString("R", CultureInfo.InvariantCulture);
             return (text.IndexOf('.') >= 0 || text.IndexOf('E') >= 0) ? text : text + ".0";

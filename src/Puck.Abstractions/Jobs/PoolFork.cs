@@ -11,9 +11,52 @@ namespace Puck.Abstractions.Jobs;
 /// </summary>
 public static class PoolFork {
     /// <summary>Gets whether the runtime's thread pool holds work queued and not yet started: a fork opened now would
-    /// most likely run on its caller alone, so work that only pays when other threads help (a speculation the caller
-    /// then checks) is better run serially.</summary>
+    /// most likely run on its caller alone, so work that only pays when other threads help is better run serially.</summary>
     public static bool Saturated => (ThreadPool.PendingWorkItemCount > 0);
+    /// <summary>Gets a test of whether the runtime's thread pool holds no work queued (<see cref="Saturated"/>'s
+    /// negation), the default a forking caller asks before letting other threads help, where no pool of its own says
+    /// better whether processors stand idle.</summary>
+    public static Func<bool> Idle { get; } = static () => !Saturated;
+
+    /// <summary>Returns how a list of independent items is cut into contiguous runs: about four a processor, so a thread
+    /// that finishes early takes another, and none shorter than <paramref name="least"/>, so a short list is one run.</summary>
+    /// <param name="count">The item count; zero or less needs no partition.</param>
+    /// <param name="least">The fewest items a run holds; at least one is used.</param>
+    /// <returns>The partition count, and the items each holds, the last holding the rest.</returns>
+    public static (int Partitions, int Run) Runs(int count, int least) {
+        var share = (4L * Environment.ProcessorCount);
+        var run = (int)Math.Max(val1: Math.Max(val1: 1L, val2: least), val2: ((count + share - 1L) / share));
+
+        return (((count <= 0) ? 0 : (int)((count + (run - 1L)) / run)), run);
+    }
+    /// <summary>Returns the helpers a fork of <paramref name="partitions"/> asks for: none where it holds one partition or
+    /// <paramref name="idle"/> answers that no processor stands idle, else one fewer than the processors.</summary>
+    /// <param name="partitions">The fork's partition count.</param>
+    /// <param name="idle">Whether other threads would help now, or <see langword="null"/> for <see cref="Idle"/>; asked
+    /// once, and only for more than one partition.</param>
+    /// <returns>The helpers argument of <see cref="Run(IJobPartitions, int, int)"/>.</returns>
+    public static int Helpers(int partitions, Func<bool>? idle) => (((partitions > 1) && (idle ?? Idle)()) ? -1 : 0);
+    /// <summary>Runs <paramref name="body"/> over the items from zero below <paramref name="count"/>, one contiguous run a
+    /// partition (<see cref="Runs"/>), with helpers only while <paramref name="idle"/> allows (<see cref="Helpers"/>).</summary>
+    /// <param name="count">The item count.</param>
+    /// <param name="least">The fewest items a run holds.</param>
+    /// <param name="idle">Whether other threads would help now, or <see langword="null"/> for <see cref="Idle"/>.</param>
+    /// <param name="body">The work of one run, given its partition, its first item and one past its last.</param>
+    /// <returns>The partition count, from which a caller joins what each partition kept, in partition order.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="body"/> is <see langword="null"/>.</exception>
+    public static int RunRanges(int count, int least, Func<bool>? idle, Action<int, int, int> body) {
+        ArgumentNullException.ThrowIfNull(argument: body);
+
+        var (partitions, run) = Runs(count: count, least: least);
+
+        Run(helpers: Helpers(idle: idle, partitions: partitions), partitions: partitions, body: partition => {
+            var start = (partition * run);
+
+            body(partition, start, (int)Math.Min(val1: count, val2: ((long)start + run)));
+        });
+
+        return partitions;
+    }
 
     /// <summary>Runs every partition of <paramref name="body"/> and returns once all have finished; the calling thread
     /// runs partitions too, and waits on an event, never spinning, for those other threads hold.</summary>
@@ -57,8 +100,7 @@ public static class PoolFork {
         private readonly Lock m_failureGate = new();
         private int m_next;
         private int m_done;
-        private int m_failedPartition = int.MaxValue;
-        private Exception? m_failure;
+        private PartitionFailure m_failure;
 
         public void Execute() => Take();
 
@@ -68,9 +110,7 @@ public static class PoolFork {
                 try {
                     body.Run(partition: partition);
                 } catch (Exception exception) {
-                    lock (m_failureGate) {
-                        if (partition < m_failedPartition) { (m_failedPartition, m_failure) = (partition, exception); }
-                    }
+                    lock (m_failureGate) { m_failure.Record(error: exception, partition: partition); }
                 }
                 if (Interlocked.Increment(location: ref m_done) == count) { m_finished.Set(); }
             }
@@ -81,7 +121,7 @@ public static class PoolFork {
         // handle holds no kernel object.
         public void Join() {
             if (Volatile.Read(location: ref m_done) < count) { m_finished.Wait(); }
-            if (m_failure is { } failure) { System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(source: failure); }
+            m_failure.Rethrow();
         }
     }
 }

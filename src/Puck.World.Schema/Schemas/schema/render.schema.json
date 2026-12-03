@@ -866,7 +866,7 @@
                 "type": "integer"
               },
               "host": {
-                "description": "Picoseconds per unit of the passes a host runs beside the rules (flock affinities, decision perception).",
+                "description": "Picoseconds per unit of the host\u0027s own passes beside the rules that run no program (Units): a slot a decision\u0027s perception image visits as it freezes, and each unit its neighbourhood\u0027s rebuild spends keying, sorting and grouping points. Measured by puck bench rules\u0027 host leg. A host pass that evaluates a program (a flock affinity) runs on the rule evaluator and is priced at Binding and Check.",
                 "type": "integer"
               },
               "growth": {

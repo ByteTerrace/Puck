@@ -1,7 +1,7 @@
 // Level 1's toybox: twelve Humble Gaming Deck stations on both galleries, facing the nave across its void, each screen
 // a hosted deck running one of the world's shipped deck programs, so a player on any other level looks across into
-// live game screens. A deck runs while someone stands within `toyboxAttention` of its screen, on the side it faces, or
-// plays it, and stands suspended otherwise (its machine's `attention`), so the floor costs no emulation while nobody is
+// live game screens. A deck runs while someone inside the building stands within `toyboxAttention` of its screen, on the
+// side it faces, or plays it, and stands suspended otherwise (its machine's `attention`), so the floor costs no emulation while nobody is
 // near enough to see its pictures move. A module library: `galleryToybox(frame, home)` hosts the decks in the frame the
 // building stands in, and building.puck expands it on a floor that enables `toybox`; `home` is the path from the
 // document that expands it to this folder, since a machine's content paths resolve beside that document.
@@ -29,6 +29,7 @@ import "../../standard/occlusion"
 import "../../standard/machines"
 import "layout"
 import "look"
+import "regions"
 import "../../standard/frame"
 
 // The deck library: the shipped deck programs, then the owner's local deck folder (`roms/hgd`, absent in a clean
@@ -41,13 +42,16 @@ function toyboxLibrary(home) = [$"{home}../cartridges/deck", $"{home}../../../ro
 // any title of the library by hand (`machine.content toybox-cabinet-south-3`, `machine.swap …`, gallery.md's "The
 // toybox").
 //
-// How far a deck's attention reaches, in the building's metres from its screen: across the nave to the facing gallery
-// and its aisle and well along its own side, so every picture a player can make out is running, and a deck at the far
-// end of the hall resumes, from the frame it stood on, as the player walks toward it. A body more than `toyboxBehind`
-// behind a screen's face does not attend it: the stations stand with their backs to the outer walls, so that is a body
-// outside the building, which sees no picture of that gallery. Both take the frame's scale.
+// Who attends a deck. Only a body inside the building's walls (regions.puck's `galleryInteriorPlace`, on any storey,
+// since every storey looks across the nave's void at the galleries): a body outside, on a forecourt or the grounds,
+// sees no picture through the walls at any distance. The roof terrace lies inside the place's box. Inside, a body attends a deck within `toyboxAttention` of its
+// screen, in the building's metres: across the nave to the facing gallery and its aisle and well along its own side, so
+// every picture a player can make out is running, and a deck at the far end of the hall resumes, from the frame it stood
+// on, as the player walks toward it. A body more than `toyboxBehind` behind a screen's face, with the station's back to
+// the outer wall, does not attend it. Both distances take the frame's scale, as the place does.
 let toyboxAttention = 60
 let toyboxBehind = 2
+let toyboxAttendedFrom = galleryPlaceRegion(galleryInteriorPlace.id)
 
 template galleryToybox(frame, home = "") {
 
@@ -139,7 +143,7 @@ template galleryToybox(frame, home = "") {
     contentFolders: toyboxLibrary(home)
     preferFolderDefault: true
     contentBy { state: toyboxTitle, key: s.id, wrapFrom: toyboxLocalFirst }
-    attention { within: frameLength(frame, toyboxAttention), behind: frameLength(frame, toyboxBehind) }
+    attention { within: frameLength(frame, toyboxAttention), behind: frameLength(frame, toyboxBehind), region: toyboxAttendedFrom }
   }))
 
   // Each station's picture stands in its frame (a cabinet's bezel, a television's), upright in a television's and leaning

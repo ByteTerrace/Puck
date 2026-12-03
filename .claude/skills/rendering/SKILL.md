@@ -74,7 +74,8 @@ in a view.
 The mesh bake's kernels are no pass of a view: they run as the residency's
 background GPU work (`SdfGpuWork`, `SdfMeshBakeGpuWork`), and
 `world.gpu-timing` does not see them; the bake's done line carries their
-`gpu-work=[…]` counts.
+`gpu-work=[…]` counts and each kernel's own time, rows and work in
+`kernels=[…]`.
 
 The contract most often missed: AO and soft shadows are estimated in the
 surface pass (`passes/sdf-surface-stage.hlsli`) and only filtered in `views`, so

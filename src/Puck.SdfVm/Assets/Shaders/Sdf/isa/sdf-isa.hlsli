@@ -209,6 +209,19 @@
 #define SDF_GLYPH_HOLD_CELLS    2.0
 #define SDF_GLYPH_WIDEN_SHARE   0.9
 
+// The mesh bake's lattice record (SdfMeshBakeLattice, which tables every word): its rows, the world lattice's selection word, and the mode word's fields.
+#define SDF_MESH_BAKE_LATTICE_ROWS    5u
+#define SDF_MESH_BAKE_WORLD_SELECTION 0x80000000u
+#define SDF_MESH_BAKE_MODE_MASK       0x00000003u
+#define SDF_MESH_BAKE_MODE_GRID       0u
+#define SDF_MESH_BAKE_MODE_BLOCKS     1u
+#define SDF_MESH_BAKE_MODE_POINTS     2u
+#define SDF_MESH_BAKE_MODE_GRADIENTS  3u
+#define SDF_MESH_BAKE_PLANE_SHIFT     2u
+#define SDF_MESH_BAKE_PLANE_MASK      0x00003FFFu
+#define SDF_MESH_BAKE_SEARCH_FLAG     0x00000001u
+#define SDF_MESH_BAKE_RUN_SHIFT       16u
+
 // The integer hash (Pcg3dLatticeNoise): PCG3D's LCG step, the stream decorrelators, and the 3D value noise's seed streams.
 #define SDF_PCG_MULTIPLIER      0x0019660Du
 #define SDF_PCG_INCREMENT       0x3C6EF35Fu

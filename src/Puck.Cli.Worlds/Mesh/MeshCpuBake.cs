@@ -24,7 +24,8 @@ public readonly record struct MeshCpuTaps(long Samples, long Tapped, long Widene
 /// Bakes a world's groups offline, with no device: the baked-mesh path's own bake (<see cref="SdfMeshPathBake"/>) takes
 /// its lattices as a World's background GPU work would, and each is answered on the CPU through the group's field
 /// (<see cref="SdfMeshAudit.Field"/>, read by <see cref="SdfFieldEvaluator"/>) as the bake kernels
-/// (<c>sdf-mesh-bake.comp.hlsl</c>, <c>sdf-mesh-bake-gradient.comp.hlsl</c>) answer it on the GPU: a value, a material and
+/// (<c>sdf-mesh-bake.comp.hlsl</c>, <c>sdf-mesh-bake-gradient.comp.hlsl</c>, <c>sdf-mesh-bake-surface.comp.hlsl</c>) answer
+/// it on the GPU: a value, a material and
 /// a gradient a sample, the gradient exact from one forward-mode walk wherever that walk covers the sample and from
 /// tetrahedral taps elsewhere (<see cref="SdfMeshCpuField"/>). A group not selected is outside the bake's selection
 /// (<see cref="SdfMeshPathBake.Selection"/>) and bakes nothing, so a selected group sharing its geometry bakes it itself.
@@ -149,6 +150,13 @@ public static class MeshCpuBake {
 
             first += lattice.OutputBytes;
             if (!fields.TryGetValue(key: lattice.Selector, value: out var program)) {
+                if (lattice.Searches) {
+                    _ = lattice.Search(output: bytes.AsSpan(start, lattice.OutputBytes), probe: static (points, values, gradients, tapped) => {
+                        values.Fill(value: Empty);
+                        gradients.Clear();
+                    });
+                    continue;
+                }
                 for (var local = 0; local < lattice.Samples; local++) {
                     lattice.WriteSample(bytes.AsSpan(start, lattice.OutputBytes), local, Empty, 0, default);
                 }

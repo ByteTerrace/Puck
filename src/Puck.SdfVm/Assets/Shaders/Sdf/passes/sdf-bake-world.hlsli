@@ -10,9 +10,8 @@
 #include "../field/sdf-vm.hlsli"
 #include "../frame/sdf-work.hlsli"
 
-// The rows each lattice takes in the pass block's meshBakeLattices. KEEP IN SYNC with SdfWorldPackage.MeshBakeLatticeRows
-// and SdfMeshBakeBlock.Write.
-#define SDF_MESH_BAKE_LATTICE_ROWS 5u
+// Each lattice of the pass block's meshBakeLattices takes SDF_MESH_BAKE_LATTICE_ROWS rows, whose words SdfMeshBakeLattice
+// tables and SdfMeshBakeBlock.WriteLattice writes; the record's shared constants are generated (isa/sdf-isa.hlsli).
 
 // Where a bake lattice's instance mask starts: its mask words, then their summary words, one lattice after another.
 uint worldInstanceMaskBase(uint lattice) {
