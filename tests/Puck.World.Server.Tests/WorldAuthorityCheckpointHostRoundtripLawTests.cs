@@ -408,7 +408,7 @@ public sealed class WorldAuthorityCheckpointHostRoundtripLawTests {
             stateRoot: new WorldStateRoot(path: stateRoot.RootPath)
         );
 
-        host.Admit(row: boot.Instance);
+        host.AdmitBoot(row: boot.Instance);
 
         var document = Fixtures.BuildDocument() with {
             PopulationRaw = Fixtures.BuildDocument().Population with {
@@ -495,7 +495,7 @@ public sealed class WorldAuthorityCheckpointHostRoundtripLawTests {
 
         using var restoredBoot = HostRow.Build(name: WorldInstanceHost.BootInstanceName);
 
-        restoredHost.Admit(row: restoredBoot.Instance);
+        restoredHost.AdmitBoot(row: restoredBoot.Instance);
         Assert.True(condition: restoredHost.TryRetire(name: "row-a", reason: out stopReason), userMessage: stopReason);
         Assert.True(condition: restoredHost.TryStart(instance: out var thirdA, name: "row-a", path: documentPath, reason: out startReason), userMessage: startReason);
         Assert.Equal(expected: "row-a~2", actual: thirdA!.Server.AuthorityIdentity);

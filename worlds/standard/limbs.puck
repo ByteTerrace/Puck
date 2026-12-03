@@ -108,7 +108,10 @@ template limbKnot(label, a, b, c, at, side, width, size, material, depth = 0.35)
 
 // The widths of `count` boards laid side by side across `span` metres `gap` apart, no two runs alike: each board's share
 // wanders between 0.7 and 1.3 of the mean by a Weyl sequence from `salt`, and the shares are scaled to fill the span.
-function plankShares(count, salt) = map(range(0, count), j => (0.7 + (0.6 * weylShare(((salt + j) + 1), 0.7548776662))))
+function plankShares(count, salt) = map(
+  range(0, count),
+  j => (0.7 + (0.6 * weylShare(((salt + j) + 1), weylRatios.plastic)))
+)
 function plankWidths(span, count, gap, salt) = map(
   plankShares(count, salt),
   s => ((s * (span - (gap * (count - 1)))) / sum(plankShares(count, salt)))
@@ -294,7 +297,7 @@ template deckedLimb(label, a, b, c, width, thickness, material, segments = 8, ov
     let half = ((width[0] + ((width[1] - width[0]) * ((i + 0.5) / segments))) / 2)
     for j in range(0, count) {
       let mid = ((p0 - (along * back)) + (along * (starts[j] + (widths[j] / 2))))
-      let shift = ((weylShare(((i * 7) + j), 0.5698402910) - 0.5) * (2 * ragged))
+      let shift = ((weylShare(((i * 7) + j), weylRatios.plasticSquared) - 0.5) * (2 * ragged))
       shape Box $"{label}-{i}-{j}" {
         material: material
         position: ((mid + rotatePoint(turn, [0, (0 - (thickness / 2)), shift])) * [-1, 1, -1])

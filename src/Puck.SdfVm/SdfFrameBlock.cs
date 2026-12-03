@@ -62,7 +62,6 @@ public static partial class SdfFrameBlock {
     private static readonly int ScreenReflections = Offset(member: SdfWorldPackage.ScreenReflections);
     private static readonly int ReflectionSteps = Offset(member: SdfWorldPackage.ReflectionSteps);
     private static readonly int ScreenWindows = Offset(member: SdfWorldPackage.ScreenWindows);
-    private static readonly int DisableScreenLights = Offset(member: SdfWorldPackage.DisableScreenLights);
     private static readonly int DisableSoftShadows = Offset(member: SdfWorldPackage.DisableSoftShadows);
     private static readonly int FarDistance = Offset(member: SdfWorldPackage.FarDistance);
     private static readonly int FrustumOffset = Offset(member: SdfWorldPackage.FrustumOffset);
@@ -405,7 +404,6 @@ public static partial class SdfFrameBlock {
         WriteUInt32(block: block, offset: (SurfaceQuality + (2 * sizeof(uint))), value: (((uint)surface.ShadowFilterTaps) | (((uint)surface.GlassFrostTaps) << 8)));
         WriteSingle(block: block, offset: (SurfaceQuality + (3 * sizeof(uint))), value: surface.ShadowContactTexels);
         WriteVector4(block: block, offset: ScreenStandby, value: frame.Settings.ScreenStandby);
-        WriteFlag(block: block, offset: DisableScreenLights, value: frame.DisableScreenLights);
         WriteFlag(block: block, offset: GeometryOnly, value: quality.GeometryOnly);
         WriteSingle(block: block, offset: ScreenFidelity, value: Math.Clamp(max: 1f, min: 0f, value: snapshot.ScreenFidelity));
         WriteVector3(block: block, offset: StampFade, value: new System.Numerics.Vector3(x: snapshot.StampFade.FirstSlot, y: snapshot.StampFade.SlotCount, z: snapshot.StampFade.Opacity));

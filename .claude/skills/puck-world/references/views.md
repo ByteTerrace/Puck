@@ -225,7 +225,12 @@ For each fixed tick:
 3. Standard `player.move.strafe` preserves heading, and the kit disables
    movement-facing attitude snap, so lateral left-stick input is a true strafe.
    It resolves against live look yaw every tick, so forward travel turns with
-   the right stick; `player.move` remains the latched movement-facing alternative.
+   the right stick; `player.move` remains the movement-facing alternative. A
+   typed pair on any of the four stick verbs (`player.move`, `player.move.strafe`,
+   `player.look`, `player.look.steer`) is held on the seat's lane
+   (`InputRouter.Sustain`, the path a typed pointer ray is held on) until the same
+   verb is typed `0 0`, so a scripted 3 m walk is `player.move 0 1`, a
+   `world.wait`, then `player.move 0 0`.
 4. `player.look.steer` writes camera yaw to `FaceX`/`FaceZ` after movement
    composition, turning an upright body while vertical input remains camera
    pitch; `player.look` remains camera-only free orbit.

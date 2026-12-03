@@ -68,6 +68,18 @@ public sealed class WorldWaitSettlingLawTests {
             clock: Clock
         );
     }
+    // A refusal names the engine's reason, then what stands in the process's door (HostWaits, process-global, so other
+    // tests running beside this one may be holding a wait there). Pins the text around that one slot and requires the
+    // slot to be empty or the door's own clause.
+    private static void AssertRefusal((string Line, bool IsError, string Output) answer, string line, string before, string after) {
+        Assert.Equal(expected: (line, true), actual: (answer.Line, answer.IsError));
+        Assert.StartsWith(expectedStartString: before, actualString: answer.Output, comparisonType: StringComparison.Ordinal);
+        Assert.EndsWith(expectedEndString: after, actualString: answer.Output, comparisonType: StringComparison.Ordinal);
+
+        var door = answer.Output[before.Length..^after.Length];
+
+        Assert.True(condition: ((door.Length == 0) || door.StartsWith(value: "; waiting in the door: ", comparisonType: StringComparison.Ordinal)), userMessage: $"unexpected text after the engine's reason: '{door}'");
+    }
 
     [Fact]
     public void ATickWaitAnswersAtItsReleaseTickWithNoLineBehindIt() {
@@ -186,12 +198,10 @@ public sealed class WorldWaitSettlingLawTests {
         console.Clock.Advance(by: TimeSpan.FromSeconds(seconds: 5));
         console.Source.Collect();
 
-        Assert.Equal(
-            actual: console.Answered,
-            expected: [
-                ("world.wait ready 600", true, "[engine: not ready when this call's answer was due, so world.wait released: the pipeline set is building]"),
-                ("probe", false, "[probe]"),
-            ]
+        Assert.Collection(
+            console.Answered,
+            refused => AssertRefusal(answer: refused, line: "world.wait ready 600", before: "[engine: not ready when this call's answer was due, so world.wait released: the pipeline set is building", after: "]"),
+            probe => Assert.Equal(expected: ("probe", false, "[probe]"), actual: probe)
         );
     }
     // THE LAW (C0.4): a wait that releases before its condition holds names what stands, never the bare timeout: while a
@@ -212,13 +222,11 @@ public sealed class WorldWaitSettlingLawTests {
             console.Source.Collect();
         }
 
-        Assert.Equal(
-            actual: console.Answered,
-            expected: [
-                ("world.wait ready 5", true, $"[engine: not ready when this call's answer was due, so world.wait released: {Build}]"),
-                ("world.wait captures 5", true, $"[captures: not settled when this call's answer was due, so world.wait released: {Build}]"),
-                ("world.wait 2", true, $"[world.wait: this call's answer was due at tick 0, before release tick 2, so the session stopped waiting; standing: {Build} — wait in shorter steps or give the call a longer deadline]"),
-            ]
+        Assert.Collection(
+            console.Answered,
+            ready => AssertRefusal(answer: ready, line: "world.wait ready 5", before: $"[engine: not ready when this call's answer was due, so world.wait released: {Build}", after: "]"),
+            captures => AssertRefusal(answer: captures, line: "world.wait captures 5", before: $"[captures: not settled when this call's answer was due, so world.wait released: {Build}", after: "]"),
+            tick => AssertRefusal(answer: tick, line: "world.wait 2", before: $"[world.wait: this call's answer was due at tick 0, before release tick 2, so the session stopped waiting; standing: {Build}", after: " — wait in shorter steps or give the call a longer deadline]")
         );
     }
 }

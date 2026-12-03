@@ -598,11 +598,12 @@ public sealed partial class SdfWorldTables {
     }
     // Judges a publication of the screens' emission: each scope that shades is lit by each screen the publication changed
     // (one bit a screen) whose light reaches what the scope's cull keeps. A publication lands after the frame's staging, and
-    // every scope it lights moves, however often the staging met it.
+    // every scope it lights moves, however often the staging met it. An opening lights no view directly (OpeningLights), so
+    // its emission lights no scope.
     internal void NoteEmission(UInt128 screens) {
         if ((screens == UInt128.Zero) || (m_motionScopes.Count == 0)) { return; }
-        foreach (var screen in BitWords.Members(mask: (screens & m_screenResident))) {
-            var box = EmissionBoxOf(screen: screen);
+        foreach (var screen in BitWords.Members(mask: ((screens & m_screenResident) & ~m_screenOpenings))) {
+            SdfMeshBox? box = EmissionBoxOf(screen: screen);
 
             foreach (var scope in m_motionScopes) {
                 if ((scope.Reader != SdfMotionReader.Caster) && scope.Shows(box: in box, isGlass: true)) {
@@ -613,11 +614,9 @@ public sealed partial class SdfWorldTables {
         }
     }
     // The box a screen's light reaches: the half of its range's sphere in front of its face, whose center the light rides
-    // (sdfLightNext's screen half), or null for a range no box bounds (an opening's).
-    private SdfMeshBox? EmissionBoxOf(int screen) {
+    // (sdfLightNext's screen half).
+    private SdfMeshBox EmissionBoxOf(int screen) {
         var reach = m_screenReach[screen];
-
-        if (!float.IsFinite(f: reach)) { return null; }
         var (origin, right, up, _) = ScreenFrameOf(screen: screen);
         var facing = Vector3.Normalize(value: Vector3.Cross(vector1: right, vector2: up));
 

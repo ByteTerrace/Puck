@@ -181,12 +181,13 @@ template citizenSchedule(people, phases, clock, groups = 12, groupDayFraction = 
 
   for (phase, i) in phases {
     let code = (phase.anchor == "home") ? 1 : ((phase.anchor == "work") ? 2 : 3)
-    // A group's own time of day: the clock less the group's shift.
+    // A group's own time of day: the clock less the group's shift. The local takes the module's prefix, since a local
+    // shadows a row of its name and the clock row is the author's (a world's `day`).
     if phase.from < phase.to {
       rule $"citizen-phase-{i}" {
         forEach: citizenGroupShift
-        local day = clock - citizenGroupShift[$each]
-        when day >= (phase.from / 24) and day < (phase.to / 24)
+        local citizenTime = clock - citizenGroupShift[$each]
+        when citizenTime >= (phase.from / 24) and citizenTime < (phase.to / 24)
         mode: Edge
         citizenGroupAnchor[$each] = code
       }
@@ -194,8 +195,8 @@ template citizenSchedule(people, phases, clock, groups = 12, groupDayFraction = 
     if phase.from > phase.to {
       rule $"citizen-phase-{i}" {
         forEach: citizenGroupShift
-        local day = clock - citizenGroupShift[$each]
-        when day >= (phase.from / 24) or day < (phase.to / 24)
+        local citizenTime = clock - citizenGroupShift[$each]
+        when citizenTime >= (phase.from / 24) or citizenTime < (phase.to / 24)
         mode: Edge
         citizenGroupAnchor[$each] = code
       }

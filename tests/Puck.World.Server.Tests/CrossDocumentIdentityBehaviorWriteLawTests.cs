@@ -28,19 +28,20 @@ public sealed class CrossDocumentIdentityBehaviorWriteLawTests {
         Exclusive: false,
         WriteMask: DocumentWriteMask.All
     );
-    private static WorldDefinition Document() => Fixtures.BuildDocument() with {
+    // The recipient's own document: its rows and the grants a write into them is judged by.
+    private static WorldDefinition IdentityDocument() => Fixtures.BuildDocument() with {
+        Identity = new WorldIdentityDefinition(Id: SafeName.Parse(candidate: "recipient"), Name: "recipient", Color: "#336699",
+            MoveSpeedState: CellName.Parse(candidate: "move"), TurnSpeedState: CellName.Parse(candidate: "turn")),
         StateRaw = new WorldStateSection(World: [AdvancingRow(), PlainRow()]),
         GrantsRaw = [WriteGrant(slot: "counterAdvancing"), WriteGrant(slot: "counterPlain")],
     };
 
     [Fact]
     public void ABehaviorCarryingSlotRefusesByNameWhileABehaviorFreeSlotStillSucceeds() {
-        using var fixture = Fixtures.FreshServer(definition: Document());
-        var identity = fixture.Server.Profiles.Create(
-            colorHex: "#336699",
-            name: SafeName.Parse(candidate: "recipient"),
-            reason: out var createReason
-        );
+        using var fixture = Fixtures.FreshServer();
+
+        Assert.True(condition: fixture.Server.Profiles.ReplaceFromSync(document: IdentityDocument(), reason: out var adopted), userMessage: adopted);
+        var identity = fixture.Server.Profiles.FindById(id: "recipient");
 
         Assert.NotNull(@object: identity);
 

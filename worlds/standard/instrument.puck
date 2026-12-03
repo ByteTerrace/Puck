@@ -41,20 +41,18 @@ function instrumentFamily(suspendedBy = []) = {
 }
 
 // `music` names the world's score row, `seats` is the number of local seats that may play (each seat's body is its
-// number minus one), and `phrase` is the steps the judge awaits, each a vent number from 1 to 4 on a beat
-// (`rhythmPhrase`). `holds` are the chords of `modifiers` that open the instrument page, one for each press order that opens it (the first inherits the resting
-// page and the rest inherit the first).
+// number minus one), `phrase` is the steps the judge awaits, each a vent number from 1 to 4 on a beat (`rhythmPhrase`),
+// and `windows` the judge's grading windows (`rhythmWindows`). `holds` are the chords of `modifiers` that open the
+// instrument page, one for each press order that opens it: the first inherits the resting page and the rest inherit the
+// first.
 template instrumentPlay(music, seats = 1, phrase = rhythmPhrase, windows = rhythmWindows, modifiers = padModifiers, holds = [
   ["lt", "rt"]
   ["rt", "lt"]
 ]) {
-  channels [
-    { name: "breath", shape: Unipolar, composition: true }
-    { name: "vent1", shape: Binary, composition: true }
-    { name: "vent2", shape: Binary, composition: true }
-    { name: "vent3", shape: Binary, composition: true }
-    { name: "vent4", shape: Binary, composition: true }
-  ]
+  channels: concat(
+    [{ name: "breath", shape: Unipolar, composition: true }],
+    map(ventChannels, vent => { name: vent, shape: Binary, composition: true })
+  )
 
   state {
     body [
@@ -65,6 +63,14 @@ template instrumentPlay(music, seats = 1, phrase = rhythmPhrase, windows = rhyth
         envelope { $type: "set", values [0, 1] }
       }
     ]
+    // The beat each seat last felt in its pad, which the haptics below pulse on.
+    world {
+      table instrumentBeat capacity(seats) {
+        for s in range(1, seats + 1) {
+          [s] = 0
+        }
+      }
+    }
   }
 
   bindingOverlays [
@@ -73,8 +79,8 @@ template instrumentPlay(music, seats = 1, phrase = rhythmPhrase, windows = rhyth
       document {
         version: "puck.input.bindings.v1"
         modifiers: modifiers
-        chords: map(range(0, length(holds)), hold => {
-          chord: holds[hold]
+        chords: map(holds, (chord, hold) => {
+          chord: chord
           group: "play"
           page {
             id: (hold == 0) ? "instrument" : $"instrument-{hold}"
@@ -117,17 +123,9 @@ template instrumentPlay(music, seats = 1, phrase = rhythmPhrase, windows = rhyth
 
   rhythmJudge(
     music: music,
-    presses: map(range(0, 4), i => { channel: ventChannels[i], note: i + 1 }),
+    presses: map(ventChannels, (vent, i) => { channel: vent, note: i + 1 }),
     phrase: phrase,
     seats: seats,
-    windows: windows,
-    extraWorldRows: [
-      {
-        name: "instrumentBeat"
-        kind: Int
-        capacity: seats
-        cells: map(range(1, seats + 1), s => { key: $"{s}", value: 0 })
-      }
-    ]
+    windows: windows
   )
 }

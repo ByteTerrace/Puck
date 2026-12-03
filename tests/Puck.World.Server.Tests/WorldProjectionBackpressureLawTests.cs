@@ -25,6 +25,9 @@ public sealed class WorldProjectionBackpressureLawTests(ITestOutputHelper output
                 server: fixture.Server, recipient: Principal.Peer(4, 1), isCurrent: () => current);
             using var attached = fixture.Server.AttachSink(sink);
             fixture.Step();
+            // The stream's first document is composed on a pool thread; both runs send it before anything else moves,
+            // so neither wire depends on when that composition finished.
+            Fixtures.DeliverComposedDocument(server: fixture.Server, sink: sink);
             if (install) {
                 fixture.Server.EnqueueMutation(new WorldMutation.UpsertStateRow(Principal.Console, row with {
                     Cells = [row.Cells![0], row.Cells[1] with { Value = CellValue.Int(19) }]
@@ -32,6 +35,7 @@ public sealed class WorldProjectionBackpressureLawTests(ITestOutputHelper output
             }
             fixture.Step();
             fixture.Step();
+            Fixtures.DeliverComposedDocument(server: fixture.Server, sink: sink);
             Assert.Null(sink.DetachReason);
             current = false;
             sink.DeliverDefinition(fixture.Server.Definition, fixture.Server.DocumentVersion, stream: default);

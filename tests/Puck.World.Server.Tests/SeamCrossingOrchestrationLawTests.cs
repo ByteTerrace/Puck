@@ -97,6 +97,11 @@ public sealed class SeamCrossingOrchestrationLawTests {
         try {
             foreach (var row in rows) { host.Admit(row: row.Instance); }
             using var fields = new WorldAdjacencyFields(instances: host, sourceInstanceName: "source");
+
+            // Neighbours resolve at host boundaries: the first attaches the direct edges, the second the corner
+            // reached through them.
+            fields.ResolveNeighbours();
+            fields.ResolveNeighbours();
             using var prepared = fields.Prepare();
             var projection = prepared.Projections.Single(predicate: candidate => !candidate.Direct);
 

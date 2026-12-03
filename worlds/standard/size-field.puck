@@ -18,10 +18,10 @@
 // ends, not at every corner. Such a path turns on circular arcs (paths.puck's `roundedPath`): an `arc` zone reads a
 // body's progress by its angle about the arc's centre, so the progress, and the size, run on continuously through the
 // turn whichever line a body takes round it, where the nearest point of a bare corner would jump across its inner
-// bisector. A vertical path inside a box (from a storey's floor
-// to the next one's, over a stair's well or a lift's shaft) sizes a body by its height alone, whatever the stair's
-// form, a switchback's flights and a spiral's helix alike. A zone whose `from` and `to` meet (or that names neither)
-// gives `start` throughout: a whole floor held at one size.
+// bisector. A vertical path inside a box (from a storey's floor to the next one's, over a stair's well or a lift's
+// shaft) sizes a body by its height alone, whatever the stair's form, a switchback's flights and a spiral's helix
+// alike. A zone whose `from` and `to` meet (or that names neither) gives `start` throughout: a whole floor held at one
+// size.
 //
 // The first zone, in list order, that holds the body decides its size, so zones may overlap and the earlier wins: a
 // stair's well listed before the floor round it sizes a body on the stair by its height and one beside it by the floor.
@@ -32,16 +32,16 @@
 // every zone instead, so a pass a puzzle grants keeps a body its full size where the field would shrink it.
 //
 // `sizeHold` is a body register (size-hold.puck, which a world imports beside this) every field reads, for an escape
-// hatch such as a debug noclip: 2 while a source holds the body (the source writes it), when every field gives it `passSize` wherever it stands, inside a zone or not; 1 once
-// the source lets go, when it keeps that size inside the zones until it stands outside every zone of the field, which
-// clears it to 0. So turning the hatch off inside a small place changes nothing until the body walks out.
+// hatch such as a debug noclip: 2 while a source holds the body (the source writes it), when every field gives it
+// `passSize` wherever it stands, inside a zone or not; 1 once the source lets go, when it keeps that size inside the
+// zones until it stands outside every zone of the field, which clears it to 0. So turning the hatch off inside a small
+// place changes nothing until the body walks out.
 //
 // The size is the body's own register, fixed point, written by a world rule from its live position (bodyPosition), so
 // it is world truth: its collider, speeds, step height, jump, engage reach and gravity response follow it on the
 // authority (bodies.scale), and every observer, a window or another player or a spectator camera, reads the same
-// register and draws the body the size it is. Growth is held to the room about the body
-// (WorldBody.SetScaleWithinClearance): a body asked to grow under a low ceiling stays the largest size that fits, and
-// grows on once it walks clear.
+// register and draws the body the size it is. Growth is held to the room about the body (WorldBody.SetScaleWithinClearance):
+// a body asked to grow under a low ceiling stays the largest size that fits, and grows on once it walks clear.
 //
 // A field stands in a frame (frame.puck), as the group it sizes does: its zones are written in the group's own
 // coordinates and carried into the world by `frame`, and its sizes are the group's, so they are multiplied by the frame's
@@ -81,7 +81,6 @@
 
 import "frame"
 import "paths"
-
 
 // A zone as the rule reads it: its box and capsule flags, which axes its path moves along, and the path's span and
 // squared length, whose quotient with the foot's offset dotted along the span is its progress. Every value here folds
@@ -165,14 +164,10 @@ function sizeFieldPlaced(frame, zone) = zone with {
     e2: rotatePoint(frameTurn(frame), zone.arc.e2)
   })
 }
-function sizeFieldPrepared(zone) = sizeFieldFolded(
+function sizeFieldPrepared(zone) = sizeFieldSpanned(
   zone,
-  [(zone.to[0] - zone.from[0]), (zone.to[1] - zone.from[1]), (zone.to[2] - zone.from[2])]
-)
-function sizeFieldFolded(zone, span) = sizeFieldSpanned(
-  zone,
-  span,
-  ((span[0] * span[0]) + (span[1] * span[1]) + (span[2] * span[2]))
+  zone.to - zone.from,
+  dot(zone.to - zone.from, zone.to - zone.from)
 )
 function sizeFieldSpanned(zone, span, spanSquared) = zone with {
   span: span
@@ -196,18 +191,17 @@ function sizeFieldCurve(z) = {
 template sizeField(name, zones, sizes, register = "size", passes = [], passSize = "", frame = frameIdentity, liveScale = null, outside = "") {
   state {
     world {
-      row {
-        name: $"sizeField-{name}"
-        kind: Fixed
-        capacity: length(sizes)
-        cells: map(sizes, size => { key: size.key, value: (size.value * frame.scale) })
+      table $"sizeField-{name}" capacity(auto) {
+        for size in sizes {
+          [size.key] = toFixed(size.value * frame.scale)
+        }
       }
     }
   }
 
   let prepared = map(zones, zone => (sizeFieldZone(frame, zone) with { constantSize: (zone.start == zone.end) }))
   let curves = map(prepared, z => sizeFieldCurve(z))
-  let zoneCurves = map(range(0, length(prepared)), i => (prepared[i] with { first: indexOf(curves, curves[i]) }))
+  let zoneCurves = map(prepared, (zone, i) => (zone with { first: indexOf(curves, curves[i]) }))
   let count = length(zoneCurves)
   let passKey = ((passSize == "") ? sizes[0].key : passSize)
 

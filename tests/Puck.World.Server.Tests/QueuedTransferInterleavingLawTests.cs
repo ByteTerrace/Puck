@@ -199,7 +199,8 @@ public sealed class QueuedTransferInterleavingLawTests {
                 seats: WorldEmbodiedSeats.None,
                 stateRoot: new WorldStateRoot(path: m_state.RootPath)
             );
-            Host.Admit(row: m_boot.Instance);
+            // The boot row brings the process's one account, which every started row's identities share.
+            Host.AdmitBoot(row: m_boot.Instance);
             m_lease = Host.AttachNarrationSink(sink: m_narration);
             m_document = m_state.WriteBytes(
                 bytes: WorldDefinitionSerialization.Serialize(definition: Fixtures.BuildDocument()),

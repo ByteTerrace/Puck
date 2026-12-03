@@ -33,7 +33,11 @@ public sealed class GroundSnapLawTests {
     [InlineData(false)]
     [Theory]
     public void AWalkerStaysOnTheSurfaceAcrossACrestAndDownASlope(bool crest) {
-        using var fixture = Fixtures.FreshServer(definition: Fixtures.BuildGradientUpDocument(gradientUp: false));
+        // The engine follows no surface unasked, so the kit authors the snap it walks with.
+        var document = Fixtures.BuildGradientUpDocument(gradientUp: false);
+        using var fixture = Fixtures.FreshServer(definition: document with {
+            KitRowsRaw = [.. document.Kits.Select(selector: static kit => kit with { Motion = kit.Motion! with { GroundSnap = 0.3f } })],
+        });
         var body = fixture.JoinSeat();
 
         body.Pose(pitchRadians: 0f, rollRadians: 0f, x: 20f, y: (crest ? -0.5f : 0.5f), yawRadians: 0f, z: 2f);

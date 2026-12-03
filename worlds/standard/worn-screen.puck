@@ -12,7 +12,13 @@
 //
 // Inside the creation's document, an avatar writes, for each side:
 //
-//   wornScreen(mount: myMount, side: side, isRight: isRight, ids: [<three free shape ids>], materials: { bezel, cover, screen })
+//   wornScreen(
+//     mount: myMount,
+//     side: side,
+//     isRight: isRight,
+//     ids: [<three free shape ids>],
+//     materials: { bezel, cover, screen }
+//   )
 //
 // lists `wornScreenGlass(...)` as the glass's palette slot (one slot a side), splices `wornScreenSwings(...)` into its
 // upper arm's and forearm's swings, and lists `wornScreenDrivers` among its drivers. Its chase camera takes

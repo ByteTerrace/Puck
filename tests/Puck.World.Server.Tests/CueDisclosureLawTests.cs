@@ -98,6 +98,7 @@ public sealed class CueDisclosureLawTests {
     public void AnIdentityFactCueReachesTheSeatsThatReadTheIdentityLane(bool hidden) {
         var lane = new WorldStateRow(Name: Name(value: WorldIdentityFactLane.RowName), Kind: CellKind.Int, Capacity: 16,
             Visibility: hidden ? new StateVisibility(Readers: [SecondSeat]) : null);
+        // An identity fact lives under its document's namespace, so the document names its id.
         var definition = Document(
             state: [lane],
             rules: [new WorldRule(
@@ -105,7 +106,7 @@ public sealed class CueDisclosureLawTests {
                 Effects: [new WorldEffect.EmitCue(Name: "armed.cue")],
                 Gate: new ActionPredicate.CompareState(State: $"{WorldRuleFacts.IdentityPrefix}body:0:armed", Comparison: ExpressionOp.Equal, Value: 0m)
             )]
-        );
+        ) with { DocumentId = "cue-disclosure" };
         var cue = DeliverOne(definition: definition, cueName: "armed.cue");
 
         Assert.Equal(expected: !hidden, actual: cue.AdmitsSeat(seat: 0));

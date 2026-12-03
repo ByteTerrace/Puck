@@ -34,7 +34,7 @@ public sealed class EmbeddingEscapeLawTests {
         Radius: 0.35f
     );
     // Ground under x and z of -80 to 80, a 4 m cube spanning world x 58 to 62 and z -2 to 2, and a 40 m block spanning
-    // world x 40 to 80 and z 40 to 80; the author frame reads through the half-turn (-x, y, -z). The `form` register
+    // world x 40 to 80 and z 40 to 80. The `form` register
     // selects the kit (1 the volumeless ghost, 2 a taller capsule, any other value the seat kit), is born at 0, and is
     // written `start` on the first seated tick when one is given and `target` on the tick body 0 first stands past x 50.
     private static WorldDefinition Document(decimal? start, decimal target) {
@@ -46,8 +46,8 @@ public sealed class EmbeddingEscapeLawTests {
                 Palette: null,
                 Shapes: [
                     Box(halfExtents: new Vector3(x: 80f, y: 0.5f, z: 80f), id: 0, name: "ground", position: new Vector3(x: 0f, y: -0.5f, z: 0f)),
-                    Box(halfExtents: new Vector3(x: 2f, y: 2f, z: 2f), id: 1, name: "cube", position: new Vector3(x: -60f, y: 2f, z: 0f)),
-                    Box(halfExtents: new Vector3(x: 20f, y: 20f, z: 20f), id: 2, name: "block", position: new Vector3(x: -60f, y: 20f, z: -60f)),
+                    Box(halfExtents: new Vector3(x: 2f, y: 2f, z: 2f), id: 1, name: "cube", position: new Vector3(x: 60f, y: 2f, z: 0f)),
+                    Box(halfExtents: new Vector3(x: 20f, y: 20f, z: 20f), id: 2, name: "block", position: new Vector3(x: 60f, y: 20f, z: 60f)),
                 ],
                 Frames: null
             ),

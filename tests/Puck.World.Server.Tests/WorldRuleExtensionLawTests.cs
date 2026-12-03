@@ -614,7 +614,10 @@ public sealed class WorldRuleExtensionLawTests {
         Assert.Throws<RuleException>(testCode: () => WorldFactsCompiler.CompileAllInteractions(definition: With(neighbours: (WorldInteractionCapacity.MaxNeighbours + 1))));
     }
     [Fact]
-    public void AggregateRuleBudgetRejectsAValidButPathologicallyExpensiveProgram() {
+    public void RealisticTickBudgetRejectsAValidButPathologicallyExpensiveProgram() {
+        // Admission holds the realistic tick to the budget: what recurs, plus the dearest answer one line gives one
+        // change. Here one write of the shared counter reopens every binding of a sweep whose firings are each as
+        // heavy as a rule may be, so that one answer alone is past the budget.
         var effects = Enumerable.Range(
             count: RuleCapacity.MaxEffectsPerRule,
             start: 0
@@ -624,21 +627,23 @@ public sealed class WorldRuleExtensionLawTests {
             Value: 1m
         )))
             .ToArray();
-        var rules = Enumerable.Range(
-            count: ManyRules,
-            start: 0
-        )
-            .Select(selector: index => new WorldRule(
-            Name: Name(value: $"heavy{index}"),
-            Effects: effects
-        ))
-            .ToArray();
         var definition = Document(
-            state: [Slot(
+            state: [
+                Slot(
                     name: "counter",
                     value: 0L
-                )],
-            rules: rules
+                ),
+                Keyed(
+                    name: "members",
+                    capacity: ManyRules,
+                    cells: [.. Enumerable.Range(count: ManyRules, start: 0).Select(selector: static index => Cell(key: $"m{index}", value: 1L))]
+                ),
+            ],
+            rules: [new WorldRule(
+                Name: Name(value: "heavy"),
+                Effects: effects,
+                ForEach: "members"
+            )]
         );
 
         Assert.NotNull(@object: WorldRuleCompilation.Compile(definition: definition).Pricing.Refusal());

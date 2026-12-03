@@ -684,7 +684,7 @@ public sealed class SessionPrincipalLawTests {
         }
     }
     [Fact]
-    public void ComposeControl_OntoASessionsSet_IsRefused_OntoTheBodysOwnPeerIsComposed() {
+    public void ComposeControl_NamingASessionForAPeerBody_ComposesTheBodysOwnPeerSet() {
         using var fixture = Fixtures.FreshServer(definition: Document());
         var seat = fixture.JoinSeat();
         var body = Census(
@@ -701,11 +701,11 @@ public sealed class SessionPrincipalLawTests {
             targetPrincipal: owner
         );
 
-        Laws.RefusalWithControl(
-            lawId: "engagement.an-application-set-belongs-to-a-body-owner",
-            deniedOutcome: () => Compose(owner: session),
-            controlOutcome: () => Compose(owner: fixture.Server.Population.PeerPrincipal(index: body.Index))
-        );
+        // A peer body's set is kept under the authority's own name for its occupant, whatever principal the caller
+        // names, so naming a session composes the peer's set and never one under the session.
+        Assert.True(condition: Compose(owner: session));
+        Assert.Single(collection: fixture.Server.Grants.Applications(principal: fixture.Server.Population.PeerPrincipal(index: body.Index)));
+        Assert.Empty(collection: fixture.Server.Grants.Applications(principal: session));
 
         // The session's ordinal is 0, which a set composed for it would have read as seat 0's body.
         Assert.False(condition: seat.Engaged);

@@ -19,7 +19,8 @@ public sealed class InputPatternTests {
     }
     private static WorldInputPattern Pair(string name = "pair", string? group = null, bool simultaneous = false) => new(name,
         [new("text", WorldInputEventKind.Text, 'h', SimultaneousGroup: (simultaneous ? "pair" : null)),
-         new("text", WorldInputEventKind.Text, 'i', SimultaneousGroup: (simultaneous ? "pair" : null))], ConsumptionGroup: group);
+         new("text", WorldInputEventKind.Text, 'i', SimultaneousGroup: (simultaneous ? "pair" : null))],
+        MaximumDurationSeconds: 1m, MaximumGapSeconds: 1m, ConsumptionGroup: group);
 
     [Fact]
     public void OrderedRepeatedPrefixChoosesLexicographicIdsAtEqualTimesAndConsumptionRestores() {

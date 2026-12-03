@@ -123,8 +123,8 @@ public static partial class FrameBenchmarks {
             _ = reads.Add(read.Close);
         }
         if (run.Passes.Length > 0) {
-            steps.Add(new SweepStep(end, "world.gpu-timing"));
-            _ = reads.Add("world.gpu-timing");
+            steps.Add(new SweepStep(end, "world.gpu-timing all"));
+            _ = reads.Add("world.gpu-timing all");
             _ = run.Ask("world.gpu-timing off\nworld.gpu-timing on", false);
         }
 
@@ -199,7 +199,7 @@ public static partial class FrameBenchmarks {
             text.AppendLine("  frames: unmeasured: the window's host.frames has no answer");
         }
         if (run.Passes.Length > 0) {
-            var gpu = ReadGpu(Answer("world.gpu-timing") ?? string.Empty, run.Passes);
+            var gpu = ReadGpu(Answer("world.gpu-timing all") ?? string.Empty, run.Passes);
             if (gpu is null) {
                 text.AppendLine($"  gpu passes {string.Join(", ", run.Passes)}: unmeasured: no complete timestamp window");
             } else {

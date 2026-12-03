@@ -15,8 +15,8 @@
 // Whether the world pauses while the menu is open is the world's pause policy (docs/plans/hub-and-saves.md, gap 10), not
 // this library's; the body keeps every movement control while it is open. At a machine the pad's Menu button is the
 // machine's Start, and holding it for `hold` opens the menu (docs/decisions/play.md, "Menu and an emulated console's
-// Start"). The step buttons (the d-pad's up and down) move the mark on a page and the page buttons (the d-pad's left and right) turn
-// the pages; confirm (the pad's South) acts on the marked line.
+// Start"). The step buttons (the d-pad's up and down) move the mark on a page and the page buttons (the d-pad's left
+// and right) turn the pages; confirm (the pad's South) acts on the marked line.
 //
 // The screen's arm, cover and camera are presentation: the rules write aims keyed by body, each eased by a dynamics row,
 // which the rig and the camera read. Which forearm carries the screen is the player's: the `wornScreenSide` body register
@@ -90,7 +90,7 @@ let menuPages = [
 
 // The tabs line for page `shown`: every page's title, the shown one lit.
 function menuTabsLine(pages, shown, look) = join(
-  map(range(0, length(pages)), p => $"[color={(p == shown) ? look.lit : look.dim}]{pages[p].title}[/color]"),
+  map(pages, (page, p) => $"[color={(p == shown) ? look.lit : look.dim}]{page.title}[/color]"),
   "   "
 )
 
@@ -168,7 +168,7 @@ function menuScreenPaints(parent, half, kinds, key = "0", look = menuLook) = con
       true
     )
   ],
-  map(range(0, length(kinds)), i => menuScreenText(
+  map(kinds, (kind, i) => menuScreenText(
     parent,
     half,
     [-0.9, 0.9, (menuCompanionTop(i) - 0.26), menuCompanionTop(i)],
@@ -201,14 +201,15 @@ function menuScreenText(parent, half, box, template, ink, em, align, markup, wra
 
 // The menu of every player's body: its state, rules and controls. `kinds` are the roster's (companion-roster.puck);
 // `pages` the menu's, the companions first. `glance` is how far the arm comes up (and the camera focuses in) in the
-// glance read; `moving` how far a movement key must be held for the body to be moving. `seats` sizes
-// the body cells (bodies 0 to seats - 1 are seeded; a visitor's body takes a cell when its menu first changes, up
-// to `capacity`). The sources are what the controls bind: `openSources` (the pad's Menu button and Escape) opens and
-// closes it, and while it is open `stepUpSources`, `stepDownSources`,
-// `pageNextSources` and `pagePreviousSources` move the mark and turn the pages, `pickSources` confirm and `backSources`
-// close. An engaged machine reads the pad's Menu button as its own Start, and a mode offers a seat only one of the two
-// channels, so `startSources` keeps that button bound to `start` beside `menu` (the page lists both; the seat's mode
-// decides which one answers). `hold` is how long `start` is held at a machine to open the menu.
+// glance read; `moving` how far a movement key must be held for the body to be moving. `seats` sizes the body cells
+// (bodies 0 to seats - 1 are seeded; a visitor's body takes a cell when its menu first changes, up to `capacity`).
+//
+// The sources are what the controls bind: `openSources` (the pad's Menu button and Escape) opens and closes it, and
+// while it is open `stepUpSources`, `stepDownSources`, `pageNextSources` and `pagePreviousSources` move the mark and
+// turn the pages, `pickSources` confirm and `backSources` close. An engaged machine reads the pad's Menu button as its
+// own Start, and a mode offers a seat only one of the two channels, so `startSources` keeps that button bound to
+// `start` beside `menu` (the page lists both; the seat's mode decides which one answers). `hold` is how long `start` is
+// held at a machine to open the menu.
 template menuPlay(kinds, pages = menuPages, glance = 0.55, moving = 0.2, hold = 1s, seats = 4, capacity = 16, openSources = [
   "gamepad.start"
   "keyboard.escape"
@@ -233,29 +234,26 @@ template menuPlay(kinds, pages = menuPages, glance = 0.55, moving = 0.2, hold = 
     ]
     world {
       for name in ["menuOpen", "menuPage", "menuHoldDue"] {
-        row {
-          name: name
-          kind: Int
-          capacity: capacity
-          cells: map(bodies, body => { key: body, value: 0 })
+        table $"{name}" capacity(capacity) {
+          for body in range(0, seats) {
+            [body] = 0
+          }
         }
       }
-      row {
-        name: "menuMark"
-        kind: Int
-        capacity: capacity
-        cells: map(bodies, body => { key: body, value: 1 })
+      table menuMark capacity(capacity) {
+        for body in range(0, seats) {
+          [body] = 1
+        }
       }
       // The forearm a command asks for and what the screen's texts were last copied for, -1 for none.
       for name in concat(
         ["wornScreenSideAsk", "menuShownPage", "menuShownLines"],
         flatMap(range(0, companionCount), i => [$"menuCompanionCode{i}", $"menuCompanionShown{i}"])
       ) {
-        row {
-          name: name
-          kind: Int
-          capacity: capacity
-          cells: map(bodies, body => { key: body, value: -1 })
+        table $"{name}" capacity(capacity) {
+          for body in range(0, seats) {
+            [body] = -1
+          }
         }
       }
       for eased in [
@@ -276,41 +274,36 @@ template menuPlay(kinds, pages = menuPages, glance = 0.55, moving = 0.2, hold = 
         ["menuTabs", "menuHint", "menuBody"],
         map(range(0, companionCount), i => $"menuCompanion{i}")
       ) {
-        row {
-          name: name
-          kind: Text
-          capacity: capacity
-          cells: map(bodies, body => { key: body, value: "" })
+        table $"{name}" capacity(capacity) {
+          for body in range(0, seats) {
+            [body] = ""
+          }
         }
       }
       // Each page's lines, keyed by body: what the page's own lane writes.
-      for p in range(0, pageCount) {
-        row {
-          name: $"menuLines{p}"
-          kind: Text
-          capacity: capacity
-          cells: map(bodies, body => { key: body, value: pages[p].lines })
+      for (page, p) in pages {
+        table $"menuLines{p}" capacity(capacity) {
+          for body in range(0, seats) {
+            [body] = page.lines
+          }
         }
       }
       // Every text a screen can show, by page or by a companion line's code.
-      row {
-        name: "menuTabTexts"
-        kind: Text
-        capacity: pageCount
-        cells: map(range(0, pageCount), p => { key: $"{p}", value: menuTabsLine(pages, p, look) })
+      table menuTabTexts capacity(auto) {
+        for p in range(0, pageCount) {
+          [p] = menuTabsLine(pages, p, look)
+        }
       }
-      row {
-        name: "menuHintTexts"
-        kind: Text
-        capacity: pageCount
-        cells: map(range(0, pageCount), p => { key: $"{p}", value: pages[p].hint })
+      table menuHintTexts capacity(auto) {
+        for (page, p) in pages {
+          [p] = page.hint
+        }
       }
-      for i in range(0, companionCount) {
-        row {
-          name: $"menuCompanionTexts{i}"
-          kind: Text
-          capacity: length(codes)
-          cells: map(codes, code => { key: $"{code}", value: menuCompanionText(kinds[i], code, look) })
+      for (kind, i) in kinds {
+        table $"menuCompanionTexts{i}" capacity(auto) {
+          for code in codes {
+            [code] = menuCompanionText(kind, code, look)
+          }
         }
       }
     }

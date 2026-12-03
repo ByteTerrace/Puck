@@ -135,7 +135,12 @@ worktree boot falls back to the committed test cartridges.
   alone passes that in a world with many render-graph instances. Ask with
   `summary`, `node <name>`, `pass <label>` or `counter <prefix>` (they combine;
   [the rendering skill](../../rendering/SKILL.md#performance-and-cost) names the
-  forms), and a source name (`world.counters state`) for the rest.
+  forms), and a source name (`world.counters state`) for the rest. A text
+  `world.counters gpu` and `world.gpu-timing` already fold what did nothing (a
+  node with no completed submission, a skipped or all-zero pass, a stale,
+  unmeasured or refused timing) into one closing `idle: …` count line; add `all`
+  to list every node and pass, or name a node to see it whole. `--json` never
+  folds.
 - **The drain barrier.** A following immediate verb waits for pending
   simulation traffic, so write-then-read pairs need no polling.
   `world.wait <ticks>` holds the issuing session; a windowed script that reads

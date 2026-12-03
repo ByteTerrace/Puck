@@ -232,10 +232,12 @@ public sealed class WorldDecisionNeighborLawTests {
     }
     [Fact]
     public void CurrentCompanionGetsOneBudgetedRecheckInsteadOfDependingOnRotatingSampling() {
+        // Keeping the current companion is opt-in: without it the one-candidate budget rotates through the crowd.
         var policy = Policy(neighbors: new(
             20,
             1,
-            1
+            1,
+            RetainCurrent: true
         ));
         using var fixture = Fixtures.FreshServer(Document(policy: policy));
 
@@ -339,7 +341,8 @@ public sealed class WorldDecisionNeighborLawTests {
             Effects = [], Neighbors = new(
                 20,
                 32,
-                1
+                1,
+                RetainCurrent: true
             ),
             Gate = new ActionPredicate.CompareState(
                 "appeal",

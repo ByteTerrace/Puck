@@ -95,7 +95,7 @@ public sealed record WorldMotionFactors(
 /// <param name="Contact">The ceiling on how fast a measured ground-contact normal may turn the up axis — a
 /// discontinuity filter, not a smoothing rate: it should sit an order of magnitude above the fastest curvature this
 /// kit's own top speed can walk, so ordinary running adopts the surface exactly and only a collider crease is spread
-/// across a few ticks. Both rates must remain positive after Q48.16 compilation.</param>
+/// across a few ticks. Each rate is non-negative, and a positive rate must stay positive after Q48.16 compilation.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WorldUpTurnRates(float Field = 0f, float Contact = 0f) {
     /// <summary>Gets the rates every kit authoring none advances under.</summary>
@@ -197,7 +197,11 @@ public sealed record WorldTurn(
     float Falloff = 1f,
     float PitchRate = 0f,
     float? MaxPitch = null
-);
+) {
+    /// <summary>Gets the drive pitch clamp, in radians, of a kit that authors no <see cref="MaxPitch"/>: one Q48.16 step
+    /// short of vertical.</summary>
+    public static float DefaultMaxPitch { get; } = (float)((Math.PI / 2) - (1.0 / FixedQ4816.One.Value));
+}
 /// <summary>The along-the-target (whole vector) or along-the-heading (drive longitudinal) facet of one
 /// <see cref="WorldShaping"/> row. An absent convergence rate means exact, immediate convergence; zero is never a
 /// hidden spelling of either "instant" or "disabled". <see cref="ReversalRate"/> and <see cref="BackwardSpeed"/> are
@@ -433,7 +437,7 @@ public static class WorldMotionTuningFactory {
                 ReferenceSpeed: FixedQ4816.FromDouble(value: (tuning.Turn.ReferenceSpeed ?? 0f)),
                 Falloff: FixedQ4816.FromDouble(value: tuning.Turn.Falloff),
                 PitchRate: FixedQ4816.FromDouble(value: tuning.Turn.PitchRate),
-                MaxPitch: FixedQ4816.FromDouble(value: tuning.Turn.MaxPitch ?? (float)(Math.PI / 2 - 1.0 / FixedQ4816.One.Value))
+                MaxPitch: FixedQ4816.FromDouble(value: tuning.Turn.MaxPitch ?? WorldTurn.DefaultMaxPitch)
             ),
             Shaping: shaping,
             ShapingRecencyFacts: recencyFacts.ToArray(),

@@ -386,7 +386,9 @@ point in the document, and appends its own topology there.
 authored: `Lowering/WorldDocumentEmitter.KindInference.cs` reads it from every value a `table`/`slot`/`grid`
 declaration spells, together (a quoted string is `Text`; `true`/`false` is `Bool`; among numbers a fraction or a unit
 makes the row `Fixed`, in any cell, where whole numbers alone leave it `Int`; a name bound by `let` reads as the value
-it is bound to), from a `space(...)` modifier's presence (`Vector`, the one signal the value shape alone cannot
+it is bound to; a `toFixed(...)` call is `Fixed` whatever it evaluates to, so a cell computed from a caller's data,
+`[i] = toFixed(points[i].x)`, keeps its row `Fixed` when the caller writes whole numbers; a fraction or `toFixed(...)`
+cell in a loop over an empty list counts too, so a row with no cells keeps its kind), from a `space(...)` modifier's presence (`Vector`, the one signal the value shape alone cannot
 carry), or, absent every value, from a fractional `bounds`/`advance` literal; with none of those, `Int`. A `local`
 spells no kind either and the document carries none: the rule compiler takes the kind its expression compiles under,
 which the rows it reads decide (`Int` for an expression over `Int` rows, a fractional literal compared against one

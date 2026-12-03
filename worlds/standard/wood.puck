@@ -3,14 +3,14 @@
 // same bark and grain, and each lays its pattern in a grain frame of its own: the direction the wood's fibres run (up a
 // trunk, along a limb, along a board), whatever way the surface faces.
 //
-// Bark is form before colour. An old broadleaf's bark is long plates split by furrows that wander and interlace up the
-// stem, the plates' faces checked across, crusted pale where they weather and greened by moss and lichen where water
-// stands. So `barkFace` draws the plates and furrows as a stretched cellular pattern (cells long along the grain and
-// narrow across it, whose borders are the furrows), and `barkSurface`'s relief raises the plates and sinks the furrows
-// in the shading normal from that same pattern, so they light and shadow as relief rather than reading as a stain. A
-// furrow is a channel (`furrow`, a fraction of a plate's width, flat at its floor) and a plate's face is flat with a
-// steep edge: a ramp across the whole plate lights each one as a dome and reads as scales, and a hairline furrow reads
-// as cracked paving.
+// Bark is form before colour. An old broadleaf's bark is long ridges split by furrows that wander, part and rejoin up
+// the stem, the ridges' faces checked across, crusted pale where they weather and greened by moss and lichen where water
+// stands. So `barkFace` draws the furrows where a lattice noise stretched along the grain crosses zero (so they split
+// and rejoin rather than closing into cells), and `barkSurface`'s relief raises the ridges and sinks the furrows in the
+// shading normal from that same pattern, so they light and shadow as relief rather than reading as a stain. A furrow is
+// a channel (`furrow`, a fraction of a ridge's width, flat at its floor) and a ridge's face is flat with a steep edge: a
+// ramp across the whole ridge lights each one as a dome and reads as scales, and a hairline furrow reads as cracked
+// paving.
 //
 // Timber is grain, then use. `timberFace` draws the long streaks and growth rings a sawn board shows along its length,
 // then the wear a walkway gets: scuffed, paler and duller treads where feet go (on the faces that look up, along a path
@@ -81,8 +81,8 @@ function barkHeight(p, frame, twist, size, seed, depth, furrow, age, flareHeight
 // `fluteBend` is the bend itself, in degrees at bearing `angle` and share `t` of the span: limbs.puck's braidPoint bends a
 // braid's stems by it, and `fluteBase` takes it out again in two fixed-point steps, which holds while neighbouring flutes
 // bend alike (its slope along the bearing under 1). `fluteAlong` is a point's share of the span.
-function fluteBend(angle, t, wander) = wander * (0.6 * sin(2 * angle * 0.0174532925 + 5.1 * t + 0.7) + 0.4 * sin(
-  3 * angle * 0.0174532925 - 3.7 * t + 2.3
+function fluteBend(angle, t, wander) = wander * (0.6 * sin(angle * (pi / 90) + 5.1 * t + 0.7) + 0.4 * sin(
+  angle * (pi / 60) - 3.7 * t + 2.3
 ))
 function fluteBase(angle, t, wander) = angle - fluteBend(angle - fluteBend(angle, t, wander), t, wander)
 function fluteAlong(p, span) = saturate((p.y - span.x) / (span.y - span.x))
@@ -91,8 +91,8 @@ function barkFlute(p, count, bearing, turn, span, reach, wander = 0) = smoothste
   -0.92,
   cos(
     count *
-      (fluteBase(atan2(p.z, p.x) * 57.2957795 - bearing, fluteAlong(p, span), wander) - turn * fluteAlong(p, span)) *
-      0.0174532925
+      (fluteBase(atan2(p.z, p.x) * (180 / pi) - bearing, fluteAlong(p, span), wander) - turn * fluteAlong(p, span)) *
+      (pi / 180)
   )
 ) * (1 - smoothstep(0, 0.5, length([p.x, p.z]) - mix(reach.x, reach.y, fluteAlong(p, span)))) * shadeStep(
   p.y,
@@ -153,8 +153,8 @@ shade template barkFace(under, crest, lichen, moss, seed, size, frame, furrow = 
 // A palette row of bark: colour `color`, its furrows `under`, its weathered crust `crest`, lichen and moss, the grain
 // running along `frame` (the turn whose local +X runs along the stem, twisting `twist` radians a metre) in ridges `size`
 // [along, across, across] metres, `depth` deep where the bark is old, its furrows `furrow` of a ridge's width. Its
-// relief raises the ridges over their furrows in the shading normal, from the same pattern barkFace colours. The rest of its parameters, `hollows` among them, are
-// barkFace's.
+// relief raises the ridges over their furrows in the shading normal, from the same pattern barkFace colours. The rest
+// of its parameters, `hollows` among them, are barkFace's.
 function barkSurface(color, under, crest, lichen, moss, seed, size, frame, depth = 0.05, furrow = 0.3, twist = 0, mossHeight = 2, mossCover = 0.5, lichenCover = 0.5, youngCurvature = 4, ageHeight = 0, flareHeight = 0, splits = 1, hollows = p => 0, toon = 0, ink = [
   0.08, 0.055, 0.045
 ]) = {

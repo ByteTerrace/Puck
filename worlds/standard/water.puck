@@ -304,9 +304,9 @@ template riverChannel(id, region, points, ground, top = 0, bed = -0.9, bedHalf =
       for (stone, i) in stones {
         shape Ellipsoid $"stone-{i}" {
           material: 1
-          position [stone.position[0], stone.position[1], stone.position[2]]
+          position: stone.position
           scale: stone.radii
-          rotation [0, sine(stone.yaw * 0.008726646259971648), 0, cosine(stone.yaw * 0.008726646259971648)]
+          rotation: rotate([0, 1, 0], stone.yaw)
         }
       }
     }
@@ -383,13 +383,14 @@ template glacierMass(id, shapes, gauge = "glacierLength", origin = [0, 0, 0], pa
 }
 
 
-// Stones lying in a lake's bowl and on its bank, in the lake's own frame: each { position, radii, yaw, tilt, material } is a
-// rounded block (a superellipsoid of `exponent`) turned about the vertical by `yaw` degrees and rocked off level by `tilt`,
-// half sunk in the rock, so the floor and shore read through the water and the stones cross the waterline. A light relief
-// over the group breaks the smooth faces. Each of `beds` ({ y, radii, thickness, cut, material }) is a lining under the water: the
-// bowl's own ellipsoid (centred `y`, the bowl's `radii`) less the same ellipsoid raised by `thickness`, a shell that thick
-// everywhere vertically and cut off at height `cut` (under the lake's lowest surface), where it thins to nothing. The floor
-// the stones lie on is then the authored bowl rather than whatever the terrain's relief leaves of it.
+// Stones lying in a lake's bowl and on its bank, in the lake's own frame: each { position, radii, yaw, tilt, material }
+// is a rounded block (a superellipsoid of `exponent`) turned about the vertical by `yaw` degrees and rocked off level by
+// `tilt`, half sunk in the rock, so the floor and shore read through the water and the stones cross the waterline. A
+// light relief over the group breaks the smooth faces. Each of `beds` ({ y, radii, thickness, cut, material }) is a
+// lining under the water: the bowl's own ellipsoid (centred `y`, the bowl's `radii`) less the same ellipsoid raised by
+// `thickness`, a shell that thick everywhere vertically and cut off at height `cut` (under the lake's lowest surface),
+// where it thins to nothing. The floor the stones lie on is then the authored bowl rather than whatever the terrain's
+// relief leaves of it.
 template lakeStones(id, stones, palette, beds = [], exponent = 2.6, relief = {
   frequency: 0.25
   amplitude: 0.06

@@ -8,8 +8,8 @@ namespace Puck.World.Server.Tests;
 /// <summary>
 /// THE LAW: a tape that starts from a checkpoint carries no owned identity document. A seat seated on an owned
 /// identity, whose document holds rows only that document names, is recorded from a mid-run arm; the tape re-drives
-/// clean, and its bytes carry none of the document's private markers, though the live checkpoint the tape started from
-/// does — the identity crosses onto the tape as its projection alone, the way the tape's seats always have.
+/// clean, and its bytes carry none of the document's private markers, though the document itself does — the identity
+/// crosses onto the tape as its projection alone, as it crosses into an authority checkpoint.
 /// </summary>
 public sealed class ReplayStartPrivacyLawTests {
     private static bool CarriesAnyMarker(byte[] bytes) {
@@ -46,16 +46,8 @@ public sealed class ReplayStartPrivacyLawTests {
             tape.NoteTick();
         }
 
-        // The control: the live checkpoint at the arm holds the owned document, so the search below is a real one.
-        Assert.True(
-            condition: fixture.Server.TryCaptureCheckpoint(
-                checkpoint: out var live,
-                hostRow: WorldAuthorityHostRowCheckpoint.Empty,
-                reason: out reason
-            ),
-            userMessage: reason
-        );
-        Assert.True(condition: CarriesAnyMarker(bytes: WorldAuthorityCheckpointCodec.Encode(checkpoint: live!)));
+        // The control: the seated identity's own document carries the markers, so the search below is a real one.
+        Assert.True(condition: CarriesAnyMarker(bytes: WorldDefinitionSerialization.Serialize(definition: owned.Document!)));
 
         Assert.True(condition: tape.TryBeginRecording(name: "owned-seat", refusal: out var refusal), userMessage: refusal);
         for (var tick = 0; (tick < 5); tick++) {

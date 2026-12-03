@@ -5,10 +5,10 @@
 //
 // Every conversation goes the same way. The player walks within `radius` of a speaker's `at` (on the ground plane, and
 // within `height` of it up or down) and presses the context button (`interact`); the speaker greets it and lists its
-// choices, the first one marked. The step keys (`stepUpSources` and `stepDownSources`: W and S, the pad's
-// d-pad) move the mark, the pick button (`pickSources`: Space, the pad's South) says the marked choice, and the
-// speaker answers it. The context button (`leaveSources`) or `cancel` (`backSources`) ends the conversation, and so does
-// a choice that `leaves`, as it is said. A world that suspends its movement while a seat talks (below) keeps the body in
+// choices, the first one marked. The step keys (`stepUpSources` and `stepDownSources`: W and S, the pad's d-pad) move
+// the mark, the pick button (`pickSources`: Space, the pad's South) says the marked choice, and the speaker answers it.
+// The context button (`leaveSources`) or `cancel` (`backSources`) ends the conversation, and so does a choice that
+// `leaves`, as it is said. A world that suspends its movement while a seat talks (below) keeps the body in
 // reach for the whole conversation; a body carried off another way (a teleport) still talks until it presses either.
 //
 // What a speaker says is world state keyed by the speaker, never a panel in one seat's view, so everyone near sees it
@@ -40,13 +40,17 @@
 //
 //   import "../standard/contexts/conversation"
 //   inputModes { global ["interact"], families [conversationFamily(), ...] }
-//   conversationPlay(speakers: [{ at: [4, 0, 9] }], script: { idle ["Ask me"], greeting ["Hello"], choices [{ say: "Bye", leaves: true }] })
+//   conversationPlay(
+//     speakers: [{ at: [4, 0, 9] }],
+//     script: { idle ["Ask me"], greeting ["Hello"], choices [{ say: "Bye", leaves: true }] }
+//   )
 //
 // A world whose movement family should stand still while a seat talks lists
 // `suspendedBy [{ family: "conversation", states ["talking"] }]` on it, as it does for a terminal.
 //
 // Every rule that reads a seat's buttons sweeps `$players`, so its price is the world's player count: the press rules
 // carry one effect each, and what a choice does rides the firing that says it rather than a rule of its own.
+
 import "../reach"
 
 // The most speakers one world declares: the register's range, and the talking state's.
@@ -74,10 +78,7 @@ function conversationLine(number) = $"{{state.conversationSaid.{number}}}"
 function conversationMenu(script, mark) = join(
   concat(
     script.greeting,
-    map(
-      range(0, length(script.choices)),
-      i => $"{((i + 1) == mark) ? script.marker : script.unmarked}{script.choices[i].say}"
-    )
+    map(script.choices, (choice, i) => $"{((i + 1) == mark) ? script.marker : script.unmarked}{choice.say}")
   ),
   "\n"
 )
@@ -107,10 +108,9 @@ template conversationPlay(speakers, script, radius = 1.5, height = 2, seats = 4,
   let choices = map(shown.choices, choice => ({ reply [], sets [], action: 0, leaves: false } with choice))
   let said = conversationSaying((shown with { choices: choices }))
   let choiceCount = length(choices)
-  let numbered = map(range(0, count), i => { number: i + 1, at: speakers[i].at })
-  let marks = map(range(0, choiceCount), i => { mark: i + 1, action: choices[i].action, leaves: choices[i].leaves })
-  let bodies = map(range(0, seats), body => $"{body}")
-  let numbers = map(range(1, count + 1), number => $"{number}")
+  let numbered = map(speakers, (speaker, i) => { number: i + 1, at: speaker.at })
+  let marks = map(choices, (choice, i) => { mark: i + 1, action: choice.action, leaves: choice.leaves })
+  let numbers = range(1, count + 1)
 
   channels [
     { name: "conversationStep", shape: Bipolar, composition: true }
@@ -127,11 +127,10 @@ template conversationPlay(speakers, script, radius = 1.5, height = 2, seats = 4,
     ]
     world {
       for name in ["conversationWith", "conversationAction"] {
-        row {
-          name: name
-          kind: Int
-          capacity: capacity
-          cells: map(bodies, body => { key: body, value: 0 })
+        table $"{name}" capacity(capacity) {
+          for body in range(0, seats) {
+            [body] = 0
+          }
         }
       }
       for name in ["conversationShow", "conversationShown"] {
@@ -147,11 +146,10 @@ template conversationPlay(speakers, script, radius = 1.5, height = 2, seats = 4,
         }
       }
       // Every text a speaker can show, keyed by its code (conversationShow).
-      row {
-        name: "conversationTexts"
-        kind: Text
-        capacity: length(said)
-        cells: map(range(0, length(said)), code => { key: $"{code}", value: said[code] })
+      table conversationTexts capacity(auto) {
+        for (text, code) in said {
+          [code] = text
+        }
       }
     }
   }
@@ -239,7 +237,7 @@ template conversationPlay(speakers, script, radius = 1.5, height = 2, seats = 4,
         version: "puck.input.bindings.v1"
         modifiers []
         contexts: map(
-          range(1, count + 1),
+          numbers,
           number => { family: "state:conversationWith", state: $"{number}", group: "conversation" }
         )
         chords [

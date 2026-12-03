@@ -9,16 +9,17 @@
 // A pool is a list of bodies, each `{ id, prototype, look, at, yaw }`: `id` names its placement and keys its cells in the
 // pool's rows, `prototype` the creation its placement names, `look` the look it wears (the prototype's own look, or one
 // of `holodeckLooks` when the game changes it), `at` its spawn point and `yaw` its placement's yaw in degrees (absent for
-// none), both in its parent's frame when the pool has one.
-// Each pool is named by a key of its own (`pool`), which keys its cells in the pool rows. A body is an inhabited
-// placement admitted by its pool's cell of `holodeckShown` (WorldPlacementInhabit.Pool) and counted by its own cell of
-// `holodeckLive` over a one-sample disc: the population stands it while both are 1 and retires it otherwise
-// (WorldPopulation.ReconcileInhabitCounts), so a game shown or put away is one write however many bodies its pool holds,
-// and `placement:<id>` names the body, or no body while it is released (WorldPlacementInhabit.StandsOneBody). A
-// materialized body takes the population's highest free slot, so a pool never renumbers a body the world authored at a
-// fixed count. A count pass retires every released body before it admits any asked for, and a body the full table
-// cannot admit yet is admitted at the next pass that has room, so a board swapping one game's tokens for another's needs
-// room for the larger game only.
+// none), both in its parent's frame when the pool has one. Each pool is named by a key of its own (`pool`), which keys
+// its cells in the pool rows.
+//
+// A body is an inhabited placement admitted by its pool's cell of `holodeckShown` (WorldPlacementInhabit.Pool) and
+// counted by its own cell of `holodeckLive` over a one-sample disc: the population stands it while both are 1 and retires
+// it otherwise (WorldPopulation.ReconcileInhabitCounts), so a game shown or put away is one write however many bodies its
+// pool holds, and `placement:<id>` names the body, or no body while it is released
+// (WorldPlacementInhabit.StandsOneBody). A materialized body takes the population's highest free slot, so a pool never
+// renumbers a body the world authored at a fixed count. A count pass retires every released body before it admits any
+// asked for, and a body the full table cannot admit yet is admitted at the next pass that has room, so a board swapping
+// one game's tokens for another's needs room for the larger game only.
 //
 //   import "../standard/holodeck"
 //   placements { holodeckPool(bodies: pool, kit: "piece", pool: "pieces") }
@@ -173,11 +174,10 @@ function holodeckLooks(looks, scale = 1) = map(looks, look => stillLook(
   scale
 ) with { transition: holodeckTransition })
 template holodeckLookState(looks) {
-  row {
-    name: "holodeckLook"
-    kind: Text
-    capacity: length(looks)
-    cells: map(looks, look => { key: look.name, value: look.prototype })
+  table holodeckLook capacity(auto) {
+    for look in looks {
+      [look.name] = look.prototype
+    }
   }
 }
 

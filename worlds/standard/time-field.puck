@@ -7,7 +7,7 @@
 // unlock) keeps the local time it had when its rate last changed (`timeBase`), the world second it changed at
 // (`timeAnchor`) and its rate (`timeRate`, local seconds a world second), so its local time now is
 //
-//   timeBase[t] + (timeNow - timeAnchor[t]) * timeRate[t]          (timeLocal(t), timeLocalOf("name"))
+//   timeBase[t] + (timeNow - timeAnchor[t]) * timeRate[t]          (timeLocal(t), or timeLocal("name"))
 //
 // and a deadline in local seconds is a comparison against that. A rate changes only when a field starts or ends over a
 // target, so nothing counts while nothing changes. The rate inside fields is the least slowdown of the fields that cover
@@ -35,9 +35,10 @@
 //
 //   timeNow                                    Fixed, world seconds, advancing by itself
 //   timeFieldOn/X/Y/Z, timeFieldSlow           keyed by caster: whether its field stands, its centre (parked under the
-//   timeFieldUntil, timeFieldReady             world, `park`, while none stands), its slowdown, the world second it
-//   timeFieldMask                              ends at, the world second the caster may cast again, and the targets it
-//                                              covers (bit i for the i-th target)
+//   timeFieldUntil, timeFieldReady             world, `timeFieldPark`, while none stands), its slowdown, the world
+//   timeFieldMask, timeFieldBoundary           second it ends at, the world second the caster may cast again, the
+//                                              targets it covers (bit i for the i-th target), and its radius squared
+//                                              less its centre's squared length, which a body's test compares against
 //   timeRate, timeBase, timeAnchor             keyed by target: its clock
 //   timeBit, timeResist, timeOwner             keyed by target: its bit, its resistance, the body that owns it
 
@@ -67,10 +68,9 @@ function timeTarget(name, at, resist = 0, slowdown = null, duration = null, cool
   reach: reach
 }
 
-// A target's local time now, in local seconds: `t` a key expression (`$each` in a rule sweeping the targets), or a
-// target's name for timeLocalOf.
+// A target's local time now, in local seconds: `t` a key expression (`$each` in a rule sweeping the targets) or a
+// target's name.
 function timeLocal(t) = timeBase[t] + (timeNow - timeAnchor[t]) * timeRate[t]
-function timeLocalOf(name) = timeBase[name] + (timeNow - timeAnchor[name]) * timeRate[name]
 // Whether the point (x, y, z) stands within `reach` of the target at (tx, ty, tz).
 function timeInside(tx, ty, tz, reach, x, y, z) = ((((x - tx) * (x - tx)) +
   ((y - ty) * (y - ty)) +
@@ -89,8 +89,8 @@ template timeFieldControls() {
 // The fields of `casters` (body indices: each may cast one field at a time) over `targets` (timeTarget records), with the
 // field's quantities `field`.
 template timeFields(casters, targets = [], field = timeFieldStandard, capacity = 16) {
-  let keys = map(casters, m => $"{m}")
   let targetCount = length(targets)
+  let targetCapacity = maximum(1, targetCount)
   // Each target with its reach settled: its own, or the field's radius.
   let reaching = map(targets, t => (t with { reach: ((t.reach == null) ? field.radius : t.reach) }))
 
@@ -102,72 +102,52 @@ template timeFields(casters, targets = [], field = timeFieldStandard, capacity =
   state {
     body [{ name: "localTimeRate", kind: Counter, initial: 1 }]
     world {
-      row {
-        name: "timeNow"
-        kind: "Fixed"
-        value: "0"
-        advance {
-          perSecondNumerator: 1
-          perSecondDenominator: 1
+      slot timeNow = 0.0 advance(perSecond: 1)
+      for name in ["timeFieldOn", "timeFieldMask"] {
+        table $"{name}" capacity(capacity) {
+          for m in casters {
+            [m] = 0
+          }
         }
       }
-      row {
-        name: "timeFieldOn"
-        kind: "Int"
-        capacity: capacity
-        cells: map(keys, k => { key: k, value: 0 })
-      }
-      for axis in ["timeFieldX", "timeFieldZ", "timeFieldBoundary", "timeFieldSlow", "timeFieldUntil", "timeFieldReady"] {
-        row {
-          name: axis
-          kind: "Fixed"
-          capacity: capacity
-          cells: map(keys, k => { key: k, value: 0 })
+      for name in ["timeFieldX", "timeFieldZ", "timeFieldBoundary", "timeFieldSlow", "timeFieldUntil", "timeFieldReady"] {
+        table $"{name}" capacity(capacity) {
+          for m in casters {
+            [m] = 0.0
+          }
         }
       }
-      row {
-        name: "timeFieldY"
-        kind: "Fixed"
-        capacity: capacity
-        cells: map(keys, k => { key: k, value: timeFieldPark })
+      table timeFieldY capacity(capacity) {
+        for m in casters {
+          [m] = toFixed(timeFieldPark)
+        }
       }
-      row {
-        name: "timeFieldMask"
-        kind: "Int"
-        capacity: capacity
-        cells: map(keys, k => { key: k, value: 0 })
-      }
-      row {
-        name: "timeRate"
-        kind: "Fixed"
-        capacity: maximum([1, targetCount])
-        cells: map(targets, t => { key: t.name, value: 1 })
+      table timeRate capacity(targetCapacity) {
+        for t in targets {
+          [t.name] = 1.0
+        }
       }
       for name in ["timeBase", "timeAnchor"] {
-        row {
-          name: name
-          kind: "Fixed"
-          capacity: maximum([1, targetCount])
-          cells: map(targets, t => { key: t.name, value: 0 })
+        table $"{name}" capacity(targetCapacity) {
+          for t in targets {
+            [t.name] = 0.0
+          }
         }
       }
-      row {
-        name: "timeResist"
-        kind: "Fixed"
-        capacity: maximum([1, targetCount])
-        cells: map(targets, t => { key: t.name, value: t.resist })
+      table timeResist capacity(targetCapacity) {
+        for t in targets {
+          [t.name] = toFixed(t.resist)
+        }
       }
-      row {
-        name: "timeBit"
-        kind: "Int"
-        capacity: maximum([1, targetCount])
-        cells: map(range(0, targetCount), i => { key: targets[i].name, value: pow(2, i) })
+      table timeBit capacity(targetCapacity) {
+        for (t, i) in targets {
+          [t.name] = pow(2, i)
+        }
       }
-      row {
-        name: "timeOwner"
-        kind: "Int"
-        capacity: maximum([1, targetCount])
-        cells: map(targets, t => { key: t.name, value: -1 })
+      table timeOwner capacity(targetCapacity) {
+        for t in targets {
+          [t.name] = -1
+        }
       }
     }
   }

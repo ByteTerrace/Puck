@@ -180,7 +180,7 @@ public sealed class SolidSizeLawTests {
             SizeBy = null,
             Shapes = [
             definition.Creations[0].Document.Shapes![0],
-            new ShapeDocument(1, "wall", SdfSolidPrimitive.Box, new Vector3(x: -1, y: 5, z: 0), Quaternion.Identity,
+            new ShapeDocument(1, "wall", SdfSolidPrimitive.Box, new Vector3(x: 1, y: 5, z: 0), Quaternion.Identity,
                 new Vector3(x: 0.1f, y: 5, z: 4), 0, SdfBlendOp.Union, 0, 0),
         ],
         }, source: "floor");

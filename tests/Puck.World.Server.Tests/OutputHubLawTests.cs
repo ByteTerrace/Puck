@@ -296,8 +296,9 @@ internal sealed class SelfDisposingThrowingSink : IClientSink {
 }
 /// <summary>A typed-lane sink test double that calls <c>AttachSink</c> from within its first ordinary tick delivery
 /// (the attach primer is benign), attempting to smuggle a second sink into the live fan-out — the reentrancy
-/// <c>WorldOutputHub.Subscribe</c> refuses by throwing.</summary>
-internal sealed class ReattachingSink(Puck.World.Server.WorldServer server) : IClientSink {
+/// <c>WorldOutputHub.Subscribe</c> refuses by throwing. It is an inline sink, the one kind delivered inside the fan-out;
+/// every other sink receives from the outbox's replay, after the fan-out has ended.</summary>
+internal sealed class ReattachingSink(Puck.World.Server.WorldServer server) : Puck.World.Server.IWorldInlineSink {
     /// <summary>The sink the reentrant attach tries to smuggle in — must never receive a delivery.</summary>
     public RecordingSink Smuggled { get; } = new();
 

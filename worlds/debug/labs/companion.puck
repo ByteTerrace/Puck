@@ -223,24 +223,7 @@ screens [wornScreenFeed(index: 0, source: view(cameraName: `companion0-camera`),
 
 // The companion's camera in the window's top-right corner.
 hud {
-  panels [
-    {
-      id: "companion-feed"
-      rect { x: 0.74, y: 0.04, width: 0.24, height: 0.24 }
-      layer: Over
-      style: Panel
-      elements [
-        {
-          id: "feed"
-          kind: Frame
-          rect { x: 0, y: 0, width: 1, height: 1 }
-          style: Primary
-          source: view(cameraName: `companion0-camera`)
-          radius: 6
-        }
-      ]
-    }
-  ]
+  panels [cameraFeedPanel(id: "companion-feed", camera: "companion0-camera")]
 }
 
 // ---- The course and the stations ----

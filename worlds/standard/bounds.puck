@@ -26,102 +26,67 @@ function boundsCut(box, hole) = (((hole.x0 >= box.x1) or
 function boundsCutAll(boxes, holes) = reduce(holes, boxes, (kept, hole) => flatMap(kept, box => boundsCut(box, hole)))
 
 // One box given its bounds in the creation's frame, which are world bounds for a creation standing at the origin with
-// no yaw. `bevel` chamfers it (0 leaves the box's own fillet).
-template boundsBox(label, x0, x1, y0, y1, z0, z1, slot, bevel = 0) {
+// no yaw. `bevel` chamfers its edges and `rounding` rounds them, for a thick shell's soft corners; give one at most (0
+// leaves the box's own fillet).
+template boundsBox(label, x0, x1, y0, y1, z0, z1, slot, bevel = 0, rounding = 0) {
   shape Box $"{label}" {
     material: slot
     position [((x0 + x1) / 2), ((y0 + y1) / 2), ((z0 + z1) / 2)]
     scale [((x1 - x0) / 2), ((y1 - y0) / 2), ((z1 - z0) / 2)]
-    chamfer: bevel
+    if bevel != 0 {
+      chamfer: bevel
+    }
+    if rounding != 0 {
+      rounding: rounding
+    }
   }
 }
 
-// The same box with its edges rounded by `rounding`, for a thick shell's soft corners.
-template boundsRound(label, x0, x1, y0, y1, z0, z1, slot, rounding) {
-  shape Box $"{label}" {
-    material: slot
-    position [((x0 + x1) / 2), ((y0 + y1) / 2), ((z0 + z1) / 2)]
-    scale [((x1 - x0) / 2), ((y1 - y0) / 2), ((z1 - z0) / 2)]
-    rounding: rounding
-  }
-}
-
-// One storey of wall running along x between `z0` and `z1`, from `x0` to `x1` and `y0` to `y1`, as the union of boxes
-// round its openings: each opening `{ a0, a1, y0, y1 }` spans `a0 .. a1` along the wall from `y0` to `y1` above the
-// storey's base, the openings in ascending order and clear of one another. A pier stands between neighbours, a sill
-// under each opening that starts above the base and a head over each that stops short of the top.
-function wallEdges(start, openings) = concat([{ a1: start }], openings)
+// One storey of wall from `a0` to `a1` along its run and `y0` to `y1` up it, as the pieces left round its openings,
+// each `{ name, a0, a1, y0, y1 }`: each opening `{ a0, a1, y0, y1 }` spans `a0 .. a1` along the wall from `y0` to `y1`
+// above the storey's base, the openings in ascending order and clear of one another. A pier stands before each opening
+// that does not meet its neighbour, a sill under each that starts above the base, a head over each that stops short of
+// the top, and an end piece after the last that stops short of the wall's end. `wallClear` is where the run stands
+// clear before each opening and after the last (`a0`, then each opening's `a1`), and `wallRun` a piece from there to the
+// next opening, or none where the two meet.
+function wallClear(a0, openings) = concat([a0], map(openings, open => open.a1))
+function wallRun(name, from, to, y0, y1) = (to - from > 0.001) ? [{ name: name, a0: from, a1: to, y0: y0, y1: y1 }] : []
+function wallPieces(a0, a1, y0, y1, openings) = concat(
+  flatMap(openings, (open, i) => concat(
+    wallRun($"pier-{i}", wallClear(a0, openings)[i], open.a0, y0, y1),
+    ((open.y0 > 0.001) ? [{ name: $"sill-{i}", a0: open.a0, a1: open.a1, y0: y0, y1: y0 + open.y0 }] : []),
+    ((y0 + open.y1 < y1 - 0.001) ? [{ name: $"head-{i}", a0: open.a0, a1: open.a1, y0: y0 + open.y1, y1: y1 }] : [])
+  )),
+  wallRun("end", wallClear(a0, openings)[length(openings)], a1, y0, y1)
+)
+// That wall running along x between `z0` and `z1`, from `x0` to `x1`, its openings spanning `a0 .. a1` along x.
 template wallAlongX(label, x0, x1, y0, y1, z0, z1, openings, slot) {
-  for (open, i) in openings {
-    for from in (((open.a0 - wallEdges(x0, openings)[i].a1) > 0.001) ? [wallEdges(x0, openings)[i].a1] : []) {
-      boundsBox(label: $"{label}-pier-{i}", x0: from, x1: open.a0, y0: y0, y1: y1, z0: z0, z1: z1, slot: slot)
-    }
-    for sill in ((open.y0 > 0.001) ? [open.y0] : []) {
-      boundsBox(
-        label: $"{label}-sill-{i}",
-        x0: open.a0,
-        x1: open.a1,
-        y0: y0,
-        y1: (y0 + sill),
-        z0: z0,
-        z1: z1,
-        slot: slot
-      )
-    }
-    for head in (((y0 + open.y1) < (y1 - 0.001)) ? [open.y1] : []) {
-      boundsBox(
-        label: $"{label}-head-{i}",
-        x0: open.a0,
-        x1: open.a1,
-        y0: (y0 + head),
-        y1: y1,
-        z0: z0,
-        z1: z1,
-        slot: slot
-      )
-    }
-  }
-  for from in (((x1 - wallEdges(x0, openings)[length(openings)].a1) > 0.001) ? [
-    wallEdges(x0, openings)[length(openings)].a1
-  ] : []) {
-    boundsBox(label: $"{label}-end", x0: from, x1: x1, y0: y0, y1: y1, z0: z0, z1: z1, slot: slot)
+  for piece in wallPieces(x0, x1, y0, y1, openings) {
+    boundsBox(
+      label: $"{label}-{piece.name}",
+      x0: piece.a0,
+      x1: piece.a1,
+      y0: piece.y0,
+      y1: piece.y1,
+      z0: z0,
+      z1: z1,
+      slot: slot
+    )
   }
 }
 // The same wall running along z between `x0` and `x1`, its openings spanning `a0 .. a1` along z.
 template wallAlongZ(label, x0, x1, y0, y1, z0, z1, openings, slot) {
-  for (open, i) in openings {
-    for from in (((open.a0 - wallEdges(z0, openings)[i].a1) > 0.001) ? [wallEdges(z0, openings)[i].a1] : []) {
-      boundsBox(label: $"{label}-pier-{i}", x0: x0, x1: x1, y0: y0, y1: y1, z0: from, z1: open.a0, slot: slot)
-    }
-    for sill in ((open.y0 > 0.001) ? [open.y0] : []) {
-      boundsBox(
-        label: $"{label}-sill-{i}",
-        x0: x0,
-        x1: x1,
-        y0: y0,
-        y1: (y0 + sill),
-        z0: open.a0,
-        z1: open.a1,
-        slot: slot
-      )
-    }
-    for head in (((y0 + open.y1) < (y1 - 0.001)) ? [open.y1] : []) {
-      boundsBox(
-        label: $"{label}-head-{i}",
-        x0: x0,
-        x1: x1,
-        y0: (y0 + head),
-        y1: y1,
-        z0: open.a0,
-        z1: open.a1,
-        slot: slot
-      )
-    }
-  }
-  for from in (((z1 - wallEdges(z0, openings)[length(openings)].a1) > 0.001) ? [
-    wallEdges(z0, openings)[length(openings)].a1
-  ] : []) {
-    boundsBox(label: $"{label}-end", x0: x0, x1: x1, y0: y0, y1: y1, z0: from, z1: z1, slot: slot)
+  for piece in wallPieces(z0, z1, y0, y1, openings) {
+    boundsBox(
+      label: $"{label}-{piece.name}",
+      x0: x0,
+      x1: x1,
+      y0: piece.y0,
+      y1: piece.y1,
+      z0: piece.a0,
+      z1: piece.a1,
+      slot: slot
+    )
   }
 }
 

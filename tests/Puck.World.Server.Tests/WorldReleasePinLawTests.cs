@@ -63,14 +63,14 @@ public sealed class WorldReleasePinLawTests {
         );
     }
     [Fact]
-    public void UppercaseImageDigestIsRefused() {
+    public void UppercaseEnginePinIsRefused() {
         Assert.False(condition: WorldReleaseManifest.TryValidate(
             manifest: Manifest() with { Engine = $"sha256/{Upper}" },
             reason: out var reason
         ));
         Assert.Contains(
             actualString: reason,
-            expectedSubstring: "immutable sha256 digest"
+            expectedSubstring: "the engine must be a full content pin"
         );
     }
 }

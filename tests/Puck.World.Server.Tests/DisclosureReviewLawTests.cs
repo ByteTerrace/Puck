@@ -36,7 +36,10 @@ public sealed class DisclosureReviewLawTests {
         File.WriteAllBytes(path, WorldDefinitionSerialization.Serialize(PrivateDice()));
         using var host = new WorldInstanceHost(WorldEmbodiedSeats.None, new WorldSessionResolver(), Guid.NewGuid(),
             new WorldStateRoot(files.RootPath), TestContext.Current.CancellationToken, Fixtures.MachineHostFactory, scenario: true);
+        using var boot = HostRow.Build(name: WorldInstanceHost.BootInstanceName);
 
+        // The boot row brings the account a started row's identities live in.
+        host.AdmitBoot(row: boot.Instance);
         Assert.False(host.TryStart("neighbour", path, out var instance, out var reason));
         Assert.Null(instance);
         Assert.Contains("MissingPrivateDraw: scenario instance 'neighbour' has no recorded private draw words", reason);

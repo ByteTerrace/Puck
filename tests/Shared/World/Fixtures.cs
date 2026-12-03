@@ -489,7 +489,9 @@ internal static partial class Fixtures {
             ),
         ]
     );
-    /// <summary>Extends <see cref="BuildDocument"/> with the inhabited <c>camera-seat-0</c> placement a
+    /// <summary>The id of the inhabited placement <see cref="BuildCameraBodyDocument"/> adds.</summary>
+    public const string CameraPlacementId = "fixture-camera-placement";
+    /// <summary>Extends <see cref="BuildDocument"/> with the inhabited <see cref="CameraPlacementId"/> placement a
     /// camera-targeting <c>seatModes</c> state needs a body from — the coupling
     /// <c>WorldDefinitionValidator.ValidateSeatModes</c> refuses a document for missing.</summary>
     public static WorldDefinition BuildCameraBodyDocument() {
@@ -508,7 +510,7 @@ internal static partial class Fixtures {
             creations: [creation],
             placements: [
                 new WorldPlacement(
-                    Id: "fixture-camera-placement",
+                    Id: CameraPlacementId,
                     PrototypeId: creation.Id,
                     Position: new DocumentVector3(value: Vector3.Zero),
                     YawDegrees: 0f,

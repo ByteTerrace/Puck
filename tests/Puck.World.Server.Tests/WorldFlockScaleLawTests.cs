@@ -306,10 +306,16 @@ public sealed class WorldFlockScaleLawTests(ITestOutputHelper output) {
     }
     [Fact]
     public void CoincidentColliderEventsStayBounded() {
-        using var fixture = Fixtures.FreshServer(DenseDocument(
+        // Collision events are opt-in and sensed only for listened bodies: the document authors the budgets the crowd is
+        // held to and an event-budgeted grant that observes every body.
+        var source = DenseDocument(
             flocking: false,
             colliders: true
-        ));
+        );
+        using var fixture = Fixtures.FreshServer(source with {
+            CollisionRaw = source.Collision with { EventsRaw = new WorldCollisionEvents(CandidateBudget: 32, MaxPairsPerBody: 8, BeginBudget: 1024) },
+            GrantsRaw = [.. source.Grants, new WorldGrant(Puck.Commands.Principal.Console, WorldCapability.Observe, GrantSubject.All, Exclusive: false, Budget: 1, EventBudget: 1)],
+        });
         var population = fixture.Server.Population;
         var count = (DenseBodies - population.LocalSeatCount);
 

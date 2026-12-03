@@ -125,10 +125,10 @@ public sealed class EngagementTranslationLawTests {
             actual: negative.RightTrigger
         );
     }
-    /// <summary>An application naming no kit reads the engine's baked default — the two movement roles to the left
-    /// stick and nothing else, so a machine needing any other element must be given a kit that binds it.</summary>
+    /// <summary>An application naming no kit reads a neutral pad: the engine bakes in no binding, so a machine needing
+    /// any element must be given a kit that binds it.</summary>
     [Fact]
-    public void UnnamedKitReadsTheBakedMovementRoleDefault() {
+    public void UnnamedKitReadsANeutralPad() {
         using var fixture = Fixtures.FreshServer(definition: BuildPadKitDocument());
 
         var pad = fixture.Server.Engagement.Translate(
@@ -150,20 +150,8 @@ public sealed class EngagementTranslationLawTests {
         );
 
         Assert.Equal(
-            expected: 1f,
-            actual: pad.LeftStick.X
-        );
-        Assert.Equal(
-            expected: 1f,
-            actual: pad.LeftStick.Y
-        );
-        Assert.Equal(
-            expected: 0f,
-            actual: pad.LeftTrigger
-        );
-        Assert.Equal(
-            expected: 0f,
-            actual: pad.RightTrigger
+            expected: default(Puck.Abstractions.Machines.MachinePadState),
+            actual: pad
         );
     }
 }

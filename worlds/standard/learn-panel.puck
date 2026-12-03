@@ -131,38 +131,32 @@ function learnSubjectOf(subject) = ({ formula: "", sentence: "", scrub: null } w
 // scrub reaches.
 template learnSubjectsState(subjects) {
   let rows = map(subjects, subject => learnSubjectOf(subject))
-  let indices = range(0, length(rows))
 
   table learnSubjectFormulas = map(rows, row => row.formula)
   table learnSubjectSentences = map(rows, row => row.sentence)
   table learnSubjectTerms = map(rows, row => (row.scrub == null) ? "" : row.scrub.term)
   table learnSubjectScrubs = map(rows, row => (row.scrub == null) ? 0 : 1)
-  // The Fixed rows are written out: a declaration reads a list of whole values as Int.
-  row {
-    name: "learnSubjectValues"
-    kind: "Fixed"
-    capacity: length(rows)
-    cells: map(indices, i => { key: $"{i}", value: ((rows[i].scrub == null) ? 0 : rows[i].scrub.value) })
+  // Each subject's scrubbed term at full size and the least share of it the scrub reaches; then the term as a share of
+  // its value at full size (what a sizeBy reads), and as that value (what a bound smooth reads).
+  table learnSubjectValues capacity(auto) {
+    for (row, i) in rows {
+      $"{i}" = toFixed((row.scrub == null) ? 0 : row.scrub.value)
+    }
   }
-  row {
-    name: "learnSubjectLeast"
-    kind: "Fixed"
-    capacity: length(rows)
-    cells: map(indices, i => { key: $"{i}", value: ((rows[i].scrub == null) ? 1 : rows[i].scrub.least) })
+  table learnSubjectLeast capacity(auto) {
+    for (row, i) in rows {
+      $"{i}" = toFixed((row.scrub == null) ? 1 : row.scrub.least)
+    }
   }
-  // Each subject's scrubbed term as a share of its value at full size (what a sizeBy reads), and as that value (what a
-  // bound smooth reads).
-  row {
-    name: "learnSize"
-    kind: "Fixed"
-    capacity: length(rows)
-    cells: map(indices, i => { key: $"{i}", value: 1 })
+  table learnSize capacity(auto) {
+    for (row, i) in rows {
+      $"{i}" = 1.0
+    }
   }
-  row {
-    name: "learnAmount"
-    kind: "Fixed"
-    capacity: length(rows)
-    cells: map(indices, i => { key: $"{i}", value: ((rows[i].scrub == null) ? 0 : rows[i].scrub.value) })
+  table learnAmount capacity(auto) {
+    for (row, i) in rows {
+      $"{i}" = toFixed((row.scrub == null) ? 0 : row.scrub.value)
+    }
   }
 }
 
@@ -183,32 +177,26 @@ template learnPanelState(keys) {
     }
   }
   for name in ["learnScroll", "learnVelocity", "learnLastY", "learnValue"] {
-    row {
-      name: name
-      kind: "Fixed"
-      capacity: length(keys)
-      cells: map(keys, key => { key: key, value: 0 })
+    table $"{name}" capacity(length(keys)) {
+      for key in keys {
+        [key] = 0.0
+      }
     }
   }
   // The share the scrub bar's ticks were last drawn at, which no share equals until the first draw.
-  row {
-    name: "learnBarAt"
-    kind: "Fixed"
-    capacity: length(keys)
-    cells: map(keys, key => { key: key, value: -1 })
+  table learnBarAt capacity(length(keys)) {
+    for key in keys {
+      [key] = toFixed(-1)
+    }
   }
-  row {
-    name: "learnBarInk"
-    kind: "Text"
-    capacity: (length(keys) * learnBarCells)
-    cells: flatMap(keys, key => map(range(0, learnBarCells), i => { key: $"{key}-{i}", value: learnColors.track }))
+  table learnBarInk capacity(length(keys) * learnBarCells) {
+    for key in keys {
+      for i in range(0, learnBarCells) {
+        $"{key}-{i}" = learnColors.track
+      }
+    }
   }
-  row {
-    name: "learnBarInks"
-    kind: "Text"
-    capacity: 2
-    cells [{ key: "lit", value: learnColors.fill }, { key: "dim", value: learnColors.track }]
-  }
+  table learnBarInks = { lit: learnColors.fill, dim: learnColors.track }
   for name in ["learnFormula", "learnSentence", "learnScrubTerm"] {
     table $"{name}" capacity(length(keys)) {
       for key in keys {
