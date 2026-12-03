@@ -75,8 +75,8 @@ contact field's replay boundary and `LocalResponds` call
 `Seed` (`src/Puck.World.Server/WorldOwnedWorlds.cs:691`); `TryAdopt`'s fact
 loop (`src/Puck.World.Schema/WorldIdentity.Records.cs:129-130`);
 `SubjectBindingValidity` (`src/Puck.Azure.Functions/Services/IssuingKeyOptions.cs:28`);
-and the debug world's
-`Replica` row for `*` (`worlds/debug/debug.puck:80-83`). No code claim in the
+and the prior-art debug world's
+`Replica` row for `*` (`experimental/debug-world/debug.puck`). No code claim in the
 memo is wrong at this tree.
 
 Two facts the memo does not state, both load-bearing below **[opened]**. The
@@ -614,8 +614,8 @@ answer it. Attacks are grouped by the component the brief names.
   forever ... or does the engine offer the player a recall that accepts a
   possible second body"); [decision 10](synthesis.md#decision-10-what-a-player-host-may-be),
   10a: "acknowledging only after the durable write".
-- **Attacker and control:** a player host with a `*` admission row (the debug
-  world's own row, `worlds/debug/debug.puck:80-83` **[opened]**); it controls
+- **Attacker and control:** a player host with a `*` admission row (the prior-art debug
+  world's own row, `experimental/debug-world/debug.puck` **[opened]**); it controls
   whether it writes the log it acknowledged and whether it ever answers again.
 - **Steps:** admit visitors; acknowledge each landing; stop. Or acknowledge
   without writing, then crash honestly. The source has recorded `arrived` and

@@ -36,9 +36,10 @@ a defect at its named cause (rule 7 and "the proper fix").
   (`puck compile --validate`, schema and shader checks) and a focused law you wrote, once, to see it
   pass. `puck mesh preview` (a one-creation CPU preview, no World) is allowed. No `puck test` (it
   boots a World), `Puck.slnx` build, suite, sweep, world bake or fill, benchmark or GPU
-  leg: those are the lead's (AGENTS.md, "Structural change is the aim"). While the debug world is not
-  validated, a `compile --validate` names a gallery root, a lab or a world based on them, never
-  `worlds/debug/debug.puck` (AGENTS.md, "Puck's purpose").
+  leg: those are the lead's (AGENTS.md, "Structural change is the aim"). A `compile --validate`
+  names the fresh debug world (`worlds/debug/debug.puck`), a gallery root, the official world,
+  a lab or a world based on them, never the prior-art tree in `experimental/debug-world/`
+  (AGENTS.md, "Puck's purpose").
 - Run `puck` verbs from a lane-named private copy of your worktree's built CLI, rebuilt after every
   merge of the integration tip ([verification](../verification/SKILL.md#run-verbs-from-your-own-cli-copy)).
 - A law that holds gigabytes runs under `puck lease heavy`

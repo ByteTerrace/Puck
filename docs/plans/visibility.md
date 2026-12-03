@@ -54,7 +54,7 @@ in the tree.
   geometry. Its mesh pass reads 3,906 draws and 5.55 M vertices, drawn
   non-indexed, three vertex invocations a triangle
   (`Assets/Shaders/Sdf/passes/sdf-mesh.vert.hlsl:1`;
-  [the meadow](../../worlds/debug/meadow.md)).
+  [the prior-art meadow](../../experimental/debug-world/meadow.md)).
 - **A blade's pose is an authored program**: three or four `swings` per part
   driven by state cells (`worlds/standard/foliage.puck`, `windMeadowTile`).
   Animated placements take the bodies' pose-rate holds through one decision

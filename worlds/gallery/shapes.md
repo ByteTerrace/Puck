@@ -95,7 +95,7 @@ inside it, facing in. Its tables stand in two rows.
 
 | Table | Page |
 |---|---|
-| Chess, Go, Reversi, Alchemy and the granary board, along the projecting wing's windows | [`game-station.md`](game-station.md), [`go.md`](../debug/go.md), [`reversi.md`](../debug/reversi.md), [`alchemy.md`](../debug/alchemy.md), [`granaries.md`](../debug/granaries.md) |
+| Chess, Go, Reversi, Alchemy and the granary board, along the projecting wing's windows | [`game-station.md`](game-station.md), [Go](../../experimental/debug-world/go.md), [Reversi](../../experimental/debug-world/reversi.md), [Alchemy](../../experimental/debug-world/alchemy.md), [`granaries.md`](../debug/granaries.md) |
 | The game station (its glass plays chess, Klondike or FreeCell), the auction, the shedding game, social deduction and the fog-of-war skirmish, toward the balustrade | [`game-station.md`](game-station.md), [`auction.puck`](../debug/auction.puck), [`shedding.puck`](../debug/shedding.puck), [`deduction.puck`](../debug/deduction.puck), [`skirmish.puck`](../debug/skirmish.puck) |
 
 Each table's document holds its position (`chessTable` and its fellows) and a

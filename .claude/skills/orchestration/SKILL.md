@@ -46,11 +46,13 @@ given standing approval for continual work on visual quality and performance ins
 focus, so the lead keeps lanes on both without asking each time, and still briefs the owner before
 a new direction.
 
-While the debug world is not validated (AGENTS.md, "Puck's purpose"), every boot, `compile
---validate`, sweep, benchmark and test the lead runs names a gallery root
-(`worlds/gallery/gallery.puck` or a variant), a lab under `worlds/debug/labs/`, or a test world
-based on them. `puck sweep` and `puck benchmark`, which default to `worlds/debug`, always get
-`--world`. Where a procedure below names a batch's sweep or route, it runs on those worlds.
+The old debug world sits in `experimental/debug-world/` as reference; every boot, `compile
+--validate`, sweep, benchmark and test the lead runs names the fresh debug world
+(`worlds/debug/debug.puck`), a gallery root (`worlds/gallery/gallery.puck` or a variant), the
+official world (`worlds/official/official.puck`), a lab under `worlds/debug/labs/`, or a test world
+based on them. `puck benchmark` takes `--world` and a `--route` that world carries (a lab's route,
+since the gallery root and fresh debug world carry none yet). Where a procedure below names a batch's
+sweep or route, it runs on those worlds.
 
 **Owner questions.** When the owner asks what the lead thinks (a direction, a priority, a plan), the
 lead answers and waits; it launches lanes on that direction only when the owner says to. A standing

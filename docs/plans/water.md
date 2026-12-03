@@ -43,8 +43,8 @@ never faking the system it shows (AGENTS.md).
 ## The arc as a specification
 
 Simulated time; the simulation runs at 30 Hz (`simulation.rateHz`), so T is
-324 000 ticks. Every number is the debug world's choice in
-[`water.puck`](../../worlds/debug/water.puck), passed to the standard's
+324 000 ticks. Every number was the prior-art debug world's choice in
+[`water.puck`](../../experimental/debug-world/water.puck), passed to the standard's
 [`hydrology`](../../worlds/standard/hydrology.puck) template, which owns the
 mechanism; another world chooses its own.
 
@@ -247,7 +247,7 @@ the test. [The audit](#the-arc-run) holds the run's probes.
 ### Visual acceptance is per stage and per view
 
 The five stages are reached by state, not by waiting: `water.speed 60` (the
-authored lever, [`water.puck`](../../worlds/debug/water.puck)) runs the arc in
+authored lever, prior-art [`water.puck`](../../experimental/debug-world/water.puck)) runs the arc in
 three minutes of wall time, and `world.wait until <tick>` lands each stage on
 a known tick; `world.exposure pin` holds exposure across the series so stages
 compare; `world.lockstep on` before the first tick makes the series repeat

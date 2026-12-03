@@ -414,9 +414,9 @@ source that authors it, an import's row in the import and a value read from a
 by name, and simulation `state` stays as authored.
 
 After editing a world, `puck compile <file> --validate` checks it without
-booting. Any agent runs it on a gallery root, a lab or a world based on them,
-never on `worlds/debug/debug.puck` or a world with `basis: "debug"`. A run that
-boots the World is the lead's
+booting. Any agent runs it on the fresh debug world (`worlds/debug/debug.puck`),
+a gallery root, the official world, a lab or a world based on them, never on
+`experimental/debug-world/`. A run that boots the World is the lead's
 ([puck-world](../puck-world/SKILL.md#the-live-world-and-where-proof-runs)).
 Verify a cartridge in a world through `rom-forge`.
 

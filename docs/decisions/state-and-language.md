@@ -331,7 +331,7 @@ spelling.
 
 **Go ships at 19×19.** A 9×9 answer would rest on the 256-cell set the pattern
 algebra lowered to; C2 widened that carrier for reasons of its own. The debug
-world has the [full physical table](../../worlds/debug/go.md), with all 361
+world had the [full physical table](../../experimental/debug-world/go.md), with all 361
 stones, and Go does not wait on engine work.
 
 ## The language
@@ -686,7 +686,7 @@ A place is a placement's region, and every system that covers an area names that
 placement rather than copying its box: a navigation area marks the ground under
 it (`placement`), and a navigation domain takes its whole extent from it
 (`region`, grown by `margin` on every side), so moving a district is one edit
-([city.puck](../../worlds/debug/city.puck)).
+([city.puck](../../experimental/debug-world/city.puck)).
 
 - **Options weighed.** A compile-time `let` holding the box and handed to a
   place template and a domain template would also make it one edit, but the
