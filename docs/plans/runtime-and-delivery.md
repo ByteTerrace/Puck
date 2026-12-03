@@ -86,8 +86,8 @@ is written
 **What exists.** `puck world player <package> --output <folder>` assembles the
 folder a player installs from the existing pipelines: a self-contained
 `Puck.World` published as one composite ReadyToRun image for the machine
-running the verb, extension projects beside it, the package compiled by
-`puck compile --tree`, the shading kernels `puck world prepare` specializes
+running the verb, extension projects beside it, the packages the entry reads
+compiled by `puck compile --tree --copy`, the shading kernels `puck world prepare` specializes
 with the bindings reflected from them (`PreparedShaderBindings`, so a player
 needs no shader compiler), every cartridge the package's machines can mount
 prepared through its engine's content provider (`CartridgeContentProvider`),
