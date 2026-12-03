@@ -336,11 +336,16 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
     }
 
     /// <summary>Describes each pass's rolling timestamp window.</summary>
+    /// <param name="all">Whether to list every node and pass; otherwise a node that is refused or awaiting timestamps, and a
+    /// pass that is stale, unmeasured or timed at zero throughout, is counted on one closing line
+    /// (<see cref="IdleFold"/>) and not listed.</param>
     /// <returns>The diagnostic readout.</returns>
-    public string Describe() {
+    public string Describe(bool all = false) {
         var text = new StringBuilder(value: $"[world.gpu-timing: {DemandState} window={Puck.Shaders.ShaderPipelineRenderNode.TimingWindow} {MeasurementState.Stamp(state: measurement?.Invoke())}");
 
         if ((m_operator || m_recording) && (probe?.Root?.Runtime is { } runtime)) {
+            var fold = (all ? null : new IdleFold());
+
             text.Append(value: '\n').Append(value: ClockLine(runtime: runtime, frames: WindowFrames(runtime: runtime)));
             for (var index = 0; (index < runtime.Instances.Instances.Count); index++) {
                 if (runtime.Producer(instance: index) is not null) { continue; }
@@ -348,16 +353,30 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
                 var name = runtime.Instances.Instances[index].Name;
 
                 if (node.TimingRefusal is { } refusal) {
-                    text.Append(value: $"\n{name}: refused {refusal}");
+                    if (fold is null) { text.Append(value: $"\n{name}: refused {refusal}"); } else { fold.Add(name: name, reason: "refused"); }
                     continue;
                 }
                 var timings = node.TimingsAt(frame: (runtime.Latest?.Frame ?? 0L));
-                if (timings.IsEmpty) { text.Append(value: $"\n{name}: awaiting completed timestamps"); }
+                if (timings.IsEmpty) {
+                    if (fold is null) { text.Append(value: $"\n{name}: awaiting completed timestamps"); } else { fold.Add(name: name, reason: "awaiting"); }
+                }
                 foreach (var timing in timings) {
                     var state = timing.Stale ? "stale" : timing.Samples == 0 ? "unmeasured" : "present";
+
+                    if (fold is not null) {
+                        if (state != "present") {
+                            fold.Add(name: name, reason: state);
+                            continue;
+                        }
+                        if ((timing.Milliseconds == 0d) && (timing.PerFrameMs == 0d) && (timing.MaxMilliseconds == 0d)) {
+                            fold.Add(name: name, reason: "zero");
+                            continue;
+                        }
+                    }
                     text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n{name}/{timing.Pass}: per-submission={timing.Milliseconds:0.000} ms per-presented-frame={timing.PerFrameMs:0.000} ms samples={timing.Samples} frames={node.TimingWindowFrames} submission={node.LatestTimingSubmission} lastSubmission={timing.LastSubmission} {state} max-submission={timing.MaxMilliseconds:0.000} ms maxFrame={timing.MaxFrame}");
                 }
             }
+            if (fold?.Describe() is { } idleLine) { text.Append(value: '\n').Append(value: idleLine); }
             DescribeFrames(runtime: runtime, text: text);
         }
         return text.Append(value: ']').ToString();
@@ -447,13 +466,17 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
     }
     /// <summary>Describes each node's share of the frame: the sum of its passes' milliseconds per frame over its
     /// completed submission window, the nodes ordered by that sum, with the frames of the window it rendered in and a
-    /// total. A node whose passes measured nothing in the window is counted, not listed.</summary>
+    /// total. A node whose passes measured nothing in the window, or whose sum rounds to zero, is counted on one closing
+    /// line (<see cref="IdleFold"/>) and not listed.</summary>
+    /// <param name="all">Whether to list every node, those that measured nothing and those at zero included.</param>
     /// <returns>The diagnostic readout.</returns>
-    public string DescribeSummary() {
+    public string DescribeSummary(bool all = false) {
         var text = new StringBuilder(value: $"[world.gpu-timing: {DemandState} window={Puck.Shaders.ShaderPipelineRenderNode.TimingWindow} {MeasurementState.Stamp(state: measurement?.Invoke())}");
 
         if ((m_operator || m_recording) && (probe?.Root?.Runtime is { } runtime)) {
             var rows = new List<(string Name, double PerFrameMs, int Passes, int Samples, int Frames)>();
+            var fold = (all ? null : new IdleFold());
+            var idleNames = new List<string>();
             var idle = 0;
             var total = 0d;
 
@@ -476,6 +499,7 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
                 }
                 if (passes == 0) {
                     idle++;
+                    idleNames.Add(item: runtime.Instances.Instances[index].Name);
                     continue;
                 }
                 total += perFrameMs;
@@ -484,8 +508,16 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
             rows.Sort(comparison: static (a, b) => b.PerFrameMs.CompareTo(value: a.PerFrameMs));
             text.Append(provider: CultureInfo.InvariantCulture, handler: $"\ntotal: per-presented-frame={total:0.000} ms nodes={rows.Count} idle={idle}");
             foreach (var row in rows) {
+                if ((fold is not null) && (row.PerFrameMs < 0.0005d)) {
+                    fold.Add(name: row.Name, reason: "zero");
+                    continue;
+                }
                 text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n{row.Name}: per-presented-frame={row.PerFrameMs:0.000} ms passes={row.Passes} rendered={row.Samples}/{row.Frames}");
             }
+            foreach (var name in idleNames) {
+                if (fold is null) { text.Append(value: $"\n{name}: idle, no pass measured"); } else { fold.Add(name: name, reason: "idle"); }
+            }
+            if (fold?.Describe() is { } idleLine) { text.Append(value: '\n').Append(value: idleLine); }
         }
         return text.Append(value: ']').ToString();
     }

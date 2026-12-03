@@ -178,14 +178,29 @@ public sealed class WorldCountersCommandModuleLawTests {
             expected: $"[world.counters: {Allocation}gpu device unavailable\nnode world work unavailable\n{Lifetime}owned-bytes=2048\nnode overlay work unavailable\nstate.arena\nstate.arena.visits 12\nworld.boot\nworld.boot.loads 3\nworld.boot.parses 7\n]",
             actual: Run(
                 gpu: registry,
-                line: "world.counters"
+                line: "world.counters all"
             ).Output
         );
         Assert.Equal(
             expected: $"[world.counters: gpu device unavailable\nnode world work unavailable\n{Lifetime}owned-bytes=2048\nnode overlay work unavailable\n]",
             actual: Run(
                 gpu: registry,
+                line: "world.counters gpu all"
+            ).Output
+        );
+        // By default a node with no completed submission is counted, not listed, and naming it lists it whole.
+        Assert.Equal(
+            expected: "[world.counters: gpu device unavailable\nidle: unavailable 1 world, 1 overlay (… use 'all' to list)\n]",
+            actual: Run(
+                gpu: registry,
                 line: "world.counters gpu"
+            ).Output
+        );
+        Assert.Equal(
+            expected: $"[world.counters: gpu device unavailable\nnode world work unavailable\n{Lifetime}owned-bytes=2048\n]",
+            actual: Run(
+                gpu: registry,
+                line: "world.counters gpu node world"
             ).Output
         );
         Assert.Equal(
@@ -256,14 +271,14 @@ public sealed class WorldCountersCommandModuleLawTests {
         };
 
         Assert.Equal(
-            expected: "[world.counters: gpu backend=directx adapter=\"Example GPU\" vendor=0x10de device=0x2786 driver=32.0.15.6636 driver.raw=0x1 api=12_2\ncapabilities backend=directx root-signature-words=64 push-constant-bytes=256 stage.samplers=2048 stage.uniform-buffers=1000000 stage.storage-buffers=1000000 stage.sampled-images=1000000 stage.storage-images=1000000 binding-tier=3 root-signature=1.1 shader-model=6.8 heap.views=1000000 heap.samplers=2048 heap.samplers-static=2048\nnodes none: the renderer is not built yet\n]",
+            expected: "[world.counters: gpu backend=directx adapter=\"Example GPU\" vendor=0x10de device=0x2786 driver=32.0.15.6636 driver.raw=0x1 api=12_2\ncapabilities backend=directx constant-buffer-bytes=65536 root-signature-words=64 push-constant-bytes=256 stage.samplers=2048 stage.uniform-buffers=1000000 stage.storage-buffers=1000000 stage.sampled-images=1000000 stage.storage-images=1000000 binding-tier=3 root-signature=1.1 shader-model=6.8 heap.views=1000000 heap.samplers=2048 heap.samplers-static=2048 optional=none\nnodes none: the renderer is not built yet\n]",
             actual: Run(
                 gpu: registry,
                 line: "world.counters gpu"
             ).Output
         );
         Assert.Equal(
-            expected: (("""[world.counters: {"sources":[],"gpu":{"device":{"backend":"directx","adapter":"Example GPU","vendor":4318,"device":10118,"driver":"32.0.15.6636","driver.raw":1,"api":"12_2","driver.name":"","driver.id":0,"conformance":"","pipeline-cache.uuid":""},"capabilities":{"backend":"directx","descriptor-sets":0,"root-signature-words":64,"push-constant-bytes":256,"stage.samplers":2048,"stage.uniform-buffers":1000000,"stage.storage-buffers":1000000,"stage.sampled-images":1000000,"stage.storage-images":1000000,"stage.resources":0,"binding-tier":3,"root-signature":"1.1","shader-model":"6.8","heap.views":1000000,"heap.samplers":2048,"heap.samplers-static":2048},"nodes":[]},"kinds":{""" + GpuLegend) + "}}]"),
+            expected: (("""[world.counters: {"sources":[],"gpu":{"device":{"backend":"directx","adapter":"Example GPU","vendor":4318,"device":10118,"driver":"32.0.15.6636","driver.raw":1,"api":"12_2","driver.name":"","driver.id":0,"conformance":"","pipeline-cache.uuid":""},"capabilities":{"constant-buffer-bytes":65536,"backend":"directx","descriptor-sets":0,"root-signature-words":64,"push-constant-bytes":256,"stage.samplers":2048,"stage.uniform-buffers":1000000,"stage.storage-buffers":1000000,"stage.sampled-images":1000000,"stage.storage-images":1000000,"stage.resources":0,"binding-tier":3,"root-signature":"1.1","shader-model":"6.8","heap.views":1000000,"heap.samplers":2048,"heap.samplers-static":2048,"backing":null,"reserved.tier":0,"reserved.address-bits":0,"sparse.address-space":0,"storage-buffer.offset-alignment":0,"execute-indirect-tier":0,"optional":"none","withheld":"none","raytracing-tier":0},"nodes":[]},"kinds":{""" + GpuLegend) + "}}]"),
             actual: Run(
                 gpu: registry,
                 line: "world.counters gpu --json"
@@ -288,7 +303,7 @@ public sealed class WorldCountersCommandModuleLawTests {
         };
 
         Assert.Equal(
-            expected: "[world.counters: gpu device unavailable\ncapabilities backend=vulkan descriptor-sets=32 push-constant-bytes=256 stage.samplers=1048576 stage.uniform-buffers=1048576 stage.storage-buffers=1048576 stage.sampled-images=1048576 stage.storage-images=1048576 stage.resources=4294967295\nnodes none: the renderer is not built yet\n]",
+            expected: "[world.counters: gpu device unavailable\ncapabilities backend=vulkan descriptor-sets=32 push-constant-bytes=256 stage.samplers=1048576 stage.uniform-buffers=1048576 stage.storage-buffers=1048576 stage.sampled-images=1048576 stage.storage-images=1048576 stage.resources=4294967295 optional=none\nnodes none: the renderer is not built yet\n]",
             actual: Run(
                 gpu: registry,
                 line: "world.counters gpu"
@@ -449,12 +464,20 @@ public sealed class WorldCountersCommandModuleLawTests {
             expected: 3,
             actual: output.Split(separator: "work sdf.world$views").Length
         );
-        // A prefix of whole segments reaches every pass under it.
+        // A prefix of whole segments reaches every pass under it; a pass that did not execute is counted on the closing
+        // line, and listed under all.
+        var prefixed = Run(
+            gpu: MeshRegistry(sessions: 0),
+            line: "world.counters gpu pass sdf.world"
+        ).Output;
+
+        Assert.DoesNotContain(actualString: prefixed, expectedSubstring: "work sdf.world$sky");
+        Assert.Contains(actualString: prefixed, expectedSubstring: "idle: skipped 1 sdf, 1 session (… use 'all' to list)\n");
         Assert.Contains(
             expectedSubstring: "work sdf.world$sky skipped",
             actualString: Run(
                 gpu: MeshRegistry(sessions: 0),
-                line: "world.counters gpu pass sdf.world"
+                line: "world.counters gpu pass sdf.world all"
             ).Output
         );
 

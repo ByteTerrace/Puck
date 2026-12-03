@@ -1,4 +1,5 @@
 using Puck.Commands;
+using Puck.Abstractions.Counting;
 using Puck.Abstractions.Gpu;
 using Puck.World.Client;
 
@@ -7,7 +8,7 @@ namespace Puck.World;
 /// <summary>The editor's presentation-only inspector and observational timestamp toggles.</summary>
 internal sealed partial class WorldInspectionCommandModule(WorldEditorSeats seats, WorldGpuTiming timing, WorldRenderProbe? probe = null, WorldInspector? inspector = null, WorldCursorFeed? cursor = null, IGpuWorkRegistry? gpu = null) : ICommandModule {
     private static readonly CommandForms WorldInspectForms = CommandForms.Of(verb: "world.inspect", "on|off|toggle");
-    private static readonly CommandForms WorldGpuTimingForms = CommandForms.Of(verb: "world.gpu-timing", "on|off|timeline|summary");
+    private static readonly CommandForms WorldGpuTimingForms = CommandForms.Of(verb: "world.gpu-timing", "on|off|timeline|summary", "[on|off|summary] all");
     private CommandResult Inspect(CommandContext context, WireArgs args) {
         if (inspector is null) { return CommandResult.Error(output: "[world.inspect: requires GPU presentation]"); }
         if (args.Count != 0) {
@@ -23,15 +24,20 @@ internal sealed partial class WorldInspectionCommandModule(WorldEditorSeats seat
     }
     private CommandResult Timing(CommandContext context, WireArgs args) {
         if (!timing.Available) { return CommandResult.Error(output: "[world.gpu-timing: requires a composed GPU render graph]"); }
-        if (args.Count != 0) {
-            if ((args.Count == 1) && args.Is(index: 0, value: "timeline")) { return new CommandResult(Output: timing.DescribeTimeline()); }
-            if ((args.Count == 1) && args.Is(index: 0, value: "summary")) { return new CommandResult(Output: timing.DescribeSummary()); }
-            if ((args.Count != 1) || (!args.Is(index: 0, value: "on") && !args.Is(index: 0, value: "off"))) {
+        // A trailing `all` lists every node and pass, idle ones included, in the readout the other word selects.
+        var all = ((args.Count > 0) && args.Is(index: (args.Count - 1), value: IdleFold.AllWord));
+        var words = (all ? (args.Count - 1) : args.Count);
+
+        if (words > 1) { return WorldGpuTimingForms.Refuse(); }
+        if (words == 1) {
+            if (args.Is(index: 0, value: "timeline")) { return (all ? WorldGpuTimingForms.Refuse() : new CommandResult(Output: timing.DescribeTimeline())); }
+            if (args.Is(index: 0, value: "summary")) { return new CommandResult(Output: timing.DescribeSummary(all: all)); }
+            if (!args.Is(index: 0, value: "on") && !args.Is(index: 0, value: "off")) {
                 return WorldGpuTimingForms.Refuse();
             }
             timing.Set(enabled: args.Is(index: 0, value: "on"));
         }
-        return new CommandResult(Output: timing.Describe());
+        return new CommandResult(Output: timing.Describe(all: all));
     }
 
     public IEnumerable<CommandDefinition> GetCommands() {
@@ -41,7 +47,7 @@ internal sealed partial class WorldInspectionCommandModule(WorldEditorSeats seat
             handler: Inspect, routing: CommandRouting.Immediate, bindability: CommandBindability.Bindable);
         yield return CommandDefinition.WithWireArgs(name: "world.explain", description: "Requests the acting seat or pane's pointer pixel once through its shared GPU picker and, after its fence, reports the pixel's material. A missing pixel names its refusal; no simulation state changes.",
             handler: Explain, routing: CommandRouting.Immediate, bindability: CommandBindability.Unbindable, audience: CommandAudience.Host);
-        yield return CommandDefinition.WithWireArgs(name: "world.gpu-timing", description: $"Enables observational per-pass timestamps. {WorldGpuTimingForms.Spelling}. Bare reports milliseconds per submission (per-submission, averaged over samples where the pass ran) and per presented frame (per-presented-frame, averaged across every frame in the window with skipped frames counting as zero) over each node's completed submission window and marks stale rows, each row ending with the pass's longest submission (max-submission) and the frame it rendered in (maxFrame). It then lists every frame of the window as frame:busy/span/gap (busy is the passes' time, span the first pass to the last, gap the queue's idle before the frame began), and names the frame with the longest span: its busy time, span, start gap, end-to-end interval, the gap between the host's hand-over of it and of the frame before (submit-gap), the host's interval between the two frames (host-interval), its passes and the background jobs the queue ran from the previous frame's end to its own; a frame long in itself reads apart from one the queue began late. Timeline prints each node's latest timed submission (per-submission) as a span on the queue's clock, with the idle gap before it. Summary prints each node's passes summed per presented frame (per-presented-frame), largest first, with a total. Each readout opens with the World's settled stamp, the adapter's graphics clock over the window it covers (median, range, its share of the adapter's highest clock, utilization) and the world view's render scale, because a driver that lowers the clock under vsync makes the milliseconds read high; without an adapter provider it says so. Dynamic resolution and the background allowance can keep recording when the readout is off.", forms: WorldGpuTimingForms,
+        yield return CommandDefinition.WithWireArgs(name: "world.gpu-timing", description: $"Enables observational per-pass timestamps. {WorldGpuTimingForms.Spelling}. Bare reports milliseconds per submission (per-submission, averaged over samples where the pass ran) and per presented frame (per-presented-frame, averaged across every frame in the window with skipped frames counting as zero) over each node's completed submission window and marks stale rows, each row ending with the pass's longest submission (max-submission) and the frame it rendered in (maxFrame). It then lists every frame of the window as frame:busy/span/gap (busy is the passes' time, span the first pass to the last, gap the queue's idle before the frame began), and names the frame with the longest span: its busy time, span, start gap, end-to-end interval, the gap between the host's hand-over of it and of the frame before (submit-gap), the host's interval between the two frames (host-interval), its passes and the background jobs the queue ran from the previous frame's end to its own; a frame long in itself reads apart from one the queue began late. Timeline prints each node's latest timed submission (per-submission) as a span on the queue's clock, with the idle gap before it. Summary prints each node's passes summed per presented frame (per-presented-frame), largest first, with a total. Bare and summary fold what measured nothing into one closing line, `idle: <reason> <n> <family>s, …; <reason> … (… use 'all' to list)`: a pass that is `stale` or `unmeasured`, a pass whose timings are all `zero`, a node `awaiting` completed timestamps or `refused` timing, each counted under the leading letters of its node's name (`source`, `session`, `view`); `all` after any of on, off or summary lists every node and pass as the full readout. Each readout opens with the World's settled stamp, the adapter's graphics clock over the window it covers (median, range, its share of the adapter's highest clock, utilization) and the world view's render scale, because a driver that lowers the clock under vsync makes the milliseconds read high; without an adapter provider it says so. Dynamic resolution and the background allowance can keep recording when the readout is off.", forms: WorldGpuTimingForms,
             handler: Timing, routing: CommandRouting.Immediate, bindability: CommandBindability.Bindable, audience: CommandAudience.Host);
     }
 }

@@ -188,8 +188,8 @@ the verdict alone, and timing belongs to the lead's quiet window.
 ```text
 world.cadence off      # a still scene otherwise skips frames and reads near zero
 world.rates off        # far or small work otherwise updates at a reduced rate
-world.counters gpu     # per-pass counted work; filter with summary, node, pass, counter
-world.gpu-timing on    # per-pass timestamps; `timeline` orders each node's span on the queue
+world.counters gpu     # per-pass counted work; filter with summary, node, pass, counter; idle nodes fold into one line, `all` lists them
+world.gpu-timing on    # per-pass timestamps; `timeline` orders each node's span on the queue; idle rows fold into one line, `all` lists them
 world.budget           # program words, instances, scopes, segments
 host.frames            # produce, simulate and the worst iterations split into phases
 ```
