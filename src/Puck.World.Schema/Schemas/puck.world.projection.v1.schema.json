@@ -1926,6 +1926,38 @@
             "integer",
             "null"
           ]
+        },
+        "arrivals": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "spawns": {
+              "description": "The spawn points arrivals anchor at, cycled by peer index, each arrival facing its anchor\u0027s yaw; absent anchors at the seats\u0027 spawns (bodies.seatSpawns, or bodies.seatPose).",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "default": null
+            },
+            "spacing": {
+              "description": "The least distance, in metres, between an arrival\u0027s foot and any standing body\u0027s, strictly positive; absent keeps the seat kit\u0027s own width, the widest its collider stands about its foot.",
+              "type": [
+                "number",
+                "null"
+              ],
+              "default": null
+            }
+          },
+          "additionalProperties": false,
+          "title": "WorldArrivals"
         }
       },
       "additionalProperties": false,

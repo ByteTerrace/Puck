@@ -6562,6 +6562,17 @@ export type WorldAnchorSeat = {
   partId?: string | null;
 };
 
+export type WorldArrivals = {
+  /**
+   * The spawn points arrivals anchor at, cycled by peer index, each arrival facing its anchor's yaw; absent anchors at the seats' spawns (bodies.seatSpawns, or bodies.seatPose).
+   */
+  spawns?: (string | null)[] | null;
+  /**
+   * The least distance, in metres, between an arrival's foot and any standing body's, strictly positive; absent keeps the seat kit's own width, the widest its collider stands about its foot.
+   */
+  spacing?: number | null;
+};
+
 export type WorldAttention = "Unobserved" | "Glimpsed" | "Watched" | "Occupied";
 
 export type WorldAudioCue = {
@@ -6970,6 +6981,7 @@ export type WorldBodiesDefaults = {
   seatPose?: WorldSeatSpawnPose | null;
   localTimeRate?: string | null;
   movingBodies?: number | null;
+  arrivals?: WorldArrivals | null;
 };
 
 export type WorldBodyContactMode = "Overlap" | "Solid";

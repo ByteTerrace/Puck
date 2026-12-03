@@ -39,7 +39,7 @@ public static class StartupBenchmarks {
         if (headless && backend is not null) { return CliExit.Refuse("bench startup", "--backend", "requires a windowed sample."); }
 
         if (!CliPaths.TryGetRepositoryRoot(repositoryRoot: out var root)) { return 2; }
-        var run = PuckPaths.Normalize(path: Path.Combine(path1: (output ?? Path.Combine(path1: root, path2: "artifacts/startup")), path2: Guid.NewGuid().ToString(format: "N")));
+        var run = PuckPaths.Normalize(path: Path.Combine(path1: (output ?? RepositoryPaths.Artifact(relativePath: "startup")), path2: Guid.NewGuid().ToString(format: "N")));
 
         Directory.CreateDirectory(path: run);
         // The build happens before the first sample, so no sample's interval holds it.

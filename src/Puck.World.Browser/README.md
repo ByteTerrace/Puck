@@ -509,11 +509,11 @@ those builds, not a gate.
 
 ## mimalloc
 
-`Directory.Build.props`' win-x64/linux-x64 mimalloc `None` items are
-conditioned off `'$(RuntimeIdentifier)' != 'browser-wasm'`, but a referenced
-class library (`Puck.Assets`, `Puck.Maths`, …) never sets a `RuntimeIdentifier`
-of its own—it evaluates that condition as `'' != 'browser-wasm'` (true) and
-still copies the native binaries into its **own** output, which then flows
+`Puck.Platform`'s mimalloc `None` items carry the build machine's own
+platform's binaries unless a `RuntimeIdentifier` reaches the library as a
+global property, and a referenced library never sees the `RuntimeIdentifier`
+this project sets for itself (`browser-wasm`). `Puck.Platform` therefore
+copies the machine's native binaries into its **own** output, which then flows
 into this project's `bin`/`publish` directories through ordinary
 cross-project `CopyToOutputDirectory` propagation. This project's own
 `PuckRemoveNativeMimallocFromWasmOutput` target deletes the stray copies

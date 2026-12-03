@@ -67,11 +67,7 @@ public static class WorldReleaseRehearsal {
             --silo or --install, or an output directory that already exists).
             """);
         command.SetAction(action: (parse, token) => {
-            var directory = Path.GetFullPath(path: (parse.GetValue(option: output) ?? Path.Combine(
-                path1: "artifacts",
-                path2: "world-release-rehearsals",
-                path3: Guid.NewGuid().ToString(format: "N")
-            )));
+            var directory = Path.GetFullPath(path: (parse.GetValue(option: output) ?? RepositoryPaths.Artifact(relativePath: $"world-release-rehearsals/{Guid.NewGuid():N}")));
             var packageDirectory = ((parse.GetValue(argument: package) is { } given) ? Path.GetFullPath(path: given) : null);
             var timeoutSeconds = parse.GetValue(option: timeout);
             var selected = parse.GetValue(option: mode);

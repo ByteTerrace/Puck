@@ -40,6 +40,39 @@ public static class LowDiscrepancy {
     /// (<see cref="SphericalFibonacci"/>, a disc's spiral taps), the angular form of <see cref="R1"/>'s increment.</summary>
     public const double GoldenAngle = 2.39996322972865332;
 
+    /// <summary>Returns point <paramref name="index"/> of a sunflower disc turned by <paramref name="angle"/>: radius
+    /// <paramref name="scale"/> · √(index + ½), so every point holds an equal share of the disc's area. A disc of
+    /// <c>n</c> points within radius <c>R</c> takes <paramref name="scale"/> = <c>R / √n</c>.</summary>
+    /// <param name="index">The point index, zero or more.</param>
+    /// <param name="scale">The radius scale, in the caller's units.</param>
+    /// <param name="angle">The point's turn about the disc's centre, in radians.</param>
+    /// <returns>The point's offset from the disc's centre along its two planar axes.</returns>
+    public static (FixedQ4816 X, FixedQ4816 Z) Sunflower(int index, FixedQ4816 scale, FixedQ4816 angle) {
+        var (sin, cos) = FixedQ4816.SinCos(angle: angle);
+
+        return SunflowerAt(cos: cos, index: index, scale: scale, sin: sin);
+    }
+    /// <summary>Returns point <paramref name="index"/> of the golden sunflower: <see cref="Sunflower"/>'s radius, turned
+    /// <see cref="R1"/>'s exact fraction of a turn per index, so the turn never drifts however far the index runs. Its
+    /// points stand at least 1.5 · <paramref name="scale"/> apart (the closest pair, points 0 and 3, at 1.546), and the
+    /// disc grows without bound, so a caller that keeps arrivals <c>d</c> apart takes <paramref name="scale"/> =
+    /// <c>d / 1.5</c>.</summary>
+    /// <param name="index">The point index, zero or more.</param>
+    /// <param name="scale">The radius scale, in the caller's units.</param>
+    /// <returns>The point's offset from the disc's centre along its two planar axes.</returns>
+    public static (FixedQ4816 X, FixedQ4816 Z) GoldenSunflower(int index, FixedQ4816 scale) {
+        var (sin, cos) = FixedQ4816.SinCosTurns(fractionalTurns: unchecked(((ulong)index) * GoldenConjugateQ64));
+
+        return SunflowerAt(cos: cos, index: index, scale: scale, sin: sin);
+    }
+    private static (FixedQ4816 X, FixedQ4816 Z) SunflowerAt(int index, FixedQ4816 scale, FixedQ4816 sin, FixedQ4816 cos) {
+        ArgumentOutOfRangeException.ThrowIfNegative(value: index);
+
+        var radius = (scale * FixedQ4816.Sqrt(value: (FixedQ4816.FromInteger(value: ((2L * index) + 1L)) / FixedQ4816.FromInteger(value: 2L))));
+
+        return ((radius * cos), (radius * sin));
+    }
+
     /// <summary>Returns the <paramref name="index"/>-th of <paramref name="count"/> directions spread evenly over the unit
     /// sphere: the spherical Fibonacci lattice, a band of equal area per point along Y, each turned the golden angle from
     /// the last. Presentation tier (float).</summary>
