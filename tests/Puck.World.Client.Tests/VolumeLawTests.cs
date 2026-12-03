@@ -191,7 +191,7 @@ public sealed class VolumeLawTests {
             actual: onRoot.DynamicSlot
         );
         Assert.Equal(
-            expected: new Vector3(-0.2f, 2.4f, -0.6f),
+            expected: new Vector3(0.2f, 2.4f, 0.6f),
             actual: onNozzle.Position
         );
         Assert.Equal(

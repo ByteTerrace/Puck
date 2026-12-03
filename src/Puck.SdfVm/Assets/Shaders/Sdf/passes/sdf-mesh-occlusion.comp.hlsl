@@ -270,8 +270,14 @@ void sdfOcclusionMark(uint draw, uint level) {
     }
 }
 
-// Whether a box may show past the first phase's depth.
-bool sdfOcclusionMaySee(float3 center, float3 halfX, float3 halfY, float3 halfZ, uint levels) {
+// The texel span a draw's box test reads at its level (two by two), and the span a portal slab's reads, finer since a
+// portal's view costs a whole chain of passes and the sight step runs one thread a screen.
+static const uint SdfOcclusionDrawSpan = 1u;
+static const uint SdfOcclusionSightSpan = 16u;
+
+// Whether a box may show past the first phase's depth, read at the coarsest level where the box spans at most `span`
+// texels each way.
+bool sdfOcclusionMaySee(float3 center, float3 halfX, float3 halfY, float3 halfZ, uint levels, uint span) {
     ViewportData view = worldView();
     uint2 dims = worldViewDims(view);
     float near = worldSurfaceNearDistance(view);
@@ -314,16 +320,23 @@ bool sdfOcclusionMaySee(float3 center, float3 halfX, float3 halfY, float3 halfZ,
     uint level = 1u;
 
     [loop]
-    while ((level < levels) && ((((x1y1.x >> level) - (x0y0.x >> level)) > 1u) || (((x1y1.y >> level) - (x0y0.y >> level)) > 1u))) {
+    while ((level < levels) && ((((x1y1.x >> level) - (x0y0.x >> level)) > span) || (((x1y1.y >> level) - (x0y0.y >> level)) > span))) {
         level++;
     }
 
+    // Every texel of the level the box covers: the draw test's span of one reads its two by two, and a finer span reads
+    // a finer level, so a box behind an occluder with gaps beside it is not judged by the coarse texels the gaps reach.
     uint2 a = (x0y0 >> level);
     uint2 b = (x1y1 >> level);
-    uint farthest = max(
-        max(sdfOcclusionTexel(dims, level, a), sdfOcclusionTexel(dims, level, uint2(b.x, a.y))),
-        max(sdfOcclusionTexel(dims, level, uint2(a.x, b.y)), sdfOcclusionTexel(dims, level, b))
-    );
+    uint farthest = 0u;
+
+    [loop]
+    for (uint y = a.y; (y <= b.y); y++) {
+        [loop]
+        for (uint x = a.x; (x <= b.x); x++) {
+            farthest = max(farthest, sdfOcclusionTexel(dims, level, uint2(x, y)));
+        }
+    }
 
     return (farthest == SdfOcclusionUncovered) || ((((asfloat(farthest) * 1.0001) + 1.0e-3)) >= nearest);
 }
@@ -372,21 +385,23 @@ bool sdfOcclusionRegion(float3 center, float3 halfX, float3 halfY, float3 halfZ,
     uint level = 1u;
 
     [loop]
-    while ((level < levels) && ((((x1y1.x >> level) - (x0y0.x >> level)) > 1u) || (((x1y1.y >> level) - (x0y0.y >> level)) > 1u))) {
+    while ((level < levels) && ((((x1y1.x >> level) - (x0y0.x >> level)) > SdfOcclusionSightSpan) || (((x1y1.y >> level) - (x0y0.y >> level)) > SdfOcclusionSightSpan))) {
         level++;
     }
 
     uint2 a = (x0y0 >> level);
     uint2 b = (x1y1 >> level);
 
-    farthest = max(
-        max(sdfOcclusionTexel(dims, level, a), sdfOcclusionTexel(dims, level, uint2(b.x, a.y))),
-        max(sdfOcclusionTexel(dims, level, uint2(a.x, b.y)), sdfOcclusionTexel(dims, level, b))
-    );
-    nearest = min(
-        min(sdfOcclusionNearTexel(dims, level, a), sdfOcclusionNearTexel(dims, level, uint2(b.x, a.y))),
-        min(sdfOcclusionNearTexel(dims, level, uint2(a.x, b.y)), sdfOcclusionNearTexel(dims, level, b))
-    );
+    farthest = 0u;
+    nearest = SdfOcclusionUncovered;
+    [loop]
+    for (uint y = a.y; (y <= b.y); y++) {
+        [loop]
+        for (uint x = a.x; (x <= b.x); x++) {
+            farthest = max(farthest, sdfOcclusionTexel(dims, level, uint2(x, y)));
+            nearest = min(nearest, sdfOcclusionNearTexel(dims, level, uint2(x, y)));
+        }
+    }
     return true;
 }
 
@@ -517,7 +532,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
             uint levels = sdfMeshOcclusionCandidates[0].y;
             // Bit one: a slab this eye may see. Bit two: a slab hidden from every eye within the reach the host asked for
             // in the half axis's fourth lane (SdfPortalSight).
-            bool visible = center.w == 0.0 || sdfOcclusionMaySee(center.xyz, halfX.xyz, halfY, halfZ, levels);
+            bool visible = center.w == 0.0 || sdfOcclusionMaySee(center.xyz, halfX.xyz, halfY, halfZ, levels, SdfOcclusionSightSpan);
             bool within = !visible && (halfX.w > 0.0) && sdfOcclusionNearChain() && sdfOcclusionHiddenWithin(center.xyz, halfX.xyz, halfY, halfZ, halfX.w, levels);
             sdfMeshOcclusionCountsRW[SDF_SIGHT_COUNT_BASE + id.x] = (visible ? 1u : 0u) | (within ? 2u : 0u);
         }
@@ -687,7 +702,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
                     uint drawnEarly = (keptMask & clusterState.x & 0xFFFFu);
                     uint seen = 0u;
                     // A hidden draw box hides every cluster in it.
-                    if (sdfOcclusionMaySee(boxCenter, boxX, boxY, boxZ, header.y)) {
+                    if (sdfOcclusionMaySee(boxCenter, boxX, boxY, boxZ, header.y, SdfOcclusionDrawSpan)) {
                         uint testing = keptMask;
                         [loop]
                         while (testing != 0u) {
@@ -695,7 +710,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
                             float3 clusterCenter, clusterX, clusterY, clusterZ;
                             testing &= (testing - 1u);
                             sdfSelectionClusterBox(record, clusterTable, cluster, clusterCenter, clusterX, clusterY, clusterZ);
-                            if (sdfOcclusionMaySee(clusterCenter, clusterX, clusterY, clusterZ, header.y)) { seen |= (1u << cluster); }
+                            if (sdfOcclusionMaySee(clusterCenter, clusterX, clusterY, clusterZ, header.y, SdfOcclusionDrawSpan)) { seen |= (1u << cluster); }
                         }
                     }
                     clusterState.x = (seen | (keptMask << 16u));
@@ -725,7 +740,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
             sdfMeshOcclusionVisibleRW[sdfOcclusionClusterIndex(draw)] = clusterState;
         }
         if (step == SDF_OCCLUSION_LATE_STEP && !clustered) {
-            bool visible = kept && (unboxed || sdfOcclusionMaySee(boxCenter, boxX, boxY, boxZ, header.y));
+            bool visible = kept && (unboxed || sdfOcclusionMaySee(boxCenter, boxX, boxY, boxZ, header.y, SdfOcclusionDrawSpan));
             entryRejected = splitExit && kept && !was && !visible && (a.w & 2u) == 0u ? 1u : 0u;
             emit = visible && !was;
             state.x = visible ? 1u : 0u;

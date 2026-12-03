@@ -149,16 +149,15 @@ public sealed class WorldScreenCarryLawTests {
 
         Assert.True(condition: pool.TryCarriedScreen(screen: heldWorld.Screens[0], client: client, carried: out var carried));
 
-        // The box sits at its author position turned by the creation frame's half turn about up, and its front face
-        // (author -Z) faces the turned +Z, so the picture's normal is the turned box's -Z and its right the turned -X.
-        var turned = new Vector3(x: -PictureAt.X, y: PictureAt.Y, z: -PictureAt.Z);
+        // The box sits where it is authored, in the creation's frame, and its front face is its -Z, so the picture's
+        // normal is -Z and its right -X.
         var right = ((Vector3)carried.Right);
         var up = ((Vector3)carried.Up);
         var normal = Vector3.Cross(vector1: right, vector2: up);
 
         Assert.Equal(expected: PictureHalf.X, actual: carried.HalfWidth, tolerance: 1e-6f);
         Assert.Equal(expected: PictureHalf.Y, actual: carried.HalfHeight, tolerance: 1e-6f);
-        Assert.Equal(expected: 0f, actual: Vector3.Distance(value1: (turned + (normal * PictureHalf.Z)), value2: carried.Origin), tolerance: 1e-4f);
+        Assert.Equal(expected: 0f, actual: Vector3.Distance(value1: (PictureAt + (normal * PictureHalf.Z)), value2: carried.Origin), tolerance: 1e-4f);
         Assert.Equal(expected: 1f, actual: Vector3.Dot(vector1: up, vector2: Vector3.UnitY), tolerance: 1e-4f);
         Assert.Equal(expected: 1f, actual: Math.Abs(value: Vector3.Dot(vector1: normal, vector2: Vector3.UnitZ)), tolerance: 1e-4f);
 
@@ -187,12 +186,13 @@ public sealed class WorldScreenCarryLawTests {
         Assert.False(condition: restingPool.TryCarriedScreen(screen: heldWorld.Screens[0], client: restingClient, carried: out _));
         Assert.False(condition: restingPool.TryCarriedScreen(screen: (heldWorld.Screens[0] with { Carry = null }), client: restingClient, carried: out _));
 
-        // The frame the residency polls: the box's face while held, the authored frame at rest, nothing for any other slot.
+        // The frame the residency polls: the box's face while held, the authored frame at rest, one provider for each
+        // screen identity the world spans and none past it.
         var held = pool.ScreenSurfaceTransforms(client: client);
         var resting = restingPool.ScreenSurfaceTransforms(client: restingClient);
 
-        Assert.Equal(expected: SdfProgramBuilder.MaxScreenSurfaces, actual: held.Count);
-        Assert.Null(@object: held[(ScreenIndex + 1)]());
+        Assert.Equal(expected: WorldPlacementPolicy.ScreenSpan(definition: client.Definition), actual: held.Count);
+        Assert.False(condition: held.ContainsKey(key: (ScreenIndex + held.Count)));
         Assert.Equal(expected: ((Vector3)carried.Origin).X, actual: held[ScreenIndex]()!.Value.Origin.X, tolerance: 1e-6f);
         Assert.Equal(expected: 1f, actual: held[ScreenIndex]()!.Value.Right.Length(), tolerance: 1e-5f);
         Assert.Equal(expected: 1f, actual: held[ScreenIndex]()!.Value.Up.Length(), tolerance: 1e-5f);

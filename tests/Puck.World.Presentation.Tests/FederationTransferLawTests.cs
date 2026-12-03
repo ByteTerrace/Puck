@@ -40,9 +40,13 @@ public sealed partial class FederationTransferLawTests {
                 Index: index
             )
         );
+    // Bounded by the suite's liveness bound, so a frame the peer never sends fails the law instead of holding the run.
     private static async Task<WireFrameRead> RequireFrameAsync(Stream stream, CancellationToken ct) {
+        using var bounded = CancellationTokenSource.CreateLinkedTokenSource(token: ct);
+
+        bounded.CancelAfter(delay: TestLiveness.Bound);
         var read = await WorldFederationCodec.ReadResponseAsync(
-            ct: ct,
+            ct: bounded.Token,
             stream: stream
         );
 
@@ -68,8 +72,7 @@ public sealed partial class FederationTransferLawTests {
                     Identity: null,
                     Source: default,
                     BodyColor: default,
-
-                    Mobility: Mobility(index: 0)
+                    Mobility:Mobility(index: 0)
                 )]
         );
 
@@ -88,8 +91,7 @@ public sealed partial class FederationTransferLawTests {
                 Identity: null,
                 Source: IntentSource.Producer(name: "not-declared"),
                 BodyColor: default,
-
-                Mobility: Mobility(index: 4)
+                Mobility:Mobility(index: 4)
             )],
         };
 
@@ -121,7 +123,6 @@ public sealed partial class FederationTransferLawTests {
                     y: 0.4f,
                     z: 0.6f
                 ),
-
                 Mobility: Mobility(index: 4)
             )],
         };
@@ -205,8 +206,7 @@ public sealed partial class FederationTransferLawTests {
                 Identity: null,
                 Source: default,
                 BodyColor: default,
-
-                Mobility: Mobility(index: 1)
+                Mobility:Mobility(index: 1)
             )],
         };
 
@@ -724,8 +724,7 @@ public sealed partial class FederationTransferLawTests {
                 Identity: null,
                 Source: IntentSource.Live,
                 BodyColor: default,
-
-                Mobility: Mobility(index: 4)
+                Mobility:Mobility(index: 4)
             )],
         };
         var reservation = fixture.Server.ReserveTransfer(request: request);
@@ -820,8 +819,7 @@ public sealed partial class FederationTransferLawTests {
                 Identity: null,
                 Source: IntentSource.Live,
                 BodyColor: default,
-
-                Mobility: Mobility(index: 4)
+                Mobility:Mobility(index: 4)
             )],
         };
         var reservation = fixture.Server.ReserveTransfer(request: request);
@@ -978,8 +976,7 @@ public sealed partial class FederationTransferLawTests {
                 Identity: null,
                 Source: IntentSource.Live,
                 BodyColor: default,
-
-                Mobility: Mobility(index: 4)
+                Mobility:Mobility(index: 4)
             )],
         };
         var reservation = fixture.Server.ReserveTransfer(request: request);
@@ -1509,8 +1506,7 @@ public sealed partial class FederationTransferLawTests {
                     Identity: null,
                     Source: IntentSource.Live,
                     BodyColor: default,
-
-                    Mobility: mobility
+                    Mobility:mobility
                 )],
                 // The previous crossing's acknowledgement was lost, so the source has not settled it.
                 SourceFloor = (crossing - 1UL),
@@ -1580,8 +1576,7 @@ public sealed partial class FederationTransferLawTests {
                 Identity: null,
                 Source: IntentSource.Live,
                 BodyColor: default,
-
-                Mobility: Mobility(index: 4)
+                Mobility:Mobility(index: 4)
             )],
         };
         var reservation = fixture.Server.ReserveTransfer(request: request);
@@ -1629,8 +1624,7 @@ public sealed partial class FederationTransferLawTests {
                 Identity: null,
                 Source: IntentSource.Live,
                 BodyColor: default,
-
-                Mobility: Mobility(index: 4)
+                Mobility:Mobility(index: 4)
             )],
         };
         var reservation = fixture.Server.ReserveTransfer(request: request);
@@ -1687,8 +1681,7 @@ public sealed partial class FederationTransferLawTests {
                     Identity: null,
                     Source: IntentSource.Live,
                     BodyColor: default,
-
-                    Mobility: mobility
+                    Mobility:mobility
                 )],
                 // Every earlier crossing was acknowledged, so the source has settled it.
                 SourceFloor = crossing,
@@ -1986,8 +1979,7 @@ public sealed partial class FederationTransferLawTests {
                 Identity: null,
                 Source: default,
                 BodyColor: default,
-
-                Mobility: Mobility(index: 1)
+                Mobility:Mobility(index: 1)
             )],
         };
         var otherSource = fixture.Server.ReserveTransfer(request: otherSourceRequest);
@@ -2024,34 +2016,6 @@ public sealed partial class FederationTransferLawTests {
             )
         );
     }
-    [Fact]
-    public void ReservationRefusesAnOutOfCatalogTravelerRigByName() {
-        using var fixture = Fixtures.FreshServer();
-        var request = Reservation(
-            border: "east",
-            sourceAuthority: "machine-a/boot",
-            transferId: 18
-        ) with {
-            Members = [new WorldTransferReservationMember(
-                Principal: Principal.Console,
-                PreferredSlot: 0,
-                Identity: null,
-                Source: default,
-                BodyColor: default,
-
-                Mobility: Mobility(index: 0)
-            )],
-        };
-
-        var reply = fixture.Server.ReserveTransfer(request: request);
-
-        Assert.False(condition: reply.Accepted);
-        Assert.Contains(
-            expectedSubstring: "catalog rig 128 is outside 0..127",
-            actualString: reply.Reason,
-            comparisonType: StringComparison.Ordinal
-        );
-    }
     [InlineData(false)]
     [InlineData(true)]
     [Theory]
@@ -2078,8 +2042,7 @@ public sealed partial class FederationTransferLawTests {
                 Identity: null,
                 Source: source,
                 BodyColor: color,
-
-                Mobility: Mobility(index: 4)
+                Mobility:Mobility(index: 4)
             )],
         };
 
@@ -2126,7 +2089,6 @@ public sealed partial class FederationTransferLawTests {
         WorldWireLeaves.WriteMobility(writer: writer, mobility: Mobility(index: 4));
         Assert.True(condition: WorldWireCodec.TryWriteIntentSource(writer: writer, source: IntentSource.Idle));
         writer.WriteVector(value: Vector3.Zero);
-        writer.WriteByte(value: 0);
         // The traveler declares an identity and then supplies no id for it.
         writer.WriteBoolean(value: true);
         writer.WriteString(value: string.Empty);

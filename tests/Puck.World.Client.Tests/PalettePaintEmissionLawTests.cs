@@ -9,8 +9,8 @@ using Xunit;
 namespace Puck.World.Client.Tests;
 
 /// <summary>A palette slot's paints reach the program's materials: a creation resolves a parented paint into its
-/// parent's motion-owner frame. Rigid templates keep local lengths; articulated emission scales them by the placement.
-/// An unparented paint stays in the
+/// parent's motion-owner frame. Both rigid templates and articulated emission keep creation lengths, which the slot's
+/// scale sizes. An unparented paint stays in the
 /// winning frame; a static placement, whose one palette serves every placement and which rides no slot, draws only the
 /// unparented paint.</summary>
 public sealed class PalettePaintEmissionLawTests {
@@ -54,15 +54,13 @@ public sealed class PalettePaintEmissionLawTests {
         var program = CreationDomainParentLawTests.EmitProgram(creation: creation, scale: Scale);
         var material = program.Instructions.First(instruction => (instruction.Op == SdfOp.ShapeBlend)).Material;
         var paints = program.Appearance.Materials[((int)material)].Paints!;
-        var localScale = (articulated ? Scale : 1f);
-
         Assert.Equal(expected: 2, actual: paints.Count);
         Assert.Equal(expected: (articulated ? CreationDomainParentLawTests.RootSlot : SdfPaint.WinningFrame), actual: paints[0].Slot);
-        // The parent's authored +X is -X in the engine's root frame.
-        Assert.Equal(expected: new Vector3(x: (-0.1f * localScale), y: localScale, z: 0f), actual: paints[0].Origin);
-        Assert.Equal(expected: (0.01f * localScale), actual: paints[0].Stroke);
+        // The paint's offset composed over its parent's pose, in creation units: the slot's scale sizes it.
+        Assert.Equal(expected: new Vector3(x: 0.1f, y: 1f, z: 0f), actual: paints[0].Origin);
+        Assert.Equal(expected: 0.01f, actual: paints[0].Stroke);
         Assert.Equal(expected: SdfPaint.WinningFrame, actual: paints[1].Slot);
-        Assert.Equal(expected: (0.02f * localScale), actual: paints[1].Stroke);
+        Assert.Equal(expected: 0.02f, actual: paints[1].Stroke);
     }
     [Fact]
     public void AStaticPlacementDrawsOnlyTheUnparentedPaint() {

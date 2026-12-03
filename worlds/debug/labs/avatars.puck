@@ -1,16 +1,18 @@
 // The avatar lab (README.md): two worlds and one door between them, where a character carries the avatar it claims from
 // one world into the other. This one, the home, seats the standard's plain walker (../../standard/walker.puck) and
-// exports it; the visit (avatars-visit.puck) is the Moth's set, whose admit policy takes a claimed avatar under a slower
-// speed envelope than the walker's own.
+// exports it; the visit (avatars-visit.puck) is the labs' stage, seating the Moth, whose admit policy takes a claimed
+// avatar under a slower speed envelope than the walker's own.
 //
 //   identity.avatar walker     the seat's character claims the walker this world exports
 //   debug.go door              stands it before the door; walking through carries it to the visit
 //
-// In the visit the walker arrives as itself, its kit and look installed under the module's hash and its pace held to
-// the visit's 3 m/s (`world.assign`, `identity.show`'s moveEffective). Its way back is the visit's own door. A character
-// claiming nothing, or the Moth (whose looks read rows no module carries yet), wears the visit's own avatar instead.
+// In the visit the walker arrives as itself, its kit and look installed under the module's hash and its walk held to the
+// visit's 3 m/s, which its run doubles as it does at home (`body.where` names the kit and look a body wears, and
+// `identity.show`'s moveEffective the walk it moves at). Its way back is the visit's own door. A character claiming
+// nothing, or the Moth (whose looks read rows no module carries yet), wears the visit's own avatar instead.
 //
-// Boot it with `--world worlds/debug/labs/avatars.puck`. The lab links to the visit alone, which links back here.
+// The home is built on the set (../set.puck), not the labs' stage, since the stage seats the Moth. Boot it with
+// `--world worlds/debug/labs/avatars.puck`. The lab links to the visit alone, which links back here.
 
 schema: "puck.world.definition.v1"
 basis: "../set"
@@ -24,7 +26,7 @@ import "lab-kit"
 
 metadata {
   title: "Avatar lab"
-  description: "The standard walker's home and a door to the Moth's set, where a character's claimed avatar is admitted under that world's envelopes."
+  description: "The standard walker's home and a door to the Moth's stage, where a character's claimed avatar is admitted under that world's envelopes."
 }
 
 labFloor(halfX: 12, halfZ: 12)
@@ -34,7 +36,7 @@ labText()
 labSign(
   id: "home-sign",
   title: "AVATAR LAB: HOME",
-  note: "The plain walker's world. Claim it with identity.avatar walker, then walk through the door: the visit admits you as the walker, held to its 3 m/s.",
+  note: "The plain walker's world. Claim it with identity.avatar walker, then walk through the door: the visit admits you as the walker, its walk held to 3 m/s.",
   x: -2.8,
   z: 1.5
 )
@@ -69,9 +71,6 @@ bodies {
   networkPlayers: 8
   seatSpawns [hero]
 }
-
-// The set's player cycles the Moth's suits; the home wears the walker alone.
-rules []
 
 prototypes {
   portalPrototypes(portals: avatarDoors)

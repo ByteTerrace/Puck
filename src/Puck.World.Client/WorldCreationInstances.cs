@@ -59,6 +59,7 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
     // The bounded volumes every live registration's creation authors (CreationDocument.Volumes), rebuilt in
     // PackTransforms only when a volume-bearing registration's membership, slot base, isolation or scale moves.
     private readonly List<SdfVolume> m_volumes = new(capacity: SdfProgramBuilder.MaxVolumes);
+    private readonly List<object?> m_volumeOwners = new(capacity: SdfProgramBuilder.MaxVolumes);
     private bool m_volumesDirty = true;
     private bool m_hasAnyVolumes;
     private int m_volumesSlotBase = -1;
@@ -859,8 +860,12 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
     /// <see cref="PackTransforms"/> — each riding its registration's root slot or its parent shape's slot. The rigid
     /// assets' volumes are <see cref="RigidVolumes"/>; the frame's volume list takes both without a joined copy of them.</summary>
     public IReadOnlyList<SdfVolume> Volumes => m_volumes;
+    /// <summary>Gets the registration each of <see cref="Volumes"/> stands for, index for index.</summary>
+    public IReadOnlyList<object?> VolumeOwners => m_volumeOwners;
     /// <summary>Gets the bounded volumes the rigid assets author.</summary>
     public IReadOnlyList<SdfVolume> RigidVolumes => Rigid.Volumes;
+    /// <summary>Gets the copy each of <see cref="RigidVolumes"/> stands for, index for index.</summary>
+    public IReadOnlyList<object?> RigidVolumeOwners => Rigid.VolumeOwners;
 
     // Volumes follow the root or motion owner with the authored parent frame composed in. Overflow refuses by name.
     private void AppendVolumes(Registration live, CreationDocument document, float placementScale, int rootSlot, bool[]? hidden) {
@@ -900,6 +905,7 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
                 scale: placementScale
             ));
         }
+        WorldVolumeOwners.Fill(count: m_volumes.Count, owner: live.PickTarget, owners: m_volumeOwners);
     }
     // The shape's rest pose, or the timeline frame's snapshot of it when the registration's cursor names one.
     private static (Vector3 Position, Quaternion Rotation) BasePose(ShapeDocument shape, Dictionary<int, FrameTransformDocument>? poses) => (((poses is not null) && poses.TryGetValue(

@@ -51,6 +51,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
     // The bounded volumes the latest live build's static placements baked (WorldPlacementStamper.EmitStatic);
     // WorldFramePresenter.Dress composes them with the pool's per-frame volumes onto SdfFrame.Volumes.
     private readonly List<SdfVolume> m_staticVolumes = new(capacity: SdfProgramBuilder.MaxVolumes);
+    private readonly List<object?> m_staticVolumeOwners = new(capacity: SdfProgramBuilder.MaxVolumes);
 
     // MeshDraws: the static draws each static rebuild replaces, then the pool's.
     private readonly WorldSceneMeshDraws m_meshDraws;
@@ -117,10 +118,11 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
         var meshDraws = new List<SdfMeshDraw>();
 
         m_staticVolumes.Clear();
+        m_staticVolumeOwners.Clear();
         WorldPlacementStamper.EmitStatic(builder: builder, definition: client.PresentationDefinition, creations: creations,
             placements: placements, textCatalog: m_text.Catalog, tintFor: null, volumes: m_staticVolumes,
             meshDraws: meshDraws, colors: m_bakedColors, palettes: m_palettes, picks: m_picks, isolation: m_animator.Isolation, sharedAssets: m_animator.Rigid,
-            displacementFor: m_netDisplacement);
+            displacementFor: m_netDisplacement, volumeOwners: m_staticVolumeOwners);
         m_staticVolumesRevision++;
         m_meshDraws.Static = meshDraws;
 
@@ -502,6 +504,8 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
     public int RevisionComponentCount => (WorldClient.RevisionComponentCount + 7);
     /// <summary>Gets the bounded volumes the latest live build's static placements baked into world space.</summary>
     public IReadOnlyList<SdfVolume> StaticVolumes => m_staticVolumes;
+    /// <summary>Gets the placement each of <see cref="StaticVolumes"/> stands for, index for index.</summary>
+    public IReadOnlyList<object?> StaticVolumeOwners => m_staticVolumeOwners;
     /// <summary>Gets a monotonic revision bumped whenever <see cref="StaticVolumes"/> is rebuilt.</summary>
     public long StaticVolumesRevision => m_staticVolumesRevision;
     /// <inheritdoc/>

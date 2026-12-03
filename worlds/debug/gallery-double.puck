@@ -8,10 +8,12 @@ schema: "puck.world.definition.v1"
 basis: "set"
 documentId: "gallery-double"
 
+// The Moth seats the gallery, noclip ahead of her so its kit selector reads before her suits'.
+import "../standard/noclip"
+import "player"
 import "day-alone"
 import "moon-frame"
 import "set-controls"
-import "noclip"
 import "exposure"
 import "../standard/place"
 import "fir-fiber"

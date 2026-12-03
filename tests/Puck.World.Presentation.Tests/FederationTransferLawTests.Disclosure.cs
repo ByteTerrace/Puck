@@ -180,12 +180,21 @@ public sealed partial class FederationTransferLawTests {
         return stream;
     }
     // Reads an observation stream up to its first document and parses it as the projection it carries.
-    private static async Task<WorldProjectionDocument> FirstProjectionAsync(Stream stream, CancellationToken ct) {
+    // A stream's first document is composed off the tick and sent on a later tick, so the world steps while the frame is
+    // awaited, as a running authority does.
+    private static async Task<WorldProjectionDocument> FirstProjectionAsync(Stream stream, Action step, CancellationToken ct) {
         while (true) {
-            var frame = await RequireFrameAsync(
+            var read = RequireFrameAsync(
                 ct: ct,
                 stream: stream
             );
+
+            while (!read.IsCompleted) {
+                step();
+                _ = await Task.WhenAny(read, Task.Delay(millisecondsDelay: 5, cancellationToken: CancellationToken.None));
+            }
+
+            var frame = await read;
 
             if (frame.Kind != ((byte)WorldFederationResponse.Definition)) {
                 continue;
@@ -356,6 +365,7 @@ public sealed partial class FederationTransferLawTests {
 
         var observed = await FirstProjectionAsync(
             ct: ct,
+            step: () => fixture.Step(),
             stream: lane
         );
 
@@ -417,6 +427,7 @@ public sealed partial class FederationTransferLawTests {
 
         var seatless = await FirstProjectionAsync(
             ct: ct,
+            step: () => fixture.Step(),
             stream: observer
         );
 

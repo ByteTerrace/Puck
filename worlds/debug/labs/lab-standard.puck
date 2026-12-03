@@ -1,6 +1,6 @@
-// What every lab (README.md) carries beside lab-kit.puck's floor and command: the controller UI, noclip and a sky mode, under one
-// import, so a new lab gets all three by importing this and nothing else. A lab imports it where it would import
-// `../set-controls`.
+// What every lab (README.md) carries beside lab-kit.puck's floor and command, whoever it seats: the controller UI, noclip
+// and a sky mode, under one import, so a new lab gets all three by importing this and nothing else. A lab imports it
+// where it would import `../set-controls`.
 //
 // A source of imports alone is a document fragment that composes what it imports; lab-kit.puck is a library, which
 // cannot import a document.
@@ -8,10 +8,12 @@
 // - The controller UI is the debug world set's controls (../set-controls.puck): the standard's binding bar, play wheel,
 //   trigger pages and HUD defaults, with the set's View ring. The bar is the first `bindingOverlays` row, which is where
 //   the engine reads a world's bar from, so nothing that adds an overlay row is imported ahead of this.
-// - Noclip (../noclip.puck) supplies the seat's noclip channel and free-flight kit. Use `body.press noclip` to toggle it.
+// - Noclip (../../standard/noclip.puck) supplies the seat's noclip channel and free-flight kit for any avatar. No key
+//   binds it; `body.press noclip` toggles it. A lab that seats a suited avatar of its own imports this ahead of its player, so
+//   noclip's kit selector reads before the suits'.
 // - The sky mode (lab-time.puck) is day, night or active, booting in day. It holds the `day` clock a day cycle declares,
 //   so a lab imports a day cycle beside this: still-noon.puck, the labs' default, or one of its own.
 
 import "../set-controls"
-import "../noclip"
+import "../../standard/noclip"
 import "lab-time"

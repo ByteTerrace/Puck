@@ -37,7 +37,7 @@ public sealed class WorldTimelineLeverLawTests {
         using var environment = new WorldEnvironmentResolve(domains: new WorldValueDomainGuard());
 
         Assert.Equal(0.1f, environment.Resolve(row.Server.Definition, 0, mirror).Sky.Atmosphere.FogDensity, 6);
-        Assert.Equal(0.5f, environment.Resolve(row.Server.Definition, 0, mirror).Sky.Layers[1].Phase);
+        Assert.Equal(0.5f, environment.Resolve(row.Server.Definition, 0, mirror).Sky.Layers[0].Phase);
         var resolutions = environment.Resolutions;
         var keyed = mirror.KeyedResolutionCount;
 
@@ -49,7 +49,7 @@ public sealed class WorldTimelineLeverLawTests {
             Assert.True(condition: (phase == 0.5d), userMessage: "A held clock must not advance its presented state row.");
             Assert.Equal(new PresentedTick(Fraction: 0d, Whole: 25200UL), mirror.ClockTick(name: "tide"));
             Assert.Equal(0.1f, environment.Resolve(row.Server.Definition, 0, mirror).Sky.Atmosphere.FogDensity, 6);
-            Assert.Equal(0.5f, environment.Resolve(row.Server.Definition, 0, mirror).Sky.Layers[1].Phase);
+            Assert.Equal(0.5f, environment.Resolve(row.Server.Definition, 0, mirror).Sky.Layers[0].Phase);
         }
         Assert.True(condition: (row.Server.CompletedEngineTicks > 0UL));
         Assert.Equal(row.Server.CompletedEngineTicks, mirror.EngineTick);

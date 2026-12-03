@@ -197,9 +197,10 @@ public sealed class CreationDomainParentLawTests {
                 z: program[(transformIndex + 2)].Data0.Z
             ),
             expected: engineRestPosition,
-            what: "the Translate after the fold is not the shape's engine-frame rest position in creation units"
+            what: "the Translate after the fold is not the shape's rest position in creation units"
         );
-        Assert.Equal(
+        // The fold's rest rotation is the identity, which emits no Rotate.
+        Assert.NotEqual(
             expected: SdfOp.Rotate,
             actual: program[(transformIndex + 3)].Op
         );
@@ -384,8 +385,7 @@ public sealed class CreationDomainParentLawTests {
     }
     /// <summary>A 'symmetry' shape parented to a swinging shape rides EXACTLY the parent's delta frame: the torso's
     /// rest pose is the origin with an identity authored rotation, so its own (composed) slot and the fold's
-    /// (delta-only) slot must share a position and differ in orientation by exactly the engine-frame rest rotation of
-    /// an identity-authored shape. The same shape with NO parent stays exactly at the identity delta — the two ends of
+    /// (delta-only) slot must share a position and an orientation. The same shape with NO parent stays exactly at the identity delta — the two ends of
     /// the contract, read off the SAME pack pass against an unparented control riding the identical domain op and
     /// driver. The emitted program for the fold shape rides its own slot (TransformDynamic), then applies its domain
     /// op (SymmetryPlane) before its rest pose.</summary>

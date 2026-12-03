@@ -254,7 +254,10 @@ public sealed partial class OverlayPackageLawTests {
         Assert.Equal(expected: (rig.Node.RegionBytes + ((2UL * IGpuBindings.ConstantBufferAlignment) * InFlight)),
             actual: (memory.Gpu.DeviceLocal + memory.Gpu.HostVisible));
         if (staged) {
-            Assert.True(condition: (memory.Gpu.HostVisible >= (((ulong)rig.OverlayBytes) * InFlight)));
+            // One device-local destination every slot binds; the host-visible staging ring is sized by the words its
+            // flushes owe, not by the region's capacity.
+            Assert.True(condition: (memory.Gpu.DeviceLocal >= ((ulong)rig.OverlayBytes)));
+            Assert.True(condition: (memory.Gpu.HostVisible > 0UL));
         } else {
             Assert.True(condition: (memory.Gpu.DeviceLocal >= (((ulong)rig.OverlayBytes) * InFlight)));
         }
