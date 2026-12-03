@@ -31,8 +31,8 @@
 // `passes` names body registers (state.body): a body holding any of them nonzero is given the `passSize` size inside
 // every zone instead, so a pass a puzzle grants keeps a body its full size where the field would shrink it.
 //
-// `sizeHold` is a body register (size-hold.puck, which a world imports beside this) every field reads, for an escape hatch such as a debug noclip: 2 while a source holds
-// the body (the source writes it), when every field gives it `passSize` wherever it stands, inside a zone or not; 1 once
+// `sizeHold` is a body register (size-hold.puck, which a world imports beside this) every field reads, for an escape
+// hatch such as a debug noclip: 2 while a source holds the body (the source writes it), when every field gives it `passSize` wherever it stands, inside a zone or not; 1 once
 // the source lets go, when it keeps that size inside the zones until it stands outside every zone of the field, which
 // clears it to 0. So turning the hatch off inside a small place changes nothing until the body walks out.
 //
@@ -190,7 +190,7 @@ function sizeFieldSpanned(zone, span, spanSquared) = zone with {
 // Box zones on parallel flights can share exactly the same progress and size curve. Only moving axes enter the projection.
 function sizeFieldCurve(z) = {
   start: z.start, end: z.end, span: z.span, ease: z.ease, part: z.part, arc: z.arc
-  from: [(z.ax ? z.from[0] : 0), (z.ay ? z.from[1] : 0), (z.az ? z.from[2] : 0)]
+  from [(z.ax ? z.from[0] : 0), (z.ay ? z.from[1] : 0), (z.az ? z.from[2] : 0)]
 }
 
 template sizeField(name, zones, sizes, register = "size", passes = [], passSize = "", frame = frameIdentity, liveScale = null, outside = "") {
@@ -283,7 +283,13 @@ template sizeField(name, zones, sizes, register = "size", passes = [], passSize 
         )
       }
       for e in ((zone.first == z) ? [z] : []) {
-        local $"zoneSize{e}" = zone.constantSize ? $"sizeField-{name}"[zone.start] : ($"sizeField-{name}"[zone.start] * power($"sizeField-{name}"[zone.end] / $"sizeField-{name}"[zone.start], $"{sizeFieldShareName(zone, e)}"))
+        local $"zoneSize{e}" = (
+          zone.constantSize ? $"sizeField-{name}"[zone.start] :
+          (
+            $"sizeField-{name}"[zone.start] *
+            power($"sizeField-{name}"[zone.end] / $"sizeField-{name}"[zone.start], $"{sizeFieldShareName(zone, e)}")
+          )
+        )
       }
       // An arc holds a foot between its ends, within reach of its circle in its plane and of its plane.
       for e in (zone.curved ? [z] : []) {
@@ -293,7 +299,10 @@ template sizeField(name, zones, sizes, register = "size", passes = [], passSize 
             (
               ($"along{zone.first}" >= 0) and
               ($"along{zone.first}" <= 1) and
-              ((($"arcA{zone.first}" * $"arcA{zone.first}") + ($"arcB{zone.first}" * $"arcB{zone.first}")) >= sizeFieldInner(zone)) and
+              (
+                (($"arcA{zone.first}" * $"arcA{zone.first}") + ($"arcB{zone.first}" * $"arcB{zone.first}")) >=
+                  sizeFieldInner(zone)
+              ) and
               (
                 (($"arcA{zone.first}" * $"arcA{zone.first}") + ($"arcB{zone.first}" * $"arcB{zone.first}")) <=
                   ((zone.arc.radius + zone.reach) * (zone.arc.radius + zone.reach))
@@ -308,9 +317,7 @@ template sizeField(name, zones, sizes, register = "size", passes = [], passSize 
               ) <=
                 (zone.reach * zone.reach)
             ) ?
-              (
-                $"zoneSize{zone.first}"
-              ) :
+              ($"zoneSize{zone.first}") :
             0.0
           )
         )
@@ -356,9 +363,7 @@ template sizeField(name, zones, sizes, register = "size", passes = [], passSize 
                   1
               )
             ) ?
-              (
-                $"zoneSize{zone.first}"
-              ) :
+              ($"zoneSize{zone.first}") :
             0.0
           )
         )
@@ -373,13 +378,13 @@ template sizeField(name, zones, sizes, register = "size", passes = [], passSize 
     for binding in ((liveScale == null) ? [] : [liveScale]) {
       local target = ratio * fieldSize
     }
-    when ((inside or hold) and bodyState(each, register) != target) or ((hold == 1) and not inside)
+    when ((inside or hold) and bodyState(each, register) != target) or (hold == 1 and not inside)
     mode: Level
     forEach: $players
     if (inside or hold) and bodyState(each, register) != target {
       setBodyState(key: $each, state: register, expression: target)
     }
-    if (hold == 1) and not inside {
+    if hold == 1 and not inside {
       setBodyState(key: $each, state: "sizeHold", expression: 0.0)
     }
   }

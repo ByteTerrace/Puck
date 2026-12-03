@@ -1,18 +1,18 @@
-// The climbing lab (README.md): the Moth's climb (avatars/moth/contract.puck, the standard's `climbAction`) on a studio
-// floor under a held midday, with three bays along one line, each facing the seat as she boots (climbing-plan.puck holds
-// the plan):
+// The climbing lab (README.md): the Moth's climb (../avatars/moth/contract.puck, the standard's `climbAction`) on a
+// studio floor under a held midday, with three bays along one line, each facing the seat as she boots
+// (climbing-plan.puck holds the plan):
 //
 //   west     a practice face 6 m tall in front of a block whose top is floor: a climb, a top-out and a mantle
-//   middle   the rope net panel: the gallery's (gallery/shell.puck), a toy-lattice frame whose net is the standard's
-//            rope net (architecture.puck's `latticeNet`), in the `climb-net-slot` placement
-//   east     the climbing wall: the gallery's (gallery/climbing-wall.puck), the standard's wall kit
-//            (worlds/standard/climbing.puck) with its routes (gallery/climbing-routes.puck), as far up as a ledge the
-//            height of the gallery's level 3 over level 0: its face, its frame and coping, holds and pad, and a
+//   middle   the rope net panel: the gallery's (../gallery/shell.puck), a toy-lattice frame whose net is the standard's
+//            rope net (../../standard/architecture.puck's `latticeNet`), in the `climb-net-slot` placement
+//   east     the climbing wall: the gallery's (../gallery/climbing-wall.puck), the standard's wall kit
+//            (../../standard/climbing.puck) with its routes (../gallery/climbing-routes.puck), as far up as a ledge
+//            the height of the gallery's level 3 over level 0: its face, its frame and coping, holds and pad, and a
 //            landing past the ledge. The hall's wall runs on to its ceiling and has no ledge; the lab keeps one so a
 //            climb here ends in the climb's mantle
 //
 // The routes `climb-wall` and `climb-net` play the two climbs as a player makes them, as the debug world's benchmark
-// plays the gallery's wall and net (benchmark-route.puck), and ../climbing-wall-tests.puck and ../net-tests.puck run
+// plays the gallery's wall and net (../benchmark-route.puck), and ../climbing-wall-tests.puck and ../net-tests.puck run
 // them here.
 // Boot it with `--world worlds/debug/labs/climbing.puck`.
 
@@ -47,13 +47,17 @@ bodies {
 let climbStone = "#A39686"
 let climbBlock = "#C2B9AB"
 
-// The seat boots 8 m before the faces, facing them (yaw 180 faces +Z); each bay has a spawn point 3 m before it.
-spawnPoints [
-  { id: "hero", position [0, 0, (climbFaceZ - 12)], yawDegrees: 180 }
-  { id: "climb-practice", position [climbBayX[0], 0, (climbFaceZ - 3)], yawDegrees: 180 }
-  { id: "climb-net", position [climbBayX[1], 0, (climbFaceZ - 3)], yawDegrees: 180 }
-  { id: "climb-wall", position [climbBayX[2], 0, (climbFaceZ - 3)], yawDegrees: 180 }
-]
+// The bays, west to east at climbing-plan.puck's `climbBayX`.
+let climbBays = ["climb-practice", "climb-net", "climb-wall"]
+
+// The seat boots 12 m before the faces, facing them (yaw 180 faces +Z); each bay has a spawn point 3 m before it.
+spawnPoints: concat(
+  [{ id: "hero", position [0, 0, (climbFaceZ - 12)], yawDegrees: 180 }],
+  map(
+    range(0, length(climbBays)),
+    b => { id: climbBays[b], position [climbBayX[b], 0, (climbFaceZ - 3)], yawDegrees: 180 }
+  )
+)
 
 commands [
   goCommand(
@@ -263,7 +267,7 @@ placements {
     }
   }
   // The regions the routes end in: the wall's ledge and landing, across the frame, and the net's face from a metre up
-  // to within 1.2 m of it (gallery places.puck's `climbing-wall-top` and `net-high`).
+  // to within 1.2 m of it (../places.puck's `climbing-wall-top` and `net-high`).
   placement "place-climb-wall-top" {
     prototype: "place"
     position [climbLabWallX, (climbLabTop + 1.6), ((climbFaceZ + climbLabLandingZ) / 2)]
@@ -280,12 +284,12 @@ placements {
   }
 }
 
-// The two climbs as a player makes them, through seat 1's own controls (standard/benchmark.puck's `walker`): the wall
+// The two climbs as a player makes them, through seat 1's own controls (../../standard/benchmark.puck's `walker`): the wall
 // from the floor onto the pad, up the face with the stick held forward, over the ledge by the climb's mantle and onto
 // the landing; the net from 1.5 m before it, taking it by walking into it, climbing a metre and more, hanging a moment,
-// then pressing the context button, which lets go, and running back. `net-slip` walks a body straight at the net's side half and on 3 m: one at Alice's
-// size slips through the mesh, and a full-size one is held (and takes the climb). The climb is a crossing whose arrival is a place, since a body on a face gains no
-// ground toward any point.
+// then pressing the context button, which lets go, and running back. `net-slip` walks a body straight at the net's
+// side half and on 3 m: a small body slips through the mesh, and a full-size one is held (and takes the climb). The
+// climb is a crossing whose arrival is a place, since a body on a face gains no ground toward any point.
 routes [
   {
     name: "climb-wall"

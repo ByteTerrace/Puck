@@ -20,18 +20,33 @@
 // Each lease runs on its own world's clock, so a half whose partner falls silent frees itself: a grant lapses though
 // the offer never withdraws, and an offer lapses though the grant never answers.
 
+// The other half's row, 1 while it stands, which this world follows from `partner`: written out, since a declaration
+// carries no `follows`.
+template agreementFollowed(name, partner) {
+  row {
+    name: name
+    kind: "Int"
+    value: 0
+    min: 0
+    max: 1
+    follows {
+      destination: partner
+    }
+  }
+}
+
 // The offering world's half. `partner` is the destination the granting world is reached through; `admits` is how many
 // parties the agreement can admit at once (its `Pass` row's capacity). The offer itself is made by `offerAgreement`,
 // spliced into the importer's own rule, whose gate says who offers and when.
 template agreementOffers(name, partner, admits = 16) {
   state {
-    world [
-      { name: $"{name}Offer", kind: "Int", value: 0, min: 0, max: 1 }
-      { name: $"{name}Until", kind: "Int", value: 0 }
-      { name: $"{name}Pass", kind: "Int", capacity: admits }
-      { name: $"{name}Grant", kind: "Int", value: 0, min: 0, max: 1, follows { destination: partner } }
-      { name: $"{name}Open", kind: "Int", value: 0, min: 0, max: 1 }
-    ]
+    world {
+      agreementFollowed(name: $"{name}Grant", partner: partner)
+      slot $"{name}Offer" = 0 bounds(0..1)
+      slot $"{name}Until" = 0
+      table $"{name}Pass" capacity(admits)
+      slot $"{name}Open" = 0 bounds(0..1)
+    }
   }
 
   // The offer lapses at its lease's end.
@@ -71,12 +86,12 @@ rule template offerAgreement(name, lease) {
 // this world grants an offer before its grant lapses on its own, offer or no offer.
 template agreementGrants(name, partner, lease) {
   state {
-    world [
-      { name: $"{name}Offer", kind: "Int", value: 0, min: 0, max: 1, follows { destination: partner } }
-      { name: $"{name}Grant", kind: "Int", value: 0, min: 0, max: 1 }
-      { name: $"{name}GrantUntil", kind: "Int", value: 0 }
-      { name: $"{name}Refuses", kind: "Int", value: 0, min: 0, max: 1 }
-    ]
+    world {
+      agreementFollowed(name: $"{name}Offer", partner: partner)
+      slot $"{name}Grant" = 0 bounds(0..1)
+      slot $"{name}GrantUntil" = 0
+      slot $"{name}Refuses" = 0 bounds(0..1)
+    }
   }
 
   // An offer is granted unless this world refuses, for a lease it counts itself.

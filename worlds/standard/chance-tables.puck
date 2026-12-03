@@ -70,65 +70,51 @@ function valueDeckGenerator(name) = {
   }
 }
 
+// A one-cell Int row a rule fills by drawing from the generator `source` (`generate(row: …)`): written out, since a
+// declaration carries no `draw`.
+template drawnRow(name, source) {
+  row {
+    name: name
+    kind: "Int"
+    draw {
+      source: source
+      timing: "Event"
+    }
+  }
+}
+
 // State rows for a 3-die sum odds table comparing exact NTT generating-function odds (`odds(...)`) against a seeded
 // empirical tally drawn from `dieGenerator` (`lanes` parallel 3-die trials per tick).
 template diceOddsTableState(prefix, dieGenerator, targetDefault = 14, lanes = 8) {
-  row {
-    name: $"{prefix}Exact"
-    kind: "Int"
-    capacity: 8
-    cells [
-      { key: "target", value: targetDefault }
-      { key: "total", value: 0 }
-      { key: "count", value: 0 }
-      { key: "atLeast", value: 0 }
-      { key: "atMost", value: 0 }
-      { key: "expectedInt", value: 0 }
-    ]
+  table $"{prefix}Exact" capacity(8) {
+    target = targetDefault
+    total = 0
+    count = 0
+    atLeast = 0
+    atMost = 0
+    expectedInt = 0
   }
-  row {
-    name: $"{prefix}ExactProb"
-    kind: "Fixed"
-    capacity: 4
-    cells [
-      { key: "prob", value: 0 }
-      { key: "probAtLeast", value: 0 }
-      { key: "probAtMost", value: 0 }
-      { key: "expected", value: 0 }
-    ]
+  table $"{prefix}ExactProb" capacity(4) {
+    prob = 0.0
+    probAtLeast = 0.0
+    probAtMost = 0.0
+    expected = 0.0
   }
-  row {
-    name: $"{prefix}Tally"
-    kind: "Int"
-    capacity: 8
-    cells [
-      { key: "trials", value: 0 }
-      { key: "hits", value: 0 }
-      { key: "atLeast", value: 0 }
-      { key: "sum", value: 0 }
-      { key: "primed", value: 0 }
-      { key: "done", value: 0 }
-    ]
+  table $"{prefix}Tally" capacity(8) {
+    trials = 0
+    hits = 0
+    atLeast = 0
+    sum = 0
+    primed = 0
+    done = 0
   }
-  row {
-    name: $"{prefix}TallyProb"
-    kind: "Fixed"
-    capacity: 4
-    cells [
-      { key: "rateAtLeast", value: 0 }
-      { key: "mean", value: 0 }
-    ]
+  table $"{prefix}TallyProb" capacity(4) {
+    rateAtLeast = 0.0
+    mean = 0.0
   }
   for lane in range(0, lanes) {
     for d in range(0, 3) {
-      row {
-        name: $"{prefix}Die{lane}_{d}"
-        kind: "Int"
-        draw {
-          source: dieGenerator
-          timing: "Event"
-        }
-      }
+      drawnRow(name: $"{prefix}Die{lane}_{d}", source: dieGenerator)
     }
   }
 }
@@ -172,92 +158,44 @@ template diceOddsTallyRules(prefix, maxTrials = 2400, lanes = 8) {
 // `valueDeckGenerator` deals them): `bagOdds` prices a rebuild by the bag's value span, and a bag with no declared range
 // is priced at the engine's rebuild ceiling for every read.
 template bagDrawTableState(prefix, deckGenerator, targetDefault = 18) {
-  row {
-    name: $"{prefix}DeckExact"
-    kind: "Int"
-    capacity: 6
-    cells [
-      { key: "target", value: targetDefault }
-      { key: "total", value: 0 }
-      { key: "count20", value: 0 }
-      { key: "count11", value: 0 }
-      { key: "atLeast", value: 0 }
-    ]
+  table $"{prefix}DeckExact" capacity(6) {
+    target = targetDefault
+    total = 0
+    count20 = 0
+    count11 = 0
+    atLeast = 0
   }
-  row {
-    name: $"{prefix}DeckProb"
-    kind: "Fixed"
-    capacity: 4
-    cells [
-      { key: "probAtLeast", value: 0 }
-      { key: "expected", value: 0 }
-    ]
+  table $"{prefix}DeckProb" capacity(4) {
+    probAtLeast = 0.0
+    expected = 0.0
   }
-  row {
-    name: $"{prefix}LiveBag"
-    kind: "Int"
-    min: 1
-    max: 10
-    capacity: 8
-    cells [
-      { key: "a", value: 1 }
-      { key: "b", value: 4 }
-      { key: "c", value: 7 }
-      { key: "d", value: 10 }
-      { key: "e", value: 10 }
-      { key: "f", value: 10 }
-    ]
+  table $"{prefix}LiveBag" capacity(8) bounds(1..10) = chanceBagCards
+  table $"{prefix}LiveExact" capacity(4) {
+    total = 0
+    count20 = 0
+    atLeast17 = 0
   }
-  row {
-    name: $"{prefix}LiveExact"
-    kind: "Int"
-    capacity: 4
-    cells [
-      { key: "total", value: 0 }
-      { key: "count20", value: 0 }
-      { key: "atLeast17", value: 0 }
-    ]
+  table $"{prefix}LiveProb" capacity(2) {
+    probAtLeast17 = 0.0
+    expected = 0.0
   }
-  row {
-    name: $"{prefix}LiveProb"
-    kind: "Fixed"
-    capacity: 2
-    cells [
-      { key: "probAtLeast17", value: 0 }
-      { key: "expected", value: 0 }
-    ]
+  drawnRow(name: $"{prefix}CardA", source: deckGenerator)
+  table $"{prefix}Tally" capacity(8) {
+    phase = 0
+    card1 = 0
+    hands = 0
+    atLeast = 0
+    sum = 0
+    done = 0
   }
-  row {
-    name: $"{prefix}CardA"
-    kind: "Int"
-    draw {
-      source: deckGenerator
-      timing: "Event"
-    }
-  }
-  row {
-    name: $"{prefix}Tally"
-    kind: "Int"
-    capacity: 8
-    cells [
-      { key: "phase", value: 0 }
-      { key: "card1", value: 0 }
-      { key: "hands", value: 0 }
-      { key: "atLeast", value: 0 }
-      { key: "sum", value: 0 }
-      { key: "done", value: 0 }
-    ]
-  }
-  row {
-    name: $"{prefix}TallyProb"
-    kind: "Fixed"
-    capacity: 2
-    cells [
-      { key: "rateAtLeast", value: 0 }
-      { key: "mean", value: 0 }
-    ]
+  table $"{prefix}TallyProb" capacity(2) {
+    rateAtLeast = 0.0
+    mean = 0.0
   }
 }
+
+// The six-card bag the live odds and the fraction table read: one card each of 1, 4 and 7 and three tens.
+let chanceBagCards = { a: 1, b: 4, c: 7, d: 10, e: 10, f: 10 }
 
 // Seeded 2-card without-replacement tally rules for `bagDrawTableState` (draws 2 consecutive cards off the single
 // exhausting deck site, reshuffling automatically on exhaustion).
@@ -300,63 +238,24 @@ template bagDrawTallyRules(prefix, maxHands = 150) {
 // State rows for a Schwartz–Zippel multiset fingerprint verification table: forward bag, reverse bag, disjoint halves
 // for union composition, and result cells recording each fingerprint and their agreement.
 template fingerprintTableState(prefix) {
-  row {
-    name: $"{prefix}Forward"
-    kind: "Int"
-    capacity: 8
-    cells [
-      { key: "e0", value: 1 }
-      { key: "e1", value: 3 }
-      { key: "e2", value: 5 }
-      { key: "e3", value: 10 }
-      { key: "e4", value: 10 }
-      { key: "e5", value: 17 }
-    ]
+  for bag in [
+    { name: "Forward", key: "e", capacity: 8, values [1, 3, 5, 10, 10, 17] }
+    { name: "Reverse", key: "r", capacity: 8, values [17, 10, 5, 1, 10, 3] }
+    { name: "Left", key: "l", capacity: 4, values [1, 5, 10] }
+    { name: "Right", key: "u", capacity: 4, values [3, 10, 17] }
+  ] {
+    table $"{prefix}{bag.name}" capacity(bag.capacity) {
+      for (value, i) in bag.values {
+        $"{bag.key}{i}" = value
+      }
+    }
   }
-  row {
-    name: $"{prefix}Reverse"
-    kind: "Int"
-    capacity: 8
-    cells [
-      { key: "r0", value: 17 }
-      { key: "r1", value: 10 }
-      { key: "r2", value: 5 }
-      { key: "r3", value: 1 }
-      { key: "r4", value: 10 }
-      { key: "r5", value: 3 }
-    ]
-  }
-  row {
-    name: $"{prefix}Left"
-    kind: "Int"
-    capacity: 4
-    cells [
-      { key: "l0", value: 1 }
-      { key: "l1", value: 5 }
-      { key: "l2", value: 10 }
-    ]
-  }
-  row {
-    name: $"{prefix}Right"
-    kind: "Int"
-    capacity: 4
-    cells [
-      { key: "u0", value: 3 }
-      { key: "u1", value: 10 }
-      { key: "u2", value: 17 }
-    ]
-  }
-  row {
-    name: $"{prefix}Result"
-    kind: "Int"
-    capacity: 8
-    cells [
-      { key: "forward", value: 0 }
-      { key: "reverse", value: 0 }
-      { key: "union", value: 0 }
-      { key: "incremental", value: 0 }
-      { key: "allMatch", value: 0 }
-    ]
+  table $"{prefix}Result" capacity(8) {
+    forward = 0
+    reverse = 0
+    union = 0
+    incremental = 0
+    allMatch = 0
   }
 }
 
@@ -421,53 +320,28 @@ template rollingWindowTableState(prefix, scores, capacity = 5, burstTicks = 10) 
     kind: "Int"
     domain: window(capacity: 8, monoid: Sum, ticks: burstTicks)
   }
-  row {
-    name: $"{prefix}Round"
-    kind: "Int"
-    value: 0
+  slot $"{prefix}Round" = 0
+  table $"{prefix}Scores" capacity(length(scores)) {
+    for (score, i) in scores {
+      $"{i}" = score
+    }
   }
-  row {
-    name: $"{prefix}Scores"
-    kind: "Int"
-    capacity: length(scores)
-    cells: map(range(0, length(scores)), i => { key: $"{i}", value: scores[i] })
+  table $"{prefix}Ctrl" capacity(4) {
+    phase = 0
+    targetRound = length(scores)
   }
-  row {
-    name: $"{prefix}Ctrl"
-    kind: "Int"
-    capacity: 4
-    cells [
-      { key: "phase", value: 0 }
-      { key: "targetRound", value: length(scores) }
-    ]
-  }
-  row {
-    name: $"{prefix}Trace"
-    kind: "Int"
-    capacity: 24
-    cells [
-      { key: "bestAtMid", value: 0 }
-      { key: "streakAtMid", value: 0 }
-      { key: "sumAtMid", value: 0 }
-      { key: "meanAtMid", value: 0 }
-      { key: "bestAtEnd", value: 0 }
-      { key: "streakAtEnd", value: 0 }
-      { key: "sumAtEnd", value: 0 }
-      { key: "meanAtEnd", value: 0 }
-      { key: "bestAfterUndo", value: 0 }
-      { key: "streakAfterUndo", value: 0 }
-      { key: "sumAfterUndo", value: 0 }
-      { key: "meanAfterUndo", value: 0 }
-      { key: "bestAfterReplay", value: 0 }
-      { key: "streakAfterReplay", value: 0 }
-      { key: "sumAfterReplay", value: 0 }
-      { key: "meanAfterReplay", value: 0 }
-      { key: "undoMatched", value: 0 }
-      { key: "replayMatched", value: 0 }
-      { key: "burstPeak", value: 0 }
-      { key: "burstMid", value: 0 }
-      { key: "burstExpired", value: 0 }
-    ]
+  // Each window's reading at the four moments the workflow snapshots, then the verdicts and the burst's samples.
+  table $"{prefix}Trace" capacity(24) {
+    for moment in ["AtMid", "AtEnd", "AfterUndo", "AfterReplay"] {
+      for reading in ["best", "streak", "sum", "mean"] {
+        $"{reading}{moment}" = 0
+      }
+    }
+    undoMatched = 0
+    replayMatched = 0
+    burstPeak = 0
+    burstMid = 0
+    burstExpired = 0
   }
 }
 
@@ -476,140 +350,53 @@ template rollingWindowTableState(prefix, scores, capacity = 5, burstTicks = 10) 
 // State rows comparing plain uniform, low-discrepancy and stratified loot dry streaks alongside 2D stratified spawn
 // scatter and a 16-card 4-suit stratified dealer shuffle.
 template spreadLootTableState(prefix, uniformGen, ldGen, stratGen, spawnGen, dealerGen) {
-  row {
-    name: $"{prefix}UniformSite"
-    kind: "Int"
-    draw {
-      source: uniformGen
-      timing: "Event"
+  // Each loot stream's draw site and its running count, hits and dry runs.
+  for stream in [
+    { tag: "Uniform", source: uniformGen }
+    { tag: "Ld", source: ldGen }
+    { tag: "Strat", source: stratGen }
+  ] {
+    drawnRow(name: $"{prefix}{stream.tag}Site", source: stream.source)
+    table $"{prefix}{stream.tag}" capacity(6) {
+      draws = 0
+      hits = 0
+      curDry = 0
+      maxDry = 0
+      primed = 0
+      done = 0
     }
   }
-  row {
-    name: $"{prefix}LdSite"
-    kind: "Int"
-    draw {
-      source: ldGen
-      timing: "Event"
+  drawnRow(name: $"{prefix}SpawnSite", source: spawnGen)
+  table $"{prefix}SpawnGrid" capacity(16) = map(range(0, 16), i => 0)
+  table $"{prefix}SpawnStats" capacity(6) {
+    draws = 0
+    primed = 0
+    covered = 0
+    lastX = 0
+    lastY = 0
+    done = 0
+  }
+  // Sixteen cards, four of each suit (a card's value is its suit), and the deck holding all of them in order: written
+  // out, since a pile declaration names its token row only literally.
+  table $"{prefix}CardTokens" capacity(16) {
+    for i in range(0, 16) {
+      $"c{i}" = floor(i / 4)
     }
-  }
-  row {
-    name: $"{prefix}StratSite"
-    kind: "Int"
-    draw {
-      source: stratGen
-      timing: "Event"
-    }
-  }
-  row {
-    name: $"{prefix}Uniform"
-    kind: "Int"
-    capacity: 6
-    cells [
-      { key: "draws", value: 0 }
-      { key: "hits", value: 0 }
-      { key: "curDry", value: 0 }
-      { key: "maxDry", value: 0 }
-      { key: "primed", value: 0 }
-      { key: "done", value: 0 }
-    ]
-  }
-  row {
-    name: $"{prefix}Ld"
-    kind: "Int"
-    capacity: 6
-    cells [
-      { key: "draws", value: 0 }
-      { key: "hits", value: 0 }
-      { key: "curDry", value: 0 }
-      { key: "maxDry", value: 0 }
-      { key: "primed", value: 0 }
-      { key: "done", value: 0 }
-    ]
-  }
-  row {
-    name: $"{prefix}Strat"
-    kind: "Int"
-    capacity: 6
-    cells [
-      { key: "draws", value: 0 }
-      { key: "hits", value: 0 }
-      { key: "curDry", value: 0 }
-      { key: "maxDry", value: 0 }
-      { key: "primed", value: 0 }
-      { key: "done", value: 0 }
-    ]
-  }
-  row {
-    name: $"{prefix}SpawnSite"
-    kind: "Int"
-    draw {
-      source: spawnGen
-      timing: "Event"
-    }
-  }
-  row {
-    name: $"{prefix}SpawnGrid"
-    kind: "Int"
-    capacity: 16
-    cells: map(range(0, 16), i => { key: $"{i}", value: 0 })
-  }
-  row {
-    name: $"{prefix}SpawnStats"
-    kind: "Int"
-    capacity: 6
-    cells [
-      { key: "draws", value: 0 }
-      { key: "primed", value: 0 }
-      { key: "covered", value: 0 }
-      { key: "lastX", value: 0 }
-      { key: "lastY", value: 0 }
-      { key: "done", value: 0 }
-    ]
-  }
-  row {
-    name: $"{prefix}CardTokens"
-    kind: "Int"
-    capacity: 16
-    domain {
-      $type: "keys"
-    }
-    cells: map(range(0, 16), i => { key: $"c{i}", value: floor(i / 4) })
   }
   row {
     name: $"{prefix}Deck"
     kind: "Bool"
     capacity: 16
-    domain {
-      $type: "keysOf"
-      row: $"{prefix}CardTokens"
-      ordered: true
-    }
+    domain: keysOf(row: $"{prefix}CardTokens", ordered: true)
     cells: map(range(0, 16), i => { key: $"c{i}", value: true })
   }
-  row {
-    name: $"{prefix}DealerSite"
-    kind: "Int"
-    draw {
-      source: dealerGen
-      timing: "Event"
-    }
-  }
-  row {
-    name: $"{prefix}SuitGrid"
-    kind: "Int"
-    capacity: 16
-    cells: map(range(0, 16), i => { key: $"{i}", value: 0 })
-  }
-  row {
-    name: $"{prefix}DealerStats"
-    kind: "Int"
-    capacity: 6
-    cells [
-      { key: "shuffled", value: 0 }
-      { key: "dealt", value: 0 }
-      { key: "uniqueQuarterSuits", value: 0 }
-      { key: "balanced", value: 0 }
-    ]
+  drawnRow(name: $"{prefix}DealerSite", source: dealerGen)
+  table $"{prefix}SuitGrid" capacity(16) = map(range(0, 16), i => 0)
+  table $"{prefix}DealerStats" capacity(6) {
+    shuffled = 0
+    dealt = 0
+    uniqueQuarterSuits = 0
+    balanced = 0
   }
 }
 
@@ -647,55 +434,21 @@ template spreadLootStreamRules(prefix, streamTag, maxDraws = 1000, batch = 5) {
 
 // State rows for readable table odds fractions ("1 in 6", "5 to 1") derived from exact `odds(...)` and `bagOdds(...)`.
 template fractionDisplayTableState(prefix) {
-  row {
-    name: $"{prefix}3d6"
-    kind: "Int"
-    capacity: 8
-    cells [
-      { key: "exactNum", value: 0 }
-      { key: "exactDen", value: 0 }
-      { key: "num", value: 0 }
-      { key: "den", value: 0 }
-      { key: "against", value: 0 }
-      { key: "ratioNum", value: 0 }
-      { key: "ratioDen", value: 0 }
-    ]
+  for odds in [{ name: "3d6", extra: "ratio" }, { name: "Deck20", extra: "reduced" }] {
+    table $"{prefix}{odds.name}" capacity(8) {
+      exactNum = 0
+      exactDen = 0
+      num = 0
+      den = 0
+      against = 0
+      $"{odds.extra}Num" = 0
+      $"{odds.extra}Den" = 0
+    }
   }
-  row {
-    name: $"{prefix}Deck20"
-    kind: "Int"
-    capacity: 8
-    cells [
-      { key: "exactNum", value: 0 }
-      { key: "exactDen", value: 0 }
-      { key: "num", value: 0 }
-      { key: "den", value: 0 }
-      { key: "against", value: 0 }
-      { key: "reducedNum", value: 0 }
-      { key: "reducedDen", value: 0 }
-    ]
-  }
-  row {
-    name: $"{prefix}Bag"
-    kind: "Int"
-    capacity: 6
-    cells [
-      { key: "a", value: 1 }
-      { key: "b", value: 4 }
-      { key: "c", value: 7 }
-      { key: "d", value: 10 }
-      { key: "e", value: 10 }
-      { key: "f", value: 10 }
-    ]
-  }
-  row {
-    name: $"{prefix}Bag17"
-    kind: "Int"
-    capacity: 6
-    cells [
-      { key: "num", value: 0 }
-      { key: "den", value: 0 }
-      { key: "against", value: 0 }
-    ]
+  table $"{prefix}Bag" capacity(6) = chanceBagCards
+  table $"{prefix}Bag17" capacity(6) {
+    num = 0
+    den = 0
+    against = 0
   }
 }

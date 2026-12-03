@@ -1,6 +1,6 @@
 // A lab's sky mode, carried by lab-standard.puck: `labTime` is 0 for day (the default), 1 for night and 2 for active.
 // Day and night hold the sky clock at the hour `labHours` names, as a pinned sky for judging a look or timing a run; active
-// leaves the cycle to run as the lab's day cycle (a `dayCycle` call, as still-noon.puck makes) advances it.
+// leaves the cycle to run as the lab's day cycle (a `dayCycle` call, as ../still-noon.puck makes) advances it.
 //
 // Holding is writing the clock row: a held mode writes the `day` row back to its hour whenever the cycle's own advance has
 // moved it, so a lab's cycle is the one clock and this adds none. A lab whose day should hold another hour (surface.puck's

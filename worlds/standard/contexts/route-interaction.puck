@@ -6,4 +6,4 @@ function standardRouteInteraction(tiePriority, enter = "interact", leave = "inte
   tiePriority: tiePriority
 }
 
-let groundRouteDistance = { axis: [0, 1, 0] }
+let groundRouteDistance = { axis [0, 1, 0] }

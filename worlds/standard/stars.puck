@@ -38,7 +38,12 @@ function sunlight(direction = [3, 5, -4], color = "#FFF0DC", illuminance = 10000
 )
 
 // A neutral-colour key with a point-hard shadow.
-function whiteDaylight(name = "key") = sunlight(name: name, direction: [0.51343602, 0.79349202, 0.32673201], color: "#FFFFFF", softness: 0)
+function whiteDaylight(name = "key") = sunlight(
+  name: name,
+  direction: [0.51343602, 0.79349202, 0.32673201],
+  color: "#FFFFFF",
+  softness: 0
+)
 
 // A star: a ball `radius` metres in radius that gives `illuminance` lux at `distance` metres, in `color`. `light` names
 // the directional light every world of the system gives it, `surface` and `spots` colour its body, and `pull` is the
@@ -95,8 +100,14 @@ function starWellTime(clock, secondsPerTurn, passHour, window = 1, depth = 0.5, 
   by: clock
   rate [
     { from: "0", coefficients ["1"] }
-    { from: $"{passHour - window}/{hours}", coefficients [$"{1 + ((depth * (passHour - window)) / window)}", $"{0 - ((depth * hours) / window)}"] }
-    { from: $"{passHour}/{hours}", coefficients [$"{(1 - depth) - ((depth * passHour) / window)}", $"{(depth * hours) / window}"] }
+    {
+      from: $"{passHour - window}/{hours}"
+      coefficients [$"{1 + ((depth * (passHour - window)) / window)}", $"{0 - ((depth * hours) / window)}"]
+    }
+    {
+      from: $"{passHour}/{hours}"
+      coefficients [$"{(1 - depth) - ((depth * passHour) / window)}", $"{(depth * hours) / window}"]
+    }
     { from: $"{passHour + window}/{hours}", coefficients ["1"] }
   ]
 }
@@ -167,8 +178,8 @@ function starPull(of, placement, reach, blend = 0, priority = 1) = {
 // The star's body, a creation document: one ball of the star's radius whose surface shines by its own light, with
 // darker cells that drift across it. Expand it inside a prototype's `document`, and attach a placement of that
 // prototype to the body that rides the star's rail. The ball casts no shadow: it stands on the line from every surface
-// toward its own light, so a ball that cast would shadow everything it lights. `churn` is how fast the cells drift, in metres a second,
-// `cells` how many of them span the radius and `cover` the share of the surface they darken. `lane` is a render lane
+// toward its own light, so a ball that cast would shadow everything it lights. `churn` is how fast the cells drift,
+// in metres a second, `cells` how many of them span the radius and `cover` the share of the surface they darken. `lane` is a render lane
 // whose value scales the surface's light, for a star that can dim; absent, it shines whole.
 template starSurface(of, name = "star", churn = 6, cells = 5, cover = 0.35, lane = null) {
   name: name

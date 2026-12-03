@@ -38,50 +38,36 @@ generators [
   valueDeckGenerator(name: "valueDeck")
 ]
 
-let diceCloth = "#1F6E4A"
-let deckCloth = "#224B8A"
-let searchCloth = "#7E2432"
-let fingerprintCloth = "#8C6321"
+// The four tables in a row 3 m north of the floor's middle, each with its felt and a spawn point 2.2 m before it.
+let oddsTables = [
+  { spawn: "dice", id: "odds-dice-table", cloth: "#1F6E4A", x: -3.6 }
+  { spawn: "deck", id: "odds-deck-table", cloth: "#224B8A", x: -1.2 }
+  { spawn: "search", id: "odds-search-table", cloth: "#7E2432", x: 1.2 }
+  { spawn: "fingerprint", id: "odds-fp-table", cloth: "#8C6321", x: 3.6 }
+]
+let oddsTableZ = -3
 
 prototypes {
-  chanceTablePrototype(id: "odds-dice-table", cloth: diceCloth)
-  chanceTablePrototype(id: "odds-deck-table", cloth: deckCloth)
-  chanceTablePrototype(id: "odds-search-table", cloth: searchCloth)
-  chanceTablePrototype(id: "odds-fp-table", cloth: fingerprintCloth)
+  for table in oddsTables {
+    chanceTablePrototype(id: table.id, cloth: table.cloth)
+  }
 }
 
 placements {
-  placement "odds-dice-table" {
-    prototype: "odds-dice-table"
-    position [-3.6, -0.5, -3.0]
-    solid
-  }
-  placement "odds-deck-table" {
-    prototype: "odds-deck-table"
-    position [-1.2, -0.5, -3.0]
-    solid
-  }
-  placement "odds-search-table" {
-    prototype: "odds-search-table"
-    position [1.2, -0.5, -3.0]
-    solid
-  }
-  placement "odds-fp-table" {
-    prototype: "odds-fp-table"
-    position [3.6, -0.5, -3.0]
-    solid
+  for table in oddsTables {
+    placement $"{table.id}" {
+      prototype: table.id
+      position [table.x, -0.5, oddsTableZ]
+      solid
+    }
   }
 }
 
 // Each spawn faces the tables, which stand north of it (yaw 0 faces -Z).
-spawnPoints [
-  { id: "hero", position [0, 0, 2.2], yawDegrees: 0 }
-  { id: "odds", position [0, 0, 2.2], yawDegrees: 0 }
-  { id: "dice", position [-3.6, 0, -0.8], yawDegrees: 0 }
-  { id: "deck", position [-1.2, 0, -0.8], yawDegrees: 0 }
-  { id: "search", position [1.2, 0, -0.8], yawDegrees: 0 }
-  { id: "fingerprint", position [3.6, 0, -0.8], yawDegrees: 0 }
-]
+spawnPoints: concat(
+  [{ id: "hero", position [0, 0, 2.2], yawDegrees: 0 }, { id: "odds", position [0, 0, 2.2], yawDegrees: 0 }],
+  map(oddsTables, table => { id: table.spawn, position [table.x, 0, oddsTableZ + 2.2], yawDegrees: 0 })
+)
 
 bodies {
   seatSpawns [hero]
@@ -92,7 +78,7 @@ state {
     {
       $type: "grid"
       name: "wagerTrack"
-      origin [1.2, 0.8, -3.0]
+      origin [oddsTables[2].x, 0.8, oddsTableZ]
       cellSize: 0.35
       width: 3
       depth: 1
@@ -206,26 +192,33 @@ search {
 }
 
 // ---- Table 4: Schwartz–Zippel multiset fingerprint verification ----
+// The incremental fingerprint starts from the empty multiset's (1), adds 17, 99, 1, 10, 5, 10 and 3 one at a time and
+// takes 99 away again: the multiset the three whole-row fingerprints read.
+let fpSeed = 42
 rule "odds-fingerprint-verify" {
-  local fwd = fingerprint(fpForward, 42)
-  local rev = fingerprint(fpReverse, 42)
-  local uni = fingerprintUnion(fingerprint(fpLeft, 42), fingerprint(fpRight, 42))
+  local fwd = fingerprint(fpForward, fpSeed)
+  local rev = fingerprint(fpReverse, fpSeed)
+  local uni = fingerprintUnion(fingerprint(fpLeft, fpSeed), fingerprint(fpRight, fpSeed))
   local inc = fingerprintRemove(
     fingerprintAdd(
       fingerprintAdd(
         fingerprintAdd(
-          fingerprintAdd(fingerprintAdd(fingerprintAdd(fingerprintAdd(1, 17, 42), 99, 42), 1, 42), 10, 42),
+          fingerprintAdd(
+            fingerprintAdd(fingerprintAdd(fingerprintAdd(1, 17, fpSeed), 99, fpSeed), 1, fpSeed),
+            10,
+            fpSeed
+          ),
           5,
-          42
+          fpSeed
         ),
         10,
-        42
+        fpSeed
       ),
       3,
-      42
+      fpSeed
     ),
     99,
-    42
+    fpSeed
   )
   when $tick >= 0 and fpResult.allMatch == 0
   mode: Level

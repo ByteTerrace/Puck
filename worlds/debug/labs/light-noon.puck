@@ -4,7 +4,7 @@
 // bay (sill 0.55 m, head 3.85 m), lands 0.65 to -1.5 m in x and -12.4 to -7.2 m in z on the floor, clear of the wall,
 // where the room's doorway sees it, rather than a metre-wide strip hard against the wall.
 // Only this lab imports it; the other labs and the debug world keep the soft sun. A document fragment of its own, for
-// the reason still-noon.puck is.
+// the reason ../still-noon.puck is.
 
 import "../../standard/skies"
 

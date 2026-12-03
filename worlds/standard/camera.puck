@@ -71,7 +71,9 @@ function ridingCamera(name, rides, eyeOffset = [0, 0, 0], frames = null, aim = [
     version: "puck.camera.program.v1"
     operations: concat(
       [anchor(subject: rides), offset(value: eyeOffset)],
-      ((frames == null) ? [lookAt(focusDistance: focusDistance)] : [lookAt(subject: frames, targetOffset: aim, worldAxes: true)]),
+      ((frames == null) ? [lookAt(focusDistance: focusDistance)] : [
+        lookAt(subject: frames, targetOffset: aim, worldAxes: true)
+      ]),
       [fieldOfView(fieldOfViewRadians: fov)],
       ((response == null) ? [] : [dynamics(row: response)])
     )
@@ -224,7 +226,9 @@ template chaseCamera(rig, pivotOffset = [0, 1, 0], fadeCloseTarget = [0, 1.74, 0
   let focusSides = ((focus == null) ? [] : [{ suffix: "-focus-left", lean: 1 }, { suffix: "-focus-right", lean: -1 }])
   let framings = concat(
     [{ suffix: (plain ? "" : "-ground"), distance: distance, pitch: pitch, pivotOffset: pivotOffset }],
-    ((wall == null) ? [] : [{ suffix: "-wall", distance: wall.distance, pitch: wall.pitch, pivotOffset: wall.pivotOffset }]),
+    ((wall == null) ? [] : [
+      { suffix: "-wall", distance: wall.distance, pitch: wall.pitch, pivotOffset: wall.pivotOffset }
+    ]),
     map(focusSides, side => {
       suffix: side.suffix
       distance: focus.distance
@@ -269,7 +273,9 @@ template chaseCamera(rig, pivotOffset = [0, 1, 0], fadeCloseTarget = [0, 1.74, 0
           name: "cameraOnWall"
           kind: "Fixed"
           capacity: capacity
-          dynamics { row: "camera-wall" }
+          dynamics {
+            row: "camera-wall"
+          }
           cells: map(range(0, seats), seat => { key: $"{seat}", value: "0" })
         }
       }
@@ -355,7 +361,12 @@ template chaseCamera(rig, pivotOffset = [0, 1, 0], fadeCloseTarget = [0, 1.74, 0
         version: "puck.camera.program.v1"
         operations [
           orbit(distance: framing.distance, pitch: framing.pitch, pivotOffset: framing.pivotOffset, yaw: 0)
-          lookAt(focusDistance: framing.distance, subject: reference(), targetOffset: framing.pivotOffset, worldAxes: true)
+          lookAt(
+            focusDistance: framing.distance,
+            subject: reference(),
+            targetOffset: framing.pivotOffset,
+            worldAxes: true
+          )
           clearance(
             cutaway: case.cutaway,
             eyeRadius: eyeRadius,
@@ -376,37 +387,37 @@ template chaseCamera(rig, pivotOffset = [0, 1, 0], fadeCloseTarget = [0, 1.74, 0
           firstPerson(eyePoint: eyePoint, active: 0, transitionSeconds: transitionSeconds, hideRadius: hideRadius)
         ]
       })),
-      ((wall == null)
-        ? []
-        : map(cases, case => {
-          name: ((focus == null) ? $"{rig}-{case.suffix}" : $"{rig}-{case.suffix}-stand")
+      ((wall == null) ? [] : map(cases, case => {
+        name: ((focus == null) ? $"{rig}-{case.suffix}" : $"{rig}-{case.suffix}-stand")
+        version: "puck.camera.program.v1"
+        operations [
+          blend(a: $"{rig}-{case.suffix}-ground", b: $"{rig}-{case.suffix}-wall", weight: "state.cameraOnWall.$body")
+        ]
+      })),
+      ((focus == null) ? [] : flatMap(cases, case => [
+        {
+          name: $"{rig}-{case.suffix}-lean"
           version: "puck.camera.program.v1"
           operations [
-            blend(a: $"{rig}-{case.suffix}-ground", b: $"{rig}-{case.suffix}-wall", weight: "state.cameraOnWall.$body")
+            blend(
+              a: ((wall == null) ? $"{rig}-{case.suffix}-ground" : $"{rig}-{case.suffix}-stand"),
+              b: $"{rig}-{case.suffix}-focus-left",
+              weight: $"state.{focus.left}.$body"
+            )
           ]
-        })),
-      ((focus == null)
-        ? []
-        : flatMap(cases, case => [
-          {
-            name: $"{rig}-{case.suffix}-lean"
-            version: "puck.camera.program.v1"
-            operations [
-              blend(
-                a: ((wall == null) ? $"{rig}-{case.suffix}-ground" : $"{rig}-{case.suffix}-stand"),
-                b: $"{rig}-{case.suffix}-focus-left",
-                weight: $"state.{focus.left}.$body"
-              )
-            ]
-          }
-          {
-            name: $"{rig}-{case.suffix}"
-            version: "puck.camera.program.v1"
-            operations [
-              blend(a: $"{rig}-{case.suffix}-lean", b: $"{rig}-{case.suffix}-focus-right", weight: $"state.{focus.right}.$body")
-            ]
-          }
-        ]))
+        }
+        {
+          name: $"{rig}-{case.suffix}"
+          version: "puck.camera.program.v1"
+          operations [
+            blend(
+              a: $"{rig}-{case.suffix}-lean",
+              b: $"{rig}-{case.suffix}-focus-right",
+              weight: $"state.{focus.right}.$body"
+            )
+          ]
+        }
+      ]))
     )
   }
 }

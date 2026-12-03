@@ -61,29 +61,13 @@ template lockOn(targets = [], seats = 4, capacity = 16, reach = 14, halfAngle = 
           $"{s}" = -1
         }
       }
-      row {
-        name: "lockYaw"
-        kind: "Fixed"
-        capacity: capacity
-        cells: map(range(0, seats), s => { key: $"{s}", value: 0 })
-      }
-      row {
-        name: "lockAtX"
-        kind: "Fixed"
-        capacity: capacity
-        cells: map(range(0, seats), s => { key: $"{s}", value: 0 })
-      }
-      row {
-        name: "lockAtY"
-        kind: "Fixed"
-        capacity: capacity
-        cells: map(range(0, seats), s => { key: $"{s}", value: 0 })
-      }
-      row {
-        name: "lockAtZ"
-        kind: "Fixed"
-        capacity: capacity
-        cells: map(range(0, seats), s => { key: $"{s}", value: 0 })
+      for name in ["lockYaw", "lockAtX", "lockAtY", "lockAtZ"] {
+        row {
+          name: name
+          kind: "Fixed"
+          capacity: capacity
+          cells: map(range(0, seats), s => { key: $"{s}", value: 0 })
+        }
       }
     }
   }
@@ -192,11 +176,10 @@ template lockOn(targets = [], seats = 4, capacity = 16, reach = 14, halfAngle = 
 // that sends the companion elsewhere is taken back on the next tick. Expand it beside `companion(owner: …)` in a world
 // that expands `lockOn`.
 template companionLock(owner) {
-  // The array form, as companion.puck's own rows are written, so it composes into the document beside the companion.
   state {
-    world [
-      { name: $"companionLocked{owner}", kind: "Int", value: 0 }
-    ]
+    world {
+      slot $"companionLocked{owner}" = 0
+    }
   }
 
   rule $"companion{owner}-lock" {

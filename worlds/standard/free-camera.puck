@@ -1,7 +1,7 @@
-// The standard free camera, a library. `freeCamera(...)` authors what a seat needs to leave its body and fly a camera of its
-// own. Its mode assigns each seat an inhabited placement and selects the named view program. The route uses the
+// The standard free camera, a library. `freeCamera(...)` authors what a seat needs to leave its body and fly a camera
+// of its own. Its mode assigns each seat an inhabited placement and selects the named view program. The route uses the
 // same possession and input barrier as other seat modes.
-
+//
 // It lives in a document of the importing world, which also owns the population: the camera bodies are inhabitants, so the
 // world's `bodies.capacity` grows by `freeCameraBodies`, and the document that expands this template is imported ahead of
 // the world's other inhabited placements so the camera takes the population's highest slot and every other body keeps its
@@ -22,19 +22,23 @@ template freeCamera(seats = 1, rest = [0, 40, 0], bead = "free-camera", kit = "f
     {
       name: "camera"
       defaultState: "seat"
-      states [{ name: "seat" }, { name: "free", possess: map(range(0, seats), slot => $"{placementPrefix}-{slot}"), camera: rig }]
+      states [
+        { name: "seat" }
+        { name: "free", possess: map(range(0, seats), slot => $"{placementPrefix}-{slot}"), camera: rig }
+      ]
     }
   ]
 
   views {
     programs [{
-      name: rig
-      version: "puck.camera.program.v1"
-      operations [
-        lookAt(focusDistance: 1)
-        fieldOfView(fieldOfViewRadians: fieldOfView)
-      ]
-    }]
+        name: rig
+        version: "puck.camera.program.v1"
+        operations [
+          lookAt(focusDistance: 1)
+          fieldOfView(fieldOfViewRadians: fieldOfView)
+        ]
+      }
+    ]
   }
 
   // A camera has no volume to collide with and nothing to stand on: free flight, one hold cancelling gravity whole, so it

@@ -1,4 +1,4 @@
-// Swimming: the controls of a body in water (a world's medium lattice, taken by kits.puck's `swimHold`). A library: it
+// Swimming: the controls of a body in water (a world's medium lattice, taken by ../kits.puck's `swimHold`). A library: it
 // hands its importers a function and a template and emits no document.
 //
 // `swimPlay()` authors the context for a world that has water: the `swimming` row, 1 for each player's body while the
@@ -49,11 +49,10 @@ function swimControls(restingPage = "base") = {
 template swimPlay(seats = 4, capacity = 16, restingPage = "base") {
   state {
     world {
-      row {
-        name: "swimming"
-        kind: Int
-        capacity: capacity
-        cells: map(range(0, seats), seat => { key: $"{seat}", value: 0 })
+      table swimming capacity(capacity) {
+        for seat in range(0, seats) {
+          $"{seat}" = 0
+        }
       }
     }
   }

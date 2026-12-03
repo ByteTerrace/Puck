@@ -1,4 +1,4 @@
-// Piloting: the controls of a seat that drives a craft it boarded (ship.puck's ship, a vehicle). A library: it hands
+// Piloting: the controls of a seat that drives a craft it boarded (../ship.puck's ship, a vehicle). A library: it hands
 // its importers one function and emits no document.
 //
 // `pilotControls()` is a binding overlay row: the `pilot` group, whose page inherits the on-foot page (`restingPage`)

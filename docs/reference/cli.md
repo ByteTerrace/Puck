@@ -3413,7 +3413,7 @@ says only whether every window was read (`0`), a window failed (`1`) or the read
 
 ```sh
 puck benchmark idle --world worlds/debug/labs/scatter.puck --backend vulkan \
-  --state-edit 'world.state.cell.set scatter_state 0 1' \
+  --state-edit 'world.state.cell.set scatterState 0 1' \
   --shape-edit 'world.row.set creations scatter-ground document.shapes[name=rolling-hill].position [16,-2.7,-42]'
 puck benchmark idle --attach <World process id> --ticks 1200
 puck benchmark idle --headless --no-trace

@@ -52,8 +52,7 @@ let visitDoors = [
   )
 ]
 
-references: portalReferences(map(visitDoors, door => door.library[0]))
-destinations: portalDestinations(map(visitDoors, door => door.library[0]))
+portalsPlaced(portals: visitDoors)
 
 // The seats boot on the floor facing the door home (yaw 0 faces -Z).
 spawnPoints: concat([{ id: "hero", position [0, 0, 4], yawDegrees: 0 }], portalSpawns(visitDoors))
@@ -69,18 +68,4 @@ bodies {
   localSeats: 4
   networkPlayers: 8
   seatSpawns [hero]
-}
-
-prototypes {
-  portalPrototypes(portals: visitDoors)
-}
-
-placements {
-  portalPlacements(portals: visitDoors)
-}
-
-state {
-  world {
-    portalState(portals: visitDoors)
-  }
 }

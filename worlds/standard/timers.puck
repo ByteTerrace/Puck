@@ -53,16 +53,8 @@ template lapsingFlag(name, keys, capacity = 16, gatesDrive = false, visibility =
 template repeatingTimer(name, period, cue = null) {
   state {
     world {
-      row {
-        name: $"{name}At"
-        kind: "Int"
-        value: 0
-      }
-      row {
-        name: $"{name}Strikes"
-        kind: "Int"
-        value: 0
-      }
+      slot $"{name}At" = 0
+      slot $"{name}Strikes" = 0
     }
   }
 

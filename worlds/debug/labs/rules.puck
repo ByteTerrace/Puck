@@ -2,14 +2,18 @@
 // state alone, so a change to the evaluator, the due list, groups, timers or the drive gate is proved here without the
 // debug world. Boot it with `--world worlds/debug/labs/rules.puck`; its `test` blocks run under
 // `puck test worlds/debug/labs/rules.puck --reproduce` (each a fresh World, every tick replayed with the schedules off),
-// and they are a route too: `puck benchmark --headless --world worlds/debug/labs/rules.puck --route worlds/debug/labs/rules.puck`
+// and they are a route too:
+//
+//   puck benchmark --headless --world worlds/debug/labs/rules.puck --route worlds/debug/labs/rules.puck
+//
 // plays them one after another in one World, which is why each starts its subject from rest.
 //
 // What it holds, the Moth on the stage's floor and:
 //
-//   - a drive hold (the standard's timers.puck `lapsingFlag` with `gatesDrive`): `rulesGo.hold` starts a two-second
+//   - a drive hold (../../standard/timers.puck's `lapsingFlag` with `gatesDrive`): `rulesGo.hold` starts a two-second
 //     hold on body 0, whose drive intents are refused until it lapses by itself;
-//   - a bell (timers.puck's `repeatingTimer`) that strikes once a second and emits the cue `lab.rules.bell`;
+//   - a bell (../../standard/timers.puck's `repeatingTimer`) that strikes once a second and emits the cue
+//     `lab.rules.bell`;
 //   - three rules written out of order (`rulesGo.order`): a firing is visible to every rule after it in the same tick,
 //     and to a rule before it on the next;
 //   - a capped sweep (`rulesGo.contend`): 32 bindings all due at once under `maxFirings: 4`, so the rest carry to the
@@ -50,10 +54,9 @@ state {
       cascade = 0
     }
     // Where body 0 stood when its hold began, in metres.
-    row {
-      name: "rulesHoldAt"
-      kind: "Fixed"
-      cells: map(["x", "z"], k => { key: k, value: 0 })
+    table rulesHoldAt {
+      x = 0.0
+      z = 0.0
     }
     slot orderStep = 0
     slot orderLog = 0
@@ -129,10 +132,10 @@ rule "rules-contend-copy" {
 // The cascade: each pass, the member that reads the cell the last pass set carries it one further; authored last to
 // first, so no pass carries it more than one cell.
 stabilize rulesCascade maxPasses(16) {
-  for i in range(1, rulesCascadeCells) {
-    rule $"spread-{rulesCascadeCells - i}" {
-      when cascade[rulesCascadeCells - i - 1] == 1 and cascade[rulesCascadeCells - i] == 0
-      cascade[rulesCascadeCells - i] = 1
+  for k in reverse(range(1, rulesCascadeCells)) {
+    rule $"spread-{k}" {
+      when cascade[k - 1] == 1 and cascade[k] == 0
+      cascade[k] = 1
     }
   }
   rule "seed" {
@@ -160,7 +163,7 @@ test "a rule's firing is seen by the rules after it that tick and by those befor
   expect {
     orderLog == 123
     orderAt.b == orderAt.a
-    orderAt.c == orderAt.a + 1
+    orderAt.c == (orderAt.a + 1)
   }
 }
 
@@ -170,10 +173,10 @@ test "a capped sweep carries what its cap leaves, four firings a tick" {
     ticks 12
   }
   expect {
-    contendFired == 32
+    contendFired == rulesContendKeys
     contendTicks == 7
-    count(contendMarks, c -> c != 0) == 32
-    count(contendCopy, c -> c != 0) == 32
+    count(contendMarks, c -> c != 0) == rulesContendKeys
+    count(contendCopy, c -> c != 0) == rulesContendKeys
   }
 }
 
@@ -183,8 +186,8 @@ test "a fixpoint group carries its cascade one cell a pass and settles" {
     ticks 12
   }
   expect {
-    count(cascade, c -> c != 0) == 8
-    cascadePasses == 7
+    count(cascade, c -> c != 0) == rulesCascadeCells
+    cascadePasses == (rulesCascadeCells - 1)
   }
 }
 

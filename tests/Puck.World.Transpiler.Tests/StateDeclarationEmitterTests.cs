@@ -145,10 +145,10 @@ public class StateDeclarationEmitterTests {
             Code: "PUCK049",
             Needle: "slot x"
         ),
-        ["PUCK050: a declaration block beside a world array"] = new(
-            Body: "state {\n    world [\n        { name: \"x\" kind: Int }\n    ]\n    world {\n        slot y\n    }\n}\n",
-            Code: "PUCK050",
-            Needle: "world {"
+        ["PUCK051: a declaration naming a row the world array declared"] = new(
+            Body: "state {\n    world [\n        { name: \"x\" kind: Int }\n    ]\n    world {\n        slot x\n    }\n}\n",
+            Code: "PUCK051",
+            Needle: "slot x"
         ),
         ["PUCK051: a name declared twice"] = new(
             Body: "state {\n    world {\n        slot x\n        slot x\n    }\n}\n",

@@ -152,8 +152,8 @@ shade template barkFace(under, crest, lichen, moss, seed, size, frame, furrow = 
 }
 // A palette row of bark: colour `color`, its furrows `under`, its weathered crust `crest`, lichen and moss, the grain
 // running along `frame` (the turn whose local +X runs along the stem, twisting `twist` radians a metre) in ridges `size`
-// [along, across, across] metres, `depth` deep where the bark is old, its furrows `furrow` of a ridge's width. Its relief raises the ridges over their furrows in
-// the shading normal, from the same pattern barkFace colours. The rest of its parameters, `hollows` among them, are
+// [along, across, across] metres, `depth` deep where the bark is old, its furrows `furrow` of a ridge's width. Its
+// relief raises the ridges over their furrows in the shading normal, from the same pattern barkFace colours. The rest of its parameters, `hollows` among them, are
 // barkFace's.
 function barkSurface(color, under, crest, lichen, moss, seed, size, frame, depth = 0.05, furrow = 0.3, twist = 0, mossHeight = 2, mossCover = 0.5, lichenCover = 0.5, youngCurvature = 4, ageHeight = 0, flareHeight = 0, splits = 1, hollows = p => 0, toon = 0, ink = [
   0.08, 0.055, 0.045

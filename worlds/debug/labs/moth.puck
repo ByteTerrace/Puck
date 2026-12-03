@@ -19,7 +19,7 @@
 //                form's mantle on and a board of what each grants; `moth.suit` or the suit press switches her
 //
 // Her player and her abilities are the stage's (../player.puck: the standard player module wearing the Moth, whose
-// contract, avatars/moth/contract.puck, lists what each form grants): nothing here adds or re-authors one.
+// contract, ../avatars/moth/contract.puck, lists what each form grants): nothing here adds or re-authors one.
 // `moth.frame <station>` poses her at a station and shows it from a fixed overview camera. Boot it with
 // `--world worlds/debug/labs/moth.puck`.
 
@@ -662,8 +662,15 @@ prototypes {
       name: "moth-slopes"
       schema: "puck.creation.v2"
       palette: mothPalette
-      slopeRow(material: mothTeal, steep: mothOrange, angles: mothSlopeAngles, limit: 60, x: 4, length: mothSlopeLength,
-        thickness: mothSlopeThickness)
+      slopeRow(
+        material: mothTeal,
+        steep: mothOrange,
+        angles: mothSlopeAngles,
+        limit: 60,
+        x: 4,
+        length: mothSlopeLength,
+        thickness: mothSlopeThickness
+      )
     }
   }
   prototype "moth-stairs" {
@@ -672,8 +679,15 @@ prototypes {
       schema: "puck.creation.v2"
       palette: mothPalette
       for (flight, f) in mothStairs {
-        stairFlight(name: $"flight-{f}", material: mothStone, landing: mothOrange, x: flight.x, riser: flight.riser,
-          treads: mothTreads, treadDepth: mothTreadDepth)
+        stairFlight(
+          name: $"flight-{f}",
+          material: mothStone,
+          landing: mothOrange,
+          x: flight.x,
+          riser: flight.riser,
+          treads: mothTreads,
+          treadDepth: mothTreadDepth
+        )
       }
     }
   }
@@ -786,7 +800,7 @@ placements {
 // The station's origin is 6 m north of its spawn point. Gaps: eight treads of 0.25 m up to a run-up 6 m long and 2 m high,
 // then raised platforms 4 m long (the last 6) with gaps of 1, 2, 3, 4, 6 and 8 m between, 3 m wide; she falls back to the
 // floor 2 m below. Ledges: blocks 0.6 to 2.6 m high, 2.4 m wide and 3 m deep, plain and not holdable, 3.2 m apart beside
-// the gaps. In the mech suit the mantle (avatars/moth/contract.puck) takes a top 1.9 m above her feet: she runs up the
+// the gaps. In the mech suit the mantle (../avatars/moth/contract.puck) takes a top 1.9 m above her feet: she runs up the
 // 0.6 to 1.8 m ones with the run held, and jumps for the 2.2 and 2.6 m ones, catching their tops on the way up or down.
 let mothJumpAt = [80, 0, -14]
 let mothGapWidths = [1, 2, 3, 4, 6, 8]
@@ -1115,7 +1129,7 @@ placements {
 // The station's origin is its spawn point. Three pads 4 m north of it, 4 m apart, one for each form she owns, each with
 // a board of what it grants; behind them two plain ledges, 1.4 m and 2 m high, none holdable: her own body mantles the
 // lower from a run, the mech suit the lower from a run and the higher from a jump, the scout suit both from a run
-// (avatars/moth/contract.puck). The suit press (T, `moth.suit`) steps her through the forms where she stands.
+// (../avatars/moth/contract.puck). The suit press (T, `moth.suit`) steps her through the forms where she stands.
 let mothSuitsAt = [20, 0, 40]
 let mothSuitForms = [
   { label: "HER BODY\nmantle 1.5 m\nclimb, swim", x: -4, material: mothStone }
