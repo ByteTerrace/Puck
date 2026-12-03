@@ -1794,10 +1794,15 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
     private MarkedIndexSet m_sightFrontier = new();
     private MarkedIndexSet m_sightNext = new();
 
-    // Tells each world behind a session's glass that it is wanted this frame (IWorldViewScenes.Want): a view that renders
-    // sees the glass, too small to render or not, or its sight is not known yet, or the glass leads out of its sight
-    // (WorldPortalReach). A world behind glass no rendering view wants gives its residency's tables back, and a wanted one
-    // that gave them back builds them again before its glass shows (SdfWorldResidency.Want).
+    // Tells each world the frame displays or sees through glass that it is wanted this frame (IWorldViewScenes.Want): the
+    // world each view the frame displays renders (the seeds: seats, operator and named cameras, panes, roots), whatever
+    // its render's cadence, and each world behind a session's glass a view that renders sees, too small to render or
+    // not, or whose sight is not known yet, or whose glass leads out of its sight (WorldPortalReach). A world nothing
+    // displays and no rendering view wants gives its residency's tables back, and a wanted one that gave them back builds
+    // them again before it shows (SdfWorldResidency.Want). This is the one door by which the presentation keeps a world
+    // resident; a render observes its residency but never wants it, so a window kept rendering only for an arrival keeps
+    // nothing wanted. Runs inside the host's capture, after the frame's routes are dressed, so a seat's world is the one
+    // it is presented in this frame.
     //
     // Invariant: only a consumer whose image this frame renders judges the glasses in its world. The walk starts from the
     // views that render whatever the windows do (ReserveArrivals' seeds) and the windows ReserveArrivals keeps rendering
@@ -1811,6 +1816,11 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
         m_portalReach.Sweep();
         m_sightFrontier.Clear();
         m_sightNext.Clear();
+        foreach (var displayed in m_sightRendering.Members) {
+            var name = topology.Names[displayed];
+
+            scenes.Want(consumer: name, metres: float.NaN, view: name, why: "displayed");
+        }
         foreach (var kept in m_arrivalKept.Members) { _ = m_sightRendering.Add(index: kept); }
         foreach (var rendering in m_sightRendering.Members) { _ = m_sightFrontier.Add(index: rendering); }
         while (m_sightFrontier.Count > 0) {

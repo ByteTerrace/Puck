@@ -13,8 +13,12 @@ namespace Puck.SdfVm.Tests;
 /// Laws for the host residency's parking under <see cref="SdfWorldPasses"/>, driven as a render graph that renders no view
 /// drives it (<see cref="SdfWorldPasses.BeginFrame"/>, <see cref="SdfWorldPasses.ReadsPrepared"/>,
 /// <see cref="SdfWorldPasses.RendersScheduled"/>) over <see cref="FakeGpuDevice"/> on a <see cref="VirtualClock"/>, so frame
-/// counts decide every wait. The invariant: a host residency nothing observes does not stay resident, whatever order its
-/// seats arrived in, and one a seat is presented in stays resident until the seat leaves.
+/// counts decide every wait. The presentation's sight wants the host from inside the host's capture, as the World's sight
+/// walk does when the frame displays it (<see cref="SdfWorldResidency.Want"/>), and no render ever runs, as for a view
+/// that stands on its last image. The invariant: a host residency nothing displays does not stay resident, whatever order
+/// its views arrived in; one the frame displays stays resident whether or not anything renders it, parks once nothing
+/// displays it, and wakes in the frame that displays it again; and a pass build waiting on its tables across a park gets
+/// the tables of the wake, never the parked ones.
 /// </summary>
 public sealed class SdfWorldPassesHostParkingLawTests {
     private const uint Extent = 32;
@@ -24,8 +28,8 @@ public sealed class SdfWorldPassesHostParkingLawTests {
     private const int IdleFrames = ((int)(SdfWorldResidency.IdleParkSeconds * 60d) + 30);
 
     [Fact]
-    public void AHostNoSeatOrRenderEverWantedParks() {
-        using var rig = new Rig(seated: false);
+    public void AHostNothingEverDisplayedParks() {
+        using var rig = new Rig(displayed: false);
 
         rig.UntilTablesBuilt();
         rig.Frames(count: PressedFrames);
@@ -34,21 +38,49 @@ public sealed class SdfWorldPassesHostParkingLawTests {
         Assert.Null(@object: rig.Host.Tables);
     }
     [Fact]
-    public void ASeatedHostStaysResidentAndParksOnceItsSeatLeavesAndWakesWhenItReturns() {
-        using var rig = new Rig(seated: true);
+    public void ADisplayedHostStaysResidentUnrenderedAndParksOnceNothingDisplaysItAndWakesInTheFrameThatDisplaysItAgain() {
+        using var rig = new Rig(displayed: true);
 
         rig.UntilTablesBuilt();
         rig.Frames(count: IdleFrames);
         Assert.False(condition: rig.Host.IsParked, userMessage: rig.Host.DescribeParking());
 
-        rig.Seated = false;
+        rig.Displayed = false;
         rig.Frames(count: PressedFrames);
         Assert.True(condition: rig.Host.IsParked, userMessage: rig.Host.DescribeParking());
 
-        rig.Seated = true;
+        rig.Displayed = true;
         rig.Frames(count: 1);
         Assert.False(condition: rig.Host.IsParked, userMessage: rig.Host.DescribeParking());
         Assert.NotNull(@object: rig.Host.Tables);
+    }
+    [Fact]
+    public async Task ABuildWaitingOnTheTablesAcrossAParkGetsTheWakesTables() {
+        using var rig = new Rig(displayed: true);
+
+        rig.UntilTablesBuilt();
+        rig.Displayed = false;
+        rig.Frames(count: PressedFrames);
+        Assert.True(condition: rig.Host.IsParked, userMessage: rig.Host.DescribeParking());
+
+        var waiting = rig.Host.WaitTablesAsync(cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.False(condition: waiting.IsCompleted, userMessage: "a parked residency's wait for its tables completed");
+
+        rig.Displayed = true;
+        rig.Frames(count: 1);
+
+        var tables = await waiting.WaitAsync(timeout: TimeSpan.FromSeconds(seconds: 30), cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Same(expected: rig.Host.Tables, actual: tables);
+    }
+
+    // Wants the host from inside its capture while the frame displays it, as the World's sight walk does.
+    private sealed class DisplayingFrameSource(SdfFrame frame, Func<SdfWorldResidency?> host, Func<bool> displayed) : ISdfFrameSource {
+        public SdfFrame CaptureFrame(uint width, uint height, float deltaSeconds, float interpolationAlpha) {
+            if (displayed() && (host() is { } wanted)) { wanted.Want(consumer: "world", why: "displayed"); }
+            return frame;
+        }
     }
 
     private sealed class Rig : IDisposable {
@@ -57,9 +89,9 @@ public sealed class SdfWorldPassesHostParkingLawTests {
         private readonly FrameContext m_context;
         private readonly SdfWorldPasses m_passes;
 
-        public Rig(bool seated) {
+        public Rig(bool displayed) {
             m_gpu = new FakeGpuDevice(clock: m_clock);
-            Seated = seated;
+            Displayed = displayed;
 
             var builder = new SdfProgramBuilder();
 
@@ -92,8 +124,10 @@ public sealed class SdfWorldPassesHostParkingLawTests {
                 Sky = new SdfSky(),
             };
 
-            Host = new SdfWorldResidency(
-                frameSource: new FixedFrameSource(frame: frame),
+            SdfWorldResidency? host = null;
+
+            Host = host = new SdfWorldResidency(
+                frameSource: new DisplayingFrameSource(frame: frame, host: () => host, displayed: () => Displayed),
                 height: Extent,
                 kernels: SdfTestPipelines.Kernels(),
                 name: "world",
@@ -102,7 +136,6 @@ public sealed class SdfWorldPassesHostParkingLawTests {
             );
             m_passes = new SdfWorldPasses(
                 host: Host,
-                hostSeated: () => Seated,
                 resolve: _ => null
             );
             m_context = new FrameContext(
@@ -120,14 +153,14 @@ public sealed class SdfWorldPassesHostParkingLawTests {
         }
 
         public SdfWorldResidency Host { get; }
-        public bool Seated { get; set; }
+        public bool Displayed { get; set; }
 
         public void Dispose() {
             Host.Dispose();
             m_gpu.Services.Retirement.Drain();
         }
-        // One frame of a render graph that renders no view of the host: the frame's start, its reads (none) and its
-        // renders (none).
+        // One frame of a render graph that renders no view of the host: the frame's start (whose host capture is where
+        // the sight wants it), its reads (none) and its renders (none).
         public void Frame() {
             m_clock.Advance(by: VirtualClock.Frame);
             m_passes.BeginFrame(context: in m_context);

@@ -84,12 +84,14 @@ public interface IWorldViewScenes {
     /// view's world has no mesh still arriving, is the world its consumer renders, or is one the sight let go of
     /// (<see cref="SdfVm.SdfWorldResidency.SightLetGo"/>).</returns>
     object? ArrivingWorld(string view, string consumer);
-    /// <summary>Records that the world a session view renders is wanted this frame: a consumer sees the view's glass,
-    /// or the glass stands near enough out of sight, by the walk to it, that a viewer comes to it soon
-    /// (<see cref="WorldPortalReach"/>). A world wanted keeps its residency's tables, and a parked one builds
-    /// them again ahead of its glass coming into sight (<see cref="SdfVm.SdfWorldResidency.Want"/>); a world behind
-    /// glass that is never wanted gives them back.</summary>
-    /// <param name="view">The session view's instance name.</param>
+    /// <summary>Records that the world a view renders is wanted this frame: the frame displays the view (a seat, an
+    /// operator or named camera, a pane or a root, or a camera's view a displayed consumer reads), whether its render runs
+    /// or stands on its last image; or, for a session view, a consumer sees its glass, or the glass stands near enough out
+    /// of sight, by the walk to it, that a viewer comes to it soon (<see cref="WorldPortalReach"/>). A world wanted keeps
+    /// its residency's tables, and a parked one builds them again ahead of its glass coming into sight
+    /// (<see cref="SdfVm.SdfWorldResidency.Want"/>); a world nothing displays and no glass leads to gives them
+    /// back.</summary>
+    /// <param name="view">The view's instance name.</param>
     /// <param name="consumer">The instance whose sight wants it.</param>
     /// <param name="why">Why, a constant word <c>world.residency</c> names.</param>
     /// <param name="metres">The distance the glass leads by, or <see cref="float.NaN"/> where its consumer's sight wants it.</param>

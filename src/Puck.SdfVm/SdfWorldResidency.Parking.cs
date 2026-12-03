@@ -165,7 +165,11 @@ public sealed partial class SdfWorldResidency {
             return false;
         }
 
-        m_tables = null;
+        // The signals reset before the tables go, so a build that finds no tables behind a completed signal knows another
+        // is coming (WaitTablesAsync, WaitReadyTablesAsync).
+        ResetReady();
+        Reset(source: ref m_tablesBuilt);
+        Volatile.Write(location: ref m_tables, value: null);
         m_probeTables = null;
         m_parked = true;
         m_wakeOwed = false;
@@ -174,7 +178,6 @@ public sealed partial class SdfWorldResidency {
         m_lightingForgotten = false;
         m_parks++;
         ForgetContent();
-        ResetReady();
         Array.Clear(array: m_renderedSignatures);
         // The clients unwind now, so the lighting's worker waiting on a job the parked tables will never pump lets go
         // before the retirement disposes them.
