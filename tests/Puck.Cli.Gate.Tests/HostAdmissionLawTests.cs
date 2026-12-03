@@ -755,7 +755,12 @@ public sealed class HostAdmissionLawTests {
         Assert.True(condition: HostAdmission.Wait("mesh audit", false, false, () => Sample(ram: 11.5), clock, _ => Assert.Fail(message: "a lone bake with room must not wait"), alone, CancellationToken.None, machine, TimeSpan.Zero, null, HostStartKind.OfflineBake, tracker));
         Assert.Contains(actualString: alone.ToString(), expectedSubstring: "gate: admitted mesh audit: free memory 11.5GB covers 7.0GB");
         Assert.Contains(actualString: alone.ToString(), expectedSubstring: "no commit limit is enforced");
-        Assert.False(condition: Admits(boundSeconds: 0, clock: clock, kind: HostStartKind.OfflineBake, on: machine, reading: Sample(ram: 11.5, holds: [HeavyHold(kind: HostStartKind.OfflineBake, privateGb: 1.5)]), tracker: tracker));
+        // The lease's first pass only waits for headroom; the reserving pass after it prints the one admitted line.
+        using var waited = new StringWriter();
+
+        Assert.True(condition: HostAdmission.Wait("mesh audit", false, false, () => Sample(ram: 11.5), clock, _ => Assert.Fail(message: "a lone bake with room must not wait"), waited, CancellationToken.None, machine, TimeSpan.Zero, null, HostStartKind.OfflineBake, new HostStartTracker(directory.RootPath), reserve: false));
+        Assert.Equal(expected: string.Empty, actual: waited.ToString());
+        Assert.False(condition: Admits(boundSeconds: 0, clock: clock, kind: HostStartKind.OfflineBake, on: machine, reading: Sample(ram: 11.5, holds: [HeavyHold(kind: HostStartKind.OfflineBake, privateGb: 1.5)]), tracker: new HostStartTracker(directory.RootPath)));
     }
 
     private static string HostAdmissionReason(double ram) {

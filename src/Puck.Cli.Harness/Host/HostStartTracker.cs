@@ -326,7 +326,7 @@ public sealed class HostStartTracker {
     /// <param name="process">The World's process, still running.</param>
     /// <param name="readiness">The World's readiness, which holds the profile its launch recorded.</param>
     public void Finish(Process process, WorldReadiness readiness) {
-        if (!readiness.Ready || (readiness.Profile is not { } profile)) { return; }
+        if (!readiness.Reported || (readiness.Profile is not { } profile)) { return; }
 
         try {
             process.Refresh();

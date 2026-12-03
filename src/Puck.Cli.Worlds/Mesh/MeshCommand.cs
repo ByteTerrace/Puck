@@ -166,6 +166,9 @@ public static class MeshCommand {
 
         if (!request.Cpu && !TryIdentity(build: request.Build, buildDirectory: buildDirectory, extension: extension, identity: out identity, named: request.Identity, verb: Verb)) { return 2; }
 
+        // A run that names no group or prototype reads every group, so it is admitted as an offline bake before the world is
+        // composed, which already holds gigabytes. A filtered run's size is known only from the plan, so it is admitted below.
+        using var whole = (((request.Group is null) && (request.Prototypes.Count == 0)) ? WorldAdmission.HoldHeavy(kind: HostStartKind.OfflineBake, verb: Verb, waitSeconds: request.Wait) : HeavyLease.Unheld);
         var scene = RestScene.Compose(definition: definition, sourcePath: fullPath);
         var farDistance = WorldRenderFarDistance.Resolve(defaults: definition.Render);
         var tier = TierPlan(eye: eye, scene: scene, tier: request.Tier, viewHeight: request.ViewHeight);
@@ -189,7 +192,7 @@ public static class MeshCommand {
                 selected = [.. groups.Where(predicate: group => Selected(group: group, request: request, scene: scene))];
             }
         }
-        // Admission sizes the run by its selection, so it follows the plan; the bake and the audits below are the work it admits.
+        // A filtered run is sized by its selection; a whole run already holds the lease, and this process's hold is reused.
         using var heavy = WorldAdmission.HoldHeavy(kind: PeakOf(selected: selected), verb: Verb, waitSeconds: request.Wait);
         var options = new SdfMeshAuditOptions { Clusters = Math.Max(val1: request.Top, val2: request.Worst), Level = request.Level };
         var results = new Outcome?[groups.Count];
