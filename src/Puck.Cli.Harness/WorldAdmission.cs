@@ -41,7 +41,7 @@ public static class WorldAdmission {
     /// ancestor's heavy lease, and holds nothing when no admission is installed (a test) or no checkout owns a lease root.</summary>
     /// <param name="verb">The verb, which names the holder in the lease and in its wait lines.</param>
     /// <param name="kind">The verb's expected peak class, from its own estimate of the work: <see cref="HostStartKind.Step"/>
-    /// for a bounded focused run, <see cref="HostStartKind.HeavySuite"/> otherwise.</param>
+    /// for a bounded focused run, <see cref="HostStartKind.OfflineBake"/> for an offline bake or audit.</param>
     /// <param name="waitSeconds">The seconds the verb waits for the lease and headroom (its <see cref="HeavyLease.WaitOption"/>);
     /// zero refuses at once.</param>
     /// <param name="cancellationToken">Stops the wait.</param>

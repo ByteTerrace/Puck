@@ -89,7 +89,7 @@ them.
   stays unleased. The verbs that bake or trace in their own process
   (`mesh audit`, `mesh preview`, `mesh scene`) hold it through their work,
   sized from their selection (one creation group is a `Step`, anything more a
-  `HeavySuite`), and take `--wait` like `puck lease heavy`, defaulting to two
+  `OfflineBake`, judged by its own peak, never a measured test suite's), and take `--wait` like `puck lease heavy`, defaulting to two
   hours. None of these is wrapped by hand. A child of a process that already
   holds a lease is admitted beside its parent's slot, so a run does not wait
   on itself.

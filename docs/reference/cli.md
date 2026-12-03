@@ -5661,12 +5661,17 @@ process rather than in a World it starts (`mesh audit`, `mesh preview`,
 (`HeavyLease.Hold`) before its work, so a heavy verb admits itself and is never
 wrapped in `puck lease heavy` by hand. The verb sizes the request from its own
 selection (`MeshCommand.PeakOf`: one creation group is a `Step`, anything more,
-or a world group, a `HeavySuite`), waits with the wait lines above for at most
+or a world group, an `OfflineBake`), waits with the wait lines above for at most
 its `--wait` seconds (`CliLease.DefaultWait`, two hours, by default; `--wait 0`
-refuses at once), and is refused with exit 2 and the reason on one line. Two
-such verbs started together share the machine by the admission below: the
-second counts the first's hold growing toward its peak and, beside a running
-heavy hold, waits while the CPU is at capacity. Admission changes when the
+refuses at once), and is refused with exit 2 and the reason on one line. An
+`OfflineBake` has its own peak (`HostLoadThresholds.OfflineBakePeakGb`, held to
+the machine) rather than a heavy test suite's, because a hold is never observed
+into a window: a test suite this machine measured small would otherwise let
+every bake in at that figure. Two such verbs started together share the machine
+by the admission below: the second counts the first's hold growing toward its
+peak and, beside a running heavy hold, waits while the CPU is at capacity. On a
+platform that enforces no commit limit (Linux without strict overcommit), free
+memory alone judges them, and the `gate: admitted` line says so. Admission changes when the
 verb's work starts, never what it prints on stdout. A verb invoked inside a process that already holds the
 heavy lease through `HeavyLease` reuses that hold. `puck lease heavy` remains
 for a command that is not a `puck` verb (a `dotnet build`, a `dotnet test`

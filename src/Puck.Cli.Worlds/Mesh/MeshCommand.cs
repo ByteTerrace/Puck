@@ -674,12 +674,12 @@ public static class MeshCommand {
 
     /// <summary>Returns the peak class of a mesh verb's work over its selected groups, the estimate its heavy hold
     /// (<see cref="WorldAdmission.HoldHeavy"/>) is admitted by: one creation group is the bounded focused check
-    /// <see cref="HostStartKind.Step"/> names, and several groups, or a world group's terrain-sized lattices, hold a heavy run's
-    /// peak.</summary>
+    /// <see cref="HostStartKind.Step"/> names, and several groups, or a world group's terrain-sized lattices, hold an
+    /// <see cref="HostStartKind.OfflineBake"/>'s peak.</summary>
     /// <param name="selected">The groups the verb bakes or reads.</param>
     /// <returns>The peak class.</returns>
     public static HostStartKind PeakOf(IReadOnlyCollection<SdfMeshBakeGroup> selected) =>
-        (((selected.Count == 1) && !selected.First().IsWorld) ? HostStartKind.Step : HostStartKind.HeavySuite);
+        (((selected.Count == 1) && !selected.First().IsWorld) ? HostStartKind.Step : HostStartKind.OfflineBake);
     // A group's audit: its report, or why there is none, with its label, the map from its frame to world space, and the
     // mesh and fields it was measured with.
     private sealed record Outcome(string Label, string? Refusal, SdfMeshAuditReport? Report, bool Stored, Func<Vector3, Vector3> ToWorld, RestBody? Owner, SdfMesh? Mesh, SdfFieldEvaluator? Field) {
