@@ -31,10 +31,14 @@ public readonly record struct SdfWorldView(SdfWorldResidency Residency, int View
 public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     private readonly Func<string, SdfWorldView?> m_resolve;
 
-    // Each instance the runtime asked about: the view it renders, resolved on the frame thread at most once a frame, and
-    // its counter, whose revision moves when its passes cannot follow the resolved view. An entry stays while the
-    // package lives, keeping its revision's count of switches even while the runtime does not ask about the instance.
+    // Each instance the runtime asks about: the view it renders, resolved on the frame thread at most once a frame, and
+    // its counter, whose revision moves when its passes cannot follow the resolved view. An entry stays while anything
+    // holds it: a recorder of its passes (whose installed graph holds the entry as its counter, Entry.Recorders), a
+    // residency it resolved, or a resolution this frame. One nothing holds is retired (BeginFrame), so the entries
+    // follow the instances the runtime runs, not every instance a client has ever seen.
     private readonly Dictionary<string, Entry> m_entries = new(comparer: StringComparer.Ordinal);
+    // The entries BeginFrame retires this frame.
+    private readonly List<string> m_retiredEntries = [];
     // Guards the entries, which a pass's build reads on the thread pool.
     private readonly Lock m_gate = new();
     // Every residency an entry resolves or a recorder holds, with its holds.
@@ -223,34 +227,30 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
 
         Hold(residency: view.Residency);
 
+        IRenderGraphPackageRecorder recorder;
+
         try {
-            if ((context.Part == SdfWorldPackage.Display) || (context.Part?.StartsWith(comparisonType: StringComparison.Ordinal, value: "bloom-") == true)) {
-                return new SdfOpticsRecorder(context: context, groups: groups, owner: this, tables: tables, view: view);
-            }
-            if (context.Part == SdfWorldPackage.Resolve) {
-                return new SdfResolveRecorder(context: context, groups: groups, owner: this, tables: tables, view: view);
-            }
-            if ((context.Part == SdfWorldPackage.Parts.Sky) || (context.Part == SdfWorldPackage.Parts.Composite)) {
-                return new SdfSkyRecorder(context: context, groups: groups, owner: this, tables: tables, view: view);
-            }
-            if (context.Part == SdfWorldPackage.Parts.GlassShade) {
-                return new SdfGlassRecorder(context: context, groups: groups, owner: this, tables: tables, view: view);
-            }
-            if (context.Part is SdfWorldPackage.Parts.GlassClear or SdfWorldPackage.Parts.GlassTiles) {
-                return new SdfGlassTilesRecorder(context: context, groups: groups, owner: this, tables: tables, view: view);
-            }
-            return new SdfWorldPassRecorder(
-                context: context,
-                groups: groups,
-                owner: this,
-                tables: tables,
-                view: view
-            );
+            recorder = (((context.Part == SdfWorldPackage.Display) || (context.Part?.StartsWith(comparisonType: StringComparison.Ordinal, value: "bloom-") == true))
+                ? new SdfOpticsRecorder(context: context, groups: groups, owner: this, tables: tables, view: view)
+                : (context.Part == SdfWorldPackage.Resolve)
+                    ? new SdfResolveRecorder(context: context, groups: groups, owner: this, tables: tables, view: view)
+                    : ((context.Part == SdfWorldPackage.Parts.Sky) || (context.Part == SdfWorldPackage.Parts.Composite))
+                        ? new SdfSkyRecorder(context: context, groups: groups, owner: this, tables: tables, view: view)
+                        : (context.Part == SdfWorldPackage.Parts.GlassShade)
+                            ? new SdfGlassRecorder(context: context, groups: groups, owner: this, tables: tables, view: view)
+                            : (context.Part is SdfWorldPackage.Parts.GlassClear or SdfWorldPackage.Parts.GlassTiles)
+                                ? new SdfGlassTilesRecorder(context: context, groups: groups, owner: this, tables: tables, view: view)
+                                : new SdfWorldPassRecorder(context: context, groups: groups, owner: this, tables: tables, view: view));
         } catch {
             Leave(view: view);
 
             throw;
         }
+        // The recorder holds its instance's entry until it leaves its view (Leave), so the entry outlives no recorder and
+        // retires once none is left (BeginFrame).
+        EntryOf(instance: context.Instance).Recorders++;
+
+        return recorder;
     }
     /// <inheritdoc/>
     public IShaderPipelineStorageCounter? CounterOf(string instance) => Refresh(instance: instance);
@@ -519,11 +519,23 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         m_context = context;
         ShadeReleases.BeginFrame();
 
-        foreach (var entry in m_entries.Values) {
+        foreach (var (instance, entry) in m_entries) {
             if (entry.Residency is { IsReleased: true } released) {
                 Unhold(residency: released);
                 entry.Residency = null;
             }
+            if ((entry.Residency is null) && (entry.Recorders == 0) && (entry.Frame < m_frame) && (entry.Convergence is null or { Request.Completion.IsCompleted: true })) {
+                m_retiredEntries.Add(item: instance);
+            }
+        }
+        if (m_retiredEntries.Count > 0) {
+            lock (m_gate) {
+                foreach (var instance in m_retiredEntries) { _ = m_entries.Remove(key: instance); }
+            }
+            lock (m_imageWindowsGate) {
+                foreach (var instance in m_retiredEntries) { _ = m_imageWindows.Remove(key: instance); }
+            }
+            m_retiredEntries.Clear();
         }
 
         // Each residency's background GPU work answers what completed and submits more against its latest upload, before
@@ -1001,8 +1013,24 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         Begin(residency: residency);
         _ = residency.StageLate(context: in context);
     }
-    // Gives back the hold and the retain a recorder keeps on the view it records, as it is released.
-    internal void Leave(SdfWorldView view) {
+    // An instance's entry, made the first time the instance is named, without resolving its view.
+    private Entry EntryOf(string instance) {
+        lock (m_gate) {
+            if (!m_entries.TryGetValue(key: instance, value: out var entry)) {
+                entry = new Entry();
+                m_entries.Add(key: instance, value: entry);
+            }
+            return entry;
+        }
+    }
+    // Gives back the hold and the retain a recorder keeps on the view it records, and, for a recorder Create returned, its
+    // hold on its instance's entry, as it is released.
+    internal void Leave(SdfWorldView view, string? instance = null) {
+        if (instance is not null) {
+            lock (m_gate) {
+                if (m_entries.TryGetValue(key: instance, value: out var entry)) { entry.Recorders--; }
+            }
+        }
         Unhold(residency: view.Residency);
         view.Residency.Release();
     }
@@ -1058,20 +1086,7 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     // for the first time is prepared at once, so its tables exist when the instance decides whether its passes follow it
     // in place or rebuild against it.
     private Entry Refresh(string instance) {
-        Entry? entry;
-
-        lock (m_gate) {
-            if (!m_entries.TryGetValue(
-                key: instance,
-                value: out entry
-            )) {
-                entry = new Entry();
-                m_entries.Add(
-                    key: instance,
-                    value: entry
-                );
-            }
-        }
+        var entry = EntryOf(instance: instance);
 
         if (entry.Frame == m_frame) {
             return entry;
@@ -1189,6 +1204,8 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
 
         // The frame the entry was last resolved in.
         public long Frame { get; set; }
+        // The live recorders of the instance's passes (Create, Leave), on the frame thread.
+        public int Recorders { get; set; }
 
         public long TemporalFrame { get; set; } = -1;
         public SdfTemporalHistory Temporal { get; } = new();
