@@ -1,6 +1,7 @@
 using Puck.Commands;
 using System.Numerics;
 using Puck.Maths;
+using Puck.Networking;
 using Puck.World.Protocol;
 using Puck.Physics.Motion;
 
@@ -107,7 +108,11 @@ public sealed record WorldTransferReservationRequest(
 }
 /// <summary>A transfer's destination-wide identity. SourceAuthority is the authenticated source namespace; the
 /// numeric id is only required to be unique inside that namespace.</summary>
-public readonly record struct WorldTransferKey(string SourceAuthority, ulong TransferId);
+[WireRecord]
+public readonly partial record struct WorldTransferKey(
+    [WireSent(Cap = WireLimits.MaxStringBytes), WireCheck(typeof(WireRecordSupport), nameof(WireRecordSupport.IsNonEmpty))] string SourceAuthority,
+    [WireSent] ulong TransferId
+);
 /// <summary>A traveler identity that survives authority-local index changes. The incarnation is minted once from a
 /// complete generation-addressed origin; the epoch advances exactly once at each committed ownership handoff.</summary>
 /// <param name="Incarnation">The origin address the identity was minted from; it never changes.</param>
@@ -117,7 +122,8 @@ public readonly record struct WorldTransferKey(string SourceAuthority, ulong Tra
 /// the traveler onward itself. A generation-addressed slot names one occupant for all time, so an entity a
 /// neighbour's delivered image still shows at this address is this traveler seen before its handoff, not a second
 /// body.</param>
-public readonly record struct WorldMobilityIdentity(WorldEntityAddress Incarnation, ulong Epoch, WorldEntityAddress DepartedFrom) {
+[WireRecord]
+public readonly partial record struct WorldMobilityIdentity([WireSent] WorldEntityAddress Incarnation, [WireSent] ulong Epoch, [WireSent] WorldEntityAddress DepartedFrom) {
     /// <summary>Returns the next committed ownership epoch.</summary>
     public WorldMobilityIdentity Advance() => this with { Epoch = checked((Epoch + 1UL)) };
 }

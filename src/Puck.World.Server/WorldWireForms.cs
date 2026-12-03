@@ -14,7 +14,6 @@ using Puck.World.Server;
 [assembly: WireLeaf(typeof(Principal), typeof(WorldAuthorityCheckpointCodec), nameof(WorldAuthorityCheckpointCodec.WriteScriptActor), nameof(WorldAuthorityCheckpointCodec.ReadScriptActor), nameof(WorldAuthorityCheckpointCodec.ScriptActorSize), 1)]
 [assembly: WireLeaf(typeof(WorldTimedBodyMove), typeof(WorldTimedBodyMove), nameof(WorldTimedBodyMove.Write), nameof(WorldTimedBodyMove.Read), nameof(WorldTimedBodyMove.Size), 1)]
 [assembly: WireLeaf(typeof(WorldContinuumTrajectory), typeof(WorldWireLeaves), nameof(WorldWireLeaves.WriteContinuum), nameof(WorldWireLeaves.ReadContinuum), nameof(WorldWireLeaves.ContinuumSize), WorldWireLeaves.ContinuumBytes)]
-[assembly: WireLeaf(typeof(WorldMobilityIdentity), typeof(WorldWireLeaves), nameof(WorldWireLeaves.WriteMobility), nameof(WorldWireLeaves.ReadMobility), nameof(WorldWireLeaves.MobilitySize), WorldWireLeaves.MobilityMinimumBytes)]
 [assembly: WireLeaf(typeof(WorldAdmissionGrant), typeof(WorldAuthorityCheckpointCodec), nameof(WorldAuthorityCheckpointCodec.WriteAdmissionGrant), nameof(WorldAuthorityCheckpointCodec.ReadAdmissionGrant), nameof(WorldAuthorityCheckpointCodec.AdmissionGrantSize), 6)]
 [assembly: WireLeaf(typeof(WorldCapability), typeof(WorldWireCodec), nameof(WorldWireCodec.WriteCapability), nameof(WorldWireCodec.ReadCapability), nameof(WorldWireCodec.CapabilitySize), 1)]
 [assembly: WireLeaf(typeof(GrantSubject), typeof(WorldWireCodec), nameof(WorldWireCodec.WriteSubject), nameof(WorldWireCodec.ReadSubject), nameof(WorldWireCodec.SubjectSize), 3)]
