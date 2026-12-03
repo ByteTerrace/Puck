@@ -168,9 +168,11 @@ public sealed partial class SdfMeshIrradiance {
         var length = toward.Length();
 
         return (length > 0f)
-            ? Meets(changes: changes, region: new SegmentRegion(From: from, Grow: new Vector3(value: margin), Inverse: (Vector3.One / (toward / length)), Length: length), since: since)
+            ? MeetsSegment(changes: changes, direction: (toward / length), from: from, length: length, margin: margin, since: since)
             : MeetsChange(changes: changes, high: (from + new Vector3(value: margin)), low: (from - new Vector3(value: margin)), since: since);
     }
+    private static bool MeetsSegment((int Geometry, ChangeTree? Tree)[] changes, int since, Vector3 from, Vector3 direction, float length, float margin) =>
+        Meets(changes: changes, region: new SegmentRegion(From: from, Grow: new Vector3(value: margin), Inverse: (Vector3.One / direction), Length: length), since: since);
     // The one walk of the remembered changes newer than a geometry: true for a change of every probe, a leaf the region
     // meets, or a geometry older than the changes remember; a node the region misses skips its subtree.
     private static bool Meets<TRegion>((int Geometry, ChangeTree? Tree)[] changes, int since, TRegion region) where TRegion : struct, IChangeRegion {
@@ -262,7 +264,7 @@ public sealed partial class SdfMeshIrradiance {
             var direction = after[light].Direction;
 
             if (!after[light].CastsShadow || !before[light].CastsShadow || (direction != before[light].Direction)) { continue; }
-            if ((previous.Geometry != geometry) && MeetsSegment(changes: changes, from: origin, margin: margin, since: previous.Geometry, to: (origin + (direction * rayReach)))) { continue; }
+            if ((previous.Geometry != geometry) && MeetsSegment(changes: changes, direction: direction, from: origin, length: rayReach, margin: margin, since: previous.Geometry)) { continue; }
             kept |= (1u << light);
         }
         return kept;

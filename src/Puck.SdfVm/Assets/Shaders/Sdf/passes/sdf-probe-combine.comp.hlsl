@@ -102,6 +102,8 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     }
     DeviceMemoryBarrierWithGroupSync();
     if (lane == 0) {
+        sdfProbeHitsRW[output + SDF_PROBE_RELIGHT_KEPT_REVISION_WORD] = sdfProbeInput[input + SDF_PROBE_REVISION_INPUT_WORD];
+        sdfProbeHitsRW[output + SDF_PROBE_RELIGHT_KEPT_TRAVERSAL_WORD] = sdfProbeHitsRW[partials + SDF_PROBE_RELIGHT_PARTIAL_TRAVERSAL_WORD];
         // Convergence reads the cubes without their corrections, the light the fixed rays answer, so a correction's
         // sampling never holds the bounce iteration open nor its blend closes it early. A young history is the host's
         // background fill (SdfMeshIrradiance.Young), never a reason to keep the iteration going.
