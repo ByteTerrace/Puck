@@ -1,10 +1,17 @@
 using Puck.Commands;
+using Puck.Networking;
 using Puck.World.Protocol;
 
 namespace Puck.World.Server;
 
 /// <summary>A local producer's actual authorizing actor and stable source, independent of its input session identity.</summary>
-public readonly record struct WorldInputControllerOrigin(Principal Actor, string Source, ulong ActivationSequence = 0, ulong ObservationTick = 0);
+[WireRecord]
+public readonly partial record struct WorldInputControllerOrigin([WireSent] Principal Actor,
+    [WireSent(Cap = WorldInputControllerOrigin.MaxSourceBytes)] string Source, [WireSent] ulong ActivationSequence = 0, [WireSent] ulong ObservationTick = 0) {
+    /// <summary>The longest source name, in UTF-8 bytes, a producer is admitted under: a source names one producer
+    /// within its actor and body, refused past this where the producer first publishes.</summary>
+    public const int MaxSourceBytes = 256;
+}
 public sealed partial class WorldInputRuntime {
     private const string BodyScriptSource = "$body-script";
 
@@ -144,6 +151,10 @@ public sealed partial class WorldInputRuntime {
     private bool TryResolveSnapshotOwner(Principal actor, int body, string source, WorldBody target, WorldInputCatalog catalog, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out Owner? owner, out string reason) {
         owner = null;
         reason = string.Empty;
+        if (System.Text.Encoding.UTF8.GetByteCount(s: source) > WorldInputControllerOrigin.MaxSourceBytes) {
+            reason = $"input.source: snapshot producer source '{source}' is longer than {WorldInputControllerOrigin.MaxSourceBytes} bytes, the limit a controller's source is retained at";
+            return false;
+        }
         if (m_host.GrantTable.TryGetDriveGate(bodyIndex: body, gateRow: out _) ||
             (!IsAuthoredProducer(actor: actor, body: body, source: source) &&
             !m_host.GrantTable.Allows(actor, WorldCapability.Drive, GrantSubject.Body(index: body)).IsAllowed)) {
@@ -161,7 +172,7 @@ public sealed partial class WorldInputRuntime {
             owner = null;
         }
         if (owner is null) {
-            if (m_ordered.Count == ushort.MaxValue) { reason = "input.capacity: too many input owners"; return false; }
+            if (m_ordered.Count == WorldInputRuntime.MaxOwners) { reason = $"input.capacity: the authority already holds {WorldInputRuntime.MaxOwners} input owners, its limit"; return false; }
             var sources = catalog.SnapshotSources(prefix: "$snapshot:");
             var session = m_host.GrantTable.AdmitInputControllerSession();
 

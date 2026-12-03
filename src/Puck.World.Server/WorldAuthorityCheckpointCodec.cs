@@ -29,6 +29,21 @@ public static partial class WorldAuthorityCheckpointCodec {
     /// <summary>The shared admission bound for an ordinary checkpoint section.</summary>
     public const int MaxSectionBytes = ((64 * 1024) * 1024);
 
+    /// <summary>The most elements a collection in an ordinary section holds when nothing authored bounds it (a table a
+    /// running search or recording grows): every element takes at least one byte of the section's
+    /// <see cref="MaxSectionBytes"/>, so the section's budget is the bound, and writing past it is refused by the
+    /// section's byte limit.</summary>
+    public const int MaxSectionElements = MaxSectionBytes;
+
+    /// <summary>The most elements a collection in the server section holds when nothing authored bounds it (the
+    /// journal, buffered inputs and ops, latches and decisions the authority grows at run time): the server section's
+    /// byte budget, which every element takes at least one byte of.</summary>
+    public const int MaxServerSectionElements = MaxServerSectionBytes;
+
+    /// <summary>The most undo entries, turns or groups an arena's undo history retains: every group's worst case is
+    /// charged against the undo journal's byte ceiling, an entry's worth at least, when the group is configured.</summary>
+    public const int MaxUndoEntries = (ArenaCapacity.MaxJournalBytes / ArenaJournal.EntryBytes);
+
     // Version 5 bounded the complete body, including the server section and every other section, to MaxSectionBytes.
     // Version 6 adds at most one arena's MaxBytes-charged key ledger: its two bytes per UTF-16 code unit plus four
     // framing bytes per name fit inside the table's more conservative 96 + 2*length charge. Doubling the old bounds
@@ -45,7 +60,7 @@ public static partial class WorldAuthorityCheckpointCodec {
     /// <summary>The one envelope version this codec writes and reads. An envelope of any other version is refused
     /// before its payload is read; there is no compatibility reader. Raise it whenever the envelope or body layout
     /// changes, and never reuse an earlier value.</summary>
-    public const ushort SupportedVersion = 50;
+    public const ushort SupportedVersion = 51;
 
     /// <summary>Encodes a full checkpoint.</summary>
     /// <param name="checkpoint">The checkpoint to encode.</param>
@@ -65,7 +80,7 @@ public static partial class WorldAuthorityCheckpointCodec {
         WriteSection(body, WireRecordSupport.Encode(value: checkpoint.EventFeed), MaxSectionBytes);
         WriteSection(body, WireRecordSupport.Encode(value: checkpoint.HostRow), MaxSectionBytes);
         WriteSection(body, WireRecordSupport.Encode(value: new FieldsSection(Regions: (checkpoint.Fields ?? []))), MaxSectionBytes);
-        WriteSection(body, EncodeSearch(section: (checkpoint.Search ?? ArenaSearchCheckpoint.Empty)), MaxSectionBytes);
+        WriteSection(body, WireRecordSupport.Encode(value: new SearchSection(Jobs: (checkpoint.Search ?? ArenaSearchCheckpoint.Empty).Jobs)), MaxSectionBytes);
         WriteSection(body, WireRecordSupport.Encode(value: (checkpoint.BoardEnforcement ?? WorldBoardEnforcementCheckpoint.Empty)), MaxSectionBytes);
         WriteSection(body, WireRecordSupport.Encode(value: (checkpoint.Machines ?? WorldMachineHostCheckpoint.Empty)), MaxSectionBytes);
         WriteSection(body, (checkpoint.Addons ?? []), MaxSectionBytes);
@@ -93,23 +108,6 @@ public static partial class WorldAuthorityCheckpointCodec {
     private static void WriteSection(WireWriter writer, byte[] bytes, int limit) {
         if (bytes.Length > limit) { throw new InvalidDataException(message: "Authority checkpoint exceeds a section byte limit."); }
         writer.WriteBlock(value: bytes);
-    }
-
-    // A section whose hand-written reader its conversion to a record has not yet replaced.
-    private delegate TSection SectionReader<out TSection>(ref WireReader reader);
-
-    private static bool TryDecodeSection<TSection>(byte[] bytes, string name, SectionReader<TSection> read, out string reason, out TSection section) where TSection : class? {
-        var reader = new WireReader(bytes: bytes);
-        var decoded = read(reader: ref reader);
-
-        if (!reader.TryFinish(failure: out var failure)) {
-            section = null!;
-            reason = $"{name} section: {failure}";
-            return false;
-        }
-        section = decoded;
-        reason = string.Empty;
-        return true;
     }
 
     // The one end-of-section discipline: reads a section's record, then asks the reader for its single TryFinish, so
@@ -287,11 +285,7 @@ public static partial class WorldAuthorityCheckpointCodec {
         if (!TryDecodeSection(bytes: fieldsBytes, name: "fields", reason: out reason, section: out FieldsSection fields)) {
             return false;
         }
-        if (!TryDecodeSearch(
-            bytes: searchBytes,
-            reason: out reason,
-            section: out var search
-        )) {
+        if (!TryDecodeSection(bytes: searchBytes, name: "search", reason: out reason, section: out SearchSection search)) {
             return false;
         }
         if (!TryDecodeSection(bytes: boardEnforcementBytes, name: "board enforcement", reason: out reason, section: out WorldBoardEnforcementCheckpoint boardEnforcement)) {
@@ -311,7 +305,7 @@ public static partial class WorldAuthorityCheckpointCodec {
             Machines: machines,
             Addons: ((addonBytes.Length == 0) ? null : addonBytes),
             Population: population,
-            Search: search,
+            Search: new ArenaSearchCheckpoint(Jobs: search.Jobs),
             Server: server
         );
         reason = string.Empty;
@@ -323,43 +317,25 @@ public static partial class WorldAuthorityCheckpointCodec {
     [WireRecord]
     private readonly partial record struct FieldsSection([WireSent(Cap = StateCapacity.MaxRows)] IReadOnlyList<WorldFieldRegionCheckpoint> Regions);
 
-    // ---- shared primitive helpers ----
+    // The search section: every suspended search job, empty when none runs.
+    [WireRecord]
+    private readonly partial record struct SearchSection([WireSent(Cap = MaxSectionElements)] ArenaSearchJobCheckpoint[] Jobs);
 
-    private static byte[] EncodeLeafBlock<T>(T value, string what, TryEncodeLeaf<T> tryEncode) {
-        if (!tryEncode(
-            value,
-            out var bytes,
-            out var failure
-        )) {
-            throw new InvalidOperationException(message: $"{what} failed to encode — {failure}");
+    // An arena's interned-key ledger names each key once.
+    internal static void CheckArenaKeys(ref WireReader reader, in ArenaSnapshot arena) {
+        var unique = new HashSet<CellName>(capacity: arena.Keys.Length);
+
+        foreach (var key in arena.Keys) {
+            if (!unique.Add(item: key)) {
+                reader.Fail(detail: $"arena key '{key}' is duplicated", refusal: WireRefusal.PayloadMalformed);
+                return;
+            }
         }
-
-        return bytes;
     }
-    private static T? ReadLeafBlock<T>(ref WireReader reader, string field, TryDecodeLeaf<T> tryDecode) where T : class {
-        var bytes = reader.ReadBlock(
-            field: field,
-            maxBytes: MaxSectionBytes
-        );
-
-        if (reader.Failed) {
-            return null;
+    // An undo group retains at least one turn and never more turns than its depth.
+    internal static void CheckUndoGroup(ref WireReader reader, in ArenaUndoGroupSnapshot group) {
+        if ((group.Depth < 1) || (group.Depth > MaxUndoEntries) || (group.Segments.Count > group.Depth)) {
+            reader.Fail(detail: $"undo group '{group.Name}' holds {group.Segments.Count} turns at depth {group.Depth}", refusal: WireRefusal.CountOutOfRange);
         }
-        if (!tryDecode(
-            bytes,
-            out var value,
-            out var failure
-        )) {
-            reader.Fail(
-                detail: $"{field}: {failure}",
-                refusal: WireRefusal.PayloadMalformed
-            );
-
-            return null;
-        }
-
-        return value;
     }
-    // ---- server section leaves ----
-
 }

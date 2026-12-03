@@ -11,6 +11,24 @@ public static partial class WorldWireCodec {
     /// <summary>Reads a captured interval written by <see cref="WriteInputInterval"/>.</summary>
     public static WorldInputInterval ReadInputInterval(ref WireReader reader) => new(reader.ReadUInt64(), reader.ReadUInt64(), reader.ReadUInt64(),
         reader.ReadOptional(readValue: static (ref WireReader r) => new WorldInputMusicClock(r.ReadUInt64(), r.ReadInt64(), r.ReadInt32())));
+    /// <summary>The fewest bytes <see cref="WriteInputInterval"/> writes: three tick counts and an absent music clock.</summary>
+    public const int InputIntervalMinimumBytes = ((3 * sizeof(ulong)) + 1);
+    /// <summary>Returns the bytes <see cref="WriteInputInterval"/> writes for an interval.</summary>
+    /// <param name="interval">The interval.</param>
+    /// <returns>The byte count.</returns>
+    public static int InputIntervalSize(WorldInputInterval interval) =>
+        (InputIntervalMinimumBytes + (interval.Music.HasValue ? (sizeof(ulong) + sizeof(long) + sizeof(int)) : 0));
+    // One continuation decision: channel, previous and current raw values, reason, hold press and held-since.
+    private const int InputContinuationBytes = (sizeof(ushort) + sizeof(long) + sizeof(long) + 1 + sizeof(ulong) + sizeof(long));
+    /// <summary>The fewest bytes <see cref="WriteInputSwitch"/> writes: an interval, the epoch and mappings, and empty
+    /// activation and decision tables.</summary>
+    public const int InputSwitchMinimumBytes = (InputIntervalMinimumBytes + sizeof(ulong) + sizeof(ushort) + sizeof(ushort) + sizeof(int) + 1 + sizeof(ushort));
+    /// <summary>Returns the bytes <see cref="WriteInputSwitch"/> writes for a barrier.</summary>
+    /// <param name="value">The barrier.</param>
+    /// <returns>The byte count.</returns>
+    public static int InputSwitchSize(WorldInputSwitch value) =>
+        ((InputSwitchMinimumBytes - InputIntervalMinimumBytes) + InputIntervalSize(interval: value.Interval) +
+            (value.ConsumedActivations.Length * sizeof(ulong)) + (value.Decisions.Length * InputContinuationBytes));
     /// <summary>Writes the complete barrier leaf shared by publications and checkpoints.</summary>
     public static void WriteInputSwitch(WireWriter writer, WorldInputSwitch value) {
         WriteInputInterval(writer, value.Interval);
@@ -34,7 +52,7 @@ public static partial class WorldWireCodec {
         var reset = reader.ReadBoolean();
         var count = reader.ReadUInt16();
 
-        if ((count > ChannelLimits.MaxChannels) || ((count * 35L) > reader.Remaining)) {
+        if ((count > ChannelLimits.MaxChannels) || ((count * ((long)InputContinuationBytes)) > reader.Remaining)) {
             reader.Fail(detail: "input boundary exceeds live actions or remaining payload", refusal: WireRefusal.CountOutOfRange);
             return default;
         }

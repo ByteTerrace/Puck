@@ -5,6 +5,19 @@ using Puck.Networking;
 namespace Puck.World.Protocol;
 
 public static partial class WorldWireCodec {
+    /// <summary>The fewest bytes <see cref="WriteInputSource"/> writes: handle, channel, kind and two empty strings.</summary>
+    public const int InputSourceMinimumBytes = (sizeof(ushort) + sizeof(ushort) + 1 + sizeof(ushort) + sizeof(ushort));
+    /// <summary>Returns the bytes <see cref="WriteInputSource"/> writes for a source.</summary>
+    /// <param name="source">The source.</param>
+    /// <returns>The byte count.</returns>
+    public static int InputSourceSize(WorldInputSource source) =>
+        ((InputSourceMinimumBytes - (2 * sizeof(ushort))) + WireRecordSupport.StringSize(value: source.Name) + WireRecordSupport.StringSize(value: source.Binding));
+    /// <summary>The bytes <see cref="WriteInputEvent"/> writes for every event.</summary>
+    public const int InputEventBytes = (sizeof(ushort) + 1 + sizeof(long) + sizeof(ulong) + sizeof(long) + sizeof(uint) + sizeof(ulong));
+    /// <summary>Returns the bytes <see cref="WriteInputEvent"/> writes, the same for every event.</summary>
+    /// <param name="input">The event.</param>
+    /// <returns>The byte count.</returns>
+    public static int InputEventSize(WorldInputEvent input) => InputEventBytes;
     /// <summary>Writes source identity once at admission/publication/checkpoint, never in each held contribution.</summary>
     public static void WriteInputSource(WireWriter writer, WorldInputSource source) {
         writer.WriteUInt16(value: source.Handle); writer.WriteUInt16(value: source.Channel); writer.WriteByte(value: ((byte)source.Kind));
@@ -140,7 +153,6 @@ public static partial class WorldWireCodec {
     }
 
     private const int ContributionBytes = 22;
-    private const int InputEventBytes = 39;
     // A surface contact: device, number and phase bytes, then the ray's origin and direction as six Q48.16 raws.
     private const int ContactBytes = 51;
     private const int MaximumInputBytes = ((((37 + 256) + 48) + (ushort.MaxValue * (ContributionBytes + InputEventBytes))) + (2 + (SurfaceContact.MaximumPerTick * ContactBytes)));
