@@ -4789,8 +4789,11 @@ Beside every world document it writes, `compile` writes that document's
 composed where the source sits and drawn for the `boot` instance under the CLI's
 machine catalog, and prints one `Compiled world '<path>'` line. A document that
 does not parse and draw as a world on its own, such as a module fragment, has no
-compiled world: `compile` prints one `No compiled world for '<path>'` line
-naming why and still succeeds. A `.world.json` path compiles to its compiled
+compiled world: `compile` prints one `Module fragment '<path>' declares no world`
+line and still succeeds, since a module fragment (a document with no `schema` and
+no `basis`) imports what it lacks from its importer. A document that declares a
+world and does not draw is refused, with one `No compiled world for '<path>'`
+line naming why. A `.world.json` path compiles to its compiled
 world alone, beside the document or at `--output` (a `.puckb` path, or a document
 path it sits beside); `--watch` and `--update-assets` refuse one. A `--tree`
 run resolves every document name under `<root>` before it writes anything, by

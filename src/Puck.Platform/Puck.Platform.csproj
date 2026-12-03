@@ -9,6 +9,32 @@
         <ProjectReference Include="../Puck.Input/Puck.Input.csproj" />
     </ItemGroup>
     <ItemGroup>
+        <!-- The allocator's native library (MimallocAllocator loads "mimalloc" from the application directory) rides this
+             project alone, so it reaches an output exactly when the project does, through the project reference: declared
+             in every project, it was copied into outputs that never load it (the launcher stub, which has no allocator),
+             and listed once more by each project of a single-file publish's closure, which NETSDK1236 reported.
+             win-x64/linux-x64 binaries are meaningless on browser-wasm (a wasm-hosted allocator, "mimalloc.wasm",
+             already rides the Mono runtime pack itself). -->
+        <None
+            Condition="Exists('$(MSBuildThisFileDirectory)../../lib/win-x64/mimalloc-3.3/bin/mimalloc.dll') AND ('$(RuntimeIdentifier)' != 'browser-wasm')"
+            CopyToOutputDirectory="PreserveNewest"
+            Include="$(MSBuildThisFileDirectory)../../lib/win-x64/mimalloc-3.3/bin/mimalloc.dll"
+            Link="mimalloc.dll"
+        />
+        <None
+            Condition="Exists('$(MSBuildThisFileDirectory)../../lib/win-x64/mimalloc-3.3/bin/mimalloc-redirect.dll') AND ('$(RuntimeIdentifier)' != 'browser-wasm')"
+            CopyToOutputDirectory="PreserveNewest"
+            Include="$(MSBuildThisFileDirectory)../../lib/win-x64/mimalloc-3.3/bin/mimalloc-redirect.dll"
+            Link="mimalloc-redirect.dll"
+        />
+        <None
+            Condition="Exists('$(MSBuildThisFileDirectory)../../lib/linux-x64/mimalloc-3.3/lib/libmimalloc.so.3.3') AND ('$(RuntimeIdentifier)' != 'browser-wasm')"
+            CopyToOutputDirectory="PreserveNewest"
+            Include="$(MSBuildThisFileDirectory)../../lib/linux-x64/mimalloc-3.3/lib/libmimalloc.so.3.3"
+            Link="libmimalloc.so"
+        />
+    </ItemGroup>
+    <ItemGroup>
         <Using Include="Puck.Abstractions.Capture" />
         <Using Include="Puck.Abstractions.Gpu" />
         <Using Include="Puck.Abstractions.Memory" />
