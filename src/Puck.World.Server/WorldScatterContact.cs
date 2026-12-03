@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Puck.Abstractions;
 using Puck.Maths;
@@ -45,6 +44,7 @@ internal sealed class WorldScatterContact {
         public required FixedQ4816 CellSize;
         // Written only by Sync, on the stepping thread, between solves.
         public int StateOrdinal = -1;
+        public ulong StateGeneration;
         public ulong StateStamp;
     }
     /// <summary>One generated cell's compiled contact: immutable once published.</summary>
@@ -69,7 +69,6 @@ internal sealed class WorldScatterContact {
         public readonly List<bool> Grips = [];
         // The sets a composition reads, held only while it composes.
         public readonly List<FixedStaticColliderSet> Parts = [];
-        public WorldScatterContact? Owner;
         public FixedStaticColliderSet? Base;
         public ulong BaseVersion;
         public int BaseCount;
@@ -88,8 +87,12 @@ internal sealed class WorldScatterContact {
                 time: ArenaTime.At(engineTick: owner.m_engineTick, tick: owner.m_tick), value: out value);
     }
 
-    [ThreadStatic] private static Composed? ContactMemo;
-    [ThreadStatic] private static Composed? HoldableMemo;
+    private sealed class Compositions {
+        public readonly Composed Contact = new();
+        public readonly Composed Holdable = new();
+    }
+
+    [ThreadStatic] private static CodeDerivedTable<WorldScatterContact, Compositions>? ThreadCompositions;
 
     private readonly WorldScatterStore m_store;
     private readonly Entry[] m_entries;
@@ -98,6 +101,7 @@ internal sealed class WorldScatterContact {
     private readonly StateReader m_state;
     private WorldDefinition m_definition;
     private StateArena? m_arena;
+    private StateCatalog? m_catalog;
     private ulong m_tick;
     private ulong m_engineTick;
     private IReadOnlyList<WorldFieldRegion>? m_regions;
@@ -193,6 +197,9 @@ internal sealed class WorldScatterContact {
     /// overrides changed; the field values' own changes the contact field's version already carries.</param>
     public void Sync(WorldDefinition definition, IReadOnlyList<WorldFieldRegion> regions, ulong tick, ulong engineTick, ref WorldColliderBox changed) {
         var arena = WorldStateReader.Arena(definition: definition);
+        var catalog = arena.Catalog;
+        var replaced = (!ReferenceEquals(objA: arena, objB: m_arena) || !ReferenceEquals(objA: catalog, objB: m_catalog));
+        var clocksMoved = ((tick != m_tick) || (engineTick != m_engineTick));
 
         if (!ReferenceEquals(objA: regions, objB: m_regions)) {
             m_regions = regions;
@@ -202,19 +209,20 @@ internal sealed class WorldScatterContact {
         }
         foreach (var entry in m_entries) {
             if (entry.StateRow is not { } row) { continue; }
-            if (!ReferenceEquals(objA: arena, objB: m_arena)) {
-                entry.StateOrdinal = (arena.Catalog.TryResolve(handle: out var handle, lane: StateLane.Document, name: row) ? handle.Ordinal : -1);
+            if (replaced) {
+                entry.StateOrdinal = (catalog.TryResolve(handle: out var handle, lane: StateLane.Document, name: row) ? handle.Ordinal : -1);
             }
-            // A new arena is new state even at an equal row version, so the stamp folds the arena's identity in.
-            var version = ((entry.StateOrdinal >= 0) ? arena.RowVersion(rowOrdinal: entry.StateOrdinal) : 0UL);
-            var stamp = InvertibleBitMix.Mix64(value: (version ^ (((ulong)(uint)RuntimeHelpers.GetHashCode(o: arena)) << 32)));
+            var ordinal = entry.StateOrdinal;
+            var generation = ((ordinal >= 0) ? arena.RowGeneration(rowOrdinal: ordinal) : 0UL);
+            var timed = ((ordinal >= 0) && arena.Layout[ordinal].HasTraits);
 
-            if (stamp != entry.StateStamp) {
-                entry.StateStamp = stamp;
+            if (replaced || (generation != entry.StateGeneration) || (timed && clocksMoved)) {
+                entry.StateGeneration = generation;
+                entry.StateStamp++;
                 changed.Fold(m_store.Generator.Extent(placement: entry.Placement));
             }
         }
-        (m_definition, m_arena, m_tick, m_engineTick) = (definition, arena, tick, engineTick);
+        (m_definition, m_arena, m_catalog, m_tick, m_engineTick) = (definition, arena, catalog, tick, engineTick);
     }
     /// <summary>Composes a base set with the scatter colliders a query's bounds can reach, or returns
     /// <see langword="null"/> when no cell reaches them.</summary>
@@ -226,54 +234,70 @@ internal sealed class WorldScatterContact {
     public Composed? Query(in FixedAabb bounds, FixedStaticColliderSet baseSet, ulong baseVersion, IReadOnlyList<bool>? baseGrips = null) {
         if (bounds.IsEmpty) { return null; }
         var holdable = (baseGrips is not null);
-        var memo = (holdable ? (HoldableMemo ??= new Composed()) : (ContactMemo ??= new Composed()));
+        var table = (ThreadCompositions ??= new CodeDerivedTable<WorldScatterContact, Compositions>());
+        var compositions = table.GetValue(key: this, derive: static _ => new Compositions());
+        var memo = (holdable ? compositions.Holdable : compositions.Contact);
         // The reached cells are written over the memo's own list as they are found, so no list is gathered beside it:
         // the memo still stands only while every cell matches the one its composition holds at that place.
-        var stands = (ReferenceEquals(objA: memo.Owner, objB: this) && ReferenceEquals(objA: memo.Base, objB: baseSet) && (memo.BaseVersion == baseVersion));
+        var stands = (ReferenceEquals(objA: memo.Base, objB: baseSet) && (memo.BaseVersion == baseVersion));
+        // Until the cell walk and composition complete, the memo's inputs may no longer describe its set.
+        memo.Base = null;
         var count = 0;
 
-        foreach (var entry in m_entries) {
-            if (holdable && !entry.Holdable) { continue; }
-            foreach (var key in m_store.Generator.CellsTouching(box: in bounds, placement: entry.Placement)) {
-                var cell = CellOf(entry: entry, key: key, stamp: m_store.Generator.Stamp(fields: m_fields, key: key));
+        try {
+            foreach (var entry in m_entries) {
+                if (holdable && !entry.Holdable) { continue; }
+                foreach (var key in m_store.Generator.CellsTouching(box: in bounds, placement: entry.Placement)) {
+                    var cell = CellOf(entry: entry, key: key, stamp: m_store.Generator.Stamp(fields: m_fields, key: key));
 
-                if ((cell.Colliders.Count == 0) || !cell.Source.Bounds.Intersects(other: in bounds)) { continue; }
-                if (count < memo.Cells.Count) {
-                    stands &= ReferenceEquals(objA: memo.Cells[count], objB: cell);
-                    memo.Cells[count] = cell;
-                } else {
-                    stands = false;
-                    memo.Cells.Add(item: cell);
+                    if ((cell.Colliders.Count == 0) || !cell.Source.Bounds.Intersects(other: in bounds)) { continue; }
+                    if (count < memo.Cells.Count) {
+                        stands &= ReferenceEquals(objA: memo.Cells[count], objB: cell);
+                        memo.Cells[count] = cell;
+                    } else {
+                        stands = false;
+                        memo.Cells.Add(item: cell);
+                    }
+                    count++;
                 }
-                count++;
+            }
+            if (count == 0) { return null; }
+            stands &= (count == memo.Cells.Count);
+            memo.Cells.RemoveRange(count: (memo.Cells.Count - count), index: count);
+            if (!stands) {
+                Compose(memo: memo, baseSet: baseSet, baseGrips: baseGrips);
+                WorldScatterWork.Composed();
+            }
+            (memo.Base, memo.BaseVersion, memo.BaseCount) = (baseSet, baseVersion, baseSet.Count);
+            return memo;
+        } finally {
+            if (memo.Base is null) {
+                if (memo.Set.Count != 0) { memo.Set.Compose(parts: []); }
+                memo.Cells.Clear();
+                memo.Identities.Clear();
+                memo.Grips.Clear();
             }
         }
-        stands &= (count == memo.Cells.Count);
-        memo.Cells.RemoveRange(count: (memo.Cells.Count - count), index: count);
-        if (count == 0) {
-            memo.Owner = null;
-            return null;
-        }
-        if (stands) { return memo; }
-        var parts = memo.Parts;
+    }
 
-        parts.Clear();
-        parts.Add(item: baseSet);
+    private static void Compose(Composed memo, FixedStaticColliderSet baseSet, IReadOnlyList<bool>? baseGrips) {
+        var parts = memo.Parts;
         memo.Identities.Clear();
         memo.Grips.Clear();
-        if (baseGrips is not null) {
-            foreach (var grip in baseGrips) { memo.Grips.Add(item: grip); }
+        try {
+            parts.Add(item: baseSet);
+            if (baseGrips is not null) {
+                foreach (var grip in baseGrips) { memo.Grips.Add(item: grip); }
+            }
+            foreach (var cell in memo.Cells) {
+                parts.Add(item: cell.Colliders);
+                memo.Identities.AddRange(collection: cell.Identities);
+                for (var index = 0; (baseGrips is not null) && (index < cell.Identities.Length); index++) { memo.Grips.Add(item: cell.GrantedByOverride); }
+            }
+            memo.Set.Compose(parts: CollectionsMarshal.AsSpan(list: parts));
+        } finally {
+            parts.Clear();
         }
-        foreach (var cell in memo.Cells) {
-            parts.Add(item: cell.Colliders);
-            memo.Identities.AddRange(collection: cell.Identities);
-            for (var index = 0; holdable && (index < cell.Identities.Length); index++) { memo.Grips.Add(item: cell.GrantedByOverride); }
-        }
-        memo.Set.Compose(parts: CollectionsMarshal.AsSpan(list: parts));
-        parts.Clear();
-        (memo.Owner, memo.Base, memo.BaseVersion, memo.BaseCount) = (this, baseSet, baseVersion, baseSet.Count);
-        WorldScatterWork.Composed();
-        return memo;
     }
     private Cell CellOf(Entry entry, WorldScatterCellKey key, ulong stamp) {
         var source = m_store.Get(fields: m_fields, key: key, stamp: stamp);

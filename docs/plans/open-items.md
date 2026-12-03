@@ -280,11 +280,10 @@ the full text):
   once its routed scene has baked; what kept it from settling was its own boot
   world's residency, which no seat read but which kept baking and holding
   memory until the host residency parked like any other (`steam/host-residency`).
-  The self-admit work is merged; the
-  workarounds it left (the bake's guessed admission price, the suppressed
+  The self-admit work is merged; the workarounds it left (the suppressed
   repeat of "bakes: settled", filtered mesh runs composing before admission,
-  a tier rebake never admitted, and a `lease quiet` that cannot hold an
-  MCP-started World) are proper-fix work.
+  and a `lease quiet` that cannot hold an MCP-started World) are proper-fix
+  work.
 
 **What waits on the official world.** A dedicated official world imports only
 the gallery, and the gallery becomes a package any world can import
@@ -997,11 +996,6 @@ each engine piece is proven in the lab before the exhibit uses it.
    the leads.
 8. [high] **Memory** ([residency](#residency-and-streaming); owned by the RTX
    2060 partner):
-   - `WorldCreationInstances.Forms.cs` keeps only each body's own avatar forms
-     resident and `SdfMeshLibrary.TryTakeForm` shares meshes by form, but
-     dormant own-avatar forms still count against `forms-dormant-bytes`: land
-     dormant looks from the store and share one resident bake per look across
-     bodies;
    - cut shadow layers (about 370 MB on the 4070) and screen-size targets
      (about 650 MB);
    - close [the Deck tier's packet](#memory-on-the-deck-tier) so a world is
@@ -2690,7 +2684,10 @@ check; this packet holds the defects beside it.
   (`SdfMeshIrradiance.Layout`, `HitCapacityOf`), so a byte cap below that layout's cells would only
   make the trace re-run for the cells that lost their hits, and the lever is the tier's levels. Two
   things do not follow the table. The resolve's window (`SdfWorldPackage.HistoryWindowWords` words
-  an output pixel) follows the display and a compile-time period (`SdfWorldPackage.TemporalPeriod`,
+  an output pixel) follows each temporal view's own output extent (the window's count term is
+  `ShaderPipelineCountBasis.Extent`, which a view's graph resolves at the extent the render graph
+  schedules it at: the display for the main view, the seen part of its glass for a window, the
+  authored resolution for a camera screen) and a compile-time period (`SdfWorldPackage.TemporalPeriod`,
   generated into the kernels as `SDF_TEMPORAL_PERIOD` and unrolled in `sdf-resolve.comp.hlsl`), so a
   shorter period on the 2060 is a reconstruction choice for its table, which the frame budget owns,
   and needs the resolve kernels compiled once per period. The render graph and

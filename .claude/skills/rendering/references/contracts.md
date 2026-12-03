@@ -534,7 +534,13 @@ its placements cover), and a held limit that falls under what the region holds t
 (`RefusesAhead`). A drawn mesh and a kept floor are placed and kept whatever the held limit says, since refusing either
 leaves a hole; the bake's budget (`SdfResidencyGrant.Budget`, `SdfMeshTier.BudgetEighths` of the same share) coarsens
 the drawn meshes, so a region stands over its share until it has. `world.residency` prints `region-held-limit`, `arena-held`, `arena-placed` and
-`shed`. A mapped region's chunks come from small heaps kept for tiles (`DirectXHeapArena.TileHeapBytes`, a few chunks each), which are freed only when empty, so chunks
+`shed`. What gives way when the names do not fit lives in one order in `SdfMeshRegionArena.Plan`: floors named ahead,
+then the draws' newly named meshes (highest priority first when they pass the room, `priority-plans`), then the
+products; a draw's mesh with no free run takes placed products' words before it is refused (`displaced`), never a
+floor's. The priority is the store's one measure (`SdfMeshRegionStore.MeasureUse`), shared with the landing order:
+a residency measures only its own rows, only in its own staging, and that staging measures every mesh it newly named
+before its plan ranks, so a new caller of `SdfMeshRegionStore.Name` outside a staging would rank unmeasured meshes at
+zero. A mapped region's chunks come from small heaps kept for tiles (`DirectXHeapArena.TileHeapBytes`, a few chunks each), which are freed only when empty, so chunks
 given back leave spare memory only a mapped region can take (`IGpuMappedBuffer.SpareBytes`): the selector counts it as
 the regions' and a region grows into it without a promise. A refused mesh presses `Retier` on its own, so pressure
 raises the detail bias before it leaves a hole.

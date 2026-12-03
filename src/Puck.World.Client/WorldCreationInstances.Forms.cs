@@ -13,9 +13,10 @@ namespace Puck.World.Client;
 // Which forms a body keeps (ReconcileBodies): the one its look wears; every other its look's selectors can choose (every
 // case row of the look assignment and every row its sequence draws by name, each look wearing a creation the pool draws),
 // for as long as the body stays; and any form the bake still draws or whose leave effect still plays. So a switch between
-// a body's forms finds the new form planned, baked and resident (a dormant form, SdfMeshPathBake's forms) and changes only
-// which form is named: no registration comes or goes, the program is not composed again (EmissionRevision stands) and the
-// bake starts nothing. Forms that share parts share their meshes too, since a dynamic group's geometry is its slot's frame
+// a body's forms finds the new form planned and baked (a dormant form, SdfMeshPathBake's forms, whose meshes wait in the
+// library and its store) and changes only which form is named: no registration comes or goes, the program is not
+// composed again (EmissionRevision stands), the bake starts nothing, and the body draws its old form until the new one's
+// meshes have landed in the mesh region. Forms that share parts share their meshes too, since a dynamic group's geometry is its slot's frame
 // and names materials by place, so a suit composed of parts over one chassis holds only what its parts add. A form neither
 // named, drawn, lingering nor chosen leaves at the next reconcile, which TryTakeFormsMove asks for.
 //
