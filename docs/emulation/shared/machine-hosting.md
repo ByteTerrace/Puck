@@ -180,7 +180,7 @@ runtime stays allocated, and it resumes from the state it held.
 - `running: false` stops it outright.
 - `runsWhen` (a state condition, the one placement responses and portals read)
   advances it only on the ticks the condition holds. The gallery's handheld
-  rentals (`worlds/debug/gallery/rentals.puck`) gate a pool of one brick and
+  rentals (`worlds/gallery/building/rentals.puck`) gate a pool of one brick and
   one advanced brick for each seat's body on whether that body holds a rented
   device.
 - `attention { within: <metres> }` advances it only on the ticks someone
@@ -201,7 +201,7 @@ runtime stays allocated, and it resumes from the state it held.
   authority and a windowed one suspend and resume a machine on the same ticks.
   A cable link advances while anyone
   attends any member. The toybox's decks author it
-  (`worlds/debug/gallery/toybox.puck`);
+  (`worlds/gallery/building/toybox.puck`);
   [the decision](../../decisions/worlds-and-federation.md#simulation-follows-attention)
   holds why a suspended machine does not catch up, and
   `worlds/debug/machine-attention-tests.puck` reproduces a walk out of and back

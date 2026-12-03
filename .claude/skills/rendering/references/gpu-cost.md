@@ -95,7 +95,7 @@ glance, with no capture and no specialize run.
 [--kernel <stem>]` prints the same figures a kernel on standard output, and the
 driver's every statistic on standard error. For one program's specialized
 kernels, `puck shaders specialize <world> --target spirv --compile --tree
-<Sdf tree> --out <dir>` then `kernel-statistics --directory <dir>/<program>`
+<Sdf tree> --output <dir>` then `kernel-statistics --directory <dir>/<program>`
 (`--tree` reads a source tree; without it the deployed one).
 
 **RADV offline, no GPU.** On Linux, Mesa's no-op DRM shim lets RADV and ACO
@@ -168,7 +168,7 @@ on Nsight Graphics 2026.2 with the Direct3D 12 backend:
 <Nsight install>/host/windows-desktop-nomad-x64/ngfx.exe
   --activity "GPU Trace Profiler"
   --exe "C:/Program Files/dotnet/dotnet.exe" --dir <worktree>
-  --args "src/Puck.World/bin/Release/net11.0/Puck.World.dll --world worlds/debug/gallery-root.puck --devices none --backend directx"
+  --args "src/Puck.World/bin/Release/net11.0/Puck.World.dll --world worlds/gallery/gallery.puck --devices none --backend directx"
   --start-after-hotkey --limit-to-frames 3 --set-gpu-clocks base
   --architecture Ada --metric-set-name "Throughput Metrics" --real-time-shader-profiler
   --auto-export --output-dir <worktree>/.claude/scratch/<lane>-gputrace

@@ -1,0 +1,6 @@
+{
+  "schema": "puck.asset-package.v1",
+  "id": "gallery",
+  "name": "Puck Gallery",
+  "entry": "gallery"
+}

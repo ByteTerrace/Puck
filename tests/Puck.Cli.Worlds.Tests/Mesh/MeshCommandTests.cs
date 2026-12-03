@@ -90,7 +90,7 @@ public sealed class MeshCommandTests {
             [new ShapeDocument(0, "tip", SdfSolidPrimitive.Sphere, new Vector3(x: 0, y: 2, z: 0), Quaternion.Identity, Vector3.One, 0, SdfBlendOp.Union, 0, 0)], null));
         var creation = new WorldPrototype("rigid", canonical.Document, canonical.Hash);
         var definition = new WorldDefinition() with { CreationsRaw = [creation], LookRowsRaw = [new WorldLook("rigid", new WorldLookSource.Creation(PrototypeId: "rigid"), 2, WorldLookMotion.Default)] };
-        var scene = RestScene.Compose(definition: definition, sourcePath: RepositoryPaths.Resolve(relativePath: "worlds/debug/gallery-root.puck"));
+        var scene = RestScene.Compose(definition: definition, sourcePath: RepositoryPaths.Resolve(relativePath: "worlds/gallery/gallery.puck"));
         var group = Assert.Single(SdfMeshBakeGroup.Plan(scene.Program, scene.Transforms, 40, static (selector, dynamic) => new SdfMeshBakeGroup(dynamic: dynamic, selector: selector)));
         var owner = Assert.Single(scene.Bodies);
 

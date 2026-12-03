@@ -8,7 +8,7 @@
 // and lets the day run again at the end: the star then stands where the route flies. Points are each world's own
 // coordinates: the debug world's until the sky seam, the moon's to the seam over it, the sun's past that.
 
-import "moon-frame"
+import "../gallery/moon-frame"
 
 // A debug-world point in the moon's coordinates.
 function overMoon(point) = [(point[0] - moonCentre[0]), (point[1] - moonCentre[1]), (point[2] - moonCentre[2])]

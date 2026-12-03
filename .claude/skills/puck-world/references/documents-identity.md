@@ -23,7 +23,7 @@ Part of [`puck.world.definition.v1`](documents.md). See
   a grant IS that triple (`Exclusive` and the co-drive fields are row data,
   not key). `GrantSubject`, `Grantee` and `Principal` serialize as the console
   grammar tokens through their own converters (`all`, `body:<n>`,
-  `screen:<n>`, `section:<name>`, `state:<name>`,
+  `screen:<n>`, `screen:<name>`, `section:<name>`, `state:<name>`,
   `region:<name>`, `seat:<n>`, `creation:<id>`, `placement:<id>`;
   `seat1..seat4`, `console`, `addon:<name>`,
   `peer:<index>:<generation>`, `world`; a grantee adds `group:<id>` and

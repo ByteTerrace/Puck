@@ -34,10 +34,7 @@ public sealed partial class WorldCompileSession {
             if (bytes.Length < (Magic.Length + IdentityKeyBuilder.SizeInBytes)) { return null; }
             var body = bytes.AsSpan(0, (bytes.Length - IdentityKeyBuilder.SizeInBytes));
             Span<byte> digest = stackalloc byte[IdentityKeyBuilder.SizeInBytes];
-            var bodyKey = new IdentityKeyBuilder();
-
-            bodyKey.Append(content: body);
-            bodyKey.KeyTo(destination: digest);
+            IdentityKeyBuilder.KeyTo(content: body, destination: digest);
             if (!digest.SequenceEqual(other: bytes.AsSpan(start: body.Length)) || !body.StartsWith(value: Magic)) { return null; }
             using var stream = new MemoryStream(bytes, Magic.Length, (body.Length - Magic.Length), writable: false);
             using var reader = new BinaryReader(stream, Encoding.UTF8);

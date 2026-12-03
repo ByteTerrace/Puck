@@ -14,7 +14,10 @@ namespace Puck.Cli.Release.Tests;
 /// <remarks>The official build once keyed names ordinally while the other enumerations ignored case, so
 /// <c>Foo.puck</c> beside <c>foo.world.json</c> published two documents for what a Windows checkout resolves as one.</remarks>
 public sealed class WorldDocumentCarrierLawTests {
-    private static readonly string NoRootRefusal = $"no document named '{Puck.Cli.Azure.AzureCommand.HostedWorldName}'";
+    // Each scanned worlds directory is a package whose entry no file carries, so a scan that passes the name checks
+    // refuses only the missing root, named relative to the tree that holds the package.
+    private const string Manifest = """{ "schema": "puck.asset-package.v1", "id": "worlds", "name": "Worlds", "entry": "official" }""";
+    private const string NoRootRefusal = "no document named 'worlds/official'";
 
     private const string Refusal = "whose names differ only in letter case; a document name is unique ignoring case";
     private const string RepeatedRefusal = "both carry the document 'beacons/north'; a document name is unique ignoring case";
@@ -25,8 +28,16 @@ public sealed class WorldDocumentCarrierLawTests {
         world south = beacon(2)
         """;
 
-    private static TemporaryDirectory CaseCollision() {
+    private static TemporaryDirectory Package() {
         var directory = new TemporaryDirectory();
+
+        directory.WriteText(name: "worlds/manifest.json", text: Manifest);
+
+        return directory;
+    }
+
+    private static TemporaryDirectory CaseCollision() {
+        var directory = Package();
 
         directory.WriteText(name: "worlds/Foo.puck", text: "schema: \"puck.world.definition.v1\"\n");
         directory.WriteText(name: "worlds/foo.world.json", text: "{ \"schema\": \"puck.world.definition.v1\" }");
@@ -44,6 +55,7 @@ public sealed class WorldDocumentCarrierLawTests {
             documents: out _,
             reason: out var reason,
             sources: out _,
+            workspaceRoot: out _,
             worldsDirectory: directory.PathOf(name: "worlds"),
             writer: new OfficialObjectWriter(root: directory.PathOf(name: "objects"))
         ));
@@ -55,7 +67,7 @@ public sealed class WorldDocumentCarrierLawTests {
 
     // Scans a worlds directory holding beacons/beacons.puck (Composition) and one sibling file, and returns the refusal.
     private static string ScanCompositionBeside(string sibling, string text) {
-        using var directory = new TemporaryDirectory();
+        using var directory = Package();
 
         directory.WriteText(name: "worlds/beacons/beacons.puck", text: Composition);
         directory.WriteText(name: ("worlds/beacons/" + sibling), text: text);
@@ -66,6 +78,7 @@ public sealed class WorldDocumentCarrierLawTests {
             documents: out _,
             reason: out var reason,
             sources: out _,
+            workspaceRoot: out _,
             worldsDirectory: directory.PathOf(name: "worlds"),
             writer: new OfficialObjectWriter(root: directory.PathOf(name: "objects"))
         ));
@@ -130,7 +143,7 @@ public sealed class WorldDocumentCarrierLawTests {
     // Scans a worlds directory holding beacons/beacons.puck (ImportingComposition), its module library under
     // `library`, and any further sibling files, and returns the refusal.
     private static string ScanImportingCompositionBeside(string library, params (string Name, string Text)[] siblings) {
-        using var directory = new TemporaryDirectory();
+        using var directory = Package();
 
         directory.WriteText(name: "worlds/beacons/beacons.puck", text: ImportingComposition.Replace(
             comparisonType: StringComparison.Ordinal,
@@ -149,6 +162,7 @@ public sealed class WorldDocumentCarrierLawTests {
             documents: out _,
             reason: out var reason,
             sources: out _,
+            workspaceRoot: out _,
             worldsDirectory: directory.PathOf(name: "worlds"),
             writer: new OfficialObjectWriter(root: directory.PathOf(name: "objects"))
         ));
@@ -201,7 +215,7 @@ public sealed class WorldDocumentCarrierLawTests {
     /// <c>Hub</c> a composition declares, which it could not do while the library hid it.</summary>
     [Fact]
     public void TheOfficialBuildAuthorsTheDocumentNamedLikeAModuleLibrary() {
-        using var directory = new TemporaryDirectory();
+        using var directory = Package();
 
         directory.WriteText(name: "worlds/beacons/beacons.puck", text: "import \"hub\"\nworld Hub = hub(1)\n");
         directory.WriteText(name: "worlds/beacons/hub.puck", text: "module hub(value) { state { world { slot charge = value } } }\n");
@@ -213,6 +227,7 @@ public sealed class WorldDocumentCarrierLawTests {
             documents: out _,
             reason: out var reason,
             sources: out _,
+            workspaceRoot: out _,
             worldsDirectory: directory.PathOf(name: "worlds"),
             writer: new OfficialObjectWriter(root: directory.PathOf(name: "objects"))
         ));
@@ -229,7 +244,7 @@ public sealed class WorldDocumentCarrierLawTests {
     /// pair is no collision and the scan goes on to refuse only the tree's missing root document.</summary>
     [Fact]
     public void TheOfficialBuildAdmitsAModuleLibraryBesideADocumentInAnotherCase() {
-        using var directory = new TemporaryDirectory();
+        using var directory = Package();
 
         directory.WriteText(name: "worlds/Hub.puck", text: "module hub(value) { state { world { slot charge = value } } }\n");
         directory.WriteText(name: "worlds/hub.world.json", text: "{ \"schema\": \"puck.world.definition.v1\" }");
@@ -240,6 +255,7 @@ public sealed class WorldDocumentCarrierLawTests {
             documents: out _,
             reason: out var reason,
             sources: out _,
+            workspaceRoot: out _,
             worldsDirectory: directory.PathOf(name: "worlds"),
             writer: new OfficialObjectWriter(root: directory.PathOf(name: "objects"))
         ));

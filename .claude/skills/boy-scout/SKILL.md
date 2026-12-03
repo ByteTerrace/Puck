@@ -85,7 +85,7 @@ the hand-back, never in a file kept for it.
   skills and XML docs cite. Without `--enumeration` (a verb list recorded from
   a booted World's `world.affordances`, which the tree does not hold) it builds
   and boots `Puck.World` headless and windowed over
-  `worlds/debug/gallery-root.puck`, so the lead runs it; a lane asks for the
+  `worlds/gallery/gallery.puck`, so the lead runs it; a lane asks for the
   run, or passes an enumeration file the lead recorded and handed it.
 - **A fix that changes observable behavior is never incidental.** Exception
   types, return values, accepted inputs and formatted output are their own

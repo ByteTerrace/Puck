@@ -224,7 +224,7 @@ the gallery's walking order. [guide.puck](guide.puck) lowers each display's
 title and what it shows (shapes.puck's `galleryDisplays`), in walking order,
 into the Text row `guideExhibits`, with keys `<ordinal>-title` and
 `<ordinal>-note`. The exhibit on the display's turntable is named on its own
-screen ([shapes.md](shapes.md#the-displays)). A new display needs nothing here;
+screen ([shapes.md](../gallery/shapes.md#the-displays)). A new display needs nothing here;
 `gallery.go <exhibit>` stands her at the exhibit's display.
 
 The guest asks for Observe over that row and uses `ReadStateText` to assemble
@@ -353,7 +353,7 @@ in [machine-debugger.puck](machine-debugger.puck), and `body` starts at the
 first. The RAM ranges are hardware ranges, replaceable at runtime. Stand the
 body in front of its device with `body.pose spawn:<id> <body>` from the host
 (the spawn points are devices.puck's, placed from the device positions in
-[gallery/layout.puck](gallery/layout.puck), so they move with the devices);
+[gallery/layout.puck](../gallery/building/layout.puck), so they move with the devices);
 the guest never teleports it. Its Drive handle engages that body with the
 screen under ordinary reach, Control and application rules, then sends the
 same channels a player uses.

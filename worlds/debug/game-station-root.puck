@@ -8,9 +8,9 @@ schema: "puck.world.definition.v1"
 basis: "stage"
 documentId: "game-station"
 
-import "set-controls"
+import "../gallery/set-controls"
 import "../standard/skies"
-import "game-stations"
+import "../gallery/game-stations"
 
 metadata {
   title: "Game station"

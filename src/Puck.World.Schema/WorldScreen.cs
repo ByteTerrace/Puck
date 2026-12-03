@@ -613,6 +613,10 @@ public enum WorldScreenCarryFace : byte {
 /// a camera does; one shows it at display white whatever the exposure, so the display reads the same by day and by
 /// night. The light the picture casts follows the same share, so it keeps its proportion to the picture. Absent is zero.
 /// A screen whose source is a window onto another world ignores it. Omitted from the wire when null.</param>
+/// <param name="Name">The screen's stable name, unique among the document's screens (<see cref="IsName"/>), or
+/// <see langword="null"/> for an unnamed screen. A grant names a screen by it (<c>screen:&lt;name&gt;</c>), which holds
+/// whatever <see cref="Index"/> a composition gives the screen, so a module that declares screens can hand its
+/// importers the subjects their visitors need. Omitted from the wire when null.</param>
 public sealed record WorldScreen(
     int Index,
     DocumentVector3 Origin,
@@ -635,8 +639,24 @@ public sealed record WorldScreen(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PresentationFrame = null,
     [property: DocumentName(WorldNameKind.Placement, WorldNameRole.Names)]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Parent = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Adaptation = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Adaptation = null,
+    [property: DocumentName(WorldNameKind.Screen, WorldNameRole.Declares)]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Name = null
 ) {
+    /// <summary>Determines whether a text is a legal screen name: not blank, free of whitespace and of the
+    /// <c>:</c> a subject token separates on, and not a non-negative integer, which a <c>screen:</c> subject reads as an
+    /// index.</summary>
+    /// <param name="text">The candidate name.</param>
+    /// <returns><see langword="true"/> when <paramref name="text"/> can name a screen.</returns>
+    public static bool IsName(ReadOnlySpan<char> text) {
+        if (text.IsEmpty) { return false; }
+        var digits = true;
+        foreach (var character in text) {
+            if (char.IsWhiteSpace(c: character) || (character == ':')) { return false; }
+            digits &= char.IsAsciiDigit(c: character);
+        }
+        return !digits;
+    }
     /// <summary>Returns the screen a list declares at an index.</summary>
     /// <param name="screens">The declared screens.</param>
     /// <param name="index">The screen's index; a negative index names none.</param>
@@ -645,6 +665,17 @@ public sealed record WorldScreen(
         if (index < 0) { return null; }
         for (var position = 0; (position < screens.Count); position++) {
             if (screens[position].Index == index) { return screens[position]; }
+        }
+        return null;
+    }
+    /// <summary>Returns the screen a list declares under a name (<see cref="Name"/>, compared ordinally); a null row,
+    /// which an unvalidated document can hold, names none.</summary>
+    /// <param name="screens">The declared screens.</param>
+    /// <param name="name">The screen's name.</param>
+    /// <returns>The first screen carrying the name, or <see langword="null"/> when none does.</returns>
+    public static WorldScreen? Find(IReadOnlyList<WorldScreen?> screens, string name) {
+        for (var position = 0; (position < screens.Count); position++) {
+            if (string.Equals(a: screens[position]?.Name, b: name, comparisonType: StringComparison.Ordinal)) { return screens[position]; }
         }
         return null;
     }

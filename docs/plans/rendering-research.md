@@ -2974,7 +2974,7 @@ masked.**
   record in `CreationDocument.cs`, the mask in `src/Puck.SignedDistance`
   (the builder, validation and both interpreters), the kernel's arm, and
   the lake's mask in `worlds/standard/terrain.puck`,
-  `worlds/debug/valley.puck` and `worlds/debug/shapes.puck`.
+  `worlds/debug/valley.puck` and `worlds/gallery/shapes.puck`.
 - *Needs.* Nothing. Step B's kernel agreement on both backends is a
   request to the lead.
 - *Model.* Opus `specialist`. The mask's instruction gets an adversarial

@@ -1,4 +1,5 @@
 using Puck.Maths;
+using Puck.Networking;
 using Puck.Physics;
 using Puck.World.Protocol;
 
@@ -43,7 +44,8 @@ public enum WorldEventFamily : byte {
 /// family (region, seat).</param>
 /// <param name="A">The wire payload's first lane (a body/seat index, or an encoded route target).</param>
 /// <param name="B">The wire payload's second lane (a region ordinal, or an encoded route target); zero when unused.</param>
-public readonly record struct WorldEventEdge(WorldEventFamily Family, GrantSubject GateA, GrantSubject? GateB, long A, long B);
+[WireRecord]
+public readonly partial record struct WorldEventEdge([WireSent] WorldEventFamily Family, [WireSent] GrantSubject GateA, [WireSent] GrantSubject? GateB, [WireSent] long A, [WireSent] long B);
 /// <summary>
 /// Computes the world-scoped event families once per tick — collision pairs, region enter/exit, seat
 /// join/leave, route/engagement transitions, and federation link established/dropped — as a flat, pinned-order edge
@@ -265,6 +267,8 @@ public sealed class WorldEventFeed {
     /// <summary>Returns the absolute overlap-pair storage ceiling for a population capacity.</summary>
     internal static int MaximumTrackedPairsForCapacity(int capacity) =>
         checked(((capacity * WorldCollisionEvents.MaximumPairsPerBody) / 2));
+    /// <summary>The most overlapping pairs a feed over the largest population tracks: the cap its checkpoint admits.</summary>
+    public const int MaximumTrackedPairs = ((WorldBodiesLimits.IndexLimit * WorldCollisionEvents.MaximumPairsPerBody) / 2);
     /// <summary>Preflights a checkpoint without changing this feed.</summary>
     internal void ValidateCheckpoint(WorldEventFeedCheckpoint checkpoint) {
         ArgumentNullException.ThrowIfNull(argument: checkpoint);

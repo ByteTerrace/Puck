@@ -11,8 +11,8 @@ World. Every edit lands in the running World through the loops
 
 1. The owner names what reads wrong at a viewpoint.
 2. The lead edits the `.puck` source in the main checkout: the gallery module
-   (`worlds/debug/gallery/`), the kit (`worlds/standard/architecture.puck`)
-   or the exhibits (`worlds/debug/shapes.puck`).
+   (`worlds/gallery/building/`), the kit (`worlds/standard/architecture.puck`)
+   or the exhibits (`worlds/gallery/shapes.puck`).
 3. `world.watch on` reloads the saved source 150 ms after the save
    (`WorldViewGraphHost.WatchDebounceMilliseconds`). The World runs the main
    checkout's sources, so a saved edit shows in that same window.
@@ -46,7 +46,7 @@ relit.
   runs during a pair session; running lanes keep to code and headless work.
   GPU admission waits are the largest avoidable delay.
 - **A warm World, booted once.** The lead boots the gallery root
-  (`worlds/debug/gallery-root.puck`, or the debug world when the view out
+  (`worlds/gallery/gallery.puck`, or the debug world when the view out
   matters) on the slice's commit before the session, lets it bake and settle,
   and keeps that one World for the whole session. A restart is a bake and a
   settle; an edit is not. When a merged change needs a restart (engine code,

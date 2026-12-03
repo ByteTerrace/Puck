@@ -159,7 +159,7 @@ implements (NROM, MMC1 or MMC3). `test-card.agb` is the Advanced
 Gaming Brick's second cartridge: eight colour bars drifting one pixel a frame,
 so a picture that stops drifting is a machine that stopped. The `dmg` folder
 holds `tetromino.dmg`, the game in four shades, and `test-card.dmg`, four shade
-bars drifting the same way (`machine.swap humble-gaming-brick test-card`). The deck's two cartridges in `cartridges/deck/` are built by
+bars drifting the same way (`machine.swap humble-gaming-brick test-card`). The deck's two cartridges in the gallery package's `cartridges/deck/` are built by
 `puck cartridges deck` rather than compiled from a source:
 `colour-bars.deck` shows eight bars that A, B and select tint and start turns
 grey, and `moving-sprite.deck` bounces a ball the d-pad steers
@@ -178,7 +178,7 @@ Every line runs at the console; `<instance>` is a name from the table.
 | Reset a device on its current content | `machine.operation <instance> <generation> machine.reset {"schema":"puck.<engine>.machine-reset.v1"}` |
 | Eject the content, leaving the device on with nothing in it | `machine.operation <instance> <generation> content.eject {"schema":"puck.<engine>.content-eject.v1"}`; `machine.swap` puts one back |
 | Change a brick's revision live | `machine.operation <instance> <generation> device.model {"schema":"puck.gaming-brick.device-model-set.v1","model":"sgb"}` |
-| Stand at a device, facing it | `body.pose spawn:<id>`, with the spawn point from the first table (the devices stand where [gallery/layout.puck](gallery/layout.puck)'s `brickAt`, `advancedAt` and `deckAt` put them, and the spawn points at its `brickPlayAt`, `advancedPlayAt` and `deckPlayAt`) |
+| Stand at a device, facing it | `body.pose spawn:<id>`, with the spawn point from the first table (the devices stand where [gallery/layout.puck](../gallery/building/layout.puck)'s `brickAt`, `advancedAt` and `deckAt` put them, and the spawn points at its `brickPlayAt`, `advancedPlayAt` and `deckPlayAt`) |
 | Engage it (within 3 m at full size, 0.75 m at a quarter), playing it with the Moth's controls | the context button: E, or RB on a pad (`player.signal keyboard.e press`, then `release`); or `body.engage <screen>` |
 | Leave it | the context button again; or `body.disengage` |
 | Detach the screen while the machine keeps running, then show it again | `screen.eject <screen>`, then `screen.source <screen> row` |
@@ -217,7 +217,7 @@ fade back in around it. The device's pad does not play the context button, so it
 reaches the machine.
 
 Out of her suit and at her full size, the Moth picks the Humble Gaming Brick up
-to play it ([moth-pilot.md](avatars/moth/body.md#hold-the-handheld)). While she
+to play it ([moth-pilot.md](../gallery/avatars/moth/body.md#hold-the-handheld)). While she
 is engaged on screen 0, the `brick-pick-up` rule (it reads the engagement as
 `engaged(each, 0)`) sets her `pilotHold` cell: her arms bring the brick up to
 her eyes, the brick's placement shows nothing on its machined rest (its

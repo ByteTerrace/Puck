@@ -115,10 +115,10 @@ The authored ability, `climbAction` in `worlds/standard/player/actions.puck`: th
 degrees), the `stamina` register, the `winded` lock an emptied wheel sets until it has refilled, the leap on the jump
 channel, letting go on the context button with the `climbRest` timer, the mantle and the corner. `staminaRestore()` is
 the restore an avatar's ground and fall rows author, and `staminaGauge()` the wheel on screen. Every number is a
-template parameter; the Moth's import (`worlds/debug/avatars/moth/contract.puck`) takes the defaults. Her rig raises her
+template parameter; the Moth's import (`worlds/gallery/avatars/moth/contract.puck`) takes the defaults. Her rig raises her
 arms to the wall and plants palms and toes in turn on the `climb` driver's cycle: a hand and the opposite foot hold
 together, the foot an eighth of a cycle behind its hand (`cling` and `climb` drivers, the `hand-*` and `toe-*`
-effectors in `worlds/debug/avatars/moth/suits.puck`).
+effectors in `worlds/gallery/avatars/moth/suits.puck`).
 
 The controls follow from the mechanisms, with no rule of their own. The row faces her into the wall and owns her
 heading there, and the chase camera's `faceFrame: Body` reads her stick in her own frame while she holds a face, so
@@ -178,7 +178,7 @@ walls are window bays, which are not holdable; the plain stretches are the south
 and the west wall.
 
 The gallery's climbing wall is the climb built for it: one face from the nave's floor to the ceiling, in the middle
-of the nave's east end wall ([gallery.md](../../worlds/debug/gallery.md#the-climbing-wall)). Only its face is
+of the nave's east end wall ([gallery.md](../../worlds/gallery/README.md#the-climbing-wall)). Only its face is
 holdable, a flat backing under drawn plates and holds, so the climb tracks one plane and stops at the face's edges
 and under the ceiling, where she hangs until she lets go. The climbing lab's copy of the wall stops at a ledge the
 height of level 3, deep enough to set her down whole, so the climb's mantle is proved there

@@ -623,7 +623,7 @@ work and its order are [S9](../plans/state-and-language.md#s9--the-authoring-con
 A keyed scalar's key may hold keys of its own on another clock, so one value
 follows as many clocks as its keys nest. Exposure by altitude is keys on the
 viewer's height whose ground keys hold the day's keys
-([gallery/gallery.puck](../../worlds/debug/gallery/gallery.puck)). Each axis is an authored
+([exposure.puck](../../worlds/gallery/exposure.puck)). Each axis is an authored
 `timeline.clocks` row (a tick, a state row, the viewer's distance from a point
 or along an axis), so a new axis is never engine work.
 

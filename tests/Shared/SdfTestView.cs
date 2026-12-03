@@ -156,7 +156,7 @@ internal sealed class SdfTestView : IDisposable {
                 return ((standing >= SdfWorldPackage.ConvergedRenders) && !Residency.MeshIrradiance.Settling);
             },
             building: () => (Residency.MeshIrradiance.Settling && Residency.MeshIrradiance.HostWorking),
-            reason: () => $"The view never stood {SdfWorldPackage.ConvergedRenders} frames in a row within {StandFrames} frames: {Residency.MeshIrradiance.Describe()}"
+            reason: () => $"The view never stood {SdfWorldPackage.ConvergedRenders} frames in a row within {StandFrames} frames: {Residency.MeshIrradiance.Describe()} | {Residency.Tables?.MeshStore.Describe()} |{Residency.Tables?.GpuWork.Describe()}"
         );
     }
 }

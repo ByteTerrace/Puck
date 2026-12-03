@@ -19,10 +19,10 @@ basis: "stage"
 documentId: "lab-light"
 
 import "light-noon"
-// The debug world's air: a clear day's density thinning with height, scattering the sun forward.
-import "../air"
+// The gallery set's air: a clear day's density thinning with height, scattering the sun forward.
+import "../../gallery/air"
 import "lab-standard"
-import "../gallery/look"
+import "../../gallery/building/look"
 import "../../standard/bounds"
 import "../../standard/architecture"
 import "../../standard/displays"

@@ -1,0 +1,31 @@
+// The gallery's own worlds' choice of who plays them and how, under which sky: every gallery root (gallery.puck and its
+// variants) imports this beside the set (set.puck, its basis), its world-level rows (gallery-world.puck) and the
+// building's libraries. Another world that stands the gallery imports the documents it chooses itself, as the official
+// world does (../official/official.puck). It holds imports alone, so it is a document fragment that composes what it
+// imports.
+//
+//   noclip ahead of the Moth's player, so its kit selector reads before her suits' (the standard's noclip.puck)
+//   the Moth, who seats every local player (player.puck)
+//   the day with the clocks it reads, and the moon's frame (day-alone.puck, moon-frame.puck)
+//   the set's controls and the inspection lever's exposure (set-controls.puck, exposure.puck)
+//   the place guide, every player's hand torch, switched by 6, and a body's size register, which the building's size
+//   field writes (the standard's place.puck, flashlight.puck and size.puck)
+
+import "../standard/noclip"
+import "player"
+import "day-alone"
+import "moon-frame"
+import "set-controls"
+import "exposure"
+import "../standard/place"
+import "../standard/flashlight"
+import "../standard/size"
+
+// What a root that imports this fragment names of the documents above, re-exported because an import hands on only
+// what the imported document itself exports: the screens' material, the day's clocks and lever, the place carrier and
+// the torch's looks.
+exports {
+  bindings [crt]
+  reads [day, pair, altitude, place, `flashlight-none`, `flashlight-lit`, flashlight]
+  actions [day]
+}

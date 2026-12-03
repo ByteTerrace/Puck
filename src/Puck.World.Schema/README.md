@@ -438,7 +438,7 @@ the seat's channels and the three `$board:` seat operands above
 (`engaged`, `pointer`, `side`), the pointer meeting the plane `surface` metres
 above the topology origin, all in fixed point from the document, the seat's
 application set, its body and its ray (`WorldTabletopFrame`). A game station's
-holodeck chess is the worked game ([`game-station.md`](../../worlds/debug/game-station.md)). The shipped
+holodeck chess is the worked game ([`game-station.md`](../../worlds/gallery/game-station.md)). The shipped
 `body.carry` facet (`WorldCarry`) is a
 separate primitive: it picks up a rigid body, never a placement or board. The
 bridge from rigid bodies to this row is authored, not built
@@ -1038,7 +1038,7 @@ from the console.
 **Bindings compose in layers.** A seat's effective binding document is the
 world's `bindingOverlays` rows in order (a `basis` chain supplies earlier rows
 and an import refines or appends them—the debug world's Moth basis,
-`worlds/debug/avatars/moth/suits.puck`, carries the movement document, and the
+`worlds/gallery/avatars/moth/suits.puck`, carries the movement document, and the
 `worlds/debug/controls.puck` the debug world imports adds the binding bar and the play wheel;
 the engine itself ships none, and a world authoring none binds nothing), then the seat's owned identity
 world's `bindingOverlays`, then live session rebinds—merged by
@@ -2850,7 +2850,7 @@ the largest live body—refused by name otherwise) carrying each body's live
 scale multiplier: absent (the default) leaves every body's
 `Server.WorldBody.Scale` at `1` forever, at no per-tick cost. The register's
 `initial` is the size a body is born at, and the envelope is the only place the
-range is authored (`worlds/debug/size.puck` declares `size`, a tenth to one).
+range is authored (`worlds/standard/size.puck` declares `size`, a tenth to one).
 
 The register is the body's own state, so a body's size goes where the body
 goes. A rule's `setBodyState` writes it; a crossing through a portal pair of

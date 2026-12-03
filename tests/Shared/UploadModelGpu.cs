@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using Puck.Abstractions.Gpu;
+using static Puck.Testing.FakeGpuDevice;
 
 namespace Puck.Testing;
 
@@ -29,8 +30,7 @@ internal sealed class UploadModelGpu :
     IGpuBindings,
     IGpuShaderModuleFactory,
     IGpuBufferFactory,
-    IGpuQueueSubmitter,
-    IGpuCommandPoolFactory {
+    IGpuQueueSubmitter {
     /// <summary>The first bytecode byte that marks the region-copy kernel.</summary>
     public const byte RegionCopyBytecode = 0xF7;
 
@@ -63,7 +63,6 @@ internal sealed class UploadModelGpu :
     /// <summary>Gets the pipeline the most recent bind selected.</summary>
     public string BoundPipelineName => m_pipelineNames[m_boundPipeline];
 
-    private long m_nextHandle = 0x1000;
 
     /// <summary>Initializes a new instance of the <see cref="UploadModelGpu"/> class.</summary>
     /// <param name="clock">The clock the device hands its background work (<see cref="IGpuDeviceContext.Time"/>), which a
@@ -73,7 +72,7 @@ internal sealed class UploadModelGpu :
         Services = new GpuDeviceServices {
             Bindings = this,
             BufferFactory = this,
-            CommandPoolFactory = this,
+            CommandPoolFactory = m_inner.Services.CommandPoolFactory,
             ImageFactory = m_inner.Services.ImageFactory,
             PipelineFactory = this,
             Retirement = new GpuDeviceRetirement(),
@@ -225,26 +224,13 @@ internal sealed class UploadModelGpu :
     }
     public void WaitIdle() { }
 
-    // A pipeline created from groups carries a set layout per group ordinal, as a backend's does.
-    private Handles PipelineOf(GpuPipelineLayoutDescription? layout) {
-        var groups = new nint[((layout is { Groups.Count: > 0 })
-            ? (layout.Groups.Max(selector: static group => ((int)group.Ordinal)) + 1)
-            : 0)];
-
-        for (var index = 0; (index < groups.Length); index++) {
-            groups[index] = NextHandle();
-        }
-
-        return new Handles(handle: NextHandle(), layout: NextHandle(), setLayout: NextHandle(), groups: groups);
-    }
-
     IGpuComputePipeline IGpuPipelineFactory.Create(IGpuShaderModule computeShaderModule, GpuComputePipelineDescription description, in GpuObjectName name) {
         // A held gate is a driver compiling on a cold cache: the creation waits in the build's pool thread until the
         // harness opens it, so the frames produced meanwhile are the ones a slow build leaves to the installed graph.
         if ((ComputePipelineGate is { } gate) && string.Equals(a: description.Name, b: ComputePipelineGateName, comparisonType: StringComparison.Ordinal)) {
             _ = gate.Wait(timeout: TimeSpan.FromSeconds(value: 60));
         }
-        var pipeline = PipelineOf(layout: description.Layout);
+        var pipeline = m_inner.Services.PipelineFactory.Create(computeShaderModule: computeShaderModule, description: description, name: name);
 
         m_pipelineNames[pipeline.Handle] = description.Name;
 
@@ -258,7 +244,7 @@ internal sealed class UploadModelGpu :
         return pipeline;
     }
     IGpuShaderModule IGpuShaderModuleFactory.Create(GpuShaderStage stage, ReadOnlyMemory<byte> bytecode) {
-        var module = new Handles(handle: NextHandle(), layout: 0, setLayout: 0);
+        var module = m_inner.Services.ShaderModuleFactory.Create(bytecode: bytecode, stage: stage);
 
         if (
             !bytecode.IsEmpty &&
@@ -296,7 +282,7 @@ internal sealed class UploadModelGpu :
     IGpuStorageBuffer IGpuBufferFactory.CreateHostVisible(ReadOnlySpan<byte> data, GpuBufferUsage usage, in GpuObjectName name) => throw new NotSupportedException();
     IGpuReadbackBuffer IGpuBufferFactory.CreateReadback(ulong sizeBytes, in GpuObjectName name) => Buffer(hostVisible: true, sizeBytes: sizeBytes);
     IGpuPipeline IGpuPipelineFactory.Create(IGpuRenderPass renderPass, IGpuShaderModule vertexShaderModule, IGpuShaderModule? fragmentShaderModule, GpuGraphicsPipelineDescription description, in GpuObjectName name) =>
-        PipelineOf(layout: description.Layout);
+        m_inner.Services.PipelineFactory.Create(description: description, fragmentShaderModule: fragmentShaderModule, name: name, renderPass: renderPass, vertexShaderModule: vertexShaderModule);
 
     /// <summary>Gets or sets the modeled device's constant-buffer view limit.</summary>
     public ulong MaxConstantBufferBytes { get; set; } = GpuDeviceCapabilities.DirectXConstantBufferBytes;
@@ -305,7 +291,8 @@ internal sealed class UploadModelGpu :
 
     long IGpuBindings.HeapReleaseRevision => m_inner.Services.Bindings.HeapReleaseRevision;
 
-    nint IGpuBindings.AllocateSet(nint poolHandle, nint descriptorSetLayoutHandle, in GpuObjectName name) => NextHandle();
+    nint IGpuBindings.AllocateSet(nint poolHandle, nint descriptorSetLayoutHandle, in GpuObjectName name) =>
+        m_inner.Services.Bindings.AllocateSet(descriptorSetLayoutHandle: descriptorSetLayoutHandle, name: name, poolHandle: poolHandle);
     bool IGpuBindings.CanAdmit(string owner, IReadOnlyList<GpuDescriptorPoolSizes> pools, out string refusal) => m_inner.Services.Bindings.CanAdmit(owner: owner, pools: pools, refusal: out refusal);
     nint IGpuBindings.CreatePool(in GpuDescriptorPoolSizes sizes, in GpuObjectName name) => m_inner.Services.Bindings.CreatePool(name: name, sizes: sizes);
     nint IGpuBindings.CreateSampler(GpuSamplerFilter filter) => m_inner.Services.Bindings.CreateSampler(filter: filter);
@@ -463,7 +450,6 @@ internal sealed class UploadModelGpu :
 
         return buffer;
     }
-    private nint NextHandle() => ((nint)Interlocked.Increment(location: ref m_nextHandle));
     private MemoryBuffer Single(bool hostVisible, ulong sizeBytes, string? part = null) => m_buffers.Values.Single(predicate: buffer =>
         (!buffer.Uniform &&
         (buffer.HostVisible == hostVisible) &&
@@ -494,27 +480,6 @@ internal sealed class UploadModelGpu :
     }
     void IGpuQueueSubmitter.BeginBatch() => m_inner.Services.QueueSubmitter.BeginBatch();
     void IGpuQueueSubmitter.FlushBatch() => m_inner.Services.QueueSubmitter.FlushBatch();
-    IGpuCommandPool IGpuCommandPoolFactory.Create(in GpuObjectName name) => new CommandPool(
-        handle: NextHandle(),
-        inner: m_inner.Services.CommandPoolFactory.Create(name: name)
-    );
-
-    // A command pool of the wrapped device with a command buffer handle of its own, so the model tells a submission's
-    // command buffers apart.
-    private sealed class CommandPool(nint handle, IGpuCommandPool inner) : IGpuCommandPool {
-        public nint CommandBufferHandle => handle;
-
-        public void Dispose() => inner.Dispose();
-    }
-    // A shader module or a compute or graphics pipeline: its own handle, plus the layout handles a pipeline carries.
-    private sealed class Handles(nint handle, nint layout, nint setLayout, nint[]? groups = null) : IGpuComputePipeline, IGpuPipeline, IGpuShaderModule {
-        public nint DescriptorSetLayoutHandle => setLayout;
-        public IReadOnlyList<nint> GroupLayoutHandles => (groups ?? []);
-        public nint Handle => handle;
-        public nint LayoutHandle => layout;
-
-        public void Dispose() { }
-    }
     private sealed class MemoryBuffer(nint handle, bool hostVisible, bool aperture, ConcurrentDictionary<nint, MemoryBuffer> owner, ulong sizeBytes, bool uniform, string? part) : IGpuStorageBuffer, IGpuReadbackBuffer {
         public bool Aperture => aperture;
         public nint BufferHandle => handle;

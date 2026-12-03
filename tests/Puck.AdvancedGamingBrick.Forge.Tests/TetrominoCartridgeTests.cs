@@ -13,7 +13,7 @@ namespace Puck.AdvancedGamingBrick.Forge.Tests;
 /// </summary>
 public sealed class TetrominoCartridgeFixture {
     public TetrominoCartridgeFixture() {
-        Document = Puck.GamingBricks.Transpiler.CartridgeSource.Read(sourcePath: RepositoryPaths.Resolve(relativePath: "worlds/debug/cartridges/cgb/tetromino.cgb.puck"));
+        Document = Puck.GamingBricks.Transpiler.CartridgeSource.Read(sourcePath: Puck.Testing.CommittedCartridges.Find(fileName: "tetromino.cgb.puck"));
         Result = new HgbCartridgeCompiler().Compile(document: Document);
 
         using var machine = Boot(label: "tetromino-fixture");

@@ -98,6 +98,14 @@ public sealed class WireSentAttribute : Attribute {
     /// <summary>Gets a collection's exact element count, written with no count before it: the elements present, then
     /// default elements up to the count. The writer throws on a longer collection.</summary>
     public int Count { get; init; }
+    /// <summary>Gets the cap of every string the member holds in its elements, its tuples and its dictionary pairs,
+    /// which cannot carry a declaration of their own.</summary>
+    public int StringCap { get; init; }
+    /// <summary>Gets the cap of every collection the member holds in its elements, its tuples and its dictionary
+    /// pairs.</summary>
+    public int ElementCap { get; init; }
+    /// <summary>Gets how the member's strings, its own and those it holds, encode their characters.</summary>
+    public WireText Text { get; init; }
     /// <summary>Gets a value indicating whether the member travels under the delta mask bit of the member declared
     /// before it.</summary>
     public bool SharesMask { get; init; }
@@ -146,6 +154,14 @@ public enum WirePresentation : byte {
     /// <summary>Each fixed-point lane is sent as a single-precision float: a relative error of at most 2^-24 of the
     /// lane's magnitude, presentation only.</summary>
     Single,
+}
+/// <summary>How a string member's characters are encoded.</summary>
+public enum WireText : byte {
+    /// <summary>UTF-8 behind a 16-bit byte length.</summary>
+    Utf8,
+    /// <summary>The UTF-16 code units behind a 32-bit byte length, for text that may hold an isolated surrogate, which
+    /// UTF-8 cannot carry.</summary>
+    Utf16,
 }
 /// <summary>Bounds a member's value by a predicate: the writer throws on a value it refuses, and the reader refuses one
 /// after reading or reconstructing it.</summary>
@@ -197,6 +213,9 @@ public sealed class WireLeafAttribute : Attribute {
     public Type Codec { get; }
     /// <summary>Gets the type that declares the reader when it is not <see cref="Codec"/>.</summary>
     public Type? ReadCodec { get; init; }
+    /// <summary>Gets a value indicating whether a member's leaf names the form of each element the member's collection
+    /// holds rather than of the member's own value.</summary>
+    public bool Elements { get; init; }
     /// <summary>Gets the writer's name.</summary>
     public string Write { get; }
     /// <summary>Gets the reader's name.</summary>
@@ -213,8 +232,34 @@ public sealed class WireLeafAttribute : Attribute {
 public sealed class WireShapeAttribute(Type type) : Attribute {
     /// <summary>Gets the positional record type.</summary>
     public Type Type { get; } = type;
-    /// <summary>Gets the cap of every string and collection member of the shape, which its declaration cannot carry.</summary>
+    /// <summary>Gets the cap of every string and collection member of the shape, which its declaration cannot carry,
+    /// unless a <see cref="WireShapeMemberAttribute"/> states the member's own.</summary>
     public int Cap { get; init; }
+    /// <summary>Gets the type that declares <see cref="Check"/>.</summary>
+    public Type? CheckHost { get; init; }
+    /// <summary>Gets the name of a static method of <see cref="CheckHost"/>, taking the <see cref="WireReader"/> by
+    /// reference and the read value by <see langword="in"/>, that refuses what is consistent only across members. A
+    /// reader calls it on every value of the shape it reads.</summary>
+    public string? Check { get; init; }
+}
+/// <summary>States the caps and text form of one member of a <see cref="WireShapeAttribute"/> type, which the member's
+/// own declaration, in another assembly, cannot carry.</summary>
+/// <param name="type">The shape type.</param>
+/// <param name="member">The member's name.</param>
+[AttributeUsage(validOn: AttributeTargets.Assembly, AllowMultiple = true, Inherited = false)]
+public sealed class WireShapeMemberAttribute(Type type, string member) : Attribute {
+    /// <summary>Gets the shape type.</summary>
+    public Type Type { get; } = type;
+    /// <summary>Gets the member's name.</summary>
+    public string Member { get; } = member;
+    /// <summary>Gets the member's cap, as <see cref="WireSentAttribute.Cap"/> states it.</summary>
+    public int Cap { get; init; }
+    /// <summary>Gets the cap of the strings the member holds, as <see cref="WireSentAttribute.StringCap"/> states it.</summary>
+    public int StringCap { get; init; }
+    /// <summary>Gets the cap of the collections the member holds, as <see cref="WireSentAttribute.ElementCap"/> states it.</summary>
+    public int ElementCap { get; init; }
+    /// <summary>Gets how the member's strings encode their characters.</summary>
+    public WireText Text { get; init; }
 }
 /// <summary>Gives a case of a closed union its tag. A union is an abstract <see cref="WireRecordAttribute"/> record
 /// whose cases are the record types nested in it that derive from it; each case is itself a wire record and carries a
@@ -257,6 +302,80 @@ public static class WireRecordSupport {
         }
         return true;
     }
+    /// <summary>Returns whether two spans hold equal elements, compared by the given comparison: the form for elements
+    /// whose own equality does not compare what they hold (collections, records holding collections).</summary>
+    /// <typeparam name="T">The element type.</typeparam>
+    /// <param name="left">The first span.</param>
+    /// <param name="right">The second span.</param>
+    /// <param name="same">The comparison of two elements.</param>
+    /// <returns><see langword="true"/> when the spans have one length and pairwise equal elements.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="same"/> is <see langword="null"/>.</exception>
+    public static bool Same<T>(ReadOnlySpan<T> left, ReadOnlySpan<T> right, Func<T, T, bool> same) {
+        ArgumentNullException.ThrowIfNull(argument: same);
+        if (left.Length != right.Length) { return false; }
+        for (var index = 0; (index < left.Length); index++) {
+            if (!same(arg1: left[index], arg2: right[index])) { return false; }
+        }
+        return true;
+    }
+    /// <summary>Returns whether two lists hold equal elements, compared by the given comparison; a
+    /// <see langword="null"/> list holds none.</summary>
+    /// <typeparam name="T">The element type.</typeparam>
+    /// <param name="left">The first list, or <see langword="null"/>.</param>
+    /// <param name="right">The second list, or <see langword="null"/>.</param>
+    /// <param name="same">The comparison of two elements.</param>
+    /// <returns><see langword="true"/> when the lists have one count and pairwise equal elements.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="same"/> is <see langword="null"/>.</exception>
+    public static bool Same<T>(IReadOnlyList<T>? left, IReadOnlyList<T>? right, Func<T, T, bool> same) {
+        ArgumentNullException.ThrowIfNull(argument: same);
+        if (ReferenceEquals(objA: left, objB: right)) { return true; }
+
+        var count = (left?.Count ?? 0);
+
+        if (count != (right?.Count ?? 0)) { return false; }
+        for (var index = 0; (index < count); index++) {
+            if (!same(arg1: left![index], arg2: right![index])) { return false; }
+        }
+        return true;
+    }
+    /// <summary>Returns whether two dictionaries hold the same keys with equal values; a <see langword="null"/>
+    /// dictionary holds none.</summary>
+    /// <typeparam name="TKey">The key type.</typeparam>
+    /// <typeparam name="TValue">The value type.</typeparam>
+    /// <param name="left">The first dictionary, or <see langword="null"/>.</param>
+    /// <param name="right">The second dictionary, or <see langword="null"/>.</param>
+    /// <param name="same">The comparison of two values, or <see langword="null"/> for their type's default equality.</param>
+    /// <returns><see langword="true"/> when both hold one key set and every key's values are equal.</returns>
+    public static bool Same<TKey, TValue>(IReadOnlyDictionary<TKey, TValue>? left, IReadOnlyDictionary<TKey, TValue>? right, Func<TValue, TValue, bool>? same = null) {
+        if (ReferenceEquals(objA: left, objB: right)) { return true; }
+        if ((left?.Count ?? 0) != (right?.Count ?? 0)) { return false; }
+        if (left is null) { return true; }
+        foreach (var pair in left) {
+            if (!right!.TryGetValue(key: pair.Key, value: out var other)) { return false; }
+            if (!((same is null) ? EqualityComparer<TValue>.Default.Equals(x: pair.Value, y: other) : same(arg1: pair.Value, arg2: other))) { return false; }
+        }
+        return true;
+    }
+    /// <summary>Returns a dictionary's keys in ascending order: the order its wire form writes its pairs in.</summary>
+    /// <typeparam name="TKey">The key type.</typeparam>
+    /// <typeparam name="TValue">The value type.</typeparam>
+    /// <param name="map">The dictionary, or <see langword="null"/> for none.</param>
+    /// <param name="comparer">The key order.</param>
+    /// <returns>The keys, sorted.</returns>
+    public static TKey[] SortedKeys<TKey, TValue>(IReadOnlyDictionary<TKey, TValue>? map, IComparer<TKey> comparer) {
+        if ((map is null) || (map.Count == 0)) { return []; }
+
+        var keys = new TKey[map.Count];
+        var index = 0;
+
+        foreach (var key in map.Keys) { keys[index++] = key; }
+        Array.Sort(array: keys, comparer: comparer);
+        return keys;
+    }
+    /// <summary>Returns the bytes <see cref="WireWriter.WriteUtf16String"/> writes for a string.</summary>
+    /// <param name="value">The string; <see langword="null"/> takes what an empty string takes.</param>
+    /// <returns>The byte count.</returns>
+    public static int Utf16StringSize(string? value) => (sizeof(int) + ((value?.Length ?? 0) * sizeof(char)));
     /// <summary>Returns the digest of what a writer holds: <see cref="ProbeHash.Compute(ReadOnlySpan{byte})"/> over its
     /// written bytes, the one digest a record's encoding is folded by.</summary>
     /// <param name="writer">The writer.</param>

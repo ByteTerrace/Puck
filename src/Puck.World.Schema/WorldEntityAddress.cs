@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Puck.Networking;
 
 namespace Puck.World.Protocol;
 
@@ -13,7 +14,13 @@ namespace Puck.World.Protocol;
 /// cannot verify such a hop never lands it. The mark is part of the identity, so an address stripped of it names a
 /// different entity, of which the minting authority holds no title.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public readonly record struct WorldEntityAddress(string Authority, int Index, int Generation, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Titled = false) {
+[WireRecord]
+public readonly partial record struct WorldEntityAddress(
+    [WireSent(Cap = WireLimits.MaxStringBytes), WireCheck(typeof(WireRecordSupport), nameof(WireRecordSupport.IsNonEmpty))] string Authority,
+    [WireSent] int Index,
+    [WireSent] int Generation,
+    [WireSent][property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Titled = false
+) {
     /// <inheritdoc/>
     public override string ToString() => (Titled
         ? $"{Authority}/{Index}:{Generation}:titled"

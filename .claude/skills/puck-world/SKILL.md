@@ -65,8 +65,19 @@ a headless remote authority this way.
 
 ## The live world and where proof runs
 
-**One live world.** The debug world, the package `worlds/debug/` (entry
-`debug.puck`, basis `stage`), is the only live world. Its painting wing
+**The packages.** The official world, `worlds/official/` (entry
+`official.puck`), is the world the release builds and hosts: it stands alone
+on the gallery's set and composes the gallery's modules by import
+(`building/root.puck`'s `galleryStand`), declares its authority namespace,
+seats one to four local players in split screen, sums its own body capacity and
+admits networked visitors. The gallery package (`worlds/gallery/`: the
+building's modules under `building/`, its set, day, Moth and cartridges) is a
+module any world imports and changes. A world never bases on another world: it
+composes the modules and makes its own world-level choices (namespace, seats,
+bodies, admission, sky, metadata), and a piece it cannot reach is a missing
+module export. Only a variant or test of one world bases on it
+(`time-field-tests.puck` and `gallery-tests.puck` on `gallery.puck`). The debug world, the package `worlds/debug/` (entry
+`debug.puck`, basis `stage`), is retiring to `experimental/`. Its painting wing
 (`paintings.puck` over `painting-room.puck`, in the gallery hall) opens portals
 onto the garden (`garden.puck`) and the night field (`night.puck`); `debug.md` and
 `paintings.md` describe the portal demo and its inspection verbs. Every other
@@ -79,10 +90,12 @@ prior art
 **Proof runs on the gallery root and the labs, never the debug world.** Until
 the owner lifts the ruling (AGENTS.md, "Puck's purpose"), no agent compiles,
 validates, boots, benchmarks or tests `worlds/debug/debug.puck` or a test world
-with `basis: "debug"`. Proof runs on `worlds/debug/gallery-root.puck`, its
-variant roots (`gallery-shell.puck`, `gallery-half.puck`,
-`gallery-double.puck`), the labs (`worlds/debug/labs/`) and test worlds based
-on those. A new rule or feature is authored in the debug world package, in the
+with `basis: "debug"`. Proof runs on the gallery package `worlds/gallery` (its
+entry `gallery.puck` and variant roots `gallery-shell.puck`, `gallery-half.puck`,
+`gallery-double.puck`), the official world `worlds/official` (which composes
+the gallery's modules and is the world the release hosts), the labs
+(`worlds/debug/labs/`) and test worlds based on those. A new rule or feature is
+authored in the package that owns it (the standard, the gallery, a lab), in the
 place that uses it, and proved in its lab or a gallery root. A new test fixture
 takes the smallest basis its subject needs: the bare `stage`, a lab, or a
 gallery root. The boundary is enforced: `build/HeldWorlds.txt` lists

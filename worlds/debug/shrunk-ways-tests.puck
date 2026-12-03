@@ -18,7 +18,7 @@ basis: "debug"
 // The debug world's own id (docs/authoring/testing-a-world.md#crossing-into-another-document).
 documentId: "debug"
 import "stopped-machines"
-import "gallery/layout"
+import "../gallery/building/layout"
 
 // The lobby's steward, its number among the speakers (its place in stewardPlan from 1), the way it faces and the way
 // across its front, and where a visitor stands to talk with it: a metre before its slate, inside its reach. The approach

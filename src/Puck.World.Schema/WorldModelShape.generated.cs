@@ -7004,6 +7004,7 @@ public static partial class WorldModelShape {
                 M("presentationFrame", typeof(global::System.String), typeof(global::Puck.World.WorldScreen), "PresentationFrame", Read | Write, static value => ((global::Puck.World.WorldScreen)value).PresentationFrame, kind: WorldNameKind.Placement, role: WorldNameRole.Names, facet: WorldExportFacet.Read),
                 M("parent", typeof(global::System.String), typeof(global::Puck.World.WorldScreen), "Parent", Read | Write, static value => ((global::Puck.World.WorldScreen)value).Parent, kind: WorldNameKind.Placement, role: WorldNameRole.Names, facet: WorldExportFacet.Read),
                 M("adaptation", typeof(global::System.Nullable<global::System.Single>), typeof(global::Puck.World.WorldScreen), "Adaptation", Read | Write, static value => ((global::Puck.World.WorldScreen)value).Adaptation),
+                M("name", typeof(global::System.String), typeof(global::Puck.World.WorldScreen), "Name", Read | Write, static value => ((global::Puck.World.WorldScreen)value).Name, kind: WorldNameKind.Screen, role: WorldNameRole.Declares, facet: WorldExportFacet.Read),
                 M("local", typeof(global::Puck.World.WorldScreen), typeof(global::Puck.World.WorldScreen), "Local", None),
             ],
             []),

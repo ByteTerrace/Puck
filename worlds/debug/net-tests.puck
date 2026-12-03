@@ -32,8 +32,8 @@ basis: "labs/climbing"
 documentId: "lab-climbing"
 import "labs/climbing-plan"
 import "../standard/architecture"
-import "size"
-import "gallery/look"
+import "../standard/size"
+import "../gallery/building/look"
 
 // The rope net placement (the lab's `climbNetPanel`), and the readings that judge it: a strand's thickness is the least
 // dip worth calling one, and the net's reach (standard/architecture.puck's ropeNet) the most any node may stand off rest.

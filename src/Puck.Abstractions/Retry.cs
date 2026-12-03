@@ -16,13 +16,24 @@ public static class Retry {
     public static bool IsFileSystemRefusal(Exception exception) =>
         (exception is IOException or UnauthorizedAccessException);
 
-    // attempts counts total attempts, not retries: the delay is paid attempts-1 times at most, on clock (system time
-    // when absent). retryable filters which exceptions earn another attempt (every one when absent). report renders
-    // the stderr line for a failed attempt, given that attempt's exception and its 1-based number (nothing is printed
-    // when absent).
+    /// <summary>Runs <paramref name="action"/> until it returns, waiting <paramref name="delay"/> between attempts and
+    /// never after the last.</summary>
+    /// <typeparam name="T">The action's result.</typeparam>
+    /// <param name="action">The operation.</param>
+    /// <param name="attempts">The total attempts, the first included.</param>
+    /// <param name="delay">The wait between attempts, on <paramref name="clock"/>.</param>
+    /// <param name="retryable">Which failures earn another attempt; every one when <see langword="null"/>.</param>
+    /// <param name="report">The diagnostic line for a failed attempt, given its failure and its 1-based number; nothing
+    /// is written when <see langword="null"/>.</param>
+    /// <param name="clock">The clock the waits run on; <see cref="TimeProvider.System"/> when <see langword="null"/>.</param>
+    /// <param name="cancellationToken">Ends the wait between attempts, so an owner that stopped never waits out a delay
+    /// its clock may not reach.</param>
+    /// <returns>The first successful attempt's result.</returns>
+    /// <exception cref="Exception">The last attempt's failure, or any failure <paramref name="retryable"/> refused.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> fired during a wait.</exception>
     public static async Task<T> RetryAsync<T>(
         Func<Task<T>> action, int attempts, TimeSpan delay, Func<Exception, bool>? retryable = null, Func<Exception, int, string>? report = null,
-        TimeProvider? clock = null
+        TimeProvider? clock = null, CancellationToken cancellationToken = default
     ) {
         for (var attempt = 1; ; attempt++) {
             try {
@@ -35,19 +46,35 @@ public static class Retry {
                     ));
                 }
                 await Task.Delay(
+                    cancellationToken: cancellationToken,
                     delay: delay,
                     timeProvider: (clock ?? TimeProvider.System)
                 );
             }
         }
     }
+    /// <summary>Runs <paramref name="action"/> until it completes, as
+    /// <see cref="RetryAsync{T}(Func{Task{T}}, int, TimeSpan, Func{Exception, bool}?, Func{Exception, int, string}?, TimeProvider?, CancellationToken)"/>
+    /// does.</summary>
+    /// <param name="action">The operation.</param>
+    /// <param name="attempts">The total attempts, the first included.</param>
+    /// <param name="delay">The wait between attempts, on <paramref name="clock"/>.</param>
+    /// <param name="retryable">Which failures earn another attempt; every one when <see langword="null"/>.</param>
+    /// <param name="report">The diagnostic line for a failed attempt, given its failure and its 1-based number; nothing
+    /// is written when <see langword="null"/>.</param>
+    /// <param name="clock">The clock the waits run on; <see cref="TimeProvider.System"/> when <see langword="null"/>.</param>
+    /// <param name="cancellationToken">Ends the wait between attempts.</param>
+    /// <returns>A task that completes with the first successful attempt.</returns>
+    /// <exception cref="Exception">The last attempt's failure, or any failure <paramref name="retryable"/> refused.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> fired during a wait.</exception>
     public static Task RetryAsync(
         Func<Task> action, int attempts, TimeSpan delay, Func<Exception, bool>? retryable = null, Func<Exception, int, string>? report = null,
-        TimeProvider? clock = null
+        TimeProvider? clock = null, CancellationToken cancellationToken = default
     ) =>
         RetryAsync<bool>(
             action: async () => { await action(); return true; },
             attempts: attempts,
+            cancellationToken: cancellationToken,
             clock: clock,
             delay: delay,
             report: report,

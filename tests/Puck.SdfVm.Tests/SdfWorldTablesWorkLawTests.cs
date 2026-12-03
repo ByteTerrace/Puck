@@ -336,8 +336,8 @@ public sealed partial class SdfWorldTablesWorkLawTests {
         Assert.True(copied > 0);
     }
     private sealed class Rig : IDisposable {
-        public Rig(GpuWorkLedger? ledger = null, bool holdFences = false, bool distinctBuffers = false, FakeGpuDevice? device = null, SdfShadeProgram? shadeDefault = null) {
-            var gpu = device ?? new FakeGpuDevice(holdFences: holdFences, trackObjects: distinctBuffers, clock: VirtualClock.ForDevice()) { DistinctBuffers = distinctBuffers };
+        public Rig(GpuWorkLedger? ledger = null, bool holdFences = false, bool trackObjects = false, FakeGpuDevice? device = null, SdfShadeProgram? shadeDefault = null) {
+            var gpu = device ?? new FakeGpuDevice(holdFences: holdFences, trackObjects: trackObjects, clock: VirtualClock.ForDevice());
 
             Gpu = gpu;
 

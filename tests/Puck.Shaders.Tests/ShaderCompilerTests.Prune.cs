@@ -87,11 +87,11 @@ public sealed partial class ShaderCompilerTests {
         var result = ShaderCompiler.Prune(cacheDirectory: cache, cutoffUtc: DateTime.UtcNow.AddMinutes(value: -1));
 
         // The unused stage's two entries and all four duration records (a hit reads none) go; the used stage's two entries
-        // stay, each the 64-byte key and digest header and the fake compiler's four bytes. The staging file no writer claims
-        // goes too, uncounted: a temporary is never an entry.
+        // stay, each the key and identity header and the fake compiler's four bytes. The staging file no writer claims goes
+        // too, uncounted: a temporary is never an entry.
         Assert.Equal(expected: 6, actual: result.Removed);
         Assert.Equal(expected: 2, actual: result.Kept);
-        Assert.Equal(expected: (2 * (64 + 4)), actual: result.KeptBytes);
+        Assert.Equal(expected: (2 * (ShaderCompiler.CacheHeaderBytes + 4)), actual: result.KeptBytes);
         Assert.Equal(expected: 2, actual: Entries(directory: cache).Length);
         Assert.Empty(collection: Directory.GetFiles(path: cache, searchPattern: "*.tmp"));
         Assert.True(condition: File.Exists(path: Path.Combine(path1: cache, path2: "notes.txt")), userMessage: "Prune removed a file the compiler never writes.");

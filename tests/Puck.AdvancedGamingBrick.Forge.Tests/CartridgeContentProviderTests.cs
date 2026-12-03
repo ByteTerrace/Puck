@@ -10,7 +10,7 @@ public sealed class CartridgeContentProviderTests {
     [Fact]
     public void PreparationResolvesSourceImportsAndRefusesMissingModules() {
         ICartridgeCompiler compiler = new HgbCartridgeCompiler();
-        var path = RepositoryPaths.Resolve(relativePath: "worlds/debug/cartridges/cgb/tetromino.cgb.puck");
+        var path = Puck.Testing.CommittedCartridges.Find(fileName: "tetromino.cgb.puck");
         var bytes = File.ReadAllBytes(path: path);
         var prepared = compiler.Prepare(content: bytes, contentPath: path);
         var expected = compiler.Compile(document: Puck.GamingBricks.Transpiler.CartridgeSource.Read(sourcePath: path));

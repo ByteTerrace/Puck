@@ -16,15 +16,15 @@ public static class ReachCommand {
     /// <returns>The <c>reach</c> command.</returns>
     public static Command Create() {
         var worldsArgument = new Argument<string[]>(name: "worlds") { Arity = ArgumentArity.OneOrMore, Description = "The world documents (.puck sources or packages) to check." };
-        var cellOption = new Option<float>(name: "--cell") { DefaultValueFactory = static _ => WorldWalkReach.DefaultCellSize, Description = "The finest navigation cell to bake, in metres; it doubles while the worlds' ground would take more cells than the check's ceiling." };
-        var limitOption = new Option<int>(name: "--limit") { DefaultValueFactory = static _ => 12, Description = "The most findings of each kind printed for one world; zero prints them all." };
+        var cellOption = CliOptions.Amount(defaultValue: WorldWalkReach.DefaultCellSize, description: "The finest navigation cell to bake, in metres; it doubles while the worlds' ground would take more cells than the check's ceiling.", minimum: 0.01, name: "--cell");
+        var limitOption = CliOptions.Count(defaultValue: 12, description: "The most findings of each kind printed for one world; zero prints them all.", minimum: 0, name: "--limit");
         var command = new Command(
             description: "Proves each world's seats can walk where it means them to go: every spawn point stands on solid ground, and every other spawn point and place (a placement's region) is reached on foot from a seat's spawn, within the seat kit's step height and the world's steepest slope, over the document's static solids. Names each gap by the nearest ground a seat reaches.",
             name: "reach"
         ) { worldsArgument, cellOption, limitOption };
 
         command.SetAction(action: parseResult => Run(
-            cell: parseResult.GetValue(option: cellOption),
+            cell: (float)parseResult.GetValue(option: cellOption)!.Value,
             limit: parseResult.GetValue(option: limitOption),
             worlds: parseResult.GetValue(argument: worldsArgument)!
         ));
