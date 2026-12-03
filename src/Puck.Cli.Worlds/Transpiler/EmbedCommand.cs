@@ -28,9 +28,9 @@ public static class EmbedCommand {
     /// <returns>The configured command tree.</returns>
     public static Command Create() {
         var embedCommand = new Command(
-            description: "Resolve authored embed(...) text into committed .embeddings.json lock files, or probe their similarity rankings.",
+            description: "Lock authored embeddings, probe their rankings, or cluster a fixed dataset offline.",
             name: "embed"
-        ) { CreateLockSubcommand(), CreateProbeSubcommand() };
+        ) { CreateLockSubcommand(), CreateProbeSubcommand(), EmbedClusterCommand.Create() };
 
         return embedCommand;
     }

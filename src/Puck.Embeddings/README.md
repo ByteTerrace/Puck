@@ -31,6 +31,22 @@ provider's own project: `Puck.Embeddings.Azure`'s
 `AzureOpenAiEmbeddingGeneratorFactory` builds one over an Azure OpenAI
 deployment with an Azure token credential. This package carries no provider SDK.
 
+## Offline clustering
+
+`EMeansTrainer.Fit` trains an unnormalized Euclidean codebook on a row-major
+matrix before simulation. Its defaults follow [Bessa et al., e-means](https://arxiv.org/abs/2611.09501):
+scaling-law settings, EMA with cosine annealing, proportional donor revival,
+and last-epoch means. The last partial batch is retained and its contribution
+scaled to the nominal batch size. Its draws (the starting samples, each epoch's
+shuffle and donor choice) come from one seeded `Puck.Maths.Pcg32XshRr` stream.
+Assignment is exact and SIMD (`VectorFunctions.SquaredDistance`), and with
+`Fork` a large batch forks across idle processors through `PoolFork`; the batch
+reductions stay serial and in sample order, so forking never changes the
+codebook. This is not the paper's specialized GPU or approximate
+large-codebook implementation.
+
+See [the authoring workflow](../../docs/reference/state/vectors.md#bake-groups-from-a-fixed-dataset).
+
 ## Quantization
 
 `VectorQuantizer.TryQuantizeUnit` maps floating-point embeddings through

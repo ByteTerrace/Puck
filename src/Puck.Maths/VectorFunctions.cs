@@ -478,4 +478,37 @@ public static class VectorFunctions {
                     value: value
                 )) * UnormShortScale)
             )));
+    /// <summary>Returns the squared Euclidean distance between two equal-length points, summed in <see cref="Vector{T}"/>
+    /// lanes and then the scalar tail. Each coordinate's difference is squared directly rather than expanded through
+    /// norms, so nearly equal points far from the origin lose no precision to cancellation. The lane width makes the
+    /// summation order, and so the last bits, depend on the machine.</summary>
+    /// <param name="left">The first point.</param>
+    /// <param name="right">The second point; must be as long as <paramref name="left"/>.</param>
+    /// <returns>The sum of squared coordinate differences.</returns>
+    /// <exception cref="ArgumentException"><paramref name="right"/> differs in length from <paramref name="left"/>.</exception>
+    public static double SquaredDistance(ReadOnlySpan<double> left, ReadOnlySpan<double> right) {
+        if (left.Length != right.Length) {
+            throw new ArgumentException(message: "The points must have the same length.", paramName: nameof(right));
+        }
+
+        var width = Vector<double>.Count;
+        var sum = Vector<double>.Zero;
+        var i = 0;
+
+        for (; (i <= (left.Length - width)); i += width) {
+            var delta = (new Vector<double>(values: left[i..]) - new Vector<double>(values: right[i..]));
+
+            sum += (delta * delta);
+        }
+
+        var distance = Vector.Sum(value: sum);
+
+        for (; (i < left.Length); i++) {
+            var delta = (left[i] - right[i]);
+
+            distance += (delta * delta);
+        }
+
+        return distance;
+    }
 }
