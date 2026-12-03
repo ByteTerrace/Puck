@@ -422,12 +422,16 @@ public sealed partial class SdfMeshPathBakeLawTests : IClassFixture<SdfMeshPathB
         Assert.Equal(expected: 0.3f, actual: rows.Span[4].X, tolerance: 0.001f);
         Assert.Equal(expected: hinge.X, actual: rows.Span[5].X, tolerance: 0.001f);
 
-        // The poses follow the batch's points in the point table, where the lattice's fourth row names them.
+        // The poses follow the batch's points in the point table, where the lattice's fourth row names them, and the
+        // group's selection runs follow the poses, where its selection word names them.
         var table = new Vector4[near.InputRows];
+        var selection = near.Lattices[0].Selection;
 
         Assert.True(condition: near.WritePoints(table: table));
-        Assert.Equal(expected: rows.ToArray(), actual: table.AsSpan(start: near.PoseBase(lattice: 0)).ToArray());
+        Assert.Equal(expected: rows.ToArray(), actual: table.AsSpan(start: near.PoseBase(lattice: 0), length: rows.Length).ToArray());
         Assert.Equal(expected: (near.Samples + rows.Length), actual: near.PoseBase(lattice: 1));
+        Assert.Equal(expected: 1, actual: selection.Count);
+        Assert.Equal(expected: selection.Rows.ToArray(), actual: table.AsSpan(start: near.SelectionBase(lattice: 0), length: selection.RunCount).ToArray());
     }
     // A blend group's two shapes ride two slots, the group's own and a second turned on a hinge: each vertex of its mesh
     // rides the slot of the shape it lies on, so the second shape's vertices follow that slot as it moves (SdfMesh.Members),

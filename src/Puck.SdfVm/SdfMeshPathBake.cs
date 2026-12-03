@@ -324,10 +324,9 @@ public sealed record SdfMeshBakeBatch(SdfMeshBakeRequest[] Lattices, object[] Ti
         _ = Runs(into: runs);
         return [.. runs];
     }
-    // The walk of the point table's layout that InputRows and PointRuns read: the samples' own rows, then the poses, the
-    // edge rows and the selections, each section starting at its base's first entry (PoseBase(0), EdgeBase(0),
-    // SelectionBase(0)) and advancing by the same rows each base sums, its lattices in dispatch order. Adds each non-empty
-    // run to `into` when given and returns the end of the last one, zero for none.
+    // The walk of the point table's layout that InputRows and PointRuns read: the samples' own rows, then each section
+    // from its base (Base), each lattice's run where the rows before it end (RowsOf, which Base sums too), in dispatch
+    // order. Adds each non-empty run to `into` when given and returns the end of the last one, zero for none.
     private int Runs(List<(int Row, ReadOnlyMemory<Vector4> Rows)>? into) {
         var required = 0;
 
@@ -342,22 +341,14 @@ public sealed record SdfMeshBakeBatch(SdfMeshBakeRequest[] Lattices, object[] Ti
             Add(row: first, rows: lattice.TableRows);
             first = checked((first + lattice.Samples));
         }
-        first = PoseBase(lattice: 0);
-        foreach (var (_, rows) in Poses) {
-            Add(row: first, rows: rows);
-            first = checked((first + rows.Length));
-        }
-        first = EdgeBase(lattice: 0);
-        foreach (var lattice in Lattices) {
-            var edges = EdgeRowsOf(lattice: lattice);
+        foreach (var section in (ReadOnlySpan<Section>)[Section.Poses, Section.Edges, Section.Selections]) {
+            first = Base(section: section, lattice: 0);
+            for (var index = 0; (index < RunsIn(section: section)); index++) {
+                var rows = RowsOf(section: section, lattice: index);
 
-            Add(row: first, rows: edges);
-            first = checked((first + edges.Length));
-        }
-        first = SelectionBase(lattice: 0);
-        foreach (var lattice in Lattices) {
-            Add(row: first, rows: lattice.Selection.Rows);
-            first = checked((first + lattice.Selection.RunCount));
+                Add(row: first, rows: rows);
+                first = checked((first + rows.Length));
+            }
         }
 
         return required;
@@ -370,15 +361,7 @@ public sealed record SdfMeshBakeBatch(SdfMeshBakeRequest[] Lattices, object[] Ti
     /// reads it from the lattice's record (<see cref="SdfMeshBakeBlock.Write"/>).</summary>
     /// <param name="lattice">The lattice's index in <see cref="Lattices"/>.</param>
     /// <returns>The entry.</returns>
-    public int SelectionBase(int lattice) {
-        var entry = EdgeBase(lattice: Lattices.Length);
-
-        for (var index = 0; (index < lattice); index++) {
-            entry = checked((entry + Lattices[index].Selection.RunCount));
-        }
-
-        return entry;
-    }
+    public int SelectionBase(int lattice) => Base(section: Section.Selections, lattice: lattice);
     /// <summary>Writes the batch's point table (<see cref="PointRuns"/>) into a table of rows, as an answerer on the CPU
     /// reads it.</summary>
     /// <param name="table">The table, at least <see cref="InputRows"/> rows.</param>
@@ -393,25 +376,31 @@ public sealed record SdfMeshBakeBatch(SdfMeshBakeRequest[] Lattices, object[] Ti
     /// lattice's poses.</summary>
     /// <param name="lattice">The lattice's index in <see cref="Lattices"/>.</param>
     /// <returns>The entry.</returns>
-    public int PoseBase(int lattice) {
-        var entry = Samples;
-
-        for (var index = 0; (index < Math.Min(val1: lattice, val2: Poses.Length)); index++) {
-            entry += Poses[index].Rows.Length;
-        }
-
-        return entry;
-    }
+    public int PoseBase(int lattice) => Base(section: Section.Poses, lattice: lattice);
     /// <summary>Returns the point table entry a surface lattice's edge rows start at: after every sample's point, every
     /// lattice's poses and every earlier surface lattice's edge rows. The bake kernel reads it from the lattice's record
     /// (<see cref="SdfMeshBakeBlock.Write"/>).</summary>
     /// <param name="lattice">The lattice's index in <see cref="Lattices"/>.</param>
     /// <returns>The entry.</returns>
-    public int EdgeBase(int lattice) {
-        var entry = PoseBase(lattice: Poses.Length);
+    public int EdgeBase(int lattice) => Base(section: Section.Edges, lattice: lattice);
 
-        for (var index = 0; (index < lattice); index++) {
-            entry = checked((entry + EdgeRowsOf(lattice: Lattices[index]).Length));
+    // The point table's sections after the samples' own rows, in table order (PointRuns).
+    private enum Section { Poses, Edges, Selections }
+    // The entries a section holds one run each of: one a lattice, a pose run only for each lattice Poses names.
+    private int RunsIn(Section section) => ((section == Section.Poses) ? Poses.Length : Lattices.Length);
+    // The rows a section's run of one lattice puts in the point table, the one rule Runs and Base both read.
+    private ReadOnlyMemory<Vector4> RowsOf(Section section, int lattice) => section switch {
+        Section.Poses => Poses[lattice].Rows,
+        Section.Edges => EdgeRowsOf(lattice: Lattices[lattice]),
+        _ => Lattices[lattice].Selection.Rows,
+    };
+    // The point table entry a lattice's run of a section starts at: after the section before it and every earlier
+    // lattice's run of this one; the first section follows every sample's row.
+    private int Base(Section section, int lattice) {
+        var entry = ((section == Section.Poses) ? Samples : Base(section: (section - 1), lattice: RunsIn(section: (section - 1))));
+
+        for (var index = 0; (index < Math.Min(val1: lattice, val2: RunsIn(section: section))); index++) {
+            entry = checked((entry + RowsOf(section: section, lattice: index).Length));
         }
 
         return entry;
