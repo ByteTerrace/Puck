@@ -62,7 +62,7 @@ public sealed class WorldFactsCompilerShippedWorldLawTests {
             }
         }
 
-        foreach (var target in ShippedWorldDocuments.QuarantinedImportTargets(directory: RepositoryPaths.Resolve(relativePath: ShippedWorldDocuments.WorldDirectory))) {
+        foreach (var target in ShippedWorldDocuments.LeftOutImportTargets(directory: RepositoryPaths.Resolve(relativePath: ShippedWorldDocuments.WorldDirectory))) {
             _ = targets.Add(item: target);
         }
 

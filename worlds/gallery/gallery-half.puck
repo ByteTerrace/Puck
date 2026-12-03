@@ -24,5 +24,11 @@ metadata {
 
 let halfFrame = frameOf(position: gallerySite, scale: 0.5)
 
-galleryStand(frame: halfFrame, floors: galleryFloorsDebug, seats: seatPopulation, players: galleryPlayers, home: "building/")
+galleryStand(
+  frame: halfFrame,
+  floors: galleryFloorsDebug,
+  seats: seatPopulation,
+  players: galleryPlayers,
+  home: "building/"
+)
 galleryWorldChoices(frame: halfFrame, floors: galleryFloorsDebug)

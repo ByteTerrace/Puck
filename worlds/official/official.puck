@@ -50,7 +50,13 @@ host {
   authorityNamespace: "official"
 }
 
-galleryStand(frame: galleryFrame, floors: galleryFloorsAll, seats: officialSeats, players: officialPlayers, home: "../gallery/building/")
+galleryStand(
+  frame: galleryFrame,
+  floors: galleryFloorsAll,
+  seats: officialSeats,
+  players: officialPlayers,
+  home: "../gallery/building/"
+)
 
 // The seats boot on the forecourt facing the entrance.
 spawnPoints [galleryForecourtSpawn(galleryFrame)]

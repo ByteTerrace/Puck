@@ -150,10 +150,14 @@ template galleryBuilding(frame, floors, seats, players, home = "") {
 
   // The root every row of the building stands under. A world places the building by placing this row.
   placements {
-    frameRoot(id: "gallery", frame: (frame with { scale: "state.galleryScale.factor" }),
-      spatial: map(galleryInterior, zone => { name: zone.name, role: Influence, channel: "building", carriesBodies: true,
-        shape: { kind: Box, center: ((zone.lo + zone.hi) * 0.5), halfExtents: ((zone.hi - zone.lo) * 0.5) } }),
-      detailEffect: formMaterialize(delay: 0, seconds: 0.4, motes: 160))
+    frameRoot(
+      id: "gallery",
+      frame: (frame with { scale: "state.galleryScale.factor" }),
+      spatial: map(galleryInterior, zone => {name: zone.name, role: Influence, channel: "building", carriesBodies: true,
+        shape { kind: Box, center: ((zone.lo + zone.hi) * 0.5), halfExtents: ((zone.hi - zone.lo) * 0.5) }
+      }),
+      detailEffect: formMaterialize(delay: 0, seconds: 0.4, motes: 160)
+    )
     for item in galleryModuleFrames {
       placement $"gallery-module-{item.name}" {
         prototype: "place"
@@ -255,14 +259,25 @@ let galleryEntranceZone = {
   end: "full"
 }
 let galleryInterior = [
-  { name: "hall", lo: [galleryWestIn, -0.5, 0], hi: [galleryEast, galleryParapet, galleryNorth] },
-  { name: "wing", lo: [wingWest, (galleryFloor[wingLevel] - 0.5), wingSouth], hi: [galleryEast, galleryParapet, 0] }
+  { name: "hall", lo [galleryWestIn, -0.5, 0], hi [galleryEast, galleryParapet, galleryNorth] },
+  { name: "wing", lo [wingWest, (galleryFloor[wingLevel] - 0.5), wingSouth], hi [galleryEast, galleryParapet, 0] }
 ]
 template gallerySizeField(frame, has, liveScale = null) {
-  let rooms = map(galleryInterior, z => { box: { x0: z.lo[0], x1: z.hi[0], y0: z.lo[1], y1: z.hi[1], z0: z.lo[2], z1: z.hi[2] }, start: "full", end: "full" })
+  let rooms = map(
+    galleryInterior,
+    z => {
+      box { x0: z.lo[0], x1: z.hi[0], y0: z.lo[1], y1: z.hi[1], z0: z.lo[2], z1: z.hi[2] }
+      start: "full"
+      end: "full"
+    }
+  )
   sizeField(
     name: "gallery",
-    zones: concat((((liveScale != null) or (frame.scale != 1)) ? [galleryEntranceZone] : []), (has.wonder ? wonderZones : []), ((liveScale != null) ? rooms : [])),
+    zones: concat(
+      (((liveScale != null) or (frame.scale != 1)) ? [galleryEntranceZone] : []),
+      (has.wonder ? wonderZones : []),
+      ((liveScale != null) ? rooms : [])
+    ),
     sizes: concat(wonderSizes, [{ key: "world", value: (1 / frame.scale) }]),
     passes: (has.wonder ? wonderPasses : []),
     passSize: "full",
@@ -375,7 +390,7 @@ template galleryHall(frame, has) {
     placement "stair-pendant" {
       prototype: "stair-pendant-on"
       parent: "gallery"
-        presentationFrame: "gallery-floor-1"
+      presentationFrame: "gallery-floor-1"
       position: stairPendantAt
       respond [
         {

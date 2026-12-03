@@ -31,11 +31,12 @@ public sealed class MeshCommandTests {
         File.Copy(
             destFileName: Path.Combine(path1: fonts, path2: "inter-regular.ttf"),
             overwrite: true,
-            sourceFileName: RepositoryPaths.Resolve(relativePath: $"{ShippedWorldDocuments.WorldDirectory}/debug/fonts/inter-regular.ttf")
+            sourceFileName: RepositoryPaths.Resolve(relativePath: $"{ShippedWorldDocuments.WorldDirectory}/standard/fonts/inter-regular.ttf")
         );
 
+        // The labs' stage: the set on an inspection floor, seating the Moth.
         return directory.WriteBytes(
-            bytes: ShippedWorldDocuments.Composed(path: RepositoryPaths.Resolve(relativePath: $"{ShippedWorldDocuments.WorldDirectory}/debug/stage.puck")),
+            bytes: ShippedWorldDocuments.Composed(path: RepositoryPaths.Resolve(relativePath: $"{ShippedWorldDocuments.WorldDirectory}/debug/labs/stage.puck")),
             name: "stage.world.json"
         );
     }

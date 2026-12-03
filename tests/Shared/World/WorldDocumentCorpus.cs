@@ -19,9 +19,6 @@ internal static class WorldDocumentCorpus {
     /// <summary>The refusal <see cref="TryBoot"/> reports for a module library.</summary>
     public const string ModuleLibrary = "a module library emits no document";
 
-    // The debug world's package, of which only the gallery, its roots and the labs are validated: the rest is the retiring
-    // debug world's content, which no automated check validates (AGENTS.md, "Puck's purpose").
-    private const string DebugPackage = "debug";
     // Every shipped document another shipped document names as its basis or an import, repository-relative.
     private static readonly Lazy<HashSet<string>> ComposedDocuments = new(valueFactory: static () => {
         var composed = new HashSet<string>(comparer: StringComparer.Ordinal);
@@ -41,7 +38,7 @@ internal static class WorldDocumentCorpus {
             }
         }
 
-        foreach (var target in ShippedWorldDocuments.QuarantinedImportTargets(directory: RepositoryPaths.Resolve(relativePath: ShippedWorldDocuments.WorldDirectory))) {
+        foreach (var target in ShippedWorldDocuments.LeftOutImportTargets(directory: RepositoryPaths.Resolve(relativePath: ShippedWorldDocuments.WorldDirectory))) {
             _ = composed.Add(item: RelativePath(path: target));
         }
 
@@ -103,25 +100,14 @@ internal static class WorldDocumentCorpus {
         newChar: '/',
         oldChar: '\\'
     );
-    /// <summary>Returns the carrying file of every validated shipped document, repository-relative: every world package
-    /// beside the debug world's, and of the debug world's the gallery roots (its <c>gallery*</c> sources), the gallery
-    /// and the labs.</summary>
+    /// <summary>Returns the carrying file of every validated shipped document, repository-relative: every world package's,
+    /// less what <see cref="ShippedWorldDocuments.Files"/> leaves out (the retiring debug world's content beside its
+    /// labs, and every document whose boot would start a held one).</summary>
     /// <returns>The shipped documents.</returns>
-    public static IEnumerable<string> ShippedDocuments() {
-        var worlds = RepositoryPaths.Resolve(relativePath: ShippedWorldDocuments.WorldDirectory);
-        var debug = Path.Combine(path1: worlds, path2: DebugPackage);
-        var packages = Directory.EnumerateDirectories(path: worlds)
-            .Where(predicate: static package => !string.Equals(a: Path.GetFileName(path: package), b: DebugPackage, comparisonType: StringComparison.Ordinal))
-            .SelectMany(selector: static package => ShippedWorldDocuments.Files(directory: package));
-        var galleryRoots = ShippedWorldDocuments.Files(directory: debug, option: SearchOption.TopDirectoryOnly)
-            .Where(predicate: static path => Path.GetFileName(path: path).StartsWith(comparisonType: StringComparison.Ordinal, value: "gallery"));
-
-        return packages
-            .Concat(second: galleryRoots)
-            .Concat(second: ShippedWorldDocuments.Files(directory: Path.Combine(path1: debug, path2: "gallery")))
-            .Concat(second: ShippedWorldDocuments.Files(directory: Path.Combine(path1: debug, path2: "labs")))
-            .Select(selector: RelativePath);
-    }
+    public static IEnumerable<string> ShippedDocuments() => Directory.EnumerateDirectories(path: RepositoryPaths.Resolve(relativePath: ShippedWorldDocuments.WorldDirectory))
+        .Order(comparer: StringComparer.Ordinal)
+        .SelectMany(selector: static package => ShippedWorldDocuments.Files(directory: package))
+        .Select(selector: RelativePath);
     /// <summary>Loads the worlds a carrying file boots, through the door the game boots it through.</summary>
     /// <param name="path">The full path of the carrying file.</param>
     /// <param name="stagingDirectory">The directory a composition source's worlds are staged into; the caller owns

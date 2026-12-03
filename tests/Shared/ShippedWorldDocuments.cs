@@ -17,11 +17,15 @@ internal static class ShippedWorldDocuments {
 
     /// <summary>The repository-relative directory of the world packages.</summary>
     public const string WorldDirectory = "worlds";
+    // The debug world's package, of which only the labs are validated: the rest is the retiring debug world's content,
+    // which no automated check validates while it moves out (AGENTS.md, "Puck's purpose").
+    private const string DebugPackage = "worlds/debug/";
+    private const string LabsDirectory = "worlds/debug/labs/";
 
     /// <summary>Returns the file that carries each document under <paramref name="directory"/>, once however many
     /// names it carries, and every module library there, which carries no document name but is a source all the same
     /// (<see cref="Puck.World.Transpiler.WorldCompileSession.TryCarriers"/>), as full forward-slashed paths
-    /// in ordinal order.</summary>
+    /// in ordinal order, less what no law boots (<see cref="IsLeftOut"/>).</summary>
     /// <param name="directory">The full path of the directory to enumerate.</param>
     /// <param name="option">Whether subdirectories are enumerated.</param>
     /// <returns>The carrying files and the module libraries.</returns>
@@ -37,10 +41,45 @@ internal static class ShippedWorldDocuments {
             .Select(selector: static carrier => carrier.Path)
             .Distinct(comparer: StringComparer.Ordinal)
             .Concat(second: libraries)
-            .Where(predicate: static path => !ReachesQuarantined(path: path))
+            .Where(predicate: static path => !IsLeftOut(path: path))
             .Order(comparer: StringComparer.Ordinal)]
         : throw new InvalidDataException(message: reason)
     );
+    /// <summary>Determines whether a law that boots the shipped documents leaves <paramref name="path"/> out: the source
+    /// is the retiring debug world's content (<see cref="IsRetired"/>) or booting it would start a held document
+    /// (<see cref="ReachesQuarantined"/>). <see cref="Files"/> filters on this; a law that only compiles, lints or
+    /// formats filters on <see cref="IsHeldOut"/>.</summary>
+    /// <param name="path">The file path to inspect.</param>
+    /// <returns><see langword="true"/> when no booting law reads the file.</returns>
+    public static bool IsLeftOut(string path) => (IsRetired(path: path) || ReachesQuarantined(path: path));
+    /// <summary>Determines whether a corpus law leaves <paramref name="path"/> out: the source is the retiring debug
+    /// world's content (<see cref="IsRetired"/>) or compiling it compiles a held document (<see cref="IsQuarantined"/>).
+    /// Every law that walks the shipped sources and compiles, lints or formats each one filters on this.</summary>
+    /// <param name="path">The file path to inspect.</param>
+    /// <returns><see langword="true"/> when no corpus law reads the file.</returns>
+    public static bool IsHeldOut(string path) => (IsRetired(path: path) || IsQuarantined(path: path));
+    /// <summary>Determines whether <paramref name="path"/> lies in the debug world's package outside its labs: the
+    /// retiring debug world's content, which moves into the gallery, the labs and the standard as each piece is rebuilt
+    /// and which no automated check validates meanwhile. A lab composes what it imports from there, so that content is
+    /// still compiled through the labs.</summary>
+    /// <param name="path">The file path to inspect.</param>
+    /// <returns><see langword="true"/> when the file is the retiring debug world's.</returns>
+    public static bool IsRetired(string path) {
+        ArgumentException.ThrowIfNullOrWhiteSpace(argument: path);
+
+        var full = Path.GetFullPath(path: path);
+
+        if (RepositoryPaths.FindRootAbove(start: (Path.GetDirectoryName(path: full) ?? full)) is not { } root) {
+            return false;
+        }
+
+        var relative = Path.GetRelativePath(path: full, relativeTo: root).Replace(newChar: '/', oldChar: '\\');
+
+        return (
+            relative.StartsWith(comparisonType: StringComparison.OrdinalIgnoreCase, value: DebugPackage) &&
+            !relative.StartsWith(comparisonType: StringComparison.OrdinalIgnoreCase, value: LabsDirectory)
+        );
+    }
     /// <summary>Determines whether <paramref name="path"/> names a document the checkout holds out of validation
     /// (<c>build/HeldWorlds.txt</c>, the debug world while the gallery is the focus) or a world whose basis chain
     /// reaches one. Compiling such a world compiles the held one, which automated verification must never do, so the
@@ -80,12 +119,12 @@ internal static class ShippedWorldDocuments {
         );
     }
     /// <summary>Walks syntactic <c>import</c> declarations starting from the documents under
-    /// <paramref name="directory"/> that <see cref="Files"/> leaves out (<see cref="ReachesQuarantined"/>), and
+    /// <paramref name="directory"/> that <see cref="Files"/> leaves out (<see cref="IsLeftOut"/>), and
     /// recursively through imported fragments, without compiling any quarantined file, returning the resolved full file
     /// paths of imported fragments and libraries they account for.</summary>
     /// <param name="directory">The directory to scan (typically <see cref="WorldDirectory"/>).</param>
-    /// <returns>The resolved file paths referenced by quarantined worlds.</returns>
-    public static IReadOnlySet<string> QuarantinedImportTargets(string directory) {
+    /// <returns>The resolved file paths the left-out documents import.</returns>
+    public static IReadOnlySet<string> LeftOutImportTargets(string directory) {
         var targets = new HashSet<string>(comparer: StringComparer.OrdinalIgnoreCase);
 
         if (!Directory.Exists(path: directory)) {
@@ -106,7 +145,7 @@ internal static class ShippedWorldDocuments {
                     comparisonType: StringComparison.OrdinalIgnoreCase,
                     value: ".world.json"
                 )) &&
-                ReachesQuarantined(path: candidate)
+                IsLeftOut(path: candidate)
             ) {
                 var full = Path.GetFullPath(path: candidate);
 

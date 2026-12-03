@@ -63,7 +63,7 @@ let rentalPierHalf = (galleryTile / 2)
 let rentalStallEdge = 0.1
 // The span a customer's body stands in along bay `b`: from where it clears the west pier's foot to where it clears the east's.
 function rentalBaySpan(b) = [
-  (pierX(b) + rentalPierHalf + galleryVisitorRadius)
+  (pierX(b) + rentalPierHalf + galleryVisitorRadius),
   (pierX(b + 1) - rentalPierHalf - galleryVisitorRadius)
 ]
 let rentalSouthEastBay = (galleryBays - 2)
@@ -218,7 +218,10 @@ let rentalCartridgeSlots = concat(
     { title: toyboxTitleOf("colour-bars.deck"), label: "COLOUR BARS", copies: 2 }
     { title: toyboxTitleOf("moving-sprite.deck"), label: "MOVING SPRITE", copies: 2 }
   ],
-  map(range(0, length(rentalLocalLabels)), i => { title: (toyboxLocalFirst + i), label: rentalLocalLabels[i], copies: 1 })
+  map(
+    range(0, length(rentalLocalLabels)),
+    i => { title: (toyboxLocalFirst + i), label: rentalLocalLabels[i], copies: 1 }
+  )
 )
 // Every cartridge, each by its loan ordinal, which follows the devices' in the one loan row (`rentalLoan`), its slot and
 // its place on the rack.

@@ -56,22 +56,44 @@ let sharedSunHeading = 37
 // star's own world (sun.puck) rides a body on the same turn, so the sun in the valley's sky is the place a traveller
 // stands beside.
 let sunStar = star(radius: 140, distance: 15000, pull: 30)
-let sunTurn = dayTurn(clock: "day", distance: sunStar.distance, heading: sharedSunHeading, noonElevation: sharedNoonElevation)
+let sunTurn = dayTurn(
+  clock: "day",
+  distance: sunStar.distance,
+  heading: sharedSunHeading,
+  noonElevation: sharedNoonElevation
+)
 
 // The sun's companion: a small red star that circles it once every `pairSeconds`, `pairSeparation` metres out, in the
 // plane of the day's turn. Every line from the valley floor to the sun lies in that plane, so from the valley the
 // companion swings across the sun's disc and behind it twice a turn. The two make the system a binary: every world of
 // it lights itself from both, the sun's world rides a body on the companion's turn about the sun's, and that world
 // owns the pair's clock (`pair`), which the valley and the moon follow.
-let companionStar = star(radius: 60, distance: 15000, illuminance: 12000, color: "#FF9A66", light: "companion", surface: "#FFB088", spots: "#7A2408", pull: 14)
+let companionStar = star(
+  radius: 60,
+  distance: 15000,
+  illuminance: 12000,
+  color: "#FF9A66",
+  light: "companion",
+  surface: "#FFB088",
+  spots: "#7A2408",
+  pull: 14
+)
 let pairSeparation = 2000
 let pairSeconds = 600
-let companionTurn = pairTurn(clock: "pair", separation: pairSeparation, inclination: sharedNoonElevation, node: (0 - sharedSunHeading))
+let companionTurn = pairTurn(
+  clock: "pair",
+  separation: pairSeparation,
+  inclination: sharedNoonElevation,
+  node: (0 - sharedSunHeading)
+)
 // How fast the sun's light and its pull cross the system. Each world reads the sun's rows that long after the sun
 // wrote them (sun.puck, a followed row's `delaySeconds`), from where the sun stands at the day's start, so the moon,
 // then the nearer of the two, meets a change first.
 let influenceSpeed = 2500
-let sunAtStart = map(sunDirection(sharedDayStart, sharedSunHeading, sharedNoonElevation), axis => axis * sunStar.distance)
+let sunAtStart = map(
+  sunDirection(sharedDayStart, sharedSunHeading, sharedNoonElevation),
+  axis => axis * sunStar.distance
+)
 let sunToPlanet = sunStar.distance
 let sunToMoon = squareRoot(
   (((sunAtStart[0] - moonCentre[0]) * (sunAtStart[0] - moonCentre[0])) +
