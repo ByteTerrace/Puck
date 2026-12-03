@@ -211,6 +211,10 @@ public static class SdfIsaHlsl {
             value: SdfProgram.RigidLeafExtendedFlag
         );
         declarations.Bits(
+            name: "SDF_RIGID_LEAF_AXIS_SCALED",
+            value: SdfProgram.RigidLeafAxisScaledFlag
+        );
+        declarations.Bits(
             name: "SDF_RIGID_LEAF_SHAPE_MASK",
             value: SdfProgram.RigidLeafShapeMask
         );

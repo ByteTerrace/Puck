@@ -309,6 +309,19 @@ public sealed class RestScene {
         return point => (transform.Position + Vector3.Transform(value: (point * (rigid?.Scale ?? transform.Scale)), rotation: turn));
     }
 
+    /// <summary>Returns the instance that owns an instruction, with the placement and prototype the frame's pick map names
+    /// for it, or the world set's name for an instruction no instance owns.</summary>
+    /// <param name="instruction">The instruction's index in <see cref="Program"/>.</param>
+    /// <returns>The owner's description.</returns>
+    public string OwnerOf(int instruction) {
+        var instances = Program.Instances;
+
+        for (var index = 0; (index < instances.Count); index++) {
+            if ((instruction >= instances[index].First) && (instruction < instances[index].End)) { return $"instance {index}{Placed(instance: index)}"; }
+        }
+
+        return "world segments";
+    }
     // The placement and prototype a static instance stands for, as the frame's pick map names it: both for an instance a
     // placement emitted itself, the prototype alone for a shared template many placements copy; empty where it names none.
     private string Placed(int instance) =>

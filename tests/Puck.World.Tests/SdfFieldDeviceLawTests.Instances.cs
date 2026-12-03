@@ -155,6 +155,16 @@ public sealed partial class SdfFieldDeviceLawTests {
             Static(center: new Vector3(x: 0.45f, y: 0.1f, z: 0f), radius: 0.45f, emit: (b, m) => b.Translate(offset: new Vector3(x: 0.45f, y: 0.1f, z: 0f)).Sphere(material: m, radius: 0.4f)),
             Static(center: new Vector3(x: 0f, y: 0.55f, z: 0.3f), radius: 0.6f, emit: (b, m) => b.Translate(offset: new Vector3(x: 0f, y: 0.55f, z: 0.3f)).Rotate(rotation: Slots[1].Orientation).Box(halfExtents: new Vector3(x: 0.5f, y: 0.1f, z: 0.2f), material: m, round: 0.02f)),
         ]);
+        // Poses the rigid plan carries beyond a similarity: a rotation after a mirror (composed as its conjugate), a
+        // stretch after a rotation (the leaf's per-axis scale, with no sphere), and an elongation in a fold run.
+        yield return ("rigid-mirrors-and-stretches", [
+            Static(center: new Vector3(x: -0.45f, y: 0f, z: 0f), radius: 0.8f, emit: (b, m) => b.Translate(offset: new Vector3(x: -0.45f, y: 0f, z: 0f)).Rotate(rotation: Slots[0].Orientation)
+                .MirrorX().Rotate(rotation: Slots[1].Orientation).Translate(offset: new Vector3(x: 0.1f, y: 0.05f, z: 0f)).Box(halfExtents: plate, material: m, round: 0.05f)),
+            Static(center: new Vector3(x: 0.45f, y: 0f, z: 0f), radius: 1f, emit: (b, m) => b.Translate(offset: new Vector3(x: 0.45f, y: 0f, z: 0f)).Rotate(rotation: Slots[2].Orientation)
+                .Scale(scale: new Vector3(x: 1f, y: 1.6f, z: 0.7f)).Translate(offset: new Vector3(x: 0f, y: 0.05f, z: 0f)).Box(halfExtents: plate, material: m, round: 0.05f)),
+            Static(center: new Vector3(x: 0f, y: 0.5f, z: 0.2f), radius: 0.6f, emit: (b, m) => b.Translate(offset: new Vector3(x: 0f, y: 0.5f, z: 0.2f))
+                .Elongate(extents: new Vector3(x: 0.2f, y: 0f, z: 0.1f)).Rotate(rotation: Slots[0].Orientation).Sphere(material: m, radius: 0.25f)),
+        ]);
         yield return ("static-parts", [
             Part(center: Vector3.Zero, radius: 0.6f, emit: (b, m) => b.Box(halfExtents: plate, material: m, round: 0.05f)),
             Part(center: Vector3.Zero, radius: 0.65f, emit: (b, m) => b.Sphere(material: m, radius: 0.6f)),
@@ -184,8 +194,10 @@ public sealed partial class SdfFieldDeviceLawTests {
         // the rigid walk and the generic loop: a rigid chain hands its slot to its tail's pop, a generic chain carries its
         // own, and a static rigid chain after a generic one hands no slot, so its pop reads no lane. Each morph instance
         // opens with its outer scope's lone push, which joins the entry after it as that rigid plan's head; the first
-        // instance's push stands before a bounded chain, a plan of its head alone.
+        // instance's push joins a chain that would otherwise be bounded, and the joined entry evaluates always.
+        // A rotation after a stretch is what keeps a chain on the generic loop: the plan's pose cannot carry it.
         var stretch = new Vector3(x: 1f, y: 1.4f, z: 1f);
+        var turn = Slots[2].Orientation;
 
         yield return ("morph-pops", [
             new SdfInstanceSpec(Emit: (b, m, _) => b.BeginInstance(boundCenter: Vector3.Zero, boundRadius: 1.5f).PushField()
@@ -196,18 +208,18 @@ public sealed partial class SdfFieldDeviceLawTests {
                 (b, m, posed) => Ride(b: b, posed: posed, slot: 0).Translate(offset: new Vector3(x: 0.05f, y: 0f, z: 0f)).Rotate(rotation: Slots[1].Orientation).Box(halfExtents: plate, material: m, round: 0.05f),
             ]),
             MorphPop(baseOffset: new Vector3(x: 0.5f, y: 0f, z: 0f), readSlot: 1, chains: [
-                (b, m, posed) => Ride(b: b, posed: posed, slot: 1).Scale(scale: stretch).Box(halfExtents: plate, material: m, round: 0.05f),
+                (b, m, posed) => Ride(b: b, posed: posed, slot: 1).Scale(scale: stretch).Rotate(rotation: turn).Box(halfExtents: plate, material: m, round: 0.05f),
             ]),
             MorphPop(baseOffset: new Vector3(x: 0f, y: -0.5f, z: 0f), readSlot: 2, chains: [
                 (b, m, posed) => Ride(b: b, posed: posed, slot: 0).Translate(offset: new Vector3(x: 0f, y: 0.05f, z: 0f)).Sphere(material: m, radius: 0.3f),
-                (b, m, posed) => Ride(b: b, posed: posed, slot: 2).Scale(scale: stretch).Box(halfExtents: plate, material: m, round: 0.05f),
+                (b, m, posed) => Ride(b: b, posed: posed, slot: 2).Scale(scale: stretch).Rotate(rotation: turn).Box(halfExtents: plate, material: m, round: 0.05f),
             ]),
             MorphPop(baseOffset: new Vector3(x: 0f, y: 0.5f, z: 0f), readSlot: 0, chains: [
-                (b, m, posed) => Ride(b: b, posed: posed, slot: 2).Scale(scale: stretch).Sphere(material: m, radius: 0.3f),
+                (b, m, posed) => Ride(b: b, posed: posed, slot: 2).Scale(scale: stretch).Rotate(rotation: turn).Sphere(material: m, radius: 0.3f),
                 (b, m, posed) => Ride(b: b, posed: posed, slot: 0).Translate(offset: new Vector3(x: -0.05f, y: 0f, z: 0f)).Rotate(rotation: Slots[2].Orientation).Box(halfExtents: plate, material: m, round: 0.05f),
             ]),
             MorphPop(baseOffset: new Vector3(x: 0f, y: 0f, z: 0.5f), readSlot: null, chains: [
-                (b, m, posed) => Ride(b: b, posed: posed, slot: 1).Scale(scale: stretch).Sphere(material: m, radius: 0.35f),
+                (b, m, posed) => Ride(b: b, posed: posed, slot: 1).Scale(scale: stretch).Rotate(rotation: turn).Sphere(material: m, radius: 0.35f),
                 (b, m, _) => b.Translate(offset: new Vector3(x: 0.1f, y: 0f, z: 0.2f)).Box(halfExtents: plate, material: m, round: 0.05f),
             ]),
         ]);
