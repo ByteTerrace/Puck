@@ -163,9 +163,10 @@ A document's `schema:` field selects its vocabulary, never the filename.
 - **A section written twice composes; a member set twice is PUCK140.** A second `render { }` (or any block or property of
   one object) appends its arrays, merges its objects and refuses a member both set, at the later writing
   (`DocumentLowering.AssignMember`, the one door for a lowered member), so no writing replaces another silently.
-  `state.world` declaration blocks compose the same way (a template's `world { }` beside the document's own appends
-  its rows, a row name unique across them); only the array form beside a block is PUCK050
-  (`WorldDocumentEmitter.LowerStateWorldBlock`).
+  `state.world` composes the same way, the array form and declaration blocks alike (a template's `world { }` beside
+  the document's own `world [ ]` appends its rows), with a row name unique across every writing (PUCK051,
+  `WorldDocumentEmitter.StateWorldNames`), so a standard template is free to declare its rows whatever form its
+  callers write.
 - **A clock's name is bare**, as its `state:` reference is (`clocks [{ name: fiber, state: fiber }]`); a quoted one
   is PUCK110 (`WorldCallArguments.FormOf`, `Declares` of kind Clock or State). Write the state row it follows bare too
   (`name: fiber`), which the state section admits.

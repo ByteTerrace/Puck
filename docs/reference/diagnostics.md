@@ -522,15 +522,11 @@ A `table`, `slot`, `pile` or `grid` is declared outside `state.world`.
 
 Fix: move the declaration under `state.world`. `state.body` and `state.identity` take no declaration syntax.
 
-### PUCK050
-
-`state.world` is written both as an array (`world [ ]`) and as a declaration block (`world { }`).
-
-Fix: use one form. Several declaration blocks compose, so a template's block beside the document's own is fine.
-
 ### PUCK051
 
-A row name is declared twice in `state.world`, or a cell key twice in one row.
+A row name is declared twice in `state.world`, or a cell key twice in one row. Every writing of `state.world` in a
+document composes, the array form (`world [ ]`) and declaration blocks (`world { }`) alike, so the name is unique across
+all of them.
 
 Fix: rename or delete one.
 
