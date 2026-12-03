@@ -1,4 +1,5 @@
 using System.Globalization;
+using Puck.Abstractions.Gpu;
 
 namespace Puck.SdfVm;
 
@@ -41,6 +42,8 @@ public sealed partial class SdfWorldResidency {
     private string? m_observedBy;
     private bool m_parked;
     private long m_parks;
+    // The tables given back because their background service failed (RenewFaultedTables).
+    private long m_renewals;
     private long m_wakes;
     // When the residency last woke, on m_clock, while its views wait for what parking took (Waking); zero otherwise.
     private long m_wokenAt;
@@ -165,29 +168,46 @@ public sealed partial class SdfWorldResidency {
             return false;
         }
 
-        // The signals reset before the tables go, so a build that finds no tables behind a completed signal knows another
-        // is coming (WaitTablesAsync, WaitReadyTablesAsync).
-        ResetReady();
-        Reset(source: ref m_tablesBuilt);
-        Volatile.Write(location: ref m_tables, value: null);
-        m_probeTables = null;
         m_parked = true;
         m_wakeOwed = false;
         m_wokenAt = 0L;
         m_parkedAt = (m_clock?.GetTimestamp() ?? 0L);
         m_lightingForgotten = false;
         m_parks++;
-        ForgetContent();
-        Array.Clear(array: m_renderedSignatures);
-        // The clients unwind now, so the lighting's worker waiting on a job the parked tables will never pump lets go
-        // before the retirement disposes them.
-        tables.GpuWork.StopClients();
-        // Its service leaves the host's waits now: the parked tables are never pumped again, and the registration would
-        // keep them reachable until the retirement disposes them.
-        tables.GpuWork.Unregister();
-        device.Services.Retirement.Retire(item: tables);
+        GiveBack(tables: tables, device: device);
 
         return true;
+    }
+    // Gives back tables whose background service failed (SdfGpuWork.Faulted). The service refuses every later pump, and
+    // only its disposal drains the failed submission, so the tables go to the retirement as a park's do and the next
+    // preparation builds new ones with a fresh service. The pump that failed threw on its frame; the frames after it
+    // render again. Called on the frame thread between frames, before any residency prepares (Upkeep).
+    private void RenewFaultedTables(SdfWorldTables tables) {
+        if (m_deviceContext is not { } device) { return; }
+        m_renewals++;
+        Puck.Abstractions.EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture,
+            handler: $"[sdf.residency] renew residency={Name} why=background-work-failed renewals={m_renewals}"));
+        GiveBack(tables: tables, device: device);
+    }
+    // Hands the tables, their regions, their shadows and their background work to the device's retirement, which disposes
+    // them once every submission recorded before now has completed; the residency builds tables again when it is next
+    // prepared (EnsureTables).
+    private void GiveBack(SdfWorldTables tables, IGpuDeviceContext device) {
+        // The signals reset before the tables go, so a build that finds no tables behind a completed signal knows another
+        // is coming (WaitTablesAsync, WaitReadyTablesAsync).
+        ResetReady();
+        Reset(source: ref m_tablesBuilt);
+        Volatile.Write(location: ref m_tables, value: null);
+        m_probeTables = null;
+        ForgetContent();
+        Array.Clear(array: m_renderedSignatures);
+        // The clients unwind now, so the lighting's worker waiting on a job the given-back tables will never pump lets go
+        // before the retirement disposes them.
+        tables.GpuWork.StopClients();
+        // Its service leaves the host's waits now: the given-back tables are never pumped again, and the registration
+        // would keep them reachable until the retirement disposes them.
+        tables.GpuWork.Unregister();
+        device.Services.Retirement.Retire(item: tables);
     }
     // Gives back the measured lighting of a residency parked for ForgetLightingSeconds: its irradiance volume (the probe
     // cache's blocks and tables, the volume's words and the trace scene's hierarchies, all host memory) is disposed and a

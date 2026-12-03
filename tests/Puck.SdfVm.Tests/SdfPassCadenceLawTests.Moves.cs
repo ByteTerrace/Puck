@@ -63,9 +63,14 @@ public sealed partial class SdfPassCadenceLawTests : SdfWorldPassesTestBase {
         rig.SourceFrame = rig.SourceFrame with { Volumes = [medium] };
         rig.StandConverged();
 
-        var completed = rig.HistoryFrames();
+        // The history count is read from the composite's block, which only a frame that runs the composite writes: a
+        // standing frame leaves the block of the last composite, recorded before the render it followed was counted. So
+        // the count is taken from the loop's first frame, which composites; only a render of the views or the resolve
+        // advances it, and every frame of the loop is checked to run neither.
+        uint? completed = null;
         var tables = rig.Selected.Tables!;
         var packed = 0;
+        var counts = new List<uint>();
 
         for (var frame = 1; (frame <= 12); frame++) {
             var words = tables.VolumeContentRevision;
@@ -74,7 +79,9 @@ public sealed partial class SdfPassCadenceLawTests : SdfWorldPassesTestBase {
             rig.Produce();
             packed += ((tables.VolumeContentRevision != words) ? 1 : 0);
             Assert.Equal(expected: new[] { SdfWorldPackage.Parts.Sky, SdfWorldPackage.Parts.Composite, SdfWorldPackage.Display }, actual: Executed(work: CadenceWork(rig: rig)));
-            Assert.Equal(expected: completed, actual: rig.HistoryFrames());
+            counts.Add(item: rig.HistoryFrames());
+            completed ??= counts[0];
+            Assert.True(condition: (counts[^1] == completed), userMessage: $"the history advanced while the medium advected: counts by frame [{string.Join(separator: ", ", values: counts)}]");
         }
         Assert.True(condition: (packed >= 10), userMessage: $"the medium's words moved on {packed} of 12 frames");
     }

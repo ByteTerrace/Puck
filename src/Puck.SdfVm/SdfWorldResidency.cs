@@ -1158,6 +1158,10 @@ public sealed partial class SdfWorldResidency : IDisposable {
         if (m_disposed) { return; }
         ForgetParkedLighting();
         if (m_tables is not { } tables) { return; }
+        if (tables.GpuWork.Faulted) {
+            RenewFaultedTables(tables: tables);
+            return;
+        }
         tables.GpuWork.Pump(tables: tables, withheld: FrameWithheld);
         m_work.Poll();
         tables.ServiceMemoryTrim();
