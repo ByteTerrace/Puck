@@ -33,7 +33,7 @@ public sealed class WorldReadinessAnnouncerLawTests {
             for (var frame = 0; (frame < count); frame++) {
                 bakes.Frames++;
                 tick++;
-                announcer.Observe(bakes: bakes, engineReady: engine, tick: tick);
+                announcer.Observe(bakes: bakes, engineReady: engine, promised: 0L, tick: tick);
             }
         }
         string[] Lines() => error.ToString().Split(separator: '\n', options: StringSplitOptions.RemoveEmptyEntries);
@@ -60,5 +60,25 @@ public sealed class WorldReadinessAnnouncerLawTests {
         Assert.Equal(expected: 5, actual: Lines().Length);
         Assert.All(collection: Lines()[1..], action: static line => Assert.StartsWith(expectedStartString: WorldReadinessLines.BakesSettledPrefix, actualString: line));
         Assert.DoesNotContain(expectedSubstring: WorldReadinessLines.ReleasedBy, actualString: error.ToString());
+    }
+    // The host-promise line prints the account's promise whenever it has moved by the step or more since the last line, or
+    // reached zero or left it, and never for movement under the step: the figure a reader reserves is the latest printed.
+    [Fact]
+    public void ThePromiseLinePrintsWhenThePromiseMovesByTheStepOrReachesOrLeavesZero() {
+        using var error = new StringWriter();
+        var announcer = new WorldReadinessAnnouncer(error: error, settleFrames: SettleFrames);
+        var bakes = new FlagBakes();
+        const long Step = WorldReadinessAnnouncer.PromiseStep;
+        long[] promises = [0L, 1L, (Step / 2), (Step + 1L), ((Step * 3L) / 2L), (Step * 3L), ((Step * 2L) + 1L), ((Step * 2L) - 1L), 0L, 0L];
+
+        foreach (var promised in promises) {
+            bakes.Frames++;
+            announcer.Observe(bakes: bakes, engineReady: false, promised: promised, tick: ((ulong)bakes.Frames));
+        }
+
+        Assert.Equal(
+            expected: [1L, (Step + 1L), (Step * 3L), ((Step * 2L) - 1L), 0L],
+            actual: error.ToString().Split(separator: '\n', options: StringSplitOptions.RemoveEmptyEntries).Select(selector: static line => (Puck.Hosting.Jobs.MemoryPromiseLine.TryRead(line: line, bytes: out var bytes) ? bytes : -1L))
+        );
     }
 }

@@ -102,9 +102,9 @@ public sealed partial class WorldRenderProbe : IGpuWorkRegistry, IWorldEngineRea
     /// <inheritdoc/>
     /// <remarks>The world's residency's reason while it builds, then the render graph's while its root has not rendered
     /// over a completed world output or a rendered instance's first frame is still in flight on the GPU, then the frame
-    /// readiness owes once they all hold.</remarks>
+    /// readiness owes once they all hold. A residency standing parked owes no reason of its own.</remarks>
     public string? NotReadyReason => (((Residency is { } residency) && (Root is { } root))
-        ? (residency.NotReadyReason ?? (root.Runtime.Render.Reason ?? (root.Runtime.UnservedCaptureReason ?? (root.Runtime.InFlightReason ?? (IsReady
+        ? ((residency.StandsParked ? null : residency.NotReadyReason) ?? (root.Runtime.Render.Reason ?? (root.Runtime.UnservedCaptureReason ?? (root.Runtime.InFlightReason ?? (IsReady
             ? null
             : "the root has produced no frame since every readiness condition held")))))
         : "the renderer has not been composed: no frame has been produced"
@@ -113,8 +113,8 @@ public sealed partial class WorldRenderProbe : IGpuWorkRegistry, IWorldEngineRea
     private readonly WorldReadinessLatch m_readiness = new();
 
     // A world's residency standing parked (SdfWorldResidency.StandsParked) is one no render or sight has wanted since it
-    // gave its tables back (a presentation whose every view is routed into another world's scene), so the engine owes
-    // nothing for it.
+    // gave its tables back: a frame that displays it or nears a window onto it wants it (WorldViewGraphHost.WantSightedWorlds)
+    // before the pump reads this, so the engine owes nothing for it.
     private bool ConditionsHold => (
         (Residency is { IsReady: true } or { StandsParked: true }) &&
         (Root?.Runtime is { Render.IsRendered: true, UnservedCaptureReason: null, FirstFramesCompleted: true })

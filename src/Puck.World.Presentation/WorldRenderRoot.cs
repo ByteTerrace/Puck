@@ -150,7 +150,6 @@ public static class WorldRenderRoot {
         binder.CrossingCapture = sp.GetService<WorldCrossingCapture>();
         host.Pickers = new SdfWorldPasses(
                 host: residency,
-                hostSeated: () => (frameSource.SeatsHere > 0),
                 resolve: instance => binder.ResolveInstanceView(
                     name: instance,
                     world: residency
