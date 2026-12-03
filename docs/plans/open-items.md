@@ -43,6 +43,31 @@ can act from this section and [Next](#next) alone.
 
 ### Start here
 
+**The current goal (the owner's ruling):** frame rate and iteration time had
+the previous week, so this campaign works on other open items, especially
+coupled areas, and solves these three fully with the whole team before
+anything else:
+
+1. **The ship path:** [failing tests to route](#failing-tests-to-route)
+   green, then [the release](#the-release) on Azure with its cache sets, then
+   each partner on a clean player install running alone and against the
+   hosted authority.
+2. **Networked play** (M1 and M2, [Next](#next) item 4): a seat on another
+   machine plays the gallery root as it plays locally, a hosted world
+   delivered whole to a client, generated replication records,
+   [a multi-seat client](#a-multi-seat-client), the bot-crowd verb, and the
+   [security review](#security-review)'s withdrawal door before the hosted
+   world admits anyone.
+3. **Cross-world composition:** avatar modules that travel (item 16),
+   transfers and federation, and the mechanisms under the portal-reached labs.
+
+Memory and state handling ([Next](#next) item 8,
+[residency](#residency-and-streaming), the scratch context) run beside the
+three. Frame time, bake time and look work wait unless they block one of the
+three; when other work exposes one, it is fixed at its cause, never run as
+its own campaign. Before a finding or a partner's report becomes a lane, the
+lead checks it against this list. The newest report doesn't set the order.
+
 **To continue where the last lead stopped**, in order:
 
 1. Read AGENTS.md, then load the orchestration skill. Fast-forward the main
