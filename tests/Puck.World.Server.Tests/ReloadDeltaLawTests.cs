@@ -46,9 +46,8 @@ public sealed class ReloadDeltaLawTests {
         Assert.Equal(expected, actual);
         Assert.Equal("#6B8299", mirror.Document.Definition.Creations[0].Document.Palette![0].Color);
         Assert.Equal(1L, work.Read(WorldBootWork.PresentationRowsDelivered));
-        var delivered = work.Read(WorldBootWork.PresentationBytesDelivered);
-        Assert.Equal(rows.Payload.Length, delivered);
-        Console.WriteLine($"presentation delivery: 1 row, {delivered} bytes");
+        // The mirror is in the process, which hands it the rows themselves: only a wire encoder counts bytes.
+        Assert.Equal(0L, work.Read(WorldBootWork.PresentationBytesDelivered));
         Console.WriteLine($"reload-delta parity: whole={expected:x16} delta={actual:x16} payload={bytes.Length}");
     }
 

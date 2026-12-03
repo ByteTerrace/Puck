@@ -1252,6 +1252,6 @@ public sealed partial class WorldTick {
         SweepContributionTenure(tick: tick);
         // The body half of a park only: a peer generation's grant rows go at its PeerDisconnected event, and a
         // restored parked generation's go at RestoreCheckpoint, so an expiring park holds nothing to release here.
-        Host.Population.ReclaimExpiredParks(tick: tick, onPeerRetired: Host.TransferEscrow.RetireDepartedPeer);
+        Host.Population.ReclaimExpiredParks(tick: tick, onPeerRetired: Host.TransferEscrow.PeerRetired);
     }
 }

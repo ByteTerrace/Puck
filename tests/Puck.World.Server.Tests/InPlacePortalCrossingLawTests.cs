@@ -52,7 +52,7 @@ public sealed class InPlacePortalCrossingLawTests {
 
 
     // A square door creation whose glass is shape 0, turned by `rotation` in engine terms: a quarter turn about +X lays
-    // the glass (its +Z face) flat. Converted to the author frame the engine door converts back from.
+    // the glass (its +Z face) flat.
     private static WorldPrototype Door(string id, float angle, float width = 1.25f, float height = 1.25f) {
         var document = new CreationDocument(
             Schema: CreationDocument.CurrentSchema,
@@ -637,6 +637,9 @@ public sealed class InPlacePortalCrossingLawTests {
             inner: new FlatGround()
         );
         var falling = new FixedVector3(X: FixedQ4816.Zero, Y: FixedQ4816.FromInteger(value: -5), Z: FixedQ4816.Zero);
+        // A body's band at a door is as deep as its collider reaches along the glass's normal, so the walker's capsule
+        // standing a quarter metre through the floor glass is in its opening.
+        FixedBodyColliderVolume[] walker = [new FixedBodyColliderVolume(Kind: FixedBodyColliderKind.Capsule, Center: FixedVector3.Zero, Endpoint: (FixedVector3.UnitY * FixedQ4816.FromInteger(value: 2)), HalfExtents: FixedVector3.Zero, Rotation: FixedQuaternion.Identity, Radius: FixedQ4816.FromDouble(value: 0.35))];
 
         Assert.IsType<WorldPortalHoleContactField>(@object: field);
 
@@ -644,7 +647,7 @@ public sealed class InPlacePortalCrossingLawTests {
             // Through the floor glass, in its opening: the ground under it pushes nothing back.
             var position = new FixedVector3(X: FixedQ4816.Zero, Y: FixedQ4816.FromDouble(value: -0.25), Z: FixedQ4816.FromDouble(value: DoorZ));
             var velocity = falling;
-            var opened = Resolve(field: field, position: ref position, sweep: sweep, velocity: ref velocity);
+            var opened = Resolve(field: field, position: ref position, sweep: sweep, velocity: ref velocity, volumes: walker);
 
             Assert.False(condition: opened.Grounded);
             Assert.Equal(expected: FixedQ4816.FromDouble(value: -0.25), actual: position.Y);
@@ -660,7 +663,7 @@ public sealed class InPlacePortalCrossingLawTests {
             // In the opening, a body that fits it falls through; one too big for it, a box wider than the door or a
             // capsule reaching past its rim, meets the ground round it.
             FixedBodyColliderVolume[][] bodies = [
-                [new FixedBodyColliderVolume(Kind: FixedBodyColliderKind.Capsule, Center: FixedVector3.Zero, Endpoint: (FixedVector3.UnitY * FixedQ4816.FromInteger(value: 2)), HalfExtents: FixedVector3.Zero, Rotation: FixedQuaternion.Identity, Radius: FixedQ4816.FromDouble(value: 0.35))],
+                walker,
                 [new FixedBodyColliderVolume(Kind: FixedBodyColliderKind.Box, Center: FixedVector3.Zero, Endpoint: FixedVector3.Zero, HalfExtents: new FixedVector3(X: FixedQ4816.FromInteger(value: 2), Y: FixedQ4816.One, Z: FixedQ4816.One), Rotation: FixedQuaternion.Identity, Radius: FixedQ4816.Zero)],
                 [new FixedBodyColliderVolume(Kind: FixedBodyColliderKind.Capsule, Center: FixedVector3.Zero, Endpoint: (FixedVector3.UnitX * FixedQ4816.FromInteger(value: 3)), HalfExtents: FixedVector3.Zero, Rotation: FixedQuaternion.Identity, Radius: FixedQ4816.FromDouble(value: 0.35))],
             ];

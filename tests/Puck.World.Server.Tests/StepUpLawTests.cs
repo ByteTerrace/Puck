@@ -23,8 +23,7 @@ public sealed class StepUpLawTests {
         Smooth: 0f,
         Group: 0
     );
-    // The author frame is read through the half-turn (-x, y, -z): the riser authored at +z stands ahead of a body at
-    // yaw 0, which faces -Z, its near face 1.5 m from the origin.
+    // The riser stands at -z, ahead of a body at yaw 0, which faces -Z, its near face 1.5 m from the origin.
     private static WorldDefinition Document(float stepHeight, bool ramp = false) {
         var document = Fixtures.BuildDocument();
         var canonical = CreationCanonicalizer.Canonicalize(
@@ -43,10 +42,10 @@ public sealed class StepUpLawTests {
                         halfExtents: new Vector3(x: 2f, y: 0.05f, z: 2f),
                         id: 1,
                         name: "kerb",
-                        position: new Vector3(x: 0f, y: 0.05f, z: 3.5f)
+                        position: new Vector3(x: 0f, y: 0.05f, z: -3.5f)
                     ) with {
-                        Rotation = (ramp ? Quaternion.CreateFromAxisAngle(axis: Vector3.UnitZ, angle: (MathF.PI / 12f)) : Quaternion.Identity),
-                        Position = new Vector3(x: 0f, y: (ramp ? 0.3876f : 0.05f), z: 3.5f),
+                        Rotation = (ramp ? Quaternion.CreateFromAxisAngle(axis: Vector3.UnitZ, angle: (-MathF.PI / 12f)) : Quaternion.Identity),
+                        Position = new Vector3(x: 0f, y: (ramp ? 0.3876f : 0.05f), z: -3.5f),
                         Scale = (ramp ? new Vector3(x: 2.0189f, y: 0.15f, z: 2f) : new Vector3(x: 2f, y: 0.05f, z: 2f)),
                     },
                 ],

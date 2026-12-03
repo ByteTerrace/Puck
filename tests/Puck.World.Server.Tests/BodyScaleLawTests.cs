@@ -82,6 +82,9 @@ public sealed class BodyScaleLawTests {
                 KitRowsRaw = source.Kits.Select(selector: kit => kit with {
                     Motion = kit.Motion with {
                         Speed = kit.Motion.Speed with { Value = 4f },
+                        // Every motion term follows the body's admitted size, as the standard's relativeMotion does; a
+                        // kit that omits the factors walks in world units at every scale.
+                        Factors = new WorldMotionFactors(Speed: "$size", Launch: "$size", Gravity: "$size", Caps: "$size", Medium: "$size", Reach: "$size"),
                         Holds = [
                             kit.Motion.Holds![0] with { Envelope = new WorldHoldEnvelope(SinkSpeed: 40f), Gravity = new WorldHoldGravity(
                 Fall: 46f,

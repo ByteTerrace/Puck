@@ -24,8 +24,8 @@ public static class WorldSeatSpawnComposition {
         ArgumentNullException.ThrowIfNull(argument: layers);
         reason = string.Empty;
 
-        if ((basisBodies?[propertyName: "seatSpawns"] is not JsonArray { Count: > 0 } seats) ||
-            layers.Any(predicate: static layer => (layer.Bodies is JsonObject bodies) && (bodies.ContainsKey(propertyName: "seatSpawns") || bodies.ContainsKey(propertyName: "seatPose")))) {
+        if ((basisBodies?[propertyName: SeatSpawnsMemberName] is not JsonArray { Count: > 0 } seats) ||
+            layers.Any(predicate: static layer => (layer.Bodies is JsonObject bodies) && (bodies.ContainsKey(propertyName: SeatSpawnsMemberName) || bodies.ContainsKey(propertyName: SeatPoseMemberName)))) {
             return true;
         }
 
@@ -56,11 +56,59 @@ public static class WorldSeatSpawnComposition {
         return false;
     }
 
+    /// <summary>Puts back into a save's delta the seats' spawn a document states for composition's sake. A delta drops
+    /// a member equal to its stack's, so a restated <c>bodies.seatSpawns</c> or <c>bodies.seatPose</c> would vanish,
+    /// though it is what lets the document's own spawn points stand beside its basis's seats (<see cref="TryCheck"/>).
+    /// The delta keeps each such member the document wrote, and the seats' spawn when the delta declares spawn points
+    /// while the document wrote neither.</summary>
+    /// <param name="written">The document's own layer as it stood before the save, or <see langword="null"/>.</param>
+    /// <param name="target">The canonical document the save reproduces.</param>
+    /// <param name="delta">The delta the save writes over its basis and imports; the restatement is added to it.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="target"/> or <paramref name="delta"/> is
+    /// <see langword="null"/>.</exception>
+    public static void KeepRestatement(JsonObject? written, JsonObject target, JsonObject delta) {
+        ArgumentNullException.ThrowIfNull(argument: target);
+        ArgumentNullException.ThrowIfNull(argument: delta);
+
+        var bodies = (delta[propertyName: BodiesMemberName] as JsonObject);
+
+        if ((target[propertyName: BodiesMemberName] is not JsonObject targetBodies) ||
+            ((bodies is not null) && (bodies.ContainsKey(propertyName: SeatSpawnsMemberName) || bodies.ContainsKey(propertyName: SeatPoseMemberName)))) {
+            return;
+        }
+
+        var writtenBodies = ((written is null) ? null : (written[propertyName: BodiesMemberName] as JsonObject));
+        string[] members = [.. SeatMembers.Where(predicate: name => (writtenBodies?.ContainsKey(propertyName: name) ?? false))];
+
+        if ((members.Length == 0) && delta.ContainsKey(propertyName: SpawnPointsMemberName)) {
+            members = [SeatSpawnsMemberName];
+        }
+        foreach (var name in members) {
+            if (targetBodies[propertyName: name] is { } value) {
+                if (bodies is null) {
+                    bodies = [];
+                    delta[propertyName: BodiesMemberName] = bodies;
+                }
+                bodies[propertyName: name] = value.DeepClone();
+            }
+        }
+    }
+
+    private const string BodiesMemberName = "bodies";
+    private const string SeatPoseMemberName = "seatPose";
+    private const string SeatSpawnsMemberName = "seatSpawns";
+    private const string SpawnPointsMemberName = "spawnPoints";
+    private static readonly string[] SeatMembers = [SeatSpawnsMemberName, SeatPoseMemberName];
+
+    // The spawn points a layer declares: a tombstone row (`$drop`) removes one and declares nothing.
     private static HashSet<string> Ids(JsonNode? spawnPoints) {
         var ids = new HashSet<string>(comparer: StringComparer.Ordinal);
 
         if (spawnPoints is JsonArray rows) {
             foreach (var row in rows) {
+                if ((row?[propertyName: WorldDocumentBasis.DropMemberName] is JsonValue drop) && drop.TryGetValue<bool>(value: out var dropped) && dropped) {
+                    continue;
+                }
                 if ((row?[propertyName: "id"] is JsonValue value) && value.TryGetValue<string>(value: out var id)) {
                     _ = ids.Add(item: id);
                 }

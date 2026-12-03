@@ -101,14 +101,14 @@ public sealed class OwnedWorldDisposalLawTests {
         path: path,
         share: FileShare.Read
     );
-    // The owner-observed shape: an unmapped member inside a WorldCameraProgram, which the strict parse refuses by
-    // name before the document ever reaches a validator. Reaching the seat rig through the model's own member names
-    // keeps this fixture from degrading into "a document with an extra root key" if views ever loses that member.
-    private static void RetireCameraProgram(string path) {
+    // A retired member inside the identity section every owned document carries, which the strict parse refuses by
+    // name before the document ever reaches a validator. Reaching the section through the model's own member name
+    // keeps this fixture from degrading into "a document with an extra root key".
+    private static void RetireIdentityMember(string path) {
         var node = JsonNode.Parse(json: File.ReadAllText(path: path))!.AsObject();
-        var rig = node["views"]!.AsObject()["seatRig"]!.AsObject();
+        var identity = node["identity"]!.AsObject();
 
-        rig["motion"] = new JsonObject { ["kind"] = "chase" };
+        identity["motion"] = new JsonObject { ["kind"] = "chase" };
 
         File.WriteAllText(
             contents: node.ToJsonString(),
@@ -125,7 +125,7 @@ public sealed class OwnedWorldDisposalLawTests {
         var files = Populate(dir: dir);
 
         foreach (var path in files) {
-            RetireCameraProgram(path: path);
+            RetireIdentityMember(path: path);
         }
 
         var swept = Open(dir: dir);
@@ -143,7 +143,7 @@ public sealed class OwnedWorldDisposalLawTests {
             Assert.Contains(
                 actualString: entry.Reason,
                 comparisonType: StringComparison.Ordinal,
-                expectedSubstring: "views.seatRig.motion: unknown member"
+                expectedSubstring: "identity.motion: unknown member"
             );
             Assert.True(
                 condition: File.Exists(path: entry.QuarantinePath),
@@ -257,7 +257,7 @@ public sealed class OwnedWorldDisposalLawTests {
         using var dir = new TemporaryDirectory();
         var target = Populate(dir: dir)[0];
 
-        RetireCameraProgram(path: target);
+        RetireIdentityMember(path: target);
 
         var staleBytes = File.ReadAllBytes(path: target);
         var swept = Open(dir: dir);
@@ -396,7 +396,7 @@ public sealed class OwnedWorldDisposalLawTests {
         using var dir = new TemporaryDirectory();
         var target = Populate(dir: dir)[0];
 
-        RetireCameraProgram(path: target);
+        RetireIdentityMember(path: target);
 
         var firstBytes = File.ReadAllBytes(path: target);
         var first = Assert.Single(collection: Open(dir: dir).Discarded);
@@ -438,7 +438,7 @@ public sealed class OwnedWorldDisposalLawTests {
         using var dir = new TemporaryDirectory();
         var target = Populate(dir: dir)[0];
 
-        RetireCameraProgram(path: target);
+        RetireIdentityMember(path: target);
 
         var occupied = Path.Combine(
             path1: QuarantineDirectory(dir: dir),
@@ -469,7 +469,7 @@ public sealed class OwnedWorldDisposalLawTests {
         var files = Populate(dir: dir);
 
         foreach (var path in files) {
-            RetireCameraProgram(path: path);
+            RetireIdentityMember(path: path);
         }
 
         var before = files.ToDictionary(
@@ -521,7 +521,7 @@ public sealed class OwnedWorldDisposalLawTests {
         using var dir = new TemporaryDirectory();
         var target = Populate(dir: dir)[0];
 
-        RetireCameraProgram(path: target);
+        RetireIdentityMember(path: target);
 
         var firstBytes = File.ReadAllBytes(path: target);
         var first = Assert.Single(collection: Open(dir: dir).Discarded);
@@ -579,7 +579,7 @@ public sealed class OwnedWorldDisposalLawTests {
         using var dir = new TemporaryDirectory();
         var target = Populate(dir: dir)[0];
 
-        RetireCameraProgram(path: target);
+        RetireIdentityMember(path: target);
 
         var first = Assert.Single(collection: Open(dir: dir).Discarded);
 
@@ -702,7 +702,7 @@ public sealed class OwnedWorldDisposalLawTests {
         using var captured = new StringWriter();
 
         foreach (var path in files) {
-            RetireCameraProgram(path: path);
+            RetireIdentityMember(path: path);
         }
         if (moveFails) {
             File.WriteAllText(

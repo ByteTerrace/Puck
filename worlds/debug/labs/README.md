@@ -531,8 +531,9 @@ shows the installed selectors (`avatar=` and `otherwise=`), and
 wears the visit's own Moth; one claiming the Moth is substituted in the home,
 since her looks read rows no module carries yet. Each world's door leads to
 the other. Both stand under the labs' midday ([still-noon.puck](../still-noon.puck)),
-its sky mode and the set's controls and noclip (lab-standard), on the debug set
-(`basis: "../set"`). Each floor carries a sign that says where you are and what
+its sky mode and the set's controls and noclip (lab-standard). The home stands
+on the debug set (`basis: "../set"`), the visit on the labs' stage, which seats
+the Moth (`basis: "stage"`). Each floor carries a sign that says where you are and what
 to do, and each door shows its destination's title on its lintel.
 
 Places: `hero` on each floor, `door` 3.2 m before the door; `debug.go <place>`

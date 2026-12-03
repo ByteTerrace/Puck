@@ -219,6 +219,7 @@ public sealed class WorldExpressionVocabularyLawTests {
     }
     [Fact]
     public void BitwiseInFixedAndMistypedSelectRefuseAtCompilation() {
+        // An integer literal widens to fixed, but a fixed value never narrows to the integers a bitwise operator reads.
         var bitwiseInFixed = Document(
             state: [StateFixtures.FixedSlot(
                     name: "target",
@@ -229,7 +230,7 @@ public sealed class WorldExpressionVocabularyLawTests {
                     Effects: [new ActionEffect.SetState(
                             State: "target",
                             Expression: new ExpressionProgram(Instructions: [
-                    Instruction.Constant(value: 1m),
+                    Instruction.Operand(name: "target"),
                     Instruction.Constant(value: 2m),
                     Instruction.Of(operation: ExpressionOp.BitAnd),
                 ])
@@ -334,7 +335,7 @@ public sealed class WorldExpressionVocabularyLawTests {
         ));
         Assert.Contains(
             actualString: bitwiseReason,
-            expectedSubstring: "kind=Int expressions only"
+            expectedSubstring: "requires kind=Int but found kind=Fixed"
         );
         Assert.False(condition: WorldDefinitionValidator.TryValidateLocally(
             definition: fixedCondition,
@@ -351,13 +352,13 @@ public sealed class WorldExpressionVocabularyLawTests {
             ),
             userMessage: literalReason
         );
-        Assert.False(condition: WorldDefinitionValidator.TryValidateLocally(
-            definition: danglingComparison,
-            reason: out var danglingReason
-        ));
-        Assert.Contains(
-            actualString: danglingReason,
-            expectedSubstring: "leaves a kind=Int value"
+        // A comparison's integer answer widens into the fixed row like any other integer.
+        Assert.True(
+            condition: WorldDefinitionValidator.TryValidateLocally(
+                definition: danglingComparison,
+                reason: out var danglingReason
+            ),
+            userMessage: danglingReason
         );
         Assert.False(condition: WorldDefinitionValidator.TryValidateLocally(
             definition: underflow,
@@ -990,7 +991,7 @@ public sealed class WorldExpressionVocabularyLawTests {
                     Name: Name(value: "fixed-census"),
                     Effects: [new ActionEffect.SetState(
                             State: "target",
-                            Expression: new ExpressionProgram(Instructions: [Instruction.Constant(value: 1m), Instruction.Of(operation: ExpressionOp.SetBitCount)])
+                            Expression: new ExpressionProgram(Instructions: [Instruction.Operand(name: "target"), Instruction.Of(operation: ExpressionOp.SetBitCount)])
                         )]
                 )]
         );
@@ -1040,7 +1041,7 @@ public sealed class WorldExpressionVocabularyLawTests {
         ));
         Assert.Contains(
             actualString: reason,
-            expectedSubstring: "kind=Int expressions only"
+            expectedSubstring: "requires kind=Int but found kind=Fixed"
         );
     }
 }

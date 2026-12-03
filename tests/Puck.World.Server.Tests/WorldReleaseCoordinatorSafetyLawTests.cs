@@ -316,7 +316,8 @@ public sealed partial class WorldReleaseCoordinatorSafetyLawTests {
         group = recovered.Snapshot!.Value;
         Assert.True(condition: group.Record.HasRecoveredBootstrap);
         Assert.False(condition: (group.Record with { ActiveRelease = first.Identity }).HasRecoveredBootstrap);
-        var serving = Required(result: await groups.CreateAsync(
+        // One owner container holds one group, so the serving group stands in a container of its own.
+        var serving = Required(result: await new WorldReleaseGroupStore(new FakeObjectBlobStore(), Target, Guid.NewGuid()).CreateAsync(
             "serving",
             first.Identity,
             Token

@@ -65,7 +65,8 @@ public sealed partial class CrossingTapeOrderLawTests {
         AssertReplaysTickForTick(name: name, scenario: scenario);
     }
     // THE LAW: a reservation the destination accepts but the source aborts before any member detaches (here, an
-    // acceptance that names no destination definition) replays tick for tick: the traveler stays, uncredentialed.
+    // acceptance that names fewer body indices than the crossing has members) replays tick for tick: the traveler
+    // stays, uncredentialed.
     [Fact]
     public void AnAbortBetweenTheReservationAndTheDetachReplaysTickForTick() {
         using var scenario = new Scenario();
@@ -80,7 +81,7 @@ public sealed partial class CrossingTapeOrderLawTests {
                 reserve: (_, forward) => {
                     reserved++;
 
-                    return (forward() with { DestinationDefinition = null });
+                    return (forward() with { BodyIndices = [] });
                 }
             ),
             instanceName: "row-b"

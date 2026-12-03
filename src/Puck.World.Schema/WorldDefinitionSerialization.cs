@@ -1490,9 +1490,16 @@ public static partial class WorldDefinitionSerialization {
         // member the canonical form writes out (which would also restate an imported module's private rows in the
         // host, where the composer refuses them).
         var targetBytes = SerializeBeside(definition: definition, path: path);
+        var target = ((JsonObject)JsonNode.Parse(utf8Json: targetBytes)!);
         var delta = WorldDocumentBasis.Diff(
             basis: (CanonicalTree(tree: stackTree!) ?? stackTree!),
-            target: ((JsonObject)JsonNode.Parse(utf8Json: targetBytes)!)
+            target: target
+        );
+
+        WorldSeatSpawnComposition.KeepRestatement(
+            delta: delta,
+            target: target,
+            written: (WorldDefinitionFileSource.ParseJson(bytes: File.ReadAllBytes(path: path)) as JsonObject)
         );
 
         // `basis`/`imports` lead the written document so a reader knows it is composed before reading anything

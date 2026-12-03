@@ -960,17 +960,18 @@ public sealed class WorldDecisionLawTests {
             }))).Message,
             comparisonType: StringComparison.Ordinal
         );
+        // An integer score widens into a fixed decision; a fixed score never narrows into an integer one.
         var typed = Policy(new WorldDecisionOption(
             Name(value: "a"),
             new(Instructions: [Instruction.Operand(name: "score")]),
             []
-        )) with { ScoreKind = CellKind.Fixed };
+        ));
 
         Assert.Throws<RuleException>(testCode: () => WorldFactsCompiler.CompileAll(definition: Document(
             Rule(typed),
-            Slot(
+            StateFixtures.FixedSlot(
                 name: "score",
-                value: 1
+                rawBits: Puck.Maths.FixedQ4816.One.Value
             )
         )));
     }
