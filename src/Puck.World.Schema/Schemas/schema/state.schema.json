@@ -845,13 +845,13 @@
                     "description": "The slot\u0027s glass (PaletteGlassDocument), whose tint is Color and whose frost is Roughness; null keeps the slot opaque.",
                     "default": null
                   },
-                  "toon": {
-                    "$ref": "./common.schema.json#/$defs/ToonStyleDocument",
-                    "description": "The slot\u0027s own cel style (ToonStyleDocument, on unless it says enabled: false, which keeps the slot continuous); null shades the slot with the world\u0027s default style (render.toon).",
+                  "styled": {
+                    "$ref": "./common.schema.json#/$defs/ShadeStyleDocument",
+                    "description": "The slot\u0027s own shade style (ShadeStyleDocument, on unless it says enabled: false, which keeps the slot continuous); null shades the slot with the world\u0027s default style (render.styled).",
                     "default": null
                   },
-                  "toonSelect": {
-                    "description": "The slot\u0027s styles chosen live by a state cell (PaletteToonSelectDocument), whose case replaces Toon while the cell names one; null keeps Toon.",
+                  "styleSelect": {
+                    "description": "The slot\u0027s styles chosen live by a state cell (PaletteStyleSelectDocument), whose case replaces Styled while the cell names one; null keeps Styled.",
                     "type": [
                       "object",
                       "null"
@@ -862,15 +862,15 @@
                         "type": "string"
                       },
                       "cases": {
-                        "description": "Gets the looks, the first for the value zero (PaletteToonCaseDocument). The list is owned.",
+                        "description": "Gets the looks, the first for the value zero (PaletteStyleCaseDocument). The list is owned.",
                         "type": "array",
                         "items": {
-                          "description": "One look a PaletteToonSelectDocument chooses: the slot\u0027s cel style and its shade program while the case is selected. A case that leaves either out shades the slot without it: no style of its own (the world\u0027s default style) and no program of its own (the world\u0027s render.shade).",
+                          "description": "One look a PaletteStyleSelectDocument chooses: the slot\u0027s shade style and its shade program while the case is selected. A case that leaves either out shades the slot without it: no style of its own (the world\u0027s default style) and no program of its own (the world\u0027s render.shade).",
                           "type": "object",
                           "properties": {
-                            "toon": {
-                              "$ref": "./common.schema.json#/$defs/ToonStyleDocument",
-                              "description": "The case\u0027s style (ToonStyleDocument), or null for none.",
+                            "styled": {
+                              "$ref": "./common.schema.json#/$defs/ShadeStyleDocument",
+                              "description": "The case\u0027s style (ShadeStyleDocument), or null for none.",
                               "default": null
                             },
                             "shade": {
@@ -880,7 +880,7 @@
                             }
                           },
                           "additionalProperties": false,
-                          "title": "PaletteToonCaseDocument"
+                          "title": "PaletteStyleCaseDocument"
                         }
                       }
                     },
@@ -890,7 +890,7 @@
                     ],
                     "additionalProperties": false,
                     "default": null,
-                    "title": "PaletteToonSelectDocument"
+                    "title": "PaletteStyleSelectDocument"
                   },
                   "flow": {
                     "$ref": "./common.schema.json#/$defs/PaletteFlowDocument",

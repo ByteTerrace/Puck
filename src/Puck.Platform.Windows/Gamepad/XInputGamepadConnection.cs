@@ -22,8 +22,6 @@ namespace Puck.Platform.Windows.Gamepad;
 /// </remarks>
 public sealed class XInputGamepadConnection : IGamepadConnection {
     private const int CorrelationIntervalTicks = 12; // ~48 ms at 250 Hz between GameInput bind attempts
-    private const short LeftThumbDeadzone = 7849;   // XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE
-    private const short RightThumbDeadzone = 8689;  // XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE
     private const byte TriggerThreshold = 30;       // XINPUT_GAMEPAD_TRIGGER_THRESHOLD
     private const ushort VendorMicrosoft = 0x045E;
 
@@ -174,7 +172,6 @@ public sealed class XInputGamepadConnection : IGamepadConnection {
             Buttons: buttons,
             Gyro: Vector3.Zero,
             LeftStick: NormalizeStick(
-                deadzone: LeftThumbDeadzone,
                 rawX: pad.ThumbLeftX,
                 rawY: pad.ThumbLeftY
             ),
@@ -185,7 +182,6 @@ public sealed class XInputGamepadConnection : IGamepadConnection {
             ),
             Orientation: Quaternion.Identity,
             RightStick: NormalizeStick(
-                deadzone: RightThumbDeadzone,
                 rawX: pad.ThumbRightX,
                 rawY: pad.ThumbRightY
             ),
@@ -196,7 +192,7 @@ public sealed class XInputGamepadConnection : IGamepadConnection {
             )
         );
     }
-    private static Vector2 NormalizeStick(short rawX, short rawY, short deadzone) {
+    private static Vector2 NormalizeStick(short rawX, short rawY) {
         var stick = Vector2.Clamp(
             max: Vector2.One,
             min: -Vector2.One,
@@ -207,7 +203,7 @@ public sealed class XInputGamepadConnection : IGamepadConnection {
         );
 
         return GamepadNormalization.ApplyRadialDeadzone(
-            deadzone: (deadzone / 32767f),
+            deadzone: GamepadNormalization.DefaultStickDeadzone,
             stick: stick
         );
     }

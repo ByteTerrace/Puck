@@ -323,7 +323,7 @@ public sealed class DualSenseController : IGamepadParser, IRumbleParser, ILedPar
         return BinaryPrimitives.ReadInt16LittleEndian(source: report[offset..]);
     }
     private static Vector2 ReadStick(byte rawX, byte rawY) {
-        // 0..255 axes centered at 128, with Y growing downward; flip Y so up is +1, then apply a radial deadzone.
+        // 0..255 axes centered at 128, with Y growing downward. Flip Y so up is positive.
         var stick = new Vector2(
             x: ((rawX - StickCenter) / StickRange),
             y: (-(rawY - StickCenter) / StickRange)

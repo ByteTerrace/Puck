@@ -692,7 +692,7 @@ public sealed partial record WorldDefinition(
     /// <summary>Gets the document schema tag — <see cref="SchemaVersion"/> for a well-formed document.</summary>
     [DocumentText("a schema or program version")]
     public string Schema { get { WorldDocumentReads.Note(input: WorldDocumentInput.Schema); return field; } init; } = SchemaVersion;
-    /// <summary>Gets the diegetic screens standing in the plaza — ABSENT resolves to none.</summary>
+    /// <summary>Gets the authored diegetic screens. An omitted section resolves to none.</summary>
     [JsonIgnore]
     public IReadOnlyList<WorldScreen> Screens => (ScreensRaw ?? []);
 

@@ -206,6 +206,9 @@ tick's own due signals, so anything synthesized during a fold is visible only to
 the next call. A catch-up of N steps therefore cannot stretch the gap between an
 input's active and inactive edge.
 
+An X or Y component source such as `gamepad.leftStick.x` supplies a single
+axis to an `Axis1D` command or a numeric input channel.
+
 The always-active plane (`IAlwaysActiveInputBindings`) can open the host
 console on the source named by `seatDefaults.consoleToggle`. It answers only
 when the seat's active page leaves that source unbound, so a page that binds one of its

@@ -650,9 +650,9 @@ public sealed partial class PlayerRoster : IInputSlotResolver, IPrincipalResolve
     // ALREADY-QUANTIZED fixed sample against m_pickerThreshold (see its own remarks for the boundary-value
     // consequence).
     /// <summary>Applies the authored profile-selection axis to a pending participant.</summary>
-    public void PickProfile(int slot, FixedQ4816 value) {
-        if ((((uint)slot) >= MaxSlots) || (m_pickerThreshold <= FixedQ4816.Zero) ||
-            (m_slots[slot] is not { State: ParticipantState.Pending } participant)) {
+    public void PickProfile(int slot, FixedQ4816 value, Principal actingPrincipal) {
+        if ((m_pickerThreshold <= FixedQ4816.Zero) ||
+            (InputSeat(slot, actingPrincipal) is not { State: ParticipantState.Pending } participant)) {
             return;
         }
         participant.PickerSeenThisFrame = true;
@@ -1647,7 +1647,7 @@ public sealed partial class PlayerRoster : IInputSlotResolver, IPrincipalResolve
         return -1;
     }
     /// <summary>Routes a look-stick sample from a deterministic command lane to its logical player slot. Ignored for
-    /// a pending player (the move stick is its picker). The value arrives already quantized to fixed point at the
+    /// a pending player. The value arrives already quantized to fixed point at the
     /// router seam (see <see cref="Puck.Commands.CommandValueQuantization.QuantizeAxis"/>) — this is the router seam
     /// alone; there is no separate device-facing door.</summary>
     /// <param name="slot">The logical player slot recorded in the command snapshot.</param>
@@ -1656,29 +1656,9 @@ public sealed partial class PlayerRoster : IInputSlotResolver, IPrincipalResolve
     /// <param name="actingPrincipal">The principal asking — see <see cref="RouteMove(int, FixedVector2, SeatMoveBehavior, Principal)"/>'s
     /// identical remark. Mandatory.</param>
     public void RouteLook(int slot, FixedVector2 value, SeatLookBehavior behavior, Principal actingPrincipal) {
-        if (((uint)slot) >= MaxSlots) {
-            return;
+        if (InputSeat(slot, actingPrincipal) is { State: ParticipantState.Active } participant) {
+            participant.Seat.SetAnalogLook(look: value, behavior: behavior);
         }
-
-        if (m_slots[slot] is null) {
-            // An unmapped device's first touch joins under its own acting identity, exactly like RouteMove; the
-            // outcome is intentionally unread here — a fresh join is always Pending, never Active, so the pattern
-            // match below rejects it (and any denial) identically either way.
-            _ = JoinPending(
-                actingPrincipal: actingPrincipal,
-                origin: ParticipantOrigin.Device,
-                slot: slot
-            );
-        }
-
-        if (m_slots[slot] is not { State: ParticipantState.Active } participant) {
-            return;
-        }
-
-        participant.Seat.SetAnalogLook(
-            behavior: behavior,
-            look: value
-        );
     }
     /// <summary>Routes a movement-stick sample from a deterministic command lane to its logical player slot. The
     /// value arrives already quantized to fixed point at the router seam (see
@@ -1691,28 +1671,20 @@ public sealed partial class PlayerRoster : IInputSlotResolver, IPrincipalResolve
     /// through <see cref="PrincipalOf"/> for this same slot, so it is correct with no separate self-provisioning
     /// branch. Mandatory.</param>
     public void RouteMove(int slot, FixedVector2 value, SeatMoveBehavior behavior, Principal actingPrincipal) {
+        InputSeat(slot, actingPrincipal)?.Seat.SetAnalogMove(move: value, behavior: behavior);
+    }
+
+    // A first input joins the lane it was routed to under its ingress principal. A denied join leaves the lane empty.
+    private Participant? InputSeat(int slot, Principal actingPrincipal) {
         if (((uint)slot) >= MaxSlots) {
-            return;
+            return null;
         }
 
-        // An unmapped device's first touch joins the SAME lane it is arriving on, under its own acting identity —
-        // actingPrincipal already resolves through PrincipalOf(slot) at the caller (context.Principal), so
-        // it names the correct self-service identity (a claimant's, if this slot was claimed) with no separate
-        // self-provisioning branch needed here. A DENIED join (a narrowed grant on this exact slot) must not fall
-        // through to the null-forgiving read below: m_slots[slot] can still be null here, and reading through it
-        // would crash.
-        if (
-            (m_slots[slot] is null) &&
-            (JoinPending(
-            actingPrincipal: actingPrincipal,
-            origin: ParticipantOrigin.Device,
-            slot: slot
-        ) != JoinResult.Ok)
-        ) {
-            return;
+        if (m_slots[slot] is null) {
+            _ = JoinPending(slot: slot, origin: ParticipantOrigin.Device, actingPrincipal: actingPrincipal);
         }
 
-        m_slots[slot]!.Seat.SetAnalogMove(move: value, behavior: behavior);
+        return m_slots[slot];
     }
     /// <summary>The seat controller in the slot (0-based), or <see langword="null"/> if the slot is empty or out of
     /// range. The seat's authoritative body lives on the server.</summary>

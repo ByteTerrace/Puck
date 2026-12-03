@@ -198,6 +198,7 @@ public sealed record WorldControllerStateSlots(
 /// <param name="SampleSet">Optional syllable-bank document path, replacing synthesis for HUD text.</param>
 /// <param name="Hash">Optional SHA-256 content pin of the canonical <paramref name="SampleSet"/> manifest so a
 /// delivered world with no document directory resolves its voice samples through <see cref="WorldProjectionContent.Resolver"/>.</param>
+/// <param name="Sounds">The optional pronunciation and pause groups.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WorldVoiceProfile(
     [property: DocumentText("a synth patch id")] string? PatchId = null,

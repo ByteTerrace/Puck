@@ -169,12 +169,13 @@ public sealed class ToastWriter {
 
         var label = (toast.IsError ? toastStyle.ErrorLabel : toastStyle.OkLabel) ?? string.Empty;
         var labelWidth = builder.TextWidth(cellHeight: microCell, chars: Math.Min(LabelChars, label.Length));
-        var icon = label.Length == 0 ? 0f : MathF.Max(toastStyle.IconSize, labelWidth);
-        var badgeSpace = icon > 0f ? icon + theme.Space.Space2 : 0f;
+        var iconHeight = label.Length == 0 ? 0f : MathF.Max(toastStyle.IconSize, microCell);
+        var iconWidth = iconHeight > 0f ? MathF.Max(toastStyle.IconSize, labelWidth) : 0f;
+        var badgeSpace = iconWidth > 0f ? iconWidth + theme.Space.Space2 : 0f;
         var textHeight = (lineCount * monoCell);
         var panelHeight = MathF.Max(
             x: toastStyle.MinHeight,
-            y: (textHeight + (2f * theme.Space.Space2))
+            y: (MathF.Max(textHeight, iconHeight) + (2f * theme.Space.Space2))
         );
         var panelWidth = (((theme.Space.Space3 + badgeSpace) + builder.TextWidth(
             cellHeight: monoCell,
@@ -206,15 +207,15 @@ public sealed class ToastWriter {
         );
 
         var iconX = (x + theme.Space.Space3);
-        var iconY = (y + ((panelHeight - icon) * 0.5f));
+        var iconY = (y + ((panelHeight - iconHeight) * 0.5f));
 
-        if (icon > 0f) {
+        if (iconWidth > 0f) {
             builder.WriteRect(
                 alpha: alpha,
-                h: icon,
+                h: iconHeight,
                 radius: theme.Radius.Radius1,
                 role: OverlayColorRole.SurfaceInset,
-                w: icon,
+                w: iconWidth,
                 x: iconX,
                 y: iconY
             );
@@ -225,8 +226,8 @@ public sealed class ToastWriter {
                 maxChars: LabelChars,
                 role: stateRole,
                 text: label,
-                x: (iconX + ((icon - labelWidth) * 0.5f)),
-                y: (iconY + ((icon - microCell) * 0.5f))
+                x: (iconX + ((iconWidth - labelWidth) * 0.5f)),
+                y: (iconY + ((iconHeight - microCell) * 0.5f))
             );
         }
         var textX = (iconX + badgeSpace);

@@ -1343,6 +1343,10 @@ public static class WorldBootComposition {
         var seatBindings = new WorldSeatBindings(definition: worldSource.Definition);
 
         services.AddSingleton(implementationInstance: seatBindings);
+        services.AddSingleton<IAlwaysActiveInputBindings>(new TerminalInputBindings(slot => {
+            seatBindings.GetRoutedState(slot, out var definition, out _);
+            return definition.PlayerDefaults.ConsoleToggle;
+        }));
         // The authoritative core registers in every shape; the GPU host, render root, overlays, audio device,
         // screens/machines, gamepads, and editor register only when presentation is composed. WorldPostBuildWiring
         // holds the shared every-shape wiring that runs once the container is built.
@@ -2032,13 +2036,6 @@ public static class WorldBootComposition {
         // hostsOnDirectX can only be true on Windows (WorldHostSettings.Resolve gates DirectX on
         // OperatingSystem.IsWindowsVersionAtLeast before this method ever runs), so the OS branch below and the
         // caller's backend choice never disagree.
-        services.AddSingleton<IAlwaysActiveInputBindings>(implementationFactory: static sp => {
-            var bindings = sp.GetRequiredService<WorldSeatBindings>();
-            return new TerminalInputBindings(slot => {
-                bindings.GetRoutedState(slot, out var definition, out _);
-                return definition.PlayerDefaults.ConsoleToggle;
-            });
-        });
         services.AddLauncherTerminal();
         if (OperatingSystem.IsWindows()) {
             services.AddWindowsHostedPresentation(hostsOnDirectX: hostsOnDirectX);

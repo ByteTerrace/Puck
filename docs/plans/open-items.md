@@ -3571,7 +3571,7 @@ migrated to standard programs.
 Owner: rendering, one lane a step · ordinary · Next:
 [the plan](ink.md#build-order)'s step 1, the presented bursts that say whether
 a searched line and the hatching hold in motion, then step 2, which deletes
-the toon and curvature built-ins the standard package no longer reads; no
+the style mark and curvature built-ins the standard package no longer needs; no
 other lane renames that vocabulary meanwhile. The ink phase, the edge search
 and the standard's ink are built ([what is built](ink.md#what-is-built)).
 
@@ -3592,7 +3592,7 @@ and the standard's ink are built ([what is built](ink.md#what-is-built)).
   at since; capture one material seam there.
 - [low] An unbuilt idea: a cel style keeps the
   continuous diffuse on its shade side and steps only the lit side's light on
-  the form, so shading reads as a form and not as a flat band. `world.toon off`
+  the form, so shading reads as a form and not as a flat band. `world.styled off`
   should also turn off a material's own cel style. Judge both against the
   current ink and cel shading before building either.
 

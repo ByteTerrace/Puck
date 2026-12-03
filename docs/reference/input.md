@@ -185,7 +185,8 @@ back to nominal travel. The Switch driver leaves stick deadzones to the world. B
 scales of their sensors.
 
 `seatDefaults.leftStick` and `seatDefaults.rightStick` shape calibrated input
-before binding resolution. Set `deadzone` in [0, 1), a positive `exponent`,
+before binding resolution, including for XInput controllers. Set `deadzone`
+in [0, 1), a positive `exponent`,
 and optionally `axial: true` to shape each axis independently. The standard
 chooses radial deadzones of 0.12. The engine adds no response when these rows
 are absent.

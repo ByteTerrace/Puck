@@ -1,7 +1,5 @@
 // A short vowel-and-noise voice. Add these groups to a voice that names its own synth patch and cadence.
 // Unlisted letters and digits use the last group's formants. Other characters are rests.
-export binding speechSounds
-
 let speechSounds = [
   { characters: "a", firstHz: 700, secondHz: 1220 },
   { characters: "e", firstHz: 500, secondHz: 1900 },

@@ -17,6 +17,8 @@ import "contexts/piloting"
 import "contexts/tabletop"
 import "contexts/terminal-console"
 
+developerConsoleToggle()
+
 // Export the label and icon rows so a world's wheel refinement can read them.
 exports {
   bindings [wheelLabels, wheelIcons]

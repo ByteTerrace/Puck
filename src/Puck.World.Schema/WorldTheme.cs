@@ -164,6 +164,9 @@ public sealed record WorldThemeWheelStyle(float RingAlpha, float ActiveRingAlpha
 /// <param name="MinHeight">The chip's least height, px; zero shows no toast.</param>
 /// <param name="IconSize">The status square's side, px.</param>
 /// <param name="RailWidth">The status rail's width, px.</param>
+/// <param name="HoldMs">The visible lifetime in milliseconds. Zero disables toasts.</param>
+/// <param name="OkLabel">The success badge, or omitted for no badge.</param>
+/// <param name="ErrorLabel">The error badge, or omitted for no badge.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WorldThemeToastStyle(
     float MinHeight,

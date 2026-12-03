@@ -174,8 +174,9 @@ internal sealed partial class PlayerCommandModule {
             name: "player.profile.step",
             description: "Steps through profiles for a pending seat when the bound signed axis crosses seatDefaults.pickerThreshold. Negative steps back.",
             valueKind: CommandValueKind.Axis1D,
+            routing: CommandRouting.Simulation,
             handler: context => {
-                m_roster.PickProfile(context.Slot, FixedQ4816.FromDouble(context.Value.AsAxis1D));
+                m_roster.PickProfile(context.Slot, FixedQ4816.FromDouble(context.Value.AsAxis1D), context.Principal);
                 return CommandResult.None;
             }
         );

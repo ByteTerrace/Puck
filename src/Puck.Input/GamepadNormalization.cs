@@ -5,8 +5,7 @@ namespace Puck.Input;
 
 /// <summary>Provides pure normalization and decoding operations shared by gamepad drivers.</summary>
 public static class GamepadNormalization {
-    /// <summary>The radial stick deadzone, in normalized units, a driver applies when its controller reports none of its
-    /// own (or the reported one is unreadable).</summary>
+    /// <summary>Hardware normalization leaves the full calibrated travel available to the binding policy.</summary>
     public const float DefaultStickDeadzone = 0f;
 
     /// <summary>Applies a radial deadzone and rescales the remaining unit-disc magnitude to zero through one.</summary>

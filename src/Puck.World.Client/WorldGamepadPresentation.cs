@@ -8,6 +8,7 @@ namespace Puck.World.Client;
 
 /// <summary>Applies the routed world's stick response and indicator color at the physical gamepad boundary.</summary>
 public sealed class WorldGamepadPresentation(PlayerRoster roster, WorldSeatBindings bindings, GamepadManager gamepads) {
+    [SideTable(reason: "the last indicator color accepted by each live output handle")]
     private readonly ConditionalWeakTable<IGamepadOutput, Indicator> m_indicators = new();
 
     /// <summary>Applies the routed definition's response before a stick sample becomes a command.</summary>
