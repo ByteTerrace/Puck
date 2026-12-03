@@ -39,10 +39,28 @@ Removing the duplicate lines from the file fixes Bash on the next call, without 
 
 ## What Puck does about it
 
-There is no workaround in the repository. A hook can't help, because the environment prefix is added
-after hooks run. When Bash fails this way, remove the duplicate lines from that session's env file;
-the lines are identical, so keeping one copy of each changes nothing. A long session can need this
-again after more compactions.
+No Puck hook can work around this, because Claude Code adds the environment prefix after hooks run.
+Each machine with the plugin patches it locally instead. In both
+`~/.claude/plugins/cache/openai-codex/codex/<version>/scripts/session-lifecycle-hook.mjs` and
+`~/.claude/plugins/marketplaces/openai-codex/plugins/codex/scripts/session-lifecycle-hook.mjs`, the
+`appendEnvVar` body changes so it replaces the variable's line instead of appending:
+
+```js
+const file = process.env.CLAUDE_ENV_FILE;
+const prefix = `export ${name}=`;
+let kept = [];
+try {
+  kept = fs.readFileSync(file, "utf8").split("\n").filter((line) => line !== "" && !line.startsWith(prefix));
+} catch {
+  kept = [];
+}
+kept.push(`${prefix}${shellEscape(value)}`);
+fs.writeFileSync(file, `${kept.join("\n")}\n`, "utf8");
+```
+
+A plugin update overwrites the patch, so check the function again after one. A session whose env
+file already grew needs its duplicate lines removed once. The lines are identical, so keeping one
+copy of each changes nothing.
 
 ## Report
 
