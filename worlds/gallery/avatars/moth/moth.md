@@ -57,7 +57,7 @@ console: `body.press <channel>` presses any channel, and each command is a verb.
 | Space | South | Jump, twice before landing; in flight mode, rise |
 | | Right stick press (hold) | Fly: switch flight mode on if it is off and climb; letting go hovers |
 | | East | In flight mode, descend and land |
-| | RB | Context button: engage the device in reach, and leave it again ([devices](../../devices.md#engaging-a-device)) |
+| | RB | Context button: engage the device in reach, and leave it again ([devices](../../../debug/devices.md#engaging-a-device)) |
 | | Start | Start on an engaged device; opens the menu otherwise |
 | | Back | Select on an engaged device; the Moth ignores it |
 | | LB (hold) | Open the play wheel |
@@ -71,7 +71,7 @@ too. The run toggle latches the run channel on the input side: the simulation
 reads it as held, and a second press lets go.
 
 The debug world, the garden and the night field draw these controls on screen
-from [`controls.puck`](../../controls.puck): the standard controller bar along the
+from [`controls.puck`](../../../debug/controls.puck): the standard controller bar along the
 bottom edge (the d-pad diamond with LB and the left stick's press, the face
 diamond with RB and the right stick's press, each plate showing its action) and
 the play wheel. The bar's View and Debug pages (held on the left and right
@@ -227,7 +227,7 @@ driver splays the outer guards 16 degrees and the inner guards 6 degrees, leavin
 space between the boots, and folds the centre tread 60 degrees forward,
 sliding it toward the toe, before the second-jump burst. They close again on
 landing. Nozzle, ankle and cutouts follow the boot so the passage stays aligned
-as it articulates. The [debug studio](../../debug.md#avatar-studio) provides front,
+as it articulates. The [debug studio](../../../debug/debug.md#avatar-studio) provides front,
 side, low rear and quarter views on a neutral platform, including `studio-jets`
 for the nozzle clearance study.
 

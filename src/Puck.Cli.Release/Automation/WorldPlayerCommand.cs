@@ -63,7 +63,7 @@ public static class WorldPlayerCommand {
     /// <summary>Creates the <c>world player</c> verb.</summary>
     /// <returns>The verb.</returns>
     public static Command Create() {
-        var package = new Argument<string>(name: "package") { Description = "The world's asset package folder (worlds/debug). Its parent directory holds the packages it imports, and the whole directory is compiled into the folder." };
+        var package = new Argument<string>(name: "package") { Description = "The world's asset package folder (worlds/official). Its parent directory holds the packages it imports, and the whole directory is compiled into the folder." };
         var output = CliOptions.Output(description: "The player folder, created if missing. A folder that already holds a player build (player.json) is rebuilt in place, keeping its cache/; any other non-empty folder is refused.", required: true);
         var extensions = new Option<string[]>(name: "--extension") { AllowMultipleArgumentsPerToken = true, Description = "An extension project to install beside the engine (extensions/<name>/), such as src/Puck.World.Azure for a hosted authority's sign-in. Repeatable." };
         var signIn = new Option<string?>(name: "--sign-in") { Description = $"The sign-in configuration the deployment this build is for publishes (its world-authentication.json): shipped in the folder as {SignInName}, which a player names to --authentication-config-file with --connect. The folder is refused unless an installed extension (--extension) or the engine provides the sign-in it names." };

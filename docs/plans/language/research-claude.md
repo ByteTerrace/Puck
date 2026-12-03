@@ -54,7 +54,7 @@ ignores them would build a second implementation (rule 7).
   explicitly *not* transitive ([decision](../../decisions/state-and-language.md#the-language),
   "An import's export surface is its own"), but a library's declarations are.
   The import walk charges each library its whole source length
-  (`:396-399`), whatever the importer reads. `worlds/debug/gallery/lifts.puck`
+  (`:396-399`), whatever the importer reads. `worlds/gallery/building/lifts.puck`
   imports `shell` (1,947 lines, 140 top-level `let`/`template`/`function`
   lines) and receives those plus `shell`'s six imports.
 - **Parses are content-addressed; expansions are not.** `PuckSourceTable` holds
@@ -190,7 +190,7 @@ scale once says: "A station terminal's view was scaled twice. The camera program
 offset by the anchor's composed scale, and shape-station.puck also multiplied
 centre and halfHeight by displayScale. The station camera now passes plinth
 units." The source comment now says the aim "and the half height are in the
-plinth's own units" (`worlds/debug/shape-station.puck`). The knowledge that a
+plinth's own units" (`worlds/gallery/shape-station.puck`). The knowledge that a
 camera's anchored offset is in the anchor's scaled frame lived in C# and in a
 comment, and nothing connected them.
 

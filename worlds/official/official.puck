@@ -1,0 +1,52 @@
+// The official world: the one the release builds, hosts and ships to players. It imports the gallery package alone,
+// basing on its entry (../gallery/gallery.puck: the whole building on the gallery set, the Moth seating every local
+// player), and changes what a hosted world needs:
+//
+//   who it is      its authority namespace, which a client joining from another machine names its authority by
+//   who it seats   one to four local players in split screen (the gallery's four seats, the standard player's
+//                  per-seat-count panes), and up to `officialVisitors` networked players, each in a body of its own
+//                  above every body the gallery stands
+//   who it admits  sessions that watch it whole, and visitors from any authority that completes the federation
+//                  handshake, each granted its own body and Control over what a local seat works in the building
+//                  (the gallery's `galleryVisitorControls`)
+//
+// A client joins it by booting this same document with `--connect`: its local seats cross to the hosted authority as
+// one party, each with its own pane. Boot it with `--world worlds/official`.
+
+schema: "puck.world.definition.v1"
+basis: "../gallery/gallery"
+documentId: "official"
+
+import "../standard/visitors"
+import "../gallery/shapes"
+import "../gallery/building/layout"
+import "../gallery/building/root"
+
+// The most networked players one authority admits: a scaling target, raised as the engine's per-body costs fall,
+// toward a capital city's crowd.
+let officialVisitors = 64
+
+metadata {
+  title: "Puck"
+  description: "The gallery, hosted: up to four players on one machine in split screen, and players joining from others."
+}
+
+host {
+  authorityNamespace: "official"
+}
+
+// The gallery's population holds `visitorPopulation` visitors; this world holds `officialVisitors`. A visitor takes the
+// highest free body, so the bodies added above the gallery's are the visitors' and no body the building stands moves.
+// A visitor whose connection drops keeps its body parked for a while, so a client that reconnects resumes it.
+bodies {
+  capacity: ((galleryRootBodies(galleryFloorsAll) - visitorPopulation) + officialVisitors)
+  networkPlayers: officialVisitors
+  reconnectGraceSeconds: 30
+}
+
+// Sessions observe the whole world at the replica tier, as the gallery's do. Visitors receive the standard visitor row
+// with Control over the toybox's decks, the shape displays' consoles and the game stations' tables.
+admission [
+  sessionAdmissionRow(domain: "*")
+  visitorAdmissionRow(domain: "*", controls: galleryVisitorControls(galleryFloorsAll))
+]

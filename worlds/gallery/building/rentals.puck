@@ -208,7 +208,7 @@ function rentalCanRent() = (rentalHolder[$each] > 0)
 // into a toybox station's deck. A slot is a library title number and the copies of it the rack lends: the two shipped
 // programs by their titles (layout.puck's `toyboxTitleOf`), then the slots for whatever the owner's local deck folder
 // lists, in its listing order from `toyboxLocalFirst`. A local slot's label is the name of one of Puck's own games
-// (`rentalLocalLabels`, the titles worlds/debug/cartridges carries): the folder's contents are the owner's, so the label
+// (`rentalLocalLabels`, the titles the shipped cartridge folders carry): the folder's contents are the owner's, so the label
 // says nothing of which program that slot's number holds. Moth Valley, the shipped cartridge, is not on the rack: the
 // play floor's group puzzle unlocks it (time-puzzles.puck). A slot whose title the library does not hold still lends its
 // cartridge, and a deck it is inserted into runs its own program.
@@ -1211,6 +1211,7 @@ template galleryRentals(frame, home = "") {
       rentalModels,
       m => {
         index: rentalScreenOf(b, m.model)
+        name: $"rental-{m.id}-{b}"
         parent: gallery
         origin [rentalScreenRest[0], (galleryFloor[toyboxLevel] + rentalCounterTop), rentalScreenRest[1]]
         right [1, 0, 0]

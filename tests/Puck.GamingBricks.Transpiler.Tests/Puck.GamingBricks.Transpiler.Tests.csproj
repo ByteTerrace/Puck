@@ -10,4 +10,7 @@
         <ProjectReference Include="../../src/Puck.GamingBricks.Transpiler/Puck.GamingBricks.Transpiler.csproj" />
         <ProjectReference Include="../../src/Puck.Transpiler/Puck.Transpiler.csproj" />
     </ItemGroup>
+    <ItemGroup>
+        <Compile Include="../Shared/CommittedCartridges.cs" Link="CommittedCartridges.cs" />
+    </ItemGroup>
 </Project>

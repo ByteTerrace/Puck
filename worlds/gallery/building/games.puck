@@ -8,7 +8,7 @@
 // The stations use gallery-local coordinates. The table, board, pieces and chair bookmarks follow the building’s
 // placement frame. The document that expands the building declares the chess game’s vocabularies
 // itself (`PieceKind`, `MoveKind`, `TurnColor`, as ../game-stations.puck's header gives them): a template's rules fold an
-// enum's members only when the expanding source declares the enum (gallery-root.puck), and holds room in its
+// enum's members only when the expanding source declares the enum (../gallery.puck), and holds room in its
 // `bodies.capacity` for each station's largest game (`gameStationBodies` a station).
 
 import "layout"

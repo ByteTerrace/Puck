@@ -19,7 +19,7 @@ import "../standard/place"
 import "../gallery/set-controls"
 
 machines [
-  (brickMachine("brick", "cartridges/cgb/tetromino.cgb.puck") with {
+  (brickMachine("brick", "../gallery/cartridges/cgb/tetromino.cgb.puck") with {
     attention { within: 4, behind: 1, region: `place-room` }
   })
 ]

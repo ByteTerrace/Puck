@@ -493,7 +493,7 @@ WHILE LOWERING: a document carries the array they produced and never the call. A
 builtins, a [list fold](#folds-over-a-list), or a [function or template that calls it](#passing-a-function). A function
 that takes values only (`sine`) is refused with PUCK042 when it is handed a lambda, as is a lambda read as a value.
 
-A cartridge's `arrays` section (`worlds/debug/cartridges/shared/tetromino.puck` is the working form; a world
+A cartridge's `arrays` section (`worlds/gallery/cartridges/shared/tetromino.puck` is the working form; a world
 document has no `arrays` member) shows the builtins at work:
 
 ```puck

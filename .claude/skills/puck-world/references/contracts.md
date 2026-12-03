@@ -165,7 +165,7 @@ composition of existing verbs expresses. The debug world's `places.puck`
 (`debug.go <place>`) is the live example. Adding, renaming or changing the
 bindability or audience of a C# verb owes `puck verbs` (regenerates the
 catalog `puck compile --validate` checks authored commands against). The verb
-boots `worlds/debug/gallery-root.puck` headless and windowed and takes no
+boots `worlds/gallery/gallery.puck` headless and windowed and takes no
 `--world`; it is a GPU leg, so a lane (which boots no World) names the owed
 regeneration in its hand-back and the lead runs it.
 

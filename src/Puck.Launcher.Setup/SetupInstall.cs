@@ -37,7 +37,7 @@ public static class SetupInstall {
     /// <param name="version">The installed version.</param>
     /// <returns>The command line.</returns>
     public static string StartCommand(string installRoot, string version) {
-        var world = "worlds/debug";
+        var world = "worlds/official";
         var cache = Puck.Launcher.Release.PlayerBuildLayout.CacheDirectoryName;
 
         try {

@@ -1414,7 +1414,7 @@ let galleryCommands = [
       "body.pose spawn:{exhibit} {body}"
       "world.state.cell.set galleryPick {exhibit} 1"
       "view.override camera auto"
-      "view.override layout play"
+      "view.override layout auto"
     ]
   }
   {

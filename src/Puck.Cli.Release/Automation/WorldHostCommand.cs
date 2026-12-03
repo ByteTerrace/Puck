@@ -23,7 +23,7 @@ public static class WorldHostCommand {
     };
 
     private static Command Build() {
-        var package = new Argument<string>(name: "package") { Description = "The primary world's asset package folder (worlds/debug)." };
+        var package = new Argument<string>(name: "package") { Description = "The primary world's asset package folder (worlds/official)." };
         var output = CliOptions.Output(description: "The host release folder; it must be missing or empty.", required: true);
         var extensions = new Option<string[]>(name: "--extension") { AllowMultipleArgumentsPerToken = true, Description = "A world extension project installed into extensions/<name>/, such as src/Puck.World.Azure for a deployment's store, sign-in and telemetry. Repeatable." };
         var tlsFront = new Option<bool>(name: "--tls-front") { Description = "Carry the TLS front (Caddy, pinned by its archive's digest) at tls/caddy, for a deployment that exposes the hosted MCP front." };

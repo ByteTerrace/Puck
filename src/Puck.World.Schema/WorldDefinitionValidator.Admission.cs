@@ -61,7 +61,7 @@ public static partial class WorldDefinitionValidator {
     // SAME slot (null slots are not dedup-checked, since PlayerRoster.TryClaimSlot seats an unset one at the first
     // free slot not claimed by a seat). Returns the name set — threaded forward to ValidateGrants so a
     // document-authored grant row naming addon:<name> can be resolved against what the document actually declares.
-    private static HashSet<string> ValidateAddons(IReadOnlyList<WorldAddonRow> addons, int populationCapacity, List<string> errors) {
+    private static HashSet<string> ValidateAddons(IReadOnlyList<WorldAddonRow> addons, int populationCapacity, IReadOnlyList<WorldScreen> screens, List<string> errors) {
         var names = new HashSet<string>(comparer: StringComparer.Ordinal);
 
         if (addons.Count > WorldAddonLimits.Addons) {
@@ -138,6 +138,7 @@ public static partial class WorldDefinitionValidator {
                     ValidateGrantSubjectBounds(
                         subject: requests[index].Subject,
                         populationCapacity: populationCapacity,
+                        screens: screens,
                         path: $"addon '{addon.Name}' requests[{index}]",
                         errors: errors
                     );
@@ -176,7 +177,7 @@ public static partial class WorldDefinitionValidator {
     // directly rather than re-deriving them. Grant TEMPLATE rows are checked against the same subject-bounds/
     // exclusive-over-all rules ValidateGrants applies; Budget/exclusivity legitimacy is WorldServer.Grant's decision
     // at admission time, not this pass's.
-    private static void ValidateAdmission(IReadOnlyList<WorldAdmissionEntry>? entries, int populationCapacity, List<string> errors, ICollection<string>? deferred) {
+    private static void ValidateAdmission(IReadOnlyList<WorldAdmissionEntry>? entries, int populationCapacity, IReadOnlyList<WorldScreen> screens, List<string> errors, ICollection<string>? deferred) {
         if (entries is not { Count: > 0 } rows) {
             return;
         }
@@ -365,6 +366,7 @@ public static partial class WorldDefinitionValidator {
                         errors: errors,
                         path: grantPath,
                         populationCapacity: populationCapacity,
+                        screens: screens,
                         subject: grantSubject
                     );
 
@@ -382,12 +384,17 @@ public static partial class WorldDefinitionValidator {
     // at parse time; it has no population figure to check a body:<n> token against (WorldGrants.IsLegitimateSubject
     // bounds it later, at grant time, and only for an actual grant), so that bound is checked here instead, for both
     // a request and an authored grant.
-    private static void ValidateGrantSubjectBounds(GrantSubject subject, int populationCapacity, string path, List<string> errors) {
+    private static void ValidateGrantSubjectBounds(GrantSubject subject, int populationCapacity, IReadOnlyList<WorldScreen> screens, string path, List<string> errors) {
         if (
             (subject.Kind == GrantSubjectKind.Body) &&
             ((subject.Value < 0) || (subject.Value >= populationCapacity))
         ) {
             errors.Add(item: $"{path}.subject body:{subject.Value} is outside 0..{(populationCapacity - 1)} for the authored population capacity.");
+        }
+        // A named screen subject holds only while a screen carries the name, so a name no screen declares is a row
+        // nothing will ever reach.
+        if ((subject.Kind == GrantSubjectKind.Screen) && (subject.Id is { } screenName) && !DeclaresScreen(screens: screens, name: screenName)) {
+            errors.Add(item: $"{path}.subject {subject.Describe()} names no screen; a screen row declares its name (screens[].name).");
         }
         // A row-scoped Mutate subject is deliberately NOT bound-checked against the live creations/placements rows:
         // authoring a row that does not exist yet is the act a contribution slot grants. Its shape is still checked,
@@ -407,7 +414,15 @@ public static partial class WorldDefinitionValidator {
             }
         }
     }
-    private static void ValidateGrants(IReadOnlyList<WorldGrant> grants, HashSet<string> addonNames, HashSet<string> groupIds, int populationCapacity, int localSeats, List<string> errors) {
+    private static bool DeclaresScreen(IReadOnlyList<WorldScreen> screens, string name) {
+        for (var index = 0; (index < screens.Count); index++) {
+            if (string.Equals(a: screens[index]?.Name, b: name, comparisonType: StringComparison.Ordinal)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    private static void ValidateGrants(IReadOnlyList<WorldGrant> grants, HashSet<string> addonNames, HashSet<string> groupIds, int populationCapacity, IReadOnlyList<WorldScreen> screens, int localSeats, List<string> errors) {
         var seen = new HashSet<(Grantee, WorldCapability, GrantSubject)>();
 
         for (var index = 0; (index < grants.Count); index++) {
@@ -447,6 +462,7 @@ public static partial class WorldDefinitionValidator {
             ValidateGrantSubjectBounds(
                 subject: grant.Subject,
                 populationCapacity: populationCapacity,
+                screens: screens,
                 path: path,
                 errors: errors
             );

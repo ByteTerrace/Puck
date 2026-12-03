@@ -255,7 +255,7 @@ These are things a concept needs that the round did not find in the engine. Each
 
 ## Sources
 
-- [S1] [The Moth flight studio](../../../worlds/debug/avatars/moth/moth.md)
+- [S1] [The Moth flight studio](../../../worlds/gallery/avatars/moth/moth.md)
 - [S2] [The standard abilities](../../../worlds/standard/player/actions.puck)
 - [S3] [The input clock fixture](../../../worlds/debug/input-clock-fixture.puck)
 - [S4] [Audio mixer, synthesis, and music direction](../../reference/audio.md)

@@ -78,7 +78,7 @@ The debug world authors these: its paintings and arrival frames carry
 the night field step from `Glimpsed`, the hearth from `Watched`, the
 standard citizen and vehicle kits carry a far tier, and the toybox's twelve
 decks and the range's three televisions carry an attention
-(`worlds/debug/gallery/toybox.puck`, `worlds/debug/range.puck`). The device
+(`worlds/gallery/building/toybox.puck`, `worlds/debug/range.puck`). The device
 row's three machines author none: the machine debugger drives them from bodies
 no human occupies.
 

@@ -89,7 +89,7 @@ public sealed class WorldSiloDocumentDirectoryLawTests {
         // The authored source is the truth and its compiled twin is never committed, so the image's cartridge is
         // compiled from the source here.
         File.WriteAllBytes(
-            bytes: Puck.GamingBricks.Forge.CartridgeDocuments.Canonicalize(document: Puck.GamingBricks.Transpiler.CartridgeSource.Read(sourcePath: RepositoryPaths.Resolve(relativePath: "worlds/debug/cartridges/cgb/hgb-mirror.cgb.puck"))).Bytes,
+            bytes: Puck.GamingBricks.Forge.CartridgeDocuments.Canonicalize(document: Puck.GamingBricks.Transpiler.CartridgeSource.Read(sourcePath: Puck.Testing.CommittedCartridges.Find(fileName: "hgb-mirror.cgb.puck"))).Bytes,
             path: Path.Combine(path1: cartridges, path2: Path.GetFileName(path: ContentPath))
         );
         File.WriteAllBytes(keyFile, key.ExportPkcs8PrivateKey());

@@ -1,14 +1,17 @@
 // What a world that boots the gallery alone stands beside the building: the grounds it stands on, the seat's spawn on
 // the west forecourt facing the entrance (where the play wheel's Respawn, `body.pose home`, returns too), the population
 // the building's modules ask for, the building's places (regions.puck), and the font its labels and signs emboss in. A
-// module library: the gallery roots (../../debug/gallery-root.puck, gallery-shell.puck and the scaled roots
-// gallery-half.puck and gallery-double.puck) each expand `galleryRoot(frame, floors, home)` with their own frame and
-// floors over the gallery set (../set.puck), beside the documents the building reads (../README.md, "The modules").
+// module library: the gallery roots (../gallery.puck, ../gallery-shell.puck and the scaled roots ../gallery-half.puck
+// and ../gallery-double.puck) each expand `galleryRoot(frame, floors, home)` with their own frame and floors over the
+// gallery set (../set.puck), beside the documents the building reads (../README.md, "The modules"). A world that
+// changes what a root stands bases on that root and refines its rows (../../official/official.puck).
 // `home` is the path from the expanding document to this folder (building.puck's `galleryBuilding`).
 
 import "../../standard/frame"
 import "../../standard/bounds"
 import "../../standard/inter"
+import "../../standard/visitors"
+import "../../standard/game-station"
 import "../shapes"
 import "../game-stations"
 import "layout"
@@ -37,6 +40,17 @@ let galleryForecourtSpawn = [(galleryWestOut - 9), galleryFloor[0], naveMid]
 function galleryRootBodies(floors) = (galleryPopulation +
   (galleryModulesOf(floors).gameStations ? (gameStationBodies * galleryRoomStood) : 0))
 
+// The subjects a world's visitors need Control over to work what a local seat works in a building standing `floors`
+// (the standard's visitors.puck, `visitorAdmissionRow`'s `controls`): each toybox deck's screen, by the name it carries
+// (toybox.puck), each shape display's console (shapes.puck's `display-<id>-screen`, which its contact sweeps read)
+// and each game station's table. The handheld rentals are left out: their pool is keyed by the first twelve bodies
+// (layout.puck's `rentalBodies`), which no visitor's body is.
+function galleryVisitorControls(floors) = concat(
+  (galleryModulesOf(floors).toybox ? screenControls(toyboxMachines) : []),
+  (galleryModulesOf(floors).displays ? map(galleryDisplays, display => $"placement:display-{display.id}-screen") : []),
+  (galleryModulesOf(floors).gameStations ? gameStationControls(galleryRoomStations) : [])
+)
+
 template galleryRoot(frame, floors, home) {
   // Sample the body around the viewport centre under this world's chase framing.
   views {
@@ -49,15 +63,7 @@ template galleryRoot(frame, floors, home) {
     ]
   }
 
-  admission [
-    {
-      admits: Session
-      disclosure: Replica
-      domain: "*"
-      grants [ { budget: 64, capability: Observe, subject: "all" } ]
-      mode: FederatedAuthority
-    }
-  ]
+  admission [sessionAdmissionRow(domain: "*")]
   galleryBuilding(frame: frame, floors: floors, home: home)
   // The building's places (regions.puck): the storeys a scripted route reads, and the inside the toybox's decks attend
   // from.

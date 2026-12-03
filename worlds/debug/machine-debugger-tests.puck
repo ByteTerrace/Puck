@@ -36,9 +36,9 @@ machines: concat(
       engine: "humble-gaming-deck"
       configuration {
         schema: "puck.humble-gaming-deck.configuration.v1"
-        content { path: "cartridges/deck/colour-bars.deck" }
+        content { path: "../gallery/cartridges/deck/colour-bars.deck" }
       }
-      contentFolders ["cartridges/deck"]
+      contentFolders ["../gallery/cartridges/deck"]
       preferFolderDefault: false
     }
     // The range's televisions and the gallery toybox's decks are no part of these checks: mounted, but not advanced.

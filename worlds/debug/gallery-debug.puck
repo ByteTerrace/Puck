@@ -1,8 +1,8 @@
 // The gallery as the debug world stands it: the gallery package's building (../gallery/building/building.puck) at
 // layout.puck's `galleryFrame`, full size and unturned, with every module the debug world's floors enable (layout.puck's
 // `galleryFloorsDebug`: all of them but level 2's game stations, since the debug world stands its own station,
-// game-station-deck.puck). debug.puck imports this document; the gallery roots (gallery-root.puck, gallery-shell.puck
-// and the scaled roots) expand the building themselves, each with its own frame and floors.
+// game-station-deck.puck). debug.puck imports this document; the gallery package's roots (../gallery/gallery.puck,
+// gallery-shell.puck and the scaled roots) expand the building themselves, each with its own frame and floors.
 
 import "../standard/place"
 import "../standard/fir-fiber"

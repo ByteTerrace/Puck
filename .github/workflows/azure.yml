@@ -396,7 +396,7 @@ jobs:
           path: artifacts
       - name: Assemble the player build without baking boots
         run: >-
-          puck world player worlds/debug --output artifacts/player --no-bake --channel-url "$PLAYER_CHANNEL_URL" --channel-name player
+          puck world player worlds/official --output artifacts/player --no-bake --channel-url "$PLAYER_CHANNEL_URL" --channel-name player
           --extension src/Puck.World.Azure --sign-in artifacts/world-authentication.json
         shell: bash
       # Anonymous reads through the deployment's public edge, as an install reads the channel: no identity needed.
@@ -462,7 +462,7 @@ jobs:
           name: world-windows-framework-dependent
           path: artifacts/world
       - name: Look for a whole cache set for this build's bake identity and world
-        run: puck world caches status worlds/debug --build artifacts/world --store "$PLAYER_CHANNEL_URL"
+        run: puck world caches status worlds/official --build artifacts/world --store "$PLAYER_CHANNEL_URL"
         shell: bash
     timeout-minutes: 15
   applications:
@@ -623,7 +623,7 @@ jobs:
           azure: "true"
       - name: Build the host release
         run: >-
-          puck world host build worlds/debug --output artifacts/host --tls-front
+          puck world host build worlds/official --output artifacts/host --tls-front
           --extension src/Puck.World.Azure --extension src/Puck.HumbleGamingBrick.Forge --extension src/Puck.AdvancedGamingBrick.Forge
           --extension src/Puck.HumbleGamingDeck.Forge --extension src/Puck.Mcp --extension src/Puck.Mcp.Azure
         shell: bash

@@ -98,31 +98,31 @@ as one set of rules plus each station's own change ([Cost](#cost)).
 
 Worlds that stand stations:
 
-- [`game-station-root.puck`](game-station-root.puck) stands one station
+- [`game-station-root.puck`](../debug/game-station-root.puck) stands one station
   (id `station`, place 0) on a small floor. Boot it with
   `--world worlds/debug/game-station-root.puck`: seat 1 starts at the near chair
   (spawn `hero`) and seat 2 at the far chair (spawn `rival`).
-- The gallery's board game room on level 2 ([`gallery/games.puck`](gallery/games.puck))
+- The gallery's board game room on level 2 ([`gallery/games.puck`](building/games.puck))
   plans twelve stations, six along each gallery like the portals and the toybox,
   `a1` to `a6` on the south gallery and `b1` to `b6` on the north
-  ([`gallery/layout.puck`](gallery/layout.puck)'s `galleryGameStations`). Every
+  ([`gallery/layout.puck`](building/layout.puck)'s `galleryGameStations`). Every
   station faces the void: the north row stands at yaw 180, so each `b` station
   mirrors its south twin, its near chair (the menu's, White's) on the wall side.
-  The gallery booted alone (`gallery-root.puck`) stands all twelve, places 0 to 11
+  The gallery booted alone (`gallery.puck`) stands all twelve, places 0 to 11
   in that order, each holding its own games and its cards as a holodeck pool.
   The debug world stands only the first, `a1`
-  ([`game-station-deck.puck`](game-station-deck.puck)): it numbers its bodies
+  ([`game-station-deck.puck`](../debug/game-station-deck.puck)): it numbers its bodies
   below the deck from it, so its cards stand always rather than as a pool
   (`holodeck: false`), and its chess pieces take the free slots
   `galleryPopulation` keeps. `debug.go cards` and `debug.go chess` stand the
   seat at `a1`'s near chair.
-- The board games lab ([`labs/board-games.puck`](labs/board-games.puck)) stands
+- The board games lab ([`labs/board-games.puck`](../debug/labs/board-games.puck)) stands
   one station, and its stress mode
-  ([`labs/board-games-stress.puck`](labs/board-games-stress.puck)) twelve, each
+  ([`labs/board-games-stress.puck`](../debug/labs/board-games-stress.puck)) twelve, each
   playing chess against itself (`autoplay`).
-- The test worlds ([`chess-tests.puck`](chess-tests.puck),
-  [`klondike-tests.puck`](klondike-tests.puck),
-  [`freecell-tests.puck`](freecell-tests.puck)) stand stations of their own on
+- The test worlds ([`chess-tests.puck`](../debug/chess-tests.puck),
+  [`klondike-tests.puck`](../debug/klondike-tests.puck),
+  [`freecell-tests.puck`](../debug/freecell-tests.puck)) stand stations of their own on
   `gameStationRoom`, the root's small room.
 
 ## The glass
@@ -237,12 +237,12 @@ rules are judged by change, so at rest they do no work.
 
 ## Tests
 
-[`klondike-tests.puck`](klondike-tests.puck) and
-[`freecell-tests.puck`](freecell-tests.puck) hold the patience scenarios on
+[`klondike-tests.puck`](../debug/klondike-tests.puck) and
+[`freecell-tests.puck`](../debug/freecell-tests.puck) hold the patience scenarios on
 stations of their own, reading only what every seeded deal shares;
 `freecell-tests.puck` also stands two stations and claims a game at one never
 touches the other; `klondike-tests.puck` also claims the cards stand while
-Klondike is shown and are released when chess is. [`chess-tests.puck`](chess-tests.puck)
+Klondike is shown and are released when chess is. [`chess-tests.puck`](../debug/chess-tests.puck)
 holds holodeck chess: the pieces materialize and are read as the start, a
 seated player's physical move is accepted and the computer's reply lands, an
 illegal one is put back, and a game switch releases the pieces. The stress

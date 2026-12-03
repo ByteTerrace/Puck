@@ -30,8 +30,8 @@ public static partial class BenchmarkCommand {
     // The most loops world.benchmark plays; the World refuses more.
     private const int MaxLoops = 16;
     private const int MaxSeats = 4;
-    private const string GalleryDocument = "gallery-root.puck";
-    private const string GalleryWorld = "worlds/debug/" + GalleryDocument;
+    private const string GalleryDocument = "gallery.puck";
+    private const string GalleryWorld = "worlds/gallery/" + GalleryDocument;
     private const string GalleryRoute = "gallery";
     private const string GalleryQuickRoute = "gallery-quick";
     private const string DebugRoute = "debug";

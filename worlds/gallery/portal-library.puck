@@ -4,7 +4,7 @@
 // building/building.puck passes their panels' terminals to the gallery's one `terminalPlay`.
 //
 // The gallery wires no destination (the owner's ruling): its library is empty, so every portal is a mirror and the
-// gallery booted alone (../debug/gallery-root.puck) starts no other world. An artist wires the gallery here, as the standard's
+// gallery booted alone (gallery.puck) starts no other world. An artist wires the gallery here, as the standard's
 // portal module says (../standard/portal.puck): an entry in `galleryPortalLibrary`, and the entry a portal starts on in
 // `galleryPortalWiring`. Wiring portal-south-5 to the garden:
 //

@@ -21,7 +21,7 @@ bodies {
   localSeats: 1
   networkPlayers: 0
   reconnectGraceSeconds: 0
-  // The standard's idle floor (../../standard/kits.puck).
+  // The standard's idle floor (../standard/kits.puck).
   sleepAfterSeconds: idleSleepAfter
 }
 

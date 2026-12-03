@@ -14,11 +14,11 @@ public static partial class AzureCommand {
     /// <summary>The asset package of the primary world the release prepares and the silo hosts, repository-relative.
     /// The host release composes the same package (<c>puck world host build</c>), whose manifest's entry is
     /// <see cref="HostedWorldName"/>.</summary>
-    public const string HostedWorldSource = "worlds/debug";
+    public const string HostedWorldSource = "worlds/official";
     /// <summary>The document name of the entry of <see cref="HostedWorldSource"/>: the world the silo hosts as its
     /// primary, the official build's composed root, and the deployment's configured <c>worldName</c>
     /// (<c>src/Puck.Azure.Resources/main.bicepparam</c>).</summary>
-    public const string HostedWorldName = "debug";
+    public const string HostedWorldName = "official";
 
     /// <summary>Gets this checkout's copy of the asset layout a host release ships at
     /// <see cref="WorldHostLayout.WorldsDirectory"/>, which the release copies from <see cref="HostedWorldSource"/>: the directory a

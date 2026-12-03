@@ -896,6 +896,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `screens[].material` | ScreenMaterial | Names | Binding | `WorldScreen.Material` |
 | `screens[].presentationFrame` | Placement | Names | Read | `WorldScreen.PresentationFrame` |
 | `screens[].parent` | Placement | Names | Read | `WorldScreen.Parent` |
+| `screens[].name` | Screen | Declares |  | `WorldScreen.Name` |
 | `screenMaterials[].id` | ScreenMaterial | Declares |  | `WorldScreenMaterial.Id` |
 | `cameras[].name` | Camera | Declares |  | `WorldCamera.Name` |
 | `cameras[].rig.operations[][anchor].subject[placement].placementId` | Placement | Names | Read | `WorldCameraSubject.Placement.PlacementId` |

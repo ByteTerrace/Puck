@@ -1,6 +1,6 @@
 // The painting wing's room: the south aisle of the gallery's level 0 from x 30 to the east wall, in the building's frame
 // (building/layout.puck, README.md), open to the nave through the arcade. Every root that stands the wing imports this
-// document: the gallery booted alone (../debug/gallery-root.puck), and the debug world through its showcase paintings
+// document: the gallery booted alone (gallery.puck), and the debug world through its showcase paintings
 // (../debug/paintings.puck), which hang the paintings onto other worlds on the same walls. ../debug/paintings.md says
 // how to get in, what each painting does and how to get out.
 //

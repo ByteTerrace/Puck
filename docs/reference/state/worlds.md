@@ -511,7 +511,7 @@ with the same tick.
 
 A game station's holodeck chess ([`worlds/games/chess-station.puck`](../../../worlds/games/chess-station.puck), over the rules library
 [`worlds/games/chess.puck`](../../../worlds/games/chess.puck),
-[notes](../../../worlds/debug/game-station.md)) plays the side whose chair stands empty, Black against a person in the near chair. Its `aiSide` slot chooses the computer's side from the console:
+[notes](../../../worlds/gallery/game-station.md)) plays the side whose chair stands empty, Black against a person in the near chair. Its `aiSide` slot chooses the computer's side from the console:
 
 ```text
 world.state.cell.set aiSide $value 0

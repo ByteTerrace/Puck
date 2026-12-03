@@ -989,7 +989,7 @@ template galleryLifts(frame) {
       lines [
         "body.pose spawn:gallery-level-{level} {body}"
         "view.override camera auto"
-        "view.override layout play"
+        "view.override layout auto"
       ]
     }
   ]

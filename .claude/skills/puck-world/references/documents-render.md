@@ -677,7 +677,7 @@ Read it back with `world.nets` (nodes, awake, deepest deflection, reach,
 openness, opens, driven, holders, leaners); a rule reads `net("<placement>", deflection|awake|holders|pushers|openness)`
 (`$net:`); `world.budget`'s `nets` line and `world.counters physics.nets`
 (`steps`, `nodes-solved`, `strands-solved`, `substeps`, `sleeps`, `wakes`,
-`parting-steps`) give its cost. The gallery's level 1 nets are the worked example (`worlds/debug/gallery.md`,
+`parting-steps`) give its cost. The gallery's level 1 nets are the worked example (`worlds/gallery/README.md`,
 "The lattice"), and its bay-4 south panel parts ("The time puzzles"). A net drawn
 in a world seen through a portal or a session draws at rest; only the world's own
 scene displaces it.

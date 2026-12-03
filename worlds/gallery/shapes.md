@@ -11,23 +11,23 @@ motion, skinning and motion vectors can be inspected, paused and scrubbed.
 state and placements, and [`shape-station.puck`](shape-station.puck) a station's
 rules and terminal; both take the list of displays a world stands, which is the
 gallery's twelve unless a world gives its own. The gallery's `displays` module
-([`gallery/displays.puck`](gallery/displays.puck)'s `galleryDisplayModule`)
+([`gallery/displays.puck`](building/displays.puck)'s `galleryDisplayModule`)
 expands `galleryPrototypes`, `displayPlacements`, `galleryState`,
 `displayState` and `shapeStation` for the displays standing in the building's
 frame, with the spawn points (`stationSpawns`), the gallery.* commands
 (`galleryCommands`), the tour and its keys; the building
-([`gallery/building.puck`](gallery/building.puck), [gallery.md](gallery.md#the-modules))
+([`gallery/building.puck`](building/building.puck), [gallery.md](README.md#the-modules))
 stands it on a floor that enables `displays`, and `debug.puck` declares the font
 its lettering embosses in.
-[gallery.md](gallery.md) draws its plan and says what stands where.
-The shape lab, [`labs/shapes.puck`](labs/shapes.puck), boots one station alone
+[gallery.md](README.md) draws its plan and says what stands where.
+The shape lab, [`labs/shapes.puck`](../debug/labs/shapes.puck), boots one station alone
 ([a station on its own](#a-station-on-its-own)).
 
 Each exhibit stands on a display station's turntable, one of a group the
 display's console steps through, and the console's screen names it and says
 what it demos and what to look for ([the displays](#the-displays)). Every
 turntable turns, once every 24 gallery seconds at boot, and its console holds,
-releases, slows and speeds it ([gallery.md](gallery.md#display-consoles)). The plinth
+releases, slows and speeds it ([gallery.md](README.md#display-consoles)). The plinth
 is a creation of its own, so an exhibit's subtraction or intersection never
 cuts it. Slot 0 is the exhibit's grey, a plain dielectric, slots 1 and 2 two
 plain tones an exhibit may use, and slot 3 the exhibit's own second material: a
@@ -35,7 +35,7 @@ blend's tool, the palette channel under test, or a moving part.
 
 ## The building
 
-[gallery.md](gallery.md) holds the plan and its dimensions. In short: a nave
+[gallery.md](README.md) holds the plan and its dimensions. In short: a nave
 runs the building's length, open from level 0's floor to three skylights, with
 an arcade of branched piers either side and one tier of three wide bays in
 its east wall.
@@ -48,7 +48,7 @@ inside the rooms.
 
 The building has no sun of its own: the world that stands it lights it
 ([`day.puck`](day.puck) in the debug world). Its own light is in real units,
-and almost all of it is the flaw ([`gallery/flaw.puck`](gallery/flaw.puck)):
+and almost all of it is the flaw ([`gallery/flaw.puck`](building/flaw.puck)):
 one continuous glowing tube, a neon core in a frosted sleeve whose tint drifts
 along its length, that runs through every floor like a finely made neon
 conduit. It is one loop: from its source at the tree's foot it runs straight
@@ -57,10 +57,10 @@ across each storey's ceiling bay by bay, rising a storey through a brass collar
 at each end; on level 3 it weaves through the tree's canopy, comes out at that
 level's north branch doorway, runs back along the branch and spirals down the
 tree's walkway, inlaid in its treads, to its source. The route is `flawRoute`
-in [`gallery/layout.puck`](gallery/layout.puck), with the slabs' openings
+in [`gallery/layout.puck`](building/layout.puck), with the slabs' openings
 (`flawCrossings`); its look, corner radius, collar and light per metre are
 `lookFlaw`, `lookFlawTint` and `lookFlawCollar` in
-[`gallery/look.puck`](gallery/look.puck).
+[`gallery/look.puck`](building/look.puck).
 It lights like a fluorescent tube: a chain of tube lights along the same
 route, cut at each slab so every one lies in one storey, anchored to the
 building's root and standing still, so the irradiance volume traces each: its
@@ -83,7 +83,7 @@ level's (`Up` or `Down`); level 1 starts `Up` and the others `Down`.
 `gallery.blinds <level> up|down` gathers or spreads the shades over that
 level's south and east windows, and each leaf eases to its place over a few
 seconds, since the shades are moving parts on a driver that follows the cell
-([gallery.md](gallery.md#the-kit)).
+([gallery.md](README.md#the-kit)).
 
 ### The board game room
 
@@ -95,8 +95,8 @@ inside it, facing in. Its tables stand in two rows.
 
 | Table | Page |
 |---|---|
-| Chess, Go, Reversi, Alchemy and the granary board, along the projecting wing's windows | [`game-station.md`](game-station.md), [`go.md`](go.md), [`reversi.md`](reversi.md), [`alchemy.md`](alchemy.md), [`granaries.md`](granaries.md) |
-| The game station (its glass plays chess, Klondike or FreeCell), the auction, the shedding game, social deduction and the fog-of-war skirmish, toward the balustrade | [`game-station.md`](game-station.md), [`auction.puck`](auction.puck), [`shedding.puck`](shedding.puck), [`deduction.puck`](deduction.puck), [`skirmish.puck`](skirmish.puck) |
+| Chess, Go, Reversi, Alchemy and the granary board, along the projecting wing's windows | [`game-station.md`](game-station.md), [`go.md`](../debug/go.md), [`reversi.md`](../debug/reversi.md), [`alchemy.md`](../debug/alchemy.md), [`granaries.md`](../debug/granaries.md) |
+| The game station (its glass plays chess, Klondike or FreeCell), the auction, the shedding game, social deduction and the fog-of-war skirmish, toward the balustrade | [`game-station.md`](game-station.md), [`auction.puck`](../debug/auction.puck), [`shedding.puck`](../debug/shedding.puck), [`deduction.puck`](../debug/deduction.puck), [`skirmish.puck`](../debug/skirmish.puck) |
 
 Each table's document holds its position (`chessTable` and its fellows) and a
 place of its own for `debug.go`: `chess`, `go`, `reversi`, `alchemy`,
@@ -122,7 +122,7 @@ judge it. The card table's cards are posed by the rules, which judge each reques
 | Stand on a level's landing | `gallery.level <level> [body]`, before the north lift's door |
 | Go to the board game room | `debug.go boardroom`, or a table's own place (a table's edge, close enough to sit) |
 | Spread or gather a level's fan shades | `gallery.blinds <level> up\|down` |
-| Compare exhibits at one exposure | `gallery.inspect on\|off`: On pins the camera at EV100 7 with no local adaptation (the `galleryExposure` cell the world's `render.exposure.hold` reads), so captures of different exhibits compare at one exposure; Off releases it to the automatic exposure. It adds no light: the building's own lights ([gallery.md](gallery.md#lighting)) light every exhibit as `gallery.lights` and `gallery.blinds` leave them |
+| Compare exhibits at one exposure | `gallery.inspect on\|off`: On pins the camera at EV100 7 with no local adaptation (the `galleryExposure` cell the world's `render.exposure.hold` reads), so captures of different exhibits compare at one exposure; Off releases it to the automatic exposure. It adds no light: the building's own lights ([gallery.md](README.md#lighting)) light every exhibit as `gallery.lights` and `gallery.blinds` leave them |
 | Switch a level's lights | Stand before the level's wall switch (`body.pose spawn:hall-switch-<level>`) and press the context button (E, or RB on a pad), or `gallery.lights <level> on\|off`. The press counts while a body stands in the reach box before the plate; a rule reads no facing, so that box stands in for facing the plate |
 | Walk to an exhibit | `gallery.go <exhibit> [body]` (`gallery.go shape-shear`) stands her before its display's console, turned past it (`gallerySpawnTurn`) so the chase camera frames the display beside her, and shows the exhibit on its turntable; `gallery.go` alone returns to the entrance |
 | Show an exhibit without walking | `gallery.show <exhibit>`: its display's turntable shows it and its screen names it |
@@ -193,7 +193,7 @@ refuses them when they run.
 Prototype names are `shape-<exhibit>` for the still exhibits and
 `motion-<exhibit>` for the moving ones. `galleryDisplays` in `shapes.puck` lists
 the gallery's displays in walking order, each with its group's exhibits in order, and
-places each on its level ([gallery.md](gallery.md#what-stands-where)). A
+places each on its level ([gallery.md](README.md#what-stands-where)). A
 display's id names its placements (`display-<id>` the turntable,
 `display-<id>-plinth`, and `-screen`, which carries the console's pointer
 surface), its spawn point (`display-<id>`), its sign and its state cells.
@@ -218,7 +218,7 @@ exhibits list on the `blends` console (`motionRow`) and the `stretched` console 
 | `styles` | cel style |
 | `glass` | glass |
 
-A display's console works as [gallery.md](gallery.md#display-consoles) says.
+A display's console works as [gallery.md](README.md#display-consoles) says.
 Its state is ordinary world state, so it replicates, journals, undoes and reads
 back:
 
@@ -243,8 +243,8 @@ full size.
 
 ## A station on its own
 
-The shape lab, [`labs/shapes.puck`](labs/shapes.puck), boots one display station
-on a bare floor under a still midday sky ([`still-noon.puck`](still-noon.puck)),
+The shape lab, [`labs/shapes.puck`](../debug/labs/shapes.puck), boots one display station
+on a bare floor under a still midday sky ([`still-noon.puck`](../debug/still-noon.puck)),
 for iterating on the station, its console or an exhibit without the building. It
 is the same station the gallery stands twelve of, expanded by the same
 templates from one display row:

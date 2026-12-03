@@ -198,7 +198,7 @@ each posting an action to that terminal's mailbox for the world's rules, which
 treat it as a press on the screen. Its state is the terminal's, so the screen
 shows it to everyone looking, and the world's screen creation draws it with a
 terminal mode its placement responds with
-([in-world consoles](../../docs/decisions/play.md#in-world-consoles)). The debug world's gallery displays are the worked desk view ([`../debug/gallery.md`](../debug/gallery.md#display-consoles)),
+([in-world consoles](../../docs/decisions/play.md#in-world-consoles)). The debug world's gallery displays are the worked desk view ([`../debug/gallery.md`](../gallery/README.md#display-consoles)),
 and its toybox cabinets and television sets, its rental handhelds and its
 desktop monitor the worked full views.
 
@@ -245,7 +245,7 @@ World settings (light, air, floor, gravity, bodies, spawn points) are never a pl
 - `lockAction` and `strafeAction` name what the lock-on context (`lockon.puck`'s `lockOn`) runs: its rules keep the
   `lockOn` row, and the walk program faces a locked body at its target through the `faceAt` counters (`motion.puck`).
 
-The Moth is the debug world's avatar ([`../debug/avatars/moth/`](../debug/avatars/moth/contract.puck)), with two suits;
+The Moth is the debug world's avatar ([`../debug/avatars/moth/`](../gallery/avatars/moth/contract.puck)), with two suits;
 the plain walker (`walker.puck`) is a one-form avatar on the same module.
 ## The documents
 
@@ -263,7 +263,7 @@ composes, and it depends on nothing outside this package: its controls author th
 resting page (the `on-foot` overlay) every refinement builds on. `walker.puck` is the plain avatar: a capsule that
 walks, runs, jumps and falls, seated through the player module (`player(...)`, one form, no suits). It imports the
 standard and refines it, so a world imports it in the standard's place; an author's own avatar replaces it with a
-contract of its own (the debug world's Moth, [`../debug/avatars/moth/`](../debug/avatars/moth/contract.puck)).
+contract of its own (the debug world's Moth, [`../debug/avatars/moth/`](../gallery/avatars/moth/contract.puck)).
 `collision-policy.puck` holds how bodies meet the world (`bodyCollision`) and the contact and overlap policies a world
 sets beside it; the walker and the debug set both take it rather than writing the block out.
 
@@ -309,7 +309,7 @@ a library of sky and air presets (`clearDay`, `overcast`, `starryNight`, `polarN
 `overcastAir`) a world expands inside its `render.sky` and `render.atmosphere` blocks, and the day cycle
 (`dayCycle`), which a world expands at the top of a fragment of its own: a state clock whose row holds the day's phase,
 and on it the `key` light's direction, colour and illuminance and a clear sky that turns to night
-(`worlds/debug/day.puck` is the worked example).
+(`worlds/gallery/day.puck` is the worked example).
 
 `editor.puck` authors build mode: the `editor` section (the grid, snapping, editor-camera feel, the build toggle every
 resting page carries, the read-only label and the build bar) and the `editor` binding overlay, whose context row
@@ -323,7 +323,7 @@ wheel's row (`playWheel(rings)`). The bar's icon row is keyed by action id
 standard action wears its icon. The standard's rings, pages and slots name only
 what the standard provides. What the debug world set adds to them (Respawn to
 its stage, the Suit sector, its avatar's inspection layouts and jetpack
-isolation) lives in [`../debug/set-controls.puck`](../debug/set-controls.puck),
+isolation) lives in [`../debug/set-controls.puck`](../gallery/set-controls.puck),
 which the debug world, the garden, the night field and the moon import in the
 standard's place; the debug world's own console commands live in
 [`../debug/controls.puck`](../debug/controls.puck), which refines those.

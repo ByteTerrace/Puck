@@ -50,7 +50,7 @@ next frame. `world.reload` resets the register to 1.
 
 ## Inspect her
 
-The avatar studio ([debug.md](../../debug.md#avatar-studio)) frames her like sheet 04:
+The avatar studio ([debug.md](../../../debug/debug.md#avatar-studio)) frames her like sheet 04:
 
 ```text
 body.stop 0
@@ -74,7 +74,7 @@ arms forward and in, bends her elbows and tips her head down, and the look's
 toward her eyes: its lower half between her palms, her fingers behind it and
 her thumbs on its face. At rest the handheld sits hidden inside her chest.
 
-The handheld is Wonderland's Humble Gaming Brick ([devices](../../devices.md)),
+The handheld is Wonderland's Humble Gaming Brick ([devices](../../../debug/devices.md)),
 75 × 133 × 27.5 mm: a faithful simplified copy, since a look wears one creation.
 Its shell and battery bay are the device's atomic-orange acrylic glass, so its
 pale green board, processor, cartridge and two blue cells read through the
@@ -91,7 +91,7 @@ engaging it (E or the pad's RB beside it) sets her `pilotHold` cell through
 screen 0's `carry` puts the device's live picture on `brickPicture` in her
 hands. The engagement starts on a view of her holding it (the `brick-hold`
 camera, which the carry names), and the Frame control (`L`, or the pad's East with the left trigger held) goes
-to the picture alone and back ([devices](../../devices.md)). Leaving puts it back on
+to the picture alone and back ([devices](../../../debug/devices.md)). Leaving puts it back on
 its rest and lowers her arms. In the suit, or at a quarter her size, she plays it where it
 stands. Setting the cell by hand holds the brick the same way, its live picture
 included:

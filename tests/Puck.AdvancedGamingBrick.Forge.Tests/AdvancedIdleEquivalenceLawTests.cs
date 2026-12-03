@@ -25,7 +25,7 @@ public sealed class AdvancedIdleEquivalenceLawTests {
     [InlineData("agb/pip.agb")]
     [InlineData("cgb/tetromino.cgb")]
     public void TheAdvancedMachineIdlesExactlyAsItsHaltedStepsWould(string cartridge) {
-        var document = Puck.GamingBricks.Transpiler.CartridgeSource.Read(sourcePath: RepositoryPaths.Resolve(relativePath: $"worlds/debug/cartridges/{cartridge}.puck"));
+        var document = Puck.GamingBricks.Transpiler.CartridgeSource.Read(sourcePath: Puck.Testing.CommittedCartridges.Find(fileName: $"{cartridge}.puck"));
         // An advanced palette holds sixteen colours; a Colour one, four.
         static int[][] Widen(int[][] palettes) =>
             [.. palettes.Select(selector: static palette => palette.Concat(second: new int[(16 - palette.Length)]).ToArray())];

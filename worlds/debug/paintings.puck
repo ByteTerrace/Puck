@@ -3,7 +3,7 @@
 // world set. Walk or jump into the canvas and you pass through it, as into a Mario 64 painting; its glass shows where it
 // leads while you stand outside. The debug world imports this file whole, and paintings.md beside it says how to get
 // in, what each painting does and how to get out. The gallery booted alone stands the room without these paintings
-// (gallery-root.puck): each showcase world's way back leads into the debug world.
+// (../gallery/gallery.puck): each showcase world's way back leads into the debug world.
 //
 // A showcase painting leads to one world for good, so it stands no panel; its route is an entry of the debug world's
 // destinations (destinations.puck), which this file declares. In the building's frame (gallery/layout.puck, gallery.md):

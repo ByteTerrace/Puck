@@ -152,7 +152,7 @@ launches and [the main checkout](../../.claude/skills/orchestration/SKILL.md#the
 fast-forward before each fan-out.
 
 **Where things stand.** `lead/winter` is pushed with every finished lane merged.
-The gallery root, `worlds/debug/gallery-root.puck`, reads as follows. These
+The gallery root, `worlds/gallery/gallery.puck`, reads as follows. These
 readings are this hand-off's baseline, so the next lead has a starting point
 to measure against; one machine's readings belong in commits otherwise
 (AGENTS.md rule 9), and each hand-off replaces them with its own.
@@ -223,7 +223,7 @@ defect fixed at its cause. Its own device profile (`steam-machine` in
 
 Each partner's goal this session is a clean player install that runs both
 alone and joined to a remote host. Until it does, the partners take their
-baseline readings of `worlds/debug/gallery-root.puck` from a local Release
+baseline readings of `worlds/gallery/gallery.puck` from a local Release
 build of the integration branch, labelled as developer builds.
 
 Hand a partner a pushed branch and a brief with the exact checks and
@@ -282,15 +282,18 @@ the full text):
   a tier rebake never admitted, and a `lease quiet` that cannot hold an
   MCP-started World) are proper-fix work.
 
-**What waits on the official world.** A dedicated official world imports only
-the gallery, and the gallery becomes a package any world can import
-(`worlds/gallery`). Its work in progress is `lane/official-world`, which does
-not validate yet. The official world takes one to four split-screen seats,
-locally and joined to a hosted authority, and admits networked visitors by a
-proper admission row. Engagement must accept a named screen or machine as a
-Control subject, because screens are addressed today only by their
-position. `puck world player` must compile and copy only the packages the
-entry reads, not all of `worlds/`.
+**The official world.** `worlds/official` bases on the gallery package's
+entry (`worlds/gallery/gallery.puck`), declares `host.authorityNamespace`,
+seats one to four local players in split screen (the standard player's
+per-seat-count layouts) and admits up to `officialVisitors` networked visitors
+through the standard visitor row, each granted Control over the toybox decks
+by screen name, the shape displays' consoles and the game stations' tables
+(`galleryVisitorControls`). The release builds, caches and hosts it. Still
+owed: `puck world player` compiling and copying only the packages the entry
+reads, not all of `worlds/` (the RTX 2060 partner), and the windowed and
+remote checks that it plays as it reads (a headless boot, four seats in
+process, four seats joined to a hosted authority, a visitor engaging a toybox
+screen by name).
 
 ### The gallery's per-pixel cost and its leads
 
@@ -389,10 +392,12 @@ word (`sdfShadowOpticalAccumulate`), unread anchors giving their layers back
 ### The release
 
 The Azure release keeps running while the gallery is the focus, and a red run
-is not chased ([AGENTS.md](../../AGENTS.md#pucks-purpose)). The debug world is
-being retired rather than re-validated; it still builds and caches the debug
-world until client/server play ([Next](#next) item 4) decides what a hosted
-authority serves instead. A deploy recovers from whatever its predecessor left
+is not chased ([AGENTS.md](../../AGENTS.md#pucks-purpose)). It builds, caches
+and hosts the official world, `worlds/official` (the deployment's `worldName`
+and `AzureCommand.HostedWorldSource`), which bases on the gallery package. The
+hosted store's world identity changed with it, so the first deploy of this
+change starts the official world on a fresh store. A deploy recovers from
+whatever its predecessor left
 ([CI](../development/ci.md#world-maintenance-and-recovery)). To run a release:
 
 1. Run the bulk window on the head, and produce each backend's cache set for
@@ -512,7 +517,7 @@ On the labs and the gallery root:
 
 Items 1 to 9 below were written against the retired debug world
 (`worlds/debug/debug.puck`), which is never compiled, booted or validated
-(`AGENTS.md`); port any unmoved subject into `worlds/debug/gallery-root.puck`,
+(`AGENTS.md`); port any unmoved subject into `worlds/gallery/gallery.puck`,
 a lab under `worlds/debug/labs/`, or `worlds/standard/` and run the check there
 instead. Items 10 and 11 run in `Puck.SdfVm.Tests`.
 
@@ -750,7 +755,7 @@ instance of an item below, so each fix also closes that item:
   - the stored D3D12 mesh audit of the shape station's plinth
     (`gallery-display`, `displayPlinth` in `worlds/standard/architecture.puck`)
     finds defects higher on the plinth than its toe. The CPU twin
-    (`puck mesh audit --cpu --world worlds/debug/gallery-root.puck --prototype
+    (`puck mesh audit --cpu --world worlds/gallery/gallery.puck --prototype
     gallery-display`) reads them on the console's lower and upper edges and
     where its underside meets the ochre panels: 342 folds, 1329 flipped, 1537
     slivers and 858 off-surface vertices at a 6.7 mm cell, all of the
@@ -1086,7 +1091,7 @@ each engine piece is proven in the lab before the exhibit uses it.
 16. [high] **The avatar modules, and the small labs cleaned**
     ([AGENTS.md](../../AGENTS.md#change-is-the-default) names both in the
     focus; owned by the lead machine after a lane frees). The modular suit and
-    body under `worlds/debug/avatars/moth/` (`body.puck`, `head.puck`,
+    body under `worlds/gallery/avatars/moth/` (`body.puck`, `head.puck`,
     `suits.puck` and `suits/`) are examined for engine flaws and performance,
     and the small labs' ([the lab book](../../worlds/debug/labs/README.md))
     visual flaws are cleaned first, the Moth lab's close views before the rest,
@@ -1235,10 +1240,10 @@ is filed with `puck measure`.
 - The Steam Deck's frame-bar reading, which the [rendering plan](rendering.md)
   still owes and which waits for a Linux player build.
 - The cold bake against the one-minute figure,
-  `bench startup worlds/debug/gallery-root.puck --bake --backend <backend>`
+  `bench startup worlds/gallery/gallery.puck --bake --backend <backend>`
   through `puck measure`, and the cold-bake pause comparison, at least three
   alternating runs with collections read from the trace. Always run against
-  `worlds/debug/gallery-root.puck` or a lab rather than the retired debug
+  `worlds/gallery/gallery.puck` or a lab rather than the retired debug
   world (`AGENTS.md`); the cold-bake measurement harness itself fails first
   ([CLI](#cli-and-lease-machinery)).
 - The field-query counts ([frame-time findings](#other-frame-time-findings)),
@@ -1592,19 +1597,18 @@ Steps 1–7 have landed (step 7 for own-world mirrors, `$self relayed`); what
 remains in this packet is remote interaction admission, prediction and clock
 parity across machines, and the unbuilt steps above.
 
-- [high, M1] **The gallery admits no visitor.** Its roots' only admission row
-  (`galleryRoot` in `worlds/debug/gallery/root.puck`) admits sessions, so a
-  `--connect` seat's body is refused, and they declare no
-  `host.authorityNamespace` (a hand pair names one with `--authority-namespace`
-  on both runs). The official world that imports the gallery as a module
-  authors both: `visitorAdmissionRow(..., controls: ...)` from
-  `worlds/standard/visitors.puck`, whose controls a visitor needs to work what a
-  local seat works. Each of these is checked by `Control` on the authority: the
-  toybox's deck screens (`toyboxScreen` onward, `screenControls`), the rental
-  handhelds' screens (`rentalScreenOf`, `screenControls`), the shape displays'
-  consoles (`placement:display-<id>-screen`, which their contact sweeps read),
-  the portals' panels once the library is wired (`panelControls`), and the game
-  stations' tables (`gameStationControls`).
+- [high, M1] **What a visitor to the official world cannot yet work.** The
+  official world admits visitors with Control over the toybox decks (by screen
+  name), the shape displays' consoles and the game stations' tables
+  (`galleryVisitorControls` in `worlds/gallery/building/root.puck`). Two
+  things a local seat works are still out of a visitor's reach. The handheld
+  rentals keep one brick and one advanced brick per body for the first twelve
+  bodies (`rentalBodies` in `worlds/gallery/building/layout.puck`), while a
+  visitor takes the highest free body, so no visitor can rent; a pool lent to
+  whichever body asks, sized by the authored crowd rather than by body index,
+  closes it. The portals' panels join the controls once the library is wired
+  (`panelControls`). The standard flashlight lists bodies 0 to 11
+  (`flashlightBodies` in `worlds/standard/flashlight.puck`) the same way.
 - [high] **Cross-machine `gallery-quick` prediction and authority clock lag.**
   On a Steam Machine seat playing `gallery-quick` against a `gallery-root`
   authority on the RTX 4070 (`puck benchmark serve` and `--pair-bundle`), every
@@ -3196,7 +3200,7 @@ What the light gets wrong:
   does (a box's `lightsAs: Face`, `SdfProgramBuilder.EmitterFace`): the
   ceiling strips are candidates once their count fits the screen slots.
 - [high] Emitter faces cover a static box's front face only. Still owed: a
-  tube form for a sweep's core (the flaw's neon, `worlds/debug/gallery/flaw.puck`,
+  tube form for a sweep's core (the flaw's neon, `worlds/gallery/building/flaw.puck`,
   which lights nothing), a face on a stamp that rides a slot (a pooled or
   attached creation declares none, `PoolShapeFrame.EmitterFace`), a glyph-decal
   screen's light (its slot holds no source, so the light walk skips it), the
@@ -4110,22 +4114,22 @@ door frames. Nothing of the plan is built.
   because it got in the way of shots, and wants it back later. It hung on a cord
   at the chest, a little right of centre, lit (`rental-key-lit`) while switched
   on and dull (`rental-key`) while off, as a body-attached placement per seat in
-  `galleryRentals` (`worlds/debug/gallery/rentals.puck`); git history holds the
+  `galleryRentals` (`worlds/gallery/building/rentals.puck`); git history holds the
   rows. The pass itself still works.
 
 - [medium] Next architecture pass: route level 3's portals to the labs through
   their panels, give the labs their way back, restore the portal lab's library of
   labs, and bring back the endless fall and the linked portal pair
-  ([what was taken out](../../worlds/debug/gallery.md#what-was-taken-out)). The
+  ([what was taken out](../../worlds/gallery/README.md#what-was-taken-out)). The
   gallery is an isolated world meanwhile, its twelve portals mirrors and its
   labs standalone. Routing is a library of the labs in `galleryPortalLibrary`
-  (`worlds/debug/portal-library.puck`), one `portalEntry` a lab. The way back
+  (`worlds/gallery/portal-library.puck`), one `portalEntry` a lab. The way back
   was an `arrival` frame in each lab, a face whose counterpart named one gallery
   portal (the first on level 3), until the carried origin is built (the next
   item). The portal lab's library of labs
   (`labs/portals.puck`, five labs beside NOWHERE) comes back with them, since
   it lands out of those frames. The fall and the pair were two paintings each in
-  `worlds/debug/painting-room.puck`, led back into the gallery through a `self`
+  `worlds/gallery/painting-room.puck`, led back into the gallery through a `self`
   reference, and held the row-clipping sweep stops (`portal-rows-*`) that
   `worlds/debug/portal-rows.puck` still stands a witness for.
 - [medium] A door on a row whose position reads a state cell fires where the
@@ -5211,7 +5215,7 @@ The edit loop:
   from a fixed list (`WorldDocument.ReloadInstallKindOf`): state rows' values,
   or creations in what shading reads with the shade programs. Every other
   member takes the full install, so one colour changed in the day cycle
-  (`worlds/debug/day.puck`), a light, an exposure or a sky row rebuilds as a
+  (`worlds/gallery/day.puck`), a light, an exposure or a sky row rebuilds as a
   declaration change does. Each compiled product already records the document
   parts it read; derive what an install rebuilds from those reads, so the
   list of narrow kinds goes and any edit costs what it reached. Check:
@@ -6042,7 +6046,7 @@ their lane order; this packet keeps the single duplicates and leads.
   not credit an abstract or interface member called through a derived type,
   so treat its interface results as leads.
 - The `.puck` sources still under-use the language:
-  `worlds/debug/avatars/moth/suits.puck` holds thousands of decimal literals and
+  `worlds/gallery/avatars/moth/suits.puck` holds thousands of decimal literals and
   raw quaternions, with the pod's band groups pasted (a uniform row table
   waits on a template leaving a member out, G13 in
   [state and language](state-and-language.md)); `worlds/standard/cards.puck`
@@ -6191,7 +6195,7 @@ Looks and rules of play held in engine code:
   `WorldTabletopEngage.Pitch` range stops below it, and report a pitch above
   it by name.
 - [low] Flight and fuel are authored only in the Moth
-  (`worlds/debug/avatars/moth/suits.puck`); the assisted-flight pass is a standard
+  (`worlds/gallery/avatars/moth/suits.puck`); the assisted-flight pass is a standard
   ability template, as `dashAction` is.
 
 The standard's own surface:
@@ -6204,7 +6208,7 @@ The standard's own surface:
     Check against a lab or gallery root (never the retired debug world,
     `AGENTS.md`): `puck creation stats --world worlds/debug/labs/tree.puck
     --prototype gallery-tree` prints an extent, and the walker's on
-    `worlds/debug/gallery-root.puck` reads its authored height.
+    `worlds/gallery/gallery.puck` reads its authored height.
   - Declared controls and presets on the standard's families: a parameter's
     unit, range and meaning, and named presets. Check: the lawn's three oaks
     are presets by name with unchanged pins, and `puck lint` refuses an
@@ -6276,7 +6280,7 @@ confirming its site in the debug world and its work-budget share.
 Owner: debug-world content lane (puck-world, puck-dsl, sdf-authoring) ·
 ordinary, the owner's direction · Next: physical cards on the holodeck (below); the stations' set's dearest lines;
 the windowed look at the game station's holodeck chess, Klondike and FreeCell, close and wide, in the board games lab
-(`worlds/debug/labs/board-games.puck`, `worlds/debug/game-station.md`); then Spider.
+(`worlds/debug/labs/board-games.puck`, `worlds/gallery/game-station.md`); then Spider.
 
 The owner's direction (docs/decisions/play.md, "Tabletop"): the game station is the table and its board a holodeck that
 materializes a shown game's tokens as real bodies, judges the game from where they settle and releases them when the
@@ -6849,7 +6853,7 @@ screen and see the change hot reload.
   by the display (a scale, a second exhibit to blend or subtract and its
   amount), read by a creation of the display's own that its turntable shows
   through one more response entry, and the console gains a reach for each
-  operation ([the gallery's displays](../../worlds/debug/gallery.md#molding-a-shape-later)).
+  operation ([the gallery's displays](../../worlds/gallery/README.md#molding-a-shape-later)).
 
 ### Media and capture
 
@@ -6890,7 +6894,7 @@ content on the owner's call.
   - The handheld rental kiosk at about (60.1, 4.6, 16.1) on level 1 (`rentals.puck`'s `rental-counter`) is plain and
     badly placed. It moves closer to the stairs and gets some character.
 - **The gallery's flaw is tabled** (the owner's call, while simpler work comes
-  first). No floor in `worlds/debug/gallery/layout.puck` enables the `flaw`
+  first). No floor in `worlds/gallery/building/layout.puck` enables the `flaw`
   module, so the tube, its collars, its slab openings and its lights are not
   built; the route
   (`flawRoute`: source at the tree's foot, a floor line down the nave, a
@@ -6900,7 +6904,7 @@ content on the owner's call.
   night, and take the owner's direction on the route.
 
 - [medium] **A scaled gallery's inhabitants and stations stand at full size.**
-  The building scales with one frame (`worlds/debug/gallery.md`, "One frame"),
+  The building scales with one frame (`worlds/gallery/README.md`, "One frame"),
   but a body an inhabited placement spawns keeps its own size register, so the
   holodeck's pieces and cards and the lift cars' bodies stay full size in
   `gallery-half.puck` and `gallery-double.puck`, and the standard's game station
@@ -6961,7 +6965,7 @@ content on the owner's call.
   ([the seam walk](streaming-and-memory.md#the-seam-walk)): a hub of large
   worlds and a crowd of distinct looks; the walk's three crossings are the
   debug world's `seams` route.
-- [medium] The lift (`worlds/debug/gallery/gallery.puck`), the owner's example of polish
+- [medium] The lift (`worlds/gallery/building/lifts.puck`), the owner's example of polish
   as engine systems doing real work, on the owner's go: its displays as one
   emulated machine running an authored cartridge, mirrored to every panel and
   driven by the lift's state cells, after confirming a generic

@@ -1,12 +1,16 @@
 # The gallery
 
-The debug world's gallery is one building in the selected
+The gallery is one building in the selected
 [canyon workshop](../../docs/game/art/canyon-workshop-pack/README.md) direction:
 four storeys round a nave, with the exhibits, the portal paintings, the board
 games, four stairs and two glass lifts. It is built of modules a world composes
 floor by floor, all standing under one root placement whose frame (a position, a
 yaw and a uniform scale) places the whole building ([the modules](#the-modules)).
-[`gallery-root.puck`](gallery-root.puck) boots the whole building alone,
+This folder is the gallery package ([manifest.json](manifest.json)), which any
+world imports and changes as it needs: the official world
+([official.puck](../official/official.puck)) bases on its entry and admits
+visitors, and the debug world stands the building with its own floors.
+[`gallery.puck`](gallery.puck), the package's entry, boots the whole building alone,
 [`gallery-shell.puck`](gallery-shell.puck) its shell and theme with no module,
 and [`gallery-half.puck`](gallery-half.puck) and
 [`gallery-double.puck`](gallery-double.puck) the building at half and twice its
@@ -93,7 +97,7 @@ The owner walked the gallery and ruled its shape:
 
 ## The plan
 
-[`gallery/layout.puck`](gallery/layout.puck) holds every dimension below, and
+[`gallery/layout.puck`](building/layout.puck) holds every dimension below, and
 the documents place by its names. Positions are in the building's own frame,
 in metres: x runs east from the hall's old west face, z north from the south
 wall's outer face, y up from the ground. The debug world stands the building
@@ -149,12 +153,12 @@ of headroom over every tread.
 | 3 | The terrace, with the south-west stair's head; the south gallery, its outer wall the six south portals' ([the portals](#the-portals)) | void | The north gallery, open, its outer wall the six north portals' |
 
 [shapes.md](shapes.md) lists the displays and what each exhibit shows,
-[paintings.md](paintings.md) the wing, and the tables' own pages their games.
+[paintings.md](../debug/paintings.md) the wing, and the tables' own pages their games.
 
 ## Benchmark routes
 
-The full-size [gallery root](gallery-root.puck) plays two walks with the
-standard walker. The [route source](gallery-route.puck) takes its waypoints
+The full-size [gallery root](gallery.puck) plays two walks with the
+standard walker. The [route source](route.puck) takes its waypoints
 from the building plan and uses the lift buttons to move between storeys.
 
 | Route | Walk |
@@ -174,7 +178,7 @@ things that started or reached another world are out of the building, and the
 labs' way back with them, each to come back in a later architecture pass:
 
 - **The lab doors.** Level 0's north aisle stood a freestanding portal for each
-  lab under [labs/](labs/README.md). The aisle's north wall keeps a bench or
+  lab under [labs/](../debug/labs/README.md). The aisle's north wall keeps a bench or
   planter in every bay again. The labs are to be reached through level 3's
   portals, each lab a library entry its panel lists ([the portals](#the-portals)).
 - **The labs' way back.** Each lab stood an `arrival` frame whose glass led
@@ -204,15 +208,15 @@ the nave's void as level 1's deck stations face it. A portal wired to nothing
 is a mirror, and the gallery wires nothing until an artist does
 ([decision](../../docs/decisions/play.md#portals-and-their-panels)).
 
-[gallery/portals.puck](gallery/portals.puck) stands them where
-[layout.puck](gallery/layout.puck)'s `galleryPortalBays` puts them: bays 5 to
+[gallery/portals.puck](building/portals.puck) stands them where
+[layout.puck](building/layout.puck)'s `galleryPortalBays` puts them: bays 5 to
 10 on each side, the south ones against the projecting wing's south face (whose
 floor reaches 4 m past the building's south wall from the lift's bay east), the
 north ones against the north wall, each `portalStandOff` in from its wall. A
 portal is the standard's portal module
 ([worlds/standard/portal.puck](../standard/portal.puck)) in a teal frame over
 a brass lip. Every portal of the building is the same module: the painting
-wing's canvases hang it on a wall ([paintings.md](paintings.md)), and these stand
+wing's canvases hang it on a wall ([paintings.md](../debug/paintings.md)), and these stand
 it free.
 
 Each of the twelve is a mirror: its glass shows the gallery reflected, and
@@ -222,7 +226,7 @@ To wire one, add an entry to [portal-library.puck](portal-library.puck)'s
 `galleryPortalLibrary` (a `portalEntry`: the destination's name, its world
 document, the face a traveller steps out of there, a title and a note) and name
 the entry a portal starts on in `galleryPortalWiring`; the file's header holds
-the worked example. [gallery/portals.puck](gallery/portals.puck) then declares
+the worked example. [gallery/portals.puck](building/portals.puck) then declares
 the library's references and destinations, and every portal with a library
 stands the standard's control panel
 ([worlds/standard/panel.puck](../standard/panel.puck)) at its right.
@@ -251,7 +255,7 @@ the gallery's own frame.
 ## The entrance
 
 The way in is one wide doorway in the west wall on the nave's centre line
-([gallery/shell.puck](gallery/shell.puck)'s `shellEntrance`, layout.puck's
+([gallery/shell.puck](building/shell.puck)'s `shellEntrance`, layout.puck's
 `entrance*` values): a deep teal portal round an opening five floor tiles wide
 and 3.4 m high under the bridge, a brass threshold across it, and a cream canopy
 lettered GALLERY on two teal columns over a forecourt of the hall's terracotta
@@ -311,8 +315,8 @@ station stands across the void from its south twin. A station stands with no
 yaw, so its near chair (the menu's) is at its south edge: the wall's side on the
 south gallery, where the player faces the void, and the balcony's on the north.
 
-The gallery booted alone stands all twelve ([gallery/games.puck](gallery/games.puck), on a floor set that enables `gameStations`);
-the debug world stands only `a1` ([game-station-deck.puck](game-station-deck.puck)),
+The gallery booted alone stands all twelve ([gallery/games.puck](building/games.puck), on a floor set that enables `gameStations`);
+the debug world stands only `a1` ([game-station-deck.puck](../debug/game-station-deck.puck)),
 beside its own older tables. The stations play one set of rules, each station's
 game its own ([game-station.md](game-station.md#how-a-station-is-built)).
 `debug.go boardroom` stands a body at the room's west end; `gallery.shot
@@ -336,7 +340,7 @@ showing off the games the world hosts. Players on the other levels look across
 the nave's void into it.
 
 So level 1 wears the toybox's colours (look.puck's `lookLevelToybox` and its
-pastel piers), and [gallery/toybox.puck](gallery/toybox.puck) stands twelve
+pastel piers), and [gallery/toybox.puck](building/toybox.puck) stands twelve
 Humble Gaming Deck stations on it, six on each gallery, each facing the nave
 and mirrored across the void (layout.puck's `toyboxPlan` and `toyboxStations`).
 Along each gallery a living-room television set and a two-player arcade cabinet
@@ -381,7 +385,7 @@ Each screen is a deck's video in its station's dark bezel, at the
 largest size the bezel frames, through the standard's CRT material. Walk up to
 a station and press the context button (E, or RB on a pad) to play it, through
 the same device route and `devicePad` kit as a Wonderland device
-([devices.md](devices.md)). Every station seats two players: the first seat to
+([devices.md](../debug/devices.md)). Every station seats two players: the first seat to
 engage it plays the deck's first controller port, and a second seat that
 engages while the first still plays takes the second, all on the station's one
 screen, whose route names both ports (the standard's `deckRoute`); leaving frees
@@ -465,13 +469,13 @@ piers' pastels are, and continue round the bridge.
 `debug.go rope-net` stands a body before the net of the north edge's bay 11
 (layout.puck's `toyLatticeNetBay`); `world.nets` reads every net's nodes,
 deflection, holders and leaners; `world.benchmark run net-climb` plays a climb
-there, and the [climbing lab](labs/README.md#climbing) holds a copy of a panel,
-plays the same climb headless in [net-tests.puck](net-tests.puck), and walks a
+there, and the [climbing lab](../debug/labs/README.md#climbing) holds a copy of a panel,
+plays the same climb headless in [net-tests.puck](../debug/net-tests.puck), and walks a
 body into it at both sizes (`net-slip`).
 
 **The tree's barriers.** Each level-1 branch ([the central tree](#the-central-tree))
 ends at a magic barrier filling the arch behind its bay (architecture.puck's
-`filmArch`, the `gallery-barrier` rows in [gallery/shell.puck](gallery/shell.puck),
+`filmArch`, the `gallery-barrier` rows in [gallery/shell.puck](building/shell.puck),
 coloured by look.puck's `lookBarrier`): a glass pane in the arch's shape and
 three thinner arch-shaped films nested inside it, standing a few centimetres
 before and behind it, every one glowing with the standard magic film
@@ -500,7 +504,7 @@ two puzzles on the play floor use the time field, the standard's personal abilit
 ([time-field.puck](../standard/time-field.puck)): T, or the pad's West with the
 left trigger held, casts a field round the body that stands where it was cast for
 twelve seconds and slows the local time of what it covers to a tenth. Its caster
-keeps normal time. [gallery/time-puzzles.puck](gallery/time-puzzles.puck) holds
+keeps normal time. [gallery/time-puzzles.puck](building/time-puzzles.puck) holds
 both, in bay 4, which the toybox leaves clear on both galleries (layout.puck's
 `timeButtonBay`); the gallery booted alone has them too. Both are for a body at
 full size: at Alice's size a body slips through any net, and a station's screen
@@ -548,7 +552,7 @@ body walking through the parted net.
 Four keys stand on a pedestal on level 3's south gallery, 3.4 m in from the
 balcony edge where the tree's south branch lands, so a climber who reaches the
 top of the tree steps off the branch in front of them
-([gallery/rentals.puck](gallery/rentals.puck), lent through the rentals' one
+([gallery/rentals.puck](building/rentals.puck), lent through the rentals' one
 loan row). Press the context button (E, the pad's right shoulder) before a key
 to take it; it hangs on a cord at the body's chest, its violet gem glowing. A
 body holds one key. While the key is switched on, its `wonderKey` register is
@@ -568,7 +572,7 @@ switched on and 2 while off, and `rentalLoan[<ordinal>]` names its holder as
 the devices' loans do. `body.where` shows the body; `world.state rentalKeyShown`
 reads every key.
 
-**The rentals.** [gallery/rentals.puck](gallery/rentals.puck) stands an
+**The rentals.** [gallery/rentals.puck](building/rentals.puck) stands an
 L-shaped kiosk round the open corner of each spiral stair (south-east and
 north-west), so the plan reads the same turned half round: a cobalt counter
 under a sunflower lip, each device standing in its own lit cubby with a number
@@ -632,7 +636,7 @@ advanced-brick titles are not on the rack yet; their devices swap by hand
 
 The owner's ruling: a giant, natural tree grows at the hall's exact centre, a
 diegetic tutorial that teaches players they can climb and then walk its
-branches to the other floors. [gallery/tree.puck](gallery/tree.puck) grows it
+branches to the other floors. [gallery/tree.puck](building/tree.puck) grows it
 on tile (30, 18), bay 7 on the nave's centre row (layout.puck's `treeX`,
 `treeZ`), in a clearing three bays long that no display stands in. Its plan is
 counted in tiles: `treeBaseTiles` is the trunk's radius at the floor and
@@ -700,7 +704,7 @@ last, under the Moth's 0.3 m step (`treeTreadStart`, `treeTreadStep`,
 radius, and a body walks the spiral midway between the trunk's foot and the rim
 (`treeWalkRadius`).
 The way in is the floor between the first riser and a root that flanks it.
-The tree's lab, [labs/tree.puck](labs/tree.puck) (document id `lab-tree`),
+The tree's lab, [labs/tree.puck](../debug/labs/tree.puck) (document id `lab-tree`),
 holds the tree with just the floor and the balcony landings its branches
 reach; boot it to build, walk and judge the tree, and `body.pose spawn:tree 0`
 stands her at the foot there and in the gallery root.
@@ -724,7 +728,7 @@ The tree's colours, bark relief and leaf clumping are look.puck's `lookTree`.
 
 A sandstone climbing wall rises the full height of the hall in the middle of
 the nave's east end wall, on the nave's axis, facing west down the whole hall
-([gallery/climbing-wall.puck](gallery/climbing-wall.puck), layout.puck's
+([gallery/climbing-wall.puck](building/climbing-wall.puck), layout.puck's
 `climbWall*` values), so a visitor walking in at the entrance looks straight at
 it. It is one face from the pad at its foot to the ceiling: no ledge, band or
 walkway crosses it. A player who walks into it climbs past the toybox's level,
@@ -785,7 +789,7 @@ which any world can stand.
 | `gallery.shot east-end` | Looks at the whole east end from the nave: the wall, the lifts and the glass |
 | `world.benchmark run climbing-wall` | In the debug world, climbs it through seat 1's own controls: onto the pad, up the face to the ceiling, then lets go and lands on the pad |
 
-The [climbing lab](labs/README.md#climbing) stands the same wall as far up as a
+The [climbing lab](../debug/labs/README.md#climbing) stands the same wall as far up as a
 ledge the height of level 3, so a climb there ends in the climb's mantle, which
 the hall's wall has no ledge for.
 `puck test worlds/debug/climbing-wall-tests.puck` plays that climb headless
@@ -877,7 +881,7 @@ the hero angle every display shares, and while using it the inputs go to the
 display, as a result of Puck code rather than an engine special case. So every
 display is a terminal ([terminal.puck](../standard/contexts/terminal.puck), expanded for
 the displays by [shape-station.puck](shape-station.puck)'s `shapeStation`, which
-[gallery/displays.puck](gallery/displays.puck) calls):
+[gallery/displays.puck](building/displays.puck) calls):
 
 - Standing before a console (within 1.6 m of the display's spawn point), the
   context button (E, or the pad's RB) uses it: she stands at the display's
@@ -992,7 +996,7 @@ holds this as open work.
 
 The owner's rulings 7 and 8 shape how the building is put together. Every part
 beside its shell and theme is a module, and a floor enables the modules it
-holds. [`gallery/building.puck`](gallery/building.puck)'s
+holds. [`gallery/building.puck`](building/building.puck)'s
 `galleryBuilding(frame, floors, home)` stands the shell and every module some
 floor enables. A module no floor enables expands to nothing: no rows, rules,
 bodies or bakes. Each module is a library with one template that takes the frame
@@ -1000,23 +1004,23 @@ the building stands in:
 
 | Module | Template | Floor |
 |---|---|---|
-| `lifts` | [`gallery/lifts.puck`](gallery/lifts.puck)'s `galleryLifts` | every level |
-| `displays` | [`gallery/displays.puck`](gallery/displays.puck)'s `galleryDisplayModule` | 0 |
-| `tree` | [`gallery/tree.puck`](gallery/tree.puck)'s `galleryTree` | 0 (it rises through every level) |
-| `climbingWall` | [`gallery/climbing-wall.puck`](gallery/climbing-wall.puck)'s `galleryClimbingWall` | 0 |
-| `stewards` | [`gallery/stewards.puck`](gallery/stewards.puck)'s `galleryStewards` | 0 |
-| `holiday` | [`gallery/holiday.puck`](gallery/holiday.puck)'s `galleryHoliday` | 0 |
-| `toybox` | [`gallery/toybox.puck`](gallery/toybox.puck)'s `galleryToybox` | 1 |
-| `rentals` | [`gallery/rentals.puck`](gallery/rentals.puck)'s `galleryRentals` | 1 |
-| `wonder` | [`gallery/wonder.puck`](gallery/wonder.puck)'s `galleryWonder` and its zones | 1 |
-| `mouseHouse` | [`gallery/mouse-house.puck`](gallery/mouse-house.puck)'s `galleryMouseHouse` | 1 |
-| `nets` | level 1's lattice in [`gallery/shell.puck`](gallery/shell.puck) | 1 |
-| `timePuzzles` | [`gallery/time-puzzles.puck`](gallery/time-puzzles.puck)'s `galleryTimePuzzles` | 1 |
-| `gameStations` | [`gallery/games.puck`](gallery/games.puck)'s `galleryGames` | 2 |
-| `portals` | [`gallery/portals.puck`](gallery/portals.puck)'s `galleryPortals` | 3 |
-| `flaw` | [`gallery/flaw.puck`](gallery/flaw.puck) | none while the owner has it tabled |
+| `lifts` | [`gallery/lifts.puck`](building/lifts.puck)'s `galleryLifts` | every level |
+| `displays` | [`gallery/displays.puck`](building/displays.puck)'s `galleryDisplayModule` | 0 |
+| `tree` | [`gallery/tree.puck`](building/tree.puck)'s `galleryTree` | 0 (it rises through every level) |
+| `climbingWall` | [`gallery/climbing-wall.puck`](building/climbing-wall.puck)'s `galleryClimbingWall` | 0 |
+| `stewards` | [`gallery/stewards.puck`](building/stewards.puck)'s `galleryStewards` | 0 |
+| `holiday` | [`gallery/holiday.puck`](building/holiday.puck)'s `galleryHoliday` | 0 |
+| `toybox` | [`gallery/toybox.puck`](building/toybox.puck)'s `galleryToybox` | 1 |
+| `rentals` | [`gallery/rentals.puck`](building/rentals.puck)'s `galleryRentals` | 1 |
+| `wonder` | [`gallery/wonder.puck`](building/wonder.puck)'s `galleryWonder` and its zones | 1 |
+| `mouseHouse` | [`gallery/mouse-house.puck`](building/mouse-house.puck)'s `galleryMouseHouse` | 1 |
+| `nets` | level 1's lattice in [`gallery/shell.puck`](building/shell.puck) | 1 |
+| `timePuzzles` | [`gallery/time-puzzles.puck`](building/time-puzzles.puck)'s `galleryTimePuzzles` | 1 |
+| `gameStations` | [`gallery/games.puck`](building/games.puck)'s `galleryGames` | 2 |
+| `portals` | [`gallery/portals.puck`](building/portals.puck)'s `galleryPortals` | 3 |
+| `flaw` | [`gallery/flaw.puck`](building/flaw.puck) | none while the owner has it tabled |
 
-[`gallery/layout.puck`](gallery/layout.puck) holds the floor sets: `galleryFloorsAll`
+[`gallery/layout.puck`](building/layout.puck) holds the floor sets: `galleryFloorsAll`
 (everything, as the owner laid it out), `galleryFloorsDebug` (everything but the
 game stations, since the debug world stands its own station) and
 `galleryFloorsShell` (four empty floors). `galleryModulesOf` reads a floor set
@@ -1027,16 +1031,19 @@ flags where a module changes it. A level-1 edge with no nets is railed, a lift
 shaft fills its opening in the east wall and guards its landing, and a branch
 landing with no tree is netted or railed.
 
-[`gallery/gallery.puck`](gallery/gallery.puck) is the debug world's composition:
+[`gallery-debug.puck`](../debug/gallery-debug.puck) is the debug world's composition:
 the building at `galleryFrame` with `galleryFloorsDebug`, imported by
-[`debug.puck`](debug.puck). [`gallery/root.puck`](gallery/root.puck) holds what
+[`debug.puck`](../debug/debug.puck). [`building/root.puck`](building/root.puck) holds what
 a world booting the gallery alone adds (the lawn it stands on, reaching 12 m past
 both forecourts and the north and east walls; its seats' spawn `forecourt` on
 the west forecourt facing the entrance, where the play wheel's Respawn returns;
-its population, its font and its placement policy), which `gallery-root.puck`,
+its population, its font and its placement policy), which `gallery.puck`,
 `gallery-shell.puck`, `gallery-half.puck` and `gallery-double.puck` expand with
-their own frame and floors over the debug set's settings
-([`set.puck`](set.puck)), with no inspection floor under them.
+their own frame and floors over the gallery set's settings
+([`set.puck`](set.puck)), with no inspection floor under them. Each takes the
+world-level defaults ([`defaults.puck`](defaults.puck): the Moth seating every
+local player, the day, the set's controls). `root.puck`'s `galleryVisitorControls`
+names what a world's visitors need Control over to work what a local seat works.
 
 ### One frame
 
@@ -1077,7 +1084,7 @@ The pieces that repeat are the standard's
 [gallery kit pack](../../docs/game/art/gallery-kit-pack/README.md)'s sheets and
 stamped by the shell and the displays: the display plinth, the branched pier, the window bay,
 the fan shade, the balustrade, the lattice, the planter, the bench and the banner.
-[`gallery-kit.puck`](gallery-kit.puck) holds one of each for
+[`gallery-kit.puck`](../debug/gallery-kit.puck) holds one of each for
 `puck mesh preview`. A piece bakes once however many times the plan stamps it.
 
 The fan shades are moving parts. Each leaf swings about its hub on one driver
@@ -1147,8 +1154,8 @@ are four kinds:
 | Source | What it is | Its light |
 |---|---|---|
 | The sun | The world's sun, with its moon and the companion star ([day.puck](day.puck)) | Through the windows and skylights |
-| The flaw | The glowing tube that weaves through every floor ([flaw.puck](gallery/flaw.puck)) | A chain of tube lights along it, each in one storey, on that storey's switch |
-| Screens | The toybox's twelve visible pictures ([toybox.puck](gallery/toybox.puck)) | Each lights what stands before it with its own picture: the engine reduces the picture to its mean on the GPU and shades it as an area light the size of the face. The irradiance volume does not trace screens yet, so their light reaches only the surfaces before them and bounces nowhere ([open items](../../docs/plans/open-items.md#lighting-and-gi)) |
+| The flaw | The glowing tube that weaves through every floor ([flaw.puck](building/flaw.puck)) | A chain of tube lights along it, each in one storey, on that storey's switch |
+| Screens | The toybox's twelve visible pictures ([toybox.puck](building/toybox.puck)) | Each lights what stands before it with its own picture: the engine reduces the picture to its mean on the GPU and shades it as an area light the size of the face. The irradiance volume does not trace screens yet, so their light reaches only the surfaces before them and bounces nowhere ([open items](../../docs/plans/open-items.md#lighting-and-gi)) |
 | Lamps | Each lift car's luminous ceiling and the south-west stair's pendant, hung from the soffit of level 2's half landing (the standard's `pendantLamp`) | A spot at the lamp's glowing face, in that face's colour, giving what the face shows (`glowSpotPower`); the pendant follows level 1's switch and goes dark with it |
 
 Glowing marquees, indicators and the display consoles' interfaces are emissive
@@ -1161,11 +1168,11 @@ exhibits compare at one exposure. It adds no light.
 
 ### Tuning it
 
-[`gallery/look.puck`](gallery/look.puck) names every value a look pass tunes,
+[`gallery/look.puck`](building/look.puck) names every value a look pass tunes,
 once: the paints, the tile's size, joint and glaze, the pads, the kit's
 colours, the brush amounts, the fan shades' proportions, the times of day and
 the bookmarked viewpoints. The plan's sizes and spacings are
-[`gallery/layout.puck`](gallery/layout.puck)'s, the kit pieces' forms
+[`gallery/layout.puck`](building/layout.puck)'s, the kit pieces' forms
 [`architecture.puck`](../standard/architecture.puck)'s, and the primitives'
 own materials `exhibitSubjects` in [`shapes.puck`](shapes.puck). Edit a value,
 `world.reload`, and look again from the same shot.
@@ -1173,7 +1180,7 @@ own materials `exhibitSubjects` in [`shapes.puck`](shapes.puck). Edit a value,
 | Console line | What it does |
 |---|---|
 | `gallery.shot <name>` | Films the gallery from a bookmarked viewpoint; `view.override camera auto` returns to the chase camera. (`gallery.view` is the exhibits' debug-view command, [shapes.md](shapes.md)) |
-| `gallery.time [day]` | Moves the day to a fraction, noon when omitted; 0.62 is the afternoon reading. Hold the advance as [debug.md](debug.md#time-of-day) gives it |
+| `gallery.time [day]` | Moves the day to a fraction, noon when omitted; 0.62 is the afternoon reading. Hold the advance as [debug.md](../debug/debug.md#time-of-day) gives it |
 | `gallery.blinds <level> Up\|Down` | Gathers or spreads a level's fan shades |
 
 | Shot | What it faces |
@@ -1194,10 +1201,10 @@ document compiles, as the other world-space pieces are.
 The owner's ruling: a body reaches level 1 by the stairs or the lifts, but too
 small to use its devices or rental stalls; a puzzle grants the pass that lets
 it in at full size. The level stays its normal size, so it is giant to her.
-[`gallery/wonder.puck`](gallery/wonder.puck) holds it: its zones and sizes join
+[`gallery/wonder.puck`](building/wonder.puck) holds it: its zones and sizes join
 the building's one size field (the standard's
 [`size-field.puck`](../standard/size-field.puck), `gallerySizeField` in
-[`gallery/building.puck`](gallery/building.puck)), standing in the building's
+[`gallery/building.puck`](building/building.puck)), standing in the building's
 frame, whose zones are, first match winning:
 
 - **Each corner stair's well**, two storeys of it: from level 0's floor up to
@@ -1302,7 +1309,7 @@ down the trunk to the nave). The ways back:
   it greets you on the slate and lists what you can ask. W and S (the pad's
   d-pad) move the mark, Space or Enter (the pad's South) asks, and E or
   Backspace (RB or B) steps away. "Help me back to my normal size" gives the
-  body its full size. [gallery/stewards.puck](gallery/stewards.puck) holds them.
+  body its full size. [gallery/stewards.puck](building/stewards.puck) holds them.
 - **The little house's cake.** [Below](#the-little-house): a mouse door on
   level 1 whose reward is the full-size pass.
 
@@ -1336,7 +1343,7 @@ step keys move the mark rather than the body.
 ### The little house
 
 A toy house stands free on level 1's north gallery in bay 12, its front toward
-the nave ([gallery/mouse-house.puck](gallery/mouse-house.puck), placed by
+the nave ([gallery/mouse-house.puck](building/mouse-house.puck), placed by
 layout.puck's `mouseHouse`). Its front door is a mouse door: the standard's
 `sizedDoorway` (architecture.puck), an opening sized for the Moth's capsule at
 a fifth of her size with room to spare, so a body at the toybox's size walks in
@@ -1353,7 +1360,7 @@ under the gallery's own ceiling (`WorldBody.SetScaleWithinClearance`).
 
 ### The escape tunnel
 
-Ruling 9's tunnel is a module, [gallery/tunnel.puck](gallery/tunnel.puck)'s
+Ruling 9's tunnel is a module, [gallery/tunnel.puck](building/tunnel.puck)'s
 `galleryTunnel`, over the standard's size tunnel
 ([size-tunnel.puck](../standard/size-tunnel.puck), its README entry): a junction
 and three branches, the two hatches' and the exit's, each a polyline in the
@@ -1364,8 +1371,8 @@ runs on through every turn, and the bore is built at the walker's size wherever
 they stand. The exit is a false wall in the hall's wall paint whose two leaves
 swing open into the hall before a walker coming out and stay open three
 seconds after the last one leaves its bore, long enough for a full-size player
-to slip in. It stands in its lab ([labs/tunnel.puck](labs/tunnel.puck)), which
-[tunnel-tests.puck](tunnel-tests.puck) walks; the building does not place it
+to slip in. It stands in its lab ([labs/tunnel.puck](../debug/labs/tunnel.puck)), which
+[tunnel-tests.puck](../debug/tunnel-tests.puck) walks; the building does not place it
 yet, and its points in the building's frame are still to be chosen.
 
 | Console line | What it reads |

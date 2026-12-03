@@ -148,7 +148,15 @@ internal sealed partial class PlayerCommandModule {
             token: args[0],
             target: out var target
         )) {
-            return CommandResult.Error(output: $"[body.engage: target '{args[0].ToString()}' must be a screen index, body:<n> or placement:<id>]");
+            return CommandResult.Error(output: $"[body.engage: target '{args[0].ToString()}' must be a screen index, screen:<name>, body:<n> or placement:<id>]");
+        }
+
+        // An application stands on a screen by its index, so a named screen resolves to the screen carrying the name.
+        if ((target.Kind == GrantSubjectKind.Screen) && (target.Id is { } screenName)) {
+            if (FindScreen(context, name: screenName) is not { } named) {
+                return CommandResult.Error(output: $"[body.engage: no screen is named '{screenName}' — see world.screens]");
+            }
+            target = GrantSubject.Screen(index: named.Index);
         }
 
         // A seat standing in another instance composes onto its target there, whatever the target is: the authority
@@ -285,9 +293,11 @@ internal sealed partial class PlayerCommandModule {
         );
     }
     // The declared screen with the given engine index, or null when no screen declares it.
-    private WorldScreen? FindScreen(CommandContext context, int screenIndex) {
+    private WorldScreen? FindScreen(CommandContext context, int screenIndex) =>
+        WorldScreen.Find(screens: m_server.ReadView(context).Definition.Screens, index: screenIndex);
+    private WorldScreen? FindScreen(CommandContext context, string name) {
         foreach (var screen in m_server.ReadView(context).Definition.Screens) {
-            if (screen.Index == screenIndex) {
+            if (string.Equals(a: screen.Name, b: name, comparisonType: StringComparison.Ordinal)) {
                 return screen;
             }
         }
@@ -339,8 +349,8 @@ internal sealed partial class PlayerCommandModule {
 
         return false;
     }
-    // Parses body.engage's target token: a bare non-negative integer names a SCREEN (the historical, unchanged
-    // shape); "screen:<n>"/"body:<n>" name either explicitly, and "placement:<id>" a tabletop — the SAME grammar
+    // Parses body.engage's target token: a bare non-negative integer names a screen; "screen:<n>", "screen:<name>" and
+    // "body:<n>" name either explicitly, and "placement:<id>" a tabletop — the same grammar
     // world.grant's subject token already uses, so an operator who knows one already knows the other. Any other
     // GrantSubject shape (all/section/profile/composition) is not a legitimate engage target and is rejected.
     private static bool TryParseEngageTarget(ReadOnlySpan<char> token, out GrantSubject target) {

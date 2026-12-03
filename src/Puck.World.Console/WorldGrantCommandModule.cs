@@ -22,8 +22,8 @@ namespace Puck.World;
 /// <c>group:&lt;id&gt;</c> | <c>document:&lt;id&gt;</c> (<see cref="Grantee.TokenGrammar"/>). Capability
 /// tokens: <c>drive</c> | <c>observe</c> | <c>control</c> |
 /// <c>mutate</c> | <c>edit</c>. Subject tokens: <c>body:&lt;n&gt;</c> (0..4095, the population ceiling) |
-/// <c>screen:&lt;n&gt;</c> | <c>section:&lt;name&gt;</c> | <c>state:&lt;name&gt;</c> | <c>region:&lt;name&gt;</c>
-/// (a placement's volume facet) | <c>seat:&lt;n&gt;</c> (0..3, local seats) | <c>creation:&lt;id&gt;</c> |
+/// <c>screen:&lt;n&gt;</c> | <c>screen:&lt;name&gt;</c> | <c>section:&lt;name&gt;</c> | <c>state:&lt;name&gt;</c> |
+/// <c>region:&lt;name&gt;</c> (a placement's volume facet) | <c>seat:&lt;n&gt;</c> (0..3, local seats) | <c>creation:&lt;id&gt;</c> |
 /// <c>placement:&lt;id&gt;</c> (one creations/placements row apiece) | <c>all</c>. Trailing
 /// tokens, any order, each at most once: <c>exclusive</c> on <c>world.grant</c> requests an exclusive hold
 /// (rejected if a live holder owns it, in either order — the seeded permissive wildcard is exempt in both
@@ -45,7 +45,7 @@ namespace Puck.World;
 /// <c>drive</c> accepts <c>body:&lt;n&gt;</c> naming a body that actually exists for any principal (an addon/peer
 /// must carry <c>budget:&lt;n&gt;</c>) or <c>all</c> (console/seat only — an <c>addon:</c> principal is restricted to
 /// <c>body:&lt;n&gt;</c> alone); <c>control</c>
-/// accepts <c>screen:&lt;n&gt;</c> (any principal) or <c>all</c> (console/seat/peer); <c>mutate</c> accepts
+/// accepts <c>screen:&lt;n&gt;</c> or <c>screen:&lt;name&gt;</c> (any principal) or <c>all</c> (console/seat/peer); <c>mutate</c> accepts
 /// <c>section:&lt;name&gt;</c> (any principal; an addon/peer must carry <c>budget:&lt;n&gt;</c>),
 /// <c>creation:&lt;id&gt;</c>/<c>placement:&lt;id&gt;</c> (the row-scoped slot — any principal but <c>addon:</c>,
 /// whose mutation seam designates a section handle and could never dispatch one), or <c>all</c>
@@ -221,7 +221,7 @@ public sealed class WorldGrantCommandModule(IWorldConsoleAuthority authority) : 
 
         return false;
     }
-    /// <summary>Parses a subject token (<c>all</c> | <c>body:&lt;n&gt;</c> | <c>screen:&lt;n&gt;</c> |
+    /// <summary>Parses a subject token (<c>all</c> | <c>body:&lt;n&gt;</c> | <c>screen:&lt;n&gt;</c> | <c>screen:&lt;name&gt;</c> |
     /// <c>section:&lt;name&gt;</c> | <c>state:&lt;name&gt;</c>) through <see cref="GrantSubject.TryParse"/> — the
     /// identical grammar a document-sourced subject canonicalizes through (a <see cref="WorldCapabilityRequest.Subject"/>,
     /// a <see cref="WorldGrant.Subject"/> row), which is what keeps a document subject and a live grant table entry
@@ -615,7 +615,7 @@ public sealed class WorldGrantCommandModule(IWorldConsoleAuthority authority) : 
             token: args[2],
             subject: out var subject
         )) {
-            error = CommandResult.Error(output: $"[{verb}: unknown subject '{args[2].ToString()}' — body:<n>|screen:<n>|section:<name>|state:<name>|region:<name>|seat:<n>|creation:<id>|placement:<id>|adjacency:<name>|all]");
+            error = CommandResult.Error(output: $"[{verb}: unknown subject '{args[2].ToString()}' — body:<n>|screen:<n>|screen:<name>|section:<name>|state:<name>|region:<name>|seat:<n>|creation:<id>|placement:<id>|adjacency:<name>|all]");
 
             return false;
         }

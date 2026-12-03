@@ -175,7 +175,7 @@ plinth makes a new character, a pedestal per offered avatar dresses the
 current one, and standing in the picker's ring returns the seat to `Pending`
 so the stick cycles the account's characters in full colour. Each is wired by
 mechanisms the debug world already uses: a rule sets a body register while the
-body stands in a reach box (the lift's call plates, `worlds/debug/gallery/gallery.puck`),
+body stands in a reach box (the lift's call plates, `worlds/gallery/building/lifts.puck`),
 an input-mode family selects on that register, and a binding overlay keyed on
 it declares the context button as the verb, with static text. No world rule
 calls an account verb: the seat's own press does, under its own principal.
@@ -207,7 +207,7 @@ renames it.
 content identity (its package's content hash and the module's export), which
 carries the looks, kits, assignment and body registers the module exports, as
 the walker and the Moth do (`worlds/standard/walker.puck`,
-`worlds/debug/avatars/moth/contract.puck`, both through the standard player
+`worlds/gallery/avatars/moth/contract.puck`, both through the standard player
 module's `seatDefaults.avatars`). The existing rate claims stay; they refine the
 claimed kit and are clamped by its envelope in `ResolveMoveSpeed`, as now.
 

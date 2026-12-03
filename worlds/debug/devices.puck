@@ -1180,17 +1180,18 @@ spawnPoints [
 // the world boots from this source and is listed as absent wherever it does not exist. Each device prefers its folders'
 // default: where a local folder's own `folder.json` names one (`machine.default`), the device boots it instead of its
 // shipped cartridge, and everywhere else it boots the shipped cartridge.
+// The games the gallery's machines load are the gallery package's (../gallery/cartridges); the test cartridges stay here.
 machines [
-  (brickMachine("humble-gaming-brick", "cartridges/cgb/tetromino.cgb.puck") with {
-    contentFolders ["cartridges/cgb", "cartridges/dmg", "../../roms/hgb"]
+  (brickMachine("humble-gaming-brick", "../gallery/cartridges/cgb/tetromino.cgb.puck") with {
+    contentFolders ["../gallery/cartridges/cgb", "../gallery/cartridges/dmg", "cartridges/cgb", "cartridges/dmg", "../../roms/hgb"]
     preferFolderDefault: true
   }),
-  (advancedBrickMachine("advanced-gaming-brick", "cartridges/agb/pip.agb.puck") with {
-    contentFolders ["cartridges/agb", "../../roms/agb"]
+  (advancedBrickMachine("advanced-gaming-brick", "../gallery/cartridges/agb/pip.agb.puck") with {
+    contentFolders ["../gallery/cartridges/agb", "cartridges/agb", "../../roms/agb"]
     preferFolderDefault: true
   }),
-  (deckMachine("humble-gaming-deck", "cartridges/deck/colour-bars.deck") with {
-    contentFolders ["cartridges/deck", "../../roms/hgd"]
+  (deckMachine("humble-gaming-deck", "../gallery/cartridges/deck/colour-bars.deck") with {
+    contentFolders ["../gallery/cartridges/deck", "../../roms/hgd"]
     preferFolderDefault: true
   })
 ]

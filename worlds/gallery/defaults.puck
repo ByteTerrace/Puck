@@ -1,0 +1,21 @@
+// The world-level defaults of a world that stands the gallery: who plays it and how, under which sky. Every gallery
+// root (gallery.puck and its variants) imports this beside the set (set.puck, its basis) and the building's libraries,
+// and a world that imports the gallery package takes the same defaults by importing this fragment or basing on one of
+// those roots. It holds imports alone, so it is a document fragment that composes what it imports.
+//
+//   noclip ahead of the Moth's player, so its kit selector reads before her suits' (the standard's noclip.puck)
+//   the Moth, who seats every local player (player.puck)
+//   the day with the clocks it reads, and the moon's frame (day-alone.puck, moon-frame.puck)
+//   the set's controls and the inspection lever's exposure (set-controls.puck, exposure.puck)
+//   the place guide, every player's hand torch, switched by 6, and a body's size register, which the building's size
+//   field writes (the standard's place.puck, flashlight.puck and size.puck)
+
+import "../standard/noclip"
+import "player"
+import "day-alone"
+import "moon-frame"
+import "set-controls"
+import "exposure"
+import "../standard/place"
+import "../standard/flashlight"
+import "../standard/size"
