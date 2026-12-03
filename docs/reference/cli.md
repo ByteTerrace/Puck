@@ -4283,7 +4283,10 @@ so the audit reads the meshes a World boot stored in its device cache
 (`Puck.Cli.Mesh.RestScene`: one body per creation look, standing at rest),
 plans its bake groups as the bake does (`SdfMeshBakeGroup.Plan`), and finds
 each group's mesh by its geometry under a bake identity. It never bakes and
-never writes the store, so it reads a store a running World owns.
+never writes the store, so it reads a store a running World owns. Every mode
+takes the machine's heavy lease and host admission itself once its groups are
+selected, before it bakes or audits
+([the lease](#puck-leaseshared-machine-work)), and takes `--wait <seconds>`.
 
 A World bakes each group at the tier its demand asks, not its finest, so with
 no `--tier`, `--eye` or `--cpu` the audit reads each group at the finest tier
@@ -4443,8 +4446,11 @@ group had a stored mesh (with how to store them); 2 a usage error.
 
 `puck mesh preview --world <path> --prototype <id> --output <dir> [--views
 <list>] [--size WxH] [--shading smooth|flat] [--open-edges false] [--level
-<n>]` draws a creation from many sides with no device and no lease, so a
-sculpting lane sees a change before a windowed batch. It composes the rest scene and plans the
+<n>] [--wait <seconds>]` draws a creation from many sides with no device, so a
+sculpting lane sees a change before a windowed batch. Its bake takes the heavy
+lease and host admission itself ([the lease](#puck-leaseshared-machine-work)),
+as a `Step` for a creation of one group, and the bake time it prints leaves the
+wait out. It composes the rest scene and plans the
 groups as `mesh audit` does, keeps the groups of the first body or placement
 that stands the prototype, bakes them on the CPU (`MeshCpuBake`, the bake
 `mesh audit --cpu` measures), and joins their meshes in the creation's
@@ -4490,9 +4496,10 @@ body or placement of the world stands has no geometry to bake and is refused.
   ids by triangle count. Exit codes: 0 written; 2 the world failed to load, a
   usage error, or the prototype baked no surface.
 
-`puck mesh scene --world <path> [--change <label text>]` times the irradiance
+`puck mesh scene --world <path> [--change <label text>] [--wait <seconds>]` times the irradiance
 volume's CPU trace scene (`SdfMeshIrradianceScene`) over the static meshes the
-store holds for the world's rest scene, with no device. It prints a full build,
+store holds for the world's rest scene, with no device, holding the heavy lease
+and host admission from before it reads the store. It prints a full build,
 one sweep of a High-tier window (48 × 16 × 48 probes of 128 rays, each
 front-facing hit casting a shadow ray) about the changed draw, then the scene
 updated for that draw's mesh replaced by new geometry, for the draw moved, for
@@ -5652,7 +5659,35 @@ The `build` lease takes one holder. The `gpu` and `heavy` leases take up to `Cli
 Admission rotates between lanes and is first come, first served within a lane. A lane is the first word of `--holder` (`example-lane timing run` is lane `example-lane`), or the value of `--lane` when given; `puck_world_start` passes its `lane` argument the same way and names the checkout's directory when it gets neither `holder` nor `lane`. Every acquisition, even `--wait 0`, takes a ticket in the sibling `<name>.queue` directory: a file named by a zero-padded sequence (the highest present plus one, claimed with an exclusive create) holding the same metadata lines as a holder. Each time a lane takes the lease, the sibling `<name>.rotation` directory records it as the most recently served (one file per lane, holding a serial one above every other lane's). The guard goes to the oldest live ticket of the lane served least recently. A lane that has never held the lease takes the serial of the lane served most recently as it first queues (the same file, created whole and never over a serial a holder wrote), so a new lane ranks behind every lane served longer ago and behind a lane served at the same point whose ticket is older, never ahead of a lane that was already waiting. A lane with three queued runs gets one turn per round while other lanes wait. With lane A queued three times ahead of lanes B and C, once each, runs are admitted A1, B1, C1, A2, A3. A holder that exits and immediately acquires again queues behind every other lane already waiting, and a newcomer cannot overtake a lane that has waited, because a newcomer's lane is served after theirs. The wait message names the holder, how many tickets are ahead in this order, and the lane's turn among the queued lanes (`lane a is 2 of 3 in the round`). A ticket is removed when its waiter acquires, times out or is cancelled. A ticket whose process has exited (or whose PID was reused) is deleted by the next waiter that looks, and a ticket whose metadata never became readable is deleted once ten seconds old, so a power trip leaves nothing that blocks admission. The queue lives beside the lease, so a child lease under an ancestor holder queues in `<name>.child.queue`.
 
 Heavy suites in `gate` and `affected` use this same lease through admission
-and execution. When a live ancestor already holds it, verified process ancestry
+and execution, and so does every verb that bakes, audits or traces in its own
+process rather than in a World it starts (`mesh audit`, `mesh preview`,
+`mesh scene`): each takes it through `WorldAdmission.HoldHeavy`
+(`HeavyLease.Hold`) before its work, so a heavy verb admits itself and is never
+wrapped in `puck lease heavy` by hand. A run that reads every group (`mesh
+scene`, or `mesh audit` with no `--group` or `--prototype`) is an `OfflineBake`
+and is admitted right after its arguments are read, before it loads the
+document, whose compiled form alone holds over a gigabyte. A
+filtered run is sized from its selection once the world is composed and planned
+(`MeshCommand.PeakOf`: one creation group is a `Step`, anything more, or a world
+group, an `OfflineBake`), because which groups a filter names is known only from
+the plan; `mesh preview` always names one prototype and is sized that way. The
+verb waits with the wait lines above for at most
+its `--wait` seconds (`CliLease.DefaultWait`, two hours, by default; `--wait 0`
+refuses at once), and is refused with exit 2 and the reason on one line. An
+`OfflineBake` has its own peak (`HostLoadThresholds.OfflineBakePeakGb`, held to
+the machine) rather than a heavy test suite's, because a hold is never observed
+into a window: a test suite this machine measured small would otherwise let
+every bake in at that figure. Two such verbs started together share the machine
+by the admission below: the second counts the first's hold growing toward its
+peak and, beside a running heavy hold, waits while the CPU is at capacity. On a
+platform that enforces no commit limit (Linux without strict overcommit), free
+memory alone judges them, and the `gate: admitted` line says so. The lease's
+headroom pass only waits; its reserving pass prints the one `gate: admitted`
+line. Admission changes when the
+verb's work starts, never what it prints on stdout. A verb invoked inside a process that already holds the
+heavy lease through `HeavyLease` reuses that hold. `puck lease heavy` remains
+for a command that is not a `puck` verb (a `dotnet build`, a `dotnet test`
+suite) and for an `--exclusive` timing leg. When a live ancestor already holds it, verified process ancestry
 and start ticks admit a child lease, `<name>.child`, beside that holder's
 directory, never inside it, so the parent's release cannot delete a
 descendant's ticket or hold. Sibling suites compete for that child lease, so an
@@ -5692,7 +5727,17 @@ in `gate` and `affected`, a multi-world `puck test`, the World build store's
 `build` lease, `puck sweep`'s windowed `gpu` lease, and the `gpu` lease of a
 windowed World the MCP server starts all pass the ancestor recognizer
 (`ProcessInspection.IsAncestor`), so a command run under `puck lease <name>`
-that takes the same lease waits on a sibling, never on itself.
+that takes the same lease waits on a sibling, never on itself. A heavy verb
+beneath an ancestor that holds a different lease (a `puck lease gpu`, or the
+`gpu` lease a World started by the MCP server's `puck_world_start` holds in the
+server's process) takes a root `heavy` slot: no ancestor holds that lease, so
+it queues like any other holder, while its admission reading leaves the
+ancestor's `gpu` hold out (an ancestor's hold of either lease is the waiting
+process's own work), so the gpu hold's expected peak is not counted against it
+twice. It cannot wait on its ancestor's lease. It does wait, bounded by its
+`--wait`, while a `puck lease quiet` window is queued, and that window drains the
+same `gpu` lease its ancestor holds, so the pair resolves only when the verb's
+wait ends.
 
 `puck lease heavy` and `puck lease gpu` also pass the host admission before they hold their lease
 and before the command runs, the one `gate`, `affected` and the MCP server's World start wait on
@@ -5733,7 +5778,7 @@ again removes the mark, and a heavy suite no longer waits for the idle run to ex
 machine's one heavy slot, since the memory it holds is already in the headroom a start is admitted by. Admission
 never stops or times out the process; its owner decides that. `puck lease list` and `puck host load` name it
 (`idle since`). A World
-that reports ready also releases its reserve: the launch reads the World's output and marks it ready (`WorldReadiness`, a mark beside the leases) once a headless World answers on its console or publishes its attachment, or a device World's renderer is ready or its bakes settle, and from then on its actual usage is what counts. Each start names its profile (`HostStartProfile`): its kind (a windowed World, a headless World, or a `--test-batch` replica) and, for a windowed World, the backend it boots on, whether its mesh store is warm or cold, and the world document it boots (`HostStartProfile.DocumentOfWorld`: the `--world` path's last name up to its first dot, so a checkout's `worlds/debug`, its `debug.puck` and a player install's compiled document of it are all `debug`, and a gallery-only root world beside it is measured apart; a run that boots a staged copy names the world it stands for, `WorldLaunchRequest.AdmissionWorld`). The launch predicts the store once (`WorldLaunchRequest.PredictProfile`): a World reads and fills only the set of its `--cache-dir`'s `meshes` folder, or of the per-user store, that its build's bake identity names (`MeshBuildIdentity.ValueOf`, read through the build's own code, the identity `puck mesh identity` prints), so the store is warm only when that set holds an entry, a store holding only another build's sets bakes every mesh as an empty one does, and a build whose identity cannot be read is predicted cold and records the profile for every observer (`StartProfiles`, a file named by process id and start ticks under `start-profile` in the lease root); the World's own `[sdf.mesh-bake] start ... baking=N` report makes its store cold whatever was predicted, so the cold bake's far larger peak is learned apart from a warm session's.
+that reports ready also releases its reserve: the launch reads the World's output and marks it ready (`WorldReadiness`, a mark beside the leases) once a headless World answers on its console or publishes its attachment, or a device World's renderer is ready or its bakes settle, and from then on its actual usage is what counts. Each bake a ready World begins after that (`[sdf.mesh-bake] start ... groups=G baking=N ... residency-id=R`, N above zero: a reload or row edit restarting its program with `cause=program`, demand resampling groups finer as the view reaches a new area with `cause=resample`, or a promotion) reserves its own growth from the moment the launch reads its start line until residency R's `[sdf.mesh-bake] done` line (`BakeReservations`, a mark under `bake-reservation` in the lease root): N/G of a whole cold bake, priced at the World's cold profile's expected peak and never past that peak above what the World holds now. The World stays ready and its profile is not made cold; the start line carries no byte price, since the bake prices a group's workspace only once it has planned the group's lattice. Each start names its profile (`HostStartProfile`): its kind (a windowed World, a headless World, or a `--test-batch` replica) and, for a windowed World, the backend it boots on, whether its mesh store is warm or cold, and the world document it boots (`HostStartProfile.DocumentOfWorld`: the `--world` path's last name up to its first dot, so a checkout's `worlds/debug`, its `debug.puck` and a player install's compiled document of it are all `debug`, and a gallery-only root world beside it is measured apart; a run that boots a staged copy names the world it stands for, `WorldLaunchRequest.AdmissionWorld`). The launch predicts the store once (`WorldLaunchRequest.PredictProfile`): a World reads and fills only the set of its `--cache-dir`'s `meshes` folder, or of the per-user store, that its build's bake identity names (`MeshBuildIdentity.ValueOf`, read through the build's own code, the identity `puck mesh identity` prints), so the store is warm only when that set holds an entry, a store holding only another build's sets bakes every mesh as an empty one does, and a build whose identity cannot be read is predicted cold and records the profile for every observer (`StartProfiles`, a file named by process id and start ticks under `start-profile` in the lease root); the World's own `[sdf.mesh-bake] start ... baking=N` report before it is ready makes its store cold whatever was predicted, so the cold bake's far larger peak is learned apart from a warm session's.
 `HostStartTracker` keeps, per profile, the private-byte, private working-set and working-set peaks of its last ten observed
 processes (plateaued, or finished after a full plateau window; a shorter run counts only to raise a profile that has
 observations) and expects the high percentile of them (the fourth fifth), so one unusual session raises the

@@ -1,5 +1,6 @@
-// The glass tiles' upkeep (SdfKernel.GlassTiles) on the glass interface, three steps the pushed index chooses
-// (SdfGlassTilesRecorder), each costing the tiles the glass covers rather than the image:
+// The glass tiles' upkeep (SdfKernel.GlassTiles) on the glass interface, four steps the pushed index's low two bits
+// choose (SdfGlassTilesRecorder), each costing the tiles the glass covers rather than the image. Every step reaches the
+// sums through the writable binding (sdfGlassSumsUpkeepRW), which the recorder binds the pool at:
 // - SdfGlassTilesClearSums, from the glass clear: each group takes a listed tile at a time, striding by the groups
 //   dispatched (passGroup.glassJobs.y in the clear's block), keeps its slot word as its previous one, which the glass
 //   probe lookup finds the tile's history by, then zeroes its slot's owner word and run of sums and its slot word, so
@@ -17,20 +18,39 @@
 //   the glass probe lookup dispatches by. It counts a texel for each pixel of a listed tile, and in its detail rows
 //   (SdfGlassTilesRecorder.ListDetails) the pool's slots, the listed tiles a slot holds and those the pool held none for,
 //   each as steps.
+// - SdfGlassTilesResolveFronts, from the glass tiles pass once the list step's count and list stand: resolves each pixel
+//   of every listed tile a slot holds into its sums' front words (sdfGlassResolveFront, frame/sdf-glass-front.hlsli),
+//   for the ray and the opaque hit the glass shading pass forms, so the glass probe lookup, the reflections and the
+//   shading read the front instead of resolving it. A group takes SdfGlassTilesResolveTiles listed tiles at a time, an
+//   invocation a pixel, striding by the groups dispatched (the pushed index above its step bits); a pixel past the render
+//   grid's edge takes the none word. A lane counts a texel for each pixel it writes, and the fronts detail row a step
+//   for each pixel that shows a front face.
 #define SDF_GLASS_TILES_WRITTEN
+#define SDF_GLASS_SUMS_UPKEEP
+#define SDF_DYNAMIC_TRANSFORMS
 #include "../isa/sdf-glass.interface.hlsli"
-#include "../frame/sdf-glass.hlsli"
+#include "../frame/sdf-viewport.hlsli"
+#include "../frame/sdf-visibility.hlsli"
+#include "../field/sdf-program.hlsli"
+#include "../frame/sdf-mesh.hlsli"
+#include "../frame/sdf-glass-front.hlsli"
 #include "Shared/prefix-sum.hlsli"
 
 static const uint SdfGlassTilesClearSums = 0u;
 static const uint SdfGlassTilesClearMasks = 1u;
 static const uint SdfGlassTilesList = 2u;
+static const uint SdfGlassTilesResolveFronts = 3u;
+// The pushed index's bits that choose the step; the front resolve's groups lie above them.
+static const uint SdfGlassTilesStepBits = 2u;
 // The invocations of a group, SdfGlassTilesRecorder.GroupSize on the host.
 static const uint SdfGlassTilesGroupSize = 256u;
-// The list step's detail rows, in SdfGlassTilesRecorder.ListDetails' order.
+// The listed tiles a group of the front resolve takes at a time, an invocation a pixel.
+static const uint SdfGlassTilesResolveTiles = (SdfGlassTilesGroupSize / SDF_GLASS_TILE_PIXELS);
+// The tiles pass's detail rows, in SdfGlassTilesRecorder.ListDetails' order.
 static const uint SdfGlassTilesSlotsDetail = 0u;
 static const uint SdfGlassTilesClaimedDetail = 1u;
 static const uint SdfGlassTilesUnslottedDetail = 2u;
+static const uint SdfGlassTilesFrontsDetail = 3u;
 
 // The list step's scan of a chunk's bit counts, and the clear's slot word of the tile its group zeroes.
 PUCK_DECLARE_GROUP_SCAN(sdfGlassTilesGroupScan, sdfGlassTilesScan, SdfGlassTilesGroupSize)
@@ -69,7 +89,7 @@ uint sdfGlassTilesCompact(uint maskFirst, uint maskWords, uint listFirst, uint l
 
 [numthreads(256, 1, 1)]
 void CSMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
-    uint step = pushedIndex.index;
+    uint step = (pushedIndex.index & ((1u << SdfGlassTilesStepBits) - 1u));
     uint words;
     uint stride;
 
@@ -83,7 +103,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lane
         uint count = min(sdfGlassTilesRW[SdfGlassTilesListedWord], capacity);
         uint sums;
 
-        sdfGlassSumsClearRW.GetDimensions(sums, stride);
+        sdfGlassSumsUpkeepRW.GetDimensions(sums, stride);
 
         uint slots = sdfGlassSlotCapacity(sums);
 
@@ -106,10 +126,10 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lane
 
                 [loop]
                 for (uint word = lane.x; (word < (SDF_GLASS_SLOT_WORDS - SDF_GLASS_SLOT_HEADER_WORDS)); word += SdfGlassTilesGroupSize) {
-                    sdfGlassSumsClearRW[(first + word)] = 0u;
+                    sdfGlassSumsUpkeepRW[(first + word)] = 0u;
                 }
                 if (lane.x == 0u) {
-                    sdfGlassSumsClearRW[sdfGlassOwnerWord(slot)] = 0u;
+                    sdfGlassSumsUpkeepRW[sdfGlassOwnerWord(slot)] = 0u;
                 }
                 texels += ((lane.x < SDF_GLASS_TILE_PIXELS) ? 1u : 0u);
             }
@@ -136,7 +156,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lane
             uint sums;
             uint arguments;
 
-            sdfGlassSums.GetDimensions(sums, stride);
+            sdfGlassSumsUpkeepRW.GetDimensions(sums, stride);
             sdfGlassArgumentsRW.GetDimensions(arguments, stride);
             sdfGlassTilesRW[SdfGlassTilesListedWord] = listed;
             sdfGlassTilesRW[SdfGlassBlocksListedWord] = blocks;
@@ -164,6 +184,42 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lane
             sdfGlassArgumentsRW[((3u * job) + 1u)] = 1u;
             sdfGlassArgumentsRW[((3u * job) + 2u)] = 1u;
         }
+    } else if (step == SdfGlassTilesResolveFronts) {
+        uint dispatched = max((pushedIndex.index >> SdfGlassTilesStepBits), 1u);
+        uint count = min(sdfGlassTilesRW[SdfGlassTilesListedWord], capacity);
+        uint slots = sdfGlassSlots();
+        uint2 extent = passGroup.imageExtent;
+        ViewportData view = worldView();
+        float far = worldFarDistance(view);
+        uint place = (lane.x % SDF_GLASS_TILE_PIXELS);
+        uint fronts = 0u;
+
+        // Divergent from here on: no barrier or group operation follows inside the walk.
+        [loop]
+        for (uint entry = ((group.x * SdfGlassTilesResolveTiles) + (lane.x / SDF_GLASS_TILE_PIXELS)); (entry < count); entry += (dispatched * SdfGlassTilesResolveTiles)) {
+            uint tile = sdfGlassTilesRW[sdfGlassTileListWord(capacity, entry)];
+            uint slot;
+
+            // A listed tile the pool held no slot for has no sums, and no reader looks for its front.
+            if ((tile >= capacity) || !sdfGlassSlotOf(sdfGlassTilesRW[sdfGlassTileSlotWord(capacity, tile)], slot) || (slot >= slots)) {
+                continue;
+            }
+
+            uint2 pixel = sdfGlassTilePixel(tile, place, extent);
+            uint word = sdfGlassSumWord(slots, slot, place);
+            // The ray and the opaque hit the glass shading pass forms (sdfGlassPixel); a pixel past the grid's edge
+            // holds no layer and takes the none word.
+            bool covered = all(pixel < extent);
+            SdfVisibility visibility = sdfLoadVisibility(sdfVisibilityRecord((covered ? pixel : uint2(0u, 0u)), 0u, extent));
+            float opaque = (sdfVisibilityHit(visibility) ? visibility.t : far);
+            float3 rayDirection = cameraRayDirection(view, ((float2(pixel) + 0.5) / float2(extent)));
+
+            if (sdfGlassResolveFront(word, view.position.xyz, rayDirection, opaque)) {
+                fronts++;
+            }
+            texels++;
+        }
+        puckCountDetail(SdfGlassTilesFrontsDetail, fronts, 0u, 0u, 0u, 0u);
     }
     puckCountWork(0u, texels);
 }

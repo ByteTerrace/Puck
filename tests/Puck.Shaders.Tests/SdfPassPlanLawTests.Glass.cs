@@ -8,7 +8,8 @@ namespace Puck.Shaders.Tests;
 // the glass image and the glass tiles beside it, as a resolved composite does for the sky filter, and a temporal view's
 // resolve keeps its opaque history separate from the lit image. The raster draws with no attachment, and the sums and the image are
 // the glass pool's slots (ShaderPipelineCountBasis.GlassTiles). The planner orders the sums from the clear's compute write
-// to the raster's fragment-stage accumulation to the compute reads after it.
+// to the raster's fragment-stage accumulation, to the tiles pass's resolve of each pixel's front face, to the compute
+// reads after it.
 public sealed partial class SdfPassPlanLawTests {
     private static RenderGraphPlan GlassPlan(RenderGraphPackageFragment fragment) => FragmentPlan(fragment: SdfWorldPackage.WithGlass(fragment: fragment));
     // The plan of a graph running the world package as a fragment, compiled as the runtime compiles an instance's graph,
@@ -50,13 +51,14 @@ public sealed partial class SdfPassPlanLawTests {
             Assert.Equal(expected: [RenderGraphPortAccess.FragmentSampled], actual: raster.InputAccesses);
             Assert.Equal(expected: [SdfWorldPackage.Parts.GlassSums, SdfWorldPackage.Parts.GlassTilesMarked], actual: raster.Outputs.Select(selector: static output => output.Name));
             Assert.Equal(expected: [RenderGraphPortAccess.FragmentWrite, RenderGraphPortAccess.FragmentWrite], actual: raster.OutputAccesses);
-            Assert.Equal(expected: [SdfWorldPackage.Parts.GlassSums], actual: tiles.Inputs.Select(selector: static input => input.Name));
-            Assert.Equal(expected: [SdfWorldPackage.Parts.GlassTilesListed, SdfWorldPackage.Parts.GlassArguments], actual: tiles.Outputs.Select(selector: static output => output.Name));
-            Assert.Equal(expected: [lit, SdfWorldPackage.Parts.Visibility, SdfWorldPackage.Parts.GlassSums, SdfWorldPackage.Parts.GlassProbes], actual: shade.Inputs.Select(selector: static input => input.Name));
+            // The tiles pass resolves each pixel's front face into the sums against the visibility records' opaque hit.
+            Assert.Equal(expected: [SdfWorldPackage.Parts.Visibility], actual: tiles.Inputs.Select(selector: static input => input.Name));
+            Assert.Equal(expected: [SdfWorldPackage.Parts.GlassTilesListed, SdfWorldPackage.Parts.GlassArguments, SdfWorldPackage.Parts.GlassSumsResolved], actual: tiles.Outputs.Select(selector: static output => output.Name));
+            Assert.Equal(expected: [lit, SdfWorldPackage.Parts.Visibility, SdfWorldPackage.Parts.GlassSumsResolved, SdfWorldPackage.Parts.GlassProbes], actual: shade.Inputs.Select(selector: static input => input.Name));
             Assert.Equal(expected: [SdfWorldPackage.Parts.GlassImage, SdfWorldPackage.Parts.GlassTilesShaded], actual: shade.Outputs.Select(selector: static output => output.Name));
             var lookup = glassed.Passes.Single(predicate: static pass => (pass.Name == SdfWorldPackage.Parts.GlassProbes));
 
-            Assert.Equal(expected: [SdfWorldPackage.Parts.Visibility, SdfWorldPackage.Parts.GlassProbeHistory, SdfWorldPackage.Parts.GlassSums, SdfWorldPackage.Parts.GlassTilesListed], actual: lookup.Inputs.Select(selector: static input => input.Name));
+            Assert.Equal(expected: [SdfWorldPackage.Parts.Visibility, SdfWorldPackage.Parts.GlassProbeHistory, SdfWorldPackage.Parts.GlassSumsResolved, SdfWorldPackage.Parts.GlassTilesListed], actual: lookup.Inputs.Select(selector: static input => input.Name));
             Assert.True(condition: lookup.Inputs[1].PreviousFrame);
             Assert.Equal(expected: [SdfWorldPackage.Parts.GlassProbes, SdfWorldPackage.Parts.GlassProbeHistory], actual: lookup.Outputs.Select(selector: static output => output.Name));
             // The lookup's records and history are the glass pool's, a slot each a tile the glass covers, and it runs a group
@@ -103,6 +105,10 @@ public sealed partial class SdfPassPlanLawTests {
 
             Assert.Equal(expected: SdfWorldPackage.Parts.GlassSumsCleared, actual: sums.From);
             Assert.True(condition: sums.PreservesPredecessor);
+            var resolved = glassed.Resources.Single(predicate: static resource => (resource.Name == SdfWorldPackage.Parts.GlassSumsResolved));
+
+            Assert.Equal(expected: SdfWorldPackage.Parts.GlassSums, actual: resolved.From);
+            Assert.True(condition: resolved.PreservesPredecessor);
             Assert.True(condition: cleared.Retained);
             Assert.Equal(expected: sizeof(uint), actual: ((int)cleared.StrideBytes!.Value));
             Assert.Equal(expected: [new ShaderPipelineCountTerm(Elements: SdfWorldPackage.GlassSlotWords, Per: [ShaderPipelineCountBasis.GlassTiles])], actual: cleared.Count!);
@@ -169,6 +175,7 @@ public sealed partial class SdfPassPlanLawTests {
                 expected: [
                     (SdfWorldPackage.Parts.GlassClear, SdfWorldPackage.Parts.Glass),
                     (SdfWorldPackage.Parts.Glass, SdfWorldPackage.Parts.GlassTiles),
+                    (SdfWorldPackage.Parts.GlassTiles, SdfWorldPackage.Parts.GlassProbes),
                 ]
             );
             Assert.Equal(

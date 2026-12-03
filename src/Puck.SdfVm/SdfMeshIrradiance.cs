@@ -2214,6 +2214,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // An order-independent multiset digest, updated only for cursor-named rows; packing leaves the scene standing.
     private (MultisetDigest Key, int Draws) StaticKey(SdfFrame frame) {
         var draws = frame.DrawRows;
+        var region = m_writeTables?.MeshStore;
         var whole = m_keyCursor.Collect(draws.Changes, draws.Serial, draws.Roster, draws.Count,
             draws.Revision, m_keyRuns);
 
@@ -2237,7 +2238,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
                 m_drawStatic[row] = isStatic;
                 if (isStatic) { m_staticRows.Add(item: row); } else { m_staticRows.Remove(item: row); }
-                m_drawKeys[row] = (isStatic ? DrawKey(draw: in draw) : 0);
+                m_drawKeys[row] = (isStatic ? DrawKey(draw: in draw, region: region) : 0);
                 if (isStatic) { m_keyValue = m_keyValue.Add(element: m_drawKeys[row]); m_keyStatic++; }
             }
         }
@@ -2253,9 +2254,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // to another tier while it traces its group's floor keeps the key. The mesh counts by reference, as the scene holds
     // it, the transform and material by their bits. Zero, which the digest's mix leaves out, stands for a row that
     // adds nothing to the scene.
-    private static ulong DrawKey(in SdfMeshDraw draw) => ((draw.Trace is { } trace)
+    private static ulong DrawKey(in SdfMeshDraw draw, SdfMeshRegionStore? region) => ((draw.Trace is { } trace) &&
+        ((region is null) || FloorStands(trace: trace, region: region, omitted: null)))
         ? ((draw.Piece == 0) ? DrawElement(material: draw.Material, mesh: trace, objectToWorld: draw.FixedPlacement) : 0UL)
-        : DrawElement(material: draw.Material, mesh: draw.Mesh, objectToWorld: draw.FixedPlacement));
+        : DrawElement(material: draw.Material, mesh: draw.Mesh, objectToWorld: draw.FixedPlacement);
     private static ulong DrawElement(SdfMesh mesh, in Matrix4x4 objectToWorld, int material) {
         var hash = ProbeHash.Create();
 
@@ -2270,7 +2272,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // bind (SdfMeshRegionStore.TryProbeScene): a floor with a piece that does not stand gives way to the row's drawn mesh,
     // and a mesh left out is added to `omitted`, whose standing later makes the next scene build due (OmittedStands).
     private static int TraceDraws(in SdfMeshDraw draw, SdfMeshRegionStore? region, List<SdfMesh> omitted, ref SdfMeshDraw[] into, int count) {
-        if ((draw.Trace is { } trace) && ((region is null) || FloorStands(trace: trace, region: region, omitted: omitted, first: (draw.Piece == 0)))) {
+        if ((draw.Trace is { } trace) && ((region is null) || FloorStands(trace: trace, region: region, omitted: (draw.Piece == 0) ? omitted : null))) {
             if (draw.Piece != 0) { return count; }
             for (var piece = 0; (piece < trace.PieceCount); piece++) {
                 var traced = (draw with { Mesh = trace.Piece(index: piece), Piece = 0, Trace = null });
@@ -2293,7 +2295,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         }
     }
     // Whether every static piece of a floor stands in the region; the placement's first row records the pieces that do not.
-    private static bool FloorStands(SdfMesh trace, SdfMeshRegionStore region, List<SdfMesh> omitted, bool first) {
+    private static bool FloorStands(SdfMesh trace, SdfMeshRegionStore region, List<SdfMesh>? omitted) {
         var stands = true;
 
         for (var piece = 0; (piece < trace.PieceCount); piece++) {
@@ -2301,7 +2303,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
             if (region.Stands(mesh: mesh)) { continue; }
             stands = false;
-            if (!first) { break; }
+            if (omitted is null) { break; }
             omitted.Add(item: mesh);
         }
         return stands;
@@ -2781,7 +2783,6 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             words[(SdfMeshIrradianceProbe.RadianceWord + pair)] = VectorFunctions.PackHalf2x16(low: Channel(cube: radiance, index: (2 * pair)), high: Channel(cube: radiance, index: ((2 * pair) + 1)));
             words[(SdfMeshIrradianceProbe.SkyLightWord + pair)] = VectorFunctions.PackHalf2x16(low: Channel(cube: skyLight, index: (2 * pair)), high: Channel(cube: skyLight, index: ((2 * pair) + 1)));
         }
-        probe.Lights.CopyTo(destination: words.Slice(length: SdfMeshIrradianceProbe.LightWords, start: SdfMeshIrradianceProbe.LightsWord));
         // KEEP IN SYNC with sdfMeshProbeOffset.
         words[SdfMeshIrradianceProbe.OffsetWord] = VectorFunctions.PackHalf2x16(high: probe.Offset.Y, low: probe.Offset.X);
         words[(SdfMeshIrradianceProbe.OffsetWord + 1)] = VectorFunctions.PackHalf2x16(high: probe.Inside, low: probe.Offset.Z);
@@ -3648,8 +3649,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         var jumpRelights = ((probe.Lighting == 0) ? JumpRelights : ((probe.Lighting >= lighting.Jump) ? Math.Min(val1: (probe.JumpRelights + 1), val2: JumpRelights) : 1));
         var previous = probe;
         // The radiance history starts afresh on a trace, on a probe never relit, and past a lighting jump (a directional
-        // turned or changed in power past DirectionalsJump's bounds, or the local version moved): a sun the clock turns
-        // smoothly keeps it, so the history converges while the light moves. A reset clears the correction it held, which
+        // turned or changed in power, or a sky texel recoloured, past Jumps' bounds, or the local version moved): a sun or
+        // sky the clock moves smoothly keeps it, so the history converges while the light moves. A reset clears the correction it held, which
         // was measured under geometry or lighting that no longer stands.
         // The correction the cubes carry is the history's samples summed over HistoryLimit (SdfMeshProbeRelight.BlendOf),
         // never their mean, so a sample weighs one HistoryLimit-th from the first and a full history weighs its mean.
@@ -4174,7 +4175,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     /// <summary>Reads a traced static light's or a shadowing directional's visibility using the published gather, as the
     /// views shader does (a directional's only in a view with no cascade): the
     /// weight of the slots read bounded by their probes' measured reach whose probe sees the light, so it scales with
-    /// the measured share of the answer and is zero where no measured probe answers.</summary>
+    /// the measured share of the answer and is zero where no measured probe answers. It reads each probe's traced-light
+    /// list, where the views read its occluded-light mask (<see cref="SdfMeshProbeLightMasks"/>): the two agree for every
+    /// light the probe's level keys, which is every light that can reach a receiver the probe answers.</summary>
     /// <param name="point">The receiver position.</param>
     /// <param name="normal">The receiver's unit normal.</param>
     /// <param name="lightIndex">The lights-table index.</param>
@@ -4632,7 +4635,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private readonly record struct ProbeData(int Geometry, int HitsBlock, int HitIndex, bool Invalid, Vector3 Offset, float Inside,
         int ShadingBlock = 0, int LightIndex = 0, int Lighting = 0, long LitAt = 0L, int Passes = 0, int Sweep = 0, bool Moved = false, int LocalVersion = 0, uint GpuSlot = 0, ulong GpuToken = 0,
         float Reach = 0f, bool ReceivesSurface = false, ulong OpenSkyGroups = 0, int Epoch = 0, int JumpRelights = 0, int History = 0, uint Draws = 0, int Blend = 0,
-        bool ClearsCorrection = false) {
+        bool ClearsCorrection = false, uint RelightRevision = 0) {
         // Whether the latest relight drew its quarter (Blend, SdfMeshProbeRelight.HistoryShift).
         public bool Sampled => (Blend != 0);
         public ProbeBlock? Hits => ProbeStorage.Find<ProbeBlock>(index: HitsBlock);
@@ -4967,7 +4970,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         // The version of the lights' part of the local lighting: the local part without the scene's materials.
         public required int LightsVersion { get; init; }
         // The version of the latest capture, this one or an earlier, that replaced the one before it in a jump (its
-        // directionals jumped, DirectionalsJump, or its local version moved, a recolour included); zero for none. A probe
+        // directionals or its sky jumped, Jumps, or its local version moved, a recolour included); zero for none. A probe
         // relit before it owes the views relights where they may read it (OwedAfterJump, OwesSeenRelight).
         public int Jump { get; init; }
         // How many captures jumped in the light itself (their directionals jumped or their lights' version moved), this one
@@ -5020,20 +5023,23 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         }
         // A directional's turn between two captures that is a jump: the squared chord of five degrees.
         private static readonly float JumpChordSquared = MathF.Pow(x: (2f * MathF.Sin(x: float.DegreesToRadians(degrees: 2.5f))), y: 2f);
-        // A directional's relative change of light between two captures that is a jump.
+        // A directional's, or a lit sky texel's, relative change of light in one channel between two captures that is a jump.
         private const float JumpShare = 0.25f;
 
-        // Whether a capture's directional lights replace the previous capture's in one step past what steady motion brings
-        // between two captures: one came, went or changed its shadow role, the grid changed, or one turned past
-        // JumpChordSquared or changed its light by more than JumpShare (a clock scrubbed or jumped). A sun the clock turns
-        // moves a fraction of that between captures, so its relight stays on the age budget. A capture jumps when its
-        // directionals do or its local lighting changed (a lamp a rule switches, a dimmer, an edit).
-        private static bool DirectionalsJump(LightInputs before, LightInputs after) {
-            if ((before.Roles != after.Roles) || (before.Grid != after.Grid)) { return true; }
+        // Whether a capture's lights replace the previous capture's in one step past what steady motion brings between two
+        // captures. The directionals jump when one came, went or changed its shadow role, the grid changed, or one turned
+        // past JumpChordSquared or changed its light by more than JumpShare (a clock scrubbed or jumped); the sky jumps when
+        // a lit texel's channel changed by more than JumpShare (a sky recoloured or switched). A sun or sky the clock moves
+        // changes a fraction of that between captures, so its relight stays on the age budget. A capture jumps when either
+        // does or its local lighting changed (a lamp a rule switches, a dimmer, an edit), and a jump clears every relit
+        // probe's correction, which was measured under the light it replaced; only the directionals' jump and the lights'
+        // key start an epoch.
+        private static (bool Directionals, bool Sky) Jumps(LightInputs before, LightInputs after) {
+            if ((before.Roles != after.Roles) || (before.Grid != after.Grid)) { return (Directionals: true, Sky: true); }
 
             var delta = LightDelta.Between(after: after, before: before);
 
-            return ((delta.DirectionSquared > JumpChordSquared) || (delta.EnergyShare > JumpShare));
+            return (Directionals: ((delta.DirectionSquared > JumpChordSquared) || (delta.EnergyShare > JumpShare)), Sky: (delta.SkyShare > JumpShare));
         }
         // Captures a frame's lighting; the materials are the previous capture's while the program is the same one.
         // The workspace is the caller's, refilled by every capture; a capture keeps only copies of what it holds.
@@ -5121,8 +5127,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             }
 
             var inputs = new LightInputs([.. lights], roles, skyTexels, frame.IndirectLightingGrid);
-            var directionals = ((previous is not null) && DirectionalsJump(after: inputs, before: previous.Inputs));
-            var jumps = ((previous is not null) && (directionals || (localVersion != previous.LocalVersion)));
+            var (directionals, sky) = ((previous is not null) ? Jumps(after: inputs, before: previous.Inputs) : (Directionals: false, Sky: false));
+            var jumps = ((previous is not null) && (directionals || sky || (localVersion != previous.LocalVersion)));
             var lightJumps = ((previous is not null) && (directionals || (lightsVersion != previous.LightsVersion)));
 
             return new Lighting {

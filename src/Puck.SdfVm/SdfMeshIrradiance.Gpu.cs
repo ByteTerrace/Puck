@@ -333,6 +333,7 @@ public sealed partial class SdfMeshIrradiance {
     // a batch is one job and one round trip through the probe service rather than one a million rays; a ceiling at a
     // million rays cut every such batch into several and paced the arrival's relight by those round trips.
     internal const long RelightRaysCeiling = 1L << 23;
+    private uint m_relightRevision;
 
     // Begins a batch's relight on the GPU, which commits each probe's published record into the feedback volume: the rows
     // for the whole batch are composed once, in the batch's own arrays, and handed to the probe service in one call, which
@@ -351,6 +352,7 @@ public sealed partial class SdfMeshIrradiance {
         var input = ArrayCapacity.EnsureScratch(ref batch.Input, inputWords);
         var relightRays = ArrayCapacity.EnsureScratch(ref batch.Rays, count);
         var destinations = ArrayCapacity.EnsureScratch(ref batch.Destinations, count);
+        var revision = unchecked(++m_relightRevision);
         // A probe without hits leaves its row and origin untouched, and Compose and the row writes below skip words, so
         // the batch starts from zeros as a new array would.
         Array.Clear(array: origins, index: 0, length: count);
@@ -363,6 +365,7 @@ public sealed partial class SdfMeshIrradiance {
             var cell = candidate.Cell;
             origins[i] = new(new Vector3(cell.X + .5f, cell.Y + .5f, cell.Z + .5f) * snapshot.Layout.SpacingOf(candidate.Level) + probe.Offset, snapshot.Layout.Reach);
             var row = input.AsSpan(i * SdfMeshProbeRelight.InputWords, SdfMeshProbeRelight.InputWords);
+            row[SdfMeshProbeRelight.RevisionInputWord] = revision;
             // Process decided the correction's clear (a trace, a drain's first pass or a lighting jump) and blend.
             row[0] = (probe.Invalid ? 0u : 1u) | 8u | (probe.ClearsCorrection ? SdfMeshProbeRelight.ClearCorrectionFlag : 0u) | ((uint)probe.Blend << SdfMeshProbeRelight.HistoryShift) | (probe.Draws << SdfMeshProbeRelight.DrawShift);
             if (candidate.Trace) {
@@ -387,6 +390,7 @@ public sealed partial class SdfMeshIrradiance {
             var kept = 0u;
             var probeOrigin = new Vector3(origins[i].X, origins[i].Y, origins[i].Z);
             if (!candidate.Trace && m_levels[candidate.Level].Cache.TryGetValue(candidate.Cell, out var previous, hold: in hold)) {
+                row[SdfMeshProbeRelight.PreviousRevisionInputWord] = previous.RelightRevision;
                 if (ReusesLocal(changes: snapshot.Changes, geometry: snapshot.Geometry, lighting: lighting, origin: probeOrigin, previous: in previous, trace: false)) {
                     row[0] |= 2;
                     reuses = true;
@@ -395,6 +399,7 @@ public sealed partial class SdfMeshIrradiance {
                 kept = KeptLights(changes: snapshot.Changes, geometry: snapshot.Geometry, lighting: lighting, origin: probeOrigin, previous: in previous, rayReach: snapshot.Layout.Reach);
                 row[SdfMeshProbeRelight.KeptInputWord] = kept;
             }
+            probes[i] = probe with { RelightRevision = revision };
             if (!probe.Invalid) {
                 var selected = row.Slice(start: SdfMeshProbeRelight.SelectedLightsWord, length: SdfMeshIrradianceProbe.LightWords);
                 var receiverReach = SurfaceReachOf(spacing: snapshot.Layout.SpacingOf(level: candidate.Level));
@@ -415,7 +420,8 @@ public sealed partial class SdfMeshIrradiance {
         var service = (batch.Service = GpuTrace!);
         batch.Call = service.Relight(snapshot.Scene, origins.AsMemory(0, count), input.AsMemory(0, inputWords), lightingRows,
             volumeWords, GpuHitCapacity, rays: relightRays.AsMemory(0, count), destinations: destinations.AsMemory(0, count),
-            geometry: snapshot.Geometry, window: snapshot.WindowVersion, rows: GpuAnswer.BatchRows(index: batch.Index), answer: GpuAnswer);
+            geometry: snapshot.Geometry, window: snapshot.WindowVersion, rows: GpuAnswer.BatchRows(index: batch.Index), answer: GpuAnswer,
+            lightTables: LightTablesOf(lighting: lighting, layout: snapshot.Layout, lows: snapshot.Lows));
         return true;
     }
     // Waits out a batch's relight (BeginRelightGpu) and takes each probe's answer: false when the snapshot no longer stands
@@ -438,7 +444,7 @@ public sealed partial class SdfMeshIrradiance {
         // hold scheduling metadata and cannot retain either batch block.
         for (var i = 0; i < batch.Count; i++) {
             if (probes[i].Geometry == 0) { continue; }
-            words.Slice(i * SdfMeshProbeRelight.ResultWords + 36, SdfMeshIrradianceProbe.LightWords).CopyTo(lights.Lights(i));
+            words.Slice(i * SdfMeshProbeRelight.ResultWords + SdfMeshProbeRelight.LightsOutputWord, SdfMeshIrradianceProbe.LightWords).CopyTo(lights.Lights(i));
             probes[i] = probes[i] with { HitsBlock = 0,
                 Moved = words[i * SdfMeshProbeRelight.ResultWords + SdfMeshProbeRelight.MovedWord] != 0 };
         }

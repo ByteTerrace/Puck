@@ -34,7 +34,7 @@ public readonly record struct HostSample(DateTimeOffset At, double CpuPercent, d
 /// <param name="Kind">What the process is (<see cref="HostProcesses.RunningStart"/>).</param>
 /// <param name="PrivateGb">The process's private bytes, in gigabytes: the commit it holds now.</param>
 /// <param name="Ready">Whether the process has reported steady state (<see cref="WorldReadiness"/>), so it has no growth
-/// left to reserve.</param>
+/// left to reserve beyond its open bakes' (<paramref name="BakeShare"/>).</param>
 /// <param name="StartTicks">The process's UTC start ticks, which with <paramref name="Id"/> identify it: a recycled id is
 /// another process.</param>
 /// <param name="WorkingSetGb">The process's working set, in gigabytes: every page it holds resident now, the clean shareable
@@ -49,7 +49,9 @@ public readonly record struct HostSample(DateTimeOffset At, double CpuPercent, d
 /// (<see cref="StartIdleness"/>), or <see langword="null"/> when none marks it idle.</param>
 /// <param name="Marked">The process's profile as its launch recorded it (<see cref="StartProfiles"/>), or
 /// <see langword="null"/> for a process no launch marked, which is judged by <paramref name="Kind"/> alone.</param>
-public readonly record struct HostRunningStart(int Id, HostStartKind Kind, double PrivateGb, bool Ready = false, long StartTicks = 0, double WorkingSetGb = double.NaN, double PrivateResidentGb = double.NaN, double CpuSeconds = double.NaN, DateTimeOffset? IdleSince = null, HostStartProfile? Marked = null) {
+/// <param name="BakeShare">The share of a whole cold bake the mesh bakes a ready World has begun and not finished hold
+/// (<see cref="BakeReservations"/>), from zero for none; a ready World reserves that share of its cold profile's peak.</param>
+public readonly record struct HostRunningStart(int Id, HostStartKind Kind, double PrivateGb, bool Ready = false, long StartTicks = 0, double WorkingSetGb = double.NaN, double PrivateResidentGb = double.NaN, double CpuSeconds = double.NaN, DateTimeOffset? IdleSince = null, HostStartProfile? Marked = null, double BakeShare = 0) {
     /// <summary>Gets the profile the process is judged by: its launch's mark, else its kind alone.</summary>
     public HostStartProfile Profile => (Marked ?? Kind);
     /// <summary>Gets a phrase for a reading to append when the process is idle, such as <c> idle since 12:03:00Z</c>; empty
@@ -158,6 +160,10 @@ public sealed record HostLoadThresholds(double? CapacityCpuPercent, double? Pres
     /// <summary>The commit, in gigabytes, a replica of a <c>puck test</c> batch is expected to reach (a reproduce run read
     /// about 8 GB).</summary>
     public const double ReproduceReplicaPeakGb = 9;
+    /// <summary>The commit, in gigabytes, an offline mesh bake or audit of a whole world is expected to reach (a CPU audit of
+    /// a gallery root grew to about 8 GB resident on a 15 GB machine). Holds are not observed into a window, so this
+    /// figure, held to the machine, is what such a verb is judged by.</summary>
+    public const double OfflineBakePeakGb = 10;
     /// <summary>The commit, in gigabytes, an ordinary step (a build, a verb that boots no World) is expected to reach.</summary>
     public const double StepPeakGb = 2;
 
@@ -180,6 +186,7 @@ public sealed record HostLoadThresholds(double? CapacityCpuPercent, double? Pres
             { Kind: HostStartKind.HeadlessWorld } => HeadlessWorldPeakGb,
             { Kind: HostStartKind.HeavySuite } => HeavySuitePeakGb,
             { Kind: HostStartKind.ReproduceReplica } => ReproduceReplicaPeakGb,
+            { Kind: HostStartKind.OfflineBake } => OfflineBakePeakGb,
             _ => StepPeakGb,
         };
 

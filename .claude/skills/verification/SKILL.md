@@ -467,8 +467,14 @@ owns how leases queue, share slots and admit a start. What an agent needs on eve
 
 - A lane adds no memory check or GPU lease around a verb that boots a World: every World the CLI starts
   goes through one launch that admits the start, waits boundedly and refuses what can never fit.
-- A CPU-heavy suite started by hand needs `puck lease heavy --holder <leg> --wait 7200 -- <command...>`,
-  once per suite run and never a batch under one hold. A focused GPU law on a small fixture takes
+- A heavy `puck` verb admits itself: `gate`, `affected`, a multi-world `test`, and the verbs that bake or
+  trace in their own process (`mesh audit`, `mesh preview`, `mesh scene`) take the heavy lease and host
+  admission before their work, wait boundedly (`--wait`, two hours by default, a stderr line naming the
+  blocker) and refuse with exit 2. Never wrap one in `puck lease heavy`; run beneath one, it nests and
+  does not wait on itself.
+- What `puck lease heavy --holder <leg> --wait 7200 -- <command...>` is still for: a command that is not a
+  `puck` verb (a hand `dotnet build`, a CPU-heavy `dotnet test` suite), once per suite run and never a
+  batch under one hold, and `--exclusive` for a timing leg. A focused GPU law on a small fixture takes
   `puck lease gpu --kind Step` alone.
 - Without `--wait` a held lease refuses at once and runs nothing, so read a leased command's exit code and
   its first lines, never only a filtered tail.

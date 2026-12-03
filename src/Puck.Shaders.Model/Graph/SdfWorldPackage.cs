@@ -521,6 +521,7 @@ public static partial class SdfWorldPackage {
         Table(element: ShaderValueType.Uint, name: MeshIrradiance),
         Table(element: ShaderValueType.Uint, name: FrameSampled),
         Table(element: ShaderValueType.Uint, name: MeshDrawRecords),
+        Table(element: ShaderValueType.Uint, name: MeshIrradianceLights),
     ];
     /// <summary>Gets the values the mesh bake's two kernels, the instance mask and the field sampler, read from their own
     /// pass block beside the extent: the live program's instance-mask width, the dispatch's lattices and their
