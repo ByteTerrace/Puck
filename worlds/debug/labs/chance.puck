@@ -294,51 +294,36 @@ rule "chance-fractions-compute" {
   fracBag17.against = pairY(fBag) - pairX(fBag)
 }
 
-// Live HUD table display showing the simplified fractions and dry-streak comparison.
+// The fraction table's readout: the simplified odds, each over its exact count, and the loot table's longest dry runs,
+// one short line a row. A text row's glyph cell is half again its rect's height and each glyph advances about 0.6 of
+// it, so the rows step a cell apart and a line of up to 30 characters fits the panel's width.
+let chanceRows = [
+  { id: "title", style: Primary, text: "Table odds and spread" }
+  { id: "odds-3d6", style: Accent, text: "3d6 >= 14: {state.frac3d6.num} in {state.frac3d6.den} ({state.frac3d6.against} to {state.frac3d6.num})" }
+  { id: "exact-3d6", style: Dim, text: "  exact {state.frac3d6.exactNum}/{state.frac3d6.exactDen}" }
+  { id: "odds-deck20", style: Accent, text: "Pair = 20: {state.fracDeck20.num} in {state.fracDeck20.den} ({state.fracDeck20.against} to {state.fracDeck20.num})" }
+  { id: "exact-deck20", style: Dim, text: "  2 of 52 cards, exact {state.fracDeck20.reducedNum}/{state.fracDeck20.reducedDen}" }
+  { id: "odds-bag17", style: Positive, text: "Bag pair >= 17: {state.fracBag17.num} in {state.fracBag17.den} ({state.fracBag17.against} to {state.fracBag17.num})" }
+  { id: "loot-title", style: Dim, text: "10% loot, longest dry run:" }
+  { id: "loot-dry", style: Dim, text: "plain {state.lootUniform.maxDry}  R1 {state.lootLd.maxDry}  strat {state.lootStrat.maxDry}" }
+]
+let chanceRowHeight = 0.075
+let chanceRowStep = (chanceRowHeight * 1.5)
+
 hud {
   panels [
     {
       id: "chance-display"
-      rect { x: 0.02, y: 0.03, width: 0.44, height: 0.24 }
+      rect { x: 0.02, y: 0.03, width: 0.32, height: 0.3 }
       layer: Over
       style: Panel
-      elements [
-        {
-          id: "title"
-          kind: Text
-          style: Primary
-          rect { x: 0.03, y: 0.05, width: 0.94, height: 0.16 }
-          text: "Table Odds & Spread Readout"
-        }
-        {
-          id: "odds-3d6"
-          kind: Text
-          style: Accent
-          rect { x: 0.03, y: 0.24, width: 0.94, height: 0.15 }
-          template: "3d6 >= 14: {state.frac3d6.num} in {state.frac3d6.den} ({state.frac3d6.against} to {state.frac3d6.num})  [exact {state.frac3d6.exactNum}/{state.frac3d6.exactDen}]"
-        }
-        {
-          id: "odds-deck20"
-          kind: Text
-          style: Accent
-          rect { x: 0.03, y: 0.41, width: 0.94, height: 0.15 }
-          template: "52-card 20: {state.fracDeck20.num} in {state.fracDeck20.den} ({state.fracDeck20.against} to {state.fracDeck20.num})  [exact {state.fracDeck20.reducedNum}/{state.fracDeck20.reducedDen}]"
-        }
-        {
-          id: "odds-bag17"
-          kind: Text
-          style: Positive
-          rect { x: 0.03, y: 0.58, width: 0.94, height: 0.15 }
-          template: "6-card bag >= 17: {state.fracBag17.num} in {state.fracBag17.den} ({state.fracBag17.against} to {state.fracBag17.num})"
-        }
-        {
-          id: "loot-dry"
-          kind: Text
-          style: Dim
-          rect { x: 0.03, y: 0.76, width: 0.94, height: 0.16 }
-          template: "10% loot max dry (1k): uniform {state.lootUniform.maxDry} | R1 {state.lootLd.maxDry} | strat {state.lootStrat.maxDry}"
-        }
-      ]
+      elements: map(range(0, length(chanceRows)), i => {
+        id: chanceRows[i].id
+        kind: Text
+        style: chanceRows[i].style
+        rect { x: 0.03, y: (0.04 + (i * chanceRowStep)), width: 0.94, height: chanceRowHeight }
+        template: chanceRows[i].text
+      })
     }
   ]
 }
