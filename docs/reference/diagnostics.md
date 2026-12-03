@@ -23,7 +23,7 @@ messages. A message that looks different from its entry is a defect worth report
 
 | Prefix | Meaning |
 |---|---|
-| `PUCK001` to `PUCK140` | A compiler or validator finding. Severity is Error unless the entry says Warning or Information. |
+| `PUCK001` to `PUCK141` | A compiler or validator finding. Severity is Error unless the entry says Warning or Information. |
 | `PUCK_LINT_nnn` | A linter finding from `puck lint`. Information unless the entry says Warning. |
 
 A Warning or Information finding is acknowledged, never silenced, by writing `allow CODE "why"` on the line before the
@@ -488,6 +488,16 @@ earlier one.
 
 Fix: write each member once, or merge the two writings.
 
+### PUCK141
+
+`puck format` (or the language server's formatting request) printed text that does not parse back to the document the
+source holds, so it refuses the format and leaves the file as written.
+
+Cause: a printer defect. Every format parses its own output and compares the result with the source's tree, ignoring
+layout and comments, so a rewrite that would change what the file means is never written.
+
+Fix: report the file with the message; the source itself is not at fault.
+
 ## Values and units
 
 ### PUCK024
@@ -796,8 +806,8 @@ Fix: write the primitive exactly as it is named, with its capitals. The message 
 
 A state row or a record field names an enum the composed world does not declare.
 
-Fix: declare it with `enum Name { ... }` here or in the basis. A cell kind (`: Int`) is never written; see
-[PUCK107](#puck107).
+Fix: declare it with `enum Name { ... }` here or in the basis, or write a cell kind (`: Fixed`) if the cells are plain
+values.
 
 ### PUCK106
 
@@ -810,10 +820,10 @@ use.
 
 ### PUCK107
 
-A row declaration spells its kind (`: Int`, `: Fixed`).
+A row declaration's `: Type` names a record (`table cards: Card`). A row's cells hold a cell kind (`: Fixed`) or an
+enum's ordinals (`: Suit`); a record's instances live in a pool.
 
-Fix: remove the annotation. The compiler infers the kind from the row's cells, value and modifiers. A word after `:`
-names an enum.
+Fix: declare `pool cards of Card capacity(...)`.
 
 ### PUCK108
 

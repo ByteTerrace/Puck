@@ -170,54 +170,28 @@ template companionDesign(population, interests = [], threatSeconds = 0.6s) {
   ]
 
   state {
-    world [
+    world {
       // A swing at the companion: a world point and velocity, in metres and metres a second, armed for
       // `threatSeconds`. A tracked hand writes the same cells the console's `companion.threat` does.
-      {
-        name: "companionThreat"
-        kind: "Fixed"
-        cells: map(["active", "x", "y", "z", "vx", "vy", "vz"], k => { key: k, value: 0 })
-      }
-      { name: "companionThreatUntil", kind: "Int", value: 0 }
+      table companionThreat: Fixed = { active: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 }
+      slot companionThreatUntil = 0
       // A sound a companion turns toward: a world point and a loudness, 0 to 1. A world's rule writes it at a cue's
       // edge and `companionSoundUntil` ends it.
-      { name: "companionSound", kind: "Fixed", cells: map(["x", "y", "z", "level"], k => { key: k, value: 0 }) }
-      { name: "companionSoundUntil", kind: "Int", value: 0 }
+      table companionSound: Fixed = { x: 0, y: 0, z: 0, level: 0 }
+      slot companionSoundUntil = 0
       // The world's interests, one entry per index: `companionInterests` holds each index, and the four rows beside
-      // it are keyed alike, so one fold over the indices reads every entry (the senses' `argmin`).
-      {
-        name: "companionInterests"
-        kind: "Int"
-        capacity: maximum(1, length(interests))
-        cells: map(range(0, length(interests)), i => { key: $"{i}", value: i })
-      }
-      {
-        name: "companionInterestX"
-        kind: "Fixed"
-        capacity: maximum(1, length(interests))
-        cells: map(range(0, length(interests)), i => { key: $"{i}", value: interests[i].x })
-      }
-      {
-        name: "companionInterestY"
-        kind: "Fixed"
-        capacity: maximum(1, length(interests))
-        cells: map(range(0, length(interests)), i => { key: $"{i}", value: interests[i].y })
-      }
-      {
-        name: "companionInterestZ"
-        kind: "Fixed"
-        capacity: maximum(1, length(interests))
-        cells: map(range(0, length(interests)), i => { key: $"{i}", value: interests[i].z })
-      }
-      {
-        name: "companionInterestKind"
-        kind: "Int"
-        capacity: maximum(1, length(interests))
-        cells: map(range(0, length(interests)), i => { key: $"{i}", value: interests[i].kind })
-      }
+      // it are keyed alike, so one fold over the indices reads every entry (the senses' `argmin`). A world with no
+      // interests still declares each row, empty.
+      let interestSlots = maximum(1, length(interests))
+
+      table companionInterests capacity(interestSlots) = range(0, length(interests))
+      table companionInterestX: Fixed capacity(interestSlots) = map(interests, interest => interest.x)
+      table companionInterestY: Fixed capacity(interestSlots) = map(interests, interest => interest.y)
+      table companionInterestZ: Fixed capacity(interestSlots) = map(interests, interest => interest.z)
+      table companionInterestKind capacity(interestSlots) = map(interests, interest => interest.kind)
       // Every population slot a neighbour may hold; `nearest` skips inactive bodies and the asking body itself.
-      { name: "companionBodies", kind: "Int", cells: map(range(0, population), i => { key: $"{i}", value: 1 }) }
-    ]
+      table companionBodies = map(range(0, population), i => 1)
+    }
   }
 
   rule "companion-threat-arm" {

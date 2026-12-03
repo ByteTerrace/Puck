@@ -206,9 +206,7 @@ public static class DocumentScalars {
 
         if (
             (call.Name == "clamp") &&
-            (allIntegers
-            ? (integers[1] > integers[2])
-            : (numbers[1] > numbers[2]))
+            (DocumentNumbers.Compare(left: arguments[1], right: arguments[2]) > 0)
         ) {
             return Refuse(
                 call: call,
@@ -275,6 +273,29 @@ public static class DocumentScalars {
             return evaluated ? JsonValue.Create(value) : Refuse(scope, call, $"{call.Name} overflows a signed 64-bit integer");
         }
 
+        // A choice among the arguments is the chosen argument's value exactly, however it is held, and an exact decimal
+        // stays exact through the functions that keep decimals exact: folded through double, an authored bound would
+        // round, and a width it bounds would disagree with the subtraction of the same two values.
+        if (call.Name is "minimum" or "maximum" or "clamp") {
+            var chosen = (call.Name switch {
+                "minimum" => ((DocumentNumbers.Compare(left: arguments[1], right: arguments[0]) < 0) ? 1 : 0),
+                "maximum" => ((DocumentNumbers.Compare(left: arguments[1], right: arguments[0]) > 0) ? 1 : 0),
+                _ => ((DocumentNumbers.Compare(left: arguments[0], right: arguments[1]) < 0) ? 1 : ((DocumentNumbers.Compare(left: arguments[0], right: arguments[2]) > 0) ? 2 : 0)),
+            });
+
+            return (DocumentNumbers.TryExact(node: arguments[chosen], number: out var exactChoice)
+                ? DocumentNumberSpelling.ExactNode(number: exactChoice)
+                : DocumentLowering.NumberNode(span: call.Span, value: numbers[chosen]));
+        }
+        if ((call.Name is "absolute" or "ceiling" or "floor" or "round") && DocumentNumbers.TryExact(node: arguments[0], number: out var exact)) {
+            return DocumentNumberSpelling.ExactNode(number: call.Name switch {
+                "absolute" => Math.Abs(value: exact),
+                "ceiling" => decimal.Ceiling(d: exact),
+                "floor" => decimal.Floor(d: exact),
+                _ => decimal.Round(d: exact, mode: MidpointRounding.ToEven),
+            });
+        }
+
         return DocumentLowering.NumberNode(
             value: call.Name switch {
                 "absolute" => Math.Abs(value: numbers[0]),
@@ -283,24 +304,11 @@ public static class DocumentScalars {
                 "arcTangent" => Math.Atan(d: numbers[0]),
                 "arcTangent2" => Math.Atan2(y: numbers[0], x: numbers[1]),
                 "ceiling" => Math.Ceiling(a: numbers[0]),
-                "clamp" => Math.Clamp(
-                    value: numbers[0],
-                    min: numbers[1],
-                    max: numbers[2]
-                ),
                 "cosine" => Math.Cos(d: numbers[0]),
                 "floor" => Math.Floor(d: numbers[0]),
                 "hypotenuse" => double.Hypot(x: numbers[0], y: numbers[1]),
                 // Base 2 on both sides, as the rule language's FixedQ4816.Log2 quotient is, so a power of the base folds exactly.
                 "logarithm" => (Math.Log2(x: numbers[0]) / Math.Log2(x: numbers[1])),
-                "maximum" => Math.Max(
-                    val1: numbers[0],
-                    val2: numbers[1]
-                ),
-                "minimum" => Math.Min(
-                    val1: numbers[0],
-                    val2: numbers[1]
-                ),
                 "power" => Math.Pow(x: numbers[0], y: numbers[1]),
                 "round" => Math.Round(
                     value: numbers[0],

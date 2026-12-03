@@ -24,8 +24,7 @@ public static partial class PuckLinter {
                 break;
             case Syntax.Unary unary: hazard |= CollectOperandReferences(unary.Operand, DocumentValueForm.Expression, references, binder, conditionalArm); break;
             case Syntax.Binary binary:
-                var divisor = binary.Right;
-                while (divisor is Syntax.SourceGroup grouped) { divisor = grouped.Value; }
+                var divisor = Syntax.Ungrouped(node: binary.Right);
                 hazard |= (conditionalArm && (binary.Operator is "/" or "%") && (divisor is not Syntax.Literal { Value: not 0 }));
                 hazard |= CollectOperandReferences(binary.Left, DocumentValueForm.Expression, references, binder, conditionalArm);
                 hazard |= CollectOperandReferences(binary.Right, DocumentValueForm.Expression, references, binder, conditionalArm);

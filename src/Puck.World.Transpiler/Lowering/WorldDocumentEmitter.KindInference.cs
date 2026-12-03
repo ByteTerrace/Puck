@@ -4,7 +4,7 @@ using Puck.Transpiler.Lowering;
 
 namespace Puck.World.Transpiler.Lowering;
 
-// A `table`, `slot` or `grid` declaration spells no cell kind; the kind is read from what the declaration spells.
+// A `table`, `slot` or `grid` declaration that writes no `: Kind` has its kind read from what the declaration spells.
 // A `space(...)` modifier or an `embed`/`vector` call is Vector. Otherwise every value decides together: a string is
 // Text, `true`/`false` is Bool, and among numbers a fraction or a unit makes the row Fixed where whole numbers alone
 // leave it Int. A name bound by `let` reads as the value it is bound to. Fractional `bounds` or `advance` arguments

@@ -390,9 +390,10 @@ it is bound to), from a `space(...)` modifier's presence (`Vector`, the one sign
 carry), or, absent every value, from a fractional `bounds`/`advance` literal; with none of those, `Int`. A `local`
 spells no kind either and the document carries none: the rule compiler takes the kind its expression compiles under,
 which the rows it reads decide (`Int` for an expression over `Int` rows, a fractional literal compared against one
-included; `Fixed` over `Fixed` rows; `Fixed` for constants alone that hold a fraction). A source that still spells `table`/`slot`/
-`grid name : Int`/`Fixed`/`Bool`/`Text`/`Vector`, or `local name : Int`/`Fixed`, is PUCK107/PUCK108, naming the
-annotation as retired. Any other word after the `:` names the enum the row's cells are drawn from, as a record
+included; `Fixed` over `Fixed` rows; `Fixed` for constants alone that hold a fraction); `local name : Int`/`Fixed` is
+PUCK108. A row's kind may be written after its name as a record field's is (`table interestX: Fixed = …`), which the
+parser carries in the node's `Kind` and the lowering keeps over inference: a computed whole value gives inference no
+fraction to read. Any other word after the `:` names the enum the row's cells are drawn from, as a record
 field's type does (`slot left: Element = Air`): the row is `Int`, carries `enum`, and the enum reaches
 `state.enums` through the same `MaterializeRuntimeEnum` a record field and an explicit `row { enum: Element }`
 use, and a world document carries every enum it declares there (`MaterializeDeclaredEnums`). A document with a

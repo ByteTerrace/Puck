@@ -110,12 +110,16 @@ different text, for example composed and decomposed accents or a Cyrillic `а` f
 ## Row declarations: `table`/`slot`/`pile`/`grid`
 
 ```puck
-table name [family] [: Enum] [modifier(...)]* { key = value [modifier(...)]* ... }
-table name [family] [: Enum] [modifier(...)]* = array-or-object
-slot name [family] [: Enum] [= value] [modifier(...)]*
+table name [family] [: Type] [modifier(...)]* { key = value [modifier(...)]* ... }
+table name [family] [: Type] [modifier(...)]* = array-or-object
+slot name [family] [: Type] [= value] [modifier(...)]*
 pile name [family] of tokenRow [modifier(...)]* { token ... }
-grid name [family] [: Enum] [modifier(...)]* [{ key = value ... }]
+grid name [family] [: Type] [modifier(...)]* [{ key = value ... }]
 ```
+
+`Type` is a cell kind (`Int`, `Fixed`, `Bool`, `Text`, `Vector`) or an enum's name, and is left out where the values
+show the kind. `tokenRow` is a bare name or an interpolation (`of $"{prefix}CardTokens"`), resolved in the
+declaration's own scope, so a template or a family member names its own token row.
 
 `name` is a bare identifier or an interpolation (`$"pile{z}Of"`), and `[family]` is a family bracket (`[count]`,
 `[0, 2..12]`) with an optional `as index` binding each member's family index for its modifiers, cells and value.
@@ -144,7 +148,8 @@ template patienceState(stations) {
 ```
 
 Inside a template, a declaration whose bare name is one of the template's text bindings takes that value, as a
-block's name does, so `template seatCells(name) { table name capacity(4) }` called twice declares two rows. A table's
+block's name does, at any depth of the body, so `template seatCells(name) { table name capacity(4) }` called twice
+declares two rows, and so does one whose `table name` stands in a `state { world { } }` the template writes. A table's
 `= value` is an array, keyed `0`, `1`, ... in order, or an object, keyed by its members (`table prices = { apple: 2 }`);
 anything else is PUCK053.
 
@@ -189,8 +194,9 @@ including its subprograms. A vocabulary that classifies nothing leaves values to
 The world vocabulary's [README](../../src/Puck.World.Transpiler/README.md) describes its member positions.
 
 For world state, the row kind is inferred from authored values and bindings, `space(...)`, and fractional bounds or
-advances. A declaration does not spell `: Int` or another kind; such an annotation is refused with PUCK107. The
-word after `:` names an enum instead: `slot left: Element = Air` is an `Int` row whose cells are `Element`'s members,
+advances, or written after the name as a record field's is: `table interestX: Fixed = map(points, p => p.x)` is a
+`Fixed` row even when every point is whole, which inference cannot tell from an `Int` row, since a computed `3` carries
+no fraction to read. Any other word after `:` names an enum: `slot left: Element = Air` is an `Int` row whose cells are `Element`'s members,
 and every enum a world document declares reaches its `state.enums`. A document with a `basis` reads the enums its
 basis's composed document declares, so a child writes `slot left: Element = Air` with an enum only its basis
 declares. A row or a record field naming an enum the composed world's `state.enums` does not hold is PUCK119, drawn
@@ -603,7 +609,20 @@ part of the list into each of several rule locals instead.
 
 The lambda is what makes a call a list fold: `any(array)` and `sum(array)` are [the list library's](#the-list-library)
 own, `minimum(a, b)` stays the scalar, a gate's `all [...]` stays its
-construct, and a rule's `count(hand)` or `any(row, x -> x > 0)` over a row stays the row fold.
+construct, and a rule's `count(hand)` or `any(row, x -> x > 0)` over a row stays the row fold. In a rule,
+`sum(weights)` over a list the compiler knows is the library's value, never a read of a row named by the list.
+
+`reduce(list, initial, (accumulator, item) => step)` over a list the compiler knows is written out the same way in a
+rule, the step with each element in turn in place of its item and the value so far in place of its accumulator, as a
+chain of `let … in` would be (below): `reduce([1, 2, 3], b, (acc, v) => acc * 2 + v)` is
+`((b * 2 + 1) * 2 + 2) * 2 + 3`. An accumulator that reads state is written in place only where the step reads it
+once or it is a plain read, so a step that reads it twice is refused with the fix, a rule `local` holding part of the
+fold. A list the compiler does not know (a row) is refused too; `reduce(sum, row)` is the row's own aggregate.
+
+A builtin only the document language has (`length`, `scalars`, `map`, `range` and the rest of the
+[collection builtins](#collection-builtins-and-lambdas)) is evaluated at compile time wherever it stands in a
+rule, so `scalars("t")[0]` and `length(seats)` are the numbers they evaluate to. One whose arguments read state is
+refused by name: nothing at run time can evaluate it.
 
 ## `let … in`, a name for one expression
 
