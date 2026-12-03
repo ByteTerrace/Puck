@@ -189,7 +189,14 @@ runtime stays allocated, and it resumes from the state it held.
   screens. An optional `behind: <metres>` counts only a body before the
   screen's face or no farther than that behind its plane (the face looks along
   the screen's `right` crossed with its `up`), so a body on the far side of the
-  wall a screen hangs on does not keep it running. The distances are measured
+  wall a screen hangs on does not keep it running. An optional
+  `region: <placement id>` names a place (a placement carrying a region
+  facet, such as the room or the building the screens stand in), and counts
+  only a body standing inside it, so a body outside the walls attends nothing
+  at any distance; inside, `within` and `behind` decide. Inside is the
+  region's own occupancy as the world-events feed sensed it that tick, the
+  latches a rule's `region(...)` reads, and an engaged participant attends
+  wherever its body stands. The distances are measured
   in the world's fixed-point coordinates from the screen's place, so a headless
   authority and a windowed one suspend and resume a machine on the same ticks.
   A cable link advances while anyone
