@@ -549,7 +549,7 @@ let entranceCanopyFront = (galleryWestOut - entranceCanopy)
 let entranceCanopyWing = 1.6
 template shellEntrance() {
   for side in [-1, 1] {
-    boundsRound(
+    boundsBox(
       label: $"jamb-{side}",
       x0: (galleryWestOut - 0.12),
       x1: (galleryWestIn + 0.08),
@@ -560,7 +560,7 @@ template shellEntrance() {
       slot: shellTrim,
       rounding: 0.04
     )
-    boundsRound(
+    boundsBox(
       label: $"column-{side}",
       x0: (entranceCanopyFront + 0.25),
       x1: (entranceCanopyFront + 0.55),
@@ -572,7 +572,7 @@ template shellEntrance() {
       rounding: 0.08
     )
   }
-  boundsRound(
+  boundsBox(
     label: "lintel",
     x0: (galleryWestOut - 0.12),
     x1: (galleryWestIn + 0.08),
@@ -593,7 +593,7 @@ template shellEntrance() {
     z1: entranceNorth,
     slot: shellBrass
   )
-  boundsRound(
+  boundsBox(
     label: "canopy",
     x0: entranceCanopyFront,
     x1: galleryWestOut,
@@ -604,7 +604,7 @@ template shellEntrance() {
     slot: shellCream,
     rounding: 0.06
   )
-  boundsRound(
+  boundsBox(
     label: "fascia",
     x0: (entranceCanopyFront - 0.08),
     x1: (entranceCanopyFront + 0.22),
@@ -790,7 +790,7 @@ template shellBands(has) {
   // The shaft beams cross the facade at the storeys. Stop the cream bands at the posts so they never cover a pane.
   let liftCuts = map((has.lifts ? galleryLifts : []), car => (liftShaftBox(car) with { x0: galleryEast, x1: (galleryWidth + shellBand) }))
   for strip in filter(shellRings, ring => (ring.axis == "x")) {
-    boundsRound(
+    boundsBox(
       label: $"band-{strip.id}",
       x0: (strip.a0 - shellBand),
       x1: (strip.a1 + shellBand),
@@ -813,7 +813,7 @@ template shellBands(has) {
       z1: (strip.a1 + shellBand),
     }
     for piece in boundsCutAll([box], (((strip.at == galleryWidth) and (strip.y1 < shaftTop)) ? liftCuts : [])) {
-      boundsRound(label: $"band-{piece.id}", x0: piece.x0, x1: piece.x1, y0: piece.y0, y1: piece.y1,
+      boundsBox(label: $"band-{piece.id}", x0: piece.x0, x1: piece.x1, y0: piece.y0, y1: piece.y1,
         z0: piece.z0, z1: piece.z1, slot: shellCream, rounding: 0.08)
     }
   }
@@ -840,7 +840,7 @@ template shellForecourt() {
     z1: 0,
     slot: shellPaving
   )
-  boundsRound(
+  boundsBox(
     label: "kerb-south",
     x0: (forecourtWest - 0.3),
     x1: (forecourtEast + 0.3),
@@ -851,7 +851,7 @@ template shellForecourt() {
     slot: shellCream,
     rounding: 0.05
   )
-  boundsRound(
+  boundsBox(
     label: "kerb-west",
     x0: (forecourtWest - 0.3),
     x1: forecourtWest,
@@ -862,7 +862,7 @@ template shellForecourt() {
     slot: shellCream,
     rounding: 0.05
   )
-  boundsRound(
+  boundsBox(
     label: "kerb-east",
     x0: forecourtEast,
     x1: (forecourtEast + 0.3),
@@ -884,7 +884,7 @@ template shellForecourt() {
     slot: shellPaving
   )
   for side in [-1, 1] {
-    boundsRound(
+    boundsBox(
       label: $"west-kerb-{side}",
       x0: (westCourtWest - 0.3),
       x1: galleryWestOut,
@@ -895,7 +895,7 @@ template shellForecourt() {
       slot: shellCream,
       rounding: 0.05
     )
-    boundsRound(
+    boundsBox(
       label: $"west-kerb-end-{side}",
       x0: (westCourtWest - 0.3),
       x1: westCourtWest,
