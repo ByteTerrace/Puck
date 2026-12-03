@@ -6,9 +6,10 @@ namespace Puck.World.Transpiler.Lowering;
 
 // A `table`, `slot` or `grid` declaration spells no cell kind; the kind is read from what the declaration spells.
 // A `space(...)` modifier or an `embed`/`vector` call is Vector. Otherwise every value decides together: a string is
-// Text, `true`/`false` is Bool, and among numbers a fraction or a unit makes the row Fixed where whole numbers alone
-// leave it Int. A name bound by `let` reads as the value it is bound to. Fractional `bounds` or `advance` arguments
-// also widen a numeric row to Fixed; with no signal at all the row is Int, the default of the document member. A
+// Text, `true`/`false` is Bool, and among numbers a fraction, a unit or a `toFixed(...)` call makes the row Fixed where
+// whole numbers alone leave it Int. A name bound by `let` reads as the value it is bound to. Fractional `bounds` or
+// `advance` arguments also widen a numeric row to Fixed; with no signal at all the row is Int, the default of the
+// document member.
 public static partial class WorldDocumentEmitter {
     // A table's cells decide its kind wherever they came from: each written cell in the scope its loop left it, and
     // each value of its `= value` initializer as the initializer evaluated it.
@@ -21,11 +22,17 @@ public static partial class WorldDocumentEmitter {
             kinds: [
                 .. written.Select(selector: static cell => ValueKind(scope: cell.Scope, value: cell.Cell.Value)),
                 .. initial.Select(selector: static cell => JsonValueKind(value: cell.Value)),
+                // A loop over an empty list writes no cell, so a `toFixed` cell in the body counts as written.
+                .. (table.Cells.Any(predicate: SpellsFixedCell) ? ["Fixed"] : Array.Empty<string?>()),
             ],
             modifiers: table.Modifiers,
             scope: scope
         );
     }
+    private static bool SpellsFixedCell(SyntaxNode node) => node switch {
+        StateCellEntryNode cell => cell.Value is CallExpressionNode { Name: "toFixed" },
+        _ => node.Children().Any(predicate: SpellsFixedCell),
+    };
     private static string InferSlotKind(StateSlotDeclarationNode slot, DocumentScope scope) => InferRowKind(
         kinds: [ValueKind(scope: scope, value: slot.Value)],
         modifiers: slot.Modifiers,
@@ -85,6 +92,10 @@ public static partial class WorldDocumentEmitter {
                 return null;
             case CallExpressionNode { Name: "embed" or "vector" }:
                 return "Vector";
+            // A computed value's whole numbers would leave the row Int, so `toFixed(...)` says Fixed whatever it
+            // evaluates to: a template's position cells are Fixed even when its caller writes whole metres.
+            case CallExpressionNode { Name: "toFixed" }:
+                return "Fixed";
             case LiteralExpressionNode { Unit: not null }:
                 return "Fixed";
             case LiteralExpressionNode literal:

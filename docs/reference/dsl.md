@@ -189,7 +189,9 @@ including its subprograms. A vocabulary that classifies nothing leaves values to
 The world vocabulary's [README](../../src/Puck.World.Transpiler/README.md) describes its member positions.
 
 For world state, the row kind is inferred from authored values and bindings, `space(...)`, and fractional bounds or
-advances. A declaration does not spell `: Int` or another kind; such an annotation is refused with PUCK107. The
+advances. A cell computed from data that may hold whole numbers alone (a template's caller's positions) is written
+`toFixed(...)`, which makes the row `Fixed` whatever the value is. A declaration does not spell `: Int` or another
+kind; such an annotation is refused with PUCK107. The
 word after `:` names an enum instead: `slot left: Element = Air` is an `Int` row whose cells are `Element`'s members,
 and every enum a world document declares reaches its `state.enums`. A document with a `basis` reads the enums its
 basis's composed document declares, so a child writes `slot left: Element = Air` with an enum only its basis

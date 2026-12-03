@@ -1,0 +1,9 @@
+schema: "puck.world.definition.v1"
+documentId: "pair"
+
+state {
+  world [
+    { name: "pointX", kind: "Fixed", capacity: 2, cells [{ key: "0", value: 2 }, { key: "1", value: -3 }] }
+    { name: "reach", kind: "Fixed", value: 4 }
+  ]
+}

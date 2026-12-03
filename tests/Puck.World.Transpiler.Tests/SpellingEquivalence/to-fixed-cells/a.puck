@@ -1,0 +1,16 @@
+// A 'toFixed(...)' cell makes its row Fixed whatever it evaluates to, as a list row's 'kind: "Fixed"' does.
+schema: "puck.world.definition.v1"
+documentId: "pair"
+
+let points = [{ x: 2 }, { x: -3 }]
+
+state {
+  world {
+    table pointX capacity(2) {
+      for (point, i) in points {
+        [i] = toFixed(point.x)
+      }
+    }
+    slot reach = toFixed(4)
+  }
+}
