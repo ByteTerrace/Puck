@@ -874,7 +874,7 @@ domain's footprint and, for a surface, its probe's height band
 multi-storey answer the single-ground surface grid lacks: a building whose
 stairwell repeats every storey is a domain per level and per storey's
 stairwell, joined on the treads and landings they share
-(`worlds/debug/navigation.puck`). Route searches and goal fields share the
+(the old debug world's, prior art in `experimental/debug-world/navigation.puck`). Route searches and goal fields share the
 junctions, each node's partners kept in ascending node order.
 
 ## Field lattice (`Fields/`)

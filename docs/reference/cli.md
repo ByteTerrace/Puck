@@ -2490,12 +2490,12 @@ error or a file that is not a readable report.
 
 ## `puck motion`—tick-pinned motion stills and contact sheets
 
-`puck motion` is the one command for judging how the Moth moves. It boots the
-debug world's real `Puck.World` (windowed, always with `--devices none`, with a
-state directory of its own that the run removes), turns `world.lockstep` on
-before waiting for the bakes, selects the scenario file's layout (the debug world's
-`motion` layout in `studio.puck`: four cameras riding body 0, `profile`,
-`front`, `feet` and a world-axes `turn` camera), and runs each scenario from a
+`puck motion` is the one command for judging how the Moth moves. It boots a
+real `Puck.World` (the world `--world` names; windowed, always
+with `--devices none`, with a state directory of its own that the run removes), turns
+`world.lockstep` on before waiting for the bakes, selects the scenario file's layout
+(a `motion` layout of four cameras riding body 0, `profile`, `front`, `feet` and a
+world-axes `turn` camera), and runs each scenario from a
 reset body on exact ticks with `world.at` and settled `world.screenshot … slots`
 stills. Every scenario runs in the avatar studio, a neutral grey room with
 judging aids ([the studio](#the-studio)). It is GPU work: take the GPU lease and
@@ -2549,8 +2549,10 @@ A plan that changes clock policy must report it with its frame measurements.
 
 ### Controlled route measurements
 
-`puck motion --route worlds/debug/forest.route.json --backend directx --output <dir>`
-runs the debug world's authored forest route without screenshot holds. It records
+`puck motion --route <route file> --backend directx --output <dir>`
+runs a world's authored route without screenshot holds (no live world authors a route
+file yet; the old debug world's forest route is prior art in
+`experimental/debug-world/forest.route.json`). It records
 the existing authority replay stream once, then drives it in two fresh Worlds.
 `--against-world-artifact <Puck.World.dll>` selects the second build; without it the
 first check is A/A. Both builds must support the same measurement protocol. Keep
@@ -2610,12 +2612,14 @@ readiness conditions.
 
 ### The studio
 
-The scenarios run in `worlds/debug/studio.puck`'s avatar studio, a 48 by 56 m
+The scenarios run in an avatar studio the world authors, with the `motion` and
+`motion-course` layouts. No live world carries one yet: the studio and its layouts
+are prior art in `experimental/debug-world/studio.puck`, a 48 by 56 m
 room spanning x 24 to 72 and z -80 to -24, with a 12 m wall, an open sky, a
 floor top at 0.01 and a 3 m radius, 0.3 m tall platform at 48, -48, so nothing
-of the debug world is in frame. The far end provides run-out and camera
-clearance at the kits' 5 m/s walk and 10 m/s run. Its aids are authored in
-`studio.puck` (`studioAidPrototypes`):
+of the rest of that world is in frame. The far end provides run-out and camera
+clearance at the kits' 5 m/s walk and 10 m/s run. Its aids are authored there
+(`studioAidPrototypes`), and a world that wants motion stills authors the same:
 
 | Aid | Where (world) | What it shows in a still |
 |---|---|---|
@@ -2627,7 +2631,7 @@ clearance at the kits' 5 m/s walk and 10 m/s run. Its aids are authored in
 The course scenarios set `"layout": "motion-course"`, which swaps the `front`
 camera (5.2 m ahead of her, so inside the ramps she walks toward) for `rear`,
 behind and above; switching layouts costs 150 ticks of exposure adaptation. A
-`motion.scenarios.json` pose is in world coordinates; a creation in `studio.puck`
+scenario pose is in world coordinates; a creation in the studio source
 is authored in the creation frame, the world turned a half turn about Y.
 
 ### Camera clearance
@@ -2802,7 +2806,8 @@ puck sweep [--tour | --attach <world>] [--baseline <report.json>] [--output <dir
   owner's walkthrough findings at their poses. `--stop` runs only the named
   stops, which suits tuning a pose on a World left running.
 - **Route stops** play a route segment: a stop's `route` names a `test` block
-  (`<source>#<test name>`, the debug world's in `worlds/debug/walkthrough-tests.puck`),
+  (`<source>#<test name>`; the old debug world's walkthrough, prior art, is in
+  `experimental/debug-world/walkthrough-tests.puck`),
   whose `when` lines (seat 1's `player.signal` stick samples and button presses,
   its poses and its view) become the stop's pinned steps from its start tick, and
   whose export tick is the stop's capture. The same block, run by `puck test
@@ -2823,7 +2828,7 @@ puck sweep [--tour | --attach <world>] [--baseline <report.json>] [--output <dir
   burst instead of a settled still. A route stop also reports `host.frames` over
   its timeline, which lockstep and the held captures make no frame-time reading.
 - **Scenarios** run the plan's `scenarios` paths or file patterns (the default
-  is `worlds/debug/*-tests.puck`), one source at a time through this CLI's
+  is the gallery's and the labs' `*-tests.puck` that `worlds/debug/sweep.json` names), one source at a time through this CLI's
   `puck test … --jobs 1` with compatible boots reused within each source.
   `--scenarios` overrides the set; `--no-scenarios` skips it for focused runs.
   Each source's generated worlds, transcripts and exports stay under the sweep's
@@ -3973,9 +3978,8 @@ Under `measure run`, the launch's GPU hold nests beneath the runner's quiet hold
 
 ```sh
 puck bench frames worlds/debug --backend directx --samples 1 --ticks 120
-puck bench frames --plan worlds/debug/sweep.json --stop gallery-level-0 gallery-level-1
-puck bench frames --plan worlds/debug/measure-water.json --stop pool falls lake
-puck bench frames --plan worlds/debug/measure-water.json --gpu-pass 'world/sdf.world$glass-shade'
+puck bench frames --plan worlds/debug/sweep.json --stop forecourt hall
+puck bench frames --plan worlds/debug/sweep.json --stop boardroom --gpu-pass 'world/sdf.world$glass-shade'
 puck measure request --name 'windowed boot control' \
   --before-commit <revision> --after-commit <same-revision> \
   --metric /metrics/boot.frames.p50/median \
@@ -4041,11 +4045,11 @@ the sample as off course. `<stop>.window.frames.{avg,p50,p99,max,over}` and
 whole report. `--headless` boots without a renderer, so every reading that needs
 one reads absent or unmeasured; it proves the timeline and the arrival. Each stop
 of each sample is a fresh process, so a window reads the first crossing after
-boot:
+boot (no stop of `worlds/debug/sweep.json` is a route stop yet, so `<route stop>` names one a plan authors):
 
 ```sh
-puck bench frames --plan worlds/debug/sweep.json --stop route-blends-display --window --backend directx
-puck bench frames --plan worlds/debug/sweep.json --stop route-blends-display --window --headless
+puck bench frames --plan <plan> --stop <route stop> --window --backend directx
+puck bench frames --plan <plan> --stop <route stop> --window --headless
 ```
 
 `--backend`, `--width` and `--height` select the renderer and window (2560×1440

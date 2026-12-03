@@ -3,6 +3,7 @@ using System.Text.Json;
 using Puck.Assets.Documents;
 using Puck.Cli.PublishRelease;
 using Puck.Launcher.Release;
+using Puck.World;
 
 namespace Puck.Cli.Canary;
 
@@ -62,12 +63,18 @@ public static partial class CanaryCommand {
 
         MaterializeStubInstall(installDirectory: install, stubArtifact: stubArtifact);
         CliFiles.CopyDirectory(destination: payload, source: Path.GetDirectoryName(path: worldArtifact)!);
-        var prepared = Path.Combine(path1: payload, path2: "worlds", path3: "debug");
-        var authored = (Directory.Exists(path: leg.WorldPath) ? leg.WorldPath : Path.GetDirectoryName(path: leg.WorldPath)!);
+        if (!Puck.Cli.Automation.WorldPrepareCommand.TryResolvePrimary(entry: out var entry, primary: leg.WorldPath, reason: out var reason)) {
+            throw new IOException(message: $"the stub leg's world {leg.WorldPath} {reason}");
+        }
+        var authored = Path.GetDirectoryName(path: entry)!;
+        // The installed world sits where the authored one does, under worlds/<package directory>, and its prepared
+        // document carries the entry's own name, so the leg boots whichever world its manifest names.
+        var prepared = Path.Combine(path1: payload, path2: "worlds", path3: Path.GetFileName(path: authored));
+        var document = WorldDocumentName.DocumentFile(name: WorldDocumentName.OfCarrierFile(path: Path.GetFileName(path: entry)));
 
         // The world's package directory is copied with its siblings, the packages a relative import such as
         // ../standard reaches, so the installed world resolves every import and asset it names.
-        CliFiles.CopyDirectory(destination: Path.GetDirectoryName(path: prepared)!, source: Path.GetDirectoryName(path: Path.TrimEndingDirectorySeparator(path: authored))!);
+        CliFiles.CopyDirectory(destination: Path.GetDirectoryName(path: prepared)!, source: Path.GetDirectoryName(path: authored)!);
         if (Puck.Cli.Automation.WorldPrepareCommand.Create().Parse([leg.WorldPath, "--output", prepared]).Invoke() != 0) {
             throw new IOException(message: "world prepare failed for the stub release payload");
         }
@@ -95,7 +102,7 @@ public static partial class CanaryCommand {
             Executable = stub,
             ExitAfterSeconds = manifest.TimeoutSeconds,
             StateDirectory = Path.Combine(path1: run, path2: state),
-            World = Path.Combine(install, "versions", version, "worlds", "debug", "debug.world.json"),
+            World = Path.Combine(install, "versions", version, "worlds", Path.GetFileName(path: authored), document),
         };
         var baseline = LaunchStub(Arguments(state: "state-baseline", version: StubBaselineVersion),
             (broken ? "update.check\nupdate.apply\nwire.errors\n" : ReadScriptWithSubstitution(leg: leg, runDirectory: run)), manifest, budget);

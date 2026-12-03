@@ -490,7 +490,7 @@ body's own contact phase decided (`WorldKinematicsWitness`; the
 `$engaged:<bodyRef>:<screen>` (`engaged(each, 0)`) reads 1 while the body's
 participant holds a control application onto a declared screen, captured or
 mirrored (`WorldEngagement.Applies`); the debug world's `brick-pick-up` rule
-(`worlds/debug/devices.puck`) sets the out-of-suit Moth's `pilotHold` cell from
+(prior art in `experimental/debug-world/devices.puck`) sets the out-of-suit Moth's `pilotHold` cell from
 it.
 See `Puck.World.Schema/README.md`'s "Discrete boards, cards, and turns" section; a game station's holodeck chess, `worlds/games/chess-station.puck` (`chessBoard`, its piece bodies a holodeck pool, `worlds/standard/holodeck.puck`), is the worked example.
 A board facet's `engage` block makes the table something a seat sits down at
@@ -870,7 +870,7 @@ area costs one. Routes and goal fields both honour it, and a goal field is share
 only by bodies whose profiles price areas alike. The standard's `citizenProfile`
 and `vehicleProfile` (`citizenDesign` and `vehicleDesign` take `profile:`) keep
 citizens off the roads but at crossings and vehicles off the pavement; the city
-(`worlds/debug/city.puck`) is the worked example and
+(prior art in `experimental/debug-world/city.puck`) is the worked example and
 `worlds/debug/navigation-areas-tests.puck` the scenario.
 `world.navigation route <from> <to> profile:<name> [instance:<name>]` prices a
 checked route by a profile and lists the area types it passes (`areas=`).

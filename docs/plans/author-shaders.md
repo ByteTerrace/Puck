@@ -67,7 +67,7 @@ Steps 2 and 4 read this matrix, and step 6 reads it again on the final set.
     per-phase readings first.
 
 The RTX 4070's columns are read on both backends at the gallery's level 1,
-the north valley slope and the hero spawn (`worlds/debug/shading.sweep.json`);
+the north valley slope and the hero spawn (the old debug world's `experimental/debug-world/shading.sweep.json`, prior art);
 the RTX 2060 and the Steam Deck have no column read. The readings, their
 builds and the machine's load are in the commits that took them. What they
 decided:

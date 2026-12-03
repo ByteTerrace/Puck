@@ -71,9 +71,9 @@ surfaces and positions come from the existing authored tables.
 The existing implementation and functions are mapped by
 [the shape gallery](../../../../worlds/gallery/shapes.md),
 [gallery.puck](../../../../worlds/gallery/gallery.puck),
-[paintings.puck](../../../../worlds/debug/paintings.puck) and
+[paintings.puck](../../../../experimental/debug-world/paintings.puck) (prior art) and
 [the game station](../../../../worlds/standard/game-station.puck) and
-[go.puck](../../../../worlds/debug/go.puck). The
+[go.puck](../../../../experimental/debug-world/go.puck) (prior art). The
 [SDF authoring skill](../../../../.claude/skills/sdf-authoring/SKILL.md)
 owns the primitive and surface vocabulary; the
 [Moth pack](../moth-concept-pack/README.md) owns the character's fixed design.

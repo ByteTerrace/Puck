@@ -17,7 +17,7 @@ control the bar shows has a sensible keyboard equivalent bound beside it, for
 example WASD beside the d-pad (`worlds/gallery/avatars/moth/suits.puck`, `moth.md`).
 Addon panels sit behind a separate toggle, off by default, and agents show
 them when they need them (the owner's ruling). The `addonHud` state row
-(`worlds/debug/addon-hud.puck`) gates every addon panel: each panel's `visible`
+(prior art in `experimental/debug-world/addon-hud.puck`) gates every addon panel: each panel's `visible`
 is an `all` of `state.addonHud` equal to 1 and its own condition. Today those
 are the watchdog's panel, while a violation is recorded, and the gallery
 guide's, in front of an exhibit, and the kinematics scope's while `scope[enabled]`
@@ -45,7 +45,7 @@ A Text element's `markup: true` reads its resolved text as `Puck.Text` markup (`
 sharing a channel that frame (offset, scale and coverage; the tier draws no per-glyph tint or weight). The
 template is substituted first, so a placeholder can be a tag's name or a parameter's value
 (`"[{state.typingStyle.0} at={state.typingTyped.0}]{state.typingShown.0}[/{state.typingStyle.0}]"`, the
-press's lanes in `worlds/debug/press.puck`). A panel's marked-up text may add
+press's lanes in the prior-art `experimental/debug-world/press.puck`). A panel's marked-up text may add
 `WorldHudCapacity.MaxStyledRunsPerPanel` runs beyond one per element; past it the rest of a text draws
 unstyled. The compiled markup is cached by resolved text, so a frame that only advances the effects' clock
 parses nothing. Absent `markup`, brackets are ordinary text.

@@ -99,7 +99,7 @@ subject names them:
   for the stamp pool's followers, gait drivers and effectors and for the
   catalog avatars, while the chase boom is translation-invariant and turns
   through `CrossView` for a turning pair. The debug world's Wonderland
-  paintings (`worlds/debug/wonderland.puck`) are the live example.
+  paintings (prior art in `experimental/debug-world/wonderland.puck`) are the worked example.
   A window's session source may author `ripple: true` (refused off
   `projection: window`): the opening shimmers and rings from every body that
   touches or passes through it, presentation only (`WorldOpeningRipples`
@@ -291,8 +291,8 @@ A present list is what replaces, empty included: `.puck` lowers a list only wher
 `placements { policy { … } }` leaves `rows` absent and keeps the rows beneath it, and `rows []` clears them.
 A rule's `effects` whose effects all carry `key` is such a keyed list too, so a document that restates a basis rule
 refuses when two of its effects write one key (`claim-expire`'s `boneHolder[0]` and `reporter[0]`, "the basis list
-carries it more than once"). Refine a document over a basis by expanding only the rows that change (the garden's
-`pondFlocks` in `worlds/debug/garden-crowd.puck`), never by expanding the whole template again. In `.puck`, a row
+carries it more than once"). Refine a document over a basis by expanding only the rows that change (the old garden's
+`pondFlocks` in the prior-art `experimental/debug-world/garden-crowd.puck`), never by expanding the whole template again. In `.puck`, a row
 drops with `placement "arrival" { $drop: true }`.
 A creation's shapes refine the same way, by `id` or `name`: `shape Box "visor" { scale [...] }` in a document that
 names a basis or imports changes only the scale of the imported creation's `visor`, and an unnamed, unkeyed `shapes`
@@ -390,8 +390,8 @@ cursor, key hints, icons, binding bar, play wheel, camera feel and editor) as a
 document, as the Moth imports the standard's `inputs.puck` and `quality.puck`;
 the debug world's `controls.puck` refines the standard with its console commands.
 A world that imports no theme draws the engine's neutral theme. The standard's
-`skies.puck` and `camera.puck`, `worlds/games/chess.puck`, and the debug world's
-`shapes.puck` and `studio.puck` are module libraries whose templates the
+`skies.puck` and `camera.puck`, `worlds/games/chess.puck`, and the gallery's
+`shapes.puck` (with the prior-art `experimental/debug-world/studio.puck`) are module libraries whose templates the
 importing file expands; a template can emit rules and rows, but an `enum` it
 emits does not fold its members, so the importing source declares enums itself. The quarantined
 `standard.puck` library and the island built on it are prior art. Absent means

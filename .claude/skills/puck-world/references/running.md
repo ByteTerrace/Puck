@@ -212,8 +212,9 @@ worktree boot falls back to the committed test cartridges.
   `materialName=` palette entry). `world.patrol stop` clears every armed
   `world.at` line, not only the patrol's.
 - **Capture motion on exact ticks.** `puck motion` does it for the Moth in one
-  command, but it boots the debug world (its `motion` layout is
-  `studio.puck`'s), so it is held; the procedure under it runs on any World.
+  command, but it needs a world that authors a `motion` layout (the old debug world's
+  was prior art in `experimental/debug-world/studio.puck`), and no live world does yet; the
+  procedure under it runs on any World.
   Calls over MCP land wherever the World has stepped to, so a script whose inputs and stills must land on exact ticks
   is armed in one line with `world.at` and waited for with `world.wait until
   <tick>`; `world.lockstep on` makes a windowed World's presentation repeat
@@ -238,8 +239,8 @@ worktree boot falls back to the committed test cartridges.
   naming the kind, the tick and the place, on a stick held while the body goes nowhere or a step out of its path's
   places ([the plan](../../../../docs/plans/benchmark.md#the-route-is-places-played-by-an-authored-seat-program-stage-4)).
   Run a lab's own routes (`labs/climbing.puck`'s `climb-wall` and `climb-net`, `labs/tree.puck`'s `tree-walk`), for
-  example `puck benchmark --headless --world worlds/debug/labs/tree.puck --route tree-walk`; the debug world's `debug`
-  and `seams` routes (`worlds/debug/benchmark-route.puck`) are held.
+  example `puck benchmark --headless --world worlds/debug/labs/tree.puck --route tree-walk`; the old debug world's `debug`
+  and `seams` routes are prior art in `experimental/debug-world/benchmark-route.puck`.
 - **A device profile is data, selected by adapter.** A world's `render.devices` rows (the standard's, in
   `worlds/standard/quality.puck`) each name a device's quality tier, an optional `table` of its own in place of that
   tier's preset (`WorldDeviceProfile.TableIn`), and memory bars. A windowed or offscreen boot selects the row whose
@@ -262,22 +263,23 @@ worktree boot falls back to the committed test cartridges.
   only by naming its invariant (AGENTS.md lifts test requirements for the
   refactoring campaign); a feature is shown by running it
   ([decision](../../../../docs/decisions/engine-design.md#the-debug-world-is-the-engines-instrument)).
-  `puck sweep` and `puck benchmark` boot `worlds/debug` unless `--world` names
-  another, and `--world` alone is not enough: the default sweep plan,
-  `worlds/debug/sweep.json`, runs every `worlds/debug/*-tests.puck` (held
-  fixtures among them) and tours `debug.go` stops only the debug world defines,
-  so a sweep of a gallery root or a lab also takes a `--plan` written for that
-  world, or `--no-scenarios` with only the tools and stops it defines.
-  `puck benchmark` without `--route` plays the held standing set (the debug
-  route, the moon trip), and no gallery root carries a route, so it takes a
-  lab's `--world` and one of that lab's routes. `puck sweep` reads the tools, reports, budgets and counters on a headless
+  `puck sweep` boots `worlds/debug` unless `--world` names another, and
+  `--world` alone is not enough: the default sweep plan, `worlds/debug/sweep.json`,
+  drives the fresh debug world's gallery tools, tours its `debug.go` stops and runs
+  the gallery's and the labs' `*-tests.puck`, so a sweep of another root or a lab also
+  takes a `--plan` written for that world, or `--no-scenarios` with only the tools
+  and stops it defines.
+  `puck benchmark` without `--route` plays the standing set, and a world
+  that authors none of its routes takes its own `--route` (the gallery's are in
+  `worlds/gallery/route.puck`, a lab's in the lab). `puck sweep` reads the tools, reports, budgets and counters on a headless
   World (booted with `--paused` before its first tick and held between calls,
   so its ticks repeat), `--tour` (or `--attach <world>`) the rendered signals
   and the capture tour (each still pinned to a named tick, lockstep on,
   framing and reseeding pinned beside the motion with `world.at`, and every
   eventual answer checked), and a new signal or tour stop is a row of
-  `worlds/debug/sweep.json`. The walkthrough is route stops: a stop's `route`
-  plays a `test` block of the held `worlds/debug/walkthrough-tests.puck` (seat 1's
+  the plan (`worlds/debug/sweep.json` for the fresh debug world). A walkthrough is route stops: a stop's `route`
+  plays a `test` block of a world's `*-tests.puck` (the old debug world's walkthrough,
+  prior art in `experimental/debug-world/walkthrough-tests.puck`; seat 1's
   controller program, in first person, from a spawn point to an arrival box)
   and its `captures` take a still at each exhibit beside its plaque and its
   prototype's mesh audit; `puck test --reproduce` plays the same block headless

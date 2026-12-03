@@ -9,8 +9,8 @@ world cannot show: a replay that must reproduce, an exact fixed-point or timing
 result, a refusal and its control, or a rule edge case only a constructed
 position reaches. A feature is shown by running it, and in the debug world by a
 [sweep](../reference/cli.md#puck-sweepthe-debug-worlds-sweep) signal. A test
-world that reads no machine stops its machines (the debug world's fixtures
-import `stopped-machines`), since emulating them is most of a tick's cost.
+world that reads no machine stops its machines (`worlds/gallery/gallery-tests.puck` sets
+`running: false` on each of the gallery's), since emulating them is most of a tick's cost.
 
 ```puck
 schema: "puck.world.definition.v1"
@@ -31,20 +31,22 @@ test "the watchdog records the tick a body is first under the floor" {
 }
 ```
 
-This is `worlds/debug/addons-tests.puck`: a file that imports the debug world's
-basis, then one `test` block. The `when` block poses body 0 under the floor and
+This is the old debug world's `addons-tests.puck` (prior art in
+`experimental/debug-world/addons-tests.puck`, whose basis `debug` is that world's; a live
+test names its own, as `worlds/gallery/gallery-tests.puck` names `gallery`): a file that imports
+a basis, then one `test` block. The `when` block poses body 0 under the floor and
 runs ten ticks; each `expect` line must hold at the end. A `when` block may
 repeat its steps: `for item in <array> { … }` substitutes each element for
 `{item}` in the lines it holds, and `repeat <count> { … }` runs them a whole number of times,
 its count read with any enclosing `for`'s name bound, so a controller program
 holds a stick for a different number of ticks on each pass
-(`worlds/debug/walkthrough-tests.puck`). A `given` or an `expect` block takes a `for` too: `for i in
+(the old debug world's walkthrough, prior art in `experimental/debug-world/walkthrough-tests.puck`). A `given` or an `expect` block takes a `for` too: `for i in
 range(0, 12) { lakeAt[i] > 0.399 }` is twelve expectations, each verdict naming the element it ran for.
 A `test` may also stand inside a `template`, which a document calls once its module is imported, so
 two worlds that run one scenario share one set of claims (`worlds/debug/water-arc-claims.puck`). Run it:
 
 ```bash
-puck test worlds/debug/addons-tests.puck
+puck test <the test world>
 ```
 
 Independent test worlds run with at most two concurrent workers by default, and
@@ -239,8 +241,8 @@ body that may not be there yet:
 A step after the crossing lands in whichever world the seat is in, so a pose in the
 sibling's coordinates stands a body that never left far from any door. A claim that
 she left and came home needs a witness only where the booted world must tell her
-return from the pose she took beforehand: `worlds/debug/wonderland-tests.puck`
-latches `away`, a rule gated on a register she always holds above zero (an absent
+return from the pose she took beforehand: the old debug world's
+`experimental/debug-world/wonderland-tests.puck` (prior art) latches `away`, a rule gated on a register she always holds above zero (an absent
 body reads `0`), for its `homeSmall` rule.
 
 ## The three blocks

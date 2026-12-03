@@ -8,12 +8,12 @@ meets by surprise. [The skill](../SKILL.md) routes here.
 - Inhabitants are numbered from the top of `bodies.capacity` down, the first
   inhabited placement highest (`game-station-deck.puck`'s deck, `shapes.puck`'s `cardBodies`). A rule row keyed
   by body number keeps its keys across a count change only when its placements
-  come last, just above the seats' reserve (`worlds/debug/pond.puck`).
+  come last, just above the seats' reserve (the prior-art `experimental/debug-world/pond.puck`).
 - A destination whose frames show another world through a session source boots
   and ticks that world beside it: booting `garden.puck` alone runs the debug
   world too, so a garden boot is held unless it drops those frames, as a
   scenario or measurement that reads none of it does
-  (`worlds/debug/garden-tests.puck`).
+  (the prior-art `experimental/debug-world/garden-tests.puck`).
 - The debug world uses the analytic contact provider (`collision.requirements`
   empty). Which primitive collides how (rounded and chamfered boxes,
   superellipsoids, rims and their inward-error bound, oriented bounds) is the

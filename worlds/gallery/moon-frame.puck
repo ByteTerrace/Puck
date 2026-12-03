@@ -94,7 +94,7 @@ let sunOutpost = map(
 let sunSystemCentre = map(sunOutpost, axis => 0 - axis)
 
 // The seam over the moon into the sun's world: a level plane `sunSeamHeight` metres above the moon's centre, clear of
-// the moon's reach and of the moon trip's crossing (moon-route.puck flies 300 m over the reach), that wide and deep.
+// the moon's reach and of the moon trip's crossing (the old debug world's moon route, prior art in experimental/debug-world/moon-route.puck, flies 300 m over the reach), that wide and deep.
 // Under it a body is the moon's, over it the sun's, so a ship climbing away from the moon flies on toward the star.
 // The span keeps the plane clear of the star's own path, which no seam may hand on. `moonInSun` is the moon's centre
 // in the sun's coordinates: a point at `p` in the moon's world stands at `p + moonInSun` in the sun's.

@@ -66,8 +66,9 @@ recording and more detailed launch options.
 
 ## Make a first content change
 
-The debug world's `desktop` view graph (package `source.capture`, declared in
-`worlds/debug/desktop.puck`) is a focused editing task. With the world running,
+A world's view graph is a focused editing task; the old debug world's `desktop`
+graph (package `source.capture`, prior art in `experimental/debug-world/desktop.puck`)
+is the model, and no live world declares one yet. With a world that does running,
 the `pipeline.*` console verbs address that row by name: `pipeline.set desktop
 <pass> <json>` previews parameter overrides for one pass, and `pipeline.commit`
 makes the preview authored. The [shader pipelines guide](reference/shaders.md#shader-pipelines-and-live-development)

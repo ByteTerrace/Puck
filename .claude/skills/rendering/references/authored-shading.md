@@ -447,7 +447,7 @@ compilation can check both backend formats. `SdfShadeDispatchTests` checks padde
 group coverage and work bounds. GPU comparisons use non-lockstep settled stills
 in one process, the tick paused (`world.rate pause`), the exposure pinned to an
 explicit EV and the camera fixed (`view.override camera look`), on Direct3D 12
-and Vulkan, with the debug sweep's still tolerance (`worlds/debug/sweep.json`:
+and Vulkan, with the old debug sweep's still tolerance (prior art, `experimental/debug-world/sweep.json`:
 a channel more than 16 levels apart, amber past 2 % of pixels). Fresh lockstep
 processes do not repeat. A large world's stills drift between captures even
 paused (two back-to-back captures of one mode differ in a fraction of a percent

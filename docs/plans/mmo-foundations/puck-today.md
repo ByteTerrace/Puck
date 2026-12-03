@@ -1093,8 +1093,8 @@ Code and documents opened at this tree:
 `src/Puck.World/` (`Program.cs`, `IdentityCommandModule.cs`,
 `WorldOwnedWorldRegistration.cs`, `WorldConnectionAuthentication.cs`,
 `WorldBootComposition.cs`), `src/Puck.Azure.Resources/main.bicepparam`,
-`worlds/debug/debug.puck`, `worlds/debug/garden.puck`,
-`worlds/debug/night.puck`, `worlds/standard/companions.puck`, and the history
+`worlds/debug/debug.puck`, `experimental/debug-world/garden.puck`,
+`experimental/debug-world/night.puck` (prior art), `worlds/standard/companions.puck`, and the history
 of companion-v1 (a lane branch since deleted from the remote) against the integration branch of that time (since landed and deleted).
 
 ---

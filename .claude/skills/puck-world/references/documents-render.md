@@ -102,7 +102,7 @@ elevations, the ink band) are judged by `JudgeAscending` over every phase of
 their one clock, between keys as well as at them. A view clock (a `timeline.clocks`
 row with a `view`, `WorldClockView`) reads how far the frame's first view
 stands from a point, along an axis or in any direction, clamped at the span's
-end, so a look keys on the viewer's height (`worlds/debug/launch.puck`'s
+end, so a look keys on the viewer's height (the prior-art `experimental/debug-world/launch.puck`'s
 `altitude`); the presenter writes `WorldStateMirror.ViewPoint` before it
 resolves the environment, and a rate may not key on it. A scalar's key may hold
 keys of its own on another clock (`BindableScalar`, `IWorldKeyTrack.NestedAt`),

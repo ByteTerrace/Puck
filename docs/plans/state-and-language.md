@@ -150,7 +150,7 @@ distinct instantiation. What remains:
   position and facts as a rule does (`bodyPosition(body, 0, x)`,
   `fact(body, 0, Grounded)`), which is how
   [the walkthrough](walkthrough.md)'s routes state arrival
-  (`worlds/debug/walkthrough-tests.puck`). What is missing is the shorter
+  (the prior-art `experimental/debug-world/walkthrough-tests.puck`). What is missing is the shorter
   spelling over them (a step that says "at this stop" or "walk to" in place of
   six comparisons), a surface gap and not an engine one.
 - The browser host cannot run a leg (no command ingress, no acting principal,
@@ -443,7 +443,7 @@ a `compareValue` over an expression evaluating both arms, where `when level < 3`
 lowers to `compareState`, so the rule program and its price change with the
 spelling. Together they block one shared
 seat-input template across Go, Alchemy, Reversi, the card table, the granaries
-and chess (`worlds/debug/go.puck` around `:1153` and its siblings).
+and chess (the prior-art `experimental/debug-world/go.puck` and its siblings).
 
 - Folding is a defect, not a design: an expression whose operands are all
   compile-time constants folds before lowering, a ternary on a constant

@@ -33,12 +33,12 @@ end freezes the whole transform; a refused stamp rewinds the whole firing.
 
 ## Tick-exact debug capture
 
-While the gallery ruling stands, use the manual steps below, which run on any
-World: `puck motion` boots the debug world (`worlds/debug` by default, and its
-`motion` layout is `studio.puck`'s, which only `debug.puck` imports), so it waits
-with it. Once the ruling lifts, start with `puck motion`.
+While no live world carries a `motion` layout and an avatar studio (the old debug
+world's are prior art in `experimental/debug-world/studio.puck`), use the manual
+steps below, which run on any World. Once a world authors them, start with `puck motion`.
 It is this procedure as one command: it boots a
-World of its own, runs the scenarios of `worlds/debug/motion.scenarios.json`
+World of its own, runs the scenarios of a `--scenarios` manifest (the prior-art
+`experimental/debug-world/motion.scenarios.json` is the model)
 (walk, run, stops, turns, jumps, flight, suited and out of the suit) on exact
 ticks and writes the stills, labelled contact sheets and a manifest of tick,
 capture hash and pose hash per still; `--reproduce` runs it twice and compares
@@ -126,7 +126,7 @@ call instead.
 4. Each settled still holds the World at its tick until a frame of that tick
    serves it, and stderr carries `[still] <path> tick=<T> hash=<capture hash>
    pose=<pose hash> shown=<T>`; `slots` adds `<stem>-<camera>.png` per slot of
-   the active layout (`studio.puck`'s `motion` layout: four cameras riding body
+   the active layout (a `motion` layout such as the prior-art `experimental/debug-world/studio.puck`'s: four cameras riding body
    0). `puck_capture_frame` with `tick: <T>` is the same still as an MCP image,
    its output carrying the same stamp.
 

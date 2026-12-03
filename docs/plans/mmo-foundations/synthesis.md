@@ -1750,7 +1750,7 @@ became of them.
   refusal between them; the 4b check uses a second package, and the hub plan's
   own H9 check, which expects that refusal between the two, is inconsistent
   with its H9 text and is recorded under **Found**. Accepted: neither
-  `worlds/debug/night.puck` nor `worlds/debug/garden.puck` authors a `rules`
+  `experimental/debug-world/night.puck` nor `experimental/debug-world/garden.puck` (prior art) authors a `rules`
   or `state` block (`grep -c` returns 0 for both) **[opened]**, so "author
   first: nothing" was false in three rows. Rejected: "launders unverified
   foreign writes into the home document under 4f before 4d". Step 5 is in

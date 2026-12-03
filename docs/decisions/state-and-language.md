@@ -1108,9 +1108,9 @@ members in the same order (rule 4).
 
 **Evidence.** `world.budget.rules` and `world.budget.rules --spent` on a headless
 debug world price and count each rule over a set as one line;
-`worlds/debug/moon-door-tests.puck` (the doors and the beacon switch),
-`worlds/debug/gallery-tests.puck` (the lift's car buttons) and
-`worlds/debug/suit-tests.puck` (a second seat's toggle) pass and reproduce.
+the old debug world's `experimental/debug-world/moon-door-tests.puck` (the doors and the beacon switch, prior art),
+`worlds/gallery/gallery-tests.puck` (the lift's car buttons) and
+`experimental/debug-world/suit-tests.puck` (a second seat's toggle, prior art) passed and reproduced.
 
 **Enforcement.** A sweep's set is collected through one door per kind
 (`RuleEvaluator.EachKeys` in place, `RuleEvaluator.CollectSweptBodies` on the due
