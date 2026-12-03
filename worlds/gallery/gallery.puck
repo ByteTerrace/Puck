@@ -29,5 +29,11 @@ metadata {
   description: "The gallery and its exhibits, every floor stood."
 }
 
-galleryStand(frame: galleryFrame, floors: galleryFloorsAll, seats: seatPopulation, players: galleryPlayers, home: "building/")
+galleryStand(
+  frame: galleryFrame,
+  floors: galleryFloorsAll,
+  seats: gallerySeats,
+  players: galleryPlayers,
+  home: "building/"
+)
 galleryWorldChoices(frame: galleryFrame, floors: galleryFloorsAll)

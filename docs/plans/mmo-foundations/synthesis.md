@@ -744,8 +744,8 @@ and (the output hub's `Redact`):
         var observerPosition = Vector3.Zero;
 ```
 
-(Argon 3 and 12). The deployed debug world authors `Replica` for `*`
-**[opened]** (`worlds/debug/debug.puck:82-83`), deliberately, so a returning
+(Argon 3 and 12). The prior-art debug world authored `Replica` for `*`
+**[opened]** (`experimental/debug-world/debug.puck`), deliberately, so a returning
 traveller's windows observe it whole; that row is the A14 footgun and belongs
 on the checklist of any world that admits strangers.
 
@@ -1109,8 +1109,8 @@ vouching, both the settlement domain's grants
 One prerequisite for any check that seats a remote player in a spawned place
 (the garden, a table room) is unbuilt today: a network peer can address only
 the boot instance, and the debug world's admission rows are `FederatedAuthority`
-only (`mode: FederatedAuthority` at `worlds/debug/debug.puck:96`,
-`worlds/debug/garden.puck:50` and `worlds/debug/night.puck:44`), which the
+only (`mode: FederatedAuthority` in prior-art `experimental/debug-world/debug.puck`,
+`experimental/debug-world/garden.puck` and `experimental/debug-world/night.puck`), which the
 admission door refuses for a direct peer join; the routing comment reads
 **[opened]** (`src/Puck.World/WorldInstanceCommandModule.cs:30-31`):
 

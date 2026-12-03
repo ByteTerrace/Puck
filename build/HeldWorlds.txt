@@ -2,6 +2,5 @@
 # line. `puck compile --validate` refuses a root whose references reach a listed document, directly or through the
 # documents it reaches, and names the reference and the chain that reaches it; a listed document validated as the root
 # itself is not refused. An entry is removed when the ruling that holds it is lifted.
-# The debug world, while the gallery is the focus and the debug world is not validated (AGENTS.md, "Puck's purpose"):
-# no gallery root, lab or world based on them reaches it.
-worlds/debug/debug.puck
+# No world is currently held: the old debug world moved to `experimental/debug-world/`, and the fresh
+# `worlds/debug/debug.puck` is validated like the gallery and the labs.

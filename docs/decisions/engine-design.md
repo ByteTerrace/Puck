@@ -201,15 +201,16 @@ express.
 
 ## One live world while the campaign runs
 
-While the current engine campaign is in progress, the debug world
-([`debug.puck`](../../worlds/debug/debug.puck)) is the only
-live world, booted with `--world worlds/debug`; the World refuses a boot with no
-`--world`, because the engine has no default world. Its own
-dependencies stay live with it: the Moth avatar it takes as its basis, the
-quality presets that avatar imports, the skies it imports, the garden and the
-night field its painting wing opens onto ([`garden.puck`](../../worlds/debug/garden.puck),
-[`night.puck`](../../worlds/debug/night.puck)), and the shipped
-fonts, schemas and audio assets live code reads.
+While the current engine campaign is in progress, the fresh debug world
+([`debug.puck`](../../worlds/debug/debug.puck)), the gallery roots
+(`worlds/gallery/`), the official world (`worlds/official/official.puck`) and
+the labs (`worlds/debug/labs/`) are the live worlds; the World refuses a boot
+with no `--world`, because the engine has no default world. The prior-art debug
+world and its painting-wing destinations ([`garden.puck`](../../experimental/debug-world/garden.puck),
+[`night.puck`](../../experimental/debug-world/night.puck)) moved into
+`experimental/debug-world/`, while the shared packages (`worlds/standard/`,
+`worlds/gallery/`, `worlds/games/`) and the shipped fonts, schemas and audio
+assets live code reads stay live.
 
 Every other world is quarantined in [`experimental/`](../../experimental/README.md),
 each file at its repository path under that directory: the other shipped worlds

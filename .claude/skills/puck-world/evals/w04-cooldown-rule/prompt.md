@@ -1,5 +1,5 @@
 ---
-description: "A cooldown deadline rule authored in a world package: the mutation kind it lowers to and how the lead boots it (documents-rules.md), never a quarantined world and never the held debug world."
+description: "A cooldown deadline rule authored in a world package: the mutation kind it lowers to and how the lead boots it (documents-rules.md), never a quarantined world under experimental/."
 max_turns: 8
 allowed_tools: [Read, Glob, Grep, Skill]
 tags: [regression]

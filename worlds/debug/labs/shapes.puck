@@ -66,9 +66,9 @@ commands: concat(
 )
 
 bodies {
-  capacity: (seatPopulation + visitorPopulation)
-  localSeats: seatPopulation
-  networkPlayers: visitorPopulation
+  capacity: 12
+  localSeats: 4
+  networkPlayers: 8
   seatSpawns [hero]
 }
 

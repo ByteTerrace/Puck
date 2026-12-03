@@ -18,8 +18,8 @@ namespace Puck.Cli.Tests;
 public sealed class McpInteropTests {
     // Bounds a wait on the child process; it measures nothing.
     private static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(seconds: 30);
-    // The world every law boots, repository-relative: the gallery root, never the quarantined debug world.
-    private const string GalleryRoot = "worlds/debug/gallery-root.puck";
+    // The world every law boots, repository-relative: the gallery root.
+    private const string GalleryRoot = "worlds/gallery/gallery.puck";
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
     private static string Cli => CliPaths.Tool;
@@ -586,7 +586,7 @@ public sealed class McpInteropTests {
             target: worlds
         );
 
-        return Path.Combine(path1: worlds, path2: "debug", path3: "gallery-root.puck");
+        return Path.Combine(path1: worlds, path2: "gallery", path3: "gallery.puck");
     }
     // Appends one placement of its own one-metre cube to the staged source, so a World booted from it, or reloading it,
     // counts one placement more than the source as copied.

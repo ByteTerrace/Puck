@@ -52,8 +52,8 @@ Not ported again:
 | `Assets/probes/tracks/brio-head.probe-track.json` | `probe-beacon.puck`, `probes/beacon.probe-track.json` (the brio-head track is lane 14) |
 | The `captures` stations and the `parity` layout | `sweep.json` and `puck sweep` |
 | Sky, atmosphere and indirect-light canaries | `skies.puck`, the `gi-corner` room, `quality.puck` |
-| The island's garden district: flocks, a stalker, wall crawling, rumour | the garden's pond plot (`pond.puck`, [garden.md](../../worlds/debug/garden.md)), `garden-crowd.puck` at 128 creatures, the standard's `crawlHold` |
-| `moth-courtyard.puck`'s meadow and foliage | [the meadow](../../worlds/debug/meadow.md) (`meadow.puck`), the standard's `foliage.puck` |
+| The island's garden district: flocks, a stalker, wall crawling, rumour | the garden's pond plot (`pond.puck`, [garden.md](../../experimental/debug-world/garden.md)), `garden-crowd.puck` at 128 creatures, the standard's `crawlHold` |
+| `moth-courtyard.puck`'s meadow and foliage | [the meadow](../../experimental/debug-world/meadow.md) (`meadow.puck`), the standard's `foliage.puck` |
 | `modules/dive.puck`'s pool as a medium lattice; the `flow-conservation-live` and `lattice-draw-fill` canaries' flow across basins | `worlds/debug/water.puck` and the standard's `hydrology`: the pool is a medium a body swims in, and the chain from glacier to aquifer is a conserved flow on a lattice ([the water plan](water.md) holds what its look still owes) |
 
 ## Lanes, in order
@@ -90,8 +90,8 @@ identity fact.
 
 ### 1. Authored render passes
 
-The debug world mounts one graph instance, the engine's `source.capture`
-package (`worlds/debug/desktop.puck:30`), and ships no HLSL. The pipeline
+The prior-art debug world mounts one graph instance, the engine's `source.capture`
+package (`experimental/debug-world/desktop.puck`), and ships no HLSL. The pipeline
 subsystem (`views.graphs`, shader packages, `world.shaders.reload`) is the one
 a 30-second edit-to-running ruling most depends on.
 
@@ -130,7 +130,7 @@ debug world itself still boots one seat and has no `embeds` row.
 
 | Feature | Source | Support | Place and why | Size |
 |---|---|---|---|---|
-| Two local seats and a `split` layout | `puck.world.json` `bodies.localSeats: 2`, `views` layout `split`; canary `split-seats`; `worlds/debug/suit-tests.puck:29` already runs two | wire; cost in the entity table and the per-seat rules (the Moth avatar's per-body rules, `worlds/gallery/avatars/moth/moth.puck`) | `debug.puck`'s capacity; the prerequisite for the rest of this lane and for poker and Hearts in lane 12 | medium |
+| Two local seats and a `split` layout | `puck.world.json` `bodies.localSeats: 2`, `views` layout `split`; canary `split-seats`; prior-art `experimental/debug-world/suit-tests.puck` already ran two | wire; cost in the entity table and the per-seat rules (the Moth avatar's per-body rules, `worlds/gallery/avatars/moth/moth.puck`) | `debug.puck`'s capacity; the prerequisite for the rest of this lane and for poker and Hearts in lane 12 | medium |
 | Lineup: hidden busts, yes-or-no questions, a computer that asks the best splitting question | `experimental/worlds/parlor/lineup.puck`, `parlor.basis.puck`; canary `lineup`; games tests `LineupLawTests`, `LineupDealLawTests` | wire (seat-scoped `visibility`, a `deal` facet) | A board game room table | medium |
 | Hidden ranks: concealed armies, per-side knowledge boards, a reveal by widening the readers | `games/hiddenranks.puck`; `experimental/tests/Puck.World.Fixtures/minimal-hiddenranks-host.puck` | wire (`visibility`, `readersFrom`, `knowledge` boards, `removeStateCell`) | A board game room table | medium |
 | Word spy: a key card only the spymasters read, an aim computed in a vector space | `games/wordspy.puck`, `games/wordspy.embeddings.json` | wire (`Puck.Embeddings`, `embeds(...)`, `puck embed`; the fixture generator has no semantics, so clues are reproducible rather than apt) | The only embeddings consumer; four roles, so addon or computer seats | large |

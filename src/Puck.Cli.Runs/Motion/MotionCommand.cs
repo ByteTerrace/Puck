@@ -11,8 +11,6 @@ namespace Puck.Cli.Motion;
 /// in fresh Worlds and requires matching pose and capture hashes and pixels within the parked per-render residue.
 /// </summary>
 public static partial class MotionCommand {
-    /// <summary>The scenario file the verb runs when <c>--scenarios</c> names none, repository-relative.</summary>
-    public const string DefaultScenarios = "worlds/debug/motion.scenarios.json";
     /// <summary>The world the verb boots when <c>--world</c> names none, repository-relative.</summary>
     public const string DefaultWorld = "worlds/debug";
 
@@ -23,8 +21,11 @@ public static partial class MotionCommand {
         if (!CliPaths.TryGetRepositoryRoot(repositoryRoot: out var repositoryRoot)) {
             return CliExit.Refused;
         }
+        if (string.IsNullOrWhiteSpace(value: scenariosPath)) {
+            return CliExit.Refuse(verb: Verb, what: "--scenarios", why: "pass --scenarios <file> to name a puck.motion.scenarios.v1 scenario file");
+        }
 
-        var scenarioFile = Path.GetFullPath(path: (scenariosPath ?? Path.Combine(path1: repositoryRoot, path2: DefaultScenarios)));
+        var scenarioFile = Path.GetFullPath(path: scenariosPath);
 
         if (!File.Exists(path: scenarioFile)) {
             return CliExit.Refuse(verb: Verb, what: "the scenario file", why: $"{CliPaths.ToDisplay(fullPath: scenarioFile)} does not exist");
@@ -92,7 +93,7 @@ public static partial class MotionCommand {
     public static Command Create() {
         var routeOption = new Option<string>(name: "--route") { Description = "Run a generic authored no-capture route twice through its canonical authority tape, checking per-tick presentation equivalence before reporting controlled tick throughput. This is not the normal realtime frame bar." };
         var againstOption = new Option<string>(name: "--against-world-artifact") { Description = "The second route replay's World entry assembly; the first artifact again (A/A) when omitted. Both must implement the same route protocol." };
-        var scenariosOption = new Option<string>(name: "--scenarios") { Description = $"The scenario file; {DefaultScenarios} when omitted." };
+        var scenariosOption = new Option<string>(name: "--scenarios") { Description = "The puck.motion.scenarios.v1 scenario file to run (required unless --route is given)." };
         var scenarioOption = new Option<string[]>(name: "--scenario") { AllowMultipleArgumentsPerToken = true, Description = "Run only the named scenario (repeat or list several); every scenario of the file when omitted." };
         var listOption = new Option<bool>(name: "--list") { Description = "Print each selected scenario's name, form, stills and note, and boot nothing." };
         var reproduceOption = new Option<bool>(name: "--reproduce") { Description = $"Run everything twice in fresh Worlds; exits 1 for unequal pose or capture hashes, missing camera images, or pixels beyond {MotionReport.MaximumResiduePixels} changed pixels per still and {MotionReport.MaximumResidueLevel} channel level." };
@@ -118,9 +119,8 @@ public static partial class MotionCommand {
             lease first, and never run it beside another GPU job.
 
             A scenario is a start pose and form (suited or pilot), tick-pinned console lines (body.fly,
-            body.press, player.signal, a suit press) and the ticks to capture. {DefaultScenarios} holds the
-            default set (walk, run, turn, jump, suited and pilot, flight); add one by editing it. Its format
-            is documented in docs/reference/cli.md.
+            body.press, player.signal, a suit press) and the ticks to capture. Pass --scenarios <file> to select a
+            scenario file; its format is documented in docs/reference/cli.md.
 
             For each scenario the output directory holds <name>/raw (one PNG per camera per still), <name>/sheet.png
             (every camera, frames left to right, each cell labelled with its camera, tick offset and absolute tick),

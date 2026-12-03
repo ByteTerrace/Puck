@@ -186,14 +186,15 @@ resolver; `MicroRoms` and `OracleProbes` author only their probe programs.
 ## Read a hosted machine
 
 A hosted-machine check boots a World, so it is the lead's: a lane files it as a
-verification request. It runs headless with `--devices none` on a gallery root,
-whose rental and toybox stations host the bricks and the Deck, never on the
-debug world (AGENTS.md).
+verification request. It runs headless with `--devices none` on a gallery root
+or the fresh debug world (`worlds/debug/debug.puck`), whose rental and toybox
+stations host the bricks and the Deck, never on `experimental/debug-world/`
+(AGENTS.md).
 
-The [machine debugger](../../../worlds/debug/addons.md#machine-debugger) addon
-and its `machine-debugger-tests.puck` scenarios are mounted only by the debug
-world (the scenarios declare `basis: "debug"`), so they wait until a gallery root
-or a lab mounts them. In such a world: set its screen, body and hardware RAM
+The [machine debugger](../../../experimental/debug-world/addons.md#machine-debugger) addon
+and its `machine-debugger-tests.puck` scenarios moved with the old debug world
+into `experimental/debug-world/`, so they wait as reference until a gallery root,
+the fresh debug world or a lab mounts them. In such a world: set its screen, body and hardware RAM
 range while run is zero, pose the driver beside the screen from the host, then
 set run=1. It uses ordinary engagement and player input folding, checks native
 progress, compares neutral/held RAM, restores a checkpoint, compares two program
