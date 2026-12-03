@@ -101,17 +101,7 @@ internal static partial class Fixtures {
         var catalog = server.Population.InputCatalog;
 
         if (!server.Input.TryGet(input: out var owner, principal: actor)) {
-            var profile = new List<WorldInputSource>();
-
-            for (var index = 0; (index < catalog.Channels.Length); index++) {
-                var channel = catalog.Channels[index];
-
-                if (channel.Shape == ChannelShape.Text) { continue; }
-                profile.Add(item: new(((ushort)index), ((ushort)index),
-                    ((channel.Shape == ChannelShape.Relative) ? WorldInputContributionKind.Relative : WorldInputContributionKind.Level),
-                    ("$test:" + channel.Name)));
-            }
-            var command = new WorldCommand.AdmitInput(actor, body, profile);
+            var command = new WorldCommand.AdmitInput(actor, body, InputProfile(server: server));
 
             if (link is null) { server.ApplyCommand(command); } else { link.SubmitCommand(command: command); }
             Assert.True(condition: server.Input.TryGet(input: out owner, principal: actor), userMessage: "test input profile was refused");
@@ -141,6 +131,24 @@ internal static partial class Fixtures {
             _ = producer.ObserveSnapshot(source.Source.Handle, raw, tick, ref fixture.Activation);
         }
         return new(tick, body, image, actor, producer.Publish(tick, image.SourceRay));
+    }
+    /// <summary>The input profile <see cref="Input"/> admits for an owner it has not seen: one source for each
+    /// non-text channel of the world's catalog, as a client's seat compiles its bindings.</summary>
+    /// <param name="server">The running server.</param>
+    /// <returns>The profile's sources.</returns>
+    public static List<WorldInputSource> InputProfile(WorldServer server) {
+        var catalog = server.Population.InputCatalog;
+        var profile = new List<WorldInputSource>();
+
+        for (var index = 0; (index < catalog.Channels.Length); index++) {
+            var channel = catalog.Channels[index];
+
+            if (channel.Shape == ChannelShape.Text) { continue; }
+            profile.Add(item: new(((ushort)index), ((ushort)index),
+                ((channel.Shape == ChannelShape.Relative) ? WorldInputContributionKind.Relative : WorldInputContributionKind.Level),
+                ("$test:" + channel.Name)));
+        }
+        return profile;
     }
     /// <summary>Writes one body's <see cref="BodyScaleRegister"/> register directly into its arena lane; the next
     /// simulation step resyncs the body's live scale from it.</summary>
