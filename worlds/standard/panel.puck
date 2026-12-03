@@ -66,11 +66,11 @@ let panelRowPitch = ((panelList.y1 - panelList.y0) / panelRows)
 let panelListEm = 0.03
 
 // The glass's outward normal and up, facing +Z.
-let panelNormal = [0, sine((panelTilt * 0.017453293)), cosine((panelTilt * 0.017453293))]
-let panelUp = [0, cosine((panelTilt * 0.017453293)), (0 - sine((panelTilt * 0.017453293)))]
+let panelNormal = [0, sine((panelTilt * pi / 180)), cosine((panelTilt * pi / 180))]
+let panelUp = [0, cosine((panelTilt * pi / 180)), (0 - sine((panelTilt * pi / 180)))]
 
 // How many pages a panel's list takes.
-function panelPages(panel) = floor((((length(panel.entries) + panelRows) - 1) / panelRows))
+function panelPages(panel) = ceiling(length(panel.entries) / panelRows)
 // A point given facing +Z (x to the right of a player before the thing, y up, z toward that player), in the parent frame
 // and in the world of any row standing at `[x, y, z]` turned `yaw` in the frame `site` (a panel, a portal): a creation
 // faces its front (-Z), so the row's yaw turns a facing-+Z point a half turn more.
@@ -114,11 +114,7 @@ function panelPageEntries(panel, page) = filter(
   map(panel.entries, (entry, i) => { index: i, title: entry.title }),
   entry => ((entry.index >= (page * panelRows)) and (entry.index < ((page + 1) * panelRows)))
 )
-function panelLines(panel, page) = reduce(
-  panelPageEntries(panel, page),
-  "",
-  (text, entry) => ((text == "") ? panelLine(panel, entry) : $"{text}\n{panelLine(panel, entry)}")
-)
+function panelLines(panel, page) = join(map(panelPageEntries(panel, page), entry => panelLine(panel, entry)), "\n")
 function panelLine(panel, entry) = $"[color={{state.panelInk.{panel.base + entry.index}}}]{entry.title}[/color]"
 
 // What page `page` of a panel's glass shows: the elbow and bar with the panel's title in its cap, PREV and NEXT down the
@@ -302,28 +298,25 @@ template panelPlacements(panels) {
 }
 
 // A world's panels as one set: each panel with `base`, where its entries start in the run of every panel's entries.
-function panelSet(panels) = map(range(0, length(panels)), n => (panels[n] with {
-  base: reduce(range(0, n), 0, (sum, k) => (sum + length(panels[k].entries)))
-}))
+function panelSet(panels) = let starts = scan(map(panels, panel => length(panel.entries))) in
+map(panels, (panel, n) => (panel with { base: starts[n] }))
 // Every entry of a set, in the set's run.
 function panelRun(panels) = flatMap(panels, panel => panel.entries)
 
 // One cell per panel of `panels`, keyed by its id and seeded from `values` (a value a panel, in `panels`' order), and one
-// Text cell per entry of the set's run, keyed by its place in it and seeded from `values` (a value an entry).
-template panelCells(panels, name, values, kind = "Int") {
-  row {
-    name: name
-    kind: kind
-    capacity: length(panels)
-    cells: map(range(0, length(panels)), index => { key: panels[index].id, value: values[index] })
+// cell per entry of the set's run, keyed by its place in it and seeded from `values` (a value an entry).
+template panelCells(panels, name, values) {
+  table name capacity(auto) {
+    for (panel, index) in panels {
+      [panel.id] = values[index]
+    }
   }
 }
 template panelRunCells(name, values) {
-  row {
-    name: name
-    kind: Text
-    capacity: length(values)
-    cells: map(range(0, length(values)), g => { key: $"{g}", value: values[g] })
+  table name capacity(auto) {
+    for (value, g) in values {
+      [g] = value
+    }
   }
 }
 
@@ -343,32 +336,20 @@ template panelStateRows(panels) {
   panelCells(panels: panels, name: "panelBase", values: map(panels, panel => panel.base))
   panelCells(panels: panels, name: "panelCount", values: map(panels, panel => length(panel.entries)))
   panelCells(panels: panels, name: "panelLast", values: map(panels, panel => (panelPages(panel) - 1)))
-  panelCells(
-    panels: panels,
-    name: "panelTitle",
-    kind: "Text",
-    values: map(panels, panel => panel.entries[panel.choice].title)
-  )
-  panelCells(
-    panels: panels,
-    name: "panelNote",
-    kind: "Text",
-    values: map(panels, panel => panel.entries[panel.choice].note)
-  )
+  panelCells(panels: panels, name: "panelTitle", values: map(panels, panel => panel.entries[panel.choice].title))
+  panelCells(panels: panels, name: "panelNote", values: map(panels, panel => panel.entries[panel.choice].note))
   panelRunCells(
     name: "panelInk",
     values: flatMap(
       panels,
-      panel => map(range(0, length(panel.entries)), i => ((i == panel.choice) ? consoleLook.lit : consoleLook.dim))
+      panel => map(panel.entries, (entry, i) => ((i == panel.choice) ? consoleLook.lit : consoleLook.dim))
     )
   )
   panelRunCells(name: "panelTitles", values: map(panelRun(panels), entry => entry.title))
   panelRunCells(name: "panelNotes", values: map(panelRun(panels), entry => entry.note))
-  row {
-    name: "panelInks"
-    kind: Text
-    capacity: 2
-    cells [{ key: "lit", value: consoleLook.lit }, { key: "dim", value: consoleLook.dim }]
+  table panelInks capacity(auto) {
+    lit = consoleLook.lit
+    dim = consoleLook.dim
   }
 }
 
