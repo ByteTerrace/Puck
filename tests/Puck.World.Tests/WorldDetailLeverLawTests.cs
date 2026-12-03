@@ -8,8 +8,8 @@ using Xunit;
 namespace Puck.World.Tests;
 
 /// <summary>
-/// CONTRACT UNDER TEST: <c>world.detail</c> echoes the live level choice, spells <c>auto</c> and the three levels, refuses
-/// any other word, and submits a choice as the <c>detail</c> session lever carrying its number, without touching the
+/// CONTRACT UNDER TEST: <c>world.detail</c> echoes the live level choice, spells <c>auto</c> and every level of the collapse
+/// chain (0, each mesh's own triangles, to <see cref="SdfMeshCollapse.CellShares"/>' count), refuses any other word, and submits a choice as the <c>detail</c> session lever carrying its number, without touching the
 /// settings itself; the lever the server applies sets the settings.
 /// </summary>
 public sealed class WorldDetailLeverLawTests {
@@ -50,15 +50,28 @@ public sealed class WorldDetailLeverLawTests {
         Assert.Equal(expected: (WorldSessionLevers.Detail, ((double)level)), actual: (lever.Name, lever.A));
         Assert.Equal(expected: SdfMeshDetailLevel.Auto, actual: settings.Detail);
     }
-    [InlineData("world.detail 3")]
-    [InlineData("world.detail 1 2")]
+    [Fact]
+    public void EveryLevelOfTheCollapseChainIsAChoice() {
+        var (registry, _, levers) = Rig();
+        var coarsest = SdfMeshCollapse.CellShares.Length;
+        var result = registry.Submit(line: $"world.detail {coarsest}");
+
+        Assert.False(condition: result.IsError, userMessage: result.Output);
+        Assert.Equal(expected: (WorldSessionLevers.Detail, ((double)(coarsest + 1))), actual: (Assert.Single(collection: levers).Name, levers[0].A));
+    }
+    public static TheoryData<string> Refused => new() {
+        $"world.detail {(SdfMeshCollapse.CellShares.Length + 1)}",
+        "world.detail -1",
+        "world.detail 1 2",
+    };
+    [MemberData(nameof(Refused))]
     [Theory]
     public void AnythingElseIsRefusedNamingTheChoices(string line) {
         var (registry, _, levers) = Rig();
         var result = registry.Submit(line: line);
 
         Assert.True(condition: result.IsError);
-        Assert.Contains(expectedSubstring: "auto|0|1|2|status]", actualString: result.Output);
+        Assert.Contains(expectedSubstring: "auto|<level>|status]", actualString: result.Output);
         Assert.Empty(collection: levers);
     }
 }

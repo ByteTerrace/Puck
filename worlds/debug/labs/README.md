@@ -407,7 +407,7 @@ each row) and `surface-sight` (the sight line's head, facing east along it).
 ### Moth
 
 [moth.puck](moth.puck): where the Moth's look, motion and camera are judged,
-on a grey floor under the held midday. Eight stations stand apart, each course
+on a grey floor under the held midday. Nine stations stand apart, each course
 running north (-Z, the way she faces) from its spawn point, and nothing here
 adds or re-authors an ability: the walk, run, jump, dash, mantle, climb and
 jetpack are her forms' own ([contract.puck](../../gallery/avatars/moth/contract.puck),
@@ -445,7 +445,14 @@ read by the standard player module).
   and bell suits), each with a board of what it grants, before two plain ledges
   1.4 m and 2 m high that tell the forms' mantles apart; the suit press (the
   pad's right trigger with West) or `moth.suit` steps her to the next form
-  where she stands.
+  where she stands;
+- `motion`: the motion studio ([motion-studio.puck](motion-studio.puck)), a
+  walled room west of the slalom with a metric grid lane, height poles, a
+  contact course of steps, ramps and stairs and four cameras that ride her
+  (the `motion` and `motion-course` layouts). `puck motion` runs the scenarios
+  of [moth-motion.scenarios.json](moth-motion.scenarios.json) there
+  ([cli](../../../docs/reference/cli.md#puck-motiontick-pinned-motion-stills-and-contact-sheets)),
+  and `debug.go motion` stands her at the grid lane's start.
 
 `moth.frame <station>` stands her at a station's spawn point and shows it from
 a fixed overview camera, the same every time; `debug.go` hands back the chase

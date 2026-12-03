@@ -12,37 +12,50 @@ using Puck.World.Transpiler.Validation;
 
 namespace Puck.Cli.Analysis;
 
-internal static class PuckSymbolsCommand {
-    public static Command Create(bool declarationsOnly) {
-        var document = new Argument<string>(name: "document") { Description = "The .puck source whose scope supplies the symbol." };
+// The `puck symbol` verb: where a name in a .puck source's scope was declared, and with --uses every authored use of
+// that declaration across the source, its imports and the sources that import it. The C# verbs `puck declarations`
+// and `puck references` answer the same questions of C# code.
+internal static class SymbolCommand {
+    private const string Verb = "symbol";
+
+    public static Command Create() {
+        var document = new Argument<string>(name: "source") { Description = "The .puck source whose scope supplies the symbol." };
         var name = new Argument<string>(name: "name") { Description = "The exact name, including any import alias." };
-        var root = new Option<string?>(name: "--root") { Description = "Look for importers here. Defaults to the source's checkout or, outside Git, its directory." };
-        var exclude = new Option<string[]>(name: "--not") { Description = "Exclude importer files matching this glob (repeatable)." };
-        var json = new Option<bool>(name: "--json") { Description = "Write one JSON object per location." };
-        var quiet = new Option<bool>(name: "--quiet") { Description = "Report the verdict by exit code alone." };
-        var command = new Command(name: "puck", description: (declarationsOnly
-            ? "Find where a name in a .puck source's scope was declared."
-            : "Find a .puck declaration and its authored uses across imports and importers.")) {
-            document, name, json, quiet,
+        var uses = new Option<bool>(name: "--uses") { Description = "Also list every authored use of the declaration, in the source, its imports and the sources that import it." };
+        var root = new Option<string?>(name: "--root") { Description = "With --uses, look for importers here. Defaults to the source's checkout or, outside Git, its directory." };
+        var exclude = new Option<string[]>(name: "--not") { DefaultValueFactory = static _ => [], Description = "With --uses, exclude importer files matching this glob (repeatable)." };
+        var json = CliOptions.Json(description: "Write one JSON object per location.");
+        var quiet = new Option<bool>(name: "--quiet") { Description = "Print nothing; report the verdict in the exit code alone." };
+        var command = new Command(name: Verb, description: "Find where a name in a .puck source's scope was declared, and with --uses its authored uses.") {
+            document, name, uses, root, exclude, json, quiet,
         };
-        if (!declarationsOnly) {
-            command.Options.Add(item: root);
-            command.Options.Add(item: exclude);
-        }
+
+        CliOptions.Exclusive(command, json, quiet);
+        command.Validators.Add(item: result => {
+            if ((result.GetResult(option: uses) is not { Implicit: false }) && ((result.GetResult(option: root) is { Implicit: false }) || (result.GetResult(option: exclude) is { Implicit: false }))) {
+                result.AddError(errorMessage: "--root and --not choose where importers are searched and require --uses.");
+            }
+        });
+        command.Detail(detail: """
+            Output is `path:line:col decl <kind> <name>` for each declaration the name resolves to in the source's
+            scope, followed with --uses by `path:line:col ref <kind> <name>` for each authored use of it. A name no
+            declaration in scope carries is looked up as a prototype id of a world source.
+
+            Exit codes: 0 found, 1 nothing found, 2 a source that does not parse or resolve its imports.
+            """);
         command.SetAction(action: parse => Execute(
-            declarationsOnly: declarationsOnly,
-            exclude: (declarationsOnly ? [] : (parse.GetValue(option: exclude) ?? [])),
+            withUses: parse.GetValue(option: uses),
+            exclude: parse.GetRequiredValue(option: exclude),
             json: parse.GetValue(option: json),
             name: parse.GetRequiredValue(argument: name),
             path: parse.GetRequiredValue(argument: document),
             quiet: parse.GetValue(option: quiet),
-            root: (declarationsOnly ? null : parse.GetValue(option: root))
+            root: parse.GetValue(option: root)
         ));
         return command;
     }
 
-    private static int Execute(string path, string name, bool declarationsOnly, string? root, string[] exclude, bool json, bool quiet) {
-        var verb = (declarationsOnly ? "declarations puck" : "references puck");
+    private static int Execute(string path, string name, bool withUses, string? root, string[] exclude, bool json, bool quiet) {
         var fullPath = Path.GetFullPath(path: path);
         var definitions = new HashSet<DocumentSymbolSite>();
         var uses = new Dictionary<DocumentSymbolSite, HashSet<DocumentSymbolSite>>();
@@ -54,31 +67,31 @@ internal static class PuckSymbolsCommand {
             var vocabulary = CliVocabularyResolver.Instance.Resolve(source: source);
             var parsed = PuckParser.ParseDocumentWithDiagnostics(source: source, vocabulary: vocabulary);
             if (parsed.Diagnostics.HasErrors || (parsed.Value is not { } document)) {
-                return CliExit.Refuse(verb: verb, what: path, why: Diagnostic.Summarize(diagnostics: parsed.Diagnostics, filePath: path));
+                return CliExit.Refuse(verb: Verb, what: path, why: Diagnostic.Summarize(diagnostics: parsed.Diagnostics, filePath: path));
             }
             var diagnostics = new DiagnosticBag();
             var expanded = ModuleResolver.ImportModules(budget: new(), diagnostics: diagnostics, parsed: out _, rootDoc: document, rootPath: fullPath, sources: PuckSourceTable.Shared, vocabulary: vocabulary);
             if (expanded is null) {
-                return CliExit.Refuse(verb: verb, what: path, why: Diagnostic.Summarize(diagnostics: diagnostics, filePath: path));
+                return CliExit.Refuse(verb: Verb, what: path, why: Diagnostic.Summarize(diagnostics: diagnostics, filePath: path));
             }
 
             var symbols = new DocumentSymbols(document: expanded, path: fullPath, vocabulary: vocabulary);
             definitions.UnionWith(other: symbols.Definitions(name: name).Select(selector: Normalize));
             var prototypes = (definitions.Count == 0) && (vocabulary is WorldDocumentVocabulary);
             if (prototypes) {
-                WorldPrototypeSymbols.Visit(path: fullPath, declare: DefinePrototype, reference: (declarationsOnly ? null : Use), diagnostics: diagnostics);
+                WorldPrototypeSymbols.Visit(path: fullPath, declare: DefinePrototype, reference: (withUses ? Use : null), diagnostics: diagnostics);
                 if (diagnostics.HasErrors) {
-                    return CliExit.Refuse(verb: verb, what: path, why: Diagnostic.Summarize(diagnostics: diagnostics, filePath: path));
+                    return CliExit.Refuse(verb: Verb, what: path, why: Diagnostic.Summarize(diagnostics: diagnostics, filePath: path));
                 }
-            } else if (!declarationsOnly && (definitions.Count > 0)) {
+            } else if (withUses && (definitions.Count > 0)) {
                 symbols.VisitReferences(visit: Use);
             }
 
-            if (!declarationsOnly && (definitions.Count > 0)) {
+            if (withUses && (definitions.Count > 0)) {
                 var directory = Path.GetDirectoryName(path: fullPath)!;
                 var searchRoot = (root ?? RepositoryPaths.FindRootAbove(start: directory) ?? directory);
                 var candidates = FileWalk.Enumerate(
-                    verb: verb, roots: [searchRoot], extension: ".puck", include: [],
+                    verb: Verb, roots: [searchRoot], extension: ".puck", include: [],
                     exclude: [.. exclude.Select(selector: static glob => new CliGlob(glob: glob))]
                 );
                 if (candidates is null) { return CliExit.Refused; }
@@ -104,7 +117,7 @@ internal static class PuckSymbolsCommand {
                 }
             }
         } catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException) {
-            return CliExit.Refuse(verb: verb, what: path, why: error.Message);
+            return CliExit.Refuse(verb: Verb, what: path, why: error.Message);
         }
 
         var records = new List<AnalysisRecord>();

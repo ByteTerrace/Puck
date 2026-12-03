@@ -20,7 +20,7 @@ public sealed class CompileBatchTests {
             var (exit, output) = ConsoleCapture.Run(run: () => CompileCommand.Run(
                 path: path, output: null, strict: false, validate: validate));
             Assert.Equal(actual: exit, expected: 1);
-            Assert.Contains(actualString: output, expectedSubstring: "PUCK030");
+            Assert.Contains(actualString: output, expectedSubstring: Puck.Transpiler.Diagnostics.PuckDiagnosticCodes.UnknownMember);
             Assert.Contains(actualString: output, expectedSubstring: $"'{member}'");
             Assert.False(condition: File.Exists(path: Path.ChangeExtension(extension: ".world.json", path: path)));
         }

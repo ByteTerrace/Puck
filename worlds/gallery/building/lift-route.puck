@@ -8,9 +8,16 @@ function goTo(point, pace, within = 0.5, direct = false) = {
 }
 function press(action, seconds) = { $type: "press", action: action, seconds: seconds }
 
-function liftWalkPoint(car, across, level, along) = galleryAt(galleryFrame, liftPoint(car, [across, galleryFloor[level], along]))
-function liftWalkStep(car, across, level, along, pace = "walk", within = 0.3) =
-  goTo(liftWalkPoint(car, across, level, along), pace, within, true)
+function liftWalkPoint(car, across, level, along) = galleryAt(
+  galleryFrame,
+  liftPoint(car, [across, galleryFloor[level], along])
+)
+function liftWalkStep(car, across, level, along, pace = "walk", within = 0.3) = goTo(
+  liftWalkPoint(car, across, level, along),
+  pace,
+  within,
+  true
+)
 
 // The walker calls the car at its landing plate, boards, presses the floor button from the rail and walks out.
 // At toybox size the threshold is several body lengths, so the walker runs through the door while it is open.

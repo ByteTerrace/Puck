@@ -28,10 +28,10 @@ public sealed partial class SdfCompositionFrameSource {
 
             return owner?.Resolve(identity: local);
         }
-        public string? MaterialName(uint identity, int material) {
-            var owner = Owner(identity: identity, local: out var local);
+        public bool TryWriteMaterialName(uint identity, int material, Span<char> destination, out int written) {
+            written = 0;
 
-            return owner?.MaterialName(identity: local, material: material);
+            return (Owner(identity: identity, local: out var local)?.TryWriteMaterialName(identity: local, material: material, destination: destination, written: out written) == true);
         }
         public string? Name(uint identity) {
             var owner = Owner(identity: identity, local: out var local);

@@ -9,8 +9,8 @@
 //   import "../standard/contexts/swimming"
 //   swimPlay()
 //
-// A world's panels, lamps and rules read `swimming[<body>]`. `seats` sizes the row's seeded cells (bodies 0 to
-// seats - 1); a visitor's body takes a cell when it first swims, up to `capacity`.
+// A world's panels, lamps and rules read `swimming[<body>] ?? 0`: a body's cell is written when the body first meets
+// the water, so the row holds a cell for exactly the bodies players hold that have been wet.
 
 // The swim page as a binding overlay row, for a world that keeps the `swimming` row itself.
 function swimControls(restingPage = "base") = {
@@ -46,14 +46,10 @@ function swimControls(restingPage = "base") = {
   }
 }
 
-template swimPlay(seats = 4, capacity = 16, restingPage = "base") {
+template swimPlay(restingPage = "base") {
   state {
     world {
-      table swimming capacity(capacity) {
-        for seat in range(0, seats) {
-          $"{seat}" = 0
-        }
-      }
+      table swimming
     }
   }
 
@@ -61,7 +57,7 @@ template swimPlay(seats = 4, capacity = 16, restingPage = "base") {
   rule "swimming" {
     forEach: $players
     local wet = fact(each, InMedium)
-    when swimming[$each] != wet
+    when (swimming[$each] ?? 0) != wet
     mode: Level
     swimming[$each] = wet
   }

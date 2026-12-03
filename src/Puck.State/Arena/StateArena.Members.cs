@@ -282,6 +282,45 @@ public sealed partial class StateArena {
         );
     }
 
+    /// <summary>Attempts to set one text cell, minting the cell when a keyed or ordered row holds none under the
+    /// key, as <see cref="TryWriteLiveOrMint"/> does for a number.</summary>
+    /// <param name="rowOrdinal">The row's catalog ordinal.</param>
+    /// <param name="key">The cell key, resolved by this arena's key table.</param>
+    /// <param name="text">The text to store.</param>
+    /// <param name="evicted">The name of the cell a mint dropped from a full evicting row, or
+    /// <see langword="null"/>.</param>
+    /// <param name="reason">Why the write or the mint was refused, or empty on success.</param>
+    /// <returns><see langword="true"/> when the text was stored.</returns>
+    /// <remarks>Mints on exactly the terms <see cref="TryWriteOrMint"/> does, so a rule writing <c>row[$each]</c>
+    /// lands the same way on a text row as on a number row. A row of another kind is refused by the write door.</remarks>
+    public bool TryWriteTextOrMint(int rowOrdinal, CellKey key, string text, out CellName? evicted, out string reason) {
+        if (
+            MintsAbsent(
+            key: key,
+            rowOrdinal: rowOrdinal
+        ) &&
+            (m_layout[rowOrdinal].Kind == CellKind.Text)
+        ) {
+            return TryMintEvicting(
+                evicted: out evicted,
+                key: out _,
+                name: m_keys[key],
+                reason: out reason,
+                rowOrdinal: rowOrdinal,
+                value: CellValue.Text(value: (text ?? string.Empty))
+            );
+        }
+
+        evicted = null;
+
+        return TryWriteText(
+            key: key,
+            reason: out reason,
+            rowOrdinal: rowOrdinal,
+            text: text!
+        );
+    }
+
     // Whether a write to this address mints: the key names no cell of a keyed or ordered row.
     private bool MintsAbsent(int rowOrdinal, CellKey key) => (
         TryRowLayout(

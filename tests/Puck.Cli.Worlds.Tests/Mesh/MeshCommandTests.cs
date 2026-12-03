@@ -25,19 +25,25 @@ public sealed class MeshCommandTests {
 
     private static (int ExitCode, string Output) Invoke(params string[] args) =>
         ConsoleCapture.Run(run: () => SuiteRoot.Invoke(args: args));
+    // The labs' stage (the set on an inspection floor, seating the Moth) composed into one document, placed where it
+    // sits in the worlds tree with the standard's font beside it as the composed document names it, relative to itself.
     private static string TempWorldCopy(TemporaryDirectory directory) {
-        var fonts = Directory.CreateDirectory(path: directory.PathOf(name: "fonts")).FullName;
+        const string Font = "standard/fonts/inter-regular.ttf";
+        var stage = Path.Combine(path1: Directory.CreateDirectory(path: directory.PathOf(name: "debug/labs")).FullName, path2: "stage.world.json");
+        var font = directory.PathOf(name: Font);
 
+        _ = Directory.CreateDirectory(path: Path.GetDirectoryName(path: font)!);
         File.Copy(
-            destFileName: Path.Combine(path1: fonts, path2: "inter-regular.ttf"),
+            destFileName: font,
             overwrite: true,
-            sourceFileName: RepositoryPaths.Resolve(relativePath: $"{ShippedWorldDocuments.WorldDirectory}/standard/fonts/inter-regular.ttf")
+            sourceFileName: RepositoryPaths.Resolve(relativePath: $"{ShippedWorldDocuments.WorldDirectory}/{Font}")
+        );
+        File.WriteAllBytes(
+            bytes: ShippedWorldDocuments.Composed(path: RepositoryPaths.Resolve(relativePath: $"{ShippedWorldDocuments.WorldDirectory}/debug/labs/stage.puck")),
+            path: stage
         );
 
-        return directory.WriteBytes(
-            bytes: ShippedWorldDocuments.Composed(path: RepositoryPaths.Resolve(relativePath: $"{ShippedWorldDocuments.WorldDirectory}/debug/stage.puck")),
-            name: "stage.world.json"
-        );
+        return stage;
     }
     // The world's rest scene and its planned groups, as the verb plans them.
     private static (RestScene Scene, List<SdfMeshBakeGroup> Groups) Plan(string world) {
@@ -79,10 +85,18 @@ public sealed class MeshCommandTests {
 
         return path;
     }
-    private static SdfMeshBakeGroup Group(RestScene scene, List<SdfMeshBakeGroup> groups, string shape, string? prototype = null) =>
-        groups.Single(predicate: group =>
-            (((prototype is null) || string.Equals(a: scene.Prototype(group: group), b: prototype, comparisonType: StringComparison.Ordinal)) &&
-            scene.Label(group: group, owner: scene.Owner(group: group)).EndsWith(comparisonType: StringComparison.Ordinal, value: $" {shape}")));
+    // A prototype names the group on the body that wears it: a body's slot block also holds every other form it keeps,
+    // which the pick map names by that form's creation too.
+    private static SdfMeshBakeGroup Group(RestScene scene, List<SdfMeshBakeGroup> groups, string shape, string? prototype = null) {
+        var matches = groups.Where(predicate: group =>
+            (((prototype is null) || string.Equals(a: scene.Owner(group: group)?.Creation.Id.Value, b: prototype, comparisonType: StringComparison.Ordinal)) &&
+            scene.Label(group: group, owner: scene.Owner(group: group)).EndsWith(comparisonType: StringComparison.Ordinal, value: $" {shape}"))).ToList();
+
+        // More than one match names each, so a law that cannot tell its group apart says which groups it saw.
+        Assert.True(condition: (matches.Count == 1), userMessage: $"{matches.Count} groups of {prototype ?? "any prototype"} end with '{shape}': {string.Join(separator: "; ", values: matches.Select(group => $"{scene.Label(group: group, owner: scene.Owner(group: group))} (slot {group.Slot}, dynamic {group.Dynamic}, instances {group.Instances})"))}");
+
+        return matches[0];
+    }
 
     [Fact]
     public void ARigidLookNamesItsSharedTemplateAndMapsItsLocalGeometryToTheBody() {
