@@ -64,7 +64,7 @@ reservation is `PeerAdmission: true`
 fence (`src/Puck.World.Server/WorldTransferEscrow.cs:2109-2111`); `Decide`'s
 grant lookup (`src/Puck.World.Server/WorldOwnedWorlds.cs:307-312`); the null
 binding ceilings and horizon (`WorldAdmissionDoor.TryBuildTrustList`);
-the Entra proof concatenation (`EntraWorldAuthenticator.Prove`);
+the Entra proof concatenation (the Entra authenticator's `Prove`);
 `MaximumClaimAge` (`src/Puck.World.Protocol/Codecs/WorldAttestedAuthenticator.cs:38`);
 `Recall` and `Release` (`src/Puck.World.Server/WorldCrossingRecord.cs:127`,
 `:136`); `InstallCrossingLog` on the silo (`src/Puck.World.Silo/WorldSiloHost.cs:1474`);

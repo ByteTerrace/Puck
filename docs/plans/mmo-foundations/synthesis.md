@@ -661,7 +661,7 @@ No `.puck` file under `worlds/` authors an `adjacencies` row (a search finds
 none) **[opened]**, so every seam check must author one first. At the revision
 examined here body disclosure was a two-scan filter at the hub with three modes and a flat cadence
 **[opened]** (`src/Puck.World.Schema/WorldObserverDisclosure.cs:8-18`,
-`WorldOutputHub.Redact`):
+the output hub's `Redact`, since replaced by the recipient view):
 
 ```csharp
     public static WorldSnapshot Redact(in WorldSinkDisclosure disclosure, in WorldSnapshot snapshot, ref EntitySnapshot[] scratch) {
@@ -737,7 +737,7 @@ none, because `Redact` anchors only to a body **[opened]**
     /// plus that body itself. An observer with no body of its own is delivered nothing.</summary>
 ```
 
-and (`WorldOutputHub.Redact`):
+and (the output hub's `Redact`):
 
 ```csharp
         var observerIndex = disclosure.ObserverBodyIndex;
@@ -1183,7 +1183,7 @@ minutes long **[opened]** (`src/Puck.World.Protocol/Codecs/WorldAttestedAuthenti
 ```
 
 and, on the deployed silo, a bearer Entra token echoed beside the challenge
-**[opened]** (`EntraWorldAuthenticator.Prove`):
+**[opened]** (the Entra authenticator's `Prove`, a provider class no longer in the tree):
 
 ```csharp
         return Encoding.UTF8.GetBytes(s: (((((Prefix + Convert.ToBase64String(challenge)) + "\n") + m_session) + "\n") + ReadClientToken()));
