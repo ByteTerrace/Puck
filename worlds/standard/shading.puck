@@ -34,41 +34,41 @@ function shadeOctaveFade(pixel, filterScale, octave, lacunarity) = shadeFade(
 )
 // A faded octave of a noise whose mean is not zero fades to that mean, not to zero.
 function shadeBandLimited(value, mean, fade) = mean + fade * (value - mean)
-// Fractal noise: `octaves` (a whole number fixed when the document compiles) of the lattice, each at `lacunarity` times
-// the frequency and `gain` times the amplitude of the one before, normalised to about [-1, 1] and faded by its footprint.
-function shadeFbm(q, seed, octaves = 4, gain = 0.5, lacunarity = 2, pixel = surface.footprint, filterScale = 1) = reduce(
-  range(0, octaves),
-  0,
-  (sum, i) => sum +
-    pow(gain, i) *
-      shadeOctaveFade(pixel, filterScale, i, lacunarity) *
-      lattice(q * pow(lacunarity, i) + 17 * i, seed + uint(i))
-) /
+// The weighted mean of `term` over `octaves` octaves (a whole number fixed when the document compiles), octave i
+// weighted `gain` to the i, and octave i's lattice: `q` at `lacunarity` to the i times the frequency, offset and
+// reseeded so the octaves decorrelate.
+function shadeOctaves(octaves, gain, term) = reduce(range(0, octaves), 0, (sum, i) => sum + pow(gain, i) * term(i)) /
   reduce(range(0, octaves), 0, (sum, i) => sum + pow(gain, i))
+function shadeOctave(q, seed, lacunarity, i) = lattice(q * pow(lacunarity, i) + 17 * i, seed + uint(i))
+// Fractal noise: `octaves` of the lattice, each at `lacunarity` times the frequency and `gain` times the amplitude of the
+// one before, normalised to about [-1, 1] and faded by its footprint.
+function shadeFbm(q, seed, octaves = 4, gain = 0.5, lacunarity = 2, pixel = surface.footprint, filterScale = 1) = shadeOctaves(
+  octaves,
+  gain,
+  i => shadeOctaveFade(pixel, filterScale, i, lacunarity) * shadeOctave(q, seed, lacunarity, i)
+)
 // Ridged noise in [0, 1]: sharp crests where the lattice crosses zero, the look of veins, ridges and creases. A faded
 // octave takes the mean of the ridge term, about 0.54, so the pattern flattens to its average level.
-function shadeRidged(q, seed, octaves = 4, gain = 0.5, lacunarity = 2, pixel = surface.footprint, filterScale = 1) = reduce(
-  range(0, octaves),
-  0,
-  (sum, i) => sum + pow(gain, i) * shadeBandLimited(
-    pow(1 - abs(lattice(q * pow(lacunarity, i) + 17 * i, seed + uint(i))), 2),
+function shadeRidged(q, seed, octaves = 4, gain = 0.5, lacunarity = 2, pixel = surface.footprint, filterScale = 1) = shadeOctaves(
+  octaves,
+  gain,
+  i => shadeBandLimited(
+    pow(1 - abs(shadeOctave(q, seed, lacunarity, i)), 2),
     0.54,
     shadeOctaveFade(pixel, filterScale, i, lacunarity)
   )
-) /
-  reduce(range(0, octaves), 0, (sum, i) => sum + pow(gain, i))
+)
 // Turbulence in [0, 1]: the summed magnitude of the octaves, billowing like smoke or marble's swirl. A faded octave takes
 // the mean magnitude of the lattice, about 0.31.
-function shadeTurbulence(q, seed, octaves = 4, gain = 0.5, lacunarity = 2, pixel = surface.footprint, filterScale = 1) = reduce(
-  range(0, octaves),
-  0,
-  (sum, i) => sum + pow(gain, i) * shadeBandLimited(
-    abs(lattice(q * pow(lacunarity, i) + 17 * i, seed + uint(i))),
+function shadeTurbulence(q, seed, octaves = 4, gain = 0.5, lacunarity = 2, pixel = surface.footprint, filterScale = 1) = shadeOctaves(
+  octaves,
+  gain,
+  i => shadeBandLimited(
+    abs(shadeOctave(q, seed, lacunarity, i)),
     0.31,
     shadeOctaveFade(pixel, filterScale, i, lacunarity)
   )
-) /
-  reduce(range(0, octaves), 0, (sum, i) => sum + pow(gain, i))
+)
 // Domain warp: `q` pushed by `amount` along three decorrelated lattices, so any pattern read at the result flows and
 // swirls (feed it to fBm, cells or a ramp).
 function shadeWarp(q, seed, amount) = q + amount * [
