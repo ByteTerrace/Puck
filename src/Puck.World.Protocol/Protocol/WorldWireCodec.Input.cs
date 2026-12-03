@@ -40,7 +40,7 @@ public static partial class WorldWireCodec {
         if (publications.Length > ushort.MaxValue) { return false; }
         writer.WriteUInt16(value: ((ushort)publications.Length));
         foreach (var publication in publications) {
-            if (!TryWritePrincipal(writer, publication.Owner) || (publication.Sources.Length > ushort.MaxValue)) { return false; }
+            if (!WorldGrantWire.TryWritePrincipal(writer, publication.Owner) || (publication.Sources.Length > ushort.MaxValue)) { return false; }
             writer.WriteInt32(value: publication.Body); writer.WriteInt32(value: publication.Generation);
             writer.WriteUInt32(value: publication.Revision); writer.WriteUInt64(value: publication.Epoch); writer.WriteUInt16(value: publication.Mapping);
             WriteIntent(writer, publication.Baseline);
@@ -67,7 +67,7 @@ public static partial class WorldWireCodec {
         var publications = ((count == 0) ? [] : new WorldInputPublication[count]);
 
         for (var index = 0; ((index < publications.Length) && !reader.Failed); index++) {
-            var owner = ReadPrincipal(ref reader);
+            var owner = WorldGrantWire.ReadPrincipal(ref reader);
             var body = reader.ReadInt32(); var generation = reader.ReadInt32();
             var revision = reader.ReadUInt32(); var epoch = reader.ReadUInt64(); var mapping = reader.ReadUInt16();
             var baseline = ReadIntent(reader: ref reader);
@@ -134,7 +134,7 @@ public static partial class WorldWireCodec {
         if (records.Length > ushort.MaxValue) { return false; }
         writer.WriteUInt16(value: ((ushort)records.Length));
         foreach (var record in records) {
-            if (!TryWritePrincipal(writer, record.Owner) || !write(arg1: writer, arg2: record)) { return false; }
+            if (!WorldGrantWire.TryWritePrincipal(writer, record.Owner) || !write(arg1: writer, arg2: record)) { return false; }
         }
         return true;
     }
@@ -145,7 +145,7 @@ public static partial class WorldWireCodec {
         var records = ((count == 0) ? [] : new T[count]);
 
         for (var index = 0; ((index < records.Length) && !reader.Failed); index++) {
-            var owner = ReadPrincipal(ref reader);
+            var owner = WorldGrantWire.ReadPrincipal(ref reader);
 
             records[index] = read(reader: ref reader, owner: owner);
         }

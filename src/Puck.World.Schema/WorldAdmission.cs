@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using Puck.Abstractions.Documents;
+using Puck.Networking;
 
 namespace Puck.World.Protocol;
 
@@ -80,7 +81,9 @@ public enum WorldAdmissionArrival : byte {
 /// <param name="KindMask">The verb-scoped narrowing beneath a <c>Mutate</c>/<c>section:&lt;name&gt;</c> row —
 /// required by the live grant door on an untrusted principal's such a row (an absent mask there is refused rather
 /// than read as full reach).</param>
-public readonly record struct WorldAdmissionGrant(WorldCapability Capability, GrantSubject? Subject = null, bool Exclusive = false, ushort? Budget = null, ushort? EventBudget = null, MutationKindMask? KindMask = null) {
+[WireRecord]
+public readonly partial record struct WorldAdmissionGrant([WireSent] WorldCapability Capability, [WireSent] GrantSubject? Subject = null, [WireSent] bool Exclusive = false,
+    [WireSent] ushort? Budget = null, [WireSent] ushort? EventBudget = null, [WireSent] MutationKindMask? KindMask = null) {
     /// <summary>Returns the concrete subject this template mints over for a body index.</summary>
     /// <param name="bodyIndex">The 0-based entity index admission assigned.</param>
     public GrantSubject SubjectFor(int bodyIndex) => (Subject ?? GrantSubject.Body(index: bodyIndex));
@@ -89,13 +92,19 @@ public readonly record struct WorldAdmissionGrant(WorldCapability Capability, Gr
 /// verified attestation claim, from an already-verified identity re-matched against a candidate document, or from an
 /// authenticated federation authority's namespace — so no ingress can mint authority by assembling grant rows of its
 /// own.</summary>
-public sealed record WorldAdmissionVerdict {
-    internal WorldAdmissionVerdict(string identityDomain, string identitySubject, IReadOnlyList<WorldAdmissionGrant> templates, WorldDisclosureTier tier, WorldAdmissionTrustIdentity? trustIdentity) {
-        IdentityDomain = identityDomain;
-        IdentitySubject = identitySubject;
-        Templates = templates;
-        Tier = tier;
-        TrustIdentity = trustIdentity;
+/// <remarks>Its wire form is generated from the constructor, whose parameters are its members in wire order. A checkpoint
+/// or tape restores a verdict through that form, since the value it restores travelled through a codec rather than a
+/// fresh admission-door decision.</remarks>
+[WireRecord]
+public sealed partial record WorldAdmissionVerdict {
+    internal WorldAdmissionVerdict([WireSent(Cap = WireLimits.MaxStringBytes)] string IdentityDomain, [WireSent(Cap = WireLimits.MaxStringBytes)] string IdentitySubject,
+        [WireSent] WorldAdmissionTrustIdentity? TrustIdentity, [WireSent(Cap = WorldBodiesLimits.IndexLimit)] IReadOnlyList<WorldAdmissionGrant> Templates,
+        [WireSent] WorldDisclosureTier Tier) {
+        this.IdentityDomain = IdentityDomain;
+        this.IdentitySubject = IdentitySubject;
+        this.TrustIdentity = TrustIdentity;
+        this.Templates = Templates;
+        this.Tier = Tier;
     }
 
     /// <summary>Gets the verified identity's domain.</summary>
@@ -109,21 +118,16 @@ public sealed record WorldAdmissionVerdict {
     /// <summary>The exact policy identity that authenticated this admission.</summary>
     public WorldAdmissionTrustIdentity? TrustIdentity { get; }
 
-    /// <summary>Reconstructs a verdict from its own public fields — a checkpoint restore's one door onto an
-    /// otherwise assembly-internal constructor, since the value it restores travelled through a wire codec rather
-    /// than a fresh admission-door decision.</summary>
+    /// <summary>Reconstructs a verdict from its own public fields, for a host that admits a connection it has already
+    /// verified outside the door.</summary>
     /// <param name="identityDomain">The verified identity's domain.</param>
     /// <param name="identitySubject">The verified identity's subject.</param>
     /// <param name="templates">The admitting entry's own authored grant templates.</param>
     /// <param name="tier">How much of the authority's document the admitted peer receives.</param>
     /// <param name="trustIdentity">The retained authentication provenance.</param>
+    /// <returns>The verdict.</returns>
     public static WorldAdmissionVerdict Restore(string identityDomain, string identitySubject, IReadOnlyList<WorldAdmissionGrant> templates, WorldDisclosureTier tier, WorldAdmissionTrustIdentity? trustIdentity) => new(
-        identityDomain: identityDomain,
-        identitySubject: identitySubject,
-        templates: templates,
-        tier: tier,
-        trustIdentity: trustIdentity
-    );
+        IdentityDomain: identityDomain, IdentitySubject: identitySubject, Templates: templates, Tier: tier, TrustIdentity: trustIdentity);
 }
 /// <summary>One row of the <c>admission</c> section — durable configuration naming one identity or issuer this world
 /// admits through a trusted transport, and what a peer verified under it is minted (see <see cref="Grants"/>). Never a live
