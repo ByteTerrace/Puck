@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Waiting;
 
@@ -129,13 +131,35 @@ public readonly struct SdfGpuWorkReadback {
     private readonly SdfGpuWork.SlotReadback? m_slot;
     private readonly long m_generation;
 
-    internal SdfGpuWorkReadback(SdfGpuWork.SlotReadback slot, long generation, int length, double? gpuSeconds, double estimate, bool measured) {
+    private readonly SdfGpuWorkSpans m_spans;
+
+    internal SdfGpuWorkReadback(SdfGpuWork.SlotReadback slot, long generation, int length, double? gpuSeconds, double estimate, bool measured, in SdfGpuWorkSpans spans) {
         m_slot = slot;
         m_generation = generation;
         Length = length;
         GpuSeconds = gpuSeconds;
         Measured = measured;
         EstimatedSeconds = estimate;
+        m_spans = spans;
+    }
+
+    /// <summary>Gets the spans the job's marks split its measured time into (<see cref="SdfGpuWorkRecording.Mark"/>): one
+    /// more than its marks, the first from its start to its first mark and the last from its last mark to its end; zero
+    /// where the job was not measured (a queue without timestamps, or a reading the budget clamped).</summary>
+    public int SpanCount => m_spans.Count;
+
+    /// <summary>Returns the GPU time, in seconds, from one of the job's timestamps to the next: what the commands recorded
+    /// between them added to the job's span on the queue. Commands that overlap across a mark (no barrier between them)
+    /// count where they end.</summary>
+    /// <param name="span">The span's index, from zero to <see cref="SpanCount"/>.</param>
+    /// <returns>The span's seconds.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="span"/> is negative or not below
+    /// <see cref="SpanCount"/>.</exception>
+    public double SpanSeconds(int span) {
+        ArgumentOutOfRangeException.ThrowIfNegative(value: span);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(value: span, other: m_spans.Count);
+
+        return m_spans.Seconds[span];
     }
 
     /// <summary>Gets the slot the job ran in, from zero to <see cref="SdfGpuWork.SlotCount"/>.</summary>
@@ -171,6 +195,20 @@ public readonly struct SdfGpuWorkReadback {
 
     // A failed completion did not accept ownership. Serialize revocation with any read it started before throwing.
     internal void Revoke() => m_slot?.Revoke(generation: m_generation);
+}
+/// <summary>The spans one background job's timestamps split its measured time into (<see cref="SdfGpuWorkReadback"/>),
+/// held inline so a completion allocates nothing.</summary>
+internal struct SdfGpuWorkSpans {
+    /// <summary>The spans' seconds, the first <see cref="Count"/> of them set.</summary>
+    public SpanSeconds Seconds;
+    /// <summary>The spans set: one more than the job's marks, or zero for a job not measured.</summary>
+    public int Count;
+
+    /// <summary>The inline seconds of a job's spans, one more than <see cref="SdfGpuWork.MostMarks"/>.</summary>
+    [InlineArray(length: (SdfGpuWork.MostMarks + 1))]
+    public struct SpanSeconds {
+        private double m_first;
+    }
 }
 /// <summary>A slot of the background GPU work a client records one job into (<see cref="ISdfGpuWorkClient.Record"/>),
 /// valid only during that call: its index, which a client's own per-slot resources follow, and its open command
@@ -231,6 +269,12 @@ public readonly ref struct SdfGpuWorkRecording {
     /// <exception cref="SdfGpuWorkDeferredException">The device has no room for the readback; the service hands the job
     /// back.</exception>
     public void CopyToReadback(IGpuBuffer source, ulong bytes) => m_owner.CopyToReadback(bytes: bytes, commandBuffer: CommandBuffer, slot: m_slot, source: source);
+    /// <summary>Stamps a timestamp once the commands recorded so far complete, splitting the job's measured time into the
+    /// spans its readback reports (<see cref="SdfGpuWorkReadback.SpanSeconds"/>): a client marks the end of each part
+    /// whose time it accounts apart. Nothing on a queue without timestamps.</summary>
+    /// <exception cref="InvalidOperationException">The job already stamped <see cref="SdfGpuWork.MostMarks"/>
+    /// marks.</exception>
+    public void Mark() => m_owner.Mark(commandBuffer: CommandBuffer, slot: m_slot);
     /// <summary>Reserves the slot's readback for a copy of <paramref name="bytes"/> that the job records later
     /// (<see cref="CopyToReadback"/>), so a job whose readback the device has no room for is handed back before it
     /// records anything that consumes state (<see cref="CopyRegion"/>).</summary>
@@ -355,6 +399,11 @@ public sealed class SdfGpuWork : IDisposable {
 
     /// <summary>The jobs in flight at most.</summary>
     public const int SlotCount = 4;
+    /// <summary>The marks a job may stamp between its start and end timestamps (<see cref="SdfGpuWorkRecording.Mark"/>),
+    /// which split its measured span into its parts' spans (<see cref="SdfGpuWorkReadback.SpanSeconds"/>).</summary>
+    public const int MostMarks = 6;
+    // A slot's timestamps: its job's start, its marks and its end.
+    private const int StampsPerSlot = (MostMarks + 2);
     /// <summary>The share of the GPU's time background work takes at most, measured over each job's GPU time: the cap
     /// the budget's live share (<see cref="SdfGpuWorkBudget.Share"/>) follows the frame's free time up to.</summary>
     public const double GpuShare = 0.25;
@@ -532,7 +581,7 @@ public sealed class SdfGpuWork : IDisposable {
         using var scope = new GpuCreationScope();
         var gpu = m_gpu;
 
-        if (gpu.TimestampFactory?.Create(count: (2u * SlotCount), name: new GpuObjectName(detail: "timestamps", owner: name, part: "gpu-work")) is { } timestamps) {
+        if (gpu.TimestampFactory?.Create(count: (uint)(StampsPerSlot * SlotCount), name: new GpuObjectName(detail: "timestamps", owner: name, part: "gpu-work")) is { } timestamps) {
             m_timestamps = scope.Own(created: timestamps);
         }
         for (var slot = 0; (slot < SlotCount); slot++) {
@@ -540,7 +589,7 @@ public sealed class SdfGpuWork : IDisposable {
                 Commands: scope.Own(created: gpu.CommandPoolFactory.Create(name: new GpuObjectName(index: slot, owner: name, part: "gpu-work"))),
                 Fence: scope.Own(created: gpu.QueueSubmitter.CreateSubmissionFence()),
                 Lease: new SlotReadback(index: slot, owner: this),
-                Times: scope.Own(created: gpu.BufferFactory.CreateReadback(name: new GpuObjectName(detail: "times", index: slot, owner: name, part: "gpu-work"), sizeBytes: (2 * sizeof(ulong))))
+                Times: scope.Own(created: gpu.BufferFactory.CreateReadback(name: new GpuObjectName(detail: "times", index: slot, owner: name, part: "gpu-work"), sizeBytes: (StampsPerSlot * sizeof(ulong))))
             );
         }
         m_hold = selector?.ReserveWork();
@@ -970,7 +1019,7 @@ public sealed class SdfGpuWork : IDisposable {
                 }
             }
             var readback = slot.Lease.Issue(buffer: slot.Readback, gpuSeconds: m_timestamps is null ? null : seconds,
-                length: (int)slot.ReadbackBytes, estimate: slot.Estimate, measured: measured);
+                length: (int)slot.ReadbackBytes, estimate: slot.Estimate, measured: measured, spans: (measured ? slot.Spans : default));
 
             slot.Reader = client;
             Vacate(slot: slot);
@@ -1006,7 +1055,11 @@ public sealed class SdfGpuWork : IDisposable {
         private double m_absoluteError;
         private double m_maxRatio;
 
+        // The GPU seconds the client's jobs measured, whatever their estimates.
+        private double m_gpuSeconds;
+
         public void NoteEstimate(double measured, double estimate) {
+            m_gpuSeconds += measured;
             if (!(estimate > 0.0) || !double.IsFinite(estimate)) { return; }
             m_estimates++;
             if (measured > estimate) { m_underestimates++; }
@@ -1015,7 +1068,7 @@ public sealed class SdfGpuWork : IDisposable {
         }
 
         public string DescribeEstimateError() => FormattableString.Invariant(
-            $"{Client.Category} measured:{m_estimates},underestimated:{m_underestimates},mean-abs:{(1000.0 * m_absoluteError / Math.Max(1L, m_estimates)):0.00}ms,max-actual/estimate:{m_maxRatio:0.00}x");
+            $"{Client.Category} gpu:{(1000.0 * m_gpuSeconds):0}ms,measured:{m_estimates},underestimated:{m_underestimates},mean-abs:{(1000.0 * m_absoluteError / Math.Max(1L, m_estimates)):0.00}ms,max-actual/estimate:{m_maxRatio:0.00}x");
 
         public string SubmitLabelOf(object job) {
             if (Client.KindOf(job: job) is not { } kind) { return m_submitLabel; }
@@ -1067,14 +1120,22 @@ public sealed class SdfGpuWork : IDisposable {
         validMeasurement = false;
 
         if (m_timestamps is { } timestamps) {
-            Span<byte> times = stackalloc byte[(2 * sizeof(ulong))];
+            Span<ulong> times = stackalloc ulong[StampsPerSlot];
+            var stamps = (slot.Marks + 2);
 
-            slot.Times.Read(destination: times);
+            slot.Times.Read(destination: MemoryMarshal.AsBytes(span: times[..stamps]));
 
             var mask = ((timestamps.ValidBits >= 64) ? ulong.MaxValue : ((1UL << ((int)timestamps.ValidBits)) - 1UL));
-            var start = BitConverter.ToUInt64(value: times);
-            var ticks = (BitConverter.ToUInt64(value: times[sizeof(ulong)..]) - start) & mask;
+            var start = times[0];
+            var ticks = (times[stamps - 1] - start) & mask;
             var measured = ((ticks * timestamps.NanosecondsPerTick) * 1e-9);
+
+            // Each span is the time from one stamp to the next: what the commands recorded between them added to the job.
+            slot.Spans = default;
+            slot.Spans.Count = (stamps - 1);
+            for (var span = 0; (span < (stamps - 1)); span++) {
+                slot.Spans.Seconds[span] = ((((times[span + 1] - times[span]) & mask) * timestamps.NanosecondsPerTick) * 1e-9);
+            }
             var inFlight = m_time.GetElapsedTime(startingTimestamp: slot.SubmittedAt).TotalSeconds;
 
             bool clamped;
@@ -1295,8 +1356,9 @@ public sealed class SdfGpuWork : IDisposable {
     private bool Submit(ISdfGpuWorkClient client, object job, double estimate, double allowance, int index, Slot slot, bool charged, bool owed, SdfWorldTables tables) {
         var recorder = m_gpu.Recorder;
         var commandBuffer = slot.Commands.CommandBufferHandle;
-        var first = ((uint)(2 * index));
+        var first = ((uint)(StampsPerSlot * index));
 
+        slot.Marks = 0;
         slot.ReadbackBytes = 0;
         slot.Readback = null;
         slot.Copied = false;
@@ -1306,7 +1368,7 @@ public sealed class SdfGpuWork : IDisposable {
         try {
             recorder.BeginCommandBuffer(commandBufferHandle: commandBuffer);
             recorder.BeginDebugGroup(commandBufferHandle: commandBuffer, label: m_debugLabel);
-            m_timestamps?.Reset(command: commandBuffer, count: 2, first: first);
+            m_timestamps?.Reset(command: commandBuffer, count: StampsPerSlot, first: first);
             m_timestamps?.Write(command: commandBuffer, index: first);
             try {
                 m_recording = client;
@@ -1331,8 +1393,10 @@ public sealed class SdfGpuWork : IDisposable {
                 m_recordingFloor = false;
             }
             if (m_timestamps is { } timestamps) {
-                timestamps.Write(command: commandBuffer, index: (first + 1));
-                timestamps.Resolve(command: commandBuffer, count: 2, destination: slot.Times.BufferHandle, first: first, offset: 0);
+                var stamps = (uint)(slot.Marks + 2);
+
+                timestamps.Write(command: commandBuffer, index: (first + stamps - 1u));
+                timestamps.Resolve(command: commandBuffer, count: stamps, destination: slot.Times.BufferHandle, first: first, offset: 0);
                 recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: slot.Times.BufferHandle,
                     sourceAccessMask: GpuAccess.TransferWrite, sourceStageMask: GpuStage.Transfer,
                     destinationAccessMask: GpuAccess.HostRead, destinationStageMask: GpuStage.Host);
@@ -1362,6 +1426,17 @@ public sealed class SdfGpuWork : IDisposable {
         return true;
     }
 
+    // Stamps the next of a job's marks (SdfGpuWorkRecording.Mark): its timestamp, after the commands recorded before it
+    // complete. Nothing on a queue without timestamps.
+    internal void Mark(int slot, nint commandBuffer) {
+        if (m_timestamps is not { } timestamps) { return; }
+
+        var held = m_slots[slot];
+
+        if (held.Marks >= MostMarks) { throw new InvalidOperationException(message: $"A background GPU job stamps at most {MostMarks} marks."); }
+        held.Marks++;
+        timestamps.Write(command: commandBuffer, index: (uint)((StampsPerSlot * slot) + held.Marks));
+    }
     // Records a job's copy into its slot's readback, which the slot's door sizes, when it is short, before the copy.
     internal void CopyToReadback(int slot, nint commandBuffer, IGpuBuffer source, ulong bytes) {
         var target = m_slots[slot];
@@ -1534,14 +1609,14 @@ public sealed class SdfGpuWork : IDisposable {
         public int Index { get; } = index;
         public bool Released { get { lock (m_gate) { return m_released; } } }
 
-        public SdfGpuWorkReadback Issue(IGpuReadbackBuffer? buffer, int length, double? gpuSeconds, double estimate, bool measured) {
+        public SdfGpuWorkReadback Issue(IGpuReadbackBuffer? buffer, int length, double? gpuSeconds, double estimate, bool measured, in SdfGpuWorkSpans spans) {
             long generation;
             lock (m_gate) {
                 generation = ++m_generation;
                 m_buffer = buffer;
                 m_released = false;
             }
-            return new SdfGpuWorkReadback(slot: this, generation: generation, length: length, gpuSeconds: gpuSeconds, estimate: estimate, measured: measured);
+            return new SdfGpuWorkReadback(slot: this, generation: generation, length: length, gpuSeconds: gpuSeconds, estimate: estimate, measured: measured, spans: spans);
         }
 
         public void Read(Span<byte> destination, long generation, int sourceOffset) {
@@ -1602,6 +1677,9 @@ public sealed class SdfGpuWork : IDisposable {
         // Whether the job being recorded consumed state (SdfGpuWork.Consume), so no buffer may be created for it.
         public bool Consumed { get; set; }
         public double Estimate { get; set; }
+        // The marks the job in the slot stamped (Mark), and the spans between its timestamps once it settled.
+        public int Marks { get; set; }
+        public SdfGpuWorkSpans Spans;
         // The GPU time the job was taken to fit (ISdfGpuWorkClient.TryTake's allowance).
         public double Allowance { get; set; }
         public object? Job { get; set; }

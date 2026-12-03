@@ -70,8 +70,9 @@ public static class SdfMeshBakeBlock {
         WriteVector3(block: block, offset: 0, value: lattice.Origin);
         WriteUInt32(block: block, offset: 12, value: first);
         // A grid's spacing places its samples; a points lattice's samples come from the point table, so its second row
-        // carries the spacing its gradient taps lie at instead, which the kernel reads rather than deriving its own.
-        WriteVector3(block: block, offset: 16, value: (lattice.Points.IsEmpty ? lattice.Cell : new Vector3(value: lattice.TapSpacing)));
+        // carries the spacing its gradient taps lie at instead, which the kernel reads rather than deriving its own, and
+        // the field's step scale its searches prove empty edges by (SdfMeshBakeRequest.StepScale).
+        WriteVector3(block: block, offset: 16, value: (lattice.Points.IsEmpty ? lattice.Cell : new Vector3(x: lattice.TapSpacing, y: lattice.StepScale, z: 0f)));
         WriteUInt32(block: block, offset: 28, value: unchecked((uint)lattice.Selector));
         WriteUInt32(block: block, offset: 32, value: ((uint)lattice.Dims.X));
         // A surface lattice's rows are one wide, so its height's word names the point table entry its edge rows start at.

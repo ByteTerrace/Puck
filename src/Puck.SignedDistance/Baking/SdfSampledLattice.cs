@@ -1064,7 +1064,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         var any = false;
         var hasThin = false;
 
-        int CellIndex(int x, int y, int z) => (x + (cellsX * (y + (cellsY * z))));
+        int CellIndex(int x, int y, int z) => BoxCells3.Flatten(x: x, y: y, z: z, width: cellsX, height: cellsY);
         // Whether one of the four lattice lines beside sample `at`'s line along `axis` holds two neighbouring samples
         // inside (`inside`), or outside, from `first` to `last` along it: the solid or gap there is a step thick or
         // more. A sheet or gap thinner than a step, crossed along a line within a step, is as thin along the lines beside
@@ -1629,7 +1629,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         var cellsZ = (m_samplesZ - 1);
         var cellCount = ((cellsX * cellsY) * cellsZ);
 
-        int CellIndex(int x, int y, int z) => (x + (cellsX * (y + (cellsY * z))));
+        int CellIndex(int x, int y, int z) => BoxCells3.Flatten(x: x, y: y, z: z, width: cellsX, height: cellsY);
         int CellSplit(int cell, int refinement) => SplitOf(cell: cell, essential: essential, ordinary: ordinary, refinement: refinement, thinFinest: m_planThinFinest, thinSplit: thinSplit, wanted: wanted);
 
         // Every cell touching a measured cell contours at the fine spacing too, from its coarse corners, so no cell that
@@ -2050,7 +2050,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
 
     /// <summary>Measures a coarse field before a caller applies its contour offset.</summary>
     public static float SurfaceSlope(ReadOnlySpan<float> values, int samplesX, int samplesY, int samplesZ, Vector3 cell) {
-        int Index(int x, int y, int z) => x + samplesX * (y + samplesY * z);
+        int Index(int x, int y, int z) => BoxCells3.Flatten(x: x, y: y, z: z, width: samplesX, height: samplesY);
         var slopes = new List<float>();
 
         for (var z = 0; (z < samplesZ); z++) {
@@ -2243,7 +2243,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     private readonly record struct SignBlocks(int Cell, int Side, ulong Mixed);
 
     // The bit of a cell's sign block (x, y, z) in SignBlocks.Mixed: x fastest, MostSignBlocks places along each axis.
-    private static int SignBlockBit(int x, int y, int z) => (x + (MostSignBlocks * (y + (MostSignBlocks * z))));
+    private static int SignBlockBit(int x, int y, int z) => BoxCells3.Flatten(x: x, y: y, z: z, width: MostSignBlocks, height: MostSignBlocks);
 
     // The bits of a cell's sign blocks from low to high, inclusive, along each axis.
     private static ulong SignBlockRange(int lowX, int highX, int lowY, int highY, int lowZ, int highZ) {
@@ -3563,7 +3563,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
 
         return (RentedScope.Copy<int>(products, keptQuads.GetSpan()), RentedScope.Copy<int>(products, keptMaterials.GetSpan()), RentedScope.Copy<sbyte>(products, keptAxes.GetSpan()));
     }
-    private int Index(int x, int y, int z) => (x + (m_samplesX * (y + (m_samplesY * z))));
+    private int Index(int x, int y, int z) => BoxCells3.Flatten(x: x, y: y, z: z, width: m_samplesX, height: m_samplesY);
     private long FineKey(int x, int y, int z) => x + ((long)m_fineRowLength * (y + ((long)m_fineColumnLength * z)));
 
     private (int X, int Y, int Z) FineCoordinates(long key) {

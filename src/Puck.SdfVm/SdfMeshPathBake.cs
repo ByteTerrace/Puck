@@ -61,7 +61,29 @@ public readonly record struct SdfMeshBakeRequest(Vector3 Origin, Vector3 Cell, (
 
     /// <summary>Gets the edge rows a surface lattice searches, one a point (<see cref="SdfEdgeRoot.EdgeRow"/>; all zero
     /// for a plain sample), in the frame <see cref="Origin"/> is in; empty for every other lattice.</summary>
-    public ReadOnlyMemory<Vector4> Edges { get; init; }
+    public ReadOnlyMemory<Vector4> Edges {
+        get => m_edges;
+        init {
+            m_edges = value;
+            SearchedRows = SearchedIn(edges: value.Span);
+        }
+    }
+    private readonly ReadOnlyMemory<Vector4> m_edges;
+
+    /// <summary>Gets the rows of <see cref="Edges"/> the surface kernel searches: those whose edge row is not all zero.
+    /// The rest are plain samples, answered by the gradient kernel.</summary>
+    public int SearchedRows { get; private init; }
+    // The instructions of the field the lattice's group samples, which its kernels' measured work is counted in
+    // (SdfMeshBakeGpuWork); zero for a lattice no group asked.
+    internal int Instructions { get; init; }
+
+    // The rows of an edge table that are searched, not plain samples.
+    internal static int SearchedIn(ReadOnlySpan<Vector4> edges) {
+        var searched = 0;
+
+        foreach (var edge in edges) { searched += ((edge != Vector4.Zero) ? 1 : 0); }
+        return searched;
+    }
 
     /// <summary>Gets whether the lattice searches its points' edges for their roots (a surface lattice of
     /// <see cref="SdfSampledLattice.SurfaceRows"/>), each sample answering its root's value and
@@ -80,8 +102,13 @@ public readonly record struct SdfMeshBakeRequest(Vector3 Origin, Vector3 Cell, (
 
         var words = MemoryMarshal.Cast<byte, float>(output[..OutputBytes]);
 
-        return SdfEdgeRoot.Search(answers: words[Samples..], edges: Edges.Span, points: Points.Span, probe: probe, tapped: tapped, values: words[..Samples]);
+        return SdfEdgeRoot.Search(answers: words[Samples..], edges: Edges.Span, points: Points.Span, probe: probe, stepScale: StepScale, tapped: tapped, values: words[..Samples]);
     }
+
+    /// <summary>Gets the step scale of the field a surface lattice searches, in its frame: the reciprocal of the field's
+    /// Lipschitz bound (<see cref="SdfProgram.StepScale"/>), so a measured end's value proves an edge holds no root
+    /// (<see cref="SdfEdgeRoot.Search"/>); zero proves nothing.</summary>
+    public float StepScale { get; init; }
 
     /// <summary>The work a sample that measures the gradient costs, in samples that do not: one walk of the field in
     /// forward mode (sdf-mesh-bake-gradient.comp.hlsl), whose value carries three partials through every operation. A
@@ -1171,21 +1198,57 @@ public sealed partial class SdfMeshPathBake {
 
     // GPU takes price a dispatch in instruction work. A first lattice past the allowance is taken alone, with
     // SplitSampleWork set so the client can dispatch windows of it under this and later allowances.
-    internal bool TryTakeGpu(SdfProgram field, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out SdfMeshBakeBatch? batch, long mostWork, bool queued, bool owedOnly, bool canSplit, out long heldWork) {
+    internal bool TryTakeGpu(SdfProgram field, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out SdfMeshBakeBatch? batch, long mostWork, bool queued, bool owedOnly, bool canSplit, BakePrice price, out long heldWork) {
         if (owedOnly && OwedGroups == 0) {
             batch = null;
             heldWork = 0L;
             return false;
         }
-        return TryTake(field, out batch, new TakeLimit(mostWork, Gpu: true, Queued: queued, CanSplit: canSplit), owedOnly, out heldWork);
+        return TryTake(field, out batch, new TakeLimit(mostWork, Gpu: true, Queued: queued, CanSplit: canSplit) { Price = price }, owedOnly, out heldWork);
     }
 
     // Allow for the interpreter's per-sample setup even on an empty span. The prior prices these units at 4 ns.
     internal const int SampleSetupWork = 16;
 
+    /// <summary>The GPU price of a lattice's samples by the kernel that answers them, in field work: a value sample's one
+    /// walk of <see cref="SampleSetupWork"/> and the field's instructions, a plain gradient sample's walk times
+    /// <see cref="Gradient"/>, and a searched surface row's walk times <see cref="Search"/>. Before any measurement those
+    /// are <see cref="SdfMeshBakeRequest.GradientCost"/> and that times <see cref="SdfMeshBakeRequest.SurfaceProbes"/>;
+    /// the bake's client learns them from its kernels' measured times (<see cref="SdfMeshBakeGpuWork"/>).</summary>
+    /// <param name="Gradient">A plain gradient sample's walks, in value samples' walks.</param>
+    /// <param name="Search">A searched surface row's walks, in value samples' walks.</param>
+    internal readonly record struct BakePrice(double Gradient, double Search) {
+        /// <summary>Gets the price before any kernel has been measured.</summary>
+        public static BakePrice Prior => new(Gradient: SdfMeshBakeRequest.GradientCost, Search: (SdfMeshBakeRequest.GradientCost * SdfMeshBakeRequest.SurfaceProbes));
+
+        /// <summary>Returns the work of a lattice's samples over a field of <paramref name="instructions"/> instructions,
+        /// at least one.</summary>
+        public long Of(in SdfMeshBakeRequest request, int instructions) {
+            var walk = (double)(SampleSetupWork + instructions);
+
+            if (!request.WithGradient) { return Math.Max(val1: 1L, val2: ((long)walk * request.Samples)); }
+            var searched = request.SearchedRows;
+
+            return Math.Max(val1: 1L, val2: (long)Math.Ceiling(walk * (((request.Samples - searched) * Gradient) + (searched * Search))));
+        }
+        /// <summary>Returns the work of one plain sample and of one searched row of a lattice whose samples average
+        /// <paramref name="perSample"/>, each at least one: the shares this price gives them of the lattice's work.</summary>
+        public (long Plain, long Searched) RowWork(in SdfMeshBakeRequest request, long perSample) {
+            var searched = request.SearchedRows;
+            var weight = (((request.Samples - searched) * Gradient) + (searched * Search));
+
+            if (!request.Searches || !(weight > 0.0)) { return (perSample, perSample); }
+            var walk = ((((double)perSample) * request.Samples) / weight);
+
+            return (Math.Max(val1: 1L, val2: (long)Math.Round(walk * Gradient)), Math.Max(val1: 1L, val2: (long)Math.Round(walk * Search)));
+        }
+    }
+
     private readonly record struct TakeLimit(long Most, bool Gpu = false, bool Queued = false, bool CanSplit = true) {
+        public BakePrice Price { get; init; } = BakePrice.Prior;
+
         public long PerSample(in SdfMeshBakeRequest request, int instructions) => Gpu
-            ? ((long)SampleSetupWork + instructions) * request.GpuTapsPerSample
+            ? Price.Of(in request, instructions).CeilingDivide(divisor: (long)Math.Max(val1: 1, val2: request.Samples))
             : request.TapsPerSample;
 
         public bool Admits(long used, long work, long perSample, out long held) {
@@ -2345,6 +2408,7 @@ public sealed partial class SdfMeshPathBake {
             FrameSlot = (group.Dynamic ? group.Slot : -1),
             Glyphs = (group.GlyphCell, group.Geometry.GlyphStroke),
             Instances = group.Instances,
+            Instructions = group.FieldInstructions,
         };
     // Whether a sheet thinner than the spacing passes between any two samples of a lattice (SdfSampledLattice.SheetsBetween).
     private static bool SheetBetween(in SdfMeshBakeRequest lattice, ReadOnlySpan<float> values) => Array.Exists(array: SdfSampledLattice.SheetsBetween(cell: lattice.Cell, dims: lattice.Dims, values: values), match: static mask => (mask != 0));
@@ -2369,7 +2433,7 @@ public sealed partial class SdfMeshPathBake {
         var sheetLow = new Vector3(value: float.PositiveInfinity);
         var sheetHigh = new Vector3(value: float.NegativeInfinity);
 
-        int Index(int x, int y, int z) => (x + (sx * (y + (sy * z))));
+        int Index(int x, int y, int z) => BoxCells3.Flatten(x: x, y: y, z: z, width: sx, height: sy);
 
         for (var z = 0; (z < sz); z++) {
             for (var y = 0; (y < sy); y++) {
@@ -2850,8 +2914,9 @@ public sealed partial class SdfMeshPathBake {
     // The next chunk of a group's fine samples or surface rows, as many as a frame's share of field evaluations takes. A
     // surface row's search runs whole in the surface kernel (SdfSampledLattice.SurfaceRows), so the rows take one round
     // trip however many probes their searches take; a chunk is priced at SurfaceProbes probes a row. Gradient taps are
-    // spaced by the contour's finest cell.
-    private static SdfMeshBakeRequest FinalChunk(Group group, FinalLattice final) {
+    // spaced by the contour's finest cell. The rows' searches prove edges empty by the adopted field's step scale: a
+    // group's lattice lies in the world's frame or rigidly in its slot's, so the field's Lipschitz bound holds there.
+    private SdfMeshBakeRequest FinalChunk(Group group, FinalLattice final) {
         var surface = (final.Stage == FinalStage.Surface);
         var count = Math.Clamp(value: (LatticeTaps / (surface ? (SdfMeshBakeRequest.GradientCost * SdfMeshBakeRequest.SurfaceProbes) : 1)), min: 1, max: (final.Points.Length - final.Answered));
 
@@ -2859,6 +2924,7 @@ public sealed partial class SdfMeshPathBake {
             WithMaterial = !surface,
             Points = final.Points.Slice(start: final.Answered, length: count),
             Edges = (surface ? final.Edges.Slice(start: final.Answered, length: count) : default),
+            StepScale = ((surface && (Volatile.Read(location: ref m_program) is { } program)) ? program.StepScale : 0f),
         };
     }
     // Answers fine samples or surface rows. The surface rows are chosen on the thread pool once the fine samples are

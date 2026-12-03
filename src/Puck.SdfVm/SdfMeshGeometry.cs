@@ -1,6 +1,7 @@
 using System.IO.Hashing;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using Puck.Abstractions;
 using Puck.Maths;
 using Puck.SignedDistance;
 
@@ -219,11 +220,7 @@ public sealed class SdfMeshGeometryBuilder(bool dynamic) {
     private static XxHash128 RentHasher() {
         // The most builders alive at once, as a plan holds every group's builder until it seals them all, sizes the spares
         // the pool keeps, so the next plan rents its hashers rather than allocating them.
-        var outstanding = Interlocked.Increment(location: ref OutstandingHashers);
-
-        for (var most = Volatile.Read(location: ref MostOutstandingHashers); (outstanding > most); most = Volatile.Read(location: ref MostOutstandingHashers)) {
-            if (Interlocked.CompareExchange(comparand: most, location1: ref MostOutstandingHashers, value: outstanding) == most) { break; }
-        }
+        _ = InterlockedPeak.Raise(location: ref MostOutstandingHashers, value: Interlocked.Increment(location: ref OutstandingHashers));
         if (SpareHashers.TryDequeue(result: out var hasher)) {
             _ = Interlocked.Decrement(location: ref SpareHasherCount);
 

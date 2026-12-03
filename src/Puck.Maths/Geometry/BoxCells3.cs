@@ -34,6 +34,17 @@ public static class BoxCells3 {
 
         return checked(cell.X + (dims.X * (cell.Y + (dims.Y * cell.Z))));
     }
+    /// <summary>Returns the linear index of <c>(x, y, z)</c> in X-fastest order, <c>x + width * (y + height * z)</c>,
+    /// unchecked: the hot-path form of <see cref="IndexOf"/> for a caller whose grid already holds the cell (a lattice's
+    /// sample, a cell's sign block).</summary>
+    /// <param name="x">The X coordinate, in <c>[0, width)</c>.</param>
+    /// <param name="y">The Y coordinate, in <c>[0, height)</c>.</param>
+    /// <param name="z">The Z coordinate.</param>
+    /// <param name="width">The grid's extent along X.</param>
+    /// <param name="height">The grid's extent along Y.</param>
+    /// <returns>The linear index.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(methodImplOptions: System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public static int Flatten(int x, int y, int z, int width, int height) => (x + (width * (y + (height * z))));
     /// <summary>Returns whether <paramref name="cell"/> is the unique first overlapping cell <c>max(queryLow, itemLow)</c>
     /// of an item spanning from <paramref name="itemLow"/> and a query starting at <paramref name="queryLow"/>.</summary>
     /// <param name="cell">The cell currently visited by the query.</param>

@@ -152,12 +152,12 @@ public static class SdfMeshBakeReplay {
             recorder.TransitionImageLayout(commandBufferHandle: command, destinationAccessMask: (GpuAccess.ShaderRead | GpuAccess.ShaderWrite), destinationStageMask: GpuStage.ComputeShader,
                 imageHandle: image.ImageHandle, newLayout: GpuImageLayout.General, oldLayout: GpuImageLayout.Undefined, sourceAccessMask: GpuAccess.None, sourceStageMask: GpuStage.TopOfPipe);
             // The two kernels write disjoint rows' words, as in the bake (SdfMeshBakeGpuWork), so no barrier parts them.
-            foreach (var kernel in (ReadOnlySpan<IGpuComputePipeline>)[pipeline, surfacePipeline]) {
+            foreach (var (kernel, count) in (ReadOnlySpan<(IGpuComputePipeline, uint)>)[(pipeline, groups), (surfacePipeline, SdfMeshBakeGpuWork.SurfaceGroups(groups: groups))]) {
                 recorder.BindPipeline(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, pipelineHandle: kernel.Handle);
                 foreach (var (group, set) in sets) {
                     recorder.BindDescriptorSet(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, descriptorSetHandle: set, group: group, pipelineLayoutHandle: kernel.LayoutHandle);
                 }
-                recorder.Dispatch(commandBufferHandle: command, groupCountX: groups, groupCountY: 1, groupCountZ: 1);
+                recorder.Dispatch(commandBufferHandle: command, groupCountX: count, groupCountY: 1, groupCountZ: 1);
             }
             GpuReadbackCopy.Record(recorder: recorder, commandBuffer: command, source: samples, sourceAccess: GpuAccess.ShaderWrite, sourceStage: GpuStage.ComputeShader, destination: readback, sizeBytes: sampleBytes);
             recorder.EndCommandBuffer(commandBufferHandle: command);

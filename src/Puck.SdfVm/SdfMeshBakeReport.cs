@@ -175,6 +175,24 @@ internal static class SdfMeshBakeReport {
         public long MasksReused;
         // The GPU time the bake's dispatches measured on their timestamps, in microseconds (NoteGpu).
         public long GpuMicroseconds;
+        /// <summary>Each part of the bake's jobs (<see cref="Kernel"/>), indexed by it: its GPU time on the jobs' timestamps,
+        /// in microseconds, over the jobs measured; the rows the measured jobs gave its kernel (a lattice for the masks, a
+        /// sample for the value and gradient kernels, a searched row for the surface kernel); and the field work they
+        /// were priced at before any measurement, a walk of the field's instructions times the kernel's prior walks a row.
+        /// Added with <see cref="Interlocked"/> on the threads that answer jobs.</summary>
+        public readonly long[] KernelMicroseconds = new long[KernelNames.Length];
+        public readonly long[] KernelRows = new long[KernelNames.Length];
+        public readonly long[] KernelWork = new long[KernelNames.Length];
+        /// <summary>The surface kernel's answered searches, read from each row's flags (<c>SdfEdgeRoot.WalkUnit</c>): the
+        /// rows searched, the walks of the field their probes took, the most any row took, and the walks the kernel's
+        /// threads stood for: each workgroup's rows' walks spread over its threads or its longest row's, whichever is
+        /// more (<c>pulled</c>), and each wave's longest row had every thread searched one row to the end
+        /// (<c>unpulled</c>), each times the wave's 64 threads. Added on the threads that read answers.</summary>
+        public long SurfaceSearched;
+        public long SurfaceWalks;
+        public long SurfaceLongest;
+        public long SurfacePulledWalks;
+        public long SurfaceUnpulledWalks;
         // The store reads the account had no room for, each held and read again later (SdfMeshPathBake.Reload).
         public long LoadsDeclined;
         public long FlyingGroups;
@@ -237,6 +255,10 @@ internal static class SdfMeshBakeReport {
             Array.Clear(array: m_stageAllocated);
             Array.Clear(array: m_stageRuns);
             Array.Clear(array: KindSamples);
+            Array.Clear(array: KernelMicroseconds);
+            Array.Clear(array: KernelRows);
+            Array.Clear(array: KernelWork);
+            SurfaceSearched = SurfaceWalks = SurfaceLongest = SurfacePulledWalks = SurfaceUnpulledWalks = 0;
             Takes = IdleTakes = Batches = StopTaps = StopSamples = StopBatch = StopDrained = StopReadback = 0;
             ReadbackWaits = RefinementWaits = CopyWaits = Readmissions = 0;
             WaitingGroups = FlyingGroups = WorkingGroups = 0;
@@ -328,7 +350,30 @@ internal static class SdfMeshBakeReport {
             var takes = Math.Max(val1: 1L, val2: Takes);
             var kinds = string.Join(separator: ",", values: Enumerable.Range(start: 0, count: KindNames.Length).Select(selector: kind => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{KindNames[kind]}:{KindSamples[kind]}")));
 
-            return string.Create(provider: CultureInfo.InvariantCulture, handler: $" joined=[groups:{Joined},landed:{JoinedLanded},abandoned:{JoinedAbandoned},stalled:{JoinedStalled},samples-saved:{SamplesSaved}] {DescribeCheckpoints()} kinds=[{kinds}] bound=[lattices:{BoundLattices},refused:{BoundRefused},priced-out:{BoundPricedOut},walks:{BoundWalks},affine-walks:{BoundAffineWalks},affine-settled:{BoundAffineSettled},skipped:{BoundSkipped}] materials=[decided:{MaterialsDecided},walks:{MaterialWalks}] stages=[{stages}] batches={Batches} takes={Takes} idle={IdleTakes} stop=[taps:{StopTaps},samples:{StopSamples},batch:{StopBatch},readback:{StopReadback},drained:{StopDrained}] host-refusals=[readback-waits:{ReadbackWaits},refine-waits:{Interlocked.Read(location: ref RefinementWaits)},copy-waits:{CopyWaits},readmitted:{Readmissions}] per-take=[waiting:{(WaitingGroups / ((double)takes)):0.0},flying:{(FlyingGroups / ((double)takes)):0.0},working:{(WorkingGroups / ((double)takes)):0.0}]{dispatches?.Invoke()} frame-gate=[max:{((FrameGateWaitMax * 1000d) / Stopwatch.Frequency):0.00}ms,total:{((FrameGateWaitTotal * 1000d) / Stopwatch.Frequency):0.0}ms,over-1ms:{FrameGateWaitsSlow}] gate=[{DescribeGate()}] managed=[{DescribeManaged()}] process-cpu={(Environment.CpuUsage.TotalTime - m_processorAtStart).TotalSeconds:0.0}s tail={PoolTailSeconds():0.0}s");
+            return string.Create(provider: CultureInfo.InvariantCulture, handler: $" joined=[groups:{Joined},landed:{JoinedLanded},abandoned:{JoinedAbandoned},stalled:{JoinedStalled},samples-saved:{SamplesSaved}] {DescribeCheckpoints()} kinds=[{kinds}] kernels=[{DescribeKernels()}] bound=[lattices:{BoundLattices},refused:{BoundRefused},priced-out:{BoundPricedOut},walks:{BoundWalks},affine-walks:{BoundAffineWalks},affine-settled:{BoundAffineSettled},skipped:{BoundSkipped}] materials=[decided:{MaterialsDecided},walks:{MaterialWalks}] stages=[{stages}] batches={Batches} takes={Takes} idle={IdleTakes} stop=[taps:{StopTaps},samples:{StopSamples},batch:{StopBatch},readback:{StopReadback},drained:{StopDrained}] host-refusals=[readback-waits:{ReadbackWaits},refine-waits:{Interlocked.Read(location: ref RefinementWaits)},copy-waits:{CopyWaits},readmitted:{Readmissions}] per-take=[waiting:{(WaitingGroups / ((double)takes)):0.0},flying:{(FlyingGroups / ((double)takes)):0.0},working:{(WorkingGroups / ((double)takes)):0.0}]{dispatches?.Invoke()} frame-gate=[max:{((FrameGateWaitMax * 1000d) / Stopwatch.Frequency):0.00}ms,total:{((FrameGateWaitTotal * 1000d) / Stopwatch.Frequency):0.0}ms,over-1ms:{FrameGateWaitsSlow}] gate=[{DescribeGate()}] managed=[{DescribeManaged()}] process-cpu={(Environment.CpuUsage.TotalTime - m_processorAtStart).TotalSeconds:0.0}s tail={PoolTailSeconds():0.0}s");
+        }
+        // Each part of the bake's measured jobs: its GPU milliseconds, rows and prior-priced work, the field work a row
+        // took on the GPU for its milliseconds (nanoseconds a thousand units), and, for the surface kernel, its searches'
+        // walks, longest row and the threads' walks with and without taking rows.
+        private string DescribeKernels() {
+            var parts = new string[KernelNames.Length];
+
+            for (var kernel = 0; (kernel < parts.Length); kernel++) {
+                var microseconds = Interlocked.Read(location: ref KernelMicroseconds[kernel]);
+                var rows = Interlocked.Read(location: ref KernelRows[kernel]);
+                var work = Interlocked.Read(location: ref KernelWork[kernel]);
+                var rate = ((work > 0L) ? ((microseconds * 1e6) / work) : 0.0);
+
+                parts[kernel] = string.Create(provider: CultureInfo.InvariantCulture, handler: $"{KernelNames[kernel]}:gpu={(microseconds / 1e3):0.0}ms/rows={rows}/work={work}/ns-per-kilo={rate:0.00}");
+            }
+
+            var walks = Interlocked.Read(location: ref SurfaceWalks);
+            var pulled = Interlocked.Read(location: ref SurfacePulledWalks);
+            var unpulled = Interlocked.Read(location: ref SurfaceUnpulledWalks);
+
+            parts[(int)Kernel.Surface] += string.Create(provider: CultureInfo.InvariantCulture,
+                handler: $"/searched={Interlocked.Read(location: ref SurfaceSearched)}/walks={walks}/longest={Interlocked.Read(location: ref SurfaceLongest)}/lane-walks={pulled}/unpulled={unpulled}/busy={((pulled > 0L) ? (walks / (double)pulled) : 0.0):0.00}");
+            return string.Join(separator: ";", value: parts);
         }
         // Each gate site entered: its entries, the milliseconds it waited and held in all, and its longest hold.
         private string DescribeGate() {
@@ -422,6 +467,23 @@ internal static class SdfMeshBakeReport {
 
     // Each kind's name on the done line, in Kind's order.
     private static readonly string[] KindNames = ["refine", "slab", "fine", "surface", "crease", "material"];
+
+    /// <summary>The parts of a bake job whose GPU time the done line reports apart (<see cref="Accounts.KernelMicroseconds"/>),
+    /// in the order a job runs them.</summary>
+    public enum Kernel {
+        /// <summary>The instance masks: one workgroup a lattice, absent where the slot holds its lattice's mask.</summary>
+        Mask,
+        /// <summary>The value kernel: every sample of the lattices that ask no gradient.</summary>
+        Value,
+        /// <summary>The gradient kernel: every plain sample of the lattices that ask gradients.</summary>
+        Gradient,
+        /// <summary>The surface kernel: the rows a surface lattice searches along their edges.</summary>
+        Surface,
+        /// <summary>The samples' copy back to the host.</summary>
+        Copy,
+    }
+
+    private static readonly string[] KernelNames = ["mask", "value", "gradient", "surface", "copy"];
 
     /// <summary>Writes the line a restart, resample or promotion that began work opens its bake with, and has the store
     /// explain, off the calling thread, why it missed or record what it now holds.</summary>

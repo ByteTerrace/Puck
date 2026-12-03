@@ -5,7 +5,7 @@ namespace Puck.SdfVm;
 
 /// <summary>
 /// One mesh bake batch's gradient dispatch, captured from a running World so the gradient kernel can be run again on the
-/// same inputs with any SPIR-V and its every sample compared against the CPU (<c>puck shaders replay-bake</c>): the pass
+/// same inputs with any SPIR-V and its every sample compared against the CPU (<c>puck mesh replay-bake</c>): the pass
 /// block, every buffer the gradient kernel reads (the program's words, the dynamic transforms, the sampled table, the
 /// point table and the instance masks the mask kernel wrote), the samples the device wrote, and the CPU's answer to each
 /// lattice that asks for gradients (<see cref="SdfMeshCpuField.Answer"/>) with which of its gradients are exact.
