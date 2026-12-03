@@ -68,6 +68,28 @@ anything else:
 3. **Cross-world composition:** avatar modules that travel (item 16),
    transfers and federation, and the mechanisms under the portal-reached labs.
 
+**What the three machines are proving (the owner's ruling):** the worlds
+concept, for real. Modules are flexible and reusable by different authors,
+engine flaws met along the way are fixed at their cause with no workaround,
+and long-term performance and scalability are weighed in every change. The
+proof of a module is two worlds by different authors composing it
+differently: the official world and a fresh debug world both import the
+gallery package, each changing it as it needs.
+
+**The old debug world moves to `experimental/`** (the owner's ruling): it is
+kept only as reference, and the fresh debug world takes its place in
+`worlds/debug`. In order:
+1. Everything the gallery, the labs or the standard reach moves out of
+   `worlds/debug` to the package that owns it (`lane/official-world` has
+   begun this with `worlds/gallery`).
+2. The old `debug.puck`, every world with `basis: "debug"`, and every
+   document only they reach move to `experimental/`.
+3. A fresh `worlds/debug` package is written: a debug world that imports
+   the gallery and the standard and reaches the labs.
+4. The release, CI and every verb default or test corpus that named the
+   old world is retargeted in the same change, and AGENTS.md's quarantine
+   text is rewritten to describe the new layout.
+
 Memory and state handling ([Next](#next) item 8,
 [residency](#residency-and-streaming), the scratch context) run beside the
 three. Frame time, bake time and look work wait unless they block one of the
