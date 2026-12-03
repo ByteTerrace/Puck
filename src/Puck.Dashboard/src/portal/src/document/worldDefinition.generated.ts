@@ -2032,7 +2032,7 @@ export type ExpressionComparison = "Equal" | "NotEqual" | "Less" | "LessOrEqual"
 export type ExpressionComparisonNonNullable = "Equal" | "NotEqual" | "Less" | "LessOrEqual" | "Greater" | "GreaterOrEqual";
 
 /**
- * The one expression IR: a bounded postfix program a world rule, decision, cartridge step, or flock affinity evaluates. Each instruction either pushes a value or consumes preceding values; the compiler proves stack shape and numeric kind before simulation begins.
+ * The one expression IR: a postfix program a world rule, decision, cartridge step, or flock affinity evaluates. Each instruction either pushes a value or consumes preceding values; the compiler proves stack shape and numeric kind before simulation begins.
  */
 export type ExpressionProgram = {
   /**
@@ -2047,7 +2047,7 @@ export type ExpressionProgram = {
 };
 
 /**
- * The one expression IR: a bounded postfix program a world rule, decision, cartridge step, or flock affinity evaluates. Each instruction either pushes a value or consumes preceding values; the compiler proves stack shape and numeric kind before simulation begins.
+ * The one expression IR: a postfix program a world rule, decision, cartridge step, or flock affinity evaluates. Each instruction either pushes a value or consumes preceding values; the compiler proves stack shape and numeric kind before simulation begins.
  */
 export type ExpressionProgramNonNullable = {
   /**
@@ -2062,7 +2062,7 @@ export type ExpressionProgramNonNullable = {
 };
 
 /**
- * The one expression IR: a bounded postfix program a world rule, decision, cartridge step, or flock affinity evaluates. Each instruction either pushes a value or consumes preceding values; the compiler proves stack shape and numeric kind before simulation begins.
+ * The one expression IR: a postfix program a world rule, decision, cartridge step, or flock affinity evaluates. Each instruction either pushes a value or consumes preceding values; the compiler proves stack shape and numeric kind before simulation begins.
  */
 export type ExpressionProgramNonNullable2 = {
   /**

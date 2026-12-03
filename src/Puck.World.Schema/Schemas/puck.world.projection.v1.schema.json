@@ -16555,7 +16555,7 @@
       "additionalProperties": false
     },
     "ExpressionProgram": {
-      "description": "The one expression IR: a bounded postfix program a world rule, decision, cartridge step, or flock affinity evaluates. Each instruction either pushes a value or consumes preceding values; the compiler proves stack shape and numeric kind before simulation begins.",
+      "description": "The one expression IR: a postfix program a world rule, decision, cartridge step, or flock affinity evaluates. Each instruction either pushes a value or consumes preceding values; the compiler proves stack shape and numeric kind before simulation begins.",
       "type": "object",
       "required": [
         "instructions"
@@ -16863,7 +16863,7 @@
       "additionalProperties": false
     },
     "ExpressionProgramNonNullable": {
-      "description": "The one expression IR: a bounded postfix program a world rule, decision, cartridge step, or flock affinity evaluates. Each instruction either pushes a value or consumes preceding values; the compiler proves stack shape and numeric kind before simulation begins.",
+      "description": "The one expression IR: a postfix program a world rule, decision, cartridge step, or flock affinity evaluates. Each instruction either pushes a value or consumes preceding values; the compiler proves stack shape and numeric kind before simulation begins.",
       "type": "object",
       "required": [
         "instructions"
@@ -17097,7 +17097,7 @@
       "additionalProperties": false
     },
     "ExpressionProgramNonNullable2": {
-      "description": "The one expression IR: a bounded postfix program a world rule, decision, cartridge step, or flock affinity evaluates. Each instruction either pushes a value or consumes preceding values; the compiler proves stack shape and numeric kind before simulation begins.",
+      "description": "The one expression IR: a postfix program a world rule, decision, cartridge step, or flock affinity evaluates. Each instruction either pushes a value or consumes preceding values; the compiler proves stack shape and numeric kind before simulation begins.",
       "title": "ExpressionProgram",
       "type": "object",
       "required": [
