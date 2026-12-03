@@ -31,6 +31,7 @@ public sealed class NuGetFeed(HttpClient http) {
         m_versions.GetOrAdd(key: id, valueFactory: key => Retry.RetryAsync(
             action: () => ReadAsync(cancellationToken: cancellationToken, id: key),
             attempts: 4,
+            cancellationToken: cancellationToken,
             delay: TimeSpan.FromSeconds(seconds: 2),
             retryable: static error => ((error is HttpRequestException { StatusCode: { } status })
                 && ((status == HttpStatusCode.TooManyRequests) || (((int)status) >= 500)))

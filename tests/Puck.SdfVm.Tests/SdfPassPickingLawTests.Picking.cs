@@ -117,7 +117,7 @@ public sealed partial class SdfPassPickingLawTests : SdfWorldPassesTestBase {
     [Fact]
     public void InspectorCapturesSurfaceWithItsCameraAndDiscardsCuts() {
         // The host triangle's motion history copies between the region's tables, which a strided copy requires to be apart.
-        var gpu = new FakeGpuDevice(holdFences: true, trackObjects: true) { DistinctBuffers = true };
+        var gpu = new FakeGpuDevice(holdFences: true, trackObjects: true);
         var pipelines = SdfTestPipelines.Cache();
         // A host triangle stands at mesh row 0, so a mesh hit on it is current (SdfMeshRows.IdentityStands).
         var current = DrawnFrame();

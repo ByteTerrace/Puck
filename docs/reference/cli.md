@@ -90,10 +90,9 @@ half of these rules on every command, with no exemptions.
 | [`puck agents`](#puck-agents-linknative-skill-discovery) | creates or checks the checkout's native skills link, and compares the agent configuration of the working checkout, the project root and the main checkout. |
 | [`puck architecture`](../project-map.md) | the project-layering report: explains the build-time layering gate, `--map` prints the generated layering block of `docs/project-map.md`, and `--check` fails when the checked-in block drifts from the projects' declarations. |
 | [`puck artifacts`](#automation-commands) | capture, restore, and test the compiled-solution archive CI passes between jobs. |
-| [`puck azure`](../development/ci.md#azure-production-deployment) | build, deploy, publish, and verify Puck's Azure production; run from the repository root. |
 | [`puck baselines`](#puck-baselinestest-baselines) | records a committed test baseline (the browser parity hashes) from a fresh run of the test that holds it, or checks it with `--check`. |
-| [`puck benchmark`](#puck-benchmarkthe-route-benchmark) | plays a route (the `test` blocks of a `.puck` source) through a fresh paused World in real time on each backend and reports every chapter's frame statistics, hitches, GPU passes and counters; `--against` and `compare` compare reports' counts and refuse unlike runs by name; `benchmark idle` reads the work and allocation a settled World does held still and what a one-cell and a one-shape edit cost beyond it. |
 | [`puck bench`](#puck-benchthe-puckmaths-microscope) | measurement lanes: `puck bench kernels` is the on-demand micro-benchmark microscope over the Maths, SDF, and state kernels, built on [BenchmarkDotNet](https://github.com/dotnet/BenchmarkDotNet); `puck bench world` measures the server tick path, `puck bench rules` measures what each quantity the rule work sheet prices costs on this machine and prints the device calibration admission converts the sheet to time with, `puck bench startup` measures real-process world readiness, `puck bench loops` times the edit loops (boot, a `.puck` edit, its revert and a restart), and `puck bench state-evidence` replays the cost schedule's instruction evidence or, with `--capture`, compiles the pinned reference lowerings and walks each kernel's maximum permitted path afresh. |
+| [`puck benchmark`](#puck-benchmarkthe-route-benchmark) | plays a route (the `test` blocks of a `.puck` source) through a fresh paused World in real time on each backend and reports every chapter's frame statistics, hitches, GPU passes and counters; `--against` and `compare` compare reports' counts and refuse unlike runs by name; `benchmark idle` reads the work and allocation a settled World does held still and what a one-cell and a one-shape edit cost beyond it. |
 | [`puck branding`](#puck-brandingmaintained-assets) | synchronize and check canonical product marks, icons, palette tokens, and their consumers. |
 | [`puck bundle`](#automation-commands) | create and verify deployment artifact manifests. |
 | [`puck canary`](#puck-canaryreal-world-behavioral-proofs) | bounded positive-and-discriminating proofs run against one exact Release build of the real `Puck.World`. |
@@ -117,6 +116,7 @@ half of these rules on every command, with no exemptions.
 | [`puck format`](#puck-formatthe-one-formatter) | formats every source kind Puck owns, C# and `.puck`, to its one canonical form. |
 | [`puck gate`](#puck-gatethe-change-scoped-gate) | the change-scoped gate for a branch: checks the lock files with a locked restore, builds the solution and the file app, copies the CLI it built, and runs the affected suites and the repository checks against the merge base with the target; `--gpu` adds canaries, parity, device suites, all recorded counters workloads and citations. | |
 | [`puck host`](#puck-host-loadadmission-lines-for-the-machine) | the machine-admission family: `host load` reports the machine's CPU, memory, disk and GPU busyness as `GPU busy`/`GPU idle`, `PRESSURE`, `CAPACITY` and `LOADED` lines an agent admits or holds work by; `--watch` streams each line when due; [`host heap`](#puck-host-heapthe-large-object-heap-of-another-process) names another process's large object heap tenants; [`host allocations`](#puck-host-allocationswhat-another-process-allocates-by-stack) attributes another process's allocation to threads, types and call sites. |
+| `puck kernel-statistics` | creates each SDF kernel's compute pipeline on a headless Vulkan device and prints each kernel's registers, waves, spills and private and shared memory, with every statistic the driver reports on standard error; `--directory` reads a `shaders specialize --compile` kernel tree. |
 | [`puck landing`](#puck-landingthe-leads-landing-checks) | the lead's checks before landing a lane: `landing loss` refuses a commit that silently drops content its author never worked from, and `landing handback` checks a lane branch's commits against the hand-back contract (the `Brief:` line, subjects, trailers, plumbing and docs links). |
 | [`puck lanes`](#puck-lanesone-line-per-worktree) | prints one line per worktree: branch, commits ahead, changes, last commit, newest write, log, lease and stall state; `--watch` prints only the changes. |
 | [`puck laws`](#puck-laws-provea-law-against-its-fix) | `laws prove` shows, in an isolated proof tree, that a law fails with its fix withheld and passes with it, and prints the evidence for a commit body. |
@@ -155,6 +155,10 @@ half of these rules on every command, with no exemptions.
 
 The table follows the root listing: every verb once, in the same order.
 `CliConventionLawTests` fails when a verb is missing, extra, or out of place.
+An installed provider extension adds its own verbs after `puck artifacts`, which
+the table does not list: the Azure provider (`Puck.Cli.Azure`) adds
+[`puck azure`](../development/ci.md#azure-production-deployment), which builds,
+deploys, publishes and verifies Puck's Azure production from the repository root.
 
 This project is a **first-class member of `Puck.slnx`** and joins the full root build regime (warnings-as-errors,
 analyzers, code-metric ceilings, doc generation, committed `packages.lock.json`).
@@ -312,7 +316,7 @@ puck world prepare <primary-world> --output <directory>
 puck world player <package|entry> --output <directory> [--extension <project>...] [--sign-in <file>] [--backend directx vulkan] [--target [profile@]WIDTHxHEIGHT...] [--no-bake] [--worlds-only] [--bake-seconds <seconds>] [--channel-url <url> [--channel-name <name>]]
 puck world host build <package> --output <directory> [--extension <project>...] [--tls-front]
 puck world host fetch <signed tree> --to <install root> [--source <url|directory>]
-puck world host install | serve --silo <file> [--mcp <file>] [--extensions-dir <directory>] | tls --machine <file> | guard <request> | probe | request <method> <path> [--timeout <seconds>]
+puck world host install | serve --silo <file> [--mcp <file>] [--extensions-dir <directory>] | tls --machine <file> | guard <request> | probe | request <method> <path> [--timeout-seconds <seconds>]
 puck world caches produce <player folder> [--output <directory>] [--host <installed-host> | --to <directory>]
 puck world caches status <world> --store <url|directory> [--backend directx vulkan] [--build <directory>]
 puck world caches fetch <player folder> --store <url|directory> [--notes <file>] [--wait <minutes>]
@@ -327,7 +331,7 @@ puck world release checkpoint [--request <guid>] [--host <installed-host>]
 puck world release restore <recovery-point> [--operation <guid>] [--discard-progress] [--host <installed-host>]
 puck azure prepare-world-release [--output <package-directory>]
 puck world release qualify <source-manifest> <target-manifest> <fixture-directory> --source-engine <install root> --target-engine <install root> --output <evidence-directory> [--steps <count>] [--document-directory <asset-layout>]
-puck world release rehearse [<package-directory>] (--silo <path> | --install <install root>) [--extensions-dir <directory>] [--document-directory <directory>] [--mode scratch|durable] [--output <directory>] [--timeout <seconds>]
+puck world release rehearse [<package-directory>] (--silo <path> | --install <install root>) [--extensions-dir <directory>] [--document-directory <directory>] [--mode scratch|durable] [--output <directory>] [--timeout-seconds <seconds>]
 puck world probe <host> <port> <public-key-file>
 puck wasm build
 ```
@@ -677,7 +681,7 @@ Rollback and restore remain hosted maintenance operations
 until their coordinator can perform the corresponding guarded storage and
 admission transitions.
 
-`world release rehearse [<package-directory>] (--silo <path> | --install <install root>) [--extensions-dir <directory>] [--document-directory <directory>] [--mode scratch|durable] [--output <directory>] [--timeout <seconds>]`
+`world release rehearse [<package-directory>] (--silo <path> | --install <install root>) [--extensions-dir <directory>] [--document-directory <directory>] [--mode scratch|durable] [--output <directory>] [--timeout-seconds <seconds>]`
 rehearses a deployment on this machine, against a local directory store, in the
 path a deployment group's hosted-data policy selects. `scratch` (the default)
 rehearses the replace deployment: the coordinator's bootstrap transaction from

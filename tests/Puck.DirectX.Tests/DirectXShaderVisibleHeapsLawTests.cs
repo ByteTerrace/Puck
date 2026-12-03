@@ -5,7 +5,6 @@ using Puck.Abstractions.Gpu;
 using Puck.Testing;
 using Puck.DirectX.Interop;
 using Windows.Win32.Graphics.Direct3D12;
-using Windows.Win32.Graphics.Dxgi.Common;
 using Xunit;
 
 namespace Puck.DirectX.Tests;
@@ -204,11 +203,11 @@ public sealed class DirectXShaderVisibleHeapsLawTests {
 
         // Both recordings cleared through the one slot the buffer holds for that view, written by the first; another view
         // of it takes a slot of its own.
-        var whole = heaps.ClearOf(resource: buffer.BufferHandle, view: RawView(words: 64U));
+        var whole = heaps.ClearOf(resource: buffer.BufferHandle, view: ClearView(words: 64U));
 
-        Assert.Equal(actual: heaps.ClearOf(resource: buffer.BufferHandle, view: RawView(words: 64U)).Slot, expected: whole.Slot);
+        Assert.Equal(actual: heaps.ClearOf(resource: buffer.BufferHandle, view: ClearView(words: 64U)).Slot, expected: whole.Slot);
         Assert.NotEqual(
-            actual: heaps.ClearOf(resource: buffer.BufferHandle, view: RawView(words: 32U)).Slot,
+            actual: heaps.ClearOf(resource: buffer.BufferHandle, view: ClearView(words: 32U)).Slot,
             expected: whole.Slot
         );
 
@@ -221,18 +220,14 @@ public sealed class DirectXShaderVisibleHeapsLawTests {
         );
 
         Assert.Equal(
-            actual: heaps.ClearOf(resource: next.BufferHandle, view: RawView(words: 64U)).Slot,
+            actual: heaps.ClearOf(resource: next.BufferHandle, view: ClearView(words: 64U)).Slot,
             expected: whole.Slot
         );
     }
 
-    private static D3D12_UNORDERED_ACCESS_VIEW_DESC RawView(uint words) => new() {
-        Anonymous = new D3D12_UNORDERED_ACCESS_VIEW_DESC._Anonymous_e__Union {
-            Buffer = new D3D12_BUFFER_UAV { Flags = D3D12_BUFFER_UAV_FLAGS.D3D12_BUFFER_UAV_FLAG_RAW, NumElements = words, },
-        },
-        Format = DXGI_FORMAT.DXGI_FORMAT_R32_TYPELESS,
-        ViewDimension = D3D12_UAV_DIMENSION.D3D12_UAV_DIMENSION_BUFFER,
-    };
+    // The view a recorded clear of the buffer's first words names.
+    private static D3D12_UNORDERED_ACCESS_VIEW_DESC ClearView(uint words) =>
+        DirectXGpuRecorder.BufferClearView(offsetBytes: 0UL, sizeBytes: (words * 4UL));
     private static void UploadTwoExtents(DirectXDeviceContext context) {
         var bindings = context.Services.Bindings;
         using var upload = context.Services.SurfaceTransferFactory.CreateUpload();

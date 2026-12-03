@@ -13,7 +13,7 @@ public sealed class GpuSurfaceUploadLawTests {
 
     [Fact]
     public void AnAbandonedCopyNeitherReleasesTheImageItRetiresNorClaimsItsLayout() {
-        var gpu = new FakeGpuDevice(trackObjects: true) { DistinctImages = true, ImageTransitions = [] };
+        var gpu = new FakeGpuDevice(trackObjects: true) { ImageTransitions = [] };
         using var upload = new GpuSurfaceUpload(deviceContext: gpu, device: static () => HeldDevice.Instance);
         var small = new byte[((4 * 4) * 4)];
         var large = new byte[((8 * 8) * 4)];

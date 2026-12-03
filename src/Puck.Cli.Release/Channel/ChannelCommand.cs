@@ -18,7 +18,9 @@ public static class ChannelCommand {
     private static Command PushCommand() {
         var tree = new Option<string>(name: "--tree") { Description = "The release-source tree `puck publish` wrote.", Required = true };
         var channel = new Option<string>(name: "--channel") { Description = "The channel whose manifest is signed and pushed.", Required = true };
-        var sequence = new Option<ulong>(name: "--sequence") { Description = "The manifest's replay sequence: larger than every sequence this root signed for the application before (a CI run number).", Required = true };
+        var sequence = CliOptions.Count(description: "The manifest's replay sequence: larger than every sequence this root signed for the application before (a CI run number).", minimum: 1UL, name: "--sequence");
+
+        sequence.Required = true;
         var host = new Option<string?>(name: "--host") { Description = "The installed channel host to write to and take the root key from (a deployment provider's, such as azure). Absent with --to, the local directory host; absent otherwise, the single installed host." };
         var to = new Option<string?>(name: "--to") { Description = "Mirror the channel into this directory instead of a provider's host, signed by --signing-key." };
         var key = new Option<string?>(name: "--signing-key") { Description = "With --to: the PKCS#8 root key file, created on first use." };
