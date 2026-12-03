@@ -74,7 +74,11 @@ engine flaws met along the way are fixed at their cause with no workaround,
 and long-term performance and scalability are weighed in every change. The
 proof of a module is two worlds by different authors composing it
 differently: the official world and a fresh debug world both import the
-gallery package, each changing it as it needs.
+gallery package, each changing it as it needs. Each stands alone: a world
+composes the gallery's exported modules by import and makes its own
+world-level choices (namespace, seats, bodies, admission, sky), and never
+bases on another world. A missing piece is a missing module export, added to
+the module. Only a variant or test of one world bases on it.
 
 **The old debug world moves to `experimental/`** (the owner's ruling): it is
 kept only as reference, and the fresh debug world takes its place in
@@ -281,10 +285,9 @@ the full text):
   once its routed scene has baked; what kept it from settling was its own boot
   world's residency, which no seat read but which kept baking and holding
   memory until the host residency parked like any other (`steam/host-residency`).
-  The self-admit work is merged; the workarounds it left (the suppressed
-  repeat of "bakes: settled", filtered mesh runs composing before admission,
-  and a `lease quiet` that cannot hold an MCP-started World) are proper-fix
-  work.
+  The self-admit work is merged; the workarounds it left (filtered mesh runs
+  composing before admission, and a `lease quiet` that cannot hold an
+  MCP-started World) are proper-fix work.
 
 **What waits on the official world.** A dedicated official world imports only
 the gallery, and the gallery becomes a package any world can import
@@ -5280,13 +5283,9 @@ State across an install:
   which allocates. A value write no longer does. Take the skeleton's digest
   from the store as the row images' is taken, and build the skeleton row only
   when `WorldDisclosureImages.Definition` is asked for.
-- [medium · scale] Every delivered snapshot hashes its audience's whole digest
-  table to identify the stream's document (`WorldDisclosureImages.DefinitionIdentity`):
-  work in the world's rows for each audience on each tick, however few rows
-  moved. Digest the table in segments, as `StateArena.ComputeHash` does, so a
-  tick rehashes the segments its moved rows fall in. A row is likewise written
-  and digested whole when one of its cells moves; a per-cell digest tree would
-  bound that for a large row.
+- [medium · scale] A disclosed row image is written and digested whole when
+  one of its cells moves (`WorldDisclosureImages.Pass`). A per-cell digest
+  tree would bound that work for a large row.
 - [medium · determinism · unconfirmed] Latches over pools may fire again after
   an edit: a `forEach` over a pool binds `LatchKey.LeftGeneration` to the pool
   handle's generation, and an edit in a pool-declaring world seeds its

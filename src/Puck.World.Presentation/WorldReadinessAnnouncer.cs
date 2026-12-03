@@ -9,12 +9,11 @@ namespace Puck.World;
 /// prints once, the first time the engine reads ready. The bakes-settled line prints at the boot's settle and again at
 /// every later settle: the bakes read settled by the predicate <c>world.wait bakes</c> waits on
 /// (<see cref="IWorldBakeReadiness.IsSettledSince"/>), counted from the frame they were last seen unsettled, so a settle
-/// prints once and a change that unsettles them and begins bake work (a reload, a row edit, a camera moved to new demand)
-/// earns the next. A settle with no bake begun since the last line (<see cref="IWorldBakeReadiness.Work"/> unchanged) prints
-/// nothing: the predicate also reads detail moving between tiers the library already held, such as a spare tier given back,
-/// which bakes nothing. The host-promise line (<see cref="MemoryPromiseLine"/>) prints whenever the account's promised
-/// host bytes have moved by <see cref="PromiseStep"/> or more since the last one, or have reached zero or left it, so
-/// the launch that admits work beside the World reserves what the World has promised and not yet allocated.
+/// prints once and a change that unsettles them (a reload, a row edit, a camera moved to new demand) earns the next. Detail
+/// moving between tiers the library already held never unsettles them (<see cref="SdfMeshPathBake.DetailSettled"/>), so
+/// every line follows bake work. The host-promise line (<see cref="MemoryPromiseLine"/>) prints whenever the account's
+/// promised host bytes have moved by <see cref="PromiseStep"/> or more since the last one, or have reached zero or left
+/// it, so the launch that admits work beside the World reserves what the World has promised and not yet allocated.
 /// Read on the host pump after each produced frame; allocates nothing while nothing changes.
 /// </summary>
 /// <param name="error">Receives the lines.</param>
@@ -31,9 +30,6 @@ public sealed class WorldReadinessAnnouncer(TextWriter error, int settleFrames =
     private bool m_engine;
     private bool m_settled;
     private long m_mark;
-    private bool m_printed;
-    // The bake work count (IWorldBakeReadiness.Work) when the last settled line printed.
-    private long m_printedWork;
 
     /// <summary>Reads the engine and the bakes after a produced frame, and prints each line whose fact has just become
     /// true.</summary>
@@ -52,12 +48,8 @@ public sealed class WorldReadinessAnnouncer(TextWriter error, int settleFrames =
             error.WriteLine(value: WorldReadinessLines.EngineReady(tick: tick));
         }
         if (bakes.IsSettledSince(mark: m_mark)) {
-            // A settle prints when it is the first, or when bake work began since the last line: the predicate also reads
-            // detail moving between tiers the library already held, which is no bake.
-            if (m_settled || (m_printed && (bakes.Work == m_printedWork))) { return; }
+            if (m_settled) { return; }
             m_settled = true;
-            m_printed = true;
-            m_printedWork = bakes.Work;
             error.WriteLine(value: WorldReadinessLines.BakesSettled(tick: tick));
         } else if ((bakes.Frames - m_mark) >= settleFrames) {
             m_mark = bakes.Frames;

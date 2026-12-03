@@ -109,6 +109,14 @@ public struct ProbeHash {
     /// <returns>The hash value.</returns>
     public static ulong Compute(ReadOnlySpan<byte> values) =>
         XxHash3.HashToUInt64(source: values);
+    /// <summary>Folds a sequence of unsigned integers as individual values, in order.</summary>
+    /// <param name="values">The integer values to fold.</param>
+    /// <returns>The hash value.</returns>
+    public static ulong FoldValues(ReadOnlySpan<ulong> values) {
+        var hash = Create();
+        foreach (var value in values) { hash.Add(value); }
+        return hash.Value;
+    }
     /// <summary>Computes the 64-bit probe hash of a UTF-16 char span, as its little-endian bytes in one
     /// <see cref="XxHash3"/> call.</summary>
     /// <param name="values">The chars to hash.</param>
