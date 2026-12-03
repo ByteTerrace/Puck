@@ -356,9 +356,12 @@ air drops it to fall. Three authored options sit on top, and `WorldPopulation.Tr
 Whether arrivals then push one another apart is the seat kit's `bodyContact` (`Solid` or the engine's default
 `Overlap`), which the standard player module sets through `player(..., bodyContact:)`. The standard's
 `spread-arrivals.puck` turns on a metre's spread, the ground test and the anchor fallback for a world that imports it.
-A traveller another authority hands over (`AuthorityTransferred`) is no arrival: it lands where it crossed
-(`WorldTransferEscrow.Land`), and no option, `withoutSpawns: Refuse` included, applies to it. The choice reads only
-authority state, so a replayed admission (`ApplyPeerAdmitted`) lands where the live one did.
+A traveller another authority hands over already placed (a `Mapped` or `Posed` transfer arrival, recorded as
+`WorldPeerEventEntry.ArrivalPlaced`) is no arrival: it lands where `WorldTransferEscrow.Land` puts it, and no option,
+`withoutSpawns: Refuse` included, applies to it. A `Spawn` transfer arrival, which is how a network join reaches its
+authority, takes the policy, refusal included, even though it is recorded as `AuthorityTransferred`. The choice reads
+only authority state and the recorded `ArrivalPlaced`, so a replayed admission (`ApplyPeerAdmitted`) lands where the
+live one did.
 
 `WorldDefinitionFileSource.TryComposeChainBytes` returns the content pin with the composed bytes. It folds each
 distinct document's SHA-256 digest once, starting with the root, then its basis, then its imports in authored

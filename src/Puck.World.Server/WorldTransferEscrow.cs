@@ -1462,7 +1462,9 @@ public sealed partial class WorldTransferEscrow {
 
         if (arrival.Request.PeerAdmission || (reservationMember.Companion is not null)) {
             var occupant = new WorldTransferredOccupant(
-                TravelTurn: member.TravelTurn
+                TravelTurn: member.TravelTurn,
+                // Land poses a mapped or posed traveler after admission; a spawn arrival keeps the spot admission chose.
+                Placed: (member.Arrival != WorldTransferArrival.Spawn)
             );
 
             // A traveler that lands on the index it left this authority from, kept as it left it, is the same peer: it

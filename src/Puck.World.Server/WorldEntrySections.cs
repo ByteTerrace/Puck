@@ -11,6 +11,8 @@ namespace Puck.World.Server;
 /// admission identity and grants a remote occupant holds.</summary>
 /// <param name="Generation">The slot's occupant generation.</param>
 /// <param name="IsAuthorityTransferred">Whether the occupant arrived through an authority transfer.</param>
+/// <param name="IsArrivalPlaced">Whether that transfer placed the occupant itself (a mapped or posed arrival), so no
+/// <c>bodies.arrivals</c> policy chose its spawn.</param>
 /// <param name="IsRemoteHuman">Whether the slot is bound to a remote-admitted human connection.</param>
 /// <param name="KitIndex">The kit row the assignment policy resolved for the slot.</param>
 /// <param name="SelectedKit">The kit row the body's own selector cell picks, or -1.</param>
@@ -34,6 +36,7 @@ namespace Puck.World.Server;
 public readonly partial record struct EntryAdmissionSection(
     [WireSent] int Generation,
     [WireSent] bool IsAuthorityTransferred,
+    [WireSent] bool IsArrivalPlaced,
     [WireSent] bool IsRemoteHuman,
     [WireSent] byte KitIndex,
     [WireSent] int SelectedKit,

@@ -132,8 +132,10 @@ public readonly record struct WorldSeatSpawnPose(DocumentVector3 Position, float
 /// one another apart is the seat kit's own <see cref="WorldKit.BodyContact"/>. Each policy on top of that is the
 /// author's to turn on: <see cref="Spread"/> searches outward from the anchor for a point clear of standing bodies,
 /// <see cref="Ground"/> keeps only a point a body of the seat kit stands on, and <see cref="Fallback"/> says what
-/// happens when no point qualifies. A traveller handed over by another authority (a portal or seam crossing) is not
-/// an arrival: it lands where it crossed, and none of these options applies to it.</summary>
+/// happens when no point qualifies. A traveller another authority hands over already placed (a portal or seam
+/// crossing, or an explicit pose) is not an arrival: it lands where it crossed or was posed, and none of these options
+/// applies to it. A network join, and any other handover that takes the destination's own spawn, is an arrival like
+/// any other.</summary>
 /// <param name="Spawns">The spawn points arrivals anchor at, cycled by arrival ordinal, each arrival facing its anchor's yaw;
 /// absent, <paramref name="WithoutSpawns"/> says where an arrival anchors.</param>
 /// <param name="WithoutSpawns">Where an arrival anchors when <paramref name="Spawns"/> is absent:

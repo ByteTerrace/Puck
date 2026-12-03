@@ -104,10 +104,12 @@ public sealed partial class WorldPopulation {
     // qualifies the fallback places the arrival at its anchor or refuses it by name. The search is finite: a spread's
     // points are capped (FixedArrivalSpread.MaximumPoints). It reads only authority state, so a replay's admission at
     // the same tick lands where the live one did, and it allocates nothing beyond the first spread arrival's workspace.
-    private bool TryChooseArrival(int index, bool transferred, out FixedSpawnPoint arrival, out string refusal) {
+    // `placed` exempts a traveller whose transfer poses it after admission (WorldTransferredOccupant.Placed); a network
+    // join reaches admission as a transfer that is not placed, so it takes the policy like any other arrival.
+    private bool TryChooseArrival(int index, bool placed, out FixedSpawnPoint arrival, out string refusal) {
         var policy = m_arrivals;
 
-        if (!transferred && (policy.Spawns.Length == 0) && (policy.WithoutSpawns == WorldArrivalAnchors.Refuse)) {
+        if (!placed && (policy.Spawns.Length == 0) && (policy.WithoutSpawns == WorldArrivalAnchors.Refuse)) {
             arrival = default;
             refusal = "the world admits no visitors (bodies.arrivals.withoutSpawns: Refuse)";
 
@@ -123,9 +125,9 @@ public sealed partial class WorldPopulation {
 
         arrival = anchor;
         refusal = string.Empty;
-        // A traveller handed over by another authority lands where it crossed (WorldTransferEscrow.Land), so no
-        // arrival policy applies to it.
-        if (transferred || ((policy.Spread is null) && !policy.Ground)) {
+        // A placed traveller lands where it crossed or was posed (WorldTransferEscrow.Land), so no arrival policy
+        // applies to it.
+        if (placed || ((policy.Spread is null) && !policy.Ground)) {
             return true;
         }
 
@@ -299,6 +301,7 @@ public sealed partial class WorldPopulation {
             AdmissionTrust: entry.AdmissionTrust,
             Tier: entry.AdmissionTier,
             AuthorityTransferred: entry.IsAuthorityTransferred,
+            ArrivalPlaced: entry.IsArrivalPlaced,
             PlacementId: entry.PlacementId,
             TravelTurn: entry.TravelTurn,
             RemoteHuman: entry.IsRemoteHuman
@@ -359,9 +362,10 @@ public sealed partial class WorldPopulation {
         }
 
         FixedSpawnPoint? arrival = null;
+        var placed = (occupant?.Placed ?? false);
 
         if (remoteHuman) {
-            if (!TryChooseArrival(arrival: out var chosen, index: slot, refusal: out refusal, transferred: authorityTransferred)) {
+            if (!TryChooseArrival(arrival: out var chosen, index: slot, placed: placed, refusal: out refusal)) {
                 admitted = default;
 
                 return false;
@@ -381,6 +385,7 @@ public sealed partial class WorldPopulation {
 
         entry.Active = true;
         entry.IsAuthorityTransferred = authorityTransferred;
+        entry.IsArrivalPlaced = placed;
         // Before the admitted event is taken, so the event a tape records carries the arrival's turn.
         if (occupant is { } transferred) {
             entry.TravelTurn = transferred.TravelTurn;
@@ -470,7 +475,7 @@ public sealed partial class WorldPopulation {
 
             // The live admission chose a point against the same standing bodies, so a replay that finds none has diverged.
             if (peer.RemoteHuman) {
-                arrival = (TryChooseArrival(arrival: out var chosen, index: peer.BodyIndex, refusal: out var refusal, transferred: peer.AuthorityTransferred)
+                arrival = (TryChooseArrival(arrival: out var chosen, index: peer.BodyIndex, placed: peer.ArrivalPlaced, refusal: out var refusal)
                     ? chosen
                     : throw new InvalidOperationException(message: $"replayed admission of body:{peer.BodyIndex} found no arrival: {refusal}"));
             }
@@ -500,6 +505,7 @@ public sealed partial class WorldPopulation {
         }
 
         entry.IsAuthorityTransferred = peer.AuthorityTransferred;
+        entry.IsArrivalPlaced = peer.ArrivalPlaced;
         entry.PlacementId = peer.PlacementId;
         entry.TravelTurn = peer.TravelTurn;
 
@@ -954,6 +960,7 @@ public sealed partial class WorldPopulation {
 
         entry.PlacementId = placement.Id;
         entry.IsAuthorityTransferred = false;
+        entry.IsArrivalPlaced = false;
         BindInhabitant(
             entry: entry,
             kitIndex: kitIndex,

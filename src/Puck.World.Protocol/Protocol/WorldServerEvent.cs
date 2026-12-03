@@ -14,6 +14,9 @@ namespace Puck.World.Protocol;
 /// <param name="IdentitySubject">The verified admission subject, or empty when no remote identity was admitted.</param>
 /// <param name="AuthorityTransferred">Whether this occupant arrived from another authority and must therefore be
 /// excluded from destination-authored census reconciliation.</param>
+/// <param name="ArrivalPlaced">Whether the occupant's transfer placed it (a mapped or posed arrival), so admission
+/// took no spawn from the destination's <c>bodies.arrivals</c> policy. Replay reads it to choose the arrival the live
+/// admission chose; a network join arrives as a transfer that is not placed.</param>
 /// <param name="PlacementId">The source-local inhabited placement claim, carried only so an aborted detach can restore
 /// the exact admission row; a committed destination admission starts without it.</param>
 /// <param name="TravelTurn">The occupant's accumulated arrival turn (<see cref="WorldFrameIsometry.AccumulateTurn"/>),
@@ -23,7 +26,7 @@ namespace Puck.World.Protocol;
 /// <paramref name="Source"/> cannot tell the two apart, and every occupancy rule keys on it.</param>
 /// <param name="AdmissionTrust">The exact trust policy identity that authenticated the peer.</param>
 /// <param name="Tier">The disclosure entitlement admitted with this connection.</param>
-public readonly record struct WorldPeerEventEntry(int BodyIndex, int Generation, IntentSource Source, Principal Identity, string IdentityDomain, string IdentitySubject, bool AuthorityTransferred, string? PlacementId, Puck.Maths.FixedQ4816 TravelTurn, bool RemoteHuman, WorldAdmissionTrustIdentity? AdmissionTrust = null, WorldDisclosureTier Tier = WorldDisclosureTier.Frames);
+public readonly record struct WorldPeerEventEntry(int BodyIndex, int Generation, IntentSource Source, Principal Identity, string IdentityDomain, string IdentitySubject, bool AuthorityTransferred, bool ArrivalPlaced, string? PlacementId, Puck.Maths.FixedQ4816 TravelTurn, bool RemoteHuman, WorldAdmissionTrustIdentity? AdmissionTrust = null, WorldDisclosureTier Tier = WorldDisclosureTier.Frames);
 /// <summary>Server-authored entries in the same ordered domain as submissions. They are not submission payloads and
 /// can never arrive from a client.</summary>
 public abstract record WorldServerEvent {

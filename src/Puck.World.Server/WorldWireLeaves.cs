@@ -146,6 +146,7 @@ public static class WorldWireLeaves {
         var admissionTrust = ReadAdmissionTrust(reader: ref reader);
         var tier = ReadDisclosureTier(reader: ref reader);
         var authorityTransferred = reader.ReadBoolean();
+        var arrivalPlaced = reader.ReadBoolean();
         var placementId = reader.ReadNullableString(field: "peer placement id");
         var travelTurn = ReadTravelTurn(
             field: "peer event entry travel turn",
@@ -166,6 +167,7 @@ public static class WorldWireLeaves {
 
         return new WorldPeerEventEntry(
             AdmissionTrust: admissionTrust,
+            ArrivalPlaced: arrivalPlaced,
             AuthorityTransferred: authorityTransferred,
             BodyIndex: bodyIndex,
             Generation: generation,
@@ -204,6 +206,7 @@ public static class WorldWireLeaves {
         WriteAdmissionTrust(writer: writer, trust: peer.AdmissionTrust);
         writer.WriteByte(value: ((byte)peer.Tier));
         writer.WriteBoolean(value: peer.AuthorityTransferred);
+        writer.WriteBoolean(value: peer.ArrivalPlaced);
         writer.WriteNullableString(value: peer.PlacementId);
         writer.WriteFixed(value: peer.TravelTurn);
         writer.WriteBoolean(value: peer.RemoteHuman);
