@@ -316,22 +316,15 @@ public static class WireRecordSupport {
             throw new InvalidOperationException(message: $"{field} encodes to more than its {maximum}-byte cap");
         }
     }
-    /// <summary>Throws for a value its member's predicate refuses: the reader would refuse it, so writing it is a defect.</summary>
+    /// <summary>Throws for a value its reader would refuse (an enum value its type does not declare, a value its
+    /// member's predicate refuses): writing it is a defect.</summary>
     /// <param name="field">The member's name.</param>
-    /// <param name="admitted">Whether the predicate admits the value.</param>
-    /// <exception cref="InvalidOperationException"><paramref name="admitted"/> is <see langword="false"/>.</exception>
-    public static void RequireAdmitted(string field, bool admitted) {
-        if (!admitted) {
-            throw new InvalidOperationException(message: $"{field} holds a value its wire check refuses");
-        }
-    }
-    /// <summary>Throws for a value no member of its enum names: the reader would refuse it, so writing it is a defect.</summary>
-    /// <param name="field">The member's name.</param>
-    /// <param name="declared">Whether the value is declared.</param>
-    /// <exception cref="InvalidOperationException"><paramref name="declared"/> is <see langword="false"/>.</exception>
-    public static void RequireDeclared(string field, bool declared) {
-        if (!declared) {
-            throw new InvalidOperationException(message: $"{field} holds an enum value its type does not declare");
+    /// <param name="holds">Whether the value is one the reader admits.</param>
+    /// <param name="refusal">The refusal, completing the sentence that starts with the member's name.</param>
+    /// <exception cref="InvalidOperationException"><paramref name="holds"/> is <see langword="false"/>.</exception>
+    public static void Require(string field, bool holds, string refusal) {
+        if (!holds) {
+            throw new InvalidOperationException(message: $"{field} {refusal}");
         }
     }
 }

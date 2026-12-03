@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Puck.Cli.Source.Tests;
 
-/// <summary>Matcher laws for ownership, normalization, ambiguity and revision selection that the sample reports do not exercise.</summary>
+/// <summary>Matcher laws for ownership, normalization, ambiguity and the committed tree that the sample reports do not exercise.</summary>
 public sealed class DocsCodeCitationLawTests {
     private sealed class Repository : IDisposable {
         private readonly TemporaryDirectory m_directory = new();
@@ -92,16 +92,13 @@ public sealed class DocsCodeCitationLawTests {
     }
 
     [Fact]
-    public void HeadIsTheDefaultAndExplicitRevisionsReadTheNamedBlob() {
+    public void CitationsReadTheCommittedHead() {
         using var repository = new Repository();
         repository.Write("src/code.cs", "new content\n");
         // An uncommitted edit cannot change the evidence at HEAD.
         Assert.Equal("verified", Assert.Single(repository.Check("src/code.cs:23")).Status);
         repository.Commit();
         Assert.Equal("not found", Assert.Single(repository.Check("src/code.cs:23")).Status);
-        Assert.Equal("verified", Assert.Single(repository.Check("Citation revision: HEAD~1\nsrc/code.cs:23")).Status);
-        Assert.Equal("verified", Assert.Single(repository.Check("src/code.cs@HEAD~1:23")).Status);
-        Assert.Equal("not found", Assert.Single(repository.Check("src/code.cs@no-such-revision:1")).Status);
     }
 
     [Fact]
@@ -115,9 +112,8 @@ public sealed class DocsCodeCitationLawTests {
     }
 
     [Fact]
-    public void ExternalAddressesAreNotLocalLocationsAndInvalidRevisionsFail() {
+    public void ExternalAddressesAreNotLocalLocations() {
         using var repository = new Repository();
         Assert.Empty(repository.Check("https://example.com:123 and [source.cs:4](https://example.com/source.cs#L4)"));
-        Assert.Equal("not found", Assert.Single(repository.Check("src/code.cs@--help:1")).Status);
     }
 }

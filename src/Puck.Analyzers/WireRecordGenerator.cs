@@ -83,7 +83,16 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true
     );
-    private static readonly ImmutableArray<DiagnosticDescriptor> Descriptors = [NoForm, NoCap, BadCase, NotPartial, BadDeclaration, Unclassified];
+    /// <summary>WIRE007: a wire attribute does not carry the constructor arguments its declaration takes.</summary>
+    public static readonly DiagnosticDescriptor Malformed = new(
+        id: "WIRE007",
+        title: "A wire attribute must carry the arguments its declaration takes",
+        messageFormat: "the [{0}] on '{1}' does not carry {2}",
+        category: Category,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+    private static readonly ImmutableArray<DiagnosticDescriptor> Descriptors = [NoForm, NoCap, BadCase, NotPartial, BadDeclaration, Unclassified, Malformed];
 
     /// <inheritdoc/>
     public void Initialize(IncrementalGeneratorInitializationContext context) {
@@ -92,20 +101,50 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
             predicate: static (node, _) => node is TypeDeclarationSyntax,
             transform: static (record, cancellationToken) => Build(record, cancellationToken)
         );
+        // The assembly's leaf and shape declarations are read by every record's build, which skips a malformed one;
+        // this step reports each once.
+        var assembly = context.CompilationProvider.Select(static (compilation, _) => new EquatableArray<Problem>([.. AssemblyProblems(compilation)]));
 
         context.RegisterSourceOutput(records, static (output, generated) => {
-            foreach (var problem in generated.Problems) {
-                output.ReportDiagnostic(Diagnostic.Create(
-                    Descriptors[problem.Rule],
-                    Location.Create(problem.Path, problem.Span, problem.Lines),
-                    problem.Arguments.ToArray<object>()
-                ));
-            }
+            ReportAll(output, generated.Problems);
             if (generated.Source is { } source) {
                 output.AddSource(generated.Hint, source);
             }
         });
+        context.RegisterSourceOutput(assembly, static (output, problems) => ReportAll(output, problems));
     }
+
+    private static void ReportAll(SourceProductionContext output, EquatableArray<Problem> problems) {
+        foreach (var problem in problems) {
+            output.ReportDiagnostic(Diagnostic.Create(
+                Descriptors[problem.Rule],
+                Location.Create(problem.Path, problem.Span, problem.Lines),
+                problem.Arguments.ToArray<object>()
+            ));
+        }
+    }
+    private static IEnumerable<Problem> AssemblyProblems(Compilation compilation) {
+        foreach (var attribute in compilation.Assembly.GetAttributes()) {
+            var name = attribute.AttributeClass?.Name;
+            var malformed = name switch {
+                "WireLeafAttribute" when IsWireAttribute(attribute) && !IsAssemblyLeaf(attribute) => "the leaf type, codec, writer, reader, sizer and minimum size",
+                "WireShapeAttribute" when IsWireAttribute(attribute) && (Argument<ITypeSymbol>(attribute, 0) is null) => "the shape's type",
+                _ => null,
+            };
+
+            if ((malformed is not null) && (attribute.ApplicationSyntaxReference?.GetSyntax().GetLocation() is { SourceTree: { } tree } location)) {
+                yield return new Problem(Descriptors.IndexOf(Malformed), tree.FilePath, location.SourceSpan, location.GetLineSpan().Span, new EquatableArray<string>([name!, compilation.AssemblyName ?? "the assembly", malformed]));
+            }
+        }
+    }
+    private static bool IsWireAttribute(AttributeData attribute) => attribute.AttributeClass?.ContainingNamespace?.ToDisplayString() == Namespace;
+    private static bool IsAssemblyLeaf(AttributeData attribute) => (attribute.ConstructorArguments.Length == 6) && (Argument<ITypeSymbol>(attribute, 0) is not null);
+    // A constructor argument of the expected kind, or null when the attribute has no such argument or it did not bind:
+    // an attribute whose arguments do not match its declaration reports WIRE007, never throws.
+    private static T? Argument<T>(AttributeData attribute, int index) where T : class =>
+        ((index < attribute.ConstructorArguments.Length) && (attribute.ConstructorArguments[index] is { Kind: not TypedConstantKind.Error, Value: T value })) ? value : null;
+    private static T? ArgumentValue<T>(AttributeData attribute, int index) where T : struct =>
+        ((index < attribute.ConstructorArguments.Length) && (attribute.ConstructorArguments[index] is { Kind: not TypedConstantKind.Error, Value: T value })) ? value : null;
 
     private static Generated Build(GeneratorAttributeSyntaxContext context, CancellationToken cancellationToken) {
         var type = (INamedTypeSymbol)context.TargetSymbol;
@@ -320,9 +359,9 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
                 foreach (var attribute in compilation.Assembly.GetAttributes()) {
                     var name = attribute.AttributeClass?.ToDisplayString();
 
-                    if ((name == Namespace + ".WireLeafAttribute") && (attribute.ConstructorArguments.Length == 6) && (attribute.ConstructorArguments[0].Value is ITypeSymbol leaf)) {
+                    if ((name == Namespace + ".WireLeafAttribute") && IsAssemblyLeaf(attribute) && (Argument<ITypeSymbol>(attribute, 0) is { } leaf)) {
                         m_leaves[leaf] = attribute;
-                    } else if ((name == Namespace + ".WireShapeAttribute") && (attribute.ConstructorArguments[0].Value is ITypeSymbol shape)) {
+                    } else if ((name == Namespace + ".WireShapeAttribute") && (Argument<ITypeSymbol>(attribute, 0) is { } shape)) {
                         m_shapes[shape] = Named(attribute, "Cap") is int cap ? cap : 0;
                     }
                 }
@@ -444,8 +483,10 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
             }
             if (derived is not null) {
                 member.Kind = MemberKind.Derived;
-                member.DerivedMethod = derived.ConstructorArguments.FirstOrDefault().Value as string;
-                if (owner.GetMembers(member.DerivedMethod ?? string.Empty).OfType<IMethodSymbol>().FirstOrDefault(static method => method.IsStatic) is null) {
+                member.DerivedMethod = Argument<string>(derived, 0);
+                if (member.DerivedMethod is null) {
+                    Report(Malformed, member.Symbol, "WireDerived", owner.Name + "." + member.Name, "the name of the method that rebuilds it");
+                } else if (owner.GetMembers(member.DerivedMethod).OfType<IMethodSymbol>().FirstOrDefault(static method => method.IsStatic) is null) {
                     Report(BadDeclaration, member.Symbol, member.Name, owner.Name, $"no static method '{member.DerivedMethod}' rebuilds it");
                 }
                 return;
@@ -497,10 +538,14 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
             var form = ResolveUnchecked(type, member, owner);
 
             if ((form is not null) && (member is not null) && (Attribute(member, "WireCheckAttribute") is { } check)) {
-                var host = check.ConstructorArguments[0].Value as ITypeSymbol;
-                var method = check.ConstructorArguments[1].Value as string;
+                var host = Argument<ITypeSymbol>(check, 0);
+                var method = Argument<string>(check, 1);
 
-                if ((host is null) || !host.GetMembers(method ?? string.Empty).OfType<IMethodSymbol>().Any(static candidate => candidate.IsStatic && (candidate.Parameters.Length == 1))) {
+                if ((host is null) || (method is null)) {
+                    Report(Malformed, member.Symbol, "WireCheck", owner.Name + "." + member.Name, "the predicate's type and method name");
+                    return form;
+                }
+                if (!host.GetMembers(method).OfType<IMethodSymbol>().Any(static candidate => candidate.IsStatic && (candidate.Parameters.Length == 1))) {
                     Report(BadDeclaration, member.Symbol, member.Name, owner.Name, $"no static one-argument predicate '{method}' checks it");
                     return form;
                 }
@@ -598,7 +643,11 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
                     Report(NoForm, member?.Symbol ?? owner, member?.Name ?? owner.Name, owner.Name, type.ToDisplayString());
                     return null;
                 }
-                return new InlineArray(elementForm, Name(type), Name(element), (int)inlineAttribute.ConstructorArguments[0].Value!);
+                if (ArgumentValue<int>(inlineAttribute, 0) is not { } length) {
+                    Report(Malformed, member?.Symbol ?? owner, "InlineArray", type.Name, "its length");
+                    return null;
+                }
+                return new InlineArray(elementForm, Name(type), Name(element), length);
             }
             if (CollectionOf(type) is { } collection) {
                 if (member is not { Cap: > 0 } and not { Count: > 0 }) {
@@ -651,33 +700,37 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
         }
 
         private Leaf? MakeLeaf(AttributeData attribute, ITypeSymbol type, Member? member, INamedTypeSymbol owner, int codecIndex) {
-            if (attribute.ConstructorArguments.Length != codecIndex + 5) {
-                Report(BadDeclaration, member?.Symbol ?? owner, member?.Name ?? owner.Name, owner.Name, "a leaf names its codec, writer, reader, sizer and minimum size");
+            var codec = Argument<INamedTypeSymbol>(attribute, codecIndex);
+            var write = Argument<string>(attribute, codecIndex + 1);
+            var read = Argument<string>(attribute, codecIndex + 2);
+            var size = Argument<string>(attribute, codecIndex + 3);
+
+            if ((attribute.ConstructorArguments.Length != codecIndex + 5) || (codec is null) || (write is null) || (read is null) || (size is null) ||
+                (ArgumentValue<int>(attribute, codecIndex + 4) is not { } minimum)) {
+                Report(Malformed, member?.Symbol ?? owner, "WireLeaf", member?.Name ?? owner.Name, "its codec, writer, reader, sizer and minimum size");
                 return null;
             }
-
-            var codec = attribute.ConstructorArguments[codecIndex].Value as INamedTypeSymbol;
-            var write = attribute.ConstructorArguments[codecIndex + 1].Value as string;
-            var read = attribute.ConstructorArguments[codecIndex + 2].Value as string;
-            var size = attribute.ConstructorArguments[codecIndex + 3].Value as string;
-            var minimum = attribute.ConstructorArguments[codecIndex + 4].Value is int bytes ? bytes : -1;
             var readCodec = Named(attribute, "ReadCodec") as INamedTypeSymbol ?? codec;
-            var writer = codec?.GetMembers(write ?? string.Empty).OfType<IMethodSymbol>().FirstOrDefault(static method => method.IsStatic && (method.Parameters.Length == 2) && (method.Parameters[0].Type.Name == "WireWriter"));
-            var reader = readCodec?.GetMembers(read ?? string.Empty).OfType<IMethodSymbol>().FirstOrDefault(static method => method.IsStatic && (method.Parameters.Length >= 1) && (method.Parameters[0].Type.Name == "WireReader") && (method.Parameters[0].RefKind == RefKind.Ref));
-            var sizer = codec?.GetMembers(size ?? string.Empty).OfType<IMethodSymbol>().FirstOrDefault(static method => method.IsStatic && (method.Parameters.Length == 1) && (method.ReturnType.SpecialType == SpecialType.System_Int32));
+            var writer = LeafWriter(codec, write);
+            var reader = readCodec.GetMembers(read).OfType<IMethodSymbol>().FirstOrDefault(static method => method.IsStatic && (method.Parameters.Length >= 1) && (method.Parameters[0].Type.Name == "WireReader") && (method.Parameters[0].RefKind == RefKind.Ref));
+            var sizer = codec.GetMembers(size).OfType<IMethodSymbol>().FirstOrDefault(static method => method.IsStatic && (method.Parameters.Length == 1) && (method.ReturnType.SpecialType == SpecialType.System_Int32));
 
             if ((writer is null) || (reader is null) || (sizer is null) || (minimum < 0)) {
-                Report(BadDeclaration, member?.Symbol ?? owner, member?.Name ?? owner.Name, owner.Name, $"the leaf codec '{codec?.Name}.{write}' / '{readCodec?.Name}.{read}' / '{codec?.Name}.{size}' is not a static writer, reader and int sizer with a minimum size");
+                Report(BadDeclaration, member?.Symbol ?? owner, member?.Name ?? owner.Name, owner.Name, $"the leaf codec '{codec.Name}.{write}' / '{readCodec.Name}.{read}' / '{codec.Name}.{size}' is not a static writer, reader and int sizer with a minimum size");
                 return null;
             }
 
             var takesField = (reader.Parameters.Length >= 2) && (reader.Parameters[1].Name == "field") && (reader.Parameters[1].Type.SpecialType == SpecialType.System_String);
 
-            return new Leaf(Name(codec!) + "." + write, Name(readCodec!) + "." + read, takesField, Name(type), Name(codec!) + "." + size, minimum);
+            return new Leaf(Name(codec) + "." + write, Name(readCodec) + "." + read, takesField, Name(type), Name(codec) + "." + size, minimum);
         }
+        private static IMethodSymbol? LeafWriter(INamedTypeSymbol codec, string write) =>
+            codec.GetMembers(write).OfType<IMethodSymbol>().FirstOrDefault(static method => method.IsStatic && (method.Parameters.Length == 2) && (method.Parameters[0].Type.Name == "WireWriter"));
+        // Called only for an assembly leaf MakeLeaf accepted, whose codec and writer therefore resolve.
         private static bool LeafHandlesNull(AttributeData attribute, ITypeSymbol underlying) {
-            var codec = (INamedTypeSymbol)attribute.ConstructorArguments[1].Value!;
-            var writer = codec.GetMembers((string)attribute.ConstructorArguments[2].Value!).OfType<IMethodSymbol>().First(static method => method.IsStatic && (method.Parameters.Length == 2));
+            if ((Argument<INamedTypeSymbol>(attribute, 1) is not { } codec) || (Argument<string>(attribute, 2) is not { } write) || (LeafWriter(codec, write) is not { } writer)) {
+                return false;
+            }
             var parameter = writer.Parameters[1].Type;
 
             return underlying.IsReferenceType
@@ -778,7 +831,10 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
                     continue;
                 }
 
-                var tag = (byte)tagAttribute.ConstructorArguments[0].Value!;
+                if (ArgumentValue<byte>(tagAttribute, 0) is not { } tag) {
+                    Report(Malformed, @case, "WireTag", @case.Name, "its tag");
+                    continue;
+                }
 
                 if (tags.TryGetValue(tag, out var holder)) {
                     Report(BadCase, @case, @case.Name, type.Name, $"repeats tag {tag}, which '{holder.Name}' carries");
@@ -1168,7 +1224,7 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
                     var raw = Local("raw");
 
                     code.Line($"var {raw} = ({enumForm.Underlying.Type}){value};");
-                    code.Line($"{Support}.RequireDeclared(\"{field}\", {string.Format(CultureInfo.InvariantCulture, enumForm.Valid, raw)});");
+                    code.Line($"{Support}.Require(\"{field}\", {string.Format(CultureInfo.InvariantCulture, enumForm.Valid, raw)}, \"holds an enum value its type does not declare\");");
                     code.Line($"writer.{enumForm.Underlying.Write}({raw});");
                     break;
                 }
@@ -1247,7 +1303,7 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
                     code.Line($"{leaf.Write}(writer, {value});");
                     break;
                 case Checked @checked:
-                    code.Line($"{Support}.RequireAdmitted(\"{field}\", {@checked.Predicate}({value}));");
+                    code.Line($"{Support}.Require(\"{field}\", {@checked.Predicate}({value}), \"holds a value its wire check refuses\");");
                     Write(@checked.Inner, value, field, code);
                     break;
             }

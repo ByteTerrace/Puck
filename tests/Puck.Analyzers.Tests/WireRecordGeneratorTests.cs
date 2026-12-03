@@ -4,7 +4,8 @@ using Xunit;
 
 namespace Puck.Analyzers.Tests;
 
-/// <summary>Exercises <see cref="WireRecordGenerator"/>'s classification rule (WIRE006) over small compilations.</summary>
+/// <summary>Exercises <see cref="WireRecordGenerator"/>'s classification rule (WIRE006) and its refusal of a malformed
+/// attribute (WIRE007) over small compilations.</summary>
 public sealed class WireRecordGeneratorTests {
     // The classification attributes, declared where the generator looks for them; the generated codec is not compiled,
     // only the generator's own diagnostics are read.
@@ -57,5 +58,17 @@ public sealed class WireRecordGeneratorTests {
                 private static int Rebuild(in Sample sample) => sample.Sent;
             }
             """));
+    }
+    // THE LAW: an attribute whose arguments do not bind to its declaration (here a [WireDerived] naming no method, which
+    // the compiler also refuses) is reported as malformed, and the generator does not fail.
+    [Fact]
+    public void AMalformedAttributeIsReportedNotThrown() {
+        Assert.Equal(expected: [WireRecordGenerator.Malformed.Id], actual: Run(body: """
+            [Puck.Networking.WireRecord]
+            public partial struct Sample {
+                [Puck.Networking.WireSent] public int Sent;
+                [Puck.Networking.WireDerived] public int Sum;
+            }
+            """).Select(selector: static diagnostic => diagnostic.Id));
     }
 }

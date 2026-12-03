@@ -587,8 +587,7 @@ public static class DocsLinksCommand {
             Branch names are not checked when no remote-tracking branch exists.
 
             Every prose path:line, path:start-end and path#Lline citation is checked against HEAD,
-            including in explicitly named reports outside the corpus. Citation revision: <revision>
-            selects a document's source revision; path@revision:line overrides it for one citation.
+            including in explicitly named reports outside the corpus.
             An introduced fenced quote must occur verbatim after whitespace runs are collapsed,
             starting within five lines of the cited range. A quote elsewhere reports drift and its
             true line; a missing file, invalid range or absent quote reports not found. Both fail.

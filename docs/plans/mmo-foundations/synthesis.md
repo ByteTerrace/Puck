@@ -95,7 +95,7 @@ the memo:
    ```
 
    and `WorldFederationCodec.TryDecodeReservation`
-   (`src/Puck.World.Server/WorldFederationCodec.cs@d1ac00b941:1443`):
+   (`src/Puck.World.Server/WorldFederationCodec.cs`):
 
    ```csharp
            PeerAdmission: true,
@@ -661,7 +661,7 @@ No `.puck` file under `worlds/` authors an `adjacencies` row (a search finds
 none) **[opened]**, so every seam check must author one first. At the revision
 examined here body disclosure was a two-scan filter at the hub with three modes and a flat cadence
 **[opened]** (`src/Puck.World.Schema/WorldObserverDisclosure.cs:8-18`,
-`src/Puck.World.Server/WorldOutputHub.cs@d1ac00b941:376`):
+`WorldOutputHub.Redact`):
 
 ```csharp
     public static WorldSnapshot Redact(in WorldSinkDisclosure disclosure, in WorldSnapshot snapshot, ref EntitySnapshot[] scratch) {
@@ -737,7 +737,7 @@ none, because `Redact` anchors only to a body **[opened]**
     /// plus that body itself. An observer with no body of its own is delivered nothing.</summary>
 ```
 
-and (`src/Puck.World.Server/WorldOutputHub.cs@d1ac00b941:378-379`):
+and (`WorldOutputHub.Redact`):
 
 ```csharp
         var observerIndex = disclosure.ObserverBodyIndex;
@@ -1014,7 +1014,7 @@ at MMO scale has no lever without it, and `Puck.Attestation` has none: a search
 for `revok`, `revoc`, `denylist`, `blocklist` finds nothing
 ([puck-today, section 3](puck-today.md#3-attestation)) **[record]**. The
 admission door's trust list sets no binding age and no replay horizon
-**[opened]** (`src/Puck.World.Schema/WorldAdmissionDoor.cs@bf4f360bb4:91-96`):
+**[opened]** (`WorldAdmissionDoor.TryBuildTrustList`):
 
 ```csharp
         return new TrustList(
@@ -1183,7 +1183,7 @@ minutes long **[opened]** (`src/Puck.World.Protocol/Codecs/WorldAttestedAuthenti
 ```
 
 and, on the deployed silo, a bearer Entra token echoed beside the challenge
-**[opened]** (`src/Puck.World.Azure/EntraWorldAuthenticator.cs@bf4f360bb4:140`):
+**[opened]** (`EntraWorldAuthenticator.Prove`):
 
 ```csharp
         return Encoding.UTF8.GetBytes(s: (((((Prefix + Convert.ToBase64String(challenge)) + "\n") + m_session) + "\n") + ReadClientToken()));
@@ -1202,7 +1202,7 @@ Guarantees that a namespace's key was issued under a root the verifier pins,
 with a validity window the issuer chose and the verifier may shorten. Never
 assumes the issuer is reachable at verification time. Today: the remote-issuer
 shape is named and unimplemented **[opened]**
-(`src/Puck.World.Protocol/Codecs/ISigningOracle.cs@bf4f360bb4:9-11`):
+(`ISigningOracle`):
 
 ```csharp
 /// (<see cref="LocalKeySigningOracle"/>, a <see cref="AttestationTrustMode.SignsDirectly"/> claim with no chain) or
