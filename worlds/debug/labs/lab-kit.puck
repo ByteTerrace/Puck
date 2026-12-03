@@ -24,6 +24,22 @@ function goCommand(help, home = "hero") = {
   ]
 }
 
+// A solver lab's one-line report, which its rule builds in a Text row a character at a time (a positive add appends the
+// scalar it names): `reportText` appends `text`, and `reportDigits` the last `places` decimal digits of the row
+// `value`, most significant first. A one-digit cell needs no template: `row += 48 + value`.
+rule template reportText(row, text) {
+  for c in scalars(text) {
+    row += c
+  }
+}
+rule template reportDigits(row, value, places) {
+  for p in reverse(range(0, places)) {
+    row += 48 + (value / decimalPlaces[p]) % 10
+  }
+}
+// The powers of ten a report's digits divide by.
+let decimalPlaces = map(range(0, 10), p => reduce(range(0, p), 1, (power, i) => power * 10))
+
 // A studio floor: a slab `halfX` by `halfZ` metres either way with its top at y 0, a warm neutral grey that judges
 // light and colour without tinting them.
 template labFloor(halfX, halfZ, color = "#A9A59D") {

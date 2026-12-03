@@ -22,21 +22,18 @@ metadata {
   description: "Six guests at up to three tables under pairwise rules: pins, closed tables, refusals by proof and by budget."
 }
 
-let guests = [
-  { name: "Ada", initial: 65 }
-  { name: "Bram", initial: 66 }
-  { name: "Cato", initial: 67 }
-  { name: "Dara", initial: 68 }
-  { name: "Eli", initial: 69 }
-  { name: "Fen", initial: 70 }
-]
+let guests = ["Ada", "Bram", "Cato", "Dara", "Eli", "Fen"]
 let guestCount = length(guests)
-let weights = [1, 2, 4, 8, 16, 32]
+// The letter the report prints for each guest.
+let initials = map(guests, name => scalars(name)[0])
+// A set of tables is a mask whose bit n admits table n.
+let tableCount = 3
+let everyTable = (1 << tableCount) - 1
 
 // A relation row lists, for each table the left guest might take, the tables the right guest may then take (a mask).
-// "Apart" allows every table but the left's own; "together" allows only the left's.
-let apart = [6, 5, 3]
-let together = [1, 2, 4]
+// "Together" allows only the left's own table; "apart" allows every table but it.
+let together = map(range(0, tableCount), t => 1 << t)
+let apart = map(together, own => everyTable - own)
 let rules = [
   { left: 0, right: 1, allowed: apart }
   { left: 1, right: 2, allowed: apart }
@@ -51,16 +48,16 @@ state {
   world {
     // The scenario in flight: 0 idle, 1 solve, 2 solve with a starved budget.
     slot seatingRequest = 1
-    // The tables open for everyone, and each guest's pin, both masks whose bit n admits table n.
-    slot seatingTables = 7
-    for g in range(0, guestCount) {
-      slot $"seatingPin{guests[g].name}" = 7
+    // The tables open for everyone, and each guest's pin.
+    slot seatingTables = everyTable
+    for name in guests {
+      slot $"seatingPin{name}" = everyTable
     }
     // What each guest may take now: the pin within the open tables, derived each tick.
     for g in range(0, guestCount) {
-      slot $"seatingAllow{g}" = 7
+      slot $"seatingAllow{g}" = everyTable
     }
-    // The three-bit allowed masks of all guests packed in one number, and the key the answer was solved or last refused for.
+    // Every guest's allowed mask packed in one number, and the key the answer was solved or last refused for.
     slot seatingKey = 0
     row {
       name: "seatingSolvedKey"
@@ -111,20 +108,18 @@ state {
   }
 }
 
-let seatUnknowns = [for g in range(0, guestCount) { { into: $"seatingSeat{g}", domain: 7, from: $"seatingAllow{g}" } }]
+let seatUnknowns = [
+  for g in range(0, guestCount) {
+    { into: $"seatingSeat{g}", domain: everyTable, from: $"seatingAllow{g}" }
+  }
+]
 
+// Each guest's mask takes `tableCount` bits of the key, guest 0 lowest.
 rule "seating-allow" {
   for g in range(0, guestCount) {
-    $"seatingAllow{g}" = $"seatingPin{guests[g].name}" & seatingTables
+    $"seatingAllow{g}" = $"seatingPin{guests[g]}" & seatingTables
   }
-  seatingKey = (
-    seatingAllow0 +
-    8 * seatingAllow1 +
-    64 * seatingAllow2 +
-    512 * seatingAllow3 +
-    4096 * seatingAllow4 +
-    32768 * seatingAllow5
-  )
+  seatingKey = sum(range(0, guestCount), g => $"seatingAllow{g}" << (tableCount * g))
 }
 
 // Solves on request, and whenever the allowed masks move past what the seating was solved for, unless they were already
@@ -183,22 +178,19 @@ rule "seating-current" {
 rule "seating-report" {
   when seatingEpoch != seatingShown
   seatingReport = seatingStatusText
-  seatingReport += 32
+  reportText(row: seatingReport, text: " ")
   for g in range(0, guestCount) {
-    seatingReport += guests[g].initial
+    seatingReport += initials[g]
     seatingReport += 48 + $"seatingSeat{g}"
-    seatingReport += 32
+    reportText(row: seatingReport, text: " ")
   }
-  seatingReport += 116
-  for t in range(0, 3) {
-    seatingReport += 48 + (seatingTables / weights[t]) % 2
+  reportText(row: seatingReport, text: "t")
+  for t in range(0, tableCount) {
+    seatingReport += 48 + ((seatingTables >> t) & 1)
   }
-  seatingReport += 32
-  seatingReport += 110
-  seatingReport += 48 + (seatingCount / 10) % 10
-  seatingReport += 48 + seatingCount % 10
-  seatingReport += 32
-  seatingReport += 101
+  reportText(row: seatingReport, text: " n")
+  reportDigits(row: seatingReport, value: seatingCount, places: 2)
+  reportText(row: seatingReport, text: " e")
   seatingReport += 48 + seatingCountExact
   seatingShown = seatingEpoch
 }
@@ -215,7 +207,7 @@ commands [
     name: "seating.pin"
     help: "Restricts one guest to the tables a mask names (1 is table 0, 2 is table 1, 4 is table 2, sums combine, 7 is anywhere) and seats again on the next tick. Guests together with, or apart from, the pinned guest follow."
     parameters [
-      { name: "guest", kind: Choice, values ["Ada", "Bram", "Cato", "Dara", "Eli", "Fen"] }
+      { name: "guest", kind: Choice, values: guests }
       { name: "mask", kind: Integer }
     ]
     lines [
@@ -236,13 +228,10 @@ commands [
     name: "seating.unpin"
     help: "Lifts every pin, opens every table and seats again."
     lines [
-      "world.state.cell.set seatingPinAda $value 7"
-      "world.state.cell.set seatingPinBram $value 7"
-      "world.state.cell.set seatingPinCato $value 7"
-      "world.state.cell.set seatingPinDara $value 7"
-      "world.state.cell.set seatingPinEli $value 7"
-      "world.state.cell.set seatingPinFen $value 7"
-      "world.state.cell.set seatingTables $value 7"
+      for name in guests {
+        $"world.state.cell.set seatingPin{name} $value {everyTable}"
+      }
+      $"world.state.cell.set seatingTables $value {everyTable}"
       "world.state.cell.set seatingRequest $value 1"
     ]
   }
