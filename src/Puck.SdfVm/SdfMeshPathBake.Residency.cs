@@ -824,10 +824,10 @@ public sealed partial class SdfMeshPathBake {
 
                 for (var piece = 0; (piece < mesh.PieceCount); piece++) { m_aheadMeshes.Add(item: mesh.Piece(index: piece)); }
             }
-            // The products come first, then the dormant forms' meshes (Forms), which the region gives back first when its
-            // share of the pool falls; the kept floors after them keep their words. Only the groups that keep a floor
-            // hold one, and the walk drops the retired ones from that list, in order.
-            AppendDormantMeshes(meshes: m_aheadMeshes);
+            // The products come first, then the held forms' meshes (Forms), which the region gives back first when its
+            // share of the pool falls or a draw needs their words; the kept floors after them keep their words. Only the
+            // groups that keep a floor hold one, and the walk drops the retired ones from that list, in order.
+            AppendHeldMeshes(meshes: m_aheadMeshes);
             var products = m_aheadMeshes.Count;
             var kept = 0;
 
@@ -839,6 +839,8 @@ public sealed partial class SdfMeshPathBake {
                     continue;
                 }
                 m_keepers.Keep(at: kept++, group: group);
+                // A dormant form's floor waits in the library with its detail, as the form does, until a look names it.
+                if (Dormant(group: group) && !HeldForm(group: group)) { continue; }
                 for (var piece = 0; (piece < floor.PieceCount); piece++) { m_aheadMeshes.Add(item: floor.Piece(index: piece)); }
             }
             m_keepers.Truncate(count: kept);

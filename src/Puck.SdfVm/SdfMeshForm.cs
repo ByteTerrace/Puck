@@ -3,8 +3,9 @@ namespace Puck.SdfVm;
 /// <summary>One of the forms an owner can be drawn in (a body's look: its own body, or that body in a suit): the producer
 /// keeps one for as long as the form's geometry lives in the program, and the bake answers through it which of an owner's
 /// forms the frame draws (<see cref="Drawn"/>). Every form of an owner rides dynamic slots of its own
-/// (<see cref="SdfMeshFormRange"/>), so its groups bake, land and stay resident while another form draws, and a switch
-/// draws the new form as soon as each of its groups shows its own product.</summary>
+/// (<see cref="SdfMeshFormRange"/>), so its groups bake while another form draws and wait in the mesh library and its
+/// store, and a switch lands the new form's meshes in the mesh region and draws it as soon as each of its groups shows its
+/// own product there.</summary>
 /// <param name="Owner">What the forms are alternatives of, compared by reference: every form of one body names the same
 /// owner, and no two bodies share one.</param>
 public sealed class SdfMeshForm(object Owner) {
@@ -36,7 +37,7 @@ public sealed class SdfMeshForm(object Owner) {
 /// so its rows keep drawing beside its owner's drawn form until the producer lets it go. A named form never lingers.</param>
 public readonly record struct SdfMeshFormRange(SdfMeshForm Form, int FirstSlot, int SlotCount, bool Named, bool Lingers = false) {
     /// <summary>Gets whether a row of its owner draws the form: the form the bake draws (<see cref="SdfMeshForm.Drawn"/>),
-    /// or one lingering out of the draws. Every other form is dormant: baked and resident for a switch, and drawn, shaded
-    /// or walked by nothing.</summary>
+    /// or one lingering out of the draws. Every other form is dormant: baked for a switch, its meshes in the library and the
+    /// store rather than the mesh region unless its owner names it, and drawn, shaded or walked by nothing.</summary>
     public bool Shows => (Form.Drawn || (Lingers && !Named));
 }
