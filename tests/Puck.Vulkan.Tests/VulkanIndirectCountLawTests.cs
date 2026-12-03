@@ -133,7 +133,7 @@ public sealed unsafe class VulkanIndirectCountLawTests {
             "vkCmdDrawIndexedIndirectCountKHR" => ((nint)((delegate* unmanaged[Cdecl]<nint, nint, ulong, nint, ulong, uint, uint, void>)&DrawIndirectCount)),
             "vkCmdDrawIndexedIndirect" => ((nint)((delegate* unmanaged[Cdecl]<nint, nint, ulong, uint, uint, void>)&DrawIndirect)),
             "vkCmdPushConstants" => ((nint)((delegate* unmanaged[Cdecl]<nint, nint, uint, uint, uint, void*, void>)&Push)),
-            _ => ((nint)((delegate* unmanaged[Cdecl]<nint, nint, nint, nint, nint>)&Trap)),
+            _ => NativeTraps.Inert,
         };
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void DrawIndirectCount(nint commandBuffer, nint buffer, ulong offset, nint countBuffer, ulong countOffset, uint maxDrawCount, uint stride) =>
@@ -144,8 +144,6 @@ public sealed unsafe class VulkanIndirectCountLawTests {
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void Push(nint commandBuffer, nint layout, uint stages, uint offset, uint bytes, void* data) =>
         Bases!.Add(*(uint*)data);
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static nint Trap(nint first, nint second, nint third, nint fourth) => 0;
 
     private sealed class DeviceContext(VulkanLogicalDevice device) : IVulkanDeviceContext {
         public VulkanInstance Instance => throw new NotSupportedException();

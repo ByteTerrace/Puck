@@ -87,9 +87,7 @@ public sealed unsafe class VulkanDebugOutputLifetimeLawTests {
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static nint GetProcAddr(nint instance, byte* name) => (MemoryMarshal.CreateReadOnlySpanFromNullTerminated(value: name).SequenceEqual(other: "vkCreateDebugUtilsMessengerEXT"u8)
         ? 0
-        : ((nint)((delegate* unmanaged[Cdecl]<nint, nint, nint, nint, nint>)&Trap)));
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static nint Trap(nint first, nint second, nint third, nint fourth) => 0;
+        : NativeTraps.Inert);
 
     private sealed class RecordingApi(string? failure) : IVulkanInstanceApi {
         private nint m_userData;

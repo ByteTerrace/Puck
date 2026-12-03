@@ -84,7 +84,6 @@ public sealed class WorldCreationInstancesRateLawTests {
             Entries: new[] { new EntitySnapshot(
                 Active: true,
                 BodyColor: Vector3.One,
-
                 Continuity: EntityContinuity.Continuous,
                 Generation: 1,
                 Index: 0,

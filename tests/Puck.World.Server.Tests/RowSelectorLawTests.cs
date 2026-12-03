@@ -344,7 +344,6 @@ public sealed class RowSelectorLawTests {
                 Identity: null,
                 Source: default,
                 BodyColor: default,
-
                 Mobility: new WorldMobilityIdentity(
                     DepartedFrom: address,
                     Epoch: 0,

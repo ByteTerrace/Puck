@@ -43,7 +43,6 @@ public sealed class CreationEffectorLawTests {
             Entries: new[] { new EntitySnapshot(
                 Active: true,
                 BodyColor: Vector3.One,
-
                 Continuity: EntityContinuity.Continuous,
                 Generation: 1,
                 Index: 0,
@@ -153,7 +152,6 @@ public sealed class CreationEffectorLawTests {
         pool.Emit(
             builder: builder,
             colors: WorldBakedColors.Of(definition: Definition(creation: prototype)),
-
             slotBase: 0
         );
 

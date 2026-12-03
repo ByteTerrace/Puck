@@ -192,7 +192,6 @@ public sealed partial class CrossingTapeOrderLawTests {
                 Identity: null,
                 Source: default,
                 BodyColor: Vector3.One,
-
                 Mobility: returning
             )]
         );

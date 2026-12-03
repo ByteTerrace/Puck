@@ -75,7 +75,7 @@ internal static class TestLiveness {
             }
 
             Until(
-                reason: () => "The work a frame started never finished.",
+                reason: () => $"The work a frame started never finished: {(reason?.Invoke() ?? "no reason given")}",
                 step: () => !building()
             );
         }

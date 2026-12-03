@@ -74,10 +74,8 @@ public sealed unsafe class VulkanDeviceCheckpointsLawTests {
         "vkCmdSetCheckpointNV" => ((nint)((delegate* unmanaged[Cdecl]<nint, nint, void>)&Mark)),
         "vkGetQueueCheckpointDataNV" => ((nint)((delegate* unmanaged[Cdecl]<nint, uint*, VkCheckpointDataNv*, void>)&Read)),
         "vkGetDeviceFaultInfoEXT" => 0,
-        _ => ((nint)((delegate* unmanaged[Cdecl]<void>)&Trap)),
+        _ => NativeTraps.Fatal,
     });
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static void Trap() => Environment.FailFast(message: "The checkpoint law reached an unwired native entry point.");
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void Mark(nint commandBuffer, nint marker) => Calls!.Add(item: $"mark {commandBuffer} {marker}");
     // The queue reached the surface pass's top, finished everything before the mesh pass, reached a fragment stage in

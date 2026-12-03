@@ -68,7 +68,6 @@ public sealed partial class FederationTransferLawTests {
                     Identity: null,
                     Source: default,
                     BodyColor: default,
-
                     Mobility: Mobility(index: 0)
                 )]
         );
@@ -88,7 +87,6 @@ public sealed partial class FederationTransferLawTests {
                 Identity: null,
                 Source: IntentSource.Producer(name: "not-declared"),
                 BodyColor: default,
-
                 Mobility: Mobility(index: 4)
             )],
         };
@@ -121,7 +119,6 @@ public sealed partial class FederationTransferLawTests {
                     y: 0.4f,
                     z: 0.6f
                 ),
-
                 Mobility: Mobility(index: 4)
             )],
         };
@@ -205,7 +202,6 @@ public sealed partial class FederationTransferLawTests {
                 Identity: null,
                 Source: default,
                 BodyColor: default,
-
                 Mobility: Mobility(index: 1)
             )],
         };
@@ -724,7 +720,6 @@ public sealed partial class FederationTransferLawTests {
                 Identity: null,
                 Source: IntentSource.Live,
                 BodyColor: default,
-
                 Mobility: Mobility(index: 4)
             )],
         };
@@ -820,7 +815,6 @@ public sealed partial class FederationTransferLawTests {
                 Identity: null,
                 Source: IntentSource.Live,
                 BodyColor: default,
-
                 Mobility: Mobility(index: 4)
             )],
         };
@@ -978,7 +972,6 @@ public sealed partial class FederationTransferLawTests {
                 Identity: null,
                 Source: IntentSource.Live,
                 BodyColor: default,
-
                 Mobility: Mobility(index: 4)
             )],
         };
@@ -1509,7 +1502,6 @@ public sealed partial class FederationTransferLawTests {
                     Identity: null,
                     Source: IntentSource.Live,
                     BodyColor: default,
-
                     Mobility: mobility
                 )],
                 // The previous crossing's acknowledgement was lost, so the source has not settled it.
@@ -1580,7 +1572,6 @@ public sealed partial class FederationTransferLawTests {
                 Identity: null,
                 Source: IntentSource.Live,
                 BodyColor: default,
-
                 Mobility: Mobility(index: 4)
             )],
         };
@@ -1629,7 +1620,6 @@ public sealed partial class FederationTransferLawTests {
                 Identity: null,
                 Source: IntentSource.Live,
                 BodyColor: default,
-
                 Mobility: Mobility(index: 4)
             )],
         };
@@ -1687,7 +1677,6 @@ public sealed partial class FederationTransferLawTests {
                     Identity: null,
                     Source: IntentSource.Live,
                     BodyColor: default,
-
                     Mobility: mobility
                 )],
                 // Every earlier crossing was acknowledged, so the source has settled it.
@@ -1986,7 +1975,6 @@ public sealed partial class FederationTransferLawTests {
                 Identity: null,
                 Source: default,
                 BodyColor: default,
-
                 Mobility: Mobility(index: 1)
             )],
         };
@@ -2038,7 +2026,6 @@ public sealed partial class FederationTransferLawTests {
                 Identity: null,
                 Source: default,
                 BodyColor: default,
-
                 Mobility: Mobility(index: 0)
             )],
         };
@@ -2078,7 +2065,6 @@ public sealed partial class FederationTransferLawTests {
                 Identity: null,
                 Source: source,
                 BodyColor: color,
-
                 Mobility: Mobility(index: 4)
             )],
         };
@@ -2161,7 +2147,6 @@ public sealed partial class FederationTransferLawTests {
             Active: true,
             Kit: 0,
             Look: 0,
-
             Continuity: EntityContinuity.Continuous,
             Generation: 11,
             PlacementId: null,
@@ -2218,7 +2203,6 @@ public sealed partial class FederationTransferLawTests {
                 Active: true,
                 Kit: 0,
                 Look: 0,
-
                 Continuity: EntityContinuity.Carry(carried: new WorldPoseCarry(
                     Rotation: Quaternion.Identity,
                     Translation: new Vector3(x: 1f, y: 0f, z: 0f),
@@ -2257,7 +2241,6 @@ public sealed partial class FederationTransferLawTests {
                 Active: true,
                 Kit: 0,
                 Look: 0,
-
                 Continuity: EntityContinuity.Continuous,
                 Generation: 1,
                 PlacementId: null

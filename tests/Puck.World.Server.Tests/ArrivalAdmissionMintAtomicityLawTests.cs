@@ -39,7 +39,6 @@ public sealed class ArrivalAdmissionMintAtomicityLawTests {
                     Identity: null,
                     Source: IntentSource.Live,
                     BodyColor: default,
-
                     Mobility: new WorldMobilityIdentity(
                         DepartedFrom: new WorldEntityAddress(
                             Authority: "origin/world",

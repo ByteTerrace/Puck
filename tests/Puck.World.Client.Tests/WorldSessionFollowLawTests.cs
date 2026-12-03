@@ -124,7 +124,6 @@ public sealed class WorldSessionFollowLawTests {
             Entries: new[] { new EntitySnapshot(
                 Active: true,
                 BodyColor: Vector3.One,
-
                 Continuity: EntityContinuity.Continuous,
                 Index: 0,
                 Kit: 0,

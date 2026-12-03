@@ -40,7 +40,6 @@ public sealed class CreationDomainParentLawTests {
             Entries: new[] { new EntitySnapshot(
                 Active: true,
                 BodyColor: Vector3.One,
-
                 Continuity: EntityContinuity.Continuous,
                 Facts: BodyFacts.Grounded,
                 Generation: 1,
@@ -95,7 +94,6 @@ public sealed class CreationDomainParentLawTests {
                 creation: creation,
                 scale: scale
             )),
-
             slotBase: 0
         );
 

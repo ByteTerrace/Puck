@@ -312,7 +312,6 @@ public sealed class BodyScaleLawTests {
                 Identity: null,
                 Source: default,
                 BodyColor: default,
-
                 Mobility: new WorldMobilityIdentity(
                     DepartedFrom: address,
                     Epoch: 0,

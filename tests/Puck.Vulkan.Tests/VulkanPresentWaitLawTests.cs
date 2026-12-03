@@ -1,5 +1,3 @@
-using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using Puck.Abstractions.Presentation;
 using Puck.Vulkan.Bindings;
 using Puck.Vulkan.Interfaces;
@@ -69,11 +67,7 @@ public sealed unsafe class VulkanPresentWaitLawTests {
         Assert.Equal(expected: 0UL, actual: api.Presented[^1]);
     }
 
-    private static VulkanProcResolver Procedures() => new(getDeviceProcAddr: &Resolve, getInstanceProcAddr: &Resolve);
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static nint Resolve(nint handle, byte* name) => ((nint)((delegate* unmanaged[Cdecl]<void>)&Trap));
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static void Trap() => Environment.FailFast(message: "The present-wait law reached an unwired native entry point.");
+    private static VulkanProcResolver Procedures() => NativeTraps.FatalProcedures();
 
     // Presents display up to Displayed; a wait on a later present times out, or fails hard once the law says so. A wait
     // after a present is the timing sample, and one after Queue is the queue wait.

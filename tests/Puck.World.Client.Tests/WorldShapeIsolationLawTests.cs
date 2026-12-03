@@ -48,7 +48,6 @@ public sealed class WorldShapeIsolationLawTests {
         pool.Emit(
             builder: builder,
             colors: WorldBakedColors.Of(definition: CreationDomainParentLawTests.Definition(creation: creation)),
-
             slotBase: 0
         );
 

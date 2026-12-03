@@ -66,7 +66,6 @@ public sealed class NetworkPlayersCapLawTests {
                 Identity: null,
                 Source: source,
                 BodyColor: default,
-
                 Mobility: new WorldMobilityIdentity(
                     DepartedFrom: incarnation,
                     Epoch: 0,

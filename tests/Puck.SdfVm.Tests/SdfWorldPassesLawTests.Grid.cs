@@ -38,7 +38,7 @@ public sealed partial class SdfWorldPassesLawTests {
             reason: () => node.LastSwapError?.ToString(), wait: view.Residency.WaitPipelineBuilds);
         // The irradiance volume's first lighting and history fill settle by frame count on the virtual clock before the
         // dip counts buffers and pools.
-        view.SettleLighting(context: in context);
+        view.SettleToRest(context: in context);
         _ = view.Produce(context: in context);
         var buffers = gpu.BufferBytes;
         var pools = gpu.PoolsCreated.Count;

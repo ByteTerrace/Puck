@@ -359,7 +359,6 @@ public sealed partial class CompanionCrossingLawTests {
             Members: [
                 new WorldTransferReservationMember(
                     BodyColor: default,
-
                     Identity: null,
                     MemberId: 0,
                     Mobility: new WorldMobilityIdentity(DepartedFrom: origin, Epoch: 3UL, Incarnation: origin),
@@ -369,7 +368,6 @@ public sealed partial class CompanionCrossingLawTests {
                 ),
                 new WorldTransferReservationMember(
                     BodyColor: default,
-
                     Companion: new WorldTransferCompanion(
                         Driver: null,
                         FollowsMember: 0,

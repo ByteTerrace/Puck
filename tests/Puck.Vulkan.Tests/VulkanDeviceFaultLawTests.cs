@@ -78,11 +78,9 @@ public sealed unsafe class VulkanDeviceFaultLawTests {
         return text switch {
             "vkGetDeviceFaultInfoEXT" => ((nint)((delegate* unmanaged[Cdecl]<nint, VkDeviceFaultCountsExt*, VkDeviceFaultInfoExt*, VkResult>)&Query)),
             "vkQueueSubmit" => ((nint)((delegate* unmanaged[Cdecl]<nint, uint, nint, nint, VkResult>)&Submit)),
-            _ => ((nint)((delegate* unmanaged[Cdecl]<void>)&Trap)),
+            _ => NativeTraps.Fatal,
         };
     }
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static void Trap() => Environment.FailFast(message: "The fault law reached an unwired native entry point.");
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static VkResult Submit(nint queue, uint count, nint submits, nint fence) => VkResult.Success;
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
