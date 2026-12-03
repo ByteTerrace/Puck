@@ -71,8 +71,10 @@ let lightRooms = [
   { id: "barrier", x0: 5, x1: 13, z0: -16, z1: -6, door [9, 9], doorTop: 0, east [], open: true }
   { id: "haze", x0: 17, x1: 23, z0: -36, z1: -6, door [19, 21], doorTop: 2.7, east [], open: false }
 ]
-function lightRoom(id) = filter(lightRooms, room => (room.id == id))[0]
+function lightRoom(id) = find(lightRooms, room => (room.id == id))
 function lightDoorX(room) = ((room.door[0] + room.door[1]) / 2)
+// The middle of a room's floor, `y` up.
+function lightMiddle(room, y = 0) = [((room.x0 + room.x1) / 2), y, ((room.z0 + room.z1) / 2)]
 
 // The bulbs: a bare lamp on a cord, its light just under the glass. Each hangs `lightBulbDrop` under the ceiling.
 let lightBulbDrop = 0.7
@@ -122,7 +124,7 @@ citizenLooks(coats: ["#7A4E8C"], hats: ["#2F2A26"])
 // A room's shell in world bounds: the walls round its inside, the south wall holed by its doorway (or left out), the
 // east wall by its openings, and a roof over the whole.
 template lightShell(room) {
-  for wall in (room.open ? [] : [1]) {
+  if room.open == false {
     wallAlongX(
       label: "south",
       x0: (room.x0 - lightWall),
@@ -429,7 +431,7 @@ placements {
   }
   placement "light-pendant" {
     prototype: "light-pendant"
-    position [-27, lightHeight, -11]
+    position: lightMiddle(lightRoom("occluders"), lightHeight)
   }
   placement "light-crate" {
     prototype: "light-crate"
@@ -479,18 +481,18 @@ placements {
   }
   placement "light-mirror" {
     prototype: "light-mirror"
-    position [-42, 0, -13]
+    position: lightMiddle(lightRoom("mirror"))
     solid
   }
   placement "light-stained" {
     prototype: "light-stained"
-    position [(lightRoom("stained").x1 + (lightWall / 2)), 0, -11]
+    position [(lightRoom("stained").x1 + (lightWall / 2)), 0, lightMiddle(lightRoom("stained"))[2]]
     yawDegrees: 270
     solid
   }
   placement "light-barrier" {
     prototype: "light-barrier"
-    position [9, 0, -11]
+    position: lightMiddle(lightRoom("barrier"))
   }
 }
 

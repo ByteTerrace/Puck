@@ -47,13 +47,17 @@ bodies {
 let climbStone = "#A39686"
 let climbBlock = "#C2B9AB"
 
-// The seat boots 8 m before the faces, facing them (yaw 180 faces +Z); each bay has a spawn point 3 m before it.
-spawnPoints [
-  { id: "hero", position [0, 0, (climbFaceZ - 12)], yawDegrees: 180 }
-  { id: "climb-practice", position [climbBayX[0], 0, (climbFaceZ - 3)], yawDegrees: 180 }
-  { id: "climb-net", position [climbBayX[1], 0, (climbFaceZ - 3)], yawDegrees: 180 }
-  { id: "climb-wall", position [climbBayX[2], 0, (climbFaceZ - 3)], yawDegrees: 180 }
-]
+// The bays, west to east at climbing-plan.puck's `climbBayX`.
+let climbBays = ["climb-practice", "climb-net", "climb-wall"]
+
+// The seat boots 12 m before the faces, facing them (yaw 180 faces +Z); each bay has a spawn point 3 m before it.
+spawnPoints: concat(
+  [{ id: "hero", position [0, 0, (climbFaceZ - 12)], yawDegrees: 180 }],
+  map(
+    range(0, length(climbBays)),
+    b => { id: climbBays[b], position [climbBayX[b], 0, (climbFaceZ - 3)], yawDegrees: 180 }
+  )
+)
 
 commands [
   goCommand(
@@ -283,9 +287,9 @@ placements {
 // The two climbs as a player makes them, through seat 1's own controls (../../standard/benchmark.puck's `walker`): the wall
 // from the floor onto the pad, up the face with the stick held forward, over the ledge by the climb's mantle and onto
 // the landing; the net from 1.5 m before it, taking it by walking into it, climbing a metre and more, hanging a moment,
-// then pressing the context button, which lets go, and running back. `net-slip` walks a body straight at the net's side half and on 3 m: one at Alice's
-// size slips through the mesh, and a full-size one is held (and takes the climb). The climb is a crossing whose arrival is a place, since a body on a face gains no
-// ground toward any point.
+// then pressing the context button, which lets go, and running back. `net-slip` walks a body straight at the net's
+// side half and on 3 m: a small body slips through the mesh, and a full-size one is held (and takes the climb). The
+// climb is a crossing whose arrival is a place, since a body on a face gains no ground toward any point.
 routes [
   {
     name: "climb-wall"
