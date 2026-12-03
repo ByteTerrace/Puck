@@ -11,7 +11,7 @@ and the [CI guide](ci.md) for hosted validation and release procedures.
   synthesize the same model; they do not create a second execution path.
 - Vulkan and Direct3D 12 implement the same neutral GPU contracts. Direct3D 12 is the
   development backend; a rendering or GPU change also gets a windowed Vulkan boot in
-  the lead's batch pass (of a gallery root while the debug world is not validated).
+  the lead's batch pass (of a gallery root or the fresh debug world).
   Fix Vulkan regressions as ordinary work;
   full parity qualification waits for the owner's call.
 - `Puck.World` composes the running application. Run it to verify rendering and
@@ -461,8 +461,8 @@ fork-PR patch path. Never run a repository-wide sweep to fix one entry point.
 
 The forcing function is about half a minute from saving an engine C# or HLSL
 file to seeing it in the running world (AGENTS.md, "Waits are judged with
-judgement"): a gallery root such as `worlds/gallery/gallery.puck` while the
-debug world is not validated, booted with `--world
+judgement"): a gallery root such as `worlds/gallery/gallery.puck` or the fresh
+debug world (`worlds/debug/debug.puck`), booted with `--world
 worlds/gallery/gallery.puck`, on Direct3D 12, the World's default backend on
 Windows. The figure is not a finish line; a change is judged by what it does
 for the person waiting.
@@ -683,8 +683,8 @@ canary, parity, determinism, qualification, verdict and game fixtures sit under
 until the owner calls for qualification
 ([quarantined gates](../plans/open-items.md#quarantined-gates)). Until then
 the live checks are the build, the suites' remaining laws, the generator
-`--check` forms, and running a gallery root or a lab (the debug world itself is
-not validated for now, AGENTS.md).
+`--check` forms, and running the fresh debug world (`worlds/debug/debug.puck`),
+a gallery root, the official world or a lab (AGENTS.md).
 
 The [World suites](../../tests/Puck.World.Tests/README.md) cover documents,
 protocol, authoritative simulation, and shipped game state programs. The

@@ -320,8 +320,8 @@ replayed run mints different identities.
   source gained a storage right while its pinned version stayed the same, so
   deployments kept reading the old published copy and the right never
   deployed; the hosted world then failed its health for want of it.
-  `puck azure build-infrastructure` now compares each pinned version with what
-  its source compiles to and refuses a difference
+  `puck azure check-template-specs` compares each pinned version with what its
+  source compiles to and refuses a difference
   ([CI](ci.md#build-and-validate)).
 - A derived product's identity left out its deriver. `CodeIdentity` records
   which assemblies a closure walk read and their module versions, but a record

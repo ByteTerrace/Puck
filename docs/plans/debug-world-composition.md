@@ -70,7 +70,7 @@ default (AGENTS.md, "the engine is generic").
 
 The spawn stays at the origin and the hall at x 10 to 70, z 12 to 40, because
 every place's coordinates and every `debug.go` spot
-([places](../../worlds/debug/debug.md#going-places)) stand on them. Around that
+([places](../../experimental/debug-world/debug.md#going-places)) stand on them. Around that
 fixed centre the valley is laid out so that each place has a clear sight line to
 at least one landmark (the falls, the gallery, the overlook, the moons) and each
 route between neighbours crosses a seam this page names.
@@ -84,9 +84,9 @@ route between neighbours crosses a seam this page names.
 | The lobby, the desktop and Wonderland's painting (`desktop.puck`, `wonderland.puck`, `devices.puck`) | Level 0's west end, as built | Stays; the arrival choices the discovery pack describes are already here |
 | The garden and the night field (`garden.puck`, `night.puck`) | Destinations behind the wing's north paintings | Stay as destinations: the garden is the creature garden's home (below), and two skies at two times of day seen from one room is a feature of the window system |
 | The avatar studio (`studio.puck`) | Its pavilion at (48, 0, −48), ending at x 72 | Stays as a low cream module on the south-east lawn in B's vocabulary. Its function is a sealed neutral room with fixed cameras; the discovery pack's level-3 studio would trade that for a view, so the plan keeps the pavilion and leaves level 3 to exhibits |
-| The wind meadow (`meadow.puck`) | Centred at (119.5, 0, −55.3), east of the studio ([meadow](../../worlds/debug/meadow.md)) | Stays as the densest patch, and spreads: its families become the floor's ground cover from the meadow west across the south lawn to the spawn and the approach |
-| The camera course (`camera-course.puck`) | x −26 to −13, z 16 to 44 ([the course](../../worlds/debug/debug.md#the-camera-course)) | Stays where its coordinates are cited; re-skinned as a cream service passage with teal columns, since its clearances are its function |
-| The rate range (`range.puck`) | The lane at x −100 from z 118 south to about z −47 ([range](../../worlds/debug/range.md)) | Stays; the long sight line the discovery pack keeps outdoors, with the stream as its western backdrop |
+| The wind meadow (`meadow.puck`) | Centred at (119.5, 0, −55.3), east of the studio ([meadow](../../experimental/debug-world/meadow.md)) | Stays as the densest patch, and spreads: its families become the floor's ground cover from the meadow west across the south lawn to the spawn and the approach |
+| The camera course (`camera-course.puck`) | x −26 to −13, z 16 to 44 ([the course](../../experimental/debug-world/debug.md#the-camera-course)) | Stays where its coordinates are cited; re-skinned as a cream service passage with teal columns, since its clearances are its function |
+| The rate range (`range.puck`) | The lane at x −100 from z 118 south to about z −47 ([range](../../experimental/debug-world/range.md)) | Stays; the long sight line the discovery pack keeps outdoors, with the stream as its western backdrop |
 | The falls, the stream and the pool (lane 3) | The falls on the north-west wall (compass 315, the lowest foot at 205 m); the stream east along that foot, north of the range's head, then south along about x −55 between the range's screens and the camera course; the pool at the stream's end about (−55, −10), west of the spawn | The falls stand left of and behind the gallery as the overview paints them, in view from the spawn, the lobby's west windows and the lift tower. The stream leads the eye from the overlook to the falls. The pool is near the spawn so the swarm, the fish and the swim are a short walk; a stone bridge carries the path from the spawn to the range's head over the stream |
 | The north terraces: the quilt (lane 2) | The north lawn behind the hall, about x −30 to 130, z 80 to 200, beyond the combat yard's reservation (x 24 to 50, z 40 to 66) | Four planted shards whose seams are invisible by design. The route from the hall's rear door past the yard to the north slope crosses them, and the north slope is the way to the north rim and, later, the moons |
 | The traversal course (lane 6) | The east floor beyond the climate wing's reservation (x 72 to 122, z 12 to 28): about x 125 to 200, z 0 to 100, under the east sector (the lowest wall, 300 m) | The kart's loop needs 100 m of clear ground, the ledge course climbs onto real relief at the east foot, the planetoids hang in the most sky, and the board game room looks down on it. The port page's "north ground" is taken by the combat yard and the terraces' approach, so the course moves east |
@@ -243,9 +243,9 @@ no files and run beside each other.
 | C11 The tables | Lanes 5, 8, 11 and 12 in the board game room, in the card tables packet's order | After C5's seat; content | Each table reached by `debug.go`; two seats with hidden information; a physical judge settles |
 | C12 The fencing salle | A training hall for the [readable interaction](readable-interaction.md) plan: a duel floor, target dummies and a thrown-object range; the standard's duel kit with diegetic telegraphs (a debug tool disguised as architecture: it forces contact precision, motion prediction and input latency) | After that plan's steps 1 to 3 | Two local seats duel at `debug.go salle`; a parry, an evade and a feint read from the blades alone; a recorded duel replays with identical grades |
 
-The floor's ground cover (the lawn, [its page](../../worlds/debug/lawn.md)) and
+The floor's ground cover (the lawn, [its prior-art page](../../experimental/debug-world/lawn.md)) and
 the water (the falls, stream, bridge and pool on the standard's hydrology,
-`worlds/debug/water.puck`) are built; what their looks still owe is in
+`experimental/debug-world/water.puck`) are built; what their looks still owe is in
 [dense landscapes](dense-landscapes.md) and [the water plan](water.md). These
 rows state dependencies, not a rank: [the shared queue](open-items.md#next)
 ranks work across programmes. C2 depends on nothing. C5 follows the second

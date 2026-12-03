@@ -664,16 +664,21 @@ public sealed partial class WorldTransferEscrow {
             Registers: [.. member.ActionContinuity.Registers], LocalTimeFraction: member.ActionContinuity.LocalTimeFraction
         ),
     };
-    // The lowest free body in [first, limit) whose kit runs the source, or -1.
-    private int LowestFreeSupporting(bool[] consumed, int first, int limit, IntentSource source, bool remoteHuman = false) {
-        for (var slot = first; ((slot < limit) && (slot < consumed.Length)); slot++) {
-            if (!consumed[slot] && m_server.Population.SupportsSource(index: slot, refusal: out _, remoteHuman: remoteHuman, source: source)) {
+    // The first free body of `order` whose kit runs the source, or -1.
+    private int FirstFreeSupporting(bool[] consumed, ReadOnlySpan<int> order, IntentSource source, bool remoteHuman = false) {
+        foreach (var slot in order) {
+            if ((slot < consumed.Length) && !consumed[slot] && m_server.Population.SupportsSource(index: slot, refusal: out _, remoteHuman: remoteHuman, source: source)) {
                 return slot;
             }
         }
 
         return -1;
     }
+    // The bodies a traveler may take, in the order it takes them (WorldPopulation.ArrivalOrder): a seat-door traveler
+    // a local seat, a peer arrival a visitor body when it lands human and any other peer body when it does not.
+    private ReadOnlySpan<int> ArrivalOrder(bool peerAdmission, bool landsHuman) => (peerAdmission
+        ? m_server.Population.ArrivalOrder(remoteHuman: landsHuman)
+        : m_server.Population.SeatOrder);
     // A reservation member as a refusal names it: its ordinal in the request, the body it is in the source authority,
     // and the source that drives it, never the destination body a refusal considered for it.
     private static string DescribeTraveler(int index, in WorldTransferReservationMember member, WorldTransferReservationRequest request) =>
@@ -709,41 +714,38 @@ public sealed partial class WorldTransferEscrow {
         }
         return kept;
     }
-    // An arriving traveler's body index. A traveler that left this authority takes the index it left from while that
-    // index is kept for it, so it lands as the peer it left as (LandMember). Any other arrival takes its preferred
-    // index or the lowest free one, and takes an index kept for another traveler only when no other is free: a full
-    // world admits the arrival, and the traveler whose index it took lands as a new peer if it comes back.
-    private int ArrivalSlot(bool[] consumed, WorldEntityAddress?[]? kept, WorldEntityAddress? incarnation, int preferred, int first, int limit) {
+    // An arriving traveler's body index, one of `order`. A traveler that left this authority takes the index it left
+    // from while that index is kept for it, so it lands as the peer it left as (LandMember). Any other arrival takes its
+    // preferred index or the first free one of `order`, and takes an index kept for another traveler only when no other
+    // is free: a full world admits the arrival, and the traveler whose index it took lands as a new peer if it comes back.
+    private int ArrivalSlot(bool[] consumed, WorldEntityAddress?[]? kept, WorldEntityAddress? incarnation, int preferred, ReadOnlySpan<int> order) {
         if (kept is null) {
-            return PreferredOrLowestFree(consumed: consumed, first: first, limit: limit, preferred: preferred);
+            return PreferredOrFirstFree(consumed: consumed, order: order, preferred: preferred);
         }
-        if ((incarnation is { } returning) && TryKeptPrincipal(incarnation: returning, principal: out var left) && (left.Index >= first) && (left.Index < limit) && !consumed[left.Index]) {
+        if ((incarnation is { } returning) && TryKeptPrincipal(incarnation: returning, principal: out var left) && !consumed[left.Index] && order.Contains(value: left.Index)) {
             return left.Index;
         }
-        bool Free(int slot) => ((slot >= first) && (slot < limit) && (slot < consumed.Length) && !consumed[slot]);
-
-        if (Free(slot: preferred) && (kept[preferred] is null)) {
+        if ((((uint)preferred) < ((uint)consumed.Length)) && !consumed[preferred] && (kept[preferred] is null) && order.Contains(value: preferred)) {
             return preferred;
         }
-        for (var slot = first; ((slot < limit) && (slot < consumed.Length)); slot++) {
-            if (!consumed[slot] && (kept[slot] is null)) {
+        foreach (var slot in order) {
+            if ((slot < consumed.Length) && !consumed[slot] && (kept[slot] is null)) {
                 return slot;
             }
         }
-        return PreferredOrLowestFree(consumed: consumed, first: first, limit: limit, preferred: preferred);
+        return PreferredOrFirstFree(consumed: consumed, order: order, preferred: preferred);
     }
-    private static int PreferredOrLowestFree(bool[] consumed, int preferred, int first, int limit) {
+    private static int PreferredOrFirstFree(bool[] consumed, int preferred, ReadOnlySpan<int> order) {
         if (
-            (preferred >= first) &&
-            (preferred < limit) &&
             (((uint)preferred) < ((uint)consumed.Length)) &&
-            !consumed[preferred]
+            !consumed[preferred] &&
+            order.Contains(value: preferred)
         ) {
             return preferred;
         }
 
-        for (var slot = first; ((slot < limit) && (slot < consumed.Length)); slot++) {
-            if (!consumed[slot]) {
+        foreach (var slot in order) {
+            if ((slot < consumed.Length) && !consumed[slot]) {
                 return slot;
             }
         }
@@ -2043,14 +2045,6 @@ public sealed partial class WorldTransferEscrow {
         }
 
         PruneDepartedAdmissions();
-        var firstSlot = (request.PeerAdmission
-            ? m_server.Population.LocalSeatCount
-            : 0
-        );
-        // A seat-door traveler takes a local seat; a peer and a companion take a peer slot.
-        var seatLimit = (request.PeerAdmission
-            ? m_server.Population.Capacity
-            : m_server.Population.LocalSeatCount);
         var consumed = new bool[m_server.Population.Capacity];
 
         for (var slot = 0; (slot < consumed.Length); slot++) {
@@ -2116,12 +2110,14 @@ public sealed partial class WorldTransferEscrow {
                 continue;
             }
 
+            // A seat-door traveler takes a local seat; a peer arrival a visitor body when it lands human, else another
+            // peer body.
+            var order = ArrivalOrder(landsHuman: member.LandsHuman, peerAdmission: request.PeerAdmission);
             var slot = ArrivalSlot(
                 consumed: consumed,
-                first: firstSlot,
                 incarnation: ((request.PeerAdmission && member.LandsHuman) ? member.Mobility?.Incarnation : null),
                 kept: kept,
-                limit: seatLimit,
+                order: order,
                 preferred: member.PreferredSlot
             );
 
@@ -2143,18 +2139,17 @@ public sealed partial class WorldTransferEscrow {
                     return WorldTransferReservationReply.Refused(reason: $"{member.Principal.Describe()} cannot enter body:{slot} — {standing.DescribeDenial()}");
                 }
             } else {
-                // A traveler lands on a free body whose kit runs its source: the preferred or lowest free one when it
-                // does, otherwise the lowest free one that does.
+                // A traveler lands on a free body whose kit runs its source: the preferred or first free one when it
+                // does, otherwise the first free one that does.
                 if (!m_server.Population.SupportsSource(
                     index: slot,
                     remoteHuman: member.LandsHuman,
                     source: member.Source,
                     refusal: out var sourceRefusal
                 )) {
-                    var supporting = LowestFreeSupporting(
+                    var supporting = FirstFreeSupporting(
                         consumed: consumed,
-                        first: firstSlot,
-                        limit: seatLimit,
+                        order: order,
                         remoteHuman: member.LandsHuman,
                         source: member.Source
                     );
@@ -2332,11 +2327,10 @@ public sealed partial class WorldTransferEscrow {
             return (WorldCompanionRefusal.Unverified, $"home did not confirm a current grant of {incarnation}'s hop under transfer {key.TransferId}");
         }
 
-        slot = PreferredOrLowestFree(
+        slot = PreferredOrFirstFree(
             consumed: consumed,
-            preferred: member.PreferredSlot,
-            first: m_server.Population.LocalSeatCount,
-            limit: consumed.Length
+            order: m_server.Population.ArrivalOrder(remoteHuman: false),
+            preferred: member.PreferredSlot
         );
         if (slot < 0) {
             return (WorldCompanionRefusal.Full, "no free body index for a companion");
