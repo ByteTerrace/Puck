@@ -280,11 +280,10 @@ the full text):
   once its routed scene has baked; what kept it from settling was its own boot
   world's residency, which no seat read but which kept baking and holding
   memory until the host residency parked like any other (`steam/host-residency`).
-  The self-admit work is merged; the
-  workarounds it left (the bake's guessed admission price, the suppressed
+  The self-admit work is merged; the workarounds it left (the suppressed
   repeat of "bakes: settled", filtered mesh runs composing before admission,
-  a tier rebake never admitted, and a `lease quiet` that cannot hold an
-  MCP-started World) are proper-fix work.
+  and a `lease quiet` that cannot hold an MCP-started World) are proper-fix
+  work.
 
 **The official world.** `worlds/official` bases on the gallery package's
 entry (`worlds/gallery/gallery.puck`), declares `host.authorityNamespace`,
