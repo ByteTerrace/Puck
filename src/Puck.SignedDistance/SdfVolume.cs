@@ -26,19 +26,20 @@ public readonly record struct SdfDensityStop(float Density, Vector3 Color);
 /// PulseAmplitude is in [0, 1]; PulseFrequency is cycles per second. IntensityLane selects a render lane
 /// (<see cref="SdfLanes"/>), or null for constant gain; the lane's value, never below zero, scales the medium's emission
 /// and its extinction, so a gain of zero is a medium that is not there, and a slot lane on a static volume reads zero. Seed preserves all 32 bits.
-/// Coverage is in [0, 1]; Softness is the cloud density transition width in (0, 1]. Scatter, in [0, 1], is the
-/// share of each sample's extinction that scatters the light-casting bodies' light toward the eye (its single-scattering
-/// albedo, by the phase of <see cref="ScatterAnisotropy"/>, through the sky block's air lights); zero scatters none, and
-/// the medium shows only its ramp's emission.</summary>
+/// Coverage is in [0, 1]; Softness is the cloud density transition width in (0, 1]. A medium is lit by the scene:
+/// Scatter, in [0, 1], is its single-scattering albedo, the share of each sample's extinction that scatters toward the eye,
+/// tinted by the ramp's colour, the light the irradiance volume measured about the medium and the light-casting bodies'
+/// light (the sky block's air lights, scaled by the sky the medium sees open) by the Henyey-Greenstein anisotropy Phase,
+/// in (-1, 1), zero scattering alike every way. Zero scatter lights nothing, and the medium shows only its ramp's
+/// emission, which adds on top of what it scatters.</summary>
 public readonly record struct SdfVolume(SdfVolumeKind Kind, Vector3 Position, Quaternion Rotation, Vector3 HalfExtent,
     int DynamicSlot, float Axis, float Width, float Speed, uint Seed, int Steps, IReadOnlyList<SdfDensityStop> Ramp,
     float Intensity, float Extinction, float PulseAmplitude = 0f, float PulseFrequency = 0f, int? IntensityLane = null,
-    float Coverage = 0.55f, float Softness = 0.18f, float Scatter = 0f, float Spread = 0f, float Fade = 1f,
-    float? NoiseScale = null, float NoiseDepth = 1f) {
-    /// <summary>The Henyey-Greenstein anisotropy a bounded medium scatters the bodies' light by: mildly forward, as a
-    /// cloud's droplets scatter. SdfRenderHlsl generates it into the kernels as <c>SDF_VOLUME_SCATTER_ANISOTROPY</c>, read by
-    /// <c>shade/shade-volumes.hlsli</c>.</summary>
-    public const float ScatterAnisotropy = 0.3f;
+    float Coverage = 0.55f, float Softness = 0.18f, float Scatter = SdfVolume.DefaultScatter, float Spread = 0f, float Fade = 1f,
+    float? NoiseScale = null, float NoiseDepth = 1f, float Phase = 0f) {
+    /// <summary>The neutral albedo a medium scatters the scene's light by: white-ish, as water droplets and smoke scatter
+    /// most of what they intercept.</summary>
+    public const float DefaultScatter = 0.9f;
     /// <summary>The lattice period, in noise cells, of the time-advected noise the bounded media and the sky's cloud layer
     /// read: their lattice cells wrap to it before they are hashed (<c>SDF_NOISE_PERIOD_CELLS</c>), so an advection
     /// offset reduced by it joins without a seam however long the clock runs.</summary>
@@ -52,10 +53,26 @@ public readonly record struct SdfVolume(SdfVolumeKind Kind, Vector3 Position, Qu
     public const int MinSteps = 8;
     /// <summary>The packed float4 stride, paired with shade-volumes.hlsli through the generated
     /// <c>SDF_VOLUME_VECTORS_PER_ENTRY</c>.</summary>
-    public const int VectorsPerEntry = 12;
+    public const int VectorsPerEntry = 15;
 
     /// <summary>Gets the noise-cell size in world units: <see cref="NoiseScale"/>, else <see cref="Width"/>.</summary>
     public float NoiseCell => (NoiseScale ?? Width);
+
+    /// <summary>Poses the medium's box in world space, as the kernels resolve it (<c>sdfVolumeLocalPoint</c>): its
+    /// dynamic slot's rigid transform applied to its own position and rotation.</summary>
+    /// <param name="transforms">The frame's dynamic transforms.</param>
+    /// <returns>The box's world-space centre and orientation, or <see langword="null"/> when its slot lies past
+    /// <paramref name="transforms"/>.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="transforms"/> is <see langword="null"/>.</exception>
+    public (Vector3 Center, Quaternion Rotation)? PosedBy(IReadOnlyList<DynamicTransform> transforms) {
+        ArgumentNullException.ThrowIfNull(argument: transforms);
+
+        if (DynamicSlot == SdfProgram.NoDynamicTransformSlot) { return (Position, Rotation); }
+        if (((uint)DynamicSlot) >= ((uint)transforms.Count)) { return null; }
+        var slot = transforms[DynamicSlot];
+
+        return ((slot.Position + Vector3.Transform(value: Position, rotation: slot.Orientation)), (slot.Orientation * Rotation));
+    }
 
     /// <summary>Refuses invalid engine inputs before they reach the GPU.</summary>
     public void Validate(int dynamicTransformCount) {
@@ -93,6 +110,8 @@ public readonly record struct SdfVolume(SdfVolumeKind Kind, Vector3 Position, Qu
             (Softness > 1f) ||
             !NonNegative(v: Scatter) ||
             (Scatter > 1f) ||
+            !float.IsFinite(f: Phase) ||
+            (MathF.Abs(x: Phase) >= 1f) ||
             !NonNegative(v: Spread) ||
             !NonNegative(v: Fade) ||
             ((NoiseScale is { } noiseScale) && (!NonNegative(v: noiseScale) || (noiseScale == 0f))) ||

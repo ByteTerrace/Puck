@@ -64,7 +64,7 @@ public sealed partial class SdfMeshIrradiance {
             // The distinct positions and each view's row are composed in scratch, and copied out only for a sample that is
             // scheduled: a frame that asks nothing new allocates nothing.
             var scratchRows = ArrayCapacity.EnsureScratch(ref m_gpuCameraSampleRows, count);
-            var scratchPositions = ArrayCapacity.EnsureScratch(ref m_gpuCameraSamplePositions, count);
+            var scratchPositions = ArrayCapacity.EnsureScratch(ref m_gpuCameraSamplePositions, (count + frame.Volumes.Count));
             var distinct = 0;
             for (var view = 0; view < count; view++) {
                 if (!frame.Views[view].HasDisplayDemand) { scratchRows[view] = -1; continue; }
@@ -74,6 +74,12 @@ public sealed partial class SdfMeshIrradiance {
                 scratchRows[view] = row;
             }
             if (distinct == 0) { return; }
+            // Each bounded medium's centre is sampled beside the cameras: the light it scatters is the light measured there
+            // (SdfVolumeLight), read through TrySampleCamera by its position.
+            for (var volume = 0; (volume < frame.Volumes.Count); volume++) {
+                if (frame.Volumes[volume].PosedBy(transforms: frame.DynamicTransforms) is not { } posed) { continue; }
+                if (Array.IndexOf(array: scratchPositions, value: posed.Center, startIndex: 0, count: distinct) < 0) { scratchPositions[distinct++] = posed.Center; }
+            }
             var key = (m_geometry, m_windowVersion, m_lightingVersion, m_relit);
             var sameClient = ReferenceEquals(m_gpuCameraSampleAskedOf, client);
             var sameScene = SdfMeshIrradianceScene.SameGpuContent(m_gpuCameraSampleScene, m_scene);
@@ -152,6 +158,19 @@ public sealed partial class SdfMeshIrradiance {
             if (m_gpuCameraSampleTask is { IsCompleted: false }) { return "camera-sample"; }
             return ((m_gpuCameraSample is null) ? "unasked" : "cut");
         }
+    }
+    /// <summary>Reads the device's latest camera sample at a position it sampled (a view's camera or a bounded medium's
+    /// centre), never tracing in its place.</summary>
+    /// <param name="position">The sampled position, in world units, exactly as it was scheduled.</param>
+    /// <param name="light">The six rows to fill with the light received along +X, -X, +Y, -Y, +Z and -Z, RGB in nits.</param>
+    /// <param name="skyVisibility">The share of the sky the position sees open, or zero when nothing answers.</param>
+    /// <returns>Whether the latest reading answers for the position.</returns>
+    public bool TryReadSample(Vector3 position, Span<Vector3> light, out float skyVisibility) {
+        lock (m_gate) {
+            if (TryGpuCameraSample(light: light, position: position, skyVisibility: out skyVisibility, source: out _)) { return true; }
+        }
+        skyVisibility = 0f;
+        return false;
     }
     // Called under the volume gate. No hierarchy traversal, ray shading or waiting occurs on the frame thread once the
     // device has answered for this shot. TrySampleCamera can seed the camera on the CPU until then. Even after that

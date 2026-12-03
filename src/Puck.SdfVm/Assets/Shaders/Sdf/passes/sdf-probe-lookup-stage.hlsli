@@ -27,6 +27,7 @@
 #include "sdf-views-probes.hlsli"
 #include "sdf-probe-history.hlsli"
 #include "sdf-views-rate.hlsli"
+#include "Shared/ordered-float.hlsli"
 #if defined(SDF_GLASS_PROBES_PASS)
 #include "../frame/sdf-glass-front.hlsli"
 
@@ -276,15 +277,9 @@ SdfMeshProbes sdfProbeGatherOf(uint at) {
     probes.remainderMeasured = ((flags & SdfViewsProbeRemainderMeasured) != 0u);
     return probes;
 }
-// Resolves a job's gather into its slot: the representative's in its cell's record, or an extra's in the pool. A group
-// the pool has no room for stores no extra, and its records name none. The slot's lights are judged over the box of
-// SdfViewsProbeReachPixels display pixels about the job's receiver, along its own surface, within which every pixel that
-// reads the slot lies.
-void sdfProbeStoreJob(SdfProbeJob job, SdfMeshProbes probes, ViewportData view, uint viewIndex) {
-    uint state = sdfProbeCellState[job.cellLane];
-    uint extras = ((state >> 8u) & 0xFFu);
-    uint base = sdfProbeExtraBase;
-    uint first = ((base == SdfProbeNoExtras) ? 0u : (base + sdfProbeCellExtras[job.cellLane]));
+// The box over which a job's slot's lights are judged: SdfViewsProbeReachPixels display pixels about the job's receiver,
+// along its own surface, within which every pixel that reads the slot lies.
+void sdfProbeJobBox(SdfProbeJob job, ViewportData view, uint viewIndex, out float3 low, out float3 high) {
     SdfPixel p = sdfPixelAt(view, job.pixel, viewIndex);
 #if defined(SDF_GLASS_PROBES_PASS)
     SdfMeshHit front;
@@ -298,10 +293,52 @@ void sdfProbeStoreJob(SdfProbeJob job, SdfMeshProbes probes, ViewportData view, 
     float3 receiver = sdfPixelSurfacePoint(p, t);
     float3 reach = ((SdfViewsProbeReachPixels * p.pixelFootprint * max(t, 0.0)) + SDF_MESH_IRRADIANCE_NORMAL_BIAS).xxx;
 
+    low = (receiver - reach);
+    high = (receiver + reach);
+}
+// The box holding every job's box (sdfProbeJobBox), as ordered bits (Shared/ordered-float.hlsli) each lane widens with
+// atomics, and the lights that box admits (sdfProbeGroupLights in sdf-views-probes.hlsli).
+groupshared uint sdfProbeGroupLow[3];
+groupshared uint sdfProbeGroupHigh[3];
+void sdfProbeGroupWiden(float3 low, float3 high) {
+    InterlockedMin(sdfProbeGroupLow[0], puckOrderedFromFloat(low.x));
+    InterlockedMin(sdfProbeGroupLow[1], puckOrderedFromFloat(low.y));
+    InterlockedMin(sdfProbeGroupLow[2], puckOrderedFromFloat(low.z));
+    InterlockedMax(sdfProbeGroupHigh[0], puckOrderedFromFloat(high.x));
+    InterlockedMax(sdfProbeGroupHigh[1], puckOrderedFromFloat(high.y));
+    InterlockedMax(sdfProbeGroupHigh[2], puckOrderedFromFloat(high.z));
+}
+// Marks the lights that can reach the group's box, a lane a light, striding by the group's lanes: a light not ranged
+// reaches every box. The reach test (sdfLightReachesBox) only narrows as its box shrinks to a job's, so a light it refuses
+// for the group's box reaches no job's.
+void sdfProbeGroupCull(uint groupLane) {
+    float3 low = float3(puckFloatFromOrdered(sdfProbeGroupLow[0]), puckFloatFromOrdered(sdfProbeGroupLow[1]), puckFloatFromOrdered(sdfProbeGroupLow[2]));
+    float3 high = float3(puckFloatFromOrdered(sdfProbeGroupHigh[0]), puckFloatFromOrdered(sdfProbeGroupHigh[1]), puckFloatFromOrdered(sdfProbeGroupHigh[2]));
+    uint lights = min(worldLightCount(), SdfProbeGroupLightBits);
+
+    [loop] for (uint light = groupLane; (light < lights); light += SdfProbeGroupCells) {
+        SdfLight record = sdfLights[light];
+
+        if (!sdfLightRanged(record.Kind) || sdfLightReachesBox(record, sdfLightPlace(record), low, high, 0.0)) {
+            InterlockedOr(sdfProbeGroupLights[light >> 5u], (1u << (light & 31u)));
+        }
+    }
+}
+// Resolves a job's gather into its slot: the representative's in its cell's record, or an extra's in the pool. A group
+// the pool has no room for stores no extra, and its records name none.
+void sdfProbeStoreJob(SdfProbeJob job, SdfMeshProbes probes, ViewportData view, uint viewIndex) {
+    uint state = sdfProbeCellState[job.cellLane];
+    uint extras = ((state >> 8u) & 0xFFu);
+    uint base = sdfProbeExtraBase;
+    uint first = ((base == SdfProbeNoExtras) ? 0u : (base + sdfProbeCellExtras[job.cellLane]));
+    float3 low;
+    float3 high;
+
+    sdfProbeJobBox(job, view, viewIndex, low, high);
     if (job.extra == 0u) {
-        sdfViewsProbesStore(job.record, probes, (state & 0xFFu), (state >> 16u), ((base == SdfProbeNoExtras) ? 0u : extras), first, (receiver - reach), (receiver + reach));
+        sdfViewsProbesStore(job.record, probes, (state & 0xFFu), (state >> 16u), ((base == SdfProbeNoExtras) ? 0u : extras), first, low, high);
     } else if (base != SdfProbeNoExtras) {
-        sdfViewsProbesStoreSlot(sdfViewsProbePoolSlot(first + (job.extra - 1u)), probes, 0u, (receiver - reach), (receiver + reach));
+        sdfViewsProbesStoreSlot(sdfViewsProbePoolSlot(first + (job.extra - 1u)), probes, 0u, low, high);
     }
 }
 // The share, zero to one, with which a receiver blends the gather of a representative of one of the four cells about it,
@@ -364,6 +401,13 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint3 gr
         sdfProbeMissCount = 0u;
         sdfProbeExtraCount = 0u;
         sdfProbeExtraBase = SdfProbeNoExtras;
+        [unroll] for (uint axis = 0u; (axis < 3u); axis++) {
+            sdfProbeGroupLow[axis] = PuckOrderedHighest;
+            sdfProbeGroupHigh[axis] = PuckOrderedLowest;
+        }
+    }
+    [loop] for (uint lightWord = groupLane; (lightWord < SdfProbeGroupLightWords); lightWord += SdfProbeGroupCells) {
+        sdfProbeGroupLights[lightWord] = 0u;
     }
 
 #if defined(SDF_GLASS_PROBES_PASS)
@@ -509,6 +553,11 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint3 gr
         float2 tolerance;
         uint previous;
 
+        float3 low;
+        float3 high;
+
+        sdfProbeJobBox(decoded, view, viewIndex, low, high);
+        sdfProbeGroupWiden(low, high);
         sdfProbeReceiver(view, decoded.pixel, viewIndex, surfacePoint, normal, packedNormal, tolerance);
         if (reads && sdfProbeHistoryFind(sdfViewsProbeHistory, viewIndex, surfacePoint, normal, tolerance, previous)) {
             sdfProbeGatherCarry(at, sdfViewsProbeHistory, previous);
@@ -530,6 +579,11 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint3 gr
         }
     }
     GroupMemoryBarrierWithGroupSync();
+
+    // The lights the group's box admits, before any job's slot judges its own (the barrier after the misses orders them).
+    if (jobs != 0u) {
+        sdfProbeGroupCull(groupLane);
+    }
 
     // The gathers no entry served, a lane each.
     uint misses = sdfProbeMissCount;

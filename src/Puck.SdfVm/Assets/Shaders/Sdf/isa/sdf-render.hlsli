@@ -109,7 +109,7 @@
 #define SDF_EXPOSURE_METER_BINS_PER_STOP 8.0
 #define SDF_EXPOSURE_METER_PIXEL_WEIGHT  64u
 #define SDF_MINIMUM_NEAR                 0.02
-#define SDF_VOLUME_VECTORS_PER_ENTRY     12u
+#define SDF_VOLUME_VECTORS_PER_ENTRY     15u
 
 // Puck.SdfVm.GridOverlayFlags.
 #define SDF_GRID_NONE    0u
@@ -389,7 +389,6 @@
 #define SDF_SKY_ENVIRONMENT_COEFFICIENTS 9u
 #define SDF_SKY_ENVIRONMENT_MAX_RADIANCE 65504.0
 #define SDF_MAX_VOLUMES                  64u
-#define SDF_VOLUME_SCATTER_ANISOTROPY    0.3
 
 // The surface transport's word (SdfSurfaceTransport) and the atmosphere's guards and flags (SdfAir).
 #define SDF_TRANSPORT_INVERSE_DISTANCE_SCALE 1024.0
