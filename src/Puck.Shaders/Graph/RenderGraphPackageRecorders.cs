@@ -509,7 +509,12 @@ public readonly record struct RenderGraphPackageRegion(string Name, int ByteCoun
 /// <see langword="null"/> for a package that runs as one pass.</param>
 /// <param name="Dispatch">The pass's dispatch shape, or <see langword="null"/> for one invocation per pixel of its
 /// extent.</param>
-public sealed record RenderGraphPackageRecorderContext(string Instance, string Pass, string Package, IGpuDeviceContext Device, GpuDeviceServices Services, GpuPassPipelineCache Pipelines, bool HostsOnDirectX, int InFlightFrames, uint Width, uint Height, IReadOnlyList<ShaderPipelineResource> Inputs, IReadOnlyList<ShaderPipelineResource> Outputs, ShaderPipelineParameterLayout Parameters, string? Part = null, ShaderPipelineDispatch? Dispatch = null);
+public sealed record RenderGraphPackageRecorderContext(string Instance, string Pass, string Package, IGpuDeviceContext Device, GpuDeviceServices Services, GpuPassPipelineCache Pipelines, bool HostsOnDirectX, int InFlightFrames, uint Width, uint Height, IReadOnlyList<ShaderPipelineResource> Inputs, IReadOnlyList<ShaderPipelineResource> Outputs, ShaderPipelineParameterLayout Parameters, string? Part = null, ShaderPipelineDispatch? Dispatch = null) {
+    /// <summary>Gets the generation of the instance's retained state, which its node advances at each withdrawal reset;
+    /// a result the recorder completes after its frame is recorded against it (<see cref="RenderGraphSlotResults{T}"/>).
+    /// A context no node created holds a generation of its own that never advances.</summary>
+    public RenderGraphGeneration Generation { get; init; } = new();
+}
 /// <summary>What an external producer is created for: one external instance, on one device.</summary>
 /// <param name="Instance">The instance's name.</param>
 /// <param name="Package">The package id the instance names.</param>
