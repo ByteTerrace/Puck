@@ -763,6 +763,22 @@ public sealed class HostAdmissionLawTests {
         Assert.False(condition: Admits(boundSeconds: 0, clock: clock, kind: HostStartKind.OfflineBake, on: machine, reading: Sample(ram: 11.5, holds: [HeavyHold(kind: HostStartKind.OfflineBake, privateGb: 1.5)]), tracker: new HostStartTracker(directory.RootPath)));
     }
 
+    // A ready windowed World counts only what it holds, until it opens a bake: that bake's share of a whole cold bake is
+    // reserved at once, at the cold profile's expected peak (22 GB here, 15.4 GB resident), never past that peak above what
+    // the World already holds, and nothing once the bake is done.
+    [Fact]
+    public void AReadyWorldsOpenBakeReservesItsShareOfAColdBakeFromTheFirstReading() {
+        var clock = new GateClock();
+        var tracker = new HostStartTracker();
+        var world = new HostRunningStart(Id: 31, Kind: HostStartKind.WindowedWorld, PrivateGb: 6, PrivateResidentGb: 4, Ready: true, StartTicks: 31);
+        double Growth(HostRunningStart start) => tracker.Judge(clock: clock, kind: HostStartKind.Step, reading: Sample(commit: 25, starts: [start]), reserve: false, thresholds: Thresholds).GrowthGb;
+
+        Assert.Equal(expected: 0, actual: Growth(start: world));
+        Assert.Equal(expected: 5.5, actual: Growth(start: (world with { BakeShare = 0.25 })), precision: 6);
+        Assert.Equal(expected: 16, actual: Growth(start: (world with { BakeShare = 1.25 })), precision: 6);
+        Assert.Equal(expected: 0, actual: Growth(start: world));
+    }
+
     private static string HostAdmissionReason(double ram) {
         var clock = new GateClock();
         var calls = 0;

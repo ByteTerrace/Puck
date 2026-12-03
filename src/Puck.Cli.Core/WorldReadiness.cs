@@ -8,15 +8,17 @@ namespace Puck.Cli;
 /// own readiness: a headless World once it serves its console (its first answer on standard output, or its operator
 /// attachment), a World that opens a device once its renderer is ready or its bakes settle (<c>[engine: ready at tick</c>,
 /// <c>[bakes: settled at tick</c>). From then on the host admission counts the World's actual usage instead of reserving
-/// the growth to its expected peak, until a device World reports baking meshes again: that removes the mark, so its growth
-/// is reserved once more until its next readiness report or until it stops growing for a plateau. A mark is a file under the shared lease directory named by the World's process id and
-/// start time, so a recycled process id never reads as ready, and a reader removes the marks of Worlds that have exited.
-/// The same watch records the World's profile (<see cref="StartProfiles"/>): the one its launch expected, made cold when the
-/// World reports it is baking meshes, so the peak it reaches is learned under the profile that produced it.
+/// the growth to its expected peak; each bake it begins after that reserves its own share of a cold bake from its start line
+/// to its done line (<see cref="BakeReservations"/>). A mark is a file under the shared lease directory named by the World's
+/// process id and start time, so a recycled process id never reads as ready, and a reader removes the marks of Worlds that
+/// have exited. The same watch records the World's profile (<see cref="StartProfiles"/>): the one its launch expected, made
+/// cold when the World reports baking meshes before it is ready, so the peak a cold boot reaches is learned under the profile
+/// that produced it.
 /// </summary>
 public sealed class WorldReadiness {
     private const string AttachmentLine = "[world.control: operator attachment ";
     private const string BakeLine = "[sdf.mesh-bake] start ";
+    private const string BakeDoneLine = "[sdf.mesh-bake] done ";
     private const string Folder = "world-ready";
 
     private readonly string? m_mark;
@@ -26,7 +28,8 @@ public sealed class WorldReadiness {
 
     private HostStartProfile? m_profile;
     private int m_marked;
-    private bool m_reported;
+    // The bakes begun since the World reported ready and not yet done, by residency id: groups baking, groups held.
+    private readonly Dictionary<string, (int Baking, int Groups)> m_bakes = new(comparer: StringComparer.Ordinal);
 
     private WorldReadiness(string? mark, bool device, (string Root, int ProcessId, long StartTicks)? process, HostStartProfile? profile) {
         m_device = device;
@@ -35,11 +38,8 @@ public sealed class WorldReadiness {
         m_profile = profile;
     }
 
-    /// <summary>Gets whether this World is in steady state: it has reported ready and has begun no bake since.</summary>
+    /// <summary>Gets whether this World has reported ready.</summary>
     public bool Ready => (Volatile.Read(location: ref m_marked) != 0);
-    /// <summary>Gets whether this World has ever reported ready, so the peak it reaches is a steady-state observation of its
-    /// profile even while a later bake has taken it out of steady state.</summary>
-    public bool Reported => Volatile.Read(location: ref m_reported);
     /// <summary>Gets the profile the World is judged by now: the one its launch expected, made cold once the World reported
     /// baking meshes; <see langword="null"/> when the launch recorded none.</summary>
     public HostStartProfile? Profile {
@@ -85,9 +85,13 @@ public sealed class WorldReadiness {
     /// <param name="line">The line.</param>
     /// <param name="stdout">Whether the line came on standard output.</param>
     public void Observe(string line, bool stdout) {
-        if (line.StartsWith(comparisonType: StringComparison.Ordinal, value: BakeLine) && (CliLineFields.Count(line: line, name: "baking") > 0)) {
-            MarkCold();
-            Unmark();
+        if (line.StartsWith(comparisonType: StringComparison.Ordinal, value: BakeLine)) {
+            if (CliLineFields.Count(line: line, name: "baking") is var baking and > 0) {
+                if (Ready) { Reserve(baking: baking, groups: CliLineFields.Count(line: line, name: "groups"), residency: CliLineFields.Field(line: line, name: "residency-id")); }
+                else { MarkCold(); }
+            }
+        } else if (line.StartsWith(comparisonType: StringComparison.Ordinal, value: BakeDoneLine)) {
+            Release(residency: CliLineFields.Field(line: line, name: "residency-id"));
         }
         if (Ready || !Signals(line: line, opensDevice: m_device, stdout: stdout)) { return; }
 
@@ -99,28 +103,29 @@ public sealed class WorldReadiness {
                     File.WriteAllBytes(bytes: [], path: m_mark);
                 }
                 Volatile.Write(location: ref m_marked, value: 1);
-                Volatile.Write(location: ref m_reported, value: true);
             } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
                 // Keep reserving the expected peak and retry the mark on the next readiness report.
             }
         }
     }
-    // A device World that begins baking after it reported ready (a reload or row edit restarting its program, demand
-    // resampling a group finer as the view moves into a new area, a promotion) grows again, so it leaves steady state until its
-    // next readiness report: every process's admission then counts its growth toward its expected peak, the cold one once
-    // MarkCold has run, through the same growth sum as a World that has not reported ready yet. A headless World reads ready
-    // on any standard output line, so unmarking it would last no longer than its next answer.
-    private void Unmark() {
-        if (!m_device || !Ready) { return; }
+    // A bake a ready World begins (a reload or row edit restarting its program, demand resampling groups finer as the view
+    // reaches a new area, a promotion) reserves its own share of the World's cold bake from the moment its start line is
+    // read until its done line, whatever the next host reading shows (BakeReservations). A bake begun before ready is
+    // already inside the growth reserved toward the World's expected peak.
+    private void Reserve(int baking, int groups, string? residency) {
+        if ((residency is null) || (m_process is not { } identity)) { return; }
 
         lock (m_gate) {
-            if (!Ready) { return; }
-            try {
-                if (m_mark is not null) { File.Delete(path: m_mark); }
-                Volatile.Write(location: ref m_marked, value: 0);
-            } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
-                // The mark stays; the World keeps reading ready, as it would have without this report.
-            }
+            m_bakes[residency] = (baking, Math.Max(val1: baking, val2: groups));
+            BakeReservations.Mark(bakes: m_bakes.Values, processId: identity.ProcessId, root: identity.Root, startTicks: identity.StartTicks);
+        }
+    }
+    private void Release(string? residency) {
+        if ((residency is null) || (m_process is not { } identity)) { return; }
+
+        lock (m_gate) {
+            if (!m_bakes.Remove(key: residency)) { return; }
+            BakeReservations.Mark(bakes: m_bakes.Values, processId: identity.ProcessId, root: identity.Root, startTicks: identity.StartTicks);
         }
     }
     private void MarkCold() {

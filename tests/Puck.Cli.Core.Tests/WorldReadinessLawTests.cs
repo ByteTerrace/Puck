@@ -50,35 +50,42 @@ public sealed class WorldReadinessLawTests {
         readiness.Observe(line: "[sdf.mesh-bake] start residency=a groups=4 baking=0 loading=4 shared=0", stdout: false);
         Assert.Equal(expected: warm, actual: StartProfiles.Among(root: root, running: running)[(process.Id, running[process.Id])]);
 
-        readiness.Observe(line: "[sdf.mesh-bake] start residency=a groups=4 baking=3 loading=1 shared=0", stdout: false);
+        // A bake begun before ready reserves nothing of its own: the growth toward the expected peak covers it.
+        readiness.Observe(line: "[sdf.mesh-bake] start residency=a residency-id=r1 groups=4 baking=3 loading=1 shared=0", stdout: false);
         Assert.Equal(expected: warm.Cold, actual: StartProfiles.Among(root: root, running: running)[(process.Id, running[process.Id])]);
+        Assert.Empty(BakeReservations.Among(root: root, running: running));
     }
 
-    // A device World that begins baking after it reported ready leaves steady state, so every admission counts its growth
-    // again, until its next readiness report; the peak it reaches still counts as a steady-state observation.
+    // Each bake a ready World begins reserves its share of a whole cold bake the moment its start line is read, and releases
+    // it when that residency's done line lands; the World stays ready and its profile stays warm throughout.
     [Fact]
-    public void AReadyDeviceWorldThatBeginsBakingLeavesSteadyStateUntilItsNextReadinessReport() {
+    public void AReadyWorldsBakeIsReservedFromItsStartLineToItsDoneLine() {
         using var checkout = new TemporaryDirectory();
 
         GitScratchCheckout.Initialize(repository: checkout.RootPath);
         using var process = Process.GetCurrentProcess();
         var root = Path.Combine(path1: checkout.RootPath, path2: ".claude/leases");
-        var running = new Dictionary<int, long> { [process.Id] = ProcessInspection.StartTicks(processId: process.Id) };
-        var readiness = WorldReadiness.For(process: process, opensDevice: true, checkout: checkout.RootPath, profile: new HostStartProfile(Kind: HostStartKind.WindowedWorld));
+        var key = (process.Id, ProcessInspection.StartTicks(processId: process.Id));
+        var running = new Dictionary<int, long> { [key.Id] = key.Item2 };
+        var warm = new HostStartProfile(Kind: HostStartKind.WindowedWorld);
+        var readiness = WorldReadiness.For(process: process, opensDevice: true, checkout: checkout.RootPath, profile: warm);
+        double? Share() => (BakeReservations.Among(root: root, running: running).TryGetValue(key: key, value: out var share) ? share : null);
 
         readiness.Observe(line: "[engine: ready at tick 1]", stdout: false);
-        Assert.Single(WorldReadiness.ReadyAmong(root: root, running: running));
 
-        // A bake that only loads stored meshes keeps the World steady.
-        readiness.Observe(line: "[sdf.mesh-bake] start residency=a groups=4 baking=0 loading=4 shared=0 cause=program", stdout: false);
-        Assert.True(condition: readiness.Ready);
+        // A bake that only loads stored meshes reserves nothing.
+        readiness.Observe(line: "[sdf.mesh-bake] start residency=a residency-id=r1 groups=8 baking=0 loading=8", stdout: false);
+        Assert.Null(Share());
 
-        readiness.Observe(line: "[sdf.mesh-bake] start residency=a groups=4 baking=2 loading=2 shared=0 cause=resample", stdout: false);
-        Assert.Equal(expected: (false, true), actual: (readiness.Ready, readiness.Reported));
-        Assert.Empty(WorldReadiness.ReadyAmong(root: root, running: running));
+        readiness.Observe(line: "[sdf.mesh-bake] start residency=a residency-id=r2 groups=8 baking=2 loading=6 cause=resample", stdout: false);
+        Assert.Equal(expected: 0.25, actual: Share());
+        readiness.Observe(line: "[sdf.mesh-bake] start residency=b residency-id=r3 groups=4 baking=4 loading=0 cause=program", stdout: false);
+        Assert.Equal(expected: 1.25, actual: Share());
 
-        readiness.Observe(line: "[bakes: settled at tick 9]", stdout: false);
-        Assert.True(condition: readiness.Ready);
-        Assert.Single(WorldReadiness.ReadyAmong(root: root, running: running));
+        readiness.Observe(line: "[sdf.mesh-bake] done residency=a residency-id=r2 groups=8 meshes=2", stdout: false);
+        Assert.Equal(expected: 1.0, actual: Share());
+        readiness.Observe(line: "[sdf.mesh-bake] done residency=b residency-id=r3 groups=4 meshes=4", stdout: false);
+        Assert.Null(Share());
+        Assert.Equal(expected: (true, warm), actual: (readiness.Ready, StartProfiles.Among(root: root, running: running)[key]));
     }
 }
