@@ -135,8 +135,9 @@ public sealed partial class WorldPopulation {
             var hits = m_arrivalGrid.Query(box: FixedAabb.Around(center: candidate, radius: spacing), destination: m_arrivalHits);
             var clear = true;
 
+            // A hit is the standing body's slot (its sphere's Index), never its sweep ordinal.
             for (var hit = 0; (hit < hits); hit++) {
-                var foot = m_arrivalGrid.Sphere(ordinal: m_arrivalHits[hit]).Center;
+                var foot = m_entries[m_arrivalHits[hit]].Body!.FixedPosition;
                 var dx = (foot.X - candidate.X);
                 var dz = (foot.Z - candidate.Z);
 

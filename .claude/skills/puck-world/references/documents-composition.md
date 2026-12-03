@@ -328,6 +328,14 @@ document's own body or an import) declares a spawn point, that layer must also s
 world's own `hero` never silently loses to the basis's `stage`. `puck reach` checks where the seats then stand
 ([cli](../../../../docs/reference/cli.md#puck-reachspawn-and-walk-reach)).
 
+**Where remote players arrive.** `bodies.arrivals` (`WorldArrivals`) places a remote human, while `bodies.distribution`
+places only world-simulated bodies. Its `spawns` are anchors cycled by peer index (absent: the seats' spawns), and its
+`spacing` is the clearance kept between arrivals' feet (absent: the seat kit's own width, `FixedColliderBounds.Girth`).
+`WorldPopulation.PlaceArrival` takes the first `LowDiscrepancy.GoldenSunflower` point about the anchor that no standing
+body's foot is within the spacing of, through `FixedSweepGrid`. It reads only authority state, so a replayed admission
+lands where the live one did. It does not yet test candidates against solids: an anchor needs open, walkable ground
+around it.
+
 `WorldDefinitionFileSource.TryComposeChainBytes` returns the content pin with the composed bytes. It folds each
 distinct document's SHA-256 digest once, starting with the root, then its basis, then its imports in authored
 order. A flat document's pin hashes its own bytes directly. `world.save`
