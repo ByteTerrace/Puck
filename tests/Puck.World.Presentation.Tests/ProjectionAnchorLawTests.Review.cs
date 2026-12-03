@@ -155,10 +155,11 @@ public sealed partial class ProjectionAnchorLawTests {
 
         Assert.Equal(expected: 1L, actual: work.Read(kind: WorldProjectionWork.AnchorRowsRetained));
 
+        // The first document, composed off the tick at the attach, is sent before the world steps: while it composes,
+        // the stream holds later records behind it rather than queueing them, so neither the hidden row's refusal nor
+        // the queue's backpressure would be reached on the tick the law expects.
+        Fixtures.DeliverComposedDocument(server: fixture.Server, sink: sink);
         if (hidden) {
-            // The first document, composed off the tick at the attach, is sent before the row is hidden; the step's
-            // composition is the one the hidden row refuses.
-            Fixtures.DeliverComposedDocument(server: fixture.Server, sink: sink);
             fixture.Server.EnqueueMutation(mutation: new WorldMutation.UpsertStateRow(Principal: Principal.Console, Row: Row(raw: 32768L, visibility: new StateVisibility(Readers: ["seat1"]))));
             fixture.Step();
             Assert.Equal(expected: WorldFederationProjectionSink.DisclosureDetachReason, actual: sink.DetachReason);

@@ -89,14 +89,7 @@ public sealed class WorldDocumentDerivedTable<TValue> where TValue : class? {
     /// <returns><see langword="true"/> when the source held a value and the target now holds it.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="source"/> or <paramref name="target"/> is
     /// <see langword="null"/>.</exception>
-    public bool Carry(WorldDefinition source, WorldDefinition target) {
-        ArgumentNullException.ThrowIfNull(argument: source);
-        ArgumentNullException.ThrowIfNull(argument: target);
-
-        if (!m_entries.TryGetValue(key: source, value: out var held)) { return false; }
-        m_entries.AddOrUpdate(key: target, value: held);
-        return true;
-    }
+    public bool Carry(WorldDefinition source, WorldDefinition target) => Carry(dependency: null, rebase: false, source: source, target: target);
     /// <summary>Holds the value derived from <paramref name="source"/> for <paramref name="target"/> under the target's
     /// own <paramref name="dependency"/>, with the parts its derivation read, when the table holds one: for a target
     /// whose dependency is a new instance that carries the same values the source's did (a successor table rebuilt
@@ -107,12 +100,15 @@ public sealed class WorldDocumentDerivedTable<TValue> where TValue : class? {
     /// <returns><see langword="true"/> when the source held a value and the target now holds it.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="source"/> or <paramref name="target"/> is
     /// <see langword="null"/>.</exception>
-    public bool Carry(WorldDefinition source, WorldDefinition target, object? dependency) {
+    public bool Carry(WorldDefinition source, WorldDefinition target, object? dependency) => Carry(dependency: dependency, rebase: true, source: source, target: target);
+
+    // Holds the source's entry for the target, under the target's own dependency when rebasing.
+    private bool Carry(object? dependency, bool rebase, WorldDefinition source, WorldDefinition target) {
         ArgumentNullException.ThrowIfNull(argument: source);
         ArgumentNullException.ThrowIfNull(argument: target);
 
         if (!m_entries.TryGetValue(key: source, value: out var held)) { return false; }
-        m_entries.AddOrUpdate(key: target, value: (ReferenceEquals(objA: held.Dependency, objB: dependency) ? held : new Entry(inputs: held.Inputs, value: held.Value, dependency: dependency)));
+        m_entries.AddOrUpdate(key: target, value: ((!rebase || ReferenceEquals(objA: held.Dependency, objB: dependency)) ? held : new Entry(inputs: held.Inputs, value: held.Value, dependency: dependency)));
         return true;
     }
 }

@@ -170,12 +170,7 @@ public sealed class ShapeCellsLawTests {
                 filter: e => (e.Path == ("shapes[0].cells." + field))
             );
         }
-        // A groove of zero radius composes as the plain union, which needs no outer scope; one with a radius does.
-        Assert.DoesNotContain(
-            collection: CreationCanonicalizer.Validate(document: Document(shape: Shape with { Blend = SdfBlendOp.GrooveUnion })),
-            filter: e => (e.Path == "shapes[0].cells")
-        );
-        foreach (var shape in new[] { Shape with { Group = 1 }, Shape with { Blend = SdfBlendOp.GrooveUnion, Smooth = 0.1f }, Shape with { Detail = true }, Shape with { Type = SdfSolidPrimitive.Sweep } }) {
+        foreach (var shape in new[] { Shape with { Group = 1 }, Shape with { Blend = SdfBlendOp.GrooveUnion }, Shape with { Detail = true }, Shape with { Type = SdfSolidPrimitive.Sweep } }) {
             Assert.Contains(
                 collection: CreationCanonicalizer.Validate(document: Document(shape: shape)),
                 filter: e => (e.Path == "shapes[0].cells")
