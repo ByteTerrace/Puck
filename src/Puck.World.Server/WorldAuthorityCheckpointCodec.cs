@@ -61,13 +61,13 @@ public static partial class WorldAuthorityCheckpointCodec {
         WriteSection(body, WireRecordSupport.Encode(value: checkpoint.Population), MaxSectionBytes);
         WriteSection(body, EncodeGrants(section: checkpoint.Grants), MaxSectionBytes);
         WriteSection(body, EncodeEscrow(section: checkpoint.Escrow), MaxSectionBytes);
-        WriteSection(body, EncodeInputHold(section: checkpoint.InputHold), MaxSectionBytes);
+        WriteSection(body, WireRecordSupport.Encode(value: checkpoint.InputHold), MaxSectionBytes);
         WriteSection(body, WireRecordSupport.Encode(value: checkpoint.EventFeed), MaxSectionBytes);
         WriteSection(body, EncodeHostRow(section: checkpoint.HostRow), MaxSectionBytes);
         WriteSection(body, WireRecordSupport.Encode(value: new FieldsSection(Regions: (checkpoint.Fields ?? []))), MaxSectionBytes);
         WriteSection(body, EncodeSearch(section: (checkpoint.Search ?? ArenaSearchCheckpoint.Empty)), MaxSectionBytes);
         WriteSection(body, WireRecordSupport.Encode(value: (checkpoint.BoardEnforcement ?? WorldBoardEnforcementCheckpoint.Empty)), MaxSectionBytes);
-        WriteSection(body, EncodeMachines(section: (checkpoint.Machines ?? WorldMachineHostCheckpoint.Empty)), MaxSectionBytes);
+        WriteSection(body, WireRecordSupport.Encode(value: (checkpoint.Machines ?? WorldMachineHostCheckpoint.Empty)), MaxSectionBytes);
         WriteSection(body, (checkpoint.Addons ?? []), MaxSectionBytes);
 
         var bodyBytes = body.ToArray();
@@ -114,7 +114,7 @@ public static partial class WorldAuthorityCheckpointCodec {
 
     // The one end-of-section discipline: reads a section's record, then asks the reader for its single TryFinish, so
     // a truncated or trailing-byte section refuses by the section's name.
-    private static bool TryDecodeSection<TSection>(byte[] bytes, string name, out string reason, out TSection section) where TSection : IWireRecord<TSection> {
+    internal static bool TryDecodeSection<TSection>(byte[] bytes, string name, out string reason, out TSection section) where TSection : IWireRecord<TSection> {
         var reader = new WireReader(bytes: bytes);
         var decoded = TSection.Read(reader: ref reader);
 
@@ -282,11 +282,7 @@ public static partial class WorldAuthorityCheckpointCodec {
         )) {
             return false;
         }
-        if (!TryDecodeInputHold(
-            bytes: inputHoldBytes,
-            reason: out reason,
-            section: out var inputHold
-        )) {
+        if (!TryDecodeSection(bytes: inputHoldBytes, name: "input hold", reason: out reason, section: out WorldInputHoldCheckpoint inputHold)) {
             return false;
         }
         if (!TryDecodeSection(bytes: eventFeedBytes, name: "event feed", reason: out reason, section: out WorldEventFeedCheckpoint eventFeed)) {
@@ -314,11 +310,7 @@ public static partial class WorldAuthorityCheckpointCodec {
             return false;
         }
 
-        if (!TryDecodeMachines(
-            bytes: machineBytes,
-            reason: out reason,
-            section: out var machines
-        )) { return false; }
+        if (!TryDecodeSection(bytes: machineBytes, name: "machine", reason: out reason, section: out WorldMachineHostCheckpoint machines)) { return false; }
 
         checkpoint = new WorldAuthorityCheckpoint(
             BoardEnforcement: boardEnforcement,

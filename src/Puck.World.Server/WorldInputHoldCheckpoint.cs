@@ -1,4 +1,10 @@
+using Puck.Networking;
+
 namespace Puck.World.Server;
 
 /// <summary>The runtime's own checkpointed state — see <see cref="WorldInputHoldRuntime.Capture"/>.</summary>
-public sealed record WorldInputHoldCheckpoint(int MaximumSetter, IReadOnlyList<WorldInputHoldParticipantCheckpoint> Participants);
+[WireRecord]
+public sealed partial record WorldInputHoldCheckpoint(
+    [WireSent] int MaximumSetter,
+    [WireSent(Cap = WorldBodiesLimits.IndexLimit)] IReadOnlyList<WorldInputHoldParticipantCheckpoint> Participants
+);
