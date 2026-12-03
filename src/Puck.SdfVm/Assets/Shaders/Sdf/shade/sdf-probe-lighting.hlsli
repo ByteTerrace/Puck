@@ -25,7 +25,12 @@ bool probeClear(float3 positionWorld, float3 direction, float reach, uint lane, 
 // One shading mechanism for lattice relight and camera-meter fallback; CPU Shade remains the reference. `unanswered` is
 // the reflectance (times the bounce gain) a hit no probe answers leaves without its bounce, zero where the volume answers
 // or the bounce is off: the camera sample closes it with its own light (sdf-probe-camera-sample-stage.hlsli).
-float3 sdfProbeShade(float3 positionWorld, float3 normal, uint material, bool reuse, uint lane, out float3 local, out float3 unanswered) {
+// A directional light `d` below SDF_PROBE_RELIGHT_KEPT_LIGHTS whose bit `kept` sets takes its visibility from bit `d` of
+// `keptLit` instead of tracing its shadow ray; `lit` returns, for each such light, whether the hit faced it and saw it,
+// which is what the relight keeps (SdfMeshProbeRelight.KeptWord). A kept bit is read only after the facing test, which
+// gives the answer it was written under, since the host keeps a light only while its direction, the hit and the material
+// stand as they were.
+float3 sdfProbeShade(float3 positionWorld, float3 normal, uint material, bool reuse, uint lane, uint kept, uint keptLit, out uint lit, out float3 local, out float3 unanswered) {
     float4 counts = sdfProbeLighting[0], sources = sdfProbeLighting[1], gains = sdfProbeLighting[2];
     uint lightBase = SDF_PROBE_RELIGHT_HEADER_ROWS + (uint)counts.x * SDF_PROBE_RELIGHT_MATERIAL_ROWS;
     uint lightCount = (uint)(counts.y + counts.z);
@@ -35,6 +40,7 @@ float3 sdfProbeShade(float3 positionWorld, float3 normal, uint material, bool re
     float3 varying = 0;
     local = 0;
     unanswered = 0;
+    lit = 0u;
     if (sources.x != 0 && any(surface.xyz != 0)) {
         for (uint light = 0; light < (reuse ? (uint)counts.y : lightCount); light++) {
             uint row = lightBase + light * SDF_PROBE_RELIGHT_LIGHT_ROWS;
@@ -57,7 +63,12 @@ float3 sdfProbeShade(float3 positionWorld, float3 normal, uint material, bool re
             }
             float lambert = max(0, (dot(normal, direction) + surface.w) / (1 + surface.w));
             if (lambert <= 0 || attenuation <= 0) { continue; }
-            if (mode.z != 0 && reach > 0 && !probeClear(lifted, direction, reach, lane, mode.w != 0)) { continue; }
+            if (mode.z != 0 && reach > 0) {
+                bool keeps = (mode.w == 0) && (light < SDF_PROBE_RELIGHT_KEPT_LIGHTS);
+                bool clear = (keeps && ((kept >> light) & 1u) != 0u) ? (((keptLit >> light) & 1u) != 0u) : probeClear(lifted, direction, reach, lane, mode.w != 0);
+                if (!clear) { continue; }
+                if (keeps) { lit |= (1u << light); }
+            }
             float3 value = surface.xyz * color.xyz * (color.w * lambert * mode.x * attenuation * gains.x);
             if (mode.w == 0) { varying += value; } else { local += value; }
         }

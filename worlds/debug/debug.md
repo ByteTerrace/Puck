@@ -189,6 +189,7 @@ opposite the sun under a 1-nit sky and its stars, and the hall's exposure floor
 | Read the time | `world.state day` (0.25 is six, 0.5 noon, 0.75 eighteen) |
 | Go to a time | `world.state.cell.set day $value 0.5` |
 | Hold the sun | `world.row.set state day advance {"perSecondNumerator":0,"perSecondDenominator":1}` |
+| Hold the companion star too, so the light stands still for a settled reading | `world.row.set state pair advance {"perSecondNumerator":0,"perSecondDenominator":1}` |
 | Run the day again | `world.row.set state day advance {"perSecondNumerator":1,"perSecondDenominator":1440}` |
 
 ## Water

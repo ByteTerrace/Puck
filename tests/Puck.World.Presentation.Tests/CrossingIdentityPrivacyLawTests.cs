@@ -20,6 +20,11 @@ namespace Puck.World.Presentation.Tests;
 public sealed class CrossingIdentityPrivacyLawTests {
     // Steps long enough for any destination lease taken during a crossing to expire.
     private const int PastEveryLease = 90;
+    // The document id the rule-bearing documents name: a rule reads and writes an identity's facts under its world's
+    // namespace, so a fact a rule touches is spelled qualified everywhere else.
+    private const string Namespace = "privacy";
+
+    private static string Qualified(string fact) => GeneratedName.Qualify(head: Namespace, name: fact);
 
     private static long? Fact(WorldIdentity identity, string key) =>
         ((identity.Facts?.Cells?.FirstOrDefault(predicate: cell => (cell.Key == Name(value: key))) is { } cell)
@@ -986,6 +991,7 @@ public sealed class CrossingIdentityPrivacyLawTests {
         const int LaneCapacity = 16;
         using var directory = new TemporaryDirectory(prefix: "puck-privacy-shared-");
         var definition = Fixtures.BuildDocument() with {
+            DocumentId = Namespace,
             StateRaw = new WorldStateSection(World: [new WorldStateRow(
                 Name: Name(value: WorldIdentityFactLane.RowName),
                 Kind: CellKind.Int,
@@ -1013,7 +1019,7 @@ public sealed class CrossingIdentityPrivacyLawTests {
         for (var index = 0; (index < carried.Length); index++) {
             var traveller = WorldIdentity.FromProjection(defaults: server.Definition.PlayerDefaults, projection: owned.Project());
 
-            Assert.True(condition: traveller.TrySetFact(changed: out _, key: Name(value: "score"), reason: out var factReason, value: (index + 1)), userMessage: factReason);
+            Assert.True(condition: traveller.TrySetFact(changed: out _, key: Name(value: Qualified(fact: "score")), reason: out var factReason, value: (index + 1)), userMessage: factReason);
             carried[index] = traveller.Project();
         }
 
@@ -1066,7 +1072,7 @@ public sealed class CrossingIdentityPrivacyLawTests {
         }
         Assert.Same(expected: owned, actual: server.Population.EntryBody(index: 0)!.Profile);
         Assert.Same(expected: owned, actual: server.Population.EntryBody(index: 1)!.Profile);
-        Assert.Equal(expected: 2L, actual: Fact(identity: owned, key: "score"));
+        Assert.Equal(expected: 2L, actual: Fact(identity: owned, key: Qualified(fact: "score")));
         for (var tick = 0; (tick < 5); tick++) {
             fixture.Step();
             tape.NoteTick();
@@ -1076,7 +1082,7 @@ public sealed class CrossingIdentityPrivacyLawTests {
         // Live: both seats hold the one identity, which holds the last adoption and then the write through seat 0.
         Assert.Same(expected: owned, actual: server.Population.EntryBody(index: 0)!.Profile);
         Assert.Same(expected: owned, actual: server.Population.EntryBody(index: 1)!.Profile);
-        Assert.Equal(7L, Fact(identity: owned, key: "score"));
+        Assert.Equal(7L, Fact(identity: owned, key: Qualified(fact: "score")));
 
         var verdict = tape.Verify(name: "arrivals");
 
@@ -1247,6 +1253,7 @@ public sealed class CrossingIdentityPrivacyLawTests {
 
     // A world whose one rule reads a fact of the identity seat 0 drives: `seen` becomes 1 while that fact is 1.
     private static WorldDefinition FactReadingDocument() => Fixtures.BuildDocument() with {
+        DocumentId = Namespace,
         StateRaw = new WorldStateSection(World: [
             new WorldStateRow(Name: Name(value: WorldIdentityFactLane.RowName), Kind: CellKind.Int, Capacity: 16),
             new WorldStateRow(Name: Name(value: "seen"), Kind: CellKind.Int, Cells: [new StateCell(Key: WorldStateRow.SlotKey, Value: CellValue.Int(value: 0L))]),
@@ -1273,7 +1280,7 @@ public sealed class CrossingIdentityPrivacyLawTests {
         var (tape, owned) = RecordOwnedSeat(directory: directory.RootPath, fixture: fixture);
 
         Assert.Equal(0L, SeenSlot(fixture: fixture));
-        Assert.True(condition: catalog.TrySetFact(changed: out _, identity: owned, key: Name(value: "dived"), reason: out var reason, value: 1), userMessage: reason);
+        Assert.True(condition: catalog.TrySetFact(changed: out _, identity: owned, key: Name(value: Qualified(fact: "dived")), reason: out var reason, value: 1), userMessage: reason);
         Assert.True(condition: tape.TryBeginDrive(documentPath: null, forkName: "branch", name: "arrivals", refusal: out reason, toTick: null), userMessage: reason);
 
         while (tape.Mode == WorldReplayMode.Replaying) {
@@ -1315,6 +1322,7 @@ public sealed class CrossingIdentityPrivacyLawTests {
     // Two seats driving the one owned identity, a rule writing seat 0's fact when its `armed` fact is 1, and a rule that
     // reads seat 1's fact the write produced.
     private static WorldDefinition SharedIdentityDocument() => Fixtures.BuildDocument() with {
+        DocumentId = Namespace,
         StateRaw = new WorldStateSection(World: [
             new WorldStateRow(Name: Name(value: WorldIdentityFactLane.RowName), Kind: CellKind.Int, Capacity: 16),
             new WorldStateRow(Name: Name(value: "seen"), Kind: CellKind.Int, Cells: [new StateCell(Key: WorldStateRow.SlotKey, Value: CellValue.Int(value: 0L))]),
@@ -1358,7 +1366,7 @@ public sealed class CrossingIdentityPrivacyLawTests {
         tape.NoteTick();
         _ = tape.StopRecording();
 
-        Assert.True(condition: catalog.TrySetFact(changed: out _, identity: owned, key: Name(value: "armed"), reason: out reason, value: 1), userMessage: reason);
+        Assert.True(condition: catalog.TrySetFact(changed: out _, identity: owned, key: Name(value: Qualified(fact: "armed")), reason: out reason, value: 1), userMessage: reason);
         Assert.True(condition: tape.TryBeginDrive(documentPath: null, forkName: "branch", name: "arrivals", refusal: out reason, toTick: null), userMessage: reason);
 
         while (tape.Mode == WorldReplayMode.Replaying) {
@@ -1375,7 +1383,7 @@ public sealed class CrossingIdentityPrivacyLawTests {
         }
 
         Assert.Equal(1L, SeenSlot(fixture: fixture));
-        Assert.Equal(7L, Fact(identity: owned, key: "score"));
+        Assert.Equal(7L, Fact(identity: owned, key: Qualified(fact: "score")));
         _ = tape.StopRecording();
         Assert.Equal(-1, tape.Verify(name: "branch").Primary.DivergedAt);
     }
@@ -1394,7 +1402,7 @@ public sealed class CrossingIdentityPrivacyLawTests {
 
         var (tape, owned) = RecordOwnedSeat(directory: directory.RootPath, fixture: fixture);
 
-        Assert.True(condition: catalog.TrySetFact(changed: out _, identity: owned, key: Name(value: "armed"), reason: out var reason, value: 1), userMessage: reason);
+        Assert.True(condition: catalog.TrySetFact(changed: out _, identity: owned, key: Name(value: Qualified(fact: "armed")), reason: out var reason, value: 1), userMessage: reason);
         Assert.True(condition: tape.TryBeginDrive(documentPath: null, forkName: "branch", name: "arrivals", refusal: out reason, toTick: null), userMessage: reason);
 
         while (tape.Mode == WorldReplayMode.Replaying) {
@@ -1425,7 +1433,7 @@ public sealed class CrossingIdentityPrivacyLawTests {
 
         Assert.Same(expected: owned, actual: server.Population.EntryBody(index: 0)!.Profile);
         Assert.Same(expected: owned, actual: server.Population.EntryBody(index: 1)!.Profile);
-        Assert.Equal(7L, Fact(identity: owned, key: "score"));
+        Assert.Equal(7L, Fact(identity: owned, key: Qualified(fact: "score")));
         Assert.Equal(1L, SeenSlot(fixture: fixture));
         _ = tape.StopRecording();
 

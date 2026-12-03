@@ -295,7 +295,7 @@ public static class WorldCameraRigCompiler {
                 slot: slot
             );
         }
-        private int Subject(WorldCameraSubject? subject) {
+        private int Subject(WorldCameraSubject? subject, in WorldValueSite site) {
             if (subject is null or WorldCameraSubject.Reference) {
                 return SdfCameraProgram.ReferenceSubject;
             }
@@ -305,9 +305,9 @@ public static class WorldCameraRigCompiler {
             if (subject is WorldCameraSubject.BoundPoint bound) {
                 SubjectSources.Add(item: new SubjectSource(
                     Subject: subject,
-                    X: AxisSlot(scalar: bound.X),
-                    Y: AxisSlot(scalar: bound.Y),
-                    Z: AxisSlot(scalar: bound.Z)
+                    X: AxisSlot(field: WorldValueFields.BoundPointX, scalar: bound.X, site: site),
+                    Y: AxisSlot(field: WorldValueFields.BoundPointY, scalar: bound.Y, site: site),
+                    Z: AxisSlot(field: WorldValueFields.BoundPointZ, scalar: bound.Z, site: site)
                 ));
 
                 return slot;
@@ -319,11 +319,13 @@ public static class WorldCameraRigCompiler {
         }
         // A bound point's axis always takes a scalar slot, a literal one included (the mirror answers a literal as
         // itself), so Refresh reads every axis alike.
-        private int AxisSlot(BindableScalar scalar) {
+        private int AxisSlot(BindableScalar scalar, WorldValueField field, in WorldValueSite site) {
             var slot = ScalarSources.Count;
 
             ScalarSources.Add(item: new ScalarSource(
                 Fallback: 0f,
+                Field: field,
+                Site: site,
                 SpreadPullback: 0f,
                 Value: scalar
             ));
@@ -354,7 +356,7 @@ public static class WorldCameraRigCompiler {
             for (var index = 0; (index < authored.Count); index++) {
                 switch (authored[index]) {
                     case WorldCameraProgramOp.Anchor anchor:
-                        operations.Add(item: new SdfCameraOp.Anchor(SubjectSlot: Subject(subject: anchor.Subject)));
+                        operations.Add(item: new SdfCameraOp.Anchor(SubjectSlot: Subject(site: SiteOf(index: index, program: program), subject: anchor.Subject)));
 
                         break;
                     case WorldCameraProgramOp.Offset offset:
@@ -375,7 +377,7 @@ public static class WorldCameraRigCompiler {
                             AppliesLook: interactive,
                             FocusDistance: SdfCameraScalar.FromLiteral(value: lookAt.FocusDistance),
                             SubjectSlot: ((lookAt.Subject is { } lookSubject)
-                            ? Subject(subject: lookSubject)
+                            ? Subject(site: SiteOf(index: index, program: program), subject: lookSubject)
                             : SdfCameraProgram.FacingSubject),
                             TargetOffset: (lookAt.TargetOffset?.Value ?? Vector3.Zero),
                             WorldAxes: lookAt.WorldAxes

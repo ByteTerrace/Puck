@@ -76,6 +76,65 @@ public class ArgumentSpellingLawTests {
 
         Assert.Contains(actualString: refusal.Message, comparisonType: StringComparison.Ordinal, expectedSubstring: "quote it: 'register: \"companion\"'");
     }
+    /// <summary>A panel's elements written as a <c>for</c> over a list of records and as a <c>map</c> over its indices lower
+    /// to the same rows: the loop variable reads its members where text belongs (<c>id: row.id</c>) as an indexed read
+    /// of the list does.</summary>
+    [Fact]
+    public void ALoopVariableReadsItsMembersWhereTextBelongsAsAMapDoes() {
+        const string Rows = """
+            let rows = [{ id: "a", label: "Alpha" }, { id: "b", label: "Beta" }]
+            """;
+        var looped = PanelElements(elements: """
+            elements [
+                for row in rows {
+                    {
+                        id: row.id
+                        kind: Text
+                        text: row.label
+                    }
+                }
+            ]
+            """, rows: Rows);
+        var mapped = PanelElements(elements: """
+            elements: map(range(0, length(rows)), i => {
+                id: rows[i].id
+                kind: Text
+                text: rows[i].label
+            })
+            """, rows: Rows);
+
+        Assert.Equal(expected: 2, actual: looped.Count);
+        Assert.Equal(expected: "b", actual: looped[1]!["id"]!.GetValue<string>());
+        Assert.Equal(expected: "Alpha", actual: looped[0]!["text"]!.GetValue<string>());
+        Assert.Equal(expected: mapped.ToJsonString(), actual: looped.ToJsonString());
+    }
+    private static JsonArray PanelElements(string elements, string rows) {
+        var result = WorldCompileSession.Shared.Compile(
+            cancellationToken: TestContext.Current.CancellationToken,
+            source: $$"""
+            schema: "puck.world.definition.v1"
+
+            {{rows}}
+
+            hud {
+                panels [
+                    {
+                        id: "p"
+                        rect { x: 0.02, y: 0.03, width: 0.44, height: 0.24 }
+                        layer: Over
+                        style: Panel
+                        {{elements}}
+                    }
+                ]
+            }
+
+            """
+        );
+
+        Assert.False(condition: result.Diagnostics.HasErrors, userMessage: string.Join(separator: "\n", values: result.Diagnostics.Select(selector: static diagnostic => diagnostic.ToString())));
+
+        return Assert.IsType<JsonArray>(@object: result.Json!["hud"]!["panels"]![0]!["elements"]);
+    }
     [Fact]
     public void AColonChannelWrittenBareIsRefusedByTheCallThatReplacesIt() {
         var refusal = Refusal(code: PuckDiagnosticCodes.OperandColonChannel, effect: "setState(state: hp, expression: $local:next)");

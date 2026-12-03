@@ -158,7 +158,7 @@ public sealed class PrototypeMeshLawTests {
         Assert.NotNull(@object: draw.FrameSlot);
         Assert.False(condition: draw.UsesRootMaterialFrame);
         Assert.Equal(expected: (Assert.Single(collection: new Scene(definition: Animated(mesh: (Quad() with { Material = 0 }))).Frame()).Material + 1), actual: draw.Material);
-        AssertNear(expected: new Vector3(x: 2f, y: 0f, z: -1f), actual: Vector3.Transform(position: draw.Mesh.Positions.Span[1], matrix: draw.PlacementIn(transforms: scene.Transforms)));
+        AssertNear(expected: new Vector3(x: 2f, y: 0f, z: -5f), actual: Vector3.Transform(position: draw.Mesh.Positions.Span[1], matrix: draw.PlacementIn(transforms: scene.Transforms)));
         AssertNear(expected: new Vector3(x: 2f, y: 2f, z: -3f), actual: Vector3.Transform(position: draw.Mesh.Positions.Span[3], matrix: draw.PlacementIn(transforms: scene.Transforms)));
         var revision = scene.Revision;
 
@@ -217,7 +217,7 @@ public sealed class PrototypeMeshLawTests {
 
         Assert.True(condition: rest.IsDynamic);
 
-        // Author (0, 1, 0) is engine (0, 1, 0), scaled to (0, 2, 0), lifted by the offset to (0, 3, 0) and carried to
+        // (0, 1, 0) is scaled to (0, 2, 0), lifted by the offset to (0, 3, 0) and carried to
         // the body at (5, 0, 0).
         AssertNear(expected: new Vector3(x: 5f, y: 3f, z: 0f), actual: Vector3.Transform(position: rest.Mesh.Positions.Span[3], matrix: rest.PlacementIn(transforms: scene.Transforms)));
 
@@ -236,8 +236,8 @@ public sealed class PrototypeMeshLawTests {
         Assert.Equal(expected: rest, actual: moved);
         AssertNear(expected: new Vector3(x: 8f, y: 3f, z: 0f), actual: Vector3.Transform(position: moved.Mesh.Positions.Span[3], matrix: moved.PlacementIn(transforms: scene.Transforms)));
     }
-    /// <summary>A static placement reaches the mesh draws once, as the prototype's triangles turned into the engine
-    /// frame (X and Z negated) under the placement's scale 2, yaw 90° and position (2, 0, -3), derived here from the
+    /// <summary>A static placement reaches the mesh draws once, as the prototype's triangles, authored in the engine
+    /// frame, under the placement's scale 2, yaw 90° and position (2, 0, -3), derived here from the
     /// axes rather than from the stamper's matrix; the material is the palette entry the mesh names, one past entry 0's.
     /// A prototype without a mesh draws nothing.</summary>
     [Fact]
@@ -250,11 +250,11 @@ public sealed class PrototypeMeshLawTests {
         // The quad's two triangles, then each again wound the other way, so the culling mesh pass draws either side.
         Assert.Equal(expected: 4, actual: draw.Mesh.TriangleCount);
         Assert.Equal(expected: [0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2], actual: draw.Mesh.Indices.ToArray().Select(selector: static index => ((int)index)).ToArray());
-        Assert.Equal(expected: new Vector3(x: -1f, y: 0f, z: 0f), actual: draw.Mesh.Positions.Span[1]);
+        Assert.Equal(expected: new Vector3(x: 1f, y: 0f, z: 0f), actual: draw.Mesh.Positions.Span[1]);
 
-        // Author (1, 0, 0) is engine (-1, 0, 0); scaled by 2 it is (-2, 0, 0); a +90° yaw about +Y takes -X to +Z,
-        // so (0, 0, 2); placed at (2, 0, -3) it lands at (2, 0, -1). Author (0, 1, 0) stays on the axis: (2, 2, -3).
-        AssertNear(expected: new Vector3(x: 2f, y: 0f, z: -1f), actual: Vector3.Transform(position: draw.Mesh.Positions.Span[1], matrix: draw.FixedPlacement));
+        // A creation is authored in the engine frame, so (1, 0, 0) scaled by 2 is (2, 0, 0); a +90° yaw about +Y takes
+        // +X to -Z, so (0, 0, -2); placed at (2, 0, -3) it lands at (2, 0, -5). (0, 1, 0) stays on the axis: (2, 2, -3).
+        AssertNear(expected: new Vector3(x: 2f, y: 0f, z: -5f), actual: Vector3.Transform(position: draw.Mesh.Positions.Span[1], matrix: draw.FixedPlacement));
         AssertNear(expected: new Vector3(x: 2f, y: 2f, z: -3f), actual: Vector3.Transform(position: draw.Mesh.Positions.Span[3], matrix: draw.FixedPlacement));
 
         var entryZero = Assert.Single(collection: Draws(definition: With(mesh: (Quad() with { Material = 0 }))));

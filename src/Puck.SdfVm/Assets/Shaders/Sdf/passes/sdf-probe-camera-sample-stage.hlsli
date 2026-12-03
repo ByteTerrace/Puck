@@ -91,7 +91,8 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
             if (isfinite(distance) && distance >= 0) {
                 normal = sdfOctDecode(float2((int)(hit.y << 8) >> 24, (int)hit.y >> 24) / SDF_MESH_IRRADIANCE_DEPTH_NORMAL_SCALE);
                 float3 local;
-                radiance = sdfProbeShade(origin.xyz + ray.xyz * distance, normal, hit.y & 65535u, false, lane, local, open);
+                uint lit;
+                radiance = sdfProbeShade(origin.xyz + ray.xyz * distance, normal, hit.y & 65535u, false, lane, 0u, 0u, lit, local, open);
                 radiance += local;
             }
             cameraSampleOpen[texel] = open;

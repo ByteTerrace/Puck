@@ -647,6 +647,8 @@ public sealed class WorldFaceCatalog {
             }
         }
 
-        _ = PerDefinition.Carry(source: source, target: target);
+        // A holding mask moves no frame, but the holding-only successor's frame table is its own instance
+        // (WorldPlacementStamp.CarryAcrossHolding rebases the compilation context), so the catalog is held under it.
+        _ = PerDefinition.Carry(dependency: target.PlacementFrames, source: source, target: target);
     }
 }

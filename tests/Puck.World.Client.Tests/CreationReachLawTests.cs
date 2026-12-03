@@ -248,7 +248,7 @@ public sealed class CreationReachLawTests {
         );
         var stage = new Stage(document: document);
 
-        Assert.Equal(expected: new Vector3(x: 0f, y: 0.4f, z: -0.5f), actual: stage.Frame(aim: 0L, other: Vector3.One, tick: 0UL).Target);
+        Assert.Equal(expected: new Vector3(x: 0f, y: 0.4f, z: 0.5f), actual: stage.Frame(aim: 0L, other: Vector3.One, tick: 0UL).Target);
         Assert.Null(stage.Frame(aim: 7L, other: Vector3.One, tick: 1UL).Target);
     }
 }

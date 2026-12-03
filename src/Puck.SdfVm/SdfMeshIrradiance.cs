@@ -194,7 +194,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             if (m_disposed) { return; }
             m_disposed = true;
             if (m_trimListening) { Puck.Hosting.Jobs.MemoryAccount.Shared.TrimRequested -= TrimRetained; m_trimListening = false; }
-            m_owed = m_traceOwed = m_refillOwed = false;
+            m_owed = m_traceOwed = m_refillOwed = m_captureWaiting = false;
             // A scene waiting for a trace unit to end is dropped, so its build ends with the jobs below.
             if (m_pendingInstall is { } install) {
                 m_pendingInstall = null;
@@ -312,6 +312,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     /// <summary>Counts each relight of a probe relit before under another geometry that kept the cube its point and
     /// spot lights send, since no change since reached the shadow segments of its hits.</summary>
     public static readonly WorkKind LocalKept = Registry.Declare(name: "sdf.mesh-gi.local-kept", unit: "probes", workClass: WorkClass.Pacing);
+    /// <summary>Counts each directional light a device relight took its hits' visibility of from the probe's cache rather
+    /// than tracing its shadow rays again, since the light had not turned and the probe's hits, geometry and materials
+    /// stood (<see cref="SdfMeshProbeRelight.KeptWord"/>): a shadow ray from each hit that faces the light.</summary>
+    public static readonly WorkKind VisibilityKept = Registry.Declare(name: "sdf.mesh-gi.visibility-kept", unit: "lights", workClass: WorkClass.Pacing);
     /// <summary>Counts reaching traced lights past a probe's <see cref="SdfMeshIrradianceProbe.TracedLights"/> list, which
     /// evaluate unoccluded at that probe rather than dropping silently.</summary>
     public static readonly WorkKind TracedLightsOverflow = Registry.Declare(name: "sdf.mesh-gi.traced-lights-overflow", unit: "lights", workClass: WorkClass.Pacing);
@@ -709,6 +713,12 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private Task? m_build;
     private Lighting? m_lighting;
     private ulong m_lightingKey;
+    // Whether the latest frame found the lighting changed from the capture's and left it waiting out the capture
+    // interval: the volume owes the change a relight it has not yet counted, so it is not at rest (SettlingTerms). Under
+    // the gate.
+    private bool m_captureWaiting;
+    // The geometry the latest capture was taken under (m_geometry at its capture); under the gate.
+    private int m_capturedGeometry;
     private SdfSkyBlock m_lightingSky;
 
     private readonly SdfSkyLayer[] m_lightingSkyLayers = new SdfSkyLayer[SdfSky.MaxLayers];
@@ -897,6 +907,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         Term(holds: m_volumeReplacementOwed, term: SdfMeshSettling.VolumeAllocation, name: "volume-allocation");
         Term(holds: Dirty, term: SdfMeshSettling.Unpublished, name: (m_republishOwed ? "unpublished-republish-owed" : "unpublished"));
         Term(holds: m_wrote, term: SdfMeshSettling.Wrote, name: "wrote");
+        Term(holds: m_captureWaiting, term: SdfMeshSettling.Capture, name: "capture-waiting");
         return settling;
 
         // A task's term, naming its fault where it faulted; only a description asks.
@@ -2536,11 +2547,18 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             sameSky = SdfSkyEnvironment.SameMap(block: skyBlock, layers: m_skyLayers, otherBlock: m_lightingSky, otherLayers: m_lightingSkyLayers);
         }
         if ((key == m_lightingKey) && sameSky && (m_lighting is not null)) {
+            m_captureWaiting = false;
+            m_capturedGeometry = m_geometry;
             Interlocked.Increment(location: ref m_lightingMatches);
             EndMovingRun();
             return;
         }
-        if (!frame.ConvergesLighting && (m_lighting is not null) && (Time.GetElapsedTime(startingTimestamp: m_lightingCheckedAt) < LightingInterval)) { return; }
+        // The interval paces captures under a light that keeps moving. A capture also holds the installed scene's materials
+        // and emitters (MaterialsKey, Lighting.Capture), so a geometry the capture predates is captured at once: a relight
+        // under a capture taken before its scene shades every hit with materials the scene does not hold, and its light is
+        // thrown away by the capture that follows.
+        m_captureWaiting = (!frame.ConvergesLighting && (m_lighting is not null) && (m_capturedGeometry == m_geometry) && (Time.GetElapsedTime(startingTimestamp: m_lightingCheckedAt) < LightingInterval));
+        if (m_captureWaiting) { return; }
 
         var skyOnly = ((key == m_lightingKey) && (m_lighting is not null));
 
@@ -2560,6 +2578,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         m_skyPeak = captured.SkyPeak;
 
         m_lightingCheckedAt = Time.GetTimestamp();
+        m_capturedGeometry = m_geometry;
         m_lightingKey = key;
         m_lightingSky = skyBlock;
         m_skyLayers.CopyTo(array: m_lightingSkyLayers, index: 0);

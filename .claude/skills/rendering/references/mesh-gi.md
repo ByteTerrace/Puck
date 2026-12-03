@@ -1018,7 +1018,16 @@ relight reads it, and it moved past the bound authored for it.
   probe is due, or waits for its age deadline, by `ChangeOf`'s per-probe bounds.
 
 `MeasurementPending`, which the settled stamp and the edit loop's `lit` read,
-holds while any counted change is owed and at no other time. A held scene with
+holds while any counted change is owed and at no other time. A change counts
+from the frame that finds it, not from its capture: a frame that does not
+converge its lighting captures at most once a `LightingInterval`, and a
+change found inside that interval holds the `capture-waiting` term until its
+capture owes the probes their relight, so the stamp never reads settled with a
+change it has not counted. A new geometry is captured at once, interval or not,
+since a capture holds the installed scene's materials and emitters
+(`MaterialsKey`): a relight under a capture taken before its scene shades
+every hit with the wrong materials, and the next capture throws that light
+away. A held scene with
 ticks running therefore settles once its drain lands, and only the next grid
 crossing opens it again. Every figure it prints is a moment's state, never a
 running total: the worker's term carries what its list still owes
@@ -1045,6 +1054,41 @@ through the engine's readiness, which holds for it only while a frame converges
 its lighting (`SdfWorldResidency.LightingPending`): under `world.lockstep on`
 it waits for the drain, and free-running it does not, so a free-running reading
 of the light reads the settled stamp or `world.wait iteration`.
+
+How wide a moving lighting's disturbance is, and why: a directional light that
+turns changes the direct light at every hit that faces it and moves every
+shadow edge it casts, so every probe whose hits it reaches owes a relight
+within its age bound, and so does every probe that reads their bounce. That is
+the whole window wherever the light falls, so the relight demand is each
+level's read probes over its age bound, summed (the `needed-per-second` the
+`[sdf.mesh-gi] behind` line prints), and a device whose relight rate falls
+below it is truthfully `moving-relight-behind`. Holding a reading still means
+holding every clock that turns a light: a gallery root imports the day and the
+companion star, so hold both `day` and `pair`
+(`world.row.set state <row> advance {"perSecondNumerator":0,"perSecondDenominator":1}`
+for each); holding `day` alone leaves the companion crossing the grid every few
+seconds. A moving body is no part of this: a row whose root moves
+(`WorldPlacement.MovesRoot`: it rides a body, turns or shifts) draws as a
+dynamic draw, which receives the volume's light and casts none into it
+(`SdfMeshDraw.InStaticScene`), so a turntable owes no probe anything, and a
+light anchored to such a row is never traced (`WorldEnvironmentResolve`'s
+`ApplyAnchors`). A static change owes only the probes its box reaches: a hit
+set it meets is traced again, and a probe whose hits it missed keeps them
+(`SelectBatch`'s unchanged reach) and relights keeping its local cube where no
+change meets a point light's segment (`ReusesLocal`) and each directional's hit
+visibility where no change meets that light's shadow rays (`KeptLights`).
+
+A device relight keeps each directional light's visibility from every fixed
+hit (`SdfMeshProbeRelight.KeptWord`: a bit a hit, and the direction it was
+traced along) and the next relight of the probe reads it instead of tracing
+that light's shadow rays again, where the light has not turned, the probe kept
+its hits and materials, and no change meets its rays. So a relight traces
+shadow rays only toward the directionals that moved: a held sun under a moving
+companion star costs the companion's rays alone, and a drain's bounce passes,
+under one lighting, trace no directional shadow ray after the first. The device
+compares the cached direction with the light's bit for bit, since the cache
+holds what the device last committed, which a batch the host dropped may have
+written. `sdf.mesh-gi.visibility-kept` counts the lights kept.
 
 The evidence that set this rule: on the tree lab with the day held, the volume
 captured the lighting at its interval cap (about ten times a second) and, under
@@ -1120,9 +1164,10 @@ verification request.
 
 How fast the main volume catches up with a lighting change is read from probe
 ages, not from stills. In the debug world, windowed, once
-`world.wait bakes` settles hold the day at noon
+`world.wait bakes` settles hold the day at noon and the companion star
 (`world.row.set state day advance {"perSecondNumerator":0,"perSecondDenominator":1}`,
-`world.state.cell.set day $value 0.5`) and pose body 0 at `0 0.02 -10`. Wait
+the same for `pair`, `world.state.cell.set day $value 0.5`) and pose body 0 at
+`0 0.02 -10`. Wait
 for the main volume's `[sdf.mesh-gi] done` line (its `triangles=` runs to
 hundreds of millions) and note its `seconds`. Then:
 

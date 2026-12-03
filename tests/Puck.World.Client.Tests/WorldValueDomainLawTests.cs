@@ -70,6 +70,9 @@ public sealed class WorldValueDomainLawTests {
         [WorldValueFields.SpotIntensity] = Lit(author: s => new WorldRenderLight.Spot(Intensity: s), present: null, member: "intensity"),
         [WorldValueFields.SpotPower] = Lit(author: s => new WorldRenderLight.Spot(Power: s), present: null, member: "power"),
         [WorldValueFields.SpotTemperature] = Lit(author: s => new WorldRenderLight.Spot(Temperature: s), present: null, member: "temperature"),
+        [WorldValueFields.TubeIntensity] = Lit(author: s => new WorldRenderLight.Tube(Intensity: s), present: null, member: "intensity"),
+        [WorldValueFields.TubePower] = Lit(author: s => new WorldRenderLight.Tube(Power: s), present: null, member: "power"),
+        [WorldValueFields.TubeTemperature] = Lit(author: s => new WorldRenderLight.Tube(Temperature: s), present: null, member: "temperature"),
         [WorldValueFields.SpotAngle] = Lit(author: s => new WorldRenderLight.Spot(Angle: new BindableAngle(value: s), InnerAngle: new BindableAngle(value: new BindableScalar(literal: 0f))), present: null, member: "angle"),
         // The inner angle lies within the default outer one, which a wider literal is refused beside.
         [WorldValueFields.SpotInnerAngle] = Lit(author: s => new WorldRenderLight.Spot(InnerAngle: new BindableAngle(value: s)), present: null, member: "innerAngle", controls: [0f, WorldRenderLight.Spot.DefaultAngle]),
@@ -101,12 +104,20 @@ public sealed class WorldValueDomainLawTests {
             Author: s => Fixtures.BuildDocument() with { RenderRaw = WorldRenderDefaults.Absent with { Exposure = new WorldRenderExposure(Mode: SdfExposureMode.Auto, Compensation: s) } },
             Path: "render.exposure.compensation"
         ),
+        // The meter's low percentile lies below its high one, one when absent, which a low of one is refused beside.
+        [WorldValueFields.ExposureLow] = new Case(
+            Author: s => Fixtures.BuildDocument() with { RenderRaw = WorldRenderDefaults.Absent with { Exposure = new WorldRenderExposure(Mode: SdfExposureMode.Auto, Low: s) } },
+            Controls: [0f, 0.5f],
+            Path: "render.exposure.low"
+        ),
         [WorldValueFields.PanelIntensity] = Sky(s => new WorldRenderSkyLayer.Panel(Intensity: s), e => e.Sky.First<SdfSkyPanel>().Intensity, "intensity"),
         [WorldValueFields.PanelBlur] = Sky(s => new WorldRenderSkyLayer.Panel(Blur: s), e => e.Sky.First<SdfSkyPanel>().Blur, "blur"),
         [WorldValueFields.RimLuminance] = Lit(author: s => new WorldRenderLight.Rim(Luminance: s), present: static e => e.Lights[0].Weight, member: "luminance"),
         [WorldValueFields.RimPower] = Lit(author: s => new WorldRenderLight.Rim(Power: s), present: static e => e.Lights[0].Param, member: "power"),
-        [WorldValueFields.OccluderRadius] = Lit(author: s => new WorldRenderLight.Occluder(Radius: s), present: static e => e.Lights[0].Param, member: "radius"),
-        [WorldValueFields.OccluderWeight] = Lit(author: s => new WorldRenderLight.Occluder(Weight: s), present: static e => e.Lights[0].Weight, member: "weight"),
+        // An occluder row lights nothing: it reaches the frame as an occluder sphere, which is kept only while it darkens,
+        // so a weightless one presents as no occluder at all.
+        [WorldValueFields.OccluderRadius] = Lit(author: s => new WorldRenderLight.Occluder(Radius: s, Weight: 1f), present: static e => e.Occluders[0].Radius, member: "radius"),
+        [WorldValueFields.OccluderWeight] = Lit(author: s => new WorldRenderLight.Occluder(Weight: s), present: static e => ((e.Occluders.Count > 0) ? e.Occluders[0].Strength : 0f), member: "weight"),
         [WorldValueFields.CurvatureCavity] = Curve(author: s => new WorldRenderCurvature(Cavity: s), present: static e => e.Lights.Curvature.Cavity, member: "cavity"),
         [WorldValueFields.CurvatureRim] = Curve(author: s => new WorldRenderCurvature(Rim: s), present: static e => e.Lights.Curvature.Rim, member: "rim"),
         [WorldValueFields.CurvatureInk] = Curve(author: s => new WorldRenderCurvature(Ink: s), present: static e => e.Lights.Curvature.Ink, member: "ink"),
@@ -231,6 +242,8 @@ public sealed class WorldValueDomainLawTests {
         [WorldValueFields.CutSkin] = CutCase(member: "skin", author: static (c, s) => c with { Skin = s }),
         [WorldValueFields.CutReach] = CutCase(member: "reach", author: static (c, s) => c with { Reach = s }),
         [WorldValueFields.CutHold] = CutCase(member: "hold", author: static (c, s) => c with { Hold = s }),
+        [WorldValueFields.CutRadius] = CutCase(member: "radius", author: static (c, s) => c with { Radius = s }),
+        [WorldValueFields.CutSpread] = CutCase(member: "spread", author: static (c, s) => c with { Spread = s }),
         [WorldValueFields.CutLeadFieldOfView] = CutCase(member: "leadFieldOfView", author: static (c, s) => c with { LeadFieldOfView = s }),
         [WorldValueFields.MarkerRingAlpha] = Marker(author: s => new WorldMarkerStyle(ChipAlpha: 0.9f, Size: 12f, RingAlpha: s, RingColor: new BindableColor(Raw: "#9BA3AB")), present: static a => a.Ring, member: "ringAlpha"),
         [WorldValueFields.HapticLow] = Haptic(author: s => new WorldHapticRow(Id: "beat", Low: s, High: 0.25f, DurationSeconds: 0.1f), field: WorldValueFields.HapticLow, member: "low", read: static row => row.Low),
@@ -447,8 +460,8 @@ public sealed class WorldValueDomainLawTests {
 
         var model = WorldModelShape.Types
             .SelectMany(selector: static shape => shape.Members.Concat(second: shape.Properties))
-            // An angle's own scalar form is the angle's representation, not a field; a list of scalars (render lanes) has one row.
-            .Where(predicate: static member => ((member.DeclaringType != typeof(BindableAngle)) && ((Underlying(type: member.Type) == typeof(BindableScalar)) || (Underlying(type: member.Type) == typeof(BindableAngle)) || (member.Type == typeof(IReadOnlyList<BindableScalar>)))))
+            // An angle's own scalar form is the angle's representation, not a field.
+            .Where(predicate: static member => ((member.DeclaringType != typeof(BindableAngle)) && ((Underlying(type: member.Type) == typeof(BindableScalar)) || (Underlying(type: member.Type) == typeof(BindableAngle)))))
             .Select(selector: static member => (member.DeclaringType, member.Member))
             .ToHashSet();
         var declared = WorldValueFields.All.Select(selector: static field => (field.Owner, field.Member)).ToList();

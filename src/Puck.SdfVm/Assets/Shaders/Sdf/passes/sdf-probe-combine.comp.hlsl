@@ -75,6 +75,23 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         uint visible = (packed != 0u) ? packed : (reuse ? keptVisibility : 0u);
         sdfProbeHitsRW[output + 36 + w] = visible;
     }
+    // Each kept light's run (SdfMeshProbeRelight.KeptWord) gathers its slices' words, slice `s` holding texels `32s` on,
+    // then the direction it was traced along where the run is whole: a casting directional the rows hold, under direct
+    // light.
+    for (uint k = lane; k < SDF_PROBE_RELIGHT_KEPT_LIGHTS * SDF_PROBE_RELIGHT_KEPT_RUN_WORDS; k += SDF_PROBE_GROUP_SIZE) {
+        uint run = k / SDF_PROBE_RELIGHT_KEPT_RUN_WORDS;
+        uint word = k % SDF_PROBE_RELIGHT_KEPT_RUN_WORDS;
+        uint value = 0u;
+        if (word < SDF_PROBE_RELIGHT_KEPT_HIT_WORDS) {
+            value = sdfProbeHitsRW[partials + word * SDF_PROBE_RELIGHT_PARTIAL_WORDS + SDF_PROBE_RELIGHT_PARTIAL_KEPT_WORD + run];
+        } else if ((sdfProbeLighting[1].x != 0) && (run < (uint)sdfProbeLighting[0].y)) {
+            uint row = SDF_PROBE_RELIGHT_HEADER_ROWS + (uint)sdfProbeLighting[0].x * SDF_PROBE_RELIGHT_MATERIAL_ROWS + run * SDF_PROBE_RELIGHT_LIGHT_ROWS;
+            float4 direction = sdfProbeLighting[row];
+            uint axis = word - SDF_PROBE_RELIGHT_KEPT_HIT_WORDS;
+            value = (sdfProbeLighting[row + 3].z != 0) ? asuint(axis == 0 ? direction.x : (axis == 1 ? direction.y : direction.z)) : 0u;
+        }
+        sdfProbeHitsRW[output + SDF_PROBE_RELIGHT_KEPT_WORD + k] = value;
+    }
     DeviceMemoryBarrierWithGroupSync();
     if (lane < 9) {
         sdfProbeHitsRW[record + SDF_MESH_IRRADIANCE_RADIANCE_WORD + lane] = f32tof16(asfloat(sdfProbeHitsRW[output + 2 * lane])) |

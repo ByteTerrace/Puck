@@ -24,4 +24,7 @@ public enum SdfMeshSettling {
     Unpublished = (1 << 7),
     /// <summary>The latest frame wrote probes into the volume table.</summary>
     Wrote = (1 << 8),
+    /// <summary>The lighting changed and waits for its capture, which a frame that does not converge its lighting takes at
+    /// most once a capture interval.</summary>
+    Capture = (1 << 9),
 }
