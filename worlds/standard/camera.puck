@@ -192,6 +192,7 @@ template cameraResponse() {
   export binding `camera-boom`
 
   seatDefaults {
+    rightStick { deadzone: 0.12 }
     seatCameraFeel {
       invertPitch: false
       invertYaw: false

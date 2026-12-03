@@ -206,8 +206,9 @@ tick's own due signals, so anything synthesized during a fold is visible only to
 the next call. A catch-up of N steps therefore cannot stretch the gap between an
 input's active and inactive edge.
 
-The host-owned always-active plane (`IAlwaysActiveInputBindings`) answers a
-source the seat's active page leaves unbound, so a page that binds one of its
+The always-active plane (`IAlwaysActiveInputBindings`) can open the host
+console on the source named by `seatDefaults.consoleToggle`. It answers only
+when the seat's active page leaves that source unbound, so a page that binds one of its
 sources (an engaged terminal's console on the backtick) takes it while that
 page is active. A device whose terminal focus is released captures through
 `CaptureFocusExempt`. Only commands declaring `CommandInputScope.FocusExempt`

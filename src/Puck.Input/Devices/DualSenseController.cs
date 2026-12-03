@@ -729,7 +729,7 @@ public sealed class DualSenseController : IGamepadParser, IRumbleParser, ILedPar
 
     /// <inheritdoc />
     public async ValueTask InitializeAsync(int playerIndex, CancellationToken cancellationToken = default) {
-        m_lightbar = GamepadPlayerColors.ForPlayer(playerIndex: playerIndex);
+        m_lightbar = default;
         m_playerLeds = ((playerIndex >= 0)
             ? ((byte)(PlayerLeds[(playerIndex % PlayerLeds.Length)] | PlayerLedsInstant))
             : ((byte)0)

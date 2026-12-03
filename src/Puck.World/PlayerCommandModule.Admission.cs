@@ -1,4 +1,5 @@
 using Puck.Commands;
+using Puck.Maths;
 using Puck.World.Client;
 using Puck.World.Protocol;
 using Puck.World.Server;
@@ -167,6 +168,17 @@ internal sealed partial class PlayerCommandModule {
     // claim (F1..F4) moves the keyboard onto the slot carried as the binding's Axis1D value. Bound in Program; over
     // stdin they act on the keyboard (the default device id).
     private IEnumerable<CommandDefinition> GestureVerbs() {
+        yield return CommandDefinition.Verb(
+            audience: CommandAudience.Anyone,
+            bindability: CommandBindability.Bindable,
+            name: "player.profile.step",
+            description: "Steps through profiles for a pending seat when the bound signed axis crosses seatDefaults.pickerThreshold. Negative steps back.",
+            valueKind: CommandValueKind.Axis1D,
+            handler: context => {
+                m_roster.PickProfile(context.Slot, FixedQ4816.FromDouble(context.Value.AsAxis1D));
+                return CommandResult.None;
+            }
+        );
         yield return CommandDefinition.Verb(
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Bindable,

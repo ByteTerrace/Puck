@@ -1807,12 +1807,19 @@ public static class WorldBootComposition {
                 diagnostics: static message => Console.Error.WriteLine(value: message)
             ));
             services.AddSingleton<IInputArbiter>(implementationFactory: static sp => new InputArbiter(manager: sp.GetRequiredService<GamepadManager>()));
-            services.AddSingleton<ISnapshotInputCapture>(implementationFactory: static sp => new GamepadSnapshotInputCapture(
-                arbiter: sp.GetRequiredService<IInputArbiter>(),
-                router: sp.GetRequiredService<InputRouter>(),
-                clock: sp.GetRequiredService<IInputClock>(),
-                isActiveFor: sp.GetRequiredService<IInputFocus>().IsActiveFor
-            ));
+            services.AddSingleton<ISnapshotInputCapture>(implementationFactory: static sp => {
+                var roster = sp.GetRequiredService<PlayerRoster>();
+                var bindings = sp.GetRequiredService<WorldSeatBindings>();
+                var presentation = new WorldGamepadPresentation(roster, bindings, sp.GetRequiredService<GamepadManager>());
+                return new GamepadSnapshotInputCapture(
+                    arbiter: sp.GetRequiredService<IInputArbiter>(),
+                    router: sp.GetRequiredService<InputRouter>(),
+                    clock: sp.GetRequiredService<IInputClock>(),
+                    isActiveFor: sp.GetRequiredService<IInputFocus>().IsActiveFor,
+                    shapeStick: presentation.ShapeStick,
+                    refreshIndicator: presentation.RefreshIndicator
+                );
+            });
             services.AddHostedService<GamepadHostedService>();
         }
 
@@ -2025,6 +2032,13 @@ public static class WorldBootComposition {
         // hostsOnDirectX can only be true on Windows (WorldHostSettings.Resolve gates DirectX on
         // OperatingSystem.IsWindowsVersionAtLeast before this method ever runs), so the OS branch below and the
         // caller's backend choice never disagree.
+        services.AddSingleton<IAlwaysActiveInputBindings>(implementationFactory: static sp => {
+            var bindings = sp.GetRequiredService<WorldSeatBindings>();
+            return new TerminalInputBindings(slot => {
+                bindings.GetRoutedState(slot, out var definition, out _);
+                return definition.PlayerDefaults.ConsoleToggle;
+            });
+        });
         services.AddLauncherTerminal();
         if (OperatingSystem.IsWindows()) {
             services.AddWindowsHostedPresentation(hostsOnDirectX: hostsOnDirectX);

@@ -278,7 +278,7 @@ public sealed partial class PlayerRoster : IInputSlotResolver, IPrincipalResolve
         // A world whose account holds no character (it names no identity template and authors no seed) still needs a
         // neutral boot profile; a world importing the standard mints its template's first character instead.
         return m_localSeats > 0 ? [WorldIdentity.FromProjection(
-            new WorldIdentityProjection("seat1", "seat1", m_playerDefaults.NeutralColor, MoveSpeed: null, TurnSpeed: null),
+            new WorldIdentityProjection(string.Empty, string.Empty, m_playerDefaults.NeutralColor, MoveSpeed: null, TurnSpeed: null),
             m_playerDefaults
         )] : [];
     }
@@ -469,7 +469,7 @@ public sealed partial class PlayerRoster : IInputSlotResolver, IPrincipalResolve
         );
     }
     // Fill a slot with a fresh participant selecting a profile, mirroring the join to the server (which mints the
-    // seat's body at its staggered spawn, facing -Z toward the boulders). The server's verdict is checked BEFORE any
+    // seat's body at its authored spawn). The server's verdict is checked BEFORE any
     // local mutation: a denied join leaves the roster untouched instead of installing a participant the server never
     // minted a body for. actingPrincipal is MANDATORY and EXPLICIT at every call site — context.Principal
     // for a console dispatch, or SelfProvisioned(slot) for a device/boot self-provisioning as the very slot it is
@@ -649,11 +649,16 @@ public sealed partial class PlayerRoster : IInputSlotResolver, IPrincipalResolve
     // sample) cycles the candidate — deflect left for the previous profile, right for the next. Compares the
     // ALREADY-QUANTIZED fixed sample against m_pickerThreshold (see its own remarks for the boundary-value
     // consequence).
-    private void PendingPicker(Participant participant, int slot, FixedQ4816 stickX) {
-        participant.StickSeenThisFrame = true;
+    /// <summary>Applies the authored profile-selection axis to a pending participant.</summary>
+    public void PickProfile(int slot, FixedQ4816 value) {
+        if ((((uint)slot) >= MaxSlots) || (m_pickerThreshold <= FixedQ4816.Zero) ||
+            (m_slots[slot] is not { State: ParticipantState.Pending } participant)) {
+            return;
+        }
+        participant.PickerSeenThisFrame = true;
 
-        var wasPast = (FixedQ4816.Abs(value: participant.PendingPrevStickX) >= m_pickerThreshold);
-        var isPast = (FixedQ4816.Abs(value: stickX) >= m_pickerThreshold);
+        var wasPast = (FixedQ4816.Abs(value: participant.PreviousPickerValue) >= m_pickerThreshold);
+        var isPast = (FixedQ4816.Abs(value: value) >= m_pickerThreshold);
 
         if (
             isPast &&
@@ -661,13 +666,13 @@ public sealed partial class PlayerRoster : IInputSlotResolver, IPrincipalResolve
         ) {
             CycleCandidate(
                 slot: slot,
-                direction: ((stickX < FixedQ4816.Zero)
+                direction: ((value < FixedQ4816.Zero)
                 ? -1
                 : 1)
             );
         }
 
-        participant.PendingPrevStickX = stickX;
+        participant.PreviousPickerValue = value;
     }
     private WorldIdentity? PreferredCandidateFor(int slot) {
         foreach (var device in m_deviceOrder) {
@@ -689,126 +694,29 @@ public sealed partial class PlayerRoster : IInputSlotResolver, IPrincipalResolve
 
         return null;
     }
-    // Resolve the participant a device drives, joining it per the roster rules if unmapped: the first device of ITS
-    // OWN kind seats with player 1 (attaching to an already-active player is not a join, so no profile choice is
-    // owed; a deviceless slot 0 is claimed the same way); otherwise the next free slot as a pending player. A full
-    // roster returns null. Tracks first-seen order for the token vocabulary.
+    // Direct roster gestures and snapshot routing use the same seat proposal.
     private Participant? ResolveDeviceSlot(InputDeviceId device) {
-        // A mapped device is already in the first-seen order, so skip the List.Contains scan for it: register
-        // first-seen order only on the unmapped branches below.
-        if (m_deviceToSlot.TryGetValue(
-            key: device,
-            value: out var mapped
-        )) {
+        if (m_deviceToSlot.TryGetValue(device, out var mapped)) {
             return m_slots[mapped];
         }
-
-        if (m_refusedDevices.Contains(item: device)) {
+        if (m_refusedDevices.Contains(device)) {
             return null;
         }
 
         TrackDeviceOrder(device: device);
-
-        if (m_localSeats == 0) {
-            m_refusedDevices.Add(item: device);
-            WorldClientDiagnostics.Report(channel: "player.join", text: $"refused: device {device} — the world declares 0 local seats (population.localSeats); nothing to seat");
-
+        var preferred = m_devicePreselections[device];
+        var slot = AutomaticSlot(device, preferred);
+        if (slot < 0) {
+            if (m_playerDefaults.DeviceSeating != WorldDeviceSeating.Explicit) {
+                m_refusedDevices.Add(device);
+            }
             return null;
         }
-
-        if (
-            (m_devicePreselections[device] is { Kind: DevicePreselectionKind.Preferred, Profile: { } preferred }) &&
-            (FirstFreeUnclaimedSlot() is var preferredSlot) &&
-            (preferredSlot >= 0)
-        ) {
-            if (JoinPendingCandidate(
-                slot: preferredSlot,
-                origin: ParticipantOrigin.Device,
-                actingPrincipal: SelfProvisioned(slot: preferredSlot),
-                candidate: preferred
-            ) != JoinResult.Ok) {
-                return null;
-            }
-
-            MapDevice(
-                device: device,
-                slot: preferredSlot
-            );
-
-            return m_slots[preferredSlot];
-        }
-
-        // Slot 0 gets the SAME TryClaimSlot exclusion the loop below applies to 1..3 — see ResolveSlot's matching
-        // guard. excludeKind generalizes "alongside the keyboard" to every kind alike: a keyboard, a mouse, and a
-        // gamepad each seat here on their OWN first touch, as long as slot 0 has none of their own kind yet.
-        if (
-            (m_slotPrincipal[0] is null) &&
-            (m_slots[0] is { State: ParticipantState.Active }) &&
-            (CountDevices(
-            matchKind: DeviceKindOf(device: device),
-            slot: 0
-        ) == 0)
-        ) {
-            // Device mapping is not render state, so seating the first device of a kind with player 1 does not
-            // bump the revision.
-            MapDevice(
-                device: device,
-                slot: 0
-            );
-
-            return m_slots[0];
-        }
-
-        if (
-            (m_slotPrincipal[0] is null) &&
-            (CountDevices(slot: 0) == 0)
-        ) {
-            MapDevice(
-                device: device,
-                slot: 0
-            );
-
-            return m_slots[0];
-        }
-
-        // Claim an already-active, deviceless local-human seat before creating a pending participant. This is the
-        // mutating twin of ResolveSlot's proposal and preserves the deterministic p1..p4 arrival order. A slot
-        // TryClaimSlot has claimed is excluded — see ResolveSlot's matching guard.
-        for (var existing = 1; (existing < m_localSeats); existing++) {
-            if (
-                (m_slotPrincipal[existing] is null) &&
-                (m_slots[existing] is not null) &&
-                (CountDevices(slot: existing) == 0)
-            ) {
-                MapDevice(
-                    device: device,
-                    slot: existing
-                );
-
-                return m_slots[existing];
-            }
-        }
-
-        // A fresh, wholly unmapped device claiming the next free slot is the canonical self-provisioning case: it
-        // becomes the very slot it is filling, explicitly (SelfProvisioned — never an omitted default).
-        var (result, slot) = JoinPendingNextFree(
-            actingPrincipal: SelfProvisioned,
-            origin: ParticipantOrigin.Device
-        );
-
-        if (result != JoinResult.Ok) {
-            // A refusal is a fact about THIS world's seat count, not about this report: remember it so the next
-            // report does not re-ask the server and re-print the same refusal.
-            m_refusedDevices.Add(item: device);
-
+        if ((m_slots[slot] is null) &&
+            (JoinPendingCandidate(slot, ParticipantOrigin.Device, SelfProvisioned(slot), preferred.Profile) != JoinResult.Ok)) {
             return null;
         }
-
-        MapDevice(
-            device: device,
-            slot: slot
-        );
-
+        MapDevice(device: device, slot: slot);
         return m_slots[slot];
     }
     // Removes whatever device is currently mapped to `slot` in m_deviceToSlot, if any — safe to call unconditionally
@@ -829,24 +737,6 @@ public sealed partial class PlayerRoster : IInputSlotResolver, IPrincipalResolve
 
         if (stale is { } device) {
             _ = m_deviceToSlot.Remove(key: device);
-        }
-    }
-    private void RouteMove(int slot, Participant participant, FixedVector2 value, SeatMoveBehavior behavior) {
-
-        // Always stash the sample so player.sticks reads truthfully even for a pending pad — a script most wants to
-        // observe the new pad exactly when it is still choosing a profile. Submission is gated on Active, so a pending
-        // player never MOVES from this sample; its move stick doubles as the profile picker below.
-        participant.Seat.SetAnalogMove(
-            behavior: behavior,
-            move: value
-        );
-
-        if (participant.State == ParticipantState.Pending) {
-            PendingPicker(
-                participant: participant,
-                slot: slot,
-                stickX: value.X
-            );
         }
     }
     /// <summary>The self-provisioning acting principal for a device/boot-origin roster op on <paramref name="slot"/>:
@@ -1075,7 +965,7 @@ public sealed partial class PlayerRoster : IInputSlotResolver, IPrincipalResolve
         return outcome;
     }
     /// <summary>The render body color for the slot: an active player's full profile color, a pending player's
-    /// candidate color lerped halfway to gray, or gray for an empty slot.</summary>
+    /// candidate color blended toward the authored picker color, or the picker color for an empty slot.</summary>
     /// <param name="slot">The slot index (0-based).</param>
     public Vector3 BodyColor(int slot) {
         if (m_slots[slot] is not { } participant) {
@@ -1094,7 +984,7 @@ public sealed partial class PlayerRoster : IInputSlotResolver, IPrincipalResolve
         );
     }
     /// <summary>Wipes every joined seat's tick-local analog staging and resets a pending player's picker edge state
-    /// when its stick went untouched this tick. The snapshot router re-dispatches carried analog values next tick.</summary>
+    /// when its selection axis went untouched this tick. The snapshot router re-dispatches carried analog values next tick.</summary>
     public void ClearAnalog() {
         for (var slot = 0; (slot < MaxSlots); slot++) {
             if (m_slots[slot] is not { } participant) {
@@ -1103,11 +993,11 @@ public sealed partial class PlayerRoster : IInputSlotResolver, IPrincipalResolve
 
             participant.Seat.ClearAnalog();
 
-            if (!participant.StickSeenThisFrame) {
-                participant.PendingPrevStickX = FixedQ4816.Zero;
+            if (!participant.PickerSeenThisFrame) {
+                participant.PreviousPickerValue = FixedQ4816.Zero;
             }
 
-            participant.StickSeenThisFrame = false;
+            participant.PickerSeenThisFrame = false;
         }
     }
     /// <summary>Commits a probed slot as a local device-routing annotation, called from <c>InputRouter.Collect</c>
@@ -1163,7 +1053,7 @@ public sealed partial class PlayerRoster : IInputSlotResolver, IPrincipalResolve
                 return (Outcome: ConfirmOutcome.Ignored, Slot: -1);
             }
 
-            // A first press that SEATED the device with an already-active player (the share-player-1 default) owes no
+            // A first press that SEATED the device with an already-active player (the authored sharing policy) owes no
             // profile choice — report Seated, not a pending Joined, so the echo is truthful.
             return ((joined.State == ParticipantState.Active)
                 ? (Outcome: ConfirmOutcome.Seated, Slot: m_deviceToSlot[device])
@@ -1707,64 +1597,49 @@ public sealed partial class PlayerRoster : IInputSlotResolver, IPrincipalResolve
             return mapped;
         }
 
-        // A usable preferred profile needs a pending seat of its own; attaching the device to an unrelated active
-        // participant would discard the hint before the picker can show it. The seat remains only a viewport: this
-        // chooses the lowest available seat and carries the profile separately.
-        if (
-            (EvaluatePreselection(device: device) is { Kind: DevicePreselectionKind.Preferred }) &&
-            (FirstFreeUnclaimedSlot() is var preferredSlot) &&
-            (preferredSlot >= 0)
-        ) {
-            return preferredSlot;
+        return AutomaticSlot(device, EvaluatePreselection(device));
+    }
+
+    /// <summary>Returns the committed seat mapping without offering an unassigned device a slot.</summary>
+    public int MappedSlot(InputDeviceId device) => m_deviceToSlot.GetValueOrDefault(device, -1);
+
+    private int AutomaticSlot(InputDeviceId device, DevicePreselection preferred) {
+        var policy = m_playerDefaults.DeviceSeating;
+        if ((m_localSeats == 0) || (policy == WorldDeviceSeating.Explicit)) {
+            return -1;
         }
 
-        // Probe the seating policy without mutating routing or simulation state. InputRouter commits this proposal
-        // only after it finds a binding on an active command map. Slot 0 gets the SAME TryClaimSlot exclusion as
-        // 1..3 below: a claimed slot 0 (e.g. a replay device claiming a seat) must never be silently offered to an
-        // ordinary arriving device. excludeKind generalizes the couch-sharing rule to every kind alike — a
-        // keyboard, a mouse, and a gamepad each probe here on their OWN first touch.
-        if (
-            (m_slotPrincipal[0] is null) &&
-            (m_slots[0] is { State: ParticipantState.Active }) &&
-            (CountDevices(
-            matchKind: DeviceKindOf(device: device),
-            slot: 0
-        ) == 0)
-        ) {
-            return 0;
+        // A preferred profile needs an empty slot of its own to present its candidate.
+        if ((preferred.Kind == DevicePreselectionKind.Preferred) && (FirstFreeUnclaimedSlot() is var free) && (free >= 0)) {
+            return free;
         }
 
-        if (
-            (m_slotPrincipal[0] is null) &&
-            (CountDevices(slot: 0) == 0)
-        ) {
-            return 0;
+        var kind = DeviceKindOf(device: device);
+        if (policy == WorldDeviceSeating.SharedFirstSeat) {
+            if ((m_slotPrincipal[0] is null) && (m_slots[0] is { State: ParticipantState.Active }) &&
+                (CountDevices(matchKind: kind, slot: 0) == 0)) {
+                return 0;
+            }
+        } else if (kind is InputDeviceKind.Keyboard or InputDeviceKind.Mouse) {
+            var partner = kind == InputDeviceKind.Keyboard ? InputDeviceKind.Mouse : InputDeviceKind.Keyboard;
+            for (var slot = 0; slot < m_localSeats; slot++) {
+                if ((m_slotPrincipal[slot] is null) && (CountDevices(matchKind: kind, slot: slot) == 0) &&
+                    (CountDevices(matchKind: partner, slot: slot) != 0) &&
+                    (CountDevices(matchKind: InputDeviceKind.Gamepad, slot: slot) == 0)) {
+                    return slot;
+                }
+            }
         }
 
-        // The built-in census may have already created players 2..4 as active, deviceless local-human seats. Prefer
-        // claiming those existing seats in slot order before proposing a new participant, so four arriving devices
-        // map to p1..p4 without requiring a roster verb or replacing the avatars already visible in split screen. A
-        // slot TryClaimSlot has claimed is excluded from this ordinary device-arrival policy regardless: an ordinary
-        // device plugging in later must never be silently offered the same slot.
-        for (var slot = 1; (slot < m_localSeats); slot++) {
-            if (
-                (m_slotPrincipal[slot] is null) &&
-                (m_slots[slot] is not null) &&
-                (CountDevices(slot: slot) == 0)
-            ) {
+        for (var slot = 0; slot < m_localSeats; slot++) {
+            if ((m_slotPrincipal[slot] is null) && (m_slots[slot] is not null) && (CountDevices(slot: slot) == 0)) {
                 return slot;
             }
         }
 
-        for (var slot = 1; (slot < m_localSeats); slot++) {
-            // A prior source signal in this same collection pass may have reserved an otherwise-empty lane through
-            // CommitSlot before its simulation-routed join reaches the roster. Treat that device-map reservation as
-            // occupancy so two first-seen devices cannot probe and commit the same slot in one tick.
-            if (
-                (m_slotPrincipal[slot] is null) &&
-                (m_slots[slot] is null) &&
-                (CountDevices(slot: slot) == 0)
-            ) {
+        // A reservation made by a prior signal in this collection pass also occupies the slot.
+        for (var slot = 0; slot < m_localSeats; slot++) {
+            if ((m_slotPrincipal[slot] is null) && (CountDevices(slot: slot) == 0)) {
                 return slot;
             }
         }
@@ -1837,14 +1712,7 @@ public sealed partial class PlayerRoster : IInputSlotResolver, IPrincipalResolve
             return;
         }
 
-        var participant = m_slots[slot]!;
-
-        RouteMove(
-            behavior: behavior,
-            participant: participant,
-            slot: slot,
-            value: value
-        );
+        m_slots[slot]!.Seat.SetAnalogMove(move: value, behavior: behavior);
     }
     /// <summary>The seat controller in the slot (0-based), or <see langword="null"/> if the slot is empty or out of
     /// range. The seat's authoritative body lives on the server.</summary>
@@ -2171,9 +2039,9 @@ public sealed partial class PlayerRoster : IInputSlotResolver, IPrincipalResolve
     // picker fields flip in place.
     private sealed class Participant {
         public required ParticipantOrigin Origin { get; init; }
-        public FixedQ4816 PendingPrevStickX { get; set; }
+        public FixedQ4816 PreviousPickerValue { get; set; }
         public required SeatController Seat { get; init; }
         public ParticipantState State { get; set; }
-        public bool StickSeenThisFrame { get; set; }
+        public bool PickerSeenThisFrame { get; set; }
     }
 }

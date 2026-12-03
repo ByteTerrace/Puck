@@ -83,8 +83,8 @@ public static partial class WorldSessionLevers {
     public const string TargetHertz = "target";
     /// <summary>Temporal reconstruction of the world's own views (<c>world.temporal</c>).</summary>
     public const string Temporal = "temporal";
-    /// <summary>The presentation-only cel-shading choice (<c>world.toon</c>).</summary>
-    public const string Toon = "toon";
+    /// <summary>The presentation-only cel-shading choice (<c>world.styled</c>).</summary>
+    public const string Styled = "styled";
     /// <summary>The authored shading measurement path.</summary>
     public const string ShadePrograms = "shadePrograms";
     /// <summary>The world's default shading program override.</summary>
@@ -232,7 +232,7 @@ public static partial class WorldSessionLevers {
             name: Temporal,
             setter: lever => settings.Temporal = Flag(lever: lever)
         );
-        sink.Register(name: Toon, setter: lever => settings.Toon = Flag(lever: lever));
+        sink.Register(name: Styled, setter: lever => settings.Styled = Flag(lever: lever));
         sink.Register(name: ShadePrograms, setter: lever => settings.ShadePrograms = Flag(lever: lever));
         sink.Register(name: ShadeDefault, setter: lever => settings.SetShadeDefault(lever.View));
         sink.Register(name: Bloom, setter: lever => settings.BloomOverride = ((lever.A < 0) ? null : Flag(lever: lever)));

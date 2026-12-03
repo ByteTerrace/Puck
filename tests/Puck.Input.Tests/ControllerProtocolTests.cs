@@ -485,22 +485,12 @@ public sealed class ControllerProtocolTests {
         Assert.Equal(expected: [0x00, 0x01, 0x40, 0x40,], actual: hid.Writes[4][2..6]);
     }
     [Fact]
-    public async Task Switch_reads_its_stick_deadzone_from_flash_and_keeps_usb_alive_when_reports_stop() {
+    public async Task Switch_passes_small_calibrated_deflections_and_keeps_usb_alive_when_reports_stop() {
         var cancellationToken = TestContext.Current.CancellationToken;
-        static byte[] Reply(byte[] request) {
-            var reply = SwitchSubcommandReply(request: request);
-
-            if ((request[10] == 0x10) && (BinaryPrimitives.ReadUInt32LittleEndian(source: request.AsSpan(start: 11)) is 0x6086U or 0x6098U)) {
-                reply.AsSpan(start: 20).Clear();
-                reply[(20 + 3)] = 0xB4;   // deadzone 180 counts, against the nominal 1800-count travel
-            }
-
-            return reply;
-        }
         using var hid = new TestHidDevice {
             Responder = request => request[0] switch {
                 0x80 => [[0x81, request[1],]],
-                0x01 => [Reply(request: request)],
+                0x01 => [SwitchSubcommandReply(request: request)],
                 _ => null,
             },
         };
@@ -509,16 +499,15 @@ public sealed class ControllerProtocolTests {
 
         await parser.InitializeAsync(playerIndex: 0, cancellationToken: cancellationToken);
 
-        // Left stick x at 2048 + 198 (0.11 of the nominal travel), y centred at 2048: past the pad's 0.1 deadzone but
-        // inside the 0.12 default, so only the deadzone read from flash lets it through.
+        // Left stick x at 2048 + 36, y centered at 2048. Physical capture keeps the 0.02 deflection.
         full[0] = 0x30;
-        full[6] = 0xC6;
+        full[6] = 0x24;
         full[7] = 0x08;
         full[8] = 0x80;
         BinaryPrimitives.WriteInt16LittleEndian(destination: full.AsSpan(start: 13), value: 4096);
 
         Assert.True(condition: parser.TryParse(report: full, state: out var state));
-        Assert.True(condition: (state.LeftStick.X > 0f));
+        Assert.InRange(state.LeftStick.X, 0.019f, 0.021f);
 
         var writes = hid.Writes.Count;
 

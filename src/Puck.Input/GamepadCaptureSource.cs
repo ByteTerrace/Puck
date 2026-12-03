@@ -198,6 +198,8 @@ public sealed class GamepadCaptureSource {
 
         return true;
     }
+    private readonly Func<InputDeviceId, bool, Vector2, Vector2>? m_shapeStick;
+
     private void EmitSignals(in GamepadDrain drain, ulong frameTick) {
         var deviceId = drain.DeviceId;
         var latest = drain.Latest;
@@ -242,14 +244,14 @@ public sealed class GamepadCaptureSource {
             deviceId: deviceId,
             source: InputSources.Gamepad.LeftStick,
             tick: latestTick,
-            value: latest.LeftStick,
+            value: m_shapeStick?.Invoke(deviceId, false, latest.LeftStick) ?? latest.LeftStick,
             wasActive: analogLatch.LeftStick
         );
         analogLatch.RightStick = EmitStick(
             deviceId: deviceId,
             source: InputSources.Gamepad.RightStick,
             tick: latestTick,
-            value: latest.RightStick,
+            value: m_shapeStick?.Invoke(deviceId, true, latest.RightStick) ?? latest.RightStick,
             wasActive: analogLatch.RightStick
         );
 
@@ -417,13 +419,15 @@ public sealed class GamepadCaptureSource {
     /// <param name="router">The router each device's signals are captured into.</param>
     /// <param name="clock">The capture clock that stamps each signal's <see cref="InputSignal.CaptureTick"/>.</param>
     /// <param name="isActiveFor">An optional predicate that selects devices whose signals should be captured.</param>
+    /// <param name="shapeStick">An optional transform receiving device id, right-stick flag and calibrated value.</param>
     /// <exception cref="ArgumentNullException">Any argument is <see langword="null"/>.</exception>
-    public GamepadCaptureSource(InputRouter router, IInputClock clock, Func<InputDeviceId, bool>? isActiveFor = null) {
+    public GamepadCaptureSource(InputRouter router, IInputClock clock, Func<InputDeviceId, bool>? isActiveFor = null, Func<InputDeviceId, bool, Vector2, Vector2>? shapeStick = null) {
         ArgumentNullException.ThrowIfNull(clock);
         ArgumentNullException.ThrowIfNull(router);
 
         m_clock = clock;
         m_isActiveFor = (isActiveFor ?? (static _ => true));
         m_router = router;
+        m_shapeStick = shapeStick;
     }
 }

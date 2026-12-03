@@ -15,6 +15,7 @@ import "pad-kit"
 import "contexts/on-foot"
 import "contexts/piloting"
 import "contexts/tabletop"
+import "contexts/terminal-console"
 
 // Export the label and icon rows so a world's wheel refinement can read them.
 exports {
@@ -463,3 +464,10 @@ commands [
   { name: "controls.bar.compact", help: "Uses compact plates for this seat.", lines ["player.binding-bar scale 0.72"] }
   { name: "controls.bar.full", help: "Uses full size plates for this seat.", lines ["player.binding-bar scale 1"] }
 ]
+
+seatDefaults {
+  deviceSeating: SharedFirstSeat
+  pickerThreshold: 0.6
+  leftStick { deadzone: 0.12 }
+  controllerColors ["#000040", "#400000", "#004000", "#200020"]
+}

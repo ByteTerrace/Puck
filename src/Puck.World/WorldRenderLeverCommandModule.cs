@@ -45,7 +45,7 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
     private static readonly CommandForms WorldTemporalForms = CommandForms.Of(verb: "world.temporal", "[on|off]");
     private static readonly CommandForms WorldSkyQualityForms = CommandForms.Of(verb: "world.sky-quality", "[low|medium|high]");
     private static readonly CommandForms WorldQualityForms = CommandForms.Of(verb: "world.quality", $"[{string.Join(separator: "|", values: QualityTiers.Names)}|next]");
-    private static readonly CommandForms WorldToonForms = CommandForms.Of(verb: "world.toon", "[on|off|toggle]");
+    private static readonly CommandForms WorldStyledForms = CommandForms.Of(verb: "world.styled", "[on|off|toggle]");
     private static readonly CommandForms WorldShadeForms = CommandForms.Of(verb: "world.shade", "[programs|layers]", "default <program|document>");
     private static readonly CommandForms WorldIndirectForms = CommandForms.Of(verb: "world.indirect", "[off|medium|high]");
     private static readonly CommandForms WorldExposureForms = CommandForms.Of(verb: "world.exposure", "[pin [<ev100>|off]]");
@@ -550,17 +550,17 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
         yield return CommandDefinition.WithWireArgs(
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Bindable,
-            name: "world.toon",
-            description: $"Cel shading, live: {WorldToonForms.Spelling}. No argument echoes the mode. Off suppresses every cel style, a material's own and each world's default (render.toon) alike: every styled material shades continuously, without its program and its ink, so one view compares continuous against cel. On shows every style as authored (the standard's styles.puck authors celStyle and celMaterial). Screens, portals and sky are never posterised. Presentation only, under the render grant.",
-            forms: WorldToonForms,
+            name: "world.styled",
+            description: $"Material styling, live: {WorldStyledForms.Spelling}. No argument echoes the mode. Off suppresses authored styles, including each world's render.styled default. On restores the authored styles. Presentation only, under the render grant.",
+            forms: WorldStyledForms,
             handler: (context, args) => {
-                CommandResult Echo() => new(Output: $"[world.toon: {(settings.Toon ? "on" : "off")}]");
+                CommandResult Echo() => new(Output: $"[world.styled: {(settings.Styled ? "on" : "off")}]");
                 if (args.Count == 0) { return Echo(); }
-                if (args.Count != 1) { return WorldToonForms.Refuse(); }
-                var on = (args.Is(index: 0, value: "toggle") ? !settings.Toon : ParseOnOff(token: args[0]));
+                if (args.Count != 1) { return WorldStyledForms.Refuse(); }
+                var on = (args.Is(index: 0, value: "toggle") ? !settings.Styled : ParseOnOff(token: args[0]));
 
-                if (on is not { } resolved) { return WorldToonForms.Refuse(); }
-                return SubmitLever(link: link, principal: context.Principal, name: WorldSessionLevers.Toon,
+                if (on is not { } resolved) { return WorldStyledForms.Refuse(); }
+                return SubmitLever(link: link, principal: context.Principal, name: WorldSessionLevers.Styled,
                     a: (resolved ? 1d : 0d), formatEcho: Echo);
             }
         );

@@ -1,5 +1,6 @@
 using System.Numerics;
 using Puck.Assets.Documents;
+using Puck.Commands;
 using System.Text.Json;
 using Puck.World.Authoring;
 using Puck.Maths;
@@ -1024,6 +1025,20 @@ public static partial class WorldDefinitionValidator {
         if (required && (((voice.PatchId is null) && (voice.SampleSet is null)) || (voice.CadenceTicks is null))) {
             errors.Add(item: $"{path} requires patchId or sampleSet, and cadenceTicks.");
         }
+        if (voice.Sounds is { } sounds) {
+            if (sounds.Any(row => row is null || row.Slots is < 1 or > 240 ||
+                row.FirstHz is < 0 or > 7000 || row.SecondHz is < 0 or > 7000 || row.OnsetHz is < 0 or > 7000 ||
+                (row.Rest && (row.FirstHz != 0 || row.SecondHz != 0 || row.OnsetHz != 0)) ||
+                (voice.SampleSet is not null && (row.FirstHz != 0 || row.SecondHz != 0 || row.OnsetHz != 0)))) {
+                errors.Add(item: $"{path}.sounds needs slots in [1, 240] and frequencies in [0, 7000] on voiced synth groups only.");
+            } else {
+                try {
+                    _ = new Puck.Abstractions.Text.RuneGroupMap<WorldSpeechSound>(sounds.Select(static row => (row.Characters, row)));
+                } catch (ArgumentException error) {
+                    errors.Add(item: $"{path}.sounds: {error.Message}");
+                }
+            }
+        }
         if ((voice.Hash is not null) && (voice.SampleSet is null)) {
             errors.Add(item: $"{path}.hash requires sampleSet.");
         }
@@ -1316,6 +1331,22 @@ public static partial class WorldDefinitionValidator {
             path: "seatDefaults.seatCameraFeel",
             errors: errors
         );
+
+        foreach (var (field, response) in new[] { ("leftStick", defaults.LeftStick), ("rightStick", defaults.RightStick) }) {
+            if (response is { } stick &&
+                (!float.IsFinite(stick.Deadzone) || (stick.Deadzone is < 0f or >= 1f) ||
+                !float.IsFinite(stick.Exponent) || (stick.Exponent <= 0f))) {
+                errors.Add(item: $"seatDefaults.{field} needs deadzone in [0, 1) and a positive finite exponent.");
+            }
+        }
+        if (defaults.ConsoleToggle is { } toggle &&
+            (string.IsNullOrWhiteSpace(toggle) || (InputSourceVocabularyHook.IsKnownSourceId?.Invoke(toggle) == false))) {
+            errors.Add(item: $"seatDefaults.consoleToggle names unknown input source '{toggle}'.");
+        }
+        if (defaults.ControllerColors is { } colors &&
+            ((colors.Count > WorldBodiesLimits.LocalSeatCount) || colors.Any(static color => !IsHexColor(value: color)))) {
+            errors.Add(item: "seatDefaults.controllerColors may name one #RRGGBB color per local seat.");
+        }
 
         ValidateIdentitySeeds(
             errors: errors,

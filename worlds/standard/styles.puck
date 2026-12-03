@@ -7,11 +7,11 @@
 //
 // `celHatched` is the same with the ink's strokes in the shade, for the rows a place wants hatched, and `celPaint` the
 // band alone, for a row a painter would leave unlined (a cliff, a glacier). Each marks its row styled, which is all the
-// engine keeps of a style: the live `world.toon off` shades every styled row continuously and uninked.
+// engine keeps of a style: the live `world.styled off` shades every styled row continuously and uninked.
 //
-// `celLook` is `celMaterial` as a case of a palette row's `toonSelect`, which swaps a slot's look live by a state
+// `celLook` is `celMaterial` as a case of a palette row's `styleSelect`, which swaps a slot's look live by a state
 // cell; `plainLook` is the continuous case. A world that wants every material styled names the program as its
-// `render.shade` and turns its `render.toon` on.
+// `render.shade` and turns its `render.styled` on.
 //
 // `celStyle` bands each light's cosine and multiplies the shadow after the band, so the cascades' soft penumbra and its
 // colour survive under the band's edge; `celHardStyle` bands the cosine and the shadow together (`combined`), the
@@ -25,7 +25,7 @@ import "ink"
 // The row's own program, if it has one, runs first and cel lights what it wrote: a weathered or terrain row keeps its
 // surface under the band.
 function celPaint(base, style) = base with {
-  toon: styledMark
+  styled: styledMark
   shade [base.shade, cel(
       style.threshold,
       style.softness,
@@ -72,4 +72,4 @@ let celHardStyle = {
 }
 
 let continuousStyle = { enabled: false }
-let plainLook = { toon: continuousStyle }
+let plainLook = { styled: continuousStyle }

@@ -212,7 +212,7 @@ public static class SdfEncodingProbe {
                     ],
                     EmissiveLane: ((int)v[80]),
                     Glass: new SdfGlass(Depth: v[81], Ior: v[82], Scatter: new Vector3(x: v[119], y: v[120], z: v[121]), Scattering: v[122], ContactReach: v[123], ContactCoverage: v[124], ShadowDensity: v[125], CastsColor: v[126]),
-                    Toon: new SdfToon { Enabled = true },
+                    Styled: new SdfShadeStyle { Enabled = true },
                     Flow: new SdfFlow(
                         Velocity: new Vector3(x: v[103], y: v[104], z: v[105]),
                         Scale: v[106],

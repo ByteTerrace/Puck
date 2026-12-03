@@ -1,10 +1,9 @@
 using Puck.Commands;
-using Puck.Input;
 
 namespace Puck.Launcher;
 
 /// <summary>The terminal-owned physical command plane, independent of any game's active binding page.</summary>
-public sealed class TerminalInputBindings : IAlwaysActiveInputBindings {
+public sealed class TerminalInputBindings(Func<int, string?> sourceForSeat) : IAlwaysActiveInputBindings {
     private static readonly CommandBinding[] ConsoleBindings = [new(
             Command: TerminalCommandNames.Console,
             ActivateOn: CommandPhase.Started
@@ -12,7 +11,7 @@ public sealed class TerminalInputBindings : IAlwaysActiveInputBindings {
 
     /// <inheritdoc/>
     public IReadOnlyList<CommandBinding>? Resolve(int slot, string source) =>
-        ((source == InputSources.Keyboard.Backtick)
+        ((string.Equals(source, sourceForSeat(slot), StringComparison.OrdinalIgnoreCase))
             ? ConsoleBindings
             : null
         );

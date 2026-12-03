@@ -267,7 +267,7 @@ carries no verdict. Read the scene from the world before judging any pixel:
    once, by partners and by the lead who routed it.
 3. The authored intent: the placement's `.puck` source and its comments, and
    the state that drives it (`world.state`, the day: `world.state day`).
-4. The view's treatment: `world.toon`, `world.exposure`, `world.lighting`.
+4. The view's treatment: `world.styled`, `world.exposure`, `world.lighting`.
 5. Only then judge the capture (`puck_capture_frame`, settled at a held sun for
    a comparison) against the reference panel, heading by heading, and write
    the verdict with the picks that support it.

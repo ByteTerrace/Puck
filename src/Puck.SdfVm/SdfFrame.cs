@@ -654,10 +654,10 @@ public sealed record SdfFrame(
         get => m_settings.Tone;
         init => m_settings = (m_settings with { Tone = value });
     }
-    /// <inheritdoc cref="SdfFrameSettings.Toon"/>
-    public SdfToon Toon {
-        get => m_settings.Toon;
-        init => m_settings = (m_settings with { Toon = value });
+    /// <inheritdoc cref="SdfFrameSettings.Styled"/>
+    public SdfShadeStyle Styled {
+        get => m_settings.Styled;
+        init => m_settings = (m_settings with { Styled = value });
     }
     /// <inheritdoc cref="SdfFrameSettings.ShadePrograms"/>
     public bool ShadePrograms {

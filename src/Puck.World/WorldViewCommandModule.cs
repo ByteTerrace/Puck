@@ -300,7 +300,7 @@ internal sealed partial class WorldViewCommandModule(IServerLink link, WorldView
                     var ordinal = ((int)MathF.Round(x: context.Value.AsAxis1D));
 
                     return (ordinal switch {
-                        -1 => Cycle(context: context, name: composer.ToggleViewportIsolation(), token: "toggle"),
+                        -1 => Cycle(context: context, name: composer.NextAuthoredLayoutName(), token: "toggle"),
                         -2 => Cycle(context: context, name: composer.NextAuthoredLayoutName(), token: "next"),
                         >= 1 => ((composer.AuthoredLayoutName(ordinal: ordinal) is { } layoutName)
                             ? Submit(context: context, composition: new WorldComposition.SetActiveLayout(Name: layoutName))
@@ -311,7 +311,7 @@ internal sealed partial class WorldViewCommandModule(IServerLink link, WorldView
                 if ((args.Count == 1) && string.Equals(a: args[0].ToString(), b: "toggle", comparisonType: StringComparison.OrdinalIgnoreCase)) {
                     return Cycle(
                         context: context,
-                        name: composer.ToggleViewportIsolation(),
+                        name: composer.NextAuthoredLayoutName(),
                         token: "toggle"
                     );
                 }
@@ -333,7 +333,7 @@ internal sealed partial class WorldViewCommandModule(IServerLink link, WorldView
 
                 if (string.Equals(a: target, b: "layout", comparisonType: StringComparison.OrdinalIgnoreCase)) {
                     if (string.Equals(a: token, b: "toggle", comparisonType: StringComparison.OrdinalIgnoreCase)) {
-                        return Cycle(context: context, name: composer.ToggleViewportIsolation(), token: "toggle");
+                        return Cycle(context: context, name: composer.NextAuthoredLayoutName(), token: "toggle");
                     }
                     if (string.Equals(a: token, b: "next", comparisonType: StringComparison.OrdinalIgnoreCase)) {
                         return Cycle(context: context, name: composer.NextAuthoredLayoutName(), token: "next");

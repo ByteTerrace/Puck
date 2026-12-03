@@ -204,8 +204,8 @@ public sealed record WorldRenderLane(
 /// <param name="SkyFieldScale">The boot sky field grid fraction, one or one half, independent of view render scale.</param>
 /// <param name="Exposure">The camera exposure each view maps the luminance it shades to the display by, before the
 /// tone curve. Absent applies a gain of one.</param>
-/// <param name="Toon">The world's default cel style (<see cref="ToonStyleDocument"/>), which every material that authors
-/// no style of its own takes: its ink, and the styled mark the live <c>world.toon off</c> suppresses with the
+/// <param name="Styled">The world's default shade style (<see cref="ShadeStyleDocument"/>), which every material that authors
+/// no style of its own takes: its ink, and the styled mark the live <c>world.styled off</c> suppresses with the
 /// <see cref="Shade"/> default it inks. On unless it says <c>enabled: false</c>; absent is off.</param>
 /// <param name="Bloom">Optional camera scatter. Absent is off.</param>
 /// <param name="ShadowCoverage">How far the key light's shadow cascades reach (<see cref="WorldRenderShadowCoverage"/>).
@@ -271,7 +271,7 @@ public sealed record WorldRenderDefaults(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderIndirect? Indirect = null,
     float SkyFieldScale = 1f,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderExposure? Exposure = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ToonStyleDocument? Toon = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ShadeStyleDocument? Styled = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Puck.Hosting.CameraBloom? Bloom = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderShadowCoverage? ShadowCoverage = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldRenderLane>? Lanes = null,

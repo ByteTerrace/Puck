@@ -165,7 +165,14 @@ public sealed record WorldThemeWheelStyle(float RingAlpha, float ActiveRingAlpha
 /// <param name="IconSize">The status square's side, px.</param>
 /// <param name="RailWidth">The status rail's width, px.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record WorldThemeToastStyle(float MinHeight, float IconSize, float RailWidth);
+public sealed record WorldThemeToastStyle(
+    float MinHeight,
+    float IconSize,
+    float RailWidth,
+    uint HoldMs = 0,
+    [property: DocumentText("a toast success badge")] string? OkLabel = null,
+    [property: DocumentText("a toast error badge")] string? ErrorLabel = null
+);
 /// <summary>The authored HUD panels' own chrome.</summary>
 /// <param name="TrackAlpha">A gauge track's opacity.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]

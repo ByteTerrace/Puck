@@ -476,7 +476,7 @@ public sealed partial record WorldDefinition(
     [JsonIgnore]
     public IReadOnlyList<WorldCamera> Cameras => (CamerasRaw ?? []);
     /// <summary>Gets the world's channel table — ABSENT resolves to none. The engine declares no channel of its own:
-    /// a world AUTHORS its movement set (the island does) or
+    /// a world AUTHORS its movement set or
     /// inherits its basis's. A binding or kit naming a channel the composed document does not declare
     /// refuses by name.</summary>
     [JsonIgnore]
@@ -548,7 +548,7 @@ public sealed partial record WorldDefinition(
     [JsonIgnore]
     public WorldGravity Gravity => (GravityRaw ?? WorldGravity.Default);
     /// <summary>Gets the host-section defaults — ABSENT resolves to <see cref="WorldHostDefaults.Absent"/> (no
-    /// presentation); a world authors its windowed boot (the island does) or inherits its basis's.</summary>
+    /// presentation); a world authors its windowed boot or inherits its basis's.</summary>
     [JsonIgnore]
     public WorldHostDefaults Host => (HostRaw ?? WorldHostDefaults.Absent);
     /// <summary>Gets the <c>hud</c> section — ABSENT resolves to <see cref="WorldHudSection.Absent"/> (disabled, no
@@ -686,8 +686,7 @@ public sealed partial record WorldDefinition(
     [JsonIgnore]
     public IReadOnlyList<WorldProbe> Probes => (ProbesRaw ?? []);
     /// <summary>Gets the render-lever boot defaults and quality-preset table — ABSENT resolves to
-    /// <see cref="WorldRenderDefaults.Absent"/> (inert levers, no presets); the shipped presets are authored in
-    /// <c>quality.puck</c>, which the Moth basis imports.</summary>
+    /// <see cref="WorldRenderDefaults.Absent"/> (inert levers, no presets); quality presets come from the authored document.</summary>
     [JsonIgnore]
     public WorldRenderDefaults Render => (RenderRaw ?? WorldRenderDefaults.Absent);
     /// <summary>Gets the document schema tag — <see cref="SchemaVersion"/> for a well-formed document.</summary>

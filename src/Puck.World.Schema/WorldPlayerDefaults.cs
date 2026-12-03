@@ -36,7 +36,12 @@ public sealed record WorldPlayerDefaults(
     [property: DocumentText("a document path")]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? IdentityTemplate = null,
     [property: JsonPropertyName("avatars"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldAvatarExport>? AvatarsRaw = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldAvatarAdmission? Admit = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldAvatarAdmission? Admit = null,
+    WorldDeviceSeating DeviceSeating = WorldDeviceSeating.Explicit,
+    WorldStickResponse? LeftStick = null,
+    WorldStickResponse? RightStick = null,
+    [property: DocumentText("a console toggle input source")] string? ConsoleToggle = null,
+    [property: DocumentText("controller indicator color literals")] IReadOnlyList<string>? ControllerColors = null
 ) {
     /// <summary>Gets the avatars this world exports as modules (<see cref="WorldAvatarModule.TryExport"/>): the ones a
     /// character may claim here and carry to other worlds. ABSENT resolves to none.</summary>
@@ -67,6 +72,21 @@ public sealed record WorldPlayerDefaults(
     /// <summary>Gets the inert player-presentation defaults.</summary>
     public static WorldPlayerDefaults Default { get; } = new();
 }
+/// <summary>How an unclaimed local device is offered a seat on its first bound input.</summary>
+[JsonConverter(typeof(StrictEnumConverter<WorldDeviceSeating>))]
+public enum WorldDeviceSeating {
+    /// <summary>Waits for an explicit device assignment.</summary>
+    Explicit,
+    /// <summary>Shares the first active seat among the first device of each kind.</summary>
+    SharedFirstSeat,
+    /// <summary>Seats gamepads individually and shares a keyboard and mouse at a seat.</summary>
+    SeparateGamepads,
+}
+
+/// <summary>Shapes a calibrated stick in physical input routing before it reaches a binding.</summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record WorldStickResponse(float Deadzone = 0f, float Exponent = 1f, bool Axial = false);
+
 /// <summary>One authored identity used to seed an owned world.</summary>
 /// <param name="Id">The stable profile id.</param>
 /// <param name="Name">The display name.</param>
@@ -187,5 +207,17 @@ public sealed record WorldVoiceProfile(
     int PaceThousandths = 1000,
     [property: DocumentText("a sample set id")] string? SampleSet = null,
     [property: DocumentText("a content hash")]
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Hash = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Hash = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldSpeechSound>? Sounds = null
+);
+
+/// <summary>Pronunciation or pause for a group of Unicode scalars. An omitted group supplies the voiced fallback.</summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record WorldSpeechSound(
+    [property: DocumentText("Unicode characters in this speech group")] string? Characters = null,
+    int Slots = 1,
+    bool Rest = false,
+    int FirstHz = 0,
+    int SecondHz = 0,
+    int OnsetHz = 0
 );

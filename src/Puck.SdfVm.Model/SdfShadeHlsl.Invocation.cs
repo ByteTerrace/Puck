@@ -4,8 +4,8 @@ public static partial class SdfShadeHlsl {
     // Generated once with the interpreter. Both opaque and glass callers supply this same stamp and use these
     // phase doors; neither can omit sanitization or invent a second register/stamp convention.
     // A plain kernel (SDF_SHADE_EMPTY) runs only for a frame with no active program, so its binding is none by
-    // construction and folds to a constant. While the live world.toon off suppresses every cel style, a styled
-    // material's binding is unstyled (sdfToonAuthored, shade/sdf-toon.hlsli, which every includer reaches first): its
+    // construction and folds to a constant. While the live world.styled off suppresses every shade style, a styled
+    // material's binding is unstyled (sdfStyleAuthored, shade/sdf-style.hlsli, which every includer reaches first): its
     // program's surface phase still runs, so a terrain or weathered surface under cel keeps its surface, and its light and
     // compose phases read as omitted (sdfShadeHas), so the engine's continuous response lights it. A specialized kernel
     // binds none for a program it holds no arm of, so a program edited or added while its set compiles shades as a
@@ -40,7 +40,7 @@ SdfShadeBinding sdfShadeBinding(int material) {
 #ifndef SDF_SHADE_EMPTY
     uint address;
     if (passGroup.shadePrograms == 0u || !sdfMaterialBase(material, address)) return binding;
-    binding.unstyled = sdfToonSuppressed() && sdfToonAuthored(asfloat(sdfWords[address + 22u]).x);
+    binding.unstyled = sdfStyleSuppressed() && sdfStyleAuthored(asfloat(sdfWords[address + 22u]).x);
     binding.range = sdfShadeMaterialRange(material);
     if (binding.range.y != 0u) binding.arm = sdfShadeArm(binding.range.xy);
     if ((SDF_SHADE_ARMS != 0u) && (binding.arm == 0u)) return (SdfShadeBinding)0;

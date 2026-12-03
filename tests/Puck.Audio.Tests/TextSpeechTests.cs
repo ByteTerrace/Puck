@@ -1,3 +1,4 @@
+using Puck.Abstractions.Text;
 using Puck.Audio.Mixing;
 
 namespace Puck.Audio.Tests;
@@ -5,6 +6,13 @@ namespace Puck.Audio.Tests;
 public sealed class TextSpeechTests {
     private static readonly VoicePatch Patch = new(AttackFrames: 96, DecayFrames: 240, DurationFrames: 2400, DutyDcOffsetQ16: 0, DutyThresholdQ32: 0, FilterCoefficientQ16: 0, FilterDampingQ16: 65536, FilterMode: VoiceFilterMode.Bypass,
         Oscillator: SynthOscillator.Saw, PitchMillihertz: 240000, Polynomial: 0, ReleaseFrames: 240, SustainQ16: 42598, SweepMillihertzPerFrame: 0, VibratoDepthMillihertz: 12000, VibratoRateMillihertz: 7000);
+
+    private static readonly RuneGroupMap<SpeechPhoneme> Sounds = new([
+        ("a", new SpeechPhoneme(FirstHz: 700, SecondHz: 1220)),
+        ("e", new SpeechPhoneme(FirstHz: 500, SecondHz: 1900)),
+        (",、", new SpeechPhoneme(Slots: 2, Rest: true)),
+        ("!。", new SpeechPhoneme(Slots: 3, Rest: true))
+    ]);
 
     private static short[] Render(TextSpeechSource source, int blockSize) {
         var output = new short[checked((((int)source.TotalFrames) * 2))];
@@ -31,7 +39,7 @@ public sealed class TextSpeechTests {
     }
     [Fact]
     public void EveryCharacterHasItsOwnIntervalAndPunctuationReservesExactSilence() {
-        var source = new TextSpeechSource("Ae, b!", Patch, 16, paceThousandths: 1250);
+        var source = new TextSpeechSource("Ae、 b。", Patch, 16, paceThousandths: 1250, sounds: Sounds);
 
         Assert.Equal(new long[] { 0, 2560, 5120, 10240, 12800, 15360 }, source.Schedule.Select(selector: s => s.StartFrame));
         Assert.Equal(23040, source.TotalFrames);
@@ -51,11 +59,11 @@ public sealed class TextSpeechTests {
     }
     [Fact]
     public void VowelsAndSpeakerParametersChangeTheSoundAndPaceChangesTheSchedule() {
-        var normal = Render(new TextSpeechSource("a", Patch, 16), 256);
+        var normal = Render(new TextSpeechSource("a", Patch, 16, sounds: Sounds), 256);
 
-        Assert.NotEqual(normal, Render(new TextSpeechSource("e", Patch, 16), 256));
-        Assert.NotEqual(normal, Render(new TextSpeechSource("a", Patch, 16, pitchThousandths: 1300), 256));
-        Assert.NotEqual(normal, Render(new TextSpeechSource("a", Patch, 16, formantThousandths: 800), 256));
+        Assert.NotEqual(normal, Render(new TextSpeechSource("e", Patch, 16, sounds: Sounds), 256));
+        Assert.NotEqual(normal, Render(new TextSpeechSource("a", Patch, 16, pitchThousandths: 1300, sounds: Sounds), 256));
+        Assert.NotEqual(normal, Render(new TextSpeechSource("a", Patch, 16, formantThousandths: 800, sounds: Sounds), 256));
         var faster = new TextSpeechSource("a", Patch, 16, paceThousandths: 2000);
 
         Assert.Equal((normal.Length / 4), faster.TotalFrames);
@@ -87,17 +95,18 @@ public sealed class TextSpeechTests {
         Assert.Throws<ArgumentOutOfRangeException>(testCode: () => new TextSpeechSource(cadenceTicks: cadence, formantThousandths: formant, paceThousandths: pace, patch: Patch, pitchThousandths: pitch, text: "a"));
     [Fact]
     public void SampledSpeechSharesTheSynthScheduleAndMapsClassesWithExactRests() {
-        var bank = Enumerable.Range(count: 6, start: 1).Select(selector: value => Enumerable.Repeat(count: 4800, element: ((short)(value * 1000))).ToArray()).ToArray();
-        const string Text = "AEiyouB7, !";
-        var first = new TextSpeechSource(Text, default, 16, pitchThousandths: 1200, paceThousandths: 1250, samples: bank);
-        var second = new TextSpeechSource(Text, default, 16, pitchThousandths: 1200, paceThousandths: 1250, samples: bank);
-        var synth = new TextSpeechSource(Text, Patch, 16, pitchThousandths: 1200, paceThousandths: 1250);
+        short[] Clip(short level) => Enumerable.Repeat(level, 4800).ToArray();
+        var bank = new RuneGroupMap<short[]>([("é", Clip(1000)), ("あ", Clip(2000)), (null, Clip(3000))]);
+        const string Text = "ÉあB7、 。";
+        var first = new TextSpeechSource(Text, default, 16, pitchThousandths: 1200, paceThousandths: 1250, samples: bank, sounds: Sounds);
+        var second = new TextSpeechSource(Text, default, 16, pitchThousandths: 1200, paceThousandths: 1250, samples: bank, sounds: Sounds);
+        var synth = new TextSpeechSource(Text, Patch, 16, pitchThousandths: 1200, paceThousandths: 1250, sounds: Sounds);
 
         Assert.Equal(synth.Schedule, first.Schedule);
         var pcm = Render(blockSize: 256, source: first);
 
         Assert.Equal(pcm, Render(blockSize: 97, source: second));
-        int[] classes = [1, 2, 3, 3, 4, 5, 6, 6];
+        int[] classes = [1, 2, 3, 3];
 
         for (var index = 0; (index < classes.Length); index++) {
             Assert.Equal(((short)(classes[index] * 1000)), pcm[(((int)first.Schedule[index].StartFrame) * 2)]);
@@ -111,7 +120,8 @@ public sealed class TextSpeechTests {
     }
     [Fact]
     public void SamplePitchAndBankRateChangePlaybackWithoutChangingCadence() {
-        var bank = Enumerable.Range(count: 6, start: 0).Select(selector: _ => Enumerable.Range(count: 300, start: 0).Select(selector: value => ((short)(value * 50))).ToArray()).ToArray();
+        var clip = Enumerable.Range(0, 300).Select(static value => (short)(value * 50)).ToArray();
+        var bank = new RuneGroupMap<short[]>([("a", clip)]);
         var normal = new TextSpeechSource("a", default, 16, samples: bank, sampleRateThousandths: 1000);
         var high = new TextSpeechSource("a", default, 16, samples: bank, pitchThousandths: 2000, sampleRateThousandths: 1000);
         var fast = new TextSpeechSource("a", default, 16, samples: bank, sampleRateThousandths: 2000);
@@ -122,6 +132,6 @@ public sealed class TextSpeechTests {
 
         Assert.NotEqual(actual: pitched, expected: original);
         Assert.Equal(pitched, Render(blockSize: 73, source: fast));
-        Assert.Throws<ArgumentException>(testCode: () => new TextSpeechSource("a", default, 16, samples: []));
+        Assert.Throws<ArgumentException>(() => new RuneGroupMap<short[]>([("a", clip), ("A", clip)]));
     }
 }
