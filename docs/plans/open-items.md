@@ -6639,6 +6639,15 @@ the model.
   seat and a visitor's body at a terminal cannot type into it. Let one rule
   sweep every player's step events (each event bound with its owner), as
   `$players` sweeps their bodies.
+- [medium] A text paint takes one literal cell key (`menuScreenPaints(key: "0")`,
+  and a screen's `{state.row.key}` placeholder refuses `$body`), so a worn
+  screen's glass shows the first seat's menu text on every body that wears it.
+  Let a text paint read the cell of the body wearing the screen, as
+  `$players` reads a row per body.
+- [medium] The gallery's wonder module (`worlds/gallery/building/wonder.puck`,
+  `wonderAskBodies`) still seeds its per-body rows by the world's `seats` and caps
+  them at `players`, the shape `worlds/standard/player-rows.puck` replaces; key
+  them as the standard's rows are keyed (a gallery document, so its own pass).
 - [low] The terminal console closes only on the backtick: Escape opens the
   menu ([play decisions](../decisions/play.md#the-game)), which the console's
   controls do not offer. Decide whether Escape should also close an open console

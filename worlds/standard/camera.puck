@@ -34,6 +34,8 @@
 // A player's zoom keeps both framings in proportion. `faceFrame: Body` makes movement on a face the body's own: forward
 // climbs and sideways traverses wherever the camera orbits.
 
+import "player-rows"
+
 // The interactive boom's zoom: the nearest and farthest requested distance and the distance one input unit moves.
 let cameraBoom = { minimum: 1.5, maximum: 12, step: 0.6 }
 
@@ -269,7 +271,7 @@ template cameraFeel() {
 // toward while the body reads something it holds, leaning to that thing's side.
 template chaseCamera(rig, pivotOffset = [0, 1, 0], fadeCloseTarget = [0, 1.74, 0], cutawayCloseTarget = [0, 1.55, 0], eyePoint = [
   0, 1.75, 0.22
-], distance = 4.2, pitch = 0.3, fieldOfView = 0.96, minPitch = -0.5, maxPitch = 1.2, yawReference = "World", clearance = 0, fadeMaxRise = 0.35, cutawayMaxRise = 1.1, eyeRadius = 0.3, surfaceSkin = 0.1, closeTargetStart = 0.6, closeTargetFull = 0.2, fadeStart = 1.25, fadeEnd = 0.45, minimumBoom = 0.35, nearMargin = 0.05, retractionSkin = 0.05, obstructedTargetSkin = 1.1, hideRadius = 0.45, transitionSeconds = 0.5, autoFirstPerson = false, autoEntryDistance = 0.85, autoEntrySeconds = 0.2, autoExitDistance = 1.35, autoExitSeconds = 0.15, wall = null, focus = null, faceFrame = "Body", seats = 4, capacity = 16) {
+], distance = 4.2, pitch = 0.3, fieldOfView = 0.96, minPitch = -0.5, maxPitch = 1.2, yawReference = "World", clearance = 0, fadeMaxRise = 0.35, cutawayMaxRise = 1.1, eyeRadius = 0.3, surfaceSkin = 0.1, closeTargetStart = 0.6, closeTargetFull = 0.2, fadeStart = 1.25, fadeEnd = 0.45, minimumBoom = 0.35, nearMargin = 0.05, retractionSkin = 0.05, obstructedTargetSkin = 1.1, hideRadius = 0.45, transitionSeconds = 0.5, autoFirstPerson = false, autoEntryDistance = 0.85, autoEntrySeconds = 0.2, autoExitDistance = 1.35, autoExitSeconds = 0.15, wall = null, focus = null, faceFrame = "Body") {
   cameraResponse()
 
   // The framings each clearance case resolves: the ground framing alone, or the ground and the wall framing a blend
@@ -318,25 +320,14 @@ template chaseCamera(rig, pivotOffset = [0, 1, 0], fadeCloseTarget = [0, 1.74, 0
       { name: "camera-wall", f: wall.frequency, r: 0, zeta: wall.damping }
     ]
 
-    state {
-      world {
-        // 1 while a body holds a face it cannot stand on, by body index; the rig reads its eased value.
-        row {
-          name: "cameraOnWall"
-          kind: "Fixed"
-          capacity: capacity
-          dynamics {
-            row: "camera-wall"
-          }
-          cells: map(range(0, seats), seat => { key: $"{seat}", value: 0 })
-        }
-      }
-    }
+    // 1 while a body holds a face it cannot stand on, by body index; the rig reads its eased value.
+    playerRow(name: "cameraOnWall", kind: "Fixed", ease: "camera-wall")
 
     rule "camera-on-wall" {
       forEach: $players
       local onWall = fact(each, HoldingUnwalkable)
-      when (onWall == 1 and cameraOnWall[$each] < 0.5) or (onWall == 0 and cameraOnWall[$each] > 0.5)
+      local held = cameraOnWall[$each] ?? 0
+      when (onWall == 1 and held < 0.5) or (onWall == 0 and held > 0.5)
       mode: Level
       if onWall == 1 {
         cameraOnWall[$each] = 1
