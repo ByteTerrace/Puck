@@ -54,11 +54,7 @@ internal sealed class ScanOptions {
             MinTokens = minTokens,
             OutDirectory = ((outDirectory is { } outDir)
             ? Path.GetFullPath(path: outDir)
-            : Path.Combine(
-                path1: repositoryRoot!,
-                path2: "artifacts",
-                path3: "scan"
-            )),
+            : RepositoryPaths.Artifact(relativePath: "scan")),
             RepositoryRoot = (repositoryRoot ?? string.Empty),
             ShaderRoot = ((repositoryRoot is null)
             ? string.Empty
@@ -78,4 +74,8 @@ internal interface ISourceAnalyzer {
     // own one-line stderr digest. No file IO (the sink owns that), so the same corpus feeds every
     // analyzer in one pass.
     (string Jsonl, string Grouped) Analyze(SourceCorpus corpus, ScanOptions options);
+}
+// An analyzer whose records are defects rather than leads: a scan that selects it exits 1 when its last Analyze recorded any.
+internal interface IScanCheck : ISourceAnalyzer {
+    int Violations { get; }
 }

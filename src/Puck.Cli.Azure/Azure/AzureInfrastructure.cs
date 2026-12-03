@@ -501,9 +501,9 @@ public static partial class AzureCommand {
         );
     }
     // Compiles every pattern in template-specs.json and requires a version already published to hold exactly what its
-    // source compiles to: deployments consume the published version, never the source, so a source edit kept under an
-    // old version deploys the old content without a word. With publish, a version not yet published is created; without
-    // it, the build refuses, since nothing that consumes the pin could restore it.
+    // source compiles to, so the published specs a consumer restores never lag the repository's sources. With publish, a
+    // version not yet published is created and a changed one republished; without it (check-template-specs) this only
+    // reads Azure and refuses on any difference.
     private static async Task PublishTemplateSpecsAsync(bool publish) {
         var sources = AzurePaths.Resources;
         var destination = AzurePaths.TemplateSpecs;
@@ -605,8 +605,8 @@ public static partial class AzureCommand {
                 }
                 // A published version is greenfield like any other artifact: its only clients are this repository's
                 // own deployments, so a changed source republishes the version in place rather than demanding a new one.
-                if (!publish) { throw new InvalidDataException(message: $"Template Spec {name}:{version} differs from source. Run `puck azure publish-template-specs` before CI builds against it."); }
-            } else if (!publish) { throw new InvalidOperationException(message: $"Template Spec {name}:{version} is not published. Run `puck azure publish-template-specs` before CI builds against it."); }
+                if (!publish) { throw new InvalidDataException(message: $"Template Spec {name}:{version} differs from source. Run `puck azure publish-template-specs` to republish it."); }
+            } else if (!publish) { throw new InvalidOperationException(message: $"Template Spec {name}:{version} is not published. Run `puck azure publish-template-specs` to publish it."); }
             var location = await AzAsync(
                 "group",
                 "show",
