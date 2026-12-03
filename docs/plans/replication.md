@@ -161,7 +161,7 @@ treated as leads and reopened. These checks changed the plan:
 | Input answers | `WorldInputAnswer` carries the owner, epoch, sequence and tick, and nothing of the body. | `src/Puck.World.Protocol/Protocol/WorldInputPublication.cs:42` |
 | Documents | A definition is sent whole as compact JSON; four submission unions are JSON through a reflection resolver. | `src/Puck.World.Server/WorldFederationProjectionSink.cs:178`, `:254`; `src/Puck.World.Protocol/Protocol/WorldSubmissionCodec.cs:98`, `:644`, `:707` |
 | Checkpoints | One full, uncompressed image per capture, encoded under the row's gate on the step thread. The envelope's version is bumped by hand. | `src/Puck.World.Server/WorldAuthorityCheckpointCodec.cs:48`, `:54`; `src/Puck.World.Silo/WorldSiloHost.Checkpoints.cs:85`, `:219` |
-| Exact state, where it already travels | A transfer commit carries exact fixed-point position and velocities. The checkpoint carries every body section exactly. | `src/Puck.World.Server/WorldWireLeaves.cs:435`; `src/Puck.World.Server/WorldBodySections.cs:19`, `:95` |
+| Exact state, where it already travels | A transfer commit carries exact fixed-point position and velocities. The checkpoint carries every body section exactly. | `src/Puck.World.Server/WorldWireLeaves.cs:307`; `src/Puck.World.Server/WorldBodySections.cs:19`, `:95` |
 
 The whole-body rewrite, as the code states it (`src/Puck.World.Server/WorldBodyHistory.cs:28`):
 
