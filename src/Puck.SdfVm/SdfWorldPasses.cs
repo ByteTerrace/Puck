@@ -603,12 +603,6 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
             CaptureForPack(residency: due, context: in context);
             m_minimumServed.Add(item: due);
         }
-        // The host was captured above, every frame. Its pack can move what its World set binds as any residency's can, so
-        // a host that owes its minimum is staged with the rest (StageMinimum): a frame whose views all stand renders
-        // nothing that would stage it, and its background work would wait unbound for an upload that never comes.
-        if (m_host is { IsReleased: false, OwesPreparation: true } owed) {
-            m_minimumServed.Add(item: owed);
-        }
         SdfCaptureWork.ProcessWork.Add(kind: SdfCaptureWork.MinimumHeld, amount: held);
         // The host was captured above and packs below whatever reads it, but a host no view renders this frame (one the
         // sight woke ahead of a window onto it) is staged only as the minimum, so its bake and lighting bind their work.
