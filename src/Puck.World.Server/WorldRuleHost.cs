@@ -199,7 +199,7 @@ public sealed partial class WorldRuleHost : IStateReader, IEffectHost, IArenaTra
     /// addresses.</summary>
     private WorldServer Host => m_host;
 
-    private readonly long[] m_localValues = new long[RuleCapacity.MaxLocalsPerRule];
+    private readonly RuleLocalScratch m_localValues = new();
     private readonly long[] m_hostPatternWord = new long[PatternCapacity.MaxWord];
     private readonly StateInstanceHandle[] m_instanceBindings = new StateInstanceHandle[StateCapacity.MaxInstanceBindings];
 
@@ -210,7 +210,9 @@ public sealed partial class WorldRuleHost : IStateReader, IEffectHost, IArenaTra
     private int m_boundRight = -1;
 
     /// <inheritdoc/>
-    public Span<long> Locals => m_localValues;
+    public Span<long> Locals => m_localValues.Values;
+    /// <inheritdoc/>
+    public void ReserveLocals(int count) => m_localValues.Reserve(count);
     /// <inheritdoc/>
     public Span<StateInstanceHandle> InstanceBindings => m_instanceBindings;
     /// <inheritdoc/>

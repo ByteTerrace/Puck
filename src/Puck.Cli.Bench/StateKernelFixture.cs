@@ -18,7 +18,6 @@ public sealed class StateKernelReader : IStateReader {
     private const string CursorRow = "cursor";
     private const string ProbeRow = "probe";
 
-    private readonly long[] m_locals = new long[RuleCapacity.MaxLocalsPerRule];
     private readonly long[] m_patternWord = new long[PatternCapacity.MaxWord];
 
     public StateArena Arena { get; }
@@ -79,7 +78,6 @@ public sealed class StateKernelReader : IStateReader {
     public CellKey BoundMemberKey { get; set; }
     public CellKey BoundPreviousKey { get; set; }
     public CellKey BoundTokenKey { get; set; }
-    public Span<long> Locals => m_locals;
     public Span<long> PatternWord => m_patternWord;
 
     public int BoundIndex(BoundKey key) => -1;

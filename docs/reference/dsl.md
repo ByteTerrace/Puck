@@ -603,8 +603,8 @@ freecellEmptyCells[$each] = sum(range(0, 4), k => count($"freecellPile{k}Of"[$ea
 ```
 
 Each step of a rule's chain folds what constants decide as it is written out, so a run of constants costs one literal.
-A fold whose chain still needs more instructions than one expression holds (`RuleCapacity.MaxExpressionTokens`) is refused at the fold, by name; fold
-part of the list into each of several rule locals instead.
+`minimum`, `maximum`, `sum` and `count` reduce in list order with a single running value. Checked
+addition in `sum` reports an overflowing intermediate result even if the final mathematical sum would fit.
 
 The lambda is what makes a call a list fold: `any(array)` and `sum(array)` are [the list library's](#the-list-library)
 own, `minimum(a, b)` stays the scalar, a gate's `all [...]` stays its

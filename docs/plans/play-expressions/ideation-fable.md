@@ -269,7 +269,7 @@ These are things a concept needs that the round did not find in the engine. Each
 - [S12] [The replay reference](../../../.claude/skills/puck-world/references/replay.md), its section on scoped live replays
 - [S13] [The standard deck](../../../worlds/standard/cards.puck)
 - [S14] [The shedding game](../../../worlds/games/shedding.puck) and [its debug-world table](../../../worlds/debug/shedding.puck)
-- [S15] [Wonderland](../../../worlds/debug/wonderland.md)
+- [S15] [Wonderland in the original debug world](../../../experimental/debug-world/wonderland.md)
 - [S16] [Worlds and federation](../../architecture/worlds.md), its section on authored per-world time
 - [S17] [MMO foundations](../mmo-foundations.md), its deferred calls
 - [S18] [The Moth's suit](../../../worlds/debug/suit.puck)

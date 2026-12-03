@@ -1487,6 +1487,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
         if (declared.Length == 0) {
             return BindingsResult.Bound;
         }
+        m_host.ReserveLocals(declared.Length);
 
         for (var ordinal = 0; (ordinal < declared.Length); ordinal++) {
             if (rule.IsDeferred(ordinal: ordinal) != deferred) {

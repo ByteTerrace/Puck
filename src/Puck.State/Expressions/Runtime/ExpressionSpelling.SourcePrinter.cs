@@ -66,6 +66,13 @@ public static partial class ExpressionSpelling {
                         Write(argument.Value, (depth + 1));
                     }
                     into.Append(value: ')'); break;
+                case SourceSum sum:
+                    into.Append('(');
+                    for (var index = 0; index < sum.Terms.Count; index++) {
+                        if (index > 0) { into.Append(" + "); }
+                        Write(sum.Terms[index], depth + 1, Level("+") + 1);
+                    }
+                    into.Append(')'); break;
                 case SourceLambda lambda:
                     lambda.PrintHead(into: into); Write(lambda.Body, (depth + 1)); break;
                 case SourceList list:

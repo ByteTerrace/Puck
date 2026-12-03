@@ -68,6 +68,62 @@ public class ConstantFoldLawTests {
     }
     private static CompiledValueSource Source(CompiledRule rule) => ((IValueSourcedEffect)rule.Effects[0]).Source;
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(64)]
+    [InlineData(65)]
+    [InlineData(256)]
+    [InlineData(257)]
+    [InlineData(1024)]
+    public void LongListFoldsReadFixedCellsOnceInOrder(int count) {
+        var (definition, _) = Compile(rules: $$"""
+            rule fold {
+              local low = minimum(indices, i => foldCells[i])
+              local high = maximum(indices, i => foldCells[i])
+              local total = sum(indices, i => foldCells[i])
+              local positive = count(indices, i => foldCells[i] > 0)
+              speed = total
+            }
+            """, state: State + $$"""
+            let indices = range(0, {{count}})
+            state {
+              world {
+                table foldCells capacity({{count}}) = map(indices, i => (i % 7 - 3) * 0.25)
+              }
+            }
+            """);
+        var (rule, context) = Lower(definition);
+        var host = new ArenaEffectHost(new StateArena(context.Catalog, definition.StateRaw, ArenaTime.Origin));
+        var result = new RuleEvaluator(host).EvaluateBindings(rule);
+        Assert.Equal(BindingsResult.Bound, result);
+        var reference = Enumerable.Range(0, count).Select(static i => (i % 7 - 3) * 16384L).ToArray();
+
+        Assert.Equal(new[] { reference.Min(), reference.Max(), reference.Sum(), reference.LongCount(static raw => raw > 0) }, host.Locals.ToArray());
+        Assert.Equal(new long[] { 2L * count - 1, 2L * count - 1, 2L * count - 1, 4L * count - 1 },
+            rule.Locals!.Select(static local => RuleWorkBudget.Steps(local.Expression.Tokens)));
+    }
+
+    [Fact]
+    public void ALongFixedSumStillFaultsOnTheFirstOverflowingPrefix() {
+        var (definition, _) = Compile(rules: """
+            rule fold {
+              local total = sum(range(0, 257), i => foldCells[i])
+              speed = total
+            }
+            """, state: State + """
+            state {
+              world {
+                table foldCells capacity(257) = map(range(0, 257), i => i == 0 ? 140737488355327.5 : i == 1 ? 1.0 : i == 2 ? -1.0 : 0.0)
+              }
+            }
+            """);
+        var (rule, context) = Lower(definition);
+        var host = new ArenaEffectHost(new StateArena(context.Catalog, definition.StateRaw, ArenaTime.Origin));
+
+        var result = new RuleEvaluator(host).EvaluateBindings(rule);
+        Assert.Equal(BindingsResult.Faulted, result);
+    }
+
     [InlineData("apply(x => x + 2, level)", "level + 2")]
     [InlineData("apply(increment, level)", "level + 1")]
     [InlineData("apply(shiftBy(count), level)", "level + count")]

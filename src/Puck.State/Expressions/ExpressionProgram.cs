@@ -3,7 +3,7 @@ using Puck.Maths;
 
 namespace Puck.State;
 
-/// <summary>The one expression IR: a bounded postfix program a world rule, decision, cartridge step, or flock
+/// <summary>The one expression IR: a postfix program a world rule, decision, cartridge step, or flock
 /// affinity evaluates. Each instruction either pushes a value or consumes preceding values; the compiler proves
 /// stack shape and numeric kind before simulation begins.</summary>
 /// <remarks>
@@ -11,9 +11,6 @@ namespace Puck.State;
 /// parse to this shape; <c>puck.world.definition.v1</c> holds it and nothing else.
 /// <c>puck.cartridge.v1</c> spells a program as infix text instead, through
 /// <see cref="ExpressionSpellingJsonConverter"/>.</para>
-/// <para>A program's own <see cref="Instructions"/> and each of its <see cref="Subprograms"/> are separately bounded
-/// by <c>RuleCapacity.MaxExpressionTokens</c>, so a shared subprogram spends the ceiling once rather than once per
-/// call site.</para>
 /// </remarks>
 /// <param name="Instructions">The postfix instructions, in evaluation order.</param>
 [JsonConverter(typeof(ExpressionProgramJsonConverter))]
