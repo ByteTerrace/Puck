@@ -337,9 +337,13 @@ the profileless fallback. Absent (the default) is wide-open;
 `min == max` pins the effective speed outright; the
 validator refuses `min > max` and refuses a kit whose OWN `speed.value`
 falls outside its own envelope, by name. `identity.show`'s
-`moveEffective=` echoes what the sim actually applied beside `move=` (the
+`moveEffective=` echoes the walk the sim actually applied beside `move=` (the
 profile's raw request) — the two diverge only when an envelope is
-narrower than what the profile asked for. `MotionScalarEnvelope` is the
+narrower than what the profile asked for; a held run multiplies it after
+the clamp. It and `kit=`/`look=` are read from the instance holding the
+seat's body (its `WorldQuery.PlayerWhere` answer's `BodyWhere` payload),
+so they hold after a crossing; `body.where` prints the same `kit=` and
+`look=`. `MotionScalarEnvelope` is the
 reusable shape every overridable scalar adopts, never a bespoke
 bound.
 

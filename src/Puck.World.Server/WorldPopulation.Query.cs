@@ -693,6 +693,10 @@ public sealed partial class WorldPopulation {
         ? (ushort)m_entries[index].SelectedLook
         : m_entries[index].LookIndex
     );
+    /// <summary>Reads the name of the look row a body wears: the row <see cref="LookIndex"/> resolves.</summary>
+    /// <param name="index">The 0-based population index.</param>
+    /// <returns>The look's name.</returns>
+    public string LookName(int index) => m_lookRows[LookIndex(index: index)].Name.Value;
     /// <summary>The most recent <c>body.motion</c> switch refusal for a body, or <see cref="string.Empty"/> when its
     /// last attempt succeeded (or none has been made).</summary>
     /// <param name="bodyIndex">The 0-based entity index.</param>
