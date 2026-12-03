@@ -295,11 +295,9 @@ public sealed partial class SdfWorldTables {
         recorder.BindDescriptorSet(bindPoint: GpuBindPoint.Compute, commandBufferHandle: commandBuffer, descriptorSetHandle: set,
             group: ((uint)ShaderInterfaceGroup.Pass), pipelineLayoutHandle: pipeline.LayoutHandle);
         for (var poseSet = 0; (poseSet < m_poseSets); poseSet++) {
-            recorder.PushIndex(bindPoint: GpuBindPoint.Compute, commandBufferHandle: commandBuffer,
+            recorder.DispatchStep(commandBufferHandle: commandBuffer, pipelineLayoutHandle: pipeline.LayoutHandle,
                 index: (((uint)m_posedDraws) | (((uint)poseSet) << SdfKernelInterfaces.MeshLevelShift)),
-                pipelineLayoutHandle: pipeline.LayoutHandle, stageFlags: GpuShaderStage.Compute);
-            recorder.Dispatch(commandBufferHandle: commandBuffer, groupCountX: Math.Min(val1: m_poseJobs, val2: SdfKernelInterfaces.MeshSelectionGroupsPerRow),
-                groupCountY: rows, groupCountZ: 1u);
+                groupCountX: Math.Min(val1: m_poseJobs, val2: SdfKernelInterfaces.MeshSelectionGroupsPerRow), groupCountY: rows);
         }
         recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: posed.BufferHandle,
             sourceAccessMask: GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,

@@ -668,9 +668,10 @@ public sealed partial class SdfWorldTablesUploadLawTests {
         // Each entry's rows at presented tick zero (SdfVolumeMotion bakes the motion, SdfSkyClockLawTests its later
         // ticks): position and dynamic slot; rotation; half extent and axis; width, the advection (none yet), the seed's
         // bits and the steps; intensity, extinction and the pulse's gain (one at phase zero); the intensity lane, the
-        // ramp's length, the kind and a cloud's Z advection; four ramp rows, color and density; then coverage, softness
-        // and the share of the bodies' light it scatters; then a flow's spread and fade, the noise cell (the width where
-        // none is authored) and the noise's depth.
+        // ramp's length, the kind and a cloud's Z advection; four ramp rows, color and density; then coverage, softness,
+        // the albedo it scatters the scene's light by (the default where none is authored) and the phase; then a flow's
+        // spread and fade, the noise cell (the width where none is authored) and the noise's depth. The last three rows,
+        // the scene's light about the medium (SdfVolumeLight), stay zero: no irradiance volume has sampled it.
         float[] flowRows = [
             1f, 2f, 3f, 1f,
             0f, 0f, 0f, 1f,
@@ -682,7 +683,7 @@ public sealed partial class SdfWorldTablesUploadLawTests {
             0f, 0f, 0f, 0f,
             0f, 0f, 0f, 0f,
             0f, 0f, 0f, 0f,
-            0.55f, 0.18f, 0f, 0f,
+            0.55f, 0.18f, SdfVolume.DefaultScatter, 0f,
             2.5f, 2f, 0.5f, 0.25f,
         ];
         float[] cloudRows = [

@@ -13,6 +13,7 @@
 #include "../frame/sdf-occluders.hlsli"
 #include "../frame/sdf-work.hlsli"
 #include "sdf-mesh-irradiance.hlsli"
+#include "sdf-mesh-light-masks.hlsli"
 #include "sdf-toon.hlsli"
 
 // The share of the probes about a surface that see a traced light (sdfMeshLightVisibility). The views pass reads it

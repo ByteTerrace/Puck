@@ -19,7 +19,11 @@
 //
 // A pixel's words, SDF_GLASS_SUM_WORDS of them: the 64-bit clipped thickness (0 to 1), the RGB optical depth as
 // three 64-bit sums (2 to 7), the layer list (SdfGlassLayerWord, two words an entry, low word first), the signed
-// material key, the nearest back face, the winding and a spare word for 64-bit alignment.
+// material key, the nearest back face, the winding, then the front words (SdfGlassFrontWord): the ray distance of the
+// nearest visible front face and its shading and geometric normals, packed as the visibility records pack theirs.
+// The raster writes every word before the front words; the glass tiles pass resolves the front words once a pixel
+// (sdfGlassResolveFront, frame/sdf-glass-front.hlsli) after the raster and before any glass pass reads them, so the
+// probe lookup, the reflections and the shading read the front rather than resolving it again.
 //
 // The sums are a pool of slots, one a tile of the render grid the frame's glass covers (SdfWorldPackage.GlassSumsWritten),
 // sized by the host for the tiles the view's glass draws can cover (SdfGlassPool). The buffer holds every slot's
@@ -46,8 +50,12 @@
 #include "sdf-optical-depth.hlsli"
 #include "sdf-glass-tiles.hlsli"
 
+// The glass sums through the binding a kernel holds them by: the raster's and the glass tiles' upkeep's writable ones,
+// the read one in every other.
 #if defined(SDF_GLASS_ACCUMULATES)
 #define SDF_GLASS_SUMS_READ sdfGlassSumsRW
+#elif defined(SDF_GLASS_SUMS_UPKEEP)
+#define SDF_GLASS_SUMS_READ sdfGlassSumsUpkeepRW
 #else
 #define SDF_GLASS_SUMS_READ sdfGlassSums
 #endif
@@ -63,6 +71,13 @@ static const uint SdfGlassLayerWord = 8u;
 static const uint SdfGlassMaterialWord = (SdfGlassLayerWord + (2u * SDF_GLASS_LAYERS));
 static const uint SdfGlassNearestBackWord = (SdfGlassMaterialWord + 1u);
 static const uint SdfGlassWindingWord = (SdfGlassNearestBackWord + 1u);
+// The front words: the front face's ray distance (SdfGlassFrontNone where the pixel shows none), its shading normal and
+// its geometric normal facing the eye.
+static const uint SdfGlassFrontWord = (SdfGlassWindingWord + 1u);
+static const uint SdfGlassFrontNormalWord = (SdfGlassFrontWord + 1u);
+static const uint SdfGlassFrontFaceWord = (SdfGlassFrontNormalWord + 1u);
+// The front distance word of a pixel with no front face: a NaN no resolved distance takes.
+static const uint SdfGlassFrontNone = 0xFFFFFFFFu;
 // A layer key's fields, from the low bit: the triangle (20 bits), the draw (22 bits) and the distance's code (22 bits).
 // A face of a draw at index SdfGlassLayerDrawLimit or past it, or of a triangle at SdfGlassLayerTriangleLimit or past it
 // within its mesh, absorbs through the sums but takes no entry, so it is shaded by no interface: a residency's first
@@ -82,6 +97,9 @@ static const float SdfGlassLayerCodeSteps = 4194303.0;
 
 #if (SDF_GLASS_SLOT_WORDS != (SDF_GLASS_SLOT_HEADER_WORDS + (SDF_GLASS_TILE_PIXELS * SDF_GLASS_SUM_WORDS))) || ((SDF_GLASS_SLOT_WORDS % 2) != 0) || ((SDF_GLASS_SLOT_HEADER_WORDS % 2) != 0)
 #error A glass slot is its owner and spare words, then a tile's pixels' sums, every pixel's on 64-bit words.
+#endif
+#if (SDF_GLASS_SUM_WORDS != (14 + (2 * SDF_GLASS_LAYERS)))
+#error A pixel's sums are the eight words of 64-bit sums, the layer list, three words of keys and three front words.
 #endif
 // The longest walk a claim takes before it refuses its tile: some twice the longest run of a half-full pool of every tile
 // a 4K grid holds, sixteen cache lines of owner words.

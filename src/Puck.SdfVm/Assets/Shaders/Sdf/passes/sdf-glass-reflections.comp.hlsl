@@ -3,7 +3,8 @@
 // They are cells of passGroup.screenReflections render pixels a side laid out as the views' reflection records
 // (passes/sdf-views-reflections.hlsli), each traced this frame from its representative pixel (sdfViewsReflectionPhase),
 // and the shading reads a pixel's nearest cells as views read theirs (sdfViewsScreenRead). A representative whose nearest
-// pane face lies before its opaque hit traces that face's mirror ray, about the face's geometric normal, through the views'
+// pane face lies before its opaque hit traces that face's mirror ray, about the face's geometric normal (the front words
+// the glass tiles pass resolved, frame/sdf-glass-front.hlsli), through the views'
 // screen-space march (frame/sdf-reflection-march.hlsli), where the face's Fresnel times its glossiness returns enough to
 // show and the ray runs away from the eye. A ray toward the eye leaves the screen behind the camera, where the march can
 // find nothing the screen shows, so it costs nothing and the volume answers it.
@@ -46,20 +47,16 @@ uint4 sdfGlassReflectionTrace(uint2 pixel, uint slot, uint2 extent, inout uint r
     SdfVisibility visibility = sdfLoadVisibility(sdfVisibilityRecord(pixel, 0u, extent));
     float opaque = (sdfVisibilityHit(visibility) ? visibility.t : worldFarDistance(view));
     float3 rayDirection = cameraRayDirection(view, ((float2(pixel) + 0.5) / float2(extent)));
+    uint word = sdfGlassSumWord(sdfGlassSlots(), slot, sdfGlassTilePlace(pixel));
     SdfMeshHit hit;
     float t;
 
-    if (!sdfGlassFrontAt(sdfGlassSumWord(sdfGlassSlots(), slot, sdfGlassTilePlace(pixel)), view.position.xyz, rayDirection, opaque, hit, t) || (t >= opaque)) {
+    if (!sdfGlassFrontAt(word, opaque, hit, t) || (t >= opaque)) {
         return none;
     }
 
     float3 surfacePoint = (view.position.xyz + (rayDirection * t));
-    float3 face;
-    float curvature;
-    int frameSlot;
-
-    sdfMeshSurfaceNormal(hit, surfacePoint, rayDirection, face, curvature, frameSlot);
-
+    float3 face = sdfGlassFrontFaceAt(word);
     SdfMaterialData material = sdfMaterialLoad(sdfMeshMaterial(hit));
     float ior = max(material.ior, 1.0);
     float ratio = ((ior - 1.0) / (ior + 1.0));

@@ -617,8 +617,8 @@ and a seed), motion as generic authored primitives (a flow vector or the W2
 field row, gravity, drag, a collision response against a sampled brick, age,
 size and colour over age), and a draw of instanced quads through the mesh
 vertex stage's counted indirect draw and a fragment of its own, split by the
-nearest glass front face's distance (`sdfGlassFrontDistance`, the layer list's
-first entry). The brick is derived from the bake's lattices
+nearest glass front face's distance (`sdfGlassFrontDistanceOf`, the front
+words the glass tiles pass resolves from the layer list's first entry). The brick is derived from the bake's lattices
 for the region's static draws, never a second bake; the step's length is
 bounded by the brick's cell. The standard authors `impactSplash`;
 `impactSpray` stays the cloud volume.
