@@ -1927,8 +1927,8 @@ template filmArch(base, radius, spring, films, inset = 0.24, gap = 0.035, thickn
 // sheet's hue `step` of a cycle on from the one outside it, so the nested sheets show the palette's run of colours.
 function filmArchPalette(film, centre, tints, pane = "#F4F8FF", glow = 60, step = 0.17) = concat(
   [magicFilmed({ color: pane, roughness: 0.02, emissive: glow, glass { depth: 0.04, ior: 1.2 } }, film, centre)],
-  map(range(0, length(tints)), k => magicFilmed(
-    { color: tints[k], roughness: 0.03, emissive: glow, glass { depth: 0.012, ior: 1.05 } },
+  map(tints, (tint, k) => magicFilmed(
+    { color: tint, roughness: 0.03, emissive: glow, glass { depth: 0.012, ior: 1.05 } },
     film,
     centre,
     phase: ((k + 1) * step)

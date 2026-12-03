@@ -623,7 +623,7 @@ function gameStationCommands(stations, catalog) = [
     name: "station.game"
     help: "Shows a game on a game station's glass, as a tap on its menu does: the station's number (0 for the world's first station) and the game's id."
     parameters [
-      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+      { name: "station", kind: Choice, values: map(stations, (station, i) => $"{i}") }
       { name: "game", kind: Choice, values: map(catalog, game => game.id) }
     ]
     lines [
