@@ -13729,6 +13729,10 @@ export type WorldRenderIndirectLightingGrid = {
    * Fractional radiance step per power-of-two range, from zero through one.
    */
   radiance?: number | null;
+  /**
+   * Fractional step per power-of-two range, from zero through one, of the light an opening (a window or portal onto another place) sends the indirect light: only a picture whose mean crosses a line recaptures it.
+   */
+  openings?: number | null;
 };
 
 export type WorldRenderIndirectSources = {

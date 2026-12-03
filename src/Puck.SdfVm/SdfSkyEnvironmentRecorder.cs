@@ -19,12 +19,19 @@ internal sealed class SdfSkyEnvironmentRecorder : IRenderGraphPackageRecorder, I
     private readonly RenderGraphPackageWorkCounters m_work;
     // Each slot's submitted publication sequence, latched complete only by the node's proof.
     private readonly RenderGraphSlotResults<long> m_publications;
+    // The screen reduction's copy back to the tables whose openings light the room through the irradiance volume
+    // (SdfWorldTables.ReadScreenMeans); null for the sky passes.
+    private readonly RenderGraphSlotReadback<SdfWorldTables>? m_means;
 
     public SdfSkyEnvironmentRecorder(RenderGraphPackageRecorderContext context, RenderGraphPackageGroups groups,
         SdfSkyEnvironmentPasses.Built built, SdfWorldPasses views) {
         m_context = context;
         m_built = built;
         m_views = views;
+        if (Screens) {
+            m_means = new RenderGraphSlotReadback<SdfWorldTables>(context: context, sizeBytes: SdfScreenEmission.Bytes, detail: "screen-means",
+                complete: static (bytes, tables) => tables.ReadScreenMeans(bytes: bytes));
+        }
         m_sets = new RenderGraphPackageSets(context: context, groups: groups, groupLayoutHandles: built.Tables.Pipeline(kernel: Kernel).GroupLayoutHandles);
         m_work = new RenderGraphPackageWorkCounters(context: context, sets: m_sets);
         m_publications = new RenderGraphSlotResults<long>(slots: context.InFlightFrames, abandon: Withdraw, complete: sequence => {
@@ -36,7 +43,7 @@ internal sealed class SdfSkyEnvironmentRecorder : IRenderGraphPackageRecorder, I
     private bool Reduces => (m_context.Part == SdfSkyEnvironmentGraph.Coefficients);
     private bool Screens => (m_context.Part == SdfSkyEnvironmentGraph.Screens);
 
-    public ulong ReadbackBytes => 0;
+    public ulong ReadbackBytes => (m_means?.ReadbackBytes ?? 0UL);
 
     public IReadOnlyList<string> WorkDetails(in FrameContext context) => (Screens ? ScreenWorkDetails : (Reduces ? [] : m_built.Residency.SkyDetails.Labels));
     // The residency is the state every recording of it shares (IRenderGraphPackageRecorder.RecordingDomain).
@@ -98,26 +105,46 @@ internal sealed class SdfSkyEnvironmentRecorder : IRenderGraphPackageRecorder, I
         // they sample by what this recording writes, before the node commits it.
         if (Screens) {
             tables.RecordScreenEmission(frame: m_built.Residency.PackageFrame);
+            if (tables.ReadsScreenMeans) {
+                foreach (var output in recording.Outputs) {
+                    if ((output.Buffer is { } buffer) && (buffer.BufferHandle == tables.ScreenEmission.BufferHandle)) {
+                        m_means!.Prepare(slot: recording.Slot, version: output.Version, sourceOffsetBytes: 0UL, state: tables);
+                        break;
+                    }
+                }
+            }
         } else if (Reduces) {
             tables.RecordSkyEnvironment(frame: m_built.Residency.PackageFrame);
         }
         return RenderGraphPackageOutcome.Drew;
     }
-    public bool TryReadback(int slot, int index, out RenderGraphBufferReadback readback) { readback = default; return false; }
+    public bool TryReadback(int slot, int index, out RenderGraphBufferReadback readback) {
+        if ((index == 0) && (m_means is not null)) { return m_means.Take(readback: out readback, slot: slot); }
+        readback = default;
+        return false;
+    }
     // Called only after this frame's recording drew (ShaderPipelineRenderNode.SubmitPackageReadbacks).
     public void Submitted(int slot) {
+        m_means?.Submitted(slot: slot);
         if (!Reduces && !Screens) { return; }
         var sequence = (Screens ? m_built.Tables.SubmitScreenEmission() : m_built.Tables.SubmitSkyEnvironment());
         m_publications.Record(slot: slot, result: sequence);
         m_publications.Submitted(slot: slot);
     }
-    public void Completed(int slot) => m_publications.Completed(slot: slot);
-    public void Abandoned(int slot) => m_publications.Abandoned(slot: slot);
+    public void Completed(int slot) {
+        m_publications.Completed(slot: slot);
+        m_means?.Completed(slot: slot);
+    }
+    public void Abandoned(int slot) {
+        m_publications.Abandoned(slot: slot);
+        m_means?.Abandoned(slot: slot);
+    }
     private void Withdraw(long sequence) {
         if (Screens) { m_built.Tables.WithdrawScreenEmission(sequence: sequence); } else { m_built.Tables.WithdrawSkyEnvironment(sequence: sequence); }
     }
     public void Dispose() {
         m_publications.Release(unproven: Withdraw);
+        m_means?.Dispose();
         m_built.Dispose();
     }
 }

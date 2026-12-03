@@ -631,9 +631,12 @@ public sealed record WorldRenderIndirect(
 /// that grid, and capture history never changes its origin or spacing.</summary>
 /// <param name="DirectionDegrees">Directional azimuth and elevation step in degrees, from zero through 180.</param>
 /// <param name="Radiance">Fractional radiance step per power-of-two range, from zero through one.</param>
+/// <param name="Openings">Fractional step per power-of-two range, from zero through one, of the light an opening (a window
+/// or portal onto another place) sends the indirect light: only a picture whose mean crosses a line recaptures it.</param>
 public sealed record WorldRenderIndirectLightingGrid(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? DirectionDegrees = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Radiance = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Radiance = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Openings = null);
 /// <summary>The irradiance volume's budget: a light change costs a relight of the probes' cached hits and a geometry
 /// change costs a trace, each granted a count for each presented frame (never a rate of wall time, so a slow frame owes no
 /// more probe work than a fast one), and overload lengthens the lighting's age rather than the frame. A device's quality

@@ -5,8 +5,9 @@ using Puck.SignedDistance;
 namespace Puck.SdfVm;
 
 // The one light list. Every light a view's walk visits is a record of the lights table: the frame's own lights, then one
-// face light (SdfLightKind.Face) for every resident screen slot, a screen showing a source and an emitter face alike, at
-// index LightsBase + slot. So SdfLightGrid, the tiles' cluster lists and the glass tiles cull screens and emitter faces
+// face light (SdfLightKind.Face) for every resident display and emitter face, at index LightsBase + slot. An opening's
+// slot holds a record that lights nothing: an opening shows light that came from elsewhere, so the irradiance volume
+// carries it (OpeningLights) and no view's walk visits it. So SdfLightGrid, the tiles' cluster lists and the glass tiles cull screens and emitter faces
 // by the reach every other ranged light is culled by (sdfLightReachesBox), and the irradiance volume traces a static
 // face's visibility as it traces a static point light's, which the views' probe answer occludes it by
 // (SdfLightInputs.none). No second walk or mask exists for screens.
@@ -46,7 +47,7 @@ public sealed partial class SdfWorldTables {
 
         m_shadedLights.CopyFrom(source: lights);
         m_faceLightBase = first;
-        foreach (var slot in BitWords.Members(mask: m_screenResident)) {
+        foreach (var slot in BitWords.Members(mask: (m_screenResident & ~m_screenOpenings))) {
             var index = (first + slot);
 
             for (; (count < index); count++) { m_shadedLights.Set(index: count, light: NoFaceLight); }
