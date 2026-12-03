@@ -105,7 +105,7 @@ public sealed partial class SdfWorldTablesWorkLawTests {
         ));
 
         var limit = account.ReadAdmission(pool: PhysicalMemory.Device).Limit!.Value;
-        var selector = new SdfResidencySelector(account: account, pool: PhysicalMemory.Device);
+        var selector = new SdfResidencySelector(account: account, pool: PhysicalMemory.Device, time: rig.Gpu.Clock);
         // Each job holds a device-local buffer of which two fit the pool and three do not.
         var scratch = ((limit / 5L) * 2L);
         var client = new HoldingClient(scratchBytes: ((ulong)scratch)) { Remaining = 3 };
@@ -161,7 +161,7 @@ public sealed partial class SdfWorldTablesWorkLawTests {
             serial: 1UL
         ));
 
-        var selector = new SdfResidencySelector(account: account, pool: PhysicalMemory.Device);
+        var selector = new SdfResidencySelector(account: account, pool: PhysicalMemory.Device, time: rig.Gpu.Clock);
         // One job's buffer is larger than the whole pool.
         var client = new HoldingClient(scratchBytes: ((ulong)(2L * account.ReadAdmission(pool: PhysicalMemory.Device).Limit!.Value))) { Remaining = 2 };
         using var work = new SdfGpuWork(device: rig.Gpu, name: "law", selector: selector);
@@ -203,7 +203,7 @@ public sealed partial class SdfWorldTablesWorkLawTests {
         ));
         // Lower the device budget below fixed owners' total so lighting steps to its floor rung and the pool is over limit.
         using var fixedOwner = account.ReserveDevice(memoryClass: MemoryClass.Fixed, owner: "law.fixed", pool: PhysicalMemory.Device);
-        var selector = new SdfResidencySelector(account: account, pool: PhysicalMemory.Device);
+        var selector = new SdfResidencySelector(account: account, pool: PhysicalMemory.Device, time: rig.Gpu.Clock);
         using var lighting = selector.ReserveLighting();
 
         Assert.True(condition: fixedOwner.TryReserve(floor: (128L * Mebibyte), peak: (128L * Mebibyte)));

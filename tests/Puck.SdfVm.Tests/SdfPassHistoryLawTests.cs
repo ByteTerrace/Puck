@@ -182,4 +182,29 @@ public sealed class SdfPassHistoryLawTests : SdfWorldPassesTestBase {
         rig.Produce();
         Assert.True(condition: rig.Stood());
     }
+    // A background job whose submission fails throws on its frame alone: the residency gives back the tables whose
+    // background service failed and builds new ones, and its view renders and stands converged again.
+    [Fact]
+    public void AFailedBackgroundSubmissionThrowsOnceAndTheResidencyRendersAgain() {
+        using var rig = new TemporalRig(views: 1, cadence: true);
+        var lamp = new Puck.SignedDistance.SdfLights();
+
+        rig.StandConverged();
+        // A lamp where none stood relights the volume, which runs as background work.
+        lamp.Set(index: 0, light: new Puck.SignedDistance.SdfLight(Color: Vector3.One, Direction: new Vector3(x: 2f, y: 1.5f, z: 2f),
+            Kind: Puck.SignedDistance.SdfLightKind.Point, Param: 40f, Shadows: false, Weight: Puck.SignedDistance.SdfPhotometry.PositionalWeight(candela: 20000f)));
+        lamp.Count = 1;
+        rig.SourceFrame = rig.SourceFrame with { Lights = lamp };
+        rig.RefuseBackgroundSubmission();
+
+        var tables = rig.Selected.Tables;
+        var thrown = 0;
+
+        for (var frame = 0; ((frame < 256) && (thrown == 0)); frame++) {
+            try { rig.Produce(); } catch (InvalidOperationException) { thrown++; }
+        }
+        Assert.Equal(expected: 1, actual: thrown);
+        rig.StandConverged();
+        Assert.NotSame(expected: tables, actual: rig.Selected.Tables);
+    }
 }

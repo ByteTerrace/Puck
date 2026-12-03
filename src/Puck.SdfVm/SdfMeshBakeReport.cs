@@ -521,9 +521,9 @@ internal static class SdfMeshBakeReport {
             var names = string.Join(separator: ',', values: (named ?? []).Select(selector: static group => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{group.Selector}/{(group.Dynamic ? $"slot{group.Place}" : $"union{group.Place}")}/{(group.Loading ? "load" : "bake")}")));
             Say(output: output, line: $"[sdf.mesh-bake] start residency={residency} residency-id={residencyId} groups={groups} baking={baking} loading={loading} shared={shared} joined={joined} dynamic={dynamic} instances={instances} cause={cause} begun=[{names}{(((baking + loading) > NamedMost) ? ",…" : "")}] stencil-ops=[{stencil}]");
         }
-        // The store's account reads its directory, so it runs off the frame's thread.
+        // The store's account reads its directory, so it runs on the store's writer, off the frame's thread.
         if ((disk is not null) && ((baking == 0) || Output.HasValue)) {
-            _ = Task.Run(action: () => {
+            disk.OnWriter(work: () => {
                 if (baking > 0) {
                     EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: $"[sdf.mesh-bake] miss residency={residency} baking={baking}: {disk.ExplainMisses(identity: identity)}");
                 } else {
