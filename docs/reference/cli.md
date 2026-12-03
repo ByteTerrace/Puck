@@ -3766,8 +3766,9 @@ cost, `RuleWorkBudget.DoorUnits` on the sheet), other effect unit, host unit and
 seven scenario worlds, each adding one quantity to the one before it, runs them in this process with every binding
 judged in place every tick (the sheet's worst case), times each tick's rule part (`HostFrameWorkPart.TickRules`)
 and divides by the evaluator's own spent counts (`WorldRuleHost.SpentTotals`). Growth is timed apart against
-`StateArena.ReservationWork`. The host passes are not measured and take the check figure, which the build note
-says.
+`StateArena.ReservationWork`. The host unit (a decision perception's freeze and neighbourhood rebuild units,
+`WorldRuleSpent.HostUnits`) is not measured yet and takes the check figure, which the build note says; a flock
+affinity runs on the rule evaluator and is priced at the binding and check figures.
 
 ```text
 puck lease quiet --holder <lane> --wait 600 --settle 30 -- puck bench rules --device rtx4070 --output rtx4070-rules.json

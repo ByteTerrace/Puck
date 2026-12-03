@@ -469,9 +469,10 @@ public sealed class WorldDecisionNeighborLawTests {
             (2 * capacity),
             separate.DecisionGridPointsPerTick
         );
-        // A second grid keys its points, sorts them, and groups the sorted run.
+        // A second grid keys its points, radix-sorts them and groups the sorted run, at the rebuild's own bound for its
+        // cell width (the range rounded up to a power of two of raw units).
         Assert.Equal(
-            ((2L * capacity) + Puck.State.Rules.RuleWorkBudget.IntrosortWork(count: capacity).Units),
+            Puck.Physics.FixedSpatialNeighborhood.RebuildWork(capacity: capacity, cellWidth: FixedQ4816.FromRawBits(value: (long)((ulong)FixedQ4816.FromInteger(value: 33).Value).NextPowerOfTwo()), count: capacity),
             (separate.WorkUnitsPerTick.Units - shared.WorkUnitsPerTick.Units)
         );
         var noNeighbors = WorldRuleWorkBudget.Measure(definition: Document(policy: Policy() with { Options = [option with { Neighbors = null }] }));

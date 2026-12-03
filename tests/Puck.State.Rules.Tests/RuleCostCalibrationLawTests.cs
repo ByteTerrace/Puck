@@ -9,6 +9,8 @@ namespace Puck.State.Rules.Tests;
 public sealed class RuleCostCalibrationLawTests {
     private static readonly Dictionary<(int RowOrdinal, CellKey Key), RuleCellWriters> NoWriters = [];
 
+    private static RuleHostWork HostUnits(long units) => new(EvaluationChecks: RuleWork.Zero, Evaluations: RuleWork.Zero, Units: units);
+
     // A sweep of 100 bindings, 40 judged and 4 firing: setup 40 units, check 3 units a binding, and a firing of one
     // door and five element units.
     private static RuleWorkContributor Line(string name, RuleWork check, long elements, long doors = 1L) {
@@ -34,7 +36,7 @@ public sealed class RuleCostCalibrationLawTests {
     [Fact]
     public void TheUncalibratedFiguresPriceEveryUnitAtTheOldAssumption() {
         var line = Line(check: 3L, elements: 5L, name: "sweep");
-        var (tick, worst) = RuleCostCalibration.Uncalibrated.Price(hostUnits: 7L, lines: [line], writers: NoWriters);
+        var (tick, worst) = RuleCostCalibration.Uncalibrated.Price(host: HostUnits(units: 7L), lines: [line], writers: NoWriters);
 
         Assert.Equal(expected: ((line.WorkUnits.Units + 7L) * RuleCostCalibration.UncalibratedPicosecondsPerUnit), actual: tick.Picoseconds);
         Assert.Equal(expected: ((line.WorstUnits.Units + 7L) * RuleCostCalibration.UncalibratedPicosecondsPerUnit), actual: worst.Picoseconds);
@@ -51,7 +53,12 @@ public sealed class RuleCostCalibrationLawTests {
         Assert.Equal(expected: (timed.CheckUnits.Units + timed.FiringUnits.Units), actual: timed.WorkUnits.Units);
         // The worst case judges and fires every binding: setup 100, 100 judged, 300 check units, 100 firings.
         Assert.Equal(expected: ((100L + 100_000L + 3_000L) + (100L * (10_000L + 50_000L + 500L))), actual: timed.WorstUnits.Units);
-        Assert.Equal(expected: (timed.WorkUnits.Units + 14L), actual: calibration.Price(hostUnits: 7L, lines: [line], writers: NoWriters).Tick.Picoseconds);
+        Assert.Equal(expected: (timed.WorkUnits.Units + 14L), actual: calibration.Price(host: HostUnits(units: 7L), lines: [line], writers: NoWriters).Tick.Picoseconds);
+        // A host pass that evaluates programs: 7 units x 2, 3 evaluations x 1000 (the binding figure), 5 check units x 10.
+        var evaluating = new RuleHostWork(EvaluationChecks: 5L, Evaluations: 3L, Units: 7L);
+
+        Assert.Equal(expected: (14L + 3_000L + 50L), actual: calibration.HostTime(work: evaluating).Units);
+        Assert.Equal(expected: (timed.WorkUnits.Units + 3_064L), actual: calibration.Price(host: evaluating, lines: [line], writers: NoWriters).Tick.Picoseconds);
         Assert.Equal(expected: 300L, actual: calibration.GrowthTime(units: 100L).Picoseconds);
     }
     [Fact]
@@ -71,7 +78,7 @@ public sealed class RuleCostCalibrationLawTests {
         var other = pinned with { High = 1L, Low = 1L };
         var left = Line(check: 1L, elements: 2L, name: "left") with { Discriminators = [pinned] };
         var right = Line(check: 1L, elements: 9L, name: "right") with { Discriminators = [other] };
-        var tick = calibration.Price(hostUnits: 0L, lines: [left, right], writers: NoWriters).Changes.Picoseconds;
+        var tick = calibration.Price(host: RuleHostWork.Zero, lines: [left, right], writers: NoWriters).Changes.Picoseconds;
         var (leftTimed, rightTimed) = (calibration.Time(line: left), calibration.Time(line: right));
 
         // Both checks are charged; of two firings that pin one cell to different values, only the dearer can run.
@@ -80,7 +87,7 @@ public sealed class RuleCostCalibrationLawTests {
     [Fact]
     public void AnUnboundedLineHasNoTimeAndANegativeFigureIsRefused() {
         var line = Line(check: RuleWork.Unmodeled(reason: "operation 255"), elements: 5L, name: "sweep");
-        var (tick, _) = RuleCostCalibration.Uncalibrated.Price(hostUnits: 0L, lines: [line], writers: NoWriters);
+        var (tick, _) = RuleCostCalibration.Uncalibrated.Price(host: RuleHostWork.Zero, lines: [line], writers: NoWriters);
 
         Assert.False(condition: tick.IsKnown);
         Assert.False(condition: tick.Fits(budgetPicoseconds: long.MaxValue));

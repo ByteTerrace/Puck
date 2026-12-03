@@ -1818,7 +1818,10 @@ This packet holds the defects beside the memo.
   charges nowhere; host effects that charge a door without counting it
   (`WorldIdentityFactEffect`'s write, `WorldPlacementEffectCost.DocumentCost`,
   a document write and revalidation), priced as element units; the host
-  passes, priced at the check figure; and the search lane, still a unit
+  unit (decision perception's freeze and rebuild units,
+  `WorldRuleSpent.HostUnits`), priced at the check figure until `puck bench
+  rules` gains a host leg that times a perception scenario against those
+  units (`RuleCalibrationBench` writes `Host: check`); and the search lane, still a unit
   allowance (`SearchCapacity.MaxWorkUnitsPerStep`).
 - [medium] The rule phase's remaining volatile and visit costs are the memo's
   ([rule evaluation stays serial](engine-job-system.md#rule-evaluation-stays-serial)).

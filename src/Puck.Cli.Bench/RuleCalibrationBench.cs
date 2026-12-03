@@ -75,8 +75,9 @@ internal static class RuleCalibrationBench {
             (world.budget.rules --spent's units, the doors counted apart), so it is picoseconds per unit exactly as
             the sheet counts units.
             Arena growth is timed apart, over arenas whose growable row doubles to the per-row cell ceiling beside a full
-            fixed row, against StateArena.ReservationWork. The host passes (flock affinities, decision perception)
-            are not measured and take the check figure, which the build note says.
+            fixed row, against StateArena.ReservationWork. The host unit (a decision perception's freeze and
+            neighbourhood rebuild units) is not measured yet and takes the check figure, which the build note says;
+            flock affinities run on the rule evaluator and are priced at the binding and check figures.
 
             Take the reading on a quiet machine (puck lease quiet), then paste the printed `rules { ... }` block into
             the device's profile in worlds/standard/quality.puck. Exit 0 when every figure was measured, 1 when a

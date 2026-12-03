@@ -16,6 +16,7 @@ public readonly record struct TableSource(string Name, TableDocument? Document, 
 public class RuleCompileContext : IRuleCostContext {
     private readonly Dictionary<string, CompiledPattern> m_patternsByName = new(comparer: StringComparer.Ordinal);
     private readonly Dictionary<string, object> m_scope = new(comparer: StringComparer.Ordinal);
+    private readonly Dictionary<(int RowOrdinal, int DrawCount), BagDrawDistribution> m_bagDraws = [];
     private readonly List<RuleInstanceBinding> m_instanceBindings = [];
     private readonly HashSet<int> m_releasedInstanceSlots = [];
 
@@ -259,6 +260,17 @@ public class RuleCompileContext : IRuleCostContext {
         }
         m_instanceBindings.RemoveAt(index: (m_instanceBindings.Count - 1));
         _ = m_releasedInstanceSlots.Remove(item: binding.Slot);
+    }
+
+    /// <summary>Returns the one kept distribution every bag query this context compiles over a row and draw count
+    /// reads, created at the first.</summary>
+    /// <param name="rowOrdinal">The bag row's catalog ordinal.</param>
+    /// <param name="drawCount">The number of items drawn without replacement.</param>
+    /// <returns>The distribution.</returns>
+    public BagDrawDistribution BagDraw(int rowOrdinal, int drawCount) {
+        ref var distribution = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(dictionary: m_bagDraws, key: (rowOrdinal, drawCount), exists: out _);
+
+        return (distribution ??= new BagDrawDistribution(drawCount: drawCount, rowOrdinal: rowOrdinal));
     }
 
     // Scope identity keeps pattern-local token bindings separate from the enclosing rule's bindings.

@@ -23,7 +23,9 @@ public readonly record struct FixedNeighborhoodWork(int CellLookups, int Candida
 }
 /// <summary>A reusable fixed-point grid for bounded local perception, not a collision broadphase.</summary>
 /// <remarks>
-/// Rebuild copies the input before sorting it by cell and stable slot. Queries examine at most 27 cells and the
+/// Rebuild copies the input before ordering it by cell and stable slot, in work linear in the count: each point's cell
+/// and slot pack, offset from the image's least cell, into a key no wider than the spread needs, and a stable radix sort
+/// (<see cref="RadixSort"/>) orders the keys a word at a time. Queries examine at most 27 cells and the
 /// caller's candidate budget, including in a coincident crowd. A deterministic round-robin across occupied cells
 /// prevents a dense first cell consuming all attention. The sample ordinal's remainder selects the first cell;
 /// its quotient by the occupied-cell count rotates starting occupants independently. Using the same remainder
@@ -33,8 +35,17 @@ public readonly record struct FixedNeighborhoodWork(int CellLookups, int Candida
 /// Neither rebuild nor query allocates after construction. This mutable workspace is not thread-safe.
 /// </remarks>
 public sealed class FixedSpatialNeighborhood {
+    // The fields a point's sort key packs, least significant first: its slot, then its cell's Z, Y and X offsets.
+    private const int KeyFields = 4;
+
     private readonly Cell[] m_cells;
     private readonly Point[] m_points;
+    // Rebuild's workspace: each input ordinal's cell, the packed key words and the order they sort the ordinals into.
+    private readonly Key[] m_cellOf;
+    private readonly ulong[] m_keys;
+    private readonly ulong[] m_keyScratch;
+    private readonly int[] m_order;
+    private readonly int[] m_orderScratch;
     private readonly MarkedIndexSet m_seen = new();
 
     private int m_cellCount;
@@ -53,6 +64,11 @@ public sealed class FixedSpatialNeighborhood {
         CellWidth = cellWidth;
         m_points = new Point[capacity];
         m_cells = new Cell[capacity];
+        m_cellOf = new Key[capacity];
+        m_keys = new ulong[capacity];
+        m_keyScratch = new ulong[capacity];
+        m_order = new int[capacity];
+        m_orderScratch = new int[capacity];
     }
 
     /// <summary>Gets the allocated slot bound.</summary>
@@ -239,11 +255,82 @@ public sealed class FixedSpatialNeighborhood {
             NeighborsWritten: written
         );
     }
+    /// <summary>Returns the slot at a position of the frozen image, which holds the points ordered by cell (X, then Y,
+    /// then Z, each ascending) and, within a cell, by slot.</summary>
+    /// <param name="position">The position, from zero to <see cref="Count"/>.</param>
+    /// <returns>The slot.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="position"/> is outside the image.</exception>
+    public int OrderedSlot(int position) {
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(value: (uint)position, other: (uint)m_count, paramName: nameof(position));
+
+        return m_points[position].Index;
+    }
+    /// <summary>Returns the most work <see cref="Rebuild"/> reports for <paramref name="count"/> points in a neighborhood
+    /// of <paramref name="capacity"/> slots and cells <paramref name="cellWidth"/> wide, from the declarations alone: every
+    /// cell coordinate a Q48.16 position can floor to, so the sort key is as wide as any spread of points can make it.</summary>
+    /// <param name="count">The points.</param>
+    /// <param name="capacity">The slot bound.</param>
+    /// <param name="cellWidth">The cell width, strictly positive.</param>
+    /// <returns>The work units.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="count"/> or <paramref name="capacity"/> is negative,
+    /// or <paramref name="cellWidth"/> is not positive.</exception>
+    public static long RebuildWork(long count, int capacity, FixedQ4816 cellWidth) {
+        ArgumentOutOfRangeException.ThrowIfNegative(value: count);
+        ArgumentOutOfRangeException.ThrowIfNegative(value: capacity);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(value: cellWidth, other: FixedQ4816.Zero);
+
+        var width = cellWidth.Value;
+        var axis = AxisBits(span: unchecked((ulong)(long.MaxValue.FloorDivide(divisor: width) - long.MinValue.FloorDivide(divisor: width))));
+
+        return StagedWork(count: count, keyBits: (SlotBits(capacity: capacity) + (3 * axis)));
+    }
+    private static int AxisBits(ulong span) => (int)span.BitLength();
+    private static int SlotBits(int capacity) => ((capacity <= 1) ? 0 : (int)((uint)(capacity - 1)).BitLength());
+    // The work of a rebuild whose packed key is keyBits wide: staging every point, composing and sorting each key word,
+    // placing every point and grouping it into its cell.
+    private static long StagedWork(long count, int keyBits) {
+        var work = (3L * count);
+
+        for (var word = 0; ((word * 64) < keyBits); word++) {
+            work += (count + RadixSort.Work(count: count, keyBits: Math.Min(val1: 64, val2: (keyBits - (word * 64)))));
+        }
+        return work;
+    }
+    // One 64-bit word of a point's packed key: its slot in the low bits, then its cell's Z, Y and X offsets from the
+    // image's least cell, each as wide as widths names, so ordering the words most significant last orders by cell, then
+    // slot. A field that straddles a word boundary contributes its low bits to one word and its high bits to the next.
+    private static ulong KeyWord(int slot, in Key cell, in Key least, ReadOnlySpan<int> widths, int word) {
+        Span<ulong> fields = [
+            (ulong)slot,
+            unchecked((ulong)(cell.Z - least.Z)),
+            unchecked((ulong)(cell.Y - least.Y)),
+            unchecked((ulong)(cell.X - least.X)),
+        ];
+        var low = (word * 64);
+        var offset = 0;
+        var result = 0UL;
+
+        for (var field = 0; (field < KeyFields); field++) {
+            var width = widths[field];
+
+            if ((width > 0) && (offset < (low + 64)) && ((offset + width) > low)) {
+                // The overlap guarantees the shift lies strictly inside a word in either direction.
+                var shift = (offset - low);
+
+                result |= ((shift >= 0) ? (fields[field] << shift) : (fields[field] >> -shift));
+            }
+            offset += width;
+        }
+        return result;
+    }
     /// <summary>Replaces the image with the supplied points. Input order does not affect query results.</summary>
     /// <param name="points">Distinct stable slots and their positions; the input is never mutated.</param>
+    /// <returns>The work units the rebuild did, at most <see cref="RebuildWork"/> for the same count, capacity and cell
+    /// width: a unit for each point staged, each key word composed, each unit of <see cref="RadixSort.Sort"/>, each point
+    /// placed and each point grouped into its cell.</returns>
     /// <exception cref="ArgumentException">Input exceeds capacity, repeats a slot, or names an out-of-range slot.
     /// A refused rebuild leaves an empty image.</exception>
-    public void Rebuild(ReadOnlySpan<FixedSpatialPoint> points) {
+    public long Rebuild(ReadOnlySpan<FixedSpatialPoint> points) {
         m_count = 0;
         m_cellCount = 0;
         if (points.Length > Capacity) {
@@ -253,6 +340,10 @@ public sealed class FixedSpatialNeighborhood {
             );
         }
         m_seen.Clear();
+
+        var least = default(Key);
+        var greatest = default(Key);
+
         for (var ordinal = 0; (ordinal < points.Length); ordinal++) {
             var point = points[ordinal];
 
@@ -265,16 +356,53 @@ public sealed class FixedSpatialNeighborhood {
                     paramName: nameof(points)
                 );
             }
-            m_points[ordinal] = new Point(
-                CellFor(position: point.Position),
-                point.Index,
-                point.Position
+
+            var cell = CellFor(position: point.Position);
+
+            m_cellOf[ordinal] = cell;
+            m_order[ordinal] = ordinal;
+            (least, greatest) = ((ordinal == 0)
+                ? (cell, cell)
+                : (new Key(X: Math.Min(val1: least.X, val2: cell.X), Y: Math.Min(val1: least.Y, val2: cell.Y), Z: Math.Min(val1: least.Z, val2: cell.Z)),
+                    new Key(X: Math.Max(val1: greatest.X, val2: cell.X), Y: Math.Max(val1: greatest.Y, val2: cell.Y), Z: Math.Max(val1: greatest.Z, val2: cell.Z))));
+        }
+
+        Span<int> widths = [
+            SlotBits(capacity: Capacity),
+            AxisBits(span: unchecked((ulong)(greatest.Z - least.Z))),
+            AxisBits(span: unchecked((ulong)(greatest.Y - least.Y))),
+            AxisBits(span: unchecked((ulong)(greatest.X - least.X))),
+        ];
+        var keyBits = (((widths[0] + widths[1]) + widths[2]) + widths[3]);
+        var count = points.Length;
+        var keys = m_keys.AsSpan(length: count, start: 0);
+        var order = m_order.AsSpan(length: count, start: 0);
+        var work = (3L * count);
+
+        // Least significant word first: each pass is stable, so the last leaves the whole key in order.
+        for (var word = 0; ((word * 64) < keyBits); word++) {
+            for (var position = 0; (position < count); position++) {
+                var ordinal = order[position];
+
+                keys[position] = KeyWord(cell: in m_cellOf[ordinal], least: in least, slot: points[ordinal].Index, widths: widths, word: word);
+            }
+            work += (count + RadixSort.Sort(
+                keyBits: Math.Min(val1: 64, val2: (keyBits - (word * 64))),
+                keys: keys,
+                keyScratch: m_keyScratch,
+                values: order,
+                valueScratch: m_orderScratch
+            ));
+        }
+        for (var position = 0; (position < count); position++) {
+            var ordinal = order[position];
+
+            m_points[position] = new Point(
+                m_cellOf[ordinal],
+                points[ordinal].Index,
+                points[ordinal].Position
             );
         }
-        m_points.AsSpan(
-            0,
-            points.Length
-        ).Sort();
         for (var ordinal = 0; (ordinal < points.Length);) {
             var start = ordinal;
             var key = m_points[ordinal++].Key;
@@ -292,8 +420,10 @@ public sealed class FixedSpatialNeighborhood {
             );
         }
         m_count = points.Length;
+        return work;
     }
 
+    // The order a cell's binary search (FindCell) assumes is the order Rebuild's packed key sorts by: X, then Y, then Z.
     private readonly record struct Key(long X, long Y, long Z) : IComparable<Key> {
         public int CompareTo(Key other) {
             var order = X.CompareTo(value: other.X);
@@ -305,16 +435,7 @@ public sealed class FixedSpatialNeighborhood {
             );
         }
     }
-    private readonly record struct Point(Key Key, int Index, FixedVector3 Position) : IComparable<Point> {
-        public int CompareTo(Point other) {
-            return LexicographicOrder.Compare(
-                leftPrimary: Key,
-                leftSecondary: Index,
-                rightPrimary: other.Key,
-                rightSecondary: other.Index
-            );
-        }
-    }
+    private readonly record struct Point(Key Key, int Index, FixedVector3 Position);
     private readonly record struct Cell(Key Key, int Start, int Count);
     private readonly record struct CellKey(Key Key) : IComparable<Cell> {
         public int CompareTo(Cell other) => Key.CompareTo(other: other.Key);

@@ -159,34 +159,28 @@ public sealed class OddsOperand : RuleOperand {
 /// live integer cells of a keyed state row: the answer
 /// <see cref="GeneratingFunction.FromBagDraw(ReadOnlySpan{long}, int, NumberTheoreticTransformPlan?, long)"/> gives for
 /// the row's numbers.</summary>
-/// <remarks>The distribution is kept between reads by an <see cref="ArenaRowAggregate{TFold, TResult}"/>: a read whose
-/// row has not moved (its <see cref="StateArena.RowGeneration"/>, and both clocks when the row declares a trait) takes
-/// the published answer, and one whose row moved hands a <see cref="BagDrawAccumulator"/> only the items that left or
-/// joined, each one exact polynomial division or multiplication. A bag whose rebuild would make more than
-/// <see cref="RebuildWork"/> table updates reads as a fault, exactly as a rebuild refuses it, so the price of one read
-/// stays the row's reads plus that bound, or the tighter bound the row's declared value range gives.</remarks>
+/// <remarks>The distribution is a <see cref="BagDrawDistribution"/> every query over the same row and draw count in one
+/// compilation shares, so a firing that reads several queries of one bag builds the distribution once.</remarks>
 public sealed class BagOddsOperand : RuleOperand {
-    /// <summary>The most bivariate table updates one rebuild of the distribution may make
-    /// (<see cref="GeneratingFunction.BagDrawWork"/>).</summary>
-    public const long RebuildWork = (1L << 16);
-
     private readonly OperandAddress[] m_addresses;
     private readonly long? m_valueSpan;
-    private readonly ArenaRowAggregate<BagFold, GeneratingFunction?> m_bag;
+    private readonly BagDrawDistribution m_bag;
 
     /// <summary>Initializes the operand.</summary>
-    /// <param name="rowOrdinal">The bag row's catalog ordinal.</param>
-    /// <param name="drawCount">The number of items drawn without replacement.</param>
+    /// <param name="distribution">The bag's kept distribution: its row and draw count.</param>
     /// <param name="query">The compiled query.</param>
     /// <param name="target">The literal target value.</param>
     /// <param name="targetProgram">The dynamic target program, or <see langword="null"/>.</param>
     /// <param name="valueSpan">The bag row's declared greatest value less its least, or <see langword="null"/> when the
     /// row declares no range; it tightens the price.</param>
-    public BagOddsOperand(int rowOrdinal, int drawCount, OddsQuery query, long target, CompiledProgram? targetProgram = null, long? valueSpan = null)
+    /// <exception cref="ArgumentNullException"><paramref name="distribution"/> is <see langword="null"/>.</exception>
+    public BagOddsOperand(BagDrawDistribution distribution, OddsQuery query, long target, CompiledProgram? targetProgram = null, long? valueSpan = null)
         : base(valueKind: OddsQueryHelper.ResultKind(query: query)) {
-        DrawCount = drawCount;
+        ArgumentNullException.ThrowIfNull(argument: distribution);
+        m_bag = distribution;
+        DrawCount = distribution.DrawCount;
         Query = query;
-        RowOrdinal = rowOrdinal;
+        RowOrdinal = distribution.RowOrdinal;
         Target = target;
         m_valueSpan = valueSpan;
         TargetFrom = ((targetProgram is null)
@@ -200,7 +194,6 @@ public sealed class BagOddsOperand : RuleOperand {
             first: TargetFrom,
             use: AddressUse.Index
         );
-        m_bag = new ArenaRowAggregate<BagFold, GeneratingFunction?>(create: () => new BagFold(drawCount: drawCount), rowOrdinal: rowOrdinal);
     }
 
     /// <inheritdoc/>
@@ -235,8 +228,8 @@ public sealed class BagOddsOperand : RuleOperand {
     public override RuleWork Cost(IRuleCostContext context) {
         var capacity = context.RowCapacity(rowOrdinal: RowOrdinal);
         var rebuild = ((m_valueSpan is { } span)
-            ? Math.Min(val1: RebuildWork, val2: GeneratingFunction.BagDrawWork(drawCount: DrawCount, groupCount: capacity, valueSpan: span))
-            : RebuildWork);
+            ? Math.Min(val1: BagDrawDistribution.RebuildWork, val2: GeneratingFunction.BagDrawWork(drawCount: DrawCount, groupCount: capacity, valueSpan: span))
+            : BagDrawDistribution.RebuildWork);
 
         return (RuleWork.Known(units: capacity) + RuleWork.Known(units: rebuild));
     }
@@ -256,6 +249,46 @@ public sealed class BagOddsOperand : RuleOperand {
             ? Fact.Finite(kind: ValueKind, value: OddsQueryHelper.Evaluate(distribution: distribution, query: Query, target: target))
             : Fact.Faulted(kind: ValueKind));
     }
+}
+
+/// <summary>The exact distribution of a draw without replacement from the live integer cells of a keyed state row, kept
+/// between reads and shared by every <see cref="BagOddsOperand"/> one compilation builds over the same row and draw count
+/// (<see cref="RuleCompileContext"/> hands out one per pair), so every query of one bag reads one distribution.</summary>
+/// <remarks>The distribution is kept by an <see cref="ArenaRowAggregate{TFold, TResult}"/>: a read whose row has not moved
+/// (its <see cref="StateArena.RowGeneration"/>, and both clocks when the row declares a trait) takes the published answer,
+/// and one whose row moved hands a <see cref="BagDrawAccumulator"/> only the items that left or joined, each one exact
+/// polynomial division or multiplication. A bag whose rebuild would make more than <see cref="RebuildWork"/> table updates
+/// reads as a fault, exactly as a rebuild refuses it, so the price of one read stays the row's reads plus that bound, or
+/// the tighter bound the row's declared value range gives.</remarks>
+public sealed class BagDrawDistribution {
+    /// <summary>The most bivariate table updates one rebuild of the distribution may make
+    /// (<see cref="GeneratingFunction.BagDrawWork"/>).</summary>
+    public const long RebuildWork = (1L << 16);
+
+    private readonly ArenaRowAggregate<BagFold, GeneratingFunction?> m_bag;
+
+    /// <summary>Initializes a new instance of the <see cref="BagDrawDistribution"/> class over one row.</summary>
+    /// <param name="rowOrdinal">The bag row's catalog ordinal.</param>
+    /// <param name="drawCount">The number of items drawn without replacement.</param>
+    public BagDrawDistribution(int rowOrdinal, int drawCount) {
+        RowOrdinal = rowOrdinal;
+        DrawCount = drawCount;
+        m_bag = new ArenaRowAggregate<BagFold, GeneratingFunction?>(create: () => new BagFold(drawCount: drawCount), rowOrdinal: rowOrdinal);
+    }
+
+    /// <summary>Gets the bag row's catalog ordinal.</summary>
+    public int RowOrdinal { get; }
+    /// <summary>Gets how many items are drawn without replacement.</summary>
+    public int DrawCount { get; }
+    /// <summary>Gets the mirror that keeps the distribution current, whose counts say how its work was spent.</summary>
+    public ArenaRowMirror Mirror => m_bag.Mirror;
+
+    /// <summary>Returns the distribution over the row's live numbers.</summary>
+    /// <param name="arena">The arena.</param>
+    /// <param name="time">The clocks live numbers are read at.</param>
+    /// <param name="scratch">The calling thread's scratch.</param>
+    /// <returns>The distribution, or <see langword="null"/> for a bag the field or the rebuild bound refuses.</returns>
+    public GeneratingFunction? Read(StateArena arena, in ArenaTime time, Puck.Abstractions.Memory.ScratchContext scratch) => m_bag.Read(arena: arena, scratch: scratch, time: in time);
 
     // The bag's distribution, or null for a bag the field or the rebuild bound refuses. A table of BagDrawAccumulator
     // keeps it while the table fits MaxTableLength; a change it cannot take (a value outside the table's room) rebuilds
