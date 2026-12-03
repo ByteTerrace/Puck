@@ -57,7 +57,14 @@ anything else:
    delivered whole to a client, generated replication records,
    [a multi-seat client](#a-multi-seat-client), the bot-crowd verb, and the
    [security review](#security-review)'s withdrawal door before the hosted
-   world admits anyone.
+   world admits anyone. The seat counts are the owner's ruling. A world
+   takes one to four local players in split screen on one machine, and one
+   to many networked players. Each server has its own limit, not yet known.
+   A packed capital city in a large MMO is the aspiration for that limit,
+   so it is a scaling target, not a fixed number. The two combine fully:
+   split screen works in networked play, so one to four seats on one machine
+   join a hosted authority together, each with its own pane, alongside
+   everyone else on that server. The official world meets all of it.
 3. **Cross-world composition:** avatar modules that travel (item 16),
    transfers and federation, and the mechanisms under the portal-reached labs.
 
