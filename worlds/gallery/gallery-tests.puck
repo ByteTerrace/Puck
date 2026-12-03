@@ -1,4 +1,4 @@
-// A seat's way through the gallery on its own (gallery-root.puck): `puck test worlds/debug/gallery-root-tests.puck
+// A seat's way through the gallery on its own (gallery.puck): `puck test worlds/gallery/gallery-tests.puck
 // --reproduce --jobs 1`. She walks in from the forecourt, rides the north lift from level 0 to level 2, where the game
 // stations stand, and sits down at the first station's near chair with the context button, so the replay covers the hall's
 // walking contact, the lift car's carried solid and the table's engagement with its chair rows. Every position is read
@@ -6,16 +6,16 @@
 // however it is laid out. The test reads no machine, so the toybox's and the rentals' machines stay mounted but unstepped.
 
 schema: "puck.world.definition.v1"
-basis: "gallery-root"
+basis: "gallery"
 documentId: "gallery"
 
-import "gallery/layout"
+import "building/layout"
 import "../standard/game-station"
 
 machines: map(concat(toyboxMachines, rentalMachines), name => { name: name, running: false })
 
 // Where she stands in the north lift's car, 0.575 m behind its middle toward the rail at its back (the car's own
-// geometry, gallery/lifts.puck), and in the first station's near chair, a few centimetres over its floor.
+// geometry, building/lifts.puck), and in the first station's near chair, a few centimetres over its floor.
 let galleryCarStand = galleryWorld(galleryLifts[0].x, 0.05, (galleryLifts[0].z - 0.575))
 let galleryChairStand = gameStationChairAt(galleryGameStations[0], "near") + [0, 0.05, 0]
 let galleryChairFacing = gameStationChairYaw(galleryGameStations[0], "near")

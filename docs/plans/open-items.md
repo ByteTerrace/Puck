@@ -289,10 +289,12 @@ the full text):
   composing before admission, and a `lease quiet` that cannot hold an
   MCP-started World) are proper-fix work.
 
-**The official world.** `worlds/official` bases on the gallery package's
-entry (`worlds/gallery/gallery.puck`), declares `host.authorityNamespace`,
-seats one to four local players in split screen (the standard player's
-per-seat-count layouts) and admits up to `officialVisitors` networked visitors
+**The official world.** `worlds/official` stands alone on the gallery's set
+and composes the gallery package's modules by import
+(`worlds/gallery/building/root.puck`'s `galleryStand`, as the gallery's own
+entry does). It declares `host.authorityNamespace`, seats one to four local
+players in split screen (the standard player's per-seat-count layouts), sums
+its own body capacity and admits up to `officialVisitors` networked visitors
 through the standard visitor row, each granted Control over the toybox decks
 by screen name, the shape displays' consoles and the game stations' tables
 (`galleryVisitorControls`). The release builds, caches and hosts it. Still
@@ -399,7 +401,8 @@ word (`sdfShadowOpticalAccumulate`), unread anchors giving their layers back
 The Azure release keeps running while the gallery is the focus, and a red run
 is not chased ([AGENTS.md](../../AGENTS.md#pucks-purpose)). It builds, caches
 and hosts the official world, `worlds/official` (the deployment's `worldName`
-and `AzureCommand.HostedWorldSource`), which bases on the gallery package. The
+and `AzureCommand.HostedWorldSource`), which composes the gallery package's
+modules. The
 hosted store's world identity changed with it, so the first deploy of this
 change starts the official world on a fresh store. A deploy recovers from
 whatever its predecessor left

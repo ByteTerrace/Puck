@@ -8,8 +8,9 @@ floor by floor, all standing under one root placement whose frame (a position, a
 yaw and a uniform scale) places the whole building ([the modules](#the-modules)).
 This folder is the gallery package ([manifest.json](manifest.json)), which any
 world imports and changes as it needs: the official world
-([official.puck](../official/official.puck)) bases on its entry and admits
-visitors, and the debug world stands the building with its own floors.
+([official.puck](../official/official.puck)) composes its modules with its own
+seats, population and admission, and the debug world stands the building with
+its own floors.
 [`gallery.puck`](gallery.puck), the package's entry, boots the whole building alone,
 [`gallery-shell.puck`](gallery-shell.puck) its shell and theme with no module,
 and [`gallery-half.puck`](gallery-half.puck) and
@@ -1033,17 +1034,26 @@ landing with no tree is netted or railed.
 
 [`gallery-debug.puck`](../debug/gallery-debug.puck) is the debug world's composition:
 the building at `galleryFrame` with `galleryFloorsDebug`, imported by
-[`debug.puck`](../debug/debug.puck). [`building/root.puck`](building/root.puck) holds what
-a world booting the gallery alone adds (the lawn it stands on, reaching 12 m past
-both forecourts and the north and east walls; its seats' spawn `forecourt` on
-the west forecourt facing the entrance, where the play wheel's Respawn returns;
-its population, its font and its placement policy), which `gallery.puck`,
-`gallery-shell.puck`, `gallery-half.puck` and `gallery-double.puck` expand with
-their own frame and floors over the gallery set's settings
-([`set.puck`](set.puck)), with no inspection floor under them. Each takes the
-world-level defaults ([`defaults.puck`](defaults.puck): the Moth seating every
-local player, the day, the set's controls). `root.puck`'s `galleryVisitorControls`
-names what a world's visitors need Control over to work what a local seat works.
+[`debug.puck`](../debug/debug.puck). [`building/root.puck`](building/root.puck) is the
+module a world standing the gallery as its own site imports:
+`galleryStand(frame, floors, seats, players, home)` stands the building with
+the places, the lawn it stands on (reaching 12 m past both forecourts and the
+north and east walls), the size register, the placement envelope and the font it
+needs, and three functions give the values a world's own choices read from it:
+`galleryForecourtSpawn(frame)` (the spawn `forecourt` on the west forecourt
+facing the entrance, where the play wheel's Respawn returns),
+`galleryStandBodies(floors)` (the bodies the building stands on its own, which a
+world adds to its players' in `bodies.capacity`) and
+`galleryVisitorControls(floors)` (what a visitor needs Control over to work what
+a local seat works). Every world-level choice stays with the world: its
+namespace, admission, body capacity, seats, sky and metadata. `gallery.puck`,
+`gallery-shell.puck`, `gallery-half.puck` and `gallery-double.puck` each expand
+`galleryStand` with their own frame and floors over the gallery set's settings
+([`set.puck`](set.puck)), and take the gallery's own world-level choices: its
+seats, population, spawn and admission ([`gallery-world.puck`](gallery-world.puck)'s
+`galleryWorldChoices`), and its player, day and controls
+([`defaults.puck`](defaults.puck)). The official world makes those choices
+itself.
 
 ### One frame
 
