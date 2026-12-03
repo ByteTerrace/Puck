@@ -4,7 +4,6 @@ using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
-using Puck.State;
 using Puck.World;
 using Xunit;
 
@@ -470,10 +469,9 @@ public sealed class RemoteMcpTests {
         Assert.Throws<ArgumentException>(testCode: () => RemoteMcpServer.Build(options with { SubjectClaim = "oid" }));
         Assert.Throws<ArgumentException>(testCode: () => RemoteMcpServer.Build(options with { AllowedOrigins = ["*"] }));
     }
-    // The attached session runs the real `world.state.cell.set` handler against a real WorldServer: `alice` holds
-    // Mutate+Edit grants on both rows and `bob` holds none, so the tool call itself only proves the write was
-    // buffered — the grant verdict lands at the next tick boundary, exactly as it would for any other caller of
-    // `world.state.cell.set`, and is read back from the server's own state afterward.
+    // The attached session runs the real `world.state.cell.set` handler against a real WorldServer that the fixture's
+    // pump ticks: `alice` holds Mutate+Edit grants on both rows and `bob` holds none. The tool call answers with the
+    // settled receipt, and the grant verdict is read back from the server's own state afterward.
     [Fact]
     public async Task StateVectorWrite_GrantedPrincipalSucceedsAndUngrantedIsRefused() {
         if (!SupportedPlatform()) { return; }
@@ -529,7 +527,7 @@ public sealed class RemoteMcpTests {
             cancellationToken: Token
         );
 
-        Assert.False(condition: aliceSlotResult.IsError);
+        Assert.False(condition: aliceSlotResult.IsError, userMessage: Output(result: aliceSlotResult));
 
         var bobResult = await bob.CallToolAsync(
             "puck_state_vector_write",
@@ -542,13 +540,17 @@ public sealed class RemoteMcpTests {
             cancellationToken: Token
         );
 
-        Assert.False(condition: bobResult.IsError);
+        // The tool answers with the settled receipt, so bob's write is refused at the tick boundary by the grant gate: he
+        // is a live peer holding no grant on the row.
+        Assert.True(condition: bobResult.IsError, userMessage: Output(result: bobResult));
+        Assert.DoesNotContain(expectedSubstring: "not a live session", actualString: Output(result: bobResult));
 
         var server = fixture.RealWorldServer!;
+        IReadOnlyList<WorldStateRow>? state;
 
-        server.Advance(stepTicks: 1);
-
-        var state = server.ExportDefinition().State;
+        lock (fixture.RealWorldGate) {
+            state = server.ExportDefinition().State;
+        }
         var embeddingRow = WorldDefinitionRows.FindStateRow(name: "embedding", rows: state);
 
         Assert.NotNull(@object: embeddingRow);
@@ -586,9 +588,10 @@ public sealed class RemoteMcpTests {
             cancellationToken: Token
         );
 
+        // The write parses against the row's kind at the tick boundary, so the refusal is the settled mutation's.
         Assert.True(condition: invalidVectorResult.IsError);
         Assert.Contains(
-            expectedSubstring: "invalid vector",
+            expectedSubstring: "world.mutation.refused state row 'embedding' cell 'cell1'",
             actualString: Output(result: invalidVectorResult)
         );
     }

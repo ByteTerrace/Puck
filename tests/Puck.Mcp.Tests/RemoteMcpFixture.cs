@@ -16,7 +16,6 @@ using ModelContextProtocol.Client;
 using Puck.Commands;
 using Puck.Hosting;
 using Puck.Networking;
-using Puck.State;
 using Puck.Testing;
 using Puck.World;
 using Puck.World.Protocol;
@@ -36,6 +35,9 @@ internal sealed class RemoteMcpFixture : IAsyncDisposable {
     internal int Opened;
     internal bool UseRealWorldSession;
     internal WorldServer? RealWorldServer;
+    /// <summary>Held while the real-world session's pump ticks <see cref="RealWorldServer"/>; a test reads the server
+    /// under it.</summary>
+    internal readonly Lock RealWorldGate = new();
 
     private bool m_appDisposed;
     private X509Certificate2? m_certificate;
@@ -343,18 +345,20 @@ internal sealed class RemoteMcpFixture : IAsyncDisposable {
         private readonly Task m_pump;
         private readonly TextCommandSource m_source;
         private readonly TemporaryDirectory m_stateDirectory;
+        private readonly Principal m_alice;
+        private readonly Principal m_bob;
 
         internal RealWorldHost(RemoteMcpFixture owner) {
             m_owner = owner;
 
             var space = new StateSpace(dimensions: 8, model: "test-model", name: CellName.Parse(candidate: "lore"), revision: "1");
-            var definition = new WorldDefinition(StateRaw: new WorldStateSection(
+            var definition = Fixtures.WithPeerRoom(definition: Fixtures.BuildDocument() with { StateRaw = new WorldStateSection(
                 Spaces: [space],
                 World: [
                     new WorldStateRow(Capacity: 8, Kind: CellKind.Vector, Name: CellName.Parse(candidate: EmbeddingRowName), Space: "lore"),
                     new WorldStateRow(Kind: CellKind.Vector, Name: CellName.Parse(candidate: SlotEmbeddingRowName), Space: "lore"),
                 ]
-            ));
+            ) });
             var population = new WorldPopulation(definition: definition);
 
             m_stateDirectory = new TemporaryDirectory(bestEffortDelete: true, prefix: "puck-remote-mcp-tests-");
@@ -363,8 +367,12 @@ internal sealed class RemoteMcpFixture : IAsyncDisposable {
             var machines = new WorldMachineHost(screens: definition.Screens, engines: []);
             var server = new WorldServer(definition: definition, population: population, profiles: profiles, envelope: new WorldRenderEnvelope(), machines: machines);
 
-            GrantEdit(server: server, principal: AlicePrincipal, rowName: EmbeddingRowName);
-            GrantEdit(server: server, principal: AlicePrincipal, rowName: SlotEmbeddingRowName);
+            // Both callers act as peers the server admitted, so the refusal bob meets is the grant gate's, not the
+            // stale-session door's.
+            m_alice = Fixtures.AdmitPeer(server: server);
+            m_bob = Fixtures.AdmitPeer(server: server);
+            GrantEdit(server: server, principal: m_alice, rowName: EmbeddingRowName);
+            GrantEdit(server: server, principal: m_alice, rowName: SlotEmbeddingRowName);
 
             var link = new LoopbackTransport(server: server);
 
@@ -385,15 +393,18 @@ internal sealed class RemoteMcpFixture : IAsyncDisposable {
 
             m_source = new TextCommandSource(registry: registry);
             owner.RealWorldServer = server;
-            m_pump = PumpAsync(token: m_pumpLifetime.Token);
+            m_pump = PumpAsync(server: server, token: m_pumpLifetime.Token);
         }
 
         // Enqueue only queues a line; nothing drains it without a caller that owns the frame boundary. A real host
-        // drains its text source on its own tick pump — this stands in for that pump so an attached session's
-        // ExecuteAsync actually resolves.
-        private async Task PumpAsync(CancellationToken token) {
+        // drains its text source and ticks its server on its own pump, and this stands in for that pump: a mutation
+        // verb answers with its settled receipt, which only a tick boundary delivers.
+        private async Task PumpAsync(WorldServer server, CancellationToken token) {
             while (!token.IsCancellationRequested) {
-                m_source.Collect();
+                lock (m_owner.RealWorldGate) {
+                    m_source.Collect();
+                    server.Advance(stepTicks: 1);
+                }
 
                 try {
                     await Task.Delay(delay: TimeSpan.FromMilliseconds(value: 5), cancellationToken: token).ConfigureAwait(continueOnCapturedContext: false);
@@ -403,8 +414,6 @@ internal sealed class RemoteMcpFixture : IAsyncDisposable {
             }
         }
 
-        internal static Principal AlicePrincipal { get; } = Principal.Peer(generation: 1, index: 1);
-        internal static Principal BobPrincipal { get; } = Principal.Peer(generation: 1, index: 2);
 
         private static void GrantEdit(WorldServer server, Principal principal, string rowName) {
             if (!WorldMutationKindCatalog.TryParseMask(mask: out var kindMask, text: "UpsertStateCell", unknown: out _)) {
@@ -432,8 +441,8 @@ internal sealed class RemoteMcpFixture : IAsyncDisposable {
             m_owner.ChangeActive(by: 1);
 
             var principal = ((string.Equals(a: caller.Subject, b: "alice", comparisonType: StringComparison.Ordinal)
-                ? AlicePrincipal
-                : BobPrincipal
+                ? m_alice
+                : m_bob
             ));
             var session = new ConsoleControlSession(
                 source: m_source,

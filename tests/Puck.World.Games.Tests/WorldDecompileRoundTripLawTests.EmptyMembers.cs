@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Puck.World.Transpiler;
 using Puck.World.Transpiler.Decompiler;
+using Puck.World.Transpiler.Lowering;
 using Xunit;
 
 namespace Puck.World.Games.Tests;
@@ -181,7 +182,8 @@ public sealed partial class WorldDecompileRoundTripLawTests {
     }
     // Members the case document cannot hold alone. A rule row the walk builds carries no effect and a decision no period,
     // which the compiler refuses by name (PUCK026, PUCK029), so the members beneath a rule are held to the laws of the
-    // rule sugar; and `verdict` is a row a test block generates, which is open item S8's grammar gap.
+    // rule sugar; `verdict` is a row a test block generates, which is open item S8's grammar gap; and a spatial program is
+    // admitted whole (SdfSpatialProgram.Of), so a program missing its name or outputs is refused, not composed.
     private static bool IsHeldElsewhere(string pointer) =>
         (pointer.StartsWith(
             comparisonType: StringComparison.Ordinal,
@@ -189,7 +191,33 @@ public sealed partial class WorldDecompileRoundTripLawTests {
         ) || pointer.StartsWith(
             comparisonType: StringComparison.Ordinal,
             value: "state/world/verdict"
+        ) || pointer.StartsWith(
+            comparisonType: StringComparison.Ordinal,
+            value: SpatialProgram + "/"
         ));
+    private const string SpatialProgram = "placements/rows/scatter/program";
+    // A whole document's shape rows compile to their canonical form, every member the row sugar elides written at its
+    // default (WorldDocumentRowDefaults.CompleteShapes), so a case is compared with that form of itself.
+    private static JsonObject Canonical(JsonObject document) {
+        Complete(node: document);
+
+        return document;
+
+        static void Complete(JsonNode? node) {
+            if (node is JsonObject obj) {
+                foreach (var (key, value) in obj) {
+                    if ((key == "shapes") && (value is JsonArray shapes)) {
+                        WorldDocumentRowDefaults.CompleteShapes(shapes: shapes);
+                    }
+                    Complete(node: value);
+                }
+            } else if (node is JsonArray array) {
+                foreach (var item in array) {
+                    Complete(node: item);
+                }
+            }
+        }
+    }
     // Every member the schema declares, with the document that holds it empty (a list or an object) or null (a scalar).
     private static SortedDictionary<string, (List<Step> Path, JsonNode? Empty)> Members() {
         var cache = new Dictionary<string, JsonNode?>(comparer: StringComparer.Ordinal);
@@ -216,7 +244,8 @@ public sealed partial class WorldDecompileRoundTripLawTests {
         var losses = new List<string>();
 
         foreach (var (pointer, member) in cases) {
-            if (IsHeldElsewhere(pointer: pointer) || (member.Empty is null)) {
+            // An empty program has no outputs, so it is no program a source can write.
+            if (IsHeldElsewhere(pointer: pointer) || (pointer == SpatialProgram) || (member.Empty is null)) {
                 continue;
             }
 
@@ -248,7 +277,7 @@ public sealed partial class WorldDecompileRoundTripLawTests {
                 losses.Add(item: $"{pointer}: the printed source does not compile: {string.Join(separator: " | ", values: compilation.Diagnostics.Take(count: 1).Select(selector: static diagnostic => $"{diagnostic.Code}: {diagnostic.Message.Split(separator: '\n')[0]}"))}");
             } else if (FirstDifference(
                 actual: compilation.Json,
-                expected: document,
+                expected: Canonical(document: document.DeepClone().AsObject()),
                 path: string.Empty
             ) is { } loss) {
                 losses.Add(item: $"{pointer}: {loss}");
@@ -271,8 +300,9 @@ public sealed partial class WorldDecompileRoundTripLawTests {
 
         foreach (var (pointer, member) in cases) {
             // A member is held null to clear what a basis brings. The header members are not members of that kind: `schema`
-            // names the document and `basis` names where it stands, so a null there says what its absence says.
-            if ((pointer is "basis" or "schema") || IsHeldElsewhere(pointer: pointer)) {
+            // names the document and `basis` names where it stands, so a null there says what its absence says. Nor is the
+            // root `shades` table, which a whole document derives from the programs its members use.
+            if ((pointer is "basis" or "schema" or "shades") || IsHeldElsewhere(pointer: pointer)) {
                 continue;
             }
 
@@ -304,7 +334,7 @@ public sealed partial class WorldDecompileRoundTripLawTests {
             } else if (FirstDifference(
                 actual: compilation.Json,
                 // A null hash carries no pin. Other nulls still clear an inherited member, so they stay present.
-                expected: Build(path: member.Path, empty: null, omitLeaf: (member.Path[^1].Name == "hash")),
+                expected: Canonical(document: Build(path: member.Path, empty: null, omitLeaf: (member.Path[^1].Name == "hash"))),
                 path: string.Empty
             ) is { } loss) {
                 losses.Add(item: $"{pointer}: {loss}");

@@ -279,9 +279,10 @@ public sealed partial class WorldInputOwner {
         foreach (var contact in batch.Contacts.Span) {
             if (!contact.IsWellFormed()) { reason = "input.contacts: a contact names an unknown device or phase, or a number outside its device's range"; return false; }
         }
+        // The steady case changes no hashed state: it admits no event, so the step's event count stands as it is, and a
+        // world's own producer skips the admission altogether when it holds steady (WorldInputRuntime.AdmitProgramSnapshot),
+        // which a restored authority, holding no standing record yet, only matches if this branch writes nothing either.
         if (m_steadyImageVerified && batch.Events.IsEmpty && (batch.Image == Image) && ContributionsMatchAccepted(contributions: batch.Contributions.Span)) {
-            m_step = admission.Tick;
-            m_stepEvents = stepEvents;
             AdmitContacts(batch: in batch, tick: admission.Tick);
             return true;
         }

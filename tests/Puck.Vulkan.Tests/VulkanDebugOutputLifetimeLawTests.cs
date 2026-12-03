@@ -80,8 +80,16 @@ public sealed unsafe class VulkanDebugOutputLifetimeLawTests {
         GC.WaitForPendingFinalizers();
         GC.Collect();
     }
+    // A vkGet*ProcAddr stand-in. The instance has no VK_EXT_debug_utils entry point of its own, so the device-address
+    // record the factory keeps beside the messenger finds nothing to create (VulkanDeviceAddressBindings.Create returns
+    // null) and the messenger this law watches is the recording API's. Every other name resolves to a trap that returns
+    // zero, never to an address a call would jump through.
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static nint GetProcAddr(nint instance, byte* name) => 1;
+    private static nint GetProcAddr(nint instance, byte* name) => (MemoryMarshal.CreateReadOnlySpanFromNullTerminated(value: name).SequenceEqual(other: "vkCreateDebugUtilsMessengerEXT"u8)
+        ? 0
+        : ((nint)((delegate* unmanaged[Cdecl]<nint, nint, nint, nint, nint>)&Trap)));
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static nint Trap(nint first, nint second, nint third, nint fourth) => 0;
 
     private sealed class RecordingApi(string? failure) : IVulkanInstanceApi {
         private nint m_userData;

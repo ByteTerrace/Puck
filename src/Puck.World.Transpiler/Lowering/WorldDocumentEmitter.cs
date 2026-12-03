@@ -757,7 +757,13 @@ public static partial class WorldDocumentEmitter {
             var oldPointerSpatial = scope.CurrentPointer;
 
             scope.CurrentPointer = blockPointer;
-            var spatialJson = WorldShadeLowering.LowerSpatialBlock(block: block, scope: scope);
+            var spatialJson = (WorldShadeLowering.IsDocumentForm(members: block.Statements.Select(selector: static statement => statement switch {
+                PropertyNode property => property.Name,
+                BlockNode nested => nested.Identifier,
+                _ => string.Empty,
+            }))
+                ? WorldShadeLowering.AdmitSpatial(scope: scope, span: block.Span, value: DocumentLowering.At(context: position, lower: () => LowerBlockToObject(block: block, scope: scope), scope: scope))
+                : WorldShadeLowering.LowerSpatialBlock(block: block, scope: scope));
 
             scope.CurrentPointer = oldPointerSpatial;
             DocumentLowering.AssignMember(

@@ -68,6 +68,17 @@ public sealed class WorldRuleTimePricing {
         ? (BudgetPicoseconds - Slowest.Detail.RecurringChecks.Picoseconds)
         : 0L);
 
+    /// <summary>Returns the tick rate a world's rule work is budgeted and priced at: its simulation rate, or
+    /// <see cref="WorldDefinition.UnauthoredSimulationRateHz"/> for a resident world (rate 0), which steps no tick of
+    /// its own but still runs its rules when something steps it.</summary>
+    /// <param name="definition">The world.</param>
+    /// <returns>The rate in Hz, always positive.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="definition"/> is <see langword="null"/>.</exception>
+    public static int BudgetRateHz(WorldDefinition definition) {
+        ArgumentNullException.ThrowIfNull(argument: definition);
+
+        return ((definition.SimulationRateHz > 0) ? definition.SimulationRateHz : WorldDefinition.UnauthoredSimulationRateHz);
+    }
     /// <summary>Prices a sheet for every device a world authors.</summary>
     /// <param name="definition">The world: its rate, its rule share and its device profiles.</param>
     /// <param name="budget">The sheet the world's rules were priced at, in units.</param>
@@ -78,7 +89,7 @@ public sealed class WorldRuleTimePricing {
         ArgumentNullException.ThrowIfNull(argument: definition);
         ArgumentNullException.ThrowIfNull(argument: lines);
 
-        var rate = ((definition.SimulationRateHz > 0) ? definition.SimulationRateHz : WorldDefinition.UnauthoredSimulationRateHz);
+        var rate = BudgetRateHz(definition: definition);
         var percent = (definition.Simulation?.RulePercent ?? WorldSimulationDefaults.DefaultRulePercent);
         var issue = (((percent < 1) || (percent > 100)) ? $"simulation.rulePercent is {percent.ToString(provider: CultureInfo.InvariantCulture)}; it is a percent of the tick period, 1 to 100" : null);
         var clamped = Math.Clamp(value: percent, min: 1, max: 100);

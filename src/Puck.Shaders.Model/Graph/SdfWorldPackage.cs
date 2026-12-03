@@ -424,7 +424,8 @@ public static partial class SdfWorldPackage {
         Value(name: ShadePrograms, type: ShaderValueType.Uint),
         Value(name: ShadeDefault, type: ShaderValueType.Uint4),
         Value(name: ShadeView, type: ShaderValueType.Uint),
-        ShaderInterfaceMember.Value(group: ShaderInterfaceGroup.Pass, name: ShadeIdentity, type: ShaderValueType.Uint4, length: 2),
+        // A shade program's identity: one uint4 per 16 bytes of its identity key.
+        ShaderInterfaceMember.Value(group: ShaderInterfaceGroup.Pass, name: ShadeIdentity, type: ShaderValueType.Uint4, length: (Puck.Maths.IdentityKeyBuilder.SizeInBytes / 16)),
         Value(name: ShadeDemand, type: ShaderValueType.Float4),
         Value(name: ShadeBinWidths, type: ShaderValueType.Uint4),
         Value(name: ToonMode, type: ShaderValueType.Float),

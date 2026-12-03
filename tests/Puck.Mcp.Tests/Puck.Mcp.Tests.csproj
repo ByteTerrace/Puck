@@ -21,8 +21,14 @@
         <Compile Include="../Shared/Cli/ThreadPoolFloor.cs" Link="ThreadPoolFloor.cs" />
         <Compile Include="../Shared/VirtualClock.cs" Link="VirtualClock.cs" />
         <Compile Include="../Shared/World/ConsoleFixtures.cs" Link="World/ConsoleFixtures.cs" />
+        <!-- The real-world session admits its callers as live peers through the shared fixture's admission door. -->
+        <Compile Include="../Shared/World/CreationFixtures.cs" Link="World/CreationFixtures.cs" />
+        <Compile Include="../Shared/World/Fixtures.Server.cs" Link="World/Fixtures.Server.cs" />
+        <Compile Include="../Shared/World/Fixtures.cs" Link="World/Fixtures.cs" />
+        <Compile Include="../Shared/World/TestMachines.Empty.cs" Link="World/TestMachines.Empty.cs" />
     </ItemGroup>
     <ItemGroup>
         <Using Include="Puck.Cli.Testing" />
+        <Using Include="Puck.State" />
     </ItemGroup>
 </Project>

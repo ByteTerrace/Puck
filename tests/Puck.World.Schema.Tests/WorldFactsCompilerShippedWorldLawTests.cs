@@ -47,16 +47,14 @@ public sealed class WorldFactsCompilerShippedWorldLawTests {
 
         return hosts;
     }
-    // The documents another shipped document names under "imports", by full path: a fragment, whose rules the
-    // importing document carries once composed.
+    // The documents another shipped document names under "imports" or as its "basis", by full path: a fragment, or a
+    // basis that brings no ground or seat spawn of its own (the debug set), whose rules the document built on it
+    // carries once composed.
     private static HashSet<string> ImportTargets() {
         var targets = new HashSet<string>(comparer: StringComparer.OrdinalIgnoreCase);
 
         foreach (var path in ShippedWorlds()) {
-            foreach (var reference in References(
-                member: "imports",
-                path: path
-            )) {
+            foreach (var reference in References(member: "imports", path: path).Concat(second: References(member: "basis", path: path))) {
                 _ = targets.Add(item: ShippedWorldDocuments.Carrier(
                     name: reference,
                     referrer: path
@@ -100,7 +98,7 @@ public sealed class WorldFactsCompilerShippedWorldLawTests {
     // Why a document the load door refuses is still covered, or null when nothing accounts for it.
     private static string? Unloadable(string path, HashSet<string> imported) {
         if (imported.Contains(item: Path.GetFullPath(path: path))) {
-            return "another shipped document imports it";
+            return "another shipped document imports it or is built on it";
         }
 
         return ((WorldDocumentName.IsSourceFile(path: path) && (WorldSourceIndex.Declaration(path: path) is { EmitsDocument: false, Worlds.Count: 0 }) && Transpiler.WorldCompileSession.Shared.CompileFile(
