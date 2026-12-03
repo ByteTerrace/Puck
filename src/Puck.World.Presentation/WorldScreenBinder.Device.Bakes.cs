@@ -22,11 +22,10 @@ public sealed partial class WorldScreenBinder : IWorldBakeReadiness {
     public long Work => SdfMeshPathBake.Begun;
 
     // Whether the world's own residency owes a reading nothing: it stands parked (SdfWorldResidency.StandsParked: no render
-    // or sight has wanted it since it gave its tables back) and the last Dress presented no seat in this world
-    // (WorldFramePresenter.SeatsHere). The seat count closes the frame between the Dress that brings a seat home and the
-    // next frame's seated want (SdfWorldPasses.BeginFrame) claiming the wake, in which the residency still stands parked
-    // though a seat now sees it; a window onto the world claims the wake through the sight's want before its frame renders.
-    internal bool HostStandsAside => ((ViewHost is { StandsParked: true }) && (Presenter is { SeatsHere: 0 }));
+    // or sight has wanted it since it gave its tables back). Every frame that displays the world, or sees or nears a window
+    // onto it, wants it in the host's capture (WorldViewGraphHost.WantSightedWorlds), which claims the wake before the
+    // pump reads this, so a world anything shows never stands aside.
+    internal bool HostStandsAside => (ViewHost is { StandsParked: true });
 
     /// <inheritdoc/>
     public bool IsSettledSince(long mark) => (
