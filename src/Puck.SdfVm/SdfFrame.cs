@@ -488,6 +488,11 @@ public sealed record SdfFrame(
         get => m_content.Volumes;
         init => m_content = (m_content with { Volumes = value });
     }
+    /// <inheritdoc cref="SdfFrameContent.VolumeOwners"/>
+    public IReadOnlyList<object?> VolumeOwners {
+        get => m_content.VolumeOwners;
+        init => m_content = (m_content with { VolumeOwners = value });
+    }
     /// <inheritdoc cref="SdfFrameContent.MeshDraws"/>
     public IReadOnlyList<SdfMeshDraw> MeshDraws {
         get => m_content.MeshDraws;

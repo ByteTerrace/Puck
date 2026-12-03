@@ -41,9 +41,24 @@ internal sealed partial class WorldViewCommandModule {
         var target = (result.Target as WorldPickTarget);
         // A screen surface carries its screen index in its material id, above the screen sentinel.
         var screen = ((result.Material > SdfProgramBuilder.ScreenMaterialId) ? $" screen={(result.Material - SdfProgramBuilder.ScreenMaterialId - 1)}" : string.Empty);
+        var distance = ((result.Hit && (result.Ray is not null)) ? string.Create(provider: CultureInfo.InvariantCulture, handler: $" distance={result.Distance:0.###}") : string.Empty);
 
         return string.Create(provider: CultureInfo.InvariantCulture,
-            handler: $"[world.view.pick: instance={instance} request={result.Request} pixel={result.X},{result.Y} kind={((uint)result.Kind)} source={result.Source} material={result.Material}{screen} placement={(target?.Placement ?? "none")} body={(target?.BodyIndex?.ToString(provider: CultureInfo.InvariantCulture) ?? "none")} prototype={(target?.Prototype ?? "none")}{((target?.Scatter is { } scatter) ? $" scatter={scatter}" : string.Empty)} materialName={(result.MaterialName ?? "none")}]");
+            handler: $"[world.view.pick: instance={instance} request={result.Request} pixel={result.X},{result.Y} kind={((uint)result.Kind)} source={result.Source} material={result.Material}{screen} placement={(target?.Placement ?? "none")} body={(target?.BodyIndex?.ToString(provider: CultureInfo.InvariantCulture) ?? "none")} prototype={(target?.Prototype ?? "none")}{((target?.Scatter is { } scatter) ? $" scatter={scatter}" : string.Empty)} materialName={(result.MaterialName ?? "none")}{distance}{Crossed(result: result)}]");
+    }
+    // The bounded volumes the pick's ray enters before its opaque hit, nearest first: the volumes composite after the
+    // visibility record the pick reads, so the hit alone names what stands behind a plume or cloud.
+    private static string Crossed(SdfPickResult result) {
+        var crossed = result.Volumes;
+
+        if (crossed.Length == 0) { return " volumes=none"; }
+
+        return $" volumes=[{string.Join(separator: "; ", values: crossed.Select(selector: static volume => {
+            var owner = (volume.Box.Owner as WorldPickTarget);
+
+            return string.Create(provider: CultureInfo.InvariantCulture,
+                handler: $"volume={volume.Box.Index} kind={volume.Box.Volume.Kind.ToString().ToLowerInvariant()} placement={(owner?.Placement ?? "none")} body={(owner?.BodyIndex?.ToString(provider: CultureInfo.InvariantCulture) ?? "none")} prototype={(owner?.Prototype ?? "none")} enter={volume.Enter:0.###} exit={volume.Exit:0.###}");
+        }))}]";
     }
     private CommandResult Pick(CommandContext context, WireArgs args, TextCommandSession? session) {
         if (args.Count > 3) {
@@ -76,7 +91,8 @@ internal sealed partial class WorldViewCommandModule {
                 !float.IsFinite(f: x) || !float.IsFinite(f: y) || (x < 0) || (x >= 1) || (y < 0) || (y >= 1)) {
                 return CommandResult.Error(output: "[world.view.pick: coordinates must be finite normalized numbers in [0,1)]");
             }
-            var request = picker.Request(x: x, y: y);
+            // The answer captures its ray, so it names the volumes that ray crosses as well as the surface it hits.
+            var request = picker.Request(surface: true, x: x, y: y);
             var pending = $"[world.view.pick: instance={instance} request={request} pending]";
 
             if (session is null) {

@@ -269,6 +269,7 @@ public sealed partial class WorldCreationInstances {
         if (volumesNeedRebuild || m_packVolumesChanged) {
             if (m_hasAnyVolumes || (m_volumes.Count > 0)) {
                 m_volumes.Clear();
+                m_volumeOwners.Clear();
                 if (m_hasAnyVolumes) {
                     for (var index = 0; (index < m_poolCount); index++) {
                         if (!m_volumeActive[index] || (m_pool[index] is not { } live) || (live.PackedRoot is null)) {

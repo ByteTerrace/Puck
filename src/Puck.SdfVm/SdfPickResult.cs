@@ -35,23 +35,31 @@ public readonly record struct SdfPickResult(long Request, uint X, uint Y, uint W
     public bool Hit => (Kind != SdfVisibilityKind.Background);
     /// <summary>Gets the camera and ray sample captured by an inspector request, or null for an ordinary identity pick.</summary>
     public SdfReprojectionView? Sample { get; init; }
+    /// <summary>Gets the frame's bounded volumes posed as it drew them, captured with <see cref="Sample"/>, or null for an
+    /// ordinary identity pick.</summary>
+    public IReadOnlyList<SdfPickVolumeBox>? VolumeBoxes { get; init; }
+    /// <summary>Gets the bounded volumes the captured ray enters before the opaque hit, nearest first
+    /// (<see cref="SdfPickVolumes.Crossed"/>); empty for an ordinary identity pick.</summary>
+    public SdfPickVolume[] Volumes => SdfPickVolumes.Crossed(result: in this);
     /// <summary>Gets the captured camera cut revision, used to discard answers from a superseded view epoch.</summary>
     public long CutRevision { get; init; }
     /// <summary>Gets the rendered unit surface normal, or zero when no normal was requested or the pixel missed.</summary>
     public Vector3 Normal { get; init; }
     /// <summary>Gets the hit point reconstructed from the captured ray, never a later camera; null for a miss or an
     /// ordinary identity pick.</summary>
-    public Vector3? Point {
+    public Vector3? Point => ((Hit && (Ray is { } ray)) ? (ray.Origin + (ray.Direction * Distance)) : null);
+    /// <summary>Gets the captured ray through the sampled pixel, hit or miss: its origin and unit direction, along which
+    /// <see cref="Distance"/> is measured; null for an ordinary identity pick, which captures no camera.</summary>
+    public (Vector3 Origin, Vector3 Direction)? Ray {
         get {
-            if (!Hit || (Sample is not { } sample)) { return null; }
+            if (Sample is not { } sample) { return null; }
             var camera = sample.Camera;
             // The march's ray through the pixel centre, shifted by the frame's sub-pixel jitter as ViewProjection.Create
             // shifts it (ViewProjection.RayParameter reads the same sum).
             var ndc = (ViewProjection.NdcOf(uv: new Vector2(x: ((X + 0.5f) / Width), y: ((Y + 0.5f) / Height))) +
                 new Vector2(x: ((2 * sample.Jitter.X) / sample.Width), y: ((-2 * sample.Jitter.Y) / sample.Height)));
-            var direction = Vector3.Normalize(value: camera.RayThrough(ndc: ndc));
 
-            return (camera.Position + (direction * Distance));
+            return (camera.Position, Vector3.Normalize(value: camera.RayThrough(ndc: ndc)));
         }
     }
 }
