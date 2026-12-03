@@ -1613,7 +1613,10 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   per-face terms cancel badly against the far sky. Transmission integrates every
   glass material before the opaque hit; the nearest `SdfWorldPackage.GlassLayers`
   interfaces reflect, refract, emit and scatter: the sums’ layer list, nearest first, its first entry the near
-  interface (`frame/sdf-glass-front.hlsli`, `sdfGlassFrontAt`, the probe lookup's receiver too) and the rest
+  interface (`frame/sdf-glass-front.hlsli`), which the `glass-tiles` pass resolves once a pixel into the sums'
+  front words (`sdfGlassResolveFront`: the plane distance cut at the opaque hit, the shading and geometric
+  normals) and every later reader takes from them (`sdfGlassFrontAt`, `sdfGlassFrontDistanceOf`; the probe
+  lookup's receiver, the reflections and the shading alike), never resolving the plane again, and the rest
   after it (`sdfGlassNextLayer`), one loop composing front to back. The raster draws with no attachment
   (`SdfMeshRasterPass.GlassRenderPass`, a framebuffer of the allocated render extent): an interface's distance
   is its triangle's plane along the pixel's ray (`sdfGlassInterfaceAt`), the entry's distance code where the ray

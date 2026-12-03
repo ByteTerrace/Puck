@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-glass' (sha256/6e4a3b311c4fca47e979ec1c9a4314fbed68b371b1c4ee31d557db70de739bcd). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-glass' (sha256/095c6a0670e203d8e776a5d5f74be8318cd739196a4f62678f5e78e439789aea). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_GLASS
 #define PUCK_SHADER_INTERFACE_SDF_GLASS
 
@@ -287,14 +287,14 @@ struct SdfGlassPass {
     [[vk::offset(3532)]] uint _pad3532;
     [[vk::offset(3536)]] float4 worldLanes;
 };
-[[vk::binding(0, 3)]] ConstantBuffer<SdfGlassPass> passGroupIsa44972B9F : register(b0, space3);
-#define passGroup passGroupIsa44972B9F
+[[vk::binding(0, 3)]] ConstantBuffer<SdfGlassPass> passGroupIsa26D420EF : register(b0, space3);
+#define passGroup passGroupIsa26D420EF
 [[vk::binding(1, 3)]] Texture2D<float4> lit : register(t1, space3);
 [[vk::binding(2, 3)]] StructuredBuffer<uint> sdfVisibilityRecords : register(t2, space3);
 [[vk::binding(3, 3)]] StructuredBuffer<uint> sdfGlassSums : register(t3, space3);
 [[vk::binding(4, 3)]] StructuredBuffer<uint> sdfViewsProbeRecords : register(t4, space3);
 [[vk::binding(5, 3)]] RWStructuredBuffer<uint> sdfGlassTilesRW : register(u5, space3);
-[[vk::binding(6, 3)]] RWStructuredBuffer<uint> sdfGlassSumsClearRW : register(u6, space3);
+[[vk::binding(6, 3)]] RWStructuredBuffer<uint> sdfGlassSumsUpkeepRW : register(u6, space3);
 [[vk::binding(7, 3)]] RWStructuredBuffer<uint> sdfGlassArgumentsRW : register(u7, space3);
 [[vk::binding(8, 3)]] RWStructuredBuffer<uint> sdfGlassImageRW : register(u8, space3);
 [[vk::binding(9, 3)]] RWStructuredBuffer<uint> workCounters : register(u9, space3);

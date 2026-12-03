@@ -377,7 +377,8 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
     float opaque = (sdfVisibilityHit(visibility) ? visibility.t : worldFarDistance(view));
     uint word = sdfGlassSumWord(sdfGlassSlots(), slot, place);
     SdfMeshHit nearHit;
-    bool seen = sdfGlassFrontHit(word, nearHit);
+    float nearT;
+    bool seen = sdfGlassFrontAt(word, opaque, nearHit, nearT);
     bool final = sdfDebugComposesFinal(passGroup.debugMode);
     bool glass = (final && seen);
     int winding = (final ? sdfGlassWindingAt(word) : 0);
@@ -400,7 +401,6 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
     float3 origin = view.position.xyz;
     float3 rayDirection = cameraRayDirection(view, ((float2(pixel) + 0.5) / float2(extent)));
     float startRay = (worldSurfaceNearDistance(view) / dot(rayDirection, view.forward.xyz));
-    float nearT = (seen ? sdfGlassFrontDistance(word, nearHit, origin, rayDirection, opaque) : opaque);
     float insideDistance = 0.0;
     float3 insideDepth = 0.0;
     float3 insideScattered = float3(0.0, 0.0, 0.0);
@@ -807,8 +807,8 @@ bool sdfGlassPixelLightBounds(uint2 pixel, uint slot, uint2 extent, out float3 l
     }
 
     uint word = sdfGlassSumWord(sdfGlassSlots(), slot, sdfGlassTilePlace(pixel));
-    SdfMeshHit nearHit;
-    bool seen = sdfGlassFrontHit(word, nearHit);
+    float nearT;
+    bool seen = sdfGlassFrontDistanceOf(word, 0.0, nearT);
     int winding = sdfGlassWindingAt(word);
 
     if (!seen && (winding <= 0)) {
@@ -821,8 +821,9 @@ bool sdfGlassPixelLightBounds(uint2 pixel, uint slot, uint2 extent, out float3 l
     float3 origin = view.position.xyz;
     float3 rayDirection = cameraRayDirection(view, ((float2(pixel) + 0.5) / float2(extent)));
     float startRay = (worldSurfaceNearDistance(view) / dot(rayDirection, view.forward.xyz));
-    float nearT = (seen ? sdfGlassFrontDistance(word, nearHit, origin, rayDirection, opaque) : opaque);
     float insideDistance = 0.0;
+
+    nearT = (seen ? nearT : opaque);
 
     if (winding > 0) {
         float back = sdfGlassNearestBackAt(word);

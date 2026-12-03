@@ -1023,9 +1023,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
 
         void Dispatch(uint mode, int threads) {
             if (threads <= 0) { return; }
-            recorder.PushIndex(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, index: mode,
-                pipelineLayoutHandle: pipeline.LayoutHandle, stageFlags: GpuShaderStage.Compute);
-            recorder.Dispatch(command, (uint)threads.CeilingDivide(divisor: LightsGroupSize), 1, 1);
+            recorder.DispatchStep(commandBufferHandle: command, pipelineLayoutHandle: pipeline.LayoutHandle, index: mode, groupCountX: (uint)threads.CeilingDivide(divisor: LightsGroupSize));
         }
     }
     // The mask kernel's threads per group (SdfProbeLightsGroupSize in sdf-probe-lights.comp.hlsl).
