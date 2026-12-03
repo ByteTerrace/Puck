@@ -1545,46 +1545,65 @@ public sealed partial class WorldTransferEscrow {
         }
     }
 
-    /// <summary>Binds an identity a replay reads as the recording carried it: the one door a re-drive's arrival, its home
-    /// adoption and its recorded seat switch, and any arrival a replay over an account copy lands, all bind through. Over
-    /// a replay's account copy (<see cref="WorldOwnedWorlds.IsReplayCopy"/>) it is the copy's own identity of that id,
-    /// which first adopts the taped projection when it differs, so every seat under the id shares it as the live seats
-    /// shared the one owned object, the seats the restore bound included. Over a live account, which a re-drive never
-    /// writes, it is the one detached identity the id names: built from the first projection taped under the id, and
-    /// adopting each later one.</summary>
-    /// <param name="taped">The projection the tape recorded, or the arrival carried, for the binding.</param>
+    /// <summary>Binds an identity a re-drive reads as the tape recorded it: the one door a re-drive's home adoption and
+    /// its recorded seat switch bind through. The identity it answers projects exactly <paramref name="taped"/>, whatever
+    /// it held before, and this door refuses rather than answer one that does not, so a re-drive is a function of its
+    /// tape and never of what the account gained or lost since the recording. Which object is bound decides only who
+    /// shares it: over a replay's account copy (<see cref="WorldOwnedWorlds.IsReplayCopy"/>) the copy's own identity of
+    /// that id, so every seat under the id shares it as the live seats shared the one owned object, the seats the restore
+    /// bound included; over a live account, which a re-drive never writes, the one detached identity the id names for the
+    /// whole re-drive. Where the account's identity as it stood before this binding differs from the tape, the difference
+    /// is narrated as drift: over a copy only while no seat of the re-drive holds that identity yet, since once one does
+    /// it holds the re-drive's own state.</summary>
+    /// <param name="taped">The projection the tape recorded for the binding.</param>
+    /// <param name="used">What the drift report says the binding ran on.</param>
     /// <param name="bound">The identity to bind.</param>
-    /// <param name="reason">Why the identity refused the taped projection, or empty.</param>
-    /// <returns><see langword="true"/> when the projection is bound whole.</returns>
-    internal bool TryBindReplayed(in WorldIdentityProjection taped, out WorldIdentity bound, out string reason) {
-        var carried = WorldIdentity.FromProjection(
-            defaults: m_server.Definition.PlayerDefaults,
-            projection: in taped
-        );
+    /// <param name="reason">Why the identity cannot hold the taped projection, or empty.</param>
+    /// <returns><see langword="true"/> when <paramref name="bound"/> projects <paramref name="taped"/>.</returns>
+    internal bool TryBindReplayed(in WorldIdentityProjection taped, string used, out WorldIdentity bound, out string reason) {
+        var account = m_server.Account;
+        var standing = ((account.FindById(id: taped.Id) is { Document: not null } owned) ? owned : null);
 
-        if (m_server.Account.IsReplayCopy && (m_server.Account.FindById(id: taped.Id) is { Document: not null } owned)) {
-            bound = owned;
-            if (owned.HoldsWhatCarries(carried: carried)) {
-                reason = string.Empty;
-                return true;
+        if (account.IsReplayCopy && (standing is not null)) {
+            bound = standing;
+            if (HeldBySeat(identity: standing)) {
+                standing = null;
             }
-            return owned.TryAdopt(carried: carried, reason: out reason);
+        } else if (!m_detachedIdentities.TryGetValue(key: taped.Id, value: out bound!)) {
+            bound = WorldIdentity.FromProjection(defaults: m_server.Definition.PlayerDefaults, projection: in taped);
+            m_detachedIdentities.Add(key: taped.Id, value: bound);
         }
-
-        if (!m_detachedIdentities.TryGetValue(
-            key: taped.Id,
-            value: out bound!
-        )) {
-            bound = carried;
-            m_detachedIdentities.Add(
-                key: taped.Id,
-                value: bound
+        if (standing is not null) {
+            WorldReplaySnapshot.ReportAdoptionDrift(
+                current: standing,
+                narrationHub: account.NarrationHub,
+                taped: WorldIdentity.FromProjection(defaults: m_server.Definition.PlayerDefaults, projection: in taped),
+                used: used
             );
+        }
+        if (WorldIdentityProjectionWire.Matches(left: bound.Project(), right: taped)) {
             reason = string.Empty;
             return true;
         }
+        if (!bound.TryCarryExactly(projection: in taped, reason: out reason)) {
+            return false;
+        }
+        if (!WorldIdentityProjectionWire.Matches(left: bound.Project(), right: taped)) {
+            reason = $"identity '{taped.Id}' declares its records otherwise than the tape carried them, so it cannot project the taped identity";
+            return false;
+        }
+        return true;
+    }
+    // Whether a local seat holds this very identity object.
+    private bool HeldBySeat(WorldIdentity identity) {
+        var population = m_server.Population;
 
-        return bound.TryAdopt(carried: carried, reason: out reason);
+        for (var slot = 0; (slot < population.LocalSeatCount); slot++) {
+            if (population.IsActive(index: slot) && ReferenceEquals(objA: population.EntryBody(index: slot)?.Profile, objB: identity)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // The identity traveler `index` lands as: the projection its commit carried, or its reservation's when the commit
@@ -1618,37 +1637,29 @@ public sealed partial class WorldTransferEscrow {
 
         for (var index = 0; (index < arrival.Slots.Count); index++) {
             var slot = arrival.Slots[index];
+
+            // A re-drive of a recorded outcome is a function of its tape: a traveler the tape records coming home binds
+            // the projection the live adoption bound, facts and records included, through the replay binding, whichever
+            // account the re-drive reads. A replay's account copy is the account as the replay found it, which may hold
+            // what was written after the recording, so adopting into it as live did would carry that into the re-drive.
+            if (m_relandOutcome is { } recorded) {
+                if (recorded.Adopted[index] is not { } taped) {
+                    continue;
+                }
+
+                if (!TryBindReplayed(bound: out var replayed, reason: out var adoptionReason, taped: in taped, used: WorldReplaySnapshot.HomeArrivalTapedUsed)) {
+                    throw ReplayRefusal.ArrivalRefused.Raise(message: $"home identity '{taped.Id}' could not reproduce its recorded adoption — {adoptionReason}");
+                }
+                BindHomeProfile(profile: replayed, slot: slot);
+                adopted[index] = taped;
+                continue;
+            }
+
             var carried = m_server.Population.EntryBody(index: slot)?.Profile;
             var owned = ((carried is null)
                 ? null
                 : HomeIdentity(arrival: arrival, index: index, id: carried.Id));
 
-            // A re-drive of a recorded outcome over a live account is a function of its tape: a traveler the tape records
-            // coming home binds the projection the live adoption bound, facts and records included, in the replay
-            // binding's detached identity (TryBindReplayed), and nothing of the live catalog enters it. Where the owned
-            // identity has moved since the recording is reported, read-only. Over a replay's account copy the copy holds
-            // what the live account held (the traveller landed through the same binding), so the adoption below runs
-            // exactly as it ran live, into the identity every seat under the id shares.
-            if ((m_relandOutcome is { } recorded) && !m_server.Account.IsReplayCopy) {
-                if (recorded.Adopted[index] is not { } taped) {
-                    continue;
-                }
-
-                if (!TryBindReplayed(bound: out var detached, reason: out var adoptionReason, taped: in taped)) {
-                    throw ReplayRefusal.ArrivalRefused.Raise(message: $"home identity '{taped.Id}' could not reproduce its recorded adoption — {adoptionReason}");
-                }
-                if (owned is not null) {
-                    WorldReplaySnapshot.ReportAdoptionDrift(
-                        current: owned,
-                        narrationHub: m_server.Profiles.NarrationHub,
-                        taped: WorldIdentity.FromProjection(defaults: m_server.Definition.PlayerDefaults, projection: in taped),
-                        used: WorldReplaySnapshot.HomeArrivalTapedUsed
-                    );
-                }
-                BindHomeProfile(profile: detached, slot: slot);
-                adopted[index] = taped;
-                continue;
-            }
             if (
                 (carried is null) ||
                 (owned is null)

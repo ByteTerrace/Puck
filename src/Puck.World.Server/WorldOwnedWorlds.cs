@@ -89,8 +89,9 @@ public sealed class WorldOwnedWorlds : IDisposable {
     /// <returns>The replay's own catalog.</returns>
     public WorldOwnedWorlds CreateReplayCopy() => new(source: this);
     /// <summary>Gets a value indicating whether this catalog is a replay's copy (<see cref="CreateReplayCopy"/>): the
-    /// account as it stood when the replay's authority started, which writes other authorities made to the live account
-    /// since then reach only through what a traveller carried.</summary>
+    /// account as it stood when the copy was taken, which is the recording's start for a probe and the verification's
+    /// moment for a saved tape. A re-drive binds a copy's identity only through the escrow's replay binding, which makes
+    /// it project exactly what the tape recorded, so what the account gained after the recording never reaches it.</summary>
     public bool IsReplayCopy { get; }
 
     /// <summary>Gets a value indicating whether a tape reading this catalog is recording.</summary>

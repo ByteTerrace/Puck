@@ -97,7 +97,7 @@ otherwise writes **[opened]** (`src/Puck.World.Schema/WorldIdentity.cs:503-508`,
 ```
 
 The write lands on the owned document, or on the travelling row of an identity
-rebuilt from a projection **[opened]** (`src/Puck.World.Schema/WorldIdentity.cs:641-650`):
+rebuilt from a projection **[opened]** (`src/Puck.World.Schema/WorldIdentity.cs:728-737`):
 
 ```csharp
     // The facts row lives on the owned document, or on the travelling row of an identity that arrived as a projection.
@@ -161,7 +161,7 @@ because the profile is foreign **[opened]**
 
 `WorldIdentity.TryAdopt` writes every carried fact through `TrySetFact`, as the
 identity's own owner, skipping a home-scoped one, and records the first refusal
-**[opened]** (`src/Puck.World.Schema/WorldIdentity.Records.cs:241-247`):
+**[opened]** (`src/Puck.World.Schema/WorldIdentity.Records.cs:228-234`):
 
 ```csharp
         foreach (var cell in (carried.Facts?.Cells ?? [])) {

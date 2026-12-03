@@ -200,16 +200,18 @@ public sealed partial class WorldIdentity {
     }
     private void WriteFixed(CellName? slot, FixedQ4816 value) {
         if (slot is { } name) {
-            WriteState(row: new WorldStateRow(
-                Name: name,
-                Kind: CellKind.Fixed,
-                Cells: [new StateCell(
-                        Key: WorldStateRow.SlotKey,
-                        Value: CellValue.Fixed(rawBits: value.Value)
-                    )]
-            ));
+            WriteState(row: FixedSlot(name: name, value: value));
         }
     }
+    // The fixed slot row a rate is stored in, the shape ReadFixed reads back.
+    private static WorldStateRow FixedSlot(CellName name, FixedQ4816 value) => new(
+        Name: name,
+        Kind: CellKind.Fixed,
+        Cells: [new StateCell(
+                Key: WorldStateRow.SlotKey,
+                Value: CellValue.Fixed(rawBits: value.Value)
+            )]
+    );
 
     /// <summary>Rebuilds an arriving traveler's identity from its projection alone. <see cref="Document"/> is
     /// null; the explicitly transferred <see cref="RecordState"/> and <see cref="Facts"/> are its travelling durable
@@ -232,12 +234,97 @@ public sealed partial class WorldIdentity {
             colorHex: projection.ColorHex
         );
 
+        identity.CarryTravelling(projection: in projection);
+        return identity;
+    }
+    /// <summary>Makes this identity carry exactly what <paramref name="projection"/> carries, so its
+    /// <see cref="Project"/> answers that projection afterwards, while it stays the one object every seat holding it
+    /// reads. An identity with no <see cref="Document"/> takes the projection as its travelling state. An owned identity
+    /// rewrites what its document projects: its name, color and avatar, both rate slots, its facts row and that row's
+    /// declaration, and each crossing pool and pair pool the projection carries by name; its home pools, home-scoped
+    /// declarations, bindings, panel and seat look stay as they are.</summary>
+    /// <param name="projection">The projection to carry, of this identity's id.</param>
+    /// <param name="reason">Why the owned document cannot hold the projection's records, or empty on success.</param>
+    /// <returns><see langword="true"/> when the identity took the projection. A document whose crossing pools or record
+    /// declarations differ from the projection's can still project something else afterwards; the caller that needs
+    /// equality compares the projections.</returns>
+    /// <exception cref="InvalidOperationException"><paramref name="projection"/> names another identity, or its records
+    /// or facts are not a shape a projection carries.</exception>
+    public bool TryCarryExactly(in WorldIdentityProjection projection, out string reason) {
+        if (!string.Equals(a: projection.Id, b: Id, comparisonType: StringComparison.Ordinal)) {
+            throw new InvalidOperationException(message: $"identity '{Id}' cannot carry what '{projection.Id}' projects");
+        }
+        if (Document is not { } document) {
+            Name = projection.Name;
+            ColorHex = (string.IsNullOrWhiteSpace(value: projection.ColorHex) ? m_neutralColor : projection.ColorHex);
+            Color = ParseColor(hex: ColorHex, fallbackHex: m_neutralColor);
+            m_moveSpeed = projection.MoveSpeed;
+            m_turnSpeed = projection.TurnSpeed;
+            CarryTravelling(projection: in projection);
+            m_factsRevision++;
+            reason = string.Empty;
+            return true;
+        }
+
         WorldIdentityRecords.Validate(section: projection.Records);
         WorldIdentityFacts.Validate(row: projection.Facts);
-        identity.m_travelRecords = projection.Records;
-        identity.m_travelFacts = projection.Facts;
-        identity.Avatar = projection.Avatar;
-        return identity;
+
+        var identity = document.Identity!;
+        var facts = projection.Facts;
+        var declared = identity with {
+            Name = projection.Name,
+            Color = projection.ColorHex,
+            Avatar = projection.Avatar,
+            Facts = ((facts is { Capacity: { } capacity })
+                ? new WorldIdentityFacts(State: facts.Name, Capacity: capacity)
+                : identity.Facts),
+        };
+        var rows = new List<WorldStateRow>(capacity: (document.AuthoredState.Count + 3));
+
+        foreach (var row in document.AuthoredState) {
+            if ((row.Name != identity.FactsOrDefault.State) && (row.Name != facts?.Name) && (row.Name != declared.MoveSpeedState) && (row.Name != declared.TurnSpeedState)) {
+                rows.Add(item: row);
+            }
+        }
+        if (facts is not null) {
+            rows.Add(item: facts);
+        }
+        if (projection.MoveSpeed is { } move) {
+            rows.Add(item: FixedSlot(name: declared.MoveSpeedState, value: move));
+        }
+        if (projection.TurnSpeed is { } turn) {
+            rows.Add(item: FixedSlot(name: declared.TurnSpeedState, value: turn));
+        }
+
+        var carried = projection.Records;
+        var pools = document.StateRaw?.Pools?.Select(selector: pool => (((declared.TravelOf(pool: pool.Name) == WorldIdentityTravel.Crossing) &&
+            (carried?.Pools?.FirstOrDefault(predicate: incoming => (incoming.Name == pool.Name)) is { } incoming))
+            ? incoming
+            : pool)).ToArray();
+        var pairPools = document.StateRaw?.PairPools?.Select(selector: pair =>
+            (carried?.PairPools?.FirstOrDefault(predicate: incoming => (incoming.Name == pair.Name)) ?? pair)).ToArray();
+        var candidate = (document.WithWorldState(rows: rows, pools: pools, pairPools: pairPools) with { Identity = declared });
+
+        try {
+            _ = WorldIdentityRecords.Select(document: candidate);
+        } catch (InvalidOperationException exception) {
+            reason = $"identity '{Id}' cannot hold the records the projection carries: {exception.Message}";
+            return false;
+        }
+
+        Load(document: candidate);
+        m_factsRevision++;
+        reason = string.Empty;
+        return true;
+    }
+    // Takes a projection's records, facts and avatar as this identity's travelling state, admitting each through the
+    // check every reader of a projection passes.
+    private void CarryTravelling(in WorldIdentityProjection projection) {
+        WorldIdentityRecords.Validate(section: projection.Records);
+        WorldIdentityFacts.Validate(row: projection.Facts);
+        m_travelRecords = projection.Records;
+        m_travelFacts = projection.Facts;
+        Avatar = projection.Avatar;
     }
     /// <summary>Parses a hex color with a fallback.</summary>
     /// <param name="hex">The <c>#RRGGBB</c> hex color to parse.</param>
