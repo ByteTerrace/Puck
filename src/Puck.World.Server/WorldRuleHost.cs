@@ -761,8 +761,8 @@ public sealed partial class WorldRuleHost : IStateReader, IEffectHost, IArenaTra
         CompiledBodyRefKind.Cell => ((key.IsValid && Host.ReadArenaCell(
             key: key,
             rowOrdinal: rowOrdinal
-        ).TryFinite(raw: out var raw) && ((raw >> FixedQ4816.FractionBitCount) is var cellIndex) && (cellIndex >= 0) && (cellIndex < Host.Population.Capacity))
-        ? ((int)cellIndex)
+        ).TryFinite(raw: out var raw))
+        ? WorldBodiesLimits.BodyOfCell(capacity: Host.Population.Capacity, whole: (raw >> FixedQ4816.FractionBitCount))
         : -1),
         // 'placement:$each' names the placement whose id is the iterated key, which is what the compile-time
         // ordinal list is keyed by; a key naming no declared placement resolves no body.

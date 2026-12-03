@@ -297,8 +297,8 @@ players in split screen (the standard player's per-seat-count layouts), sums
 its own body capacity and admits up to `officialVisitors` networked visitors
 through the standard visitor row, each granted Control over the toybox decks
 by screen name, its handhelds' screens, the shape displays' consoles and the
-game stations' tables (`galleryVisitorControls`). A visitor takes one of the
-bodies its rentals and torches serve (`bodies.arrivals.bodies`). The release
+game stations' tables (`galleryVisitorControls`). A visitor rents a handheld
+and takes a torch from the same device pools a seat does. The release
 builds, caches and hosts it. Still owed are the runs that show it plays as it
 reads: a headless boot, four seats in process, four seats joined to a hosted
 authority, a visitor engaging a toybox screen by name, and a visitor renting a
@@ -1605,8 +1605,8 @@ parity across machines, and the unbuilt steps above.
 - [high, M1] **What a visitor to the official world cannot yet work.** The
   official world admits visitors with Control over the toybox decks (by screen
   name), the shape displays' consoles and the game stations' tables
-  (`galleryVisitorControls` in `worlds/gallery/building/root.puck`), and the
-  handhelds' screens of the bodies its visitors take. The portals' panels join
+  (`galleryVisitorControls` in `worlds/gallery/building/root.puck`), and every
+  rental handheld's screen. The portals' panels join
   the controls once the library is wired (`panelControls`).
 - [high] **Cross-machine `gallery-quick` prediction and authority clock lag.**
   On a Steam Machine seat playing `gallery-quick` against a `gallery-root`

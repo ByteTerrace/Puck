@@ -133,4 +133,10 @@ public sealed class WorldSessionStampSource : IWorldStampSource {
         index: out index,
         placementId: placementId
     );
+    /// <inheritdoc/>
+    public bool TryCellBody(string row, string? key, out int index) => m_mirror.TryCellBody(
+        index: out index,
+        key: key,
+        row: row
+    );
 }

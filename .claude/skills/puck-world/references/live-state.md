@@ -117,7 +117,7 @@ tick cost). A fixture that reads some machines stops the rest by name (the held
 world is added to that fragment. A machine that runs only while some state
 holds (a rented handheld) authors `runsWhen`, a state condition the tick decides
 before the machines step (`WorldTick.GateMachines`), rather than a rule toggling
-`running` through a document edit; the held `rentals-tests.puck` reads one start
+`running` through a document edit; `worlds/gallery/rentals-tests.puck` reads one start
 and stop. A machine that should run only while someone can see or play it
 authors `attention { within: <metres>, behind: <metres>, region: <place> }`:
 the same door suspends it on every tick no body a human occupies stands within

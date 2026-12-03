@@ -11946,7 +11946,7 @@ export type WorldPlacement = {
  */
 export type WorldPlacementAttach = {
   /**
-   * The 0-based population entity index the placement rides — the same indexing Entity and the console's body:<n> grant subject use, not the 1-based player.* seat number (body:1 is "player 2"). Validated within 0..the world's authored population capacity; the target need not be active at author time (see remarks — an inactive body at runtime makes the row contribute nothing, it does not refuse). Absent when Placement names the carrier; a row authors exactly one of the two.
+   * The 0-based population entity index the placement rides — the same indexing Entity and the console's body:<n> grant subject use, not the 1-based player.* seat number (body:1 is "player 2"). Validated within 0..the world's authored population capacity; the target need not be active at author time (see remarks — an inactive body at runtime makes the row contribute nothing, it does not refuse). Absent when Placement names the carrier; a row authors exactly one of the three carrier spellings.
    */
   bodyIndex: number | null;
   /**
@@ -11961,6 +11961,14 @@ export type WorldPlacementAttach = {
    * The inhabited placement whose body the row rides, named by its Id: the lowest active entity that placement's inhabit facet spawned. The population assigns a body its index when it admits it, so a module that names its carrier this way rides it in whatever world composes the module and in whatever order. While no body inhabits the placement the row contributes nothing.
    */
   placement?: string | null;
+  /**
+   * The declared Int state.world row whose cell names the body the row rides: the cell holds a 0-based entity index, read as a rule's cell:<row>:<key> body reference reads one (BodyOfCell), so the row rides whichever body a rule writes there, follows it while the cell holds it, and contributes nothing once the cell clears (a negative number, or no cell). A pool of carried things (a stall's handhelds, a rack of torches) is one row per thing, each naming its holder's cell, so what the world stands follows the things it stocks rather than the bodies that could hold them.
+   */
+  state?: string | null;
+  /**
+   * The cell inside State, or null for its slot cell: present exactly when the row is keyed.
+   */
+  key?: string | null;
 };
 
 /**

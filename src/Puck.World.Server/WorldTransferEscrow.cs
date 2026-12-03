@@ -407,6 +407,27 @@ public sealed partial class WorldTransferEscrow {
     /// custodian, folded from its durable custody records.</summary>
     public WorldCompanionCustody Custody { get; }
 
+    /// <summary>Returns what holds body index <paramref name="slot"/> for a body on its way to it: a custody hold
+    /// (<see cref="WorldCompanionCustody.HeldPlacement"/>), or a pending crossing's leased reservation, which its
+    /// commit lands in. The one answer the population's free test reads (<see cref="WorldPopulation.Holds"/>), so a
+    /// socket admission, the census and an inhabitant never take an index a crossing reserved, and a reservation reads
+    /// the same test.</summary>
+    /// <param name="slot">The body index.</param>
+    /// <returns>The placement the held body belongs to (empty when it belongs to none, as every leased index does), or
+    /// <see langword="null"/> when nothing holds the index.</returns>
+    public string? HeldSlot(int slot) {
+        if (Custody.HeldPlacement(slot: slot) is { } held) {
+            return held;
+        }
+        foreach (var lease in m_leases.Values) {
+            if (lease.Slots.AsSpan().Contains(value: slot)) {
+                return string.Empty;
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>Gets the first crossing sequence this authority has not yet made durable.</summary>
     public ulong CrossingSequence => m_crossingSequence;
 
@@ -2047,20 +2068,10 @@ public sealed partial class WorldTransferEscrow {
         PruneDepartedAdmissions();
         var consumed = new bool[m_server.Population.Capacity];
 
+        // The population's one free test (its Holds is HeldSlot): an active body, another crossing's lease and a held
+        // slot, which waits for its own body until that companion's verified return binds it, each consume an index.
         for (var slot = 0; (slot < consumed.Length); slot++) {
-            consumed[slot] = m_server.Population.IsActive(index: slot);
-        }
-
-        foreach (var lease in m_leases.Values) {
-            foreach (var slot in lease.Slots) {
-                if (((uint)slot) < ((uint)consumed.Length)) {
-                    consumed[slot] = true;
-                }
-            }
-        }
-        // A held slot waits for its own body: only that companion's verified return binds it.
-        for (var slot = 0; (slot < consumed.Length); slot++) {
-            consumed[slot] |= (Custody.HeldPlacement(slot: slot) is not null);
+            consumed[slot] = !m_server.Population.IsFreeSlot(index: slot);
         }
 
         if (request.BorderCapacity is { } borderCapacity) {

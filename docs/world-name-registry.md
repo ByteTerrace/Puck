@@ -1495,6 +1495,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.faceSources[].routes.key` | State | Key | Read | `WorldFaceRoutes.Key` |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.attach.localOffset` | State | Binding | Binding | `WorldPlacementAttach.LocalOffset` |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.attach.placement` | Placement | Names | Read | `WorldPlacementAttach.Placement` |
+| `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.attach.state` | State | Names | Read | `WorldPlacementAttach.State` |
+| `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.attach.key` | State | Key | Read | `WorldPlacementAttach.Key` |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.contribution.slotCreationId` | Prototype | Names | Read | `WorldPlacementContribution.SlotCreationId` |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.respond[].when[field].field` | Field | Names | Read | `WorldPlacementResponseCondition.FieldCondition.Field` |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.respond[].when[field].value{row}` | State | Names | Read | `WorldLatticeScalar.Row` |
@@ -2131,6 +2133,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.faceSources[].routes.key` | State | Key | Read | `WorldFaceRoutes.Key` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.attach.localOffset` | State | Binding | Binding | `WorldPlacementAttach.LocalOffset` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.attach.placement` | Placement | Names | Read | `WorldPlacementAttach.Placement` |
+| `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.attach.state` | State | Names | Read | `WorldPlacementAttach.State` |
+| `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.attach.key` | State | Key | Read | `WorldPlacementAttach.Key` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.contribution.slotCreationId` | Prototype | Names | Read | `WorldPlacementContribution.SlotCreationId` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.respond[].when[field].field` | Field | Names | Read | `WorldPlacementResponseCondition.FieldCondition.Field` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.respond[].when[field].value{row}` | State | Names | Read | `WorldLatticeScalar.Row` |
@@ -2767,6 +2771,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.faceSources[].routes.key` | State | Key | Read | `WorldFaceRoutes.Key` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.attach.localOffset` | State | Binding | Binding | `WorldPlacementAttach.LocalOffset` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.attach.placement` | Placement | Names | Read | `WorldPlacementAttach.Placement` |
+| `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.attach.state` | State | Names | Read | `WorldPlacementAttach.State` |
+| `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.attach.key` | State | Key | Read | `WorldPlacementAttach.Key` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.contribution.slotCreationId` | Prototype | Names | Read | `WorldPlacementContribution.SlotCreationId` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.respond[].when[field].field` | Field | Names | Read | `WorldPlacementResponseCondition.FieldCondition.Field` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.respond[].when[field].value{row}` | State | Names | Read | `WorldLatticeScalar.Row` |
@@ -3261,6 +3267,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `placements.rows[].faceSources[].routes.key` | State | Key | Read | `WorldFaceRoutes.Key` |
 | `placements.rows[].attach.localOffset` | State | Binding | Binding | `WorldPlacementAttach.LocalOffset` |
 | `placements.rows[].attach.placement` | Placement | Names | Read | `WorldPlacementAttach.Placement` |
+| `placements.rows[].attach.state` | State | Names | Read | `WorldPlacementAttach.State` |
+| `placements.rows[].attach.key` | State | Key | Read | `WorldPlacementAttach.Key` |
 | `placements.rows[].contribution.slotCreationId` | Prototype | Names | Read | `WorldPlacementContribution.SlotCreationId` |
 | `placements.rows[].respond[].when[field].field` | Field | Names | Read | `WorldPlacementResponseCondition.FieldCondition.Field` |
 | `placements.rows[].respond[].when[field].value{row}` | State | Names | Read | `WorldLatticeScalar.Row` |
@@ -4148,6 +4156,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].effects[][upsertPlacement].placement.faceSources[].routes.key` | State | Key | Read | `WorldFaceRoutes.Key` |
 | `rules[].effects[][upsertPlacement].placement.attach.localOffset` | State | Binding | Binding | `WorldPlacementAttach.LocalOffset` |
 | `rules[].effects[][upsertPlacement].placement.attach.placement` | Placement | Names | Read | `WorldPlacementAttach.Placement` |
+| `rules[].effects[][upsertPlacement].placement.attach.state` | State | Names | Read | `WorldPlacementAttach.State` |
+| `rules[].effects[][upsertPlacement].placement.attach.key` | State | Key | Read | `WorldPlacementAttach.Key` |
 | `rules[].effects[][upsertPlacement].placement.contribution.slotCreationId` | Prototype | Names | Read | `WorldPlacementContribution.SlotCreationId` |
 | `rules[].effects[][upsertPlacement].placement.respond[].when[field].field` | Field | Names | Read | `WorldPlacementResponseCondition.FieldCondition.Field` |
 | `rules[].effects[][upsertPlacement].placement.respond[].when[field].value{row}` | State | Names | Read | `WorldLatticeScalar.Row` |
@@ -4802,6 +4812,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.options[].effects[][upsertPlacement].placement.faceSources[].routes.key` | State | Key | Read | `WorldFaceRoutes.Key` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.attach.localOffset` | State | Binding | Binding | `WorldPlacementAttach.LocalOffset` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.attach.placement` | Placement | Names | Read | `WorldPlacementAttach.Placement` |
+| `rules[].decision.options[].effects[][upsertPlacement].placement.attach.state` | State | Names | Read | `WorldPlacementAttach.State` |
+| `rules[].decision.options[].effects[][upsertPlacement].placement.attach.key` | State | Key | Read | `WorldPlacementAttach.Key` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.contribution.slotCreationId` | Prototype | Names | Read | `WorldPlacementContribution.SlotCreationId` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.respond[].when[field].field` | Field | Names | Read | `WorldPlacementResponseCondition.FieldCondition.Field` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.respond[].when[field].value{row}` | State | Names | Read | `WorldLatticeScalar.Row` |
@@ -5479,6 +5491,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.faceSources[].routes.key` | State | Key | Read | `WorldFaceRoutes.Key` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.attach.localOffset` | State | Binding | Binding | `WorldPlacementAttach.LocalOffset` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.attach.placement` | Placement | Names | Read | `WorldPlacementAttach.Placement` |
+| `rules[].decision.onNoChoice[][upsertPlacement].placement.attach.state` | State | Names | Read | `WorldPlacementAttach.State` |
+| `rules[].decision.onNoChoice[][upsertPlacement].placement.attach.key` | State | Key | Read | `WorldPlacementAttach.Key` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.contribution.slotCreationId` | Prototype | Names | Read | `WorldPlacementContribution.SlotCreationId` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.respond[].when[field].field` | Field | Names | Read | `WorldPlacementResponseCondition.FieldCondition.Field` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.respond[].when[field].value{row}` | State | Names | Read | `WorldLatticeScalar.Row` |
@@ -6098,6 +6112,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `interactions.interactions[].effects[][upsertPlacement].placement.faceSources[].routes.key` | State | Key | Read | `WorldFaceRoutes.Key` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.attach.localOffset` | State | Binding | Binding | `WorldPlacementAttach.LocalOffset` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.attach.placement` | Placement | Names | Read | `WorldPlacementAttach.Placement` |
+| `interactions.interactions[].effects[][upsertPlacement].placement.attach.state` | State | Names | Read | `WorldPlacementAttach.State` |
+| `interactions.interactions[].effects[][upsertPlacement].placement.attach.key` | State | Key | Read | `WorldPlacementAttach.Key` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.contribution.slotCreationId` | Prototype | Names | Read | `WorldPlacementContribution.SlotCreationId` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.respond[].when[field].field` | Field | Names | Read | `WorldPlacementResponseCondition.FieldCondition.Field` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.respond[].when[field].value{row}` | State | Names | Read | `WorldLatticeScalar.Row` |

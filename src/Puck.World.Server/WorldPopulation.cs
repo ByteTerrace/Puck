@@ -57,7 +57,7 @@ internal enum PopulationKind {
 /// guards this state.
 /// </para>
 /// </remarks>
-public sealed partial class WorldPopulation : IWorldInhabitants {
+public sealed partial class WorldPopulation : IWorldCarriers {
     /// <summary>The 0-based entity index for a 1-based display number — the body-axis peer of
     /// <c>Client.PlayerRoster.SlotFromDisplay</c>, for a console verb that addresses an instance-targeted body by its
     /// 1-based token.</summary>

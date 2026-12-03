@@ -917,12 +917,13 @@ public sealed partial class WorldPopulation {
         max: PeerCapacity
     );
 
-    /// <summary>Gets or sets what holds an empty body index for a body that may come back to it (a companion whose title
-    /// is away or whose hop is pending, or a body a departure in doubt left), answering the placement the held body
-    /// belongs to (empty for none) or <see langword="null"/> for an index nothing holds. A held index is never
-    /// allocated: the census, inhabitant reconciliation and admission skip it, and a placement counts its held indices
-    /// as inhabitants, so a reload never replaces a body that is away. The authority that owns this population installs
-    /// it from its custody records; <see langword="null"/> holds nothing.</summary>
+    /// <summary>Gets or sets what holds an empty body index for a body on its way to it (a companion whose title is away
+    /// or whose hop is pending, a body a departure in doubt left, or a pending crossing's reserved index), answering the
+    /// placement the held body belongs to (empty for none) or <see langword="null"/> for an index nothing holds. A held
+    /// index is never allocated: the census, inhabitant reconciliation and admission skip it (<see cref="IsFreeSlot"/>),
+    /// and a placement counts its held indices as inhabitants, so a reload never replaces a body that is away. The
+    /// authority that owns this population installs it from its custody records and crossing leases
+    /// (<see cref="WorldTransferEscrow.HeldSlot"/>); <see langword="null"/> holds nothing.</summary>
     public Func<int, string?>? Holds { get; set; }
 
     /// <summary>Binds a companion that came home to the placement it left from, as that placement is installed now: the
@@ -1034,6 +1035,21 @@ public sealed partial class WorldPopulation {
         index = -1;
 
         return false;
+    }
+    // The arena an attached row's carrier cell is read from: the one the action-state lanes are bound to
+    // (BindActionStateLane), which the server rebinds whenever it assigns its live arena.
+    private StateArena? m_cellArena;
+
+    /// <inheritdoc/>
+    /// <remarks>Reads the cell as the bound arena stores it (<see cref="WorldStateReader.TryReadStoredWhole"/>) and
+    /// names a body only within this table's capacity, so a caller indexes the entity table with the answer
+    /// unchecked.</remarks>
+    public bool TryCellBody(string row, string? key, out int index) {
+        index = (((m_cellArena is { } arena) && WorldStateReader.TryReadStoredWhole(arena: arena, key: key, rowName: row, whole: out var whole))
+            ? WorldBodiesLimits.BodyOfCell(capacity: Capacity, whole: whole)
+            : -1);
+
+        return (index >= 0);
     }
 
     /// <summary>Gets a count that moves every time the placement table <see cref="BodyForPlacementOrdinal"/> reads is

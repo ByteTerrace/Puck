@@ -1150,7 +1150,7 @@ public sealed partial class WorldColliderSet : IContactField {
     internal void CollectCarriers(WorldPopulation population, List<int> carriers) {
         carriers.Clear();
         for (var row = 0; (row < m_attachedRows.Count); row++) {
-            if ((m_attachedRows[row].Placement.Attach is { } attach) && attach.TryCarrier(index: out var carrier, inhabitants: population) &&
+            if ((m_attachedRows[row].Placement.Attach is { } attach) && attach.TryCarrier(index: out var carrier, carriers: population) &&
                 population.IsActive(index: carrier) && !carriers.Contains(item: carrier)) {
                 carriers.Add(item: carrier);
             }
