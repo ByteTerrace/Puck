@@ -171,6 +171,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
     // that order up to the engine's ceiling (SdfProgramBuilder.MaxVolumes) — reused across frames and rebuilt only
     // when one of its three source revisions moves.
     private readonly List<SdfVolume> m_volumes = new(capacity: SdfProgramBuilder.MaxVolumes);
+    private readonly List<object?> m_volumeOwners = new(capacity: SdfProgramBuilder.MaxVolumes);
     private long m_volumesStaticRevision = long.MinValue;
     private long m_volumesPoolRevision = long.MinValue;
     private long m_volumesRigidRevision = long.MinValue;
@@ -180,12 +181,13 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
     private object? m_diagnosticSource;
 
     // Appends volumes to the frame's, up to the engine's ceiling, indexed so the interface's enumerator is never boxed.
-    private void AppendVolumes(IReadOnlyList<SdfVolume> volumes) {
+    private void AppendVolumes(IReadOnlyList<SdfVolume> volumes, IReadOnlyList<object?> owners) {
         if ((m_volumes.Count + volumes.Count) > SdfProgramBuilder.MaxVolumes) {
             throw new InvalidOperationException(message: $"The world frame needs {(m_volumes.Count + volumes.Count)} bounded volumes; the renderer holds {SdfProgramBuilder.MaxVolumes}.");
         }
         for (var index = 0; (index < volumes.Count); index++) {
             m_volumes.Add(item: volumes[index]);
+            m_volumeOwners.Add(item: ((index < owners.Count) ? owners[index] : null));
         }
     }
 
@@ -2452,9 +2454,10 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
 
         if ((staticVolumesRev != m_volumesStaticRevision) || (poolVolumesRev != m_volumesPoolRevision) || (rigidVolumesRev != m_volumesRigidRevision)) {
             m_volumes.Clear();
-            AppendVolumes(volumes: m_emitter.StaticVolumes);
-            AppendVolumes(volumes: m_animator.Volumes);
-            AppendVolumes(volumes: m_animator.RigidVolumes);
+            m_volumeOwners.Clear();
+            AppendVolumes(owners: m_emitter.StaticVolumeOwners, volumes: m_emitter.StaticVolumes);
+            AppendVolumes(owners: m_animator.VolumeOwners, volumes: m_animator.Volumes);
+            AppendVolumes(owners: m_animator.RigidVolumeOwners, volumes: m_animator.RigidVolumes);
             m_volumesStaticRevision = staticVolumesRev;
             m_volumesPoolRevision = poolVolumesRev;
             m_volumesRigidRevision = rigidVolumesRev;
@@ -2488,6 +2491,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 SlotRateCodes = (m_settings.RateTints ? m_animator.SlotRateCodes.ToArray() : ReadOnlyMemory<byte>.Empty),
                 ScreenRateCodes = (m_settings.RateTints ? ScreenRateCodes() : ReadOnlyMemory<byte>.Empty),
                 Volumes = m_volumes,
+                VolumeOwners = m_volumeOwners,
                 // Every emitter's mesh draws: the static placements' and the stamp pool's, then the neighbour worlds'.
                 MeshDraws = meshDraws.Draws,
                 MeshDrawsRevision = meshDraws.Revision,

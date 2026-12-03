@@ -9,6 +9,8 @@ groupshared float3 probeSky[6 * SDF_PROBE_GROUP_SIZE];
 groupshared float3 probeCorrection[6 * SDF_PROBE_GROUP_SIZE];
 groupshared float3 probeSkyCorrection[6 * SDF_PROBE_GROUP_SIZE];
 groupshared uint probeLights[SDF_MESH_IRRADIANCE_LIGHT_WORDS];
+// The slice's word of each kept light's visibility (SdfMeshProbeRelight.KeptWord): bit `lane` for the texel the lane shades.
+groupshared uint probeKept[SDF_PROBE_RELIGHT_KEPT_LIGHTS];
 // Adds one shaded ray to a lane's sums: its varying and local light into `varying` and `local` when it hit, its sky into
 // `sky` when it missed, each about the six axes at the ray's quadrature weight.
 void probeAccumulate(uint lane, float4 ray, bool hit, float3 varying, float3 local, float3 sky, float sign, bool correction) {
@@ -30,9 +32,10 @@ void probeAccumulate(uint lane, float4 ray, bool hit, float3 varying, float3 loc
 // lanes, and every SDF_PROBE_RELIGHT_SLICES-th group of its light visibility rays. A lane below the hit count shades its
 // texel's cached hit along the texel's centre (a hit shaded, a miss the sky's radiance about its texel); a lane past it
 // traces and shades one jittered radiance ray of the draw's quarter (sdf-probe-radiance-rays), and the quarter's texels
-// subtract their centre's light, so the correction sums hold the quarter's jittered light less its centre light. The
-// slice writes its partial sums behind the batch's results and fault word; sdf-probe-combine sums a probe's slices into
-// its output and record.
+// subtract their centre's light, so the correction sums hold the quarter's jittered light less its centre light. A hit
+// lane reads a kept light's visibility from the cache rather than tracing its shadow ray, the answer the CPU reference
+// traces, since the kept run was traced from the same hit along the same direction. The slice writes its partial sums
+// behind the batch's results and fault word; sdf-probe-combine sums a probe's slices into its output and record.
 [numthreads(SDF_PROBE_GROUP_SIZE, 1, 1)]
 void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     uint slice = group.x % SDF_PROBE_RELIGHT_SLICES;
@@ -60,7 +63,22 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     for (uint w = lane; w < SDF_MESH_IRRADIANCE_LIGHT_WORDS; w += SDF_PROBE_GROUP_SIZE) {
         probeLights[w] = 0u;
     }
+    if (lane < SDF_PROBE_RELIGHT_KEPT_LIGHTS) { probeKept[lane] = 0u; }
     GroupMemoryBarrierWithGroupSync();
+    // The lights this relight takes from the cache (SdfMeshProbeRelight.KeptWord): those the host keeps whose cached run
+    // was traced along the light's direction now. A traced slot's result words are its previous owner's, so a trace keeps
+    // nothing, as the cache pass decides for the record.
+    uint keptRuns = sdfProbeInput[input + 3] * SDF_PROBE_CACHE_WORDS + SDF_PROBE_CACHE_RESULT_WORD + SDF_PROBE_RELIGHT_KEPT_WORD;
+    uint kept = 0u;
+    if (valid && ((flags & 12u) == 8u)) {
+        uint hosted = sdfProbeInput[input + SDF_PROBE_RELIGHT_KEPT_INPUT_WORD];
+        [unroll] for (uint run = 0; run < SDF_PROBE_RELIGHT_KEPT_LIGHTS; run++) {
+            if ((((hosted >> run) & 1u) == 0u) || (run >= (uint)counts.y)) { continue; }
+            uint at = keptRuns + run * SDF_PROBE_RELIGHT_KEPT_RUN_WORDS + SDF_PROBE_RELIGHT_KEPT_HIT_WORDS;
+            uint3 traced = uint3(sdfProbeCache[at], sdfProbeCache[at + 1], sdfProbeCache[at + 2]);
+            if (all(traced == asuint(sdfProbeLighting[lightBase + run * SDF_PROBE_RELIGHT_LIGHT_ROWS].xyz))) { kept |= (1u << run); }
+        }
+    }
     uint place = slice * SDF_PROBE_GROUP_SIZE + lane;
     if (valid && place < SDF_PROBE_HIT_COUNT) {
         uint texel = place;
@@ -73,7 +91,15 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                 uint packed = sdfProbeCache[hits + 1 + 2 * texel];
                 float3 normal = sdfOctDecode(float2((int)(packed << 8) >> 24, (int)packed >> 24) / SDF_MESH_IRRADIANCE_DEPTH_NORMAL_SCALE);
                 float3 unanswered;
-                varying = sdfProbeShade(origin + ray.xyz * distance, normal, packed & 65535u, reuse, lane, local, unanswered);
+                uint keptLit = 0u;
+                [unroll] for (uint run = 0; run < SDF_PROBE_RELIGHT_KEPT_LIGHTS; run++) {
+                    if (((kept >> run) & 1u) != 0u) { keptLit |= ((sdfProbeCache[keptRuns + run * SDF_PROBE_RELIGHT_KEPT_RUN_WORDS + slice] >> lane) & 1u) << run; }
+                }
+                uint lit;
+                varying = sdfProbeShade(origin + ray.xyz * distance, normal, packed & 65535u, reuse, lane, kept, keptLit, lit, local, unanswered);
+                [unroll] for (uint met = 0; met < SDF_PROBE_RELIGHT_KEPT_LIGHTS; met++) {
+                    if (((lit >> met) & 1u) != 0u) { InterlockedOr(probeKept[met], 1u << lane); }
+                }
             }
             float3 sky = sdfProbeLighting[SDF_PROBE_RELIGHT_SKY_ROW + texel].xyz;
             probeAccumulate(lane, ray, hit, varying, local, sky, 1, false);
@@ -91,7 +117,8 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
             if (hit) {
                 uint packed = drawn.y;
                 float3 normal = sdfOctDecode(float2((int)(packed << 8) >> 24, (int)packed >> 24) / SDF_MESH_IRRADIANCE_DEPTH_NORMAL_SCALE);
-                varying = sdfProbeShade(origin + ray.xyz * distance, normal, packed & 65535u, true, lane, local, unanswered);
+                uint lit;
+                varying = sdfProbeShade(origin + ray.xyz * distance, normal, packed & 65535u, true, lane, 0u, 0u, lit, local, unanswered);
             }
             probeAccumulate(lane, ray, hit, varying, 0, sdfProbeLighting[SDF_PROBE_RELIGHT_SKY_ROW + texel].xyz, 1, true);
         }
@@ -149,4 +176,5 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     for (uint v = lane; v < SDF_MESH_IRRADIANCE_LIGHT_WORDS; v += SDF_PROBE_GROUP_SIZE) {
         sdfProbeHitsRW[partial + 36 + v] = probeLights[v];
     }
+    if (lane < SDF_PROBE_RELIGHT_KEPT_LIGHTS) { sdfProbeHitsRW[partial + SDF_PROBE_RELIGHT_PARTIAL_KEPT_WORD + lane] = probeKept[lane]; }
 }
