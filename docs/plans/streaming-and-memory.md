@@ -105,8 +105,8 @@ input, audio cut, lighting snap or late surface". Two things follow.
 
 ### What it walks
 
-Three crossings, each a chapter of the debug world's `seams` route
-([`worlds/debug/benchmark-route.puck`](../../worlds/debug/benchmark-route.puck)),
+Three crossings, each a chapter of the prior-art debug world's `seams` route
+([`experimental/debug-world/benchmark-route.puck`](../../experimental/debug-world/benchmark-route.puck)),
 played by the standard's seat program through the seat's own controls
 ([step 0](#step-0-the-walks-instrument)): the body walks from before the
 crossing's first demand to past it and back again. Only the painting's chapter
@@ -2172,8 +2172,8 @@ executor it finds.
 
 ### Step 0: the walk's instrument
 
-**Built.** The walk is the debug world's `seams` route
-([`benchmark-route.puck`](../../worlds/debug/benchmark-route.puck)): each crossing
+**Built.** The walk is the prior-art debug world's `seams` route
+([`benchmark-route.puck`](../../experimental/debug-world/benchmark-route.puck)): each crossing
 at the walk (5 m/s), the run (10 m/s, Left Shift held) and the run with the dash
 on each cooldown, a chapter each, played by the standard's seat program through
 the seat's own controls ([the benchmark](benchmark.md#the-route-is-places-played-by-an-authored-seat-program-stage-4)).

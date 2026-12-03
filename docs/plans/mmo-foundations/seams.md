@@ -400,7 +400,7 @@ The evidence favours a **hybrid composition (C3 + C1/C2)**:
 Each leading option can be proved in `worlds/debug` with a small, concrete scenario and existing console verbs/counters:
 
 1. **Frameless seam vs framed portal (Options S1 / F1):**
-   - **Scenario:** In `worlds/debug/`, place an invisible threshold doorway (a creation with an aperture face and no frame rings) beside the existing framed gallery paintings (`worlds/debug/paintings.puck`'s `showcasePortals`, built by `worlds/gallery/painting-frames.puck`'s `paintingPortals`) and a new adjacency to be authored. Citation check: the debug world has no `garden.puck` adjacency; `worlds/debug/debug.puck:56-68` is a run of `import` lines, `garden` is a global persisted destination (`worlds/debug/debug.puck:111-117`) reached through the gallery's painting portal, and no `.puck` file under `worlds/` authors an `adjacencies` row. This step and step 4 therefore first need an adjacency authored in the debug world.
+   - **Scenario:** In `worlds/debug/`, place an invisible threshold doorway (a creation with an aperture face and no frame rings) beside the framed gallery paintings (`experimental/debug-world/paintings.puck`'s `showcasePortals`, built by `worlds/gallery/painting-frames.puck`'s `paintingPortals`) and a new adjacency to be authored. Citation check: the prior-art debug world (`experimental/debug-world/debug.puck`) had no `garden.puck` adjacency; `garden` was a global persisted destination reached through the gallery's painting portal, and no `.puck` file under `worlds/` authors an `adjacencies` row. This step and step 4 therefore first need an adjacency authored in the debug world.
    - **Check:** Walk Player 1 through the frameless threshold and through the `garden` adjacency. Inspect `world.adjacencies`, `world.portals` and `world.screenshot <path.png> crossing` (`docs/architecture/worlds.md:539-540`, `:1154-1160` **[opened]**) to verify that both cross cleanly with zero bezel or frame geometry and preserve heading/velocity across the isometry.
 2. **Unobservability-gated layer transfer & hop cooldown (Option S1):**
    - **Scenario:** Author two layer instances of a debug room containing an interactable prop/node and a party-invite transfer trigger.
@@ -455,9 +455,9 @@ Each leading option can be proved in `worlds/debug` with a small, concrete scena
 - `src/Puck.World.Server/WorldOutputHub.cs`
 - `src/Puck.World.Server/WorldSessionSink.cs:1-300`
 - `src/Puck.World.Client/WorldAdjacencySceneEmitter.cs:1-300`
-- `worlds/debug/debug.puck:1-200`
-- `worlds/debug/garden.puck:1-150`
-- `worlds/debug/paintings.puck`
+- `experimental/debug-world/debug.puck` (prior-art debug world, formerly `worlds/debug/debug.puck`)
+- `experimental/debug-world/garden.puck` (prior-art garden, formerly `worlds/debug/garden.puck`)
+- `experimental/debug-world/paintings.puck` (prior-art painting wing, formerly `worlds/debug/paintings.puck`)
 - `worlds/standard/portal.puck`
 
 ### Web sources summarized (`[summary]` — pages for a reader lane to open if exact quotes are needed)
@@ -499,6 +499,6 @@ Each leading option can be proved in `worlds/debug` with a small, concrete scena
 
 A review lane from another family checked this page against its sources and the tree. Fetch dates and the inspected revision are in the commit that added this section. Corrections are made in place beside each claim, marked "Citation check".
 
-- **Puck code and document claims:** 30 checked. 28 confirmed at the cited lines (quotes match the files). 2 corrected: the debug world has no `garden` adjacency (section 4; `worlds/debug/debug.puck:56-68` is imports, and `garden` is a portal destination at `worlds/debug/debug.puck:111-117`), and `WorldRecipientView` and `WorldDeliveryCursor` were written as present mechanisms in Options I1 and C1 and the comparison table although neither is in `src/` yet. None refuted.
+- **Puck code and document claims:** 30 checked. 28 confirmed at the cited lines (quotes match the files). 2 corrected: the prior-art debug world (`experimental/debug-world/debug.puck`) had no `garden` adjacency (`garden` was a portal destination), and `WorldRecipientView` and `WorldDeliveryCursor` were written as present mechanisms in Options I1 and C1 and the comparison table although neither is in `src/` yet. None refuted.
 - **Web claims:** 27 checked, chosen as every claim the section 3 options or the summary's findings rest on that names a source. 5 confirmed as written (party invites move players to the leader's shard or layer, sharding's patch, GW2 placement heuristics, Unreal actor priority, GGPO's prediction and rollback). 16 corrected to what the opened page says, including five wrong or dead URLs (the Wowhead layer-hop article, GW2 `Megaserver_system`, both PC Gamer articles, and the GDC Vault talk ID), the WoW layer-hop mitigation's source and content, Infil's authorship and the cause of one-sided rollback, and the TiDi and M2-XFE details. 2 refuted: layer-hopping out of PvP combat (Blizzard's design added a longer delay after PvP combat) and worker-boundary behaviour as Worlds Adrift's cause (Bossa declined to blame SpatialOS). 4 stay unconfirmed and keep **[summary]** with the reason (FFXIV numbered instances and hunt timers, Dual Universe's shutdown cause, the Star Citizen comm-link, and the uncited intentional-desync exploit). No web claim on this page was labelled **[opened]**, so none was relabelled.
 - **Options affected:** S1 is strengthened (Blizzard's own design gated layer transfers on combat, loot and PvP). S3's external evidence fell away; its rejection now rests on Puck's architecture rules and EVE's M2-XFE. C2's mechanics are confirmed but the threats its witness and referee steps answer are uncited. I1 and C1 depend on the disclosure plan's `WorldRecipientView` landing. Debug-world proofs 1 and 4 need an adjacency authored first.

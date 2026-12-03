@@ -11,10 +11,9 @@ batch. [The skill](../SKILL.md) routes here.
 Repeat `--filter` for alternatives; generated world names and authored test
 names both match, and the verb reports the skipped count. The same selection
 governs `--record` and `--compare`. The lead runs full suites once per batch.
-`puck sweep` does not run while the debug world is not validated: its only
-plan, `worlds/debug/sweep.json`, runs the debug world's tools and its
-`worlds/debug/*-tests.puck` scenarios whatever `--world` names, so no sweep
-exists for the gallery until a gallery plan does.
+`puck sweep` runs `worlds/debug/sweep.json` against the fresh debug world
+(`worlds/debug/debug.puck`) and the gallery/lab tests it lists, and takes
+`--world` when aimed at another root.
 
 A change to simulation state stays deterministic. `puck test --reproduce` shows
 recorded input reproduces every authority from its checkpoint in the same

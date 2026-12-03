@@ -121,9 +121,9 @@ OAuth-protected remote HTTP; see [setup and trust](../Puck.Mcp/README.md).
 
 ## Usage
 
-For the debug world's portals (a window onto a second world, walking through
+For the prior-art debug world's portals (a window onto a second world, walking through
 it, and a portal seen through a portal) and the verbs that inspect them, see
-[Debug world portals](../../worlds/debug/debug.md).
+[Prior-art debug world portals](../../experimental/debug-world/debug.md).
 
 For the standalone avatar prototype, see the [Moth flight studio](../../worlds/gallery/avatars/moth/moth.md).
 It is a rebuilt SDF avatar with inspection cameras, walking and flight poses,
@@ -1288,13 +1288,12 @@ Facts a script needs:
   entry `debug.puck`, with its basis `avatars/moth/suits.puck`, the `quality.puck`
   presets that avatar imports, the `skies.puck` and `shapes.puck` modules it
   imports, the standard package's skin, controls, camera feel and shared
-  binding-bar layouts (`worlds/standard/`). The debug world's `controls.puck`
-  refines its Go and Tour pages and adds Places beside the standard Act, View
-  and Bar rings, with `pad-kit.puck` holding its place definitions, and
-  `garden.puck` and `night.puck`, the destinations its painting wing's portals
-  open onto, and `paintings.puck`, the wing in the gallery hall
-  ([the portal demo](../../worlds/debug/debug.md));
-  every other world named in this bullet is quarantined under
+  binding-bar layouts (`worlds/standard/`). The prior-art debug world
+  (`experimental/debug-world/`) refined its Go and Tour pages and added Places
+  beside the standard Act, View and Bar rings, with `garden.puck` and
+  `night.puck` as the destinations its painting wing's portals opened onto
+  ([the prior-art portal demo](../../experimental/debug-world/debug.md));
+  every other prior-art world named in this bullet is quarantined under
   `experimental/src/Puck.World/Assets/worlds/`
   ([decision](../../docs/decisions/engine-design.md#one-live-world-while-the-campaign-runs)).
   The quarantined island, `worlds/puck.world.json`, is a delta over
@@ -1493,8 +1492,8 @@ Physical chess stands on the gallery's game station, whose holodeck stands the
 pieces as bodies while chess is shown
 ([`chess-station.puck`](../../worlds/games/chess-station.puck); its
 [notes](../../worlds/gallery/game-station.md) cover play, its computer opponent,
-and its scenarios), near the board game room's Go and Reversi
-([`go.md`](../../worlds/debug/go.md), [`reversi.md`](../../worlds/debug/reversi.md)). Its board uses the tabletop primitive (see the
+and its scenarios), near the board game room's prior-art Go and Reversi tables
+([Go](../../experimental/debug-world/go.md), [Reversi](../../experimental/debug-world/reversi.md)). Its board uses the tabletop primitive (see the
 [schema reference](../Puck.World.Schema/README.md#discrete-boards-cards-and-turns)),
 and `world.tabletop` reads the board's frame, observation, and bound rows.
 
@@ -1935,7 +1934,7 @@ leaving chord is claimed system-wide; leaving, however the seat leaves, brings
 the World's window to the front. The pad never holds a press on the World's
 own window frame, which Windows would answer with a modal loop on the World's
 window thread that only the pad's unsent release could end: a click there runs
-the caption button's command at once. The debug world's [desktop computer](../../worlds/debug/desktop.md) is
+the caption button's command at once. The prior-art debug world's [desktop computer](../../experimental/debug-world/desktop.md) is
 the worked case.
 A headless or offscreen boot has no window and no such verb.
 
@@ -1989,9 +1988,9 @@ authority; `screen.insert`, `forge.play` and `machine.swap` (a file from the
 machine's authored `contentFolders`, which `machine.content` lists) use that
 executor for named producers, and the host admits from any of them only content
 the machine already names or a file directly in one of its `contentFolders`; a
-screen showing no declared machine mounts nothing. `screen.eject` detaches the display. The debug
-world's device row runs one of each machine
-([`devices.md`](../../worlds/debug/devices.md)). The screen operations (insert, eject,
+screen showing no declared machine mounts nothing. `screen.eject` detaches the display. The prior-art debug
+world's device row ran one of each machine
+([prior-art devices guide](../../experimental/debug-world/devices.md)). The screen operations (insert, eject,
 select, options, link, unlink) remain their own ordered payload kind beside the
 generic provider operation. Generic provider operations are refused during recording until the tape
 can capture their execution. A screen showing a machine output reads it as a

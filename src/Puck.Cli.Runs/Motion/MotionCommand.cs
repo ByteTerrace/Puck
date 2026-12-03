@@ -18,8 +18,8 @@ public static partial class MotionCommand {
         if (!CliPaths.TryGetRepositoryRoot(repositoryRoot: out var repositoryRoot)) {
             return CliExit.Refused;
         }
-        if (scenariosPath is null) {
-            return CliExit.Refuse(verb: Verb, what: "--scenarios", why: "names no scenario file; a scenario file belongs to the layout of the world it was written for, so none is assumed");
+        if (string.IsNullOrWhiteSpace(value: scenariosPath)) {
+            return CliExit.Refuse(verb: Verb, what: "--scenarios", why: "pass --scenarios <file> to name a puck.motion.scenarios.v1 scenario file; a scenario file belongs to the layout of the world it was written for, so none is assumed");
         }
 
         var scenarioFile = Path.GetFullPath(path: scenariosPath);
@@ -90,7 +90,7 @@ public static partial class MotionCommand {
     public static Command Create() {
         var routeOption = new Option<string>(name: "--route") { Description = "Run a generic authored no-capture route twice through its canonical authority tape, checking per-tick presentation equivalence before reporting controlled tick throughput. This is not the normal realtime frame bar." };
         var againstOption = new Option<string>(name: "--against-world-artifact") { Description = "The second route replay's World entry assembly; the first artifact again (A/A) when omitted. Both must implement the same route protocol." };
-        var scenariosOption = new Option<string>(name: "--scenarios") { Description = "The scenario file, written for the layout of the world --world names. Required for a still run; --route reads no scenario file." };
+        var scenariosOption = new Option<string>(name: "--scenarios") { Description = "The puck.motion.scenarios.v1 scenario file to run, written for the layout of the world --world names (required unless --route is given)." };
         var scenarioOption = new Option<string[]>(name: "--scenario") { AllowMultipleArgumentsPerToken = true, Description = "Run only the named scenario (repeat or list several); every scenario of the file when omitted." };
         var listOption = new Option<bool>(name: "--list") { Description = "Print each selected scenario's name, form, stills and note, and boot nothing." };
         var reproduceOption = new Option<bool>(name: "--reproduce") { Description = $"Run everything twice in fresh Worlds; exits 1 for unequal pose or capture hashes, missing camera images, or pixels beyond {MotionReport.MaximumResiduePixels} changed pixels per still and {MotionReport.MaximumResidueLevel} channel level." };
@@ -116,9 +116,9 @@ public static partial class MotionCommand {
             lease first, and never run it beside another GPU job.
 
             A scenario is a start pose and form (suited or pilot), tick-pinned console lines (body.fly,
-            body.press, player.signal, a suit press) and the ticks to capture. --scenarios names the file
-            (required, since a scenario file is written for one world's layout); add a scenario by editing it. Its
-            format is documented in docs/reference/cli.md.
+            body.press, player.signal, a suit press) and the ticks to capture. Pass --scenarios <file> to select a
+            scenario file (required, since a scenario file is written for one world's layout); its format is
+            documented in docs/reference/cli.md.
 
             For each scenario the output directory holds <name>/raw (one PNG per camera per still), <name>/sheet.png
             (every camera, frames left to right, each cell labelled with its camera, tick offset and absolute tick),

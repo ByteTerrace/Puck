@@ -58,8 +58,8 @@ function galleryForecourtSpawn(frame) = {
   yawDegrees: frameYaw(frame, 270)
 }
 
-// The bodies a building standing `floors` stands on its own: each lift's car (lifts.puck's `galleryLiftCar`) and, while
-// level 2 holds the game stations, room for each station's largest game.
+// The bodies a building standing `floors` stands on its own: each lift's car (lifts.puck's `galleryLiftCar`) when
+// `lifts` is enabled and, while level 2 holds the game stations, room for each station's largest game.
 function galleryStandBodies(floors) = ((galleryModulesOf(floors).lifts ? length(galleryLifts) : 0) +
   (galleryModulesOf(floors).gameStations ? (gameStationBodies * galleryRoomStood) : 0))
 
@@ -76,9 +76,18 @@ function galleryVisitorControls(floors, seats, players) = concat(
 )
 
 // The building in `frame` with the modules `floors` enable, for a world seating `seats` local players and holding
-// `players` bodies for its players at once (seats and visitors, building.puck's `galleryBuilding`).
-template galleryStand(frame, floors, seats, players, home) {
-  galleryBuilding(frame: frame, floors: floors, seats: seats, players: players, home: home)
+// `players` bodies for its players at once (seats and visitors, building.puck's `galleryBuilding`). `portalLibrary`
+// and `portalWiring` default to empty (mirrors, linking to no other world) so each world chooses its own destinations.
+template galleryStand(frame, floors, seats, players, home, portalLibrary = [], portalWiring = []) {
+  galleryBuilding(
+    frame: frame,
+    floors: floors,
+    seats: seats,
+    players: players,
+    home: home,
+    portalLibrary: portalLibrary,
+    portalWiring: portalWiring
+  )
   // The building's places (regions.puck): the storeys a scripted route reads, and the inside the toybox's decks attend
   // from.
   galleryRegions(places: galleryBuildingPlaces)

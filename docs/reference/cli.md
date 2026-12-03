@@ -128,7 +128,7 @@ half of these rules on every command, with no exemptions.
 | [`puck measure`](#puck-measurequeued-measurement-windows) | queue frozen before/after builds and timing questions with `request`, inspect them with `list`, and drain them under one priority quiet lease with `run`, reporting median, IQR and the spread of paired differences over the usable pairs from the existing bench or sweep reports; the one comparison of timings. |
 | [`puck mesh`](#puck-mesh-auditbaked-mesh-audit) | `mesh audit` measures stored meshes against their fields and reports defects by shape. `mesh preview` bakes and draws a creation on the CPU. `mesh scene` times building and updating the irradiance trace scene. `mesh identity` reports which bake stages can reuse their products across builds. |
 | [`puck migrate`](#the-puck-dsl-verbs) | applies one named syntax-tree rewrite to every `.puck` source under a path, proving each rewritten source still compiles to the document it did apart from the members the migration declares. |
-| [`puck motion`](#puck-motiontick-pinned-motion-stills-and-contact-sheets) | judges how the Moth moves: boots the real `Puck.World` on the world `--world` names, runs the tick-pinned scenarios of the file `--scenarios` names through the `motion` layout's four cameras, and writes per-camera stills, labelled contact sheets and a manifest; `--reproduce` runs everything twice in fresh Worlds and compares pose hashes and pixels. |
+| [`puck motion`](#puck-motiontick-pinned-motion-stills-and-contact-sheets) | judges how an avatar moves: boots the real `Puck.World` on the world `--world` names, runs the tick-pinned scenarios of the `--scenarios` manifest through that world's `motion` layout's four cameras, and writes per-camera stills, labelled contact sheets and a manifest; `--reproduce` runs everything twice in fresh Worlds and compares pose hashes and pixels. |
 | [`puck nuget`](../development/ci.md#publish) | pack, select, verify, and push shared-version NuGet package batches, and the GitHub side of a release: `gate`, `tag`, `release`, `verify-published`, `smoke`. |
 | [`puck official`](#puck-officialthe-local-official-tree-producer) | builds, serves, and verifies a local `puck.official.manifest.v1` tree—the shipped engine, the authoring workspace, world documents, and their assets, content-addressed. No upload, no signing, no GitHub workflow. |
 | [`puck packages`](#puck-packagespublished-nuget-package-report) | writes the published `ByteTerrace.Puck.*` NuGet package list into `docs/site/index.html`, or checks it. |
@@ -2669,9 +2669,9 @@ marker is drawn into the frame, since nothing in the renderer draws one.
 
 ### The scenario file
 
-`worlds/debug/motion.scenarios.json` is strict JSON
-(`puck.motion.scenarios.v1`); a member the format does not name is refused. A
-scenario is added by editing it.
+The scenario file passed to `--scenarios` is strict JSON
+(`puck.motion.scenarios.v1`); a member the format does not name is refused. The
+old debug world's prior-art manifest sits in `experimental/debug-world/motion.scenarios.json`.
 
 ```json
 {

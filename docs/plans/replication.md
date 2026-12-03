@@ -727,8 +727,9 @@ it pays; each names the step that finds out.
 ## The build order
 
 Each step is one assignment's worth and closes on a check that shows it worked. Every check runs
-on a gallery root, a lab or a world based on them, never on the quarantined debug world
-([AGENTS.md](../../AGENTS.md#pucks-purpose)), wherever a step below still says "the debug world".
+on the fresh debug world (`worlds/debug/debug.puck`), a gallery root, the official world, a lab or
+a world based on them, never on the prior-art tree in `experimental/debug-world/`
+([AGENTS.md](../../AGENTS.md#pucks-purpose)).
 Counts are read from `world.counters`, never timed. A step that changes a wire or checkpoint form
 re-records what it invalidates in the same change.
 

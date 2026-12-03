@@ -4,7 +4,7 @@ The debug world stands the platform's storage accounts on a tabletop board in th
 gallery hall's board game room, the east end of its row of tables on level 2
 ([`shapes.md`](../gallery/shapes.md#the-board-game-room)): the board's centre is at
 (65, 9.905, 10.3), over the table's placement (`granaryTable` in
-`granaries.puck`), east of the Alchemy table ([`alchemy.md`](alchemy.md)). Each
+`granaries.puck`), east of the prior-art Alchemy table ([Alchemy](../../experimental/debug-world/alchemy.md)). Each
 storage account the feed names is one small timber store dealt onto a cell of a
 4 by 4 grid; its look carries the account's kind, and a lectern screen at the
 table's far edge reads the piece under the seated cursor: name, region, kind and
@@ -156,9 +156,8 @@ region, kind and SKU.
 
 ## Tests
 
-[`granaries-tests.puck`](granaries-tests.puck) seeds the feed rows as the
-observation would and checks the cells, the coverage, the inspected piece, a
-provider shrinking back, an account leaving and the not-connected board. Run it
-with `puck test worlds/debug/granaries-tests.puck --reproduce --jobs 1`.
+[Prior-art `granaries-tests.puck`](../../experimental/debug-world/granaries-tests.puck) seeded the feed rows as the
+observation would and checked the cells, the coverage, the inspected piece, a
+provider shrinking back, an account leaving and the not-connected board.
 `GranaryContentLawTests` (`tests/Puck.World.Games.Tests`) locks the authored
 structure and the deal sweep's quiet tick.
