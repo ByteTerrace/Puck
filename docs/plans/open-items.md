@@ -268,15 +268,19 @@ the full text):
   openings change (level-3 painting openings feed the irradiance volume)
   is merged; its before and after timings were taken outside a quiet window
   and wait for a quiet re-reading.
-- **Steam Machine:** client/server play. `lane/remote-seat` adds
-  `--authority-namespace` and waits to merge. `lane/wire-records` (generated
+- **Steam Machine:** client/server play. `--authority-namespace` is merged.
+  `lane/wire-records` (generated
   wire codecs for the 22 body and entry sections) is work in progress with
   seven workarounds listed in its commit, the first being that an
   unclassified member is sent rather than refused. A loopback join of
-  gallery-root shows four red steps: the visitor spawns at the world origin,
-  driving moves the remote body almost nowhere, the client draws no gallery
-  geometry (the capture was partial, while baking), and a plain `--connect`
-  without the namespace is refused. The self-admit work is merged; the
+  gallery-root showed four red steps: the visitor spawns at the world origin,
+  driving moves the remote body almost nowhere (both the RTX 2060's, on
+  `p2060/remote-join`), the client draws no gallery geometry, and a plain
+  `--connect` without the namespace is refused. The client draws the gallery
+  once its routed scene has baked; what kept it from settling was its own boot
+  world's residency, which no seat read but which kept baking and holding
+  memory until the host residency parked like any other (`steam/host-residency`).
+  The self-admit work is merged; the
   workarounds it left (the bake's guessed admission price, the suppressed
   repeat of "bakes: settled", filtered mesh runs composing before admission,
   a tier rebake never admitted, and a `lease quiet` that cannot hold an
@@ -993,11 +997,6 @@ each engine piece is proven in the lab before the exhibit uses it.
    the leads.
 8. [high] **Memory** ([residency](#residency-and-streaming); owned by the RTX
    2060 partner):
-   - `WorldCreationInstances.Forms.cs` keeps only each body's own avatar forms
-     resident and `SdfMeshLibrary.TryTakeForm` shares meshes by form, but
-     dormant own-avatar forms still count against `forms-dormant-bytes`: land
-     dormant looks from the store and share one resident bake per look across
-     bodies;
    - cut shadow layers (about 370 MB on the 4070) and screen-size targets
      (about 650 MB);
    - close [the Deck tier's packet](#memory-on-the-deck-tier) so a world is
@@ -2686,7 +2685,10 @@ check; this packet holds the defects beside it.
   (`SdfMeshIrradiance.Layout`, `HitCapacityOf`), so a byte cap below that layout's cells would only
   make the trace re-run for the cells that lost their hits, and the lever is the tier's levels. Two
   things do not follow the table. The resolve's window (`SdfWorldPackage.HistoryWindowWords` words
-  an output pixel) follows the display and a compile-time period (`SdfWorldPackage.TemporalPeriod`,
+  an output pixel) follows each temporal view's own output extent (the window's count term is
+  `ShaderPipelineCountBasis.Extent`, which a view's graph resolves at the extent the render graph
+  schedules it at: the display for the main view, the seen part of its glass for a window, the
+  authored resolution for a camera screen) and a compile-time period (`SdfWorldPackage.TemporalPeriod`,
   generated into the kernels as `SDF_TEMPORAL_PERIOD` and unrolled in `sdf-resolve.comp.hlsl`), so a
   shorter period on the 2060 is a reconstruction choice for its table, which the frame budget owns,
   and needs the resolve kernels compiled once per period. The render graph and

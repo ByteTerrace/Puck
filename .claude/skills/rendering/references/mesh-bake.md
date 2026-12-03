@@ -1629,9 +1629,13 @@ laws exercise that boundary.
   every piece stands in the region (`DecideForms`, in `ObserveResidency`),
   the one it drew until then. The other forms are dormant: planned, baked
   and measured where their slots stand (the body's root, so at the tier
-  the body's demand asks), named ahead after the waiting products so the
-  region keeps their words and gives them back first under pressure, and
-  drawn by no row. The one door is `DressedCopiesOf`, which answers no
+  the body's demand asks, and keyed in the slot's frame so bodies wearing
+  one look share one bake of it), and drawn by no row. A dormant form no
+  look names waits in the library and the store, not the region; a held
+  form (the one the body's look names while it still draws another) is
+  named ahead after the waiting products, with its floors, so its meshes
+  land and give their words back first when a draw needs them
+  (`AppendHeldMeshes`). The one door is `DressedCopiesOf`, which answers no
   copies for a group on a dormant form's slots; a held named form's groups
   bake first (`AwaitedByStandIn`). The guarantee stops where the drawn
   form leaves the frame (nothing is left to hold), and at a piece the
@@ -1655,9 +1659,10 @@ laws exercise that boundary.
   publishes it without the mark (`WorldCreationInstances.Transitions.cs`'s
   `ForgetLinger`, the one door), and it rests on nothing meanwhile.
   `world.residency` prints `forms`,
-  `forms-held`, `forms-handed`, `form-holds` and the dormant groups,
-  meshes and bytes (an upper bound: a mesh a drawn group shares costs
-  nothing more).
+  `forms-held`, `forms-handed`, `form-holds`, the dormant groups, meshes
+  and bytes held outside the region, and the held forms' meshes and bytes
+  named ahead (an upper bound: a mesh a drawn group shares costs nothing
+  more).
 - **One region holds every resident mesh, up to what its grant reserves.**
   Before a plan the tables reserve the standing buffer and a replacement
   together in the process account (`SdfResidencyGrant.ReserveGrowth`,
