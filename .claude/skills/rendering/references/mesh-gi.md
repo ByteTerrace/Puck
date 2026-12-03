@@ -1200,7 +1200,7 @@ builds in back-to-back runs with the same script.
 
 ## Gallery isolation checks
 
-These run on `worlds/debug/gallery-root.puck`, which stands the gallery at the
+These run on `worlds/gallery/gallery.puck`, which stands the gallery at the
 same `galleryFrame` as the debug world, so the poses below hold there; a lane
 asks for them as a verification request. Light every level
 (`gallery.lights <level> on` for levels 0 to 3; `gallery.lights.all` is a

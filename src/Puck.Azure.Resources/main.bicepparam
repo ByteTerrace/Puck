@@ -697,7 +697,7 @@ param resources = {
       name: '${prefix}idp008'
       tags: { PetName: 'Puck World' }
     }
-    worldName: 'debug'
+    worldName: 'official'
   }
   worldSiloActionGroup: {
     name: '${prefix}agp000'

@@ -3,7 +3,7 @@
 // cartridges it never looks at. A machine added to the debug world (devices.puck, range.puck, gallery/toybox.puck,
 // gallery/rentals.puck) is added here too; the toybox's decks and the rentals' handhelds come by name from the plan
 // that places them (gallery/layout.puck).
-import "gallery/layout"
+import "../gallery/building/layout"
 
 machines: map(
   concat(

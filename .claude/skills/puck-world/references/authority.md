@@ -99,7 +99,9 @@ caller who cannot mutate the row. All four mutation verbs are unbindable, and
   has a door. `PrincipalTokens.TryParse` accepts the `world` token so `world.why world …` can
   answer for it (`allowed (structural)`), never so an ingress can stamp it.
 - `GrantSubject` (`GrantSubjectKind`): `all`, `body:<n>` (0-based entity
-  index), `screen:<n>`, `section:<name>`, `state:<name>` (string-keyed,
+  index), `screen:<n>` or `screen:<name>` (a declared screen's `name`; a grant
+  on the name is held by its index too, through `WorldGrants.NamedScreenOf`),
+  `section:<name>`, `state:<name>` (string-keyed,
   naming a state row — there is no `profile:<id>` kind; `GrantSubjectKind`
   declares All/Body/Screen/Section/Composition/State/Region/Seat/Creation/
   Placement/Adjacency/Machine/History and nothing else), `machine:<name>` (a named
@@ -282,7 +284,8 @@ shape is refused by default: Drive takes `body:<n>` (bounded by the
 population) or `all` (trusted only); Observe takes `body:<n>`, `state:<name>`, plus
 `screen:<n>`/`region:<name>`/`seat:<n>`/`adjacency:<name>` for untrusted event
 consumers, or
-`all` for trusted principals and `Session` principals; Control takes `screen:<n>` (any),
+`all` for trusted principals and `Session` principals; Control takes `screen:<n>` or
+`screen:<name>` (any; the validator refuses a name no screen declares),
 `machine:<name>` (any, a nonblank name),
 `body:<n>` (any, bounded by the population — a control-application possession
 target, [engagement.md](engagement.md)), `composition` (trusted), `history` (trusted:

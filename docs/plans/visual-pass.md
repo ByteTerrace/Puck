@@ -10,7 +10,7 @@ The owner's ruling: rapid visual feedback matters most. Leads have got stuck in 
 quick bursts would have served better. When an authoring wall appears, the pass takes a short break and a lane
 builds the missing feature properly.
 
-- **One World stays up.** Boot the gallery once (`--world worlds/debug/gallery-root.puck`), edit `.puck` and watch
+- **One World stays up.** Boot the gallery once (`--world worlds/gallery/gallery.puck`), edit `.puck` and watch
   it reload. A content change never needs a rebuild or a restart.
 - **The same shots every time.** Each place keeps a few camera bookmarks (`world.pins save`, restored with `pins`
   on the next start), so every change is judged from the same views against its reference.
@@ -52,7 +52,7 @@ The display stations stay as they are; they are iterated in their own root world
    changes no size.
 2. **Foliage, planters and decorations** across the hall.
 3. **The netting** around the toybox playroom: playful and beautiful, never a fence.
-4. **The climbing wall** ([gallery.md](../../worlds/debug/gallery.md#the-climbing-wall)) stands in the middle of
+4. **The climbing wall** ([gallery.md](../../worlds/gallery/README.md#the-climbing-wall)) stands in the middle of
    the nave's east end wall, one face from the floor to the ceiling, built from the standard's climbing pieces
    (`worlds/standard/climbing.puck`) and climbed with `climbAction`. Its look is owed a judgement in a window against
    the tree pack's climbing pier, from the nave's floor and from level 2 (`gallery.shot climbing-wall`,

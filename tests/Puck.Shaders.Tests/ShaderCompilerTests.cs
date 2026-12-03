@@ -254,7 +254,10 @@ public sealed partial class ShaderCompilerTests {
                         try {
                             var entry = AtomicFile.ReadAllBytes(path: bytecode);
 
-                            if ((entry.Length != 68) || !entry.AsSpan(length: 32, start: 32).SequenceEqual(other: System.Security.Cryptography.SHA256.HashData(source: entry.AsSpan(start: 64)))) {
+                            var key = new byte[Puck.Maths.IdentityKeyBuilder.SizeInBytes];
+
+                            Puck.Maths.IdentityKeyBuilder.KeyTo(content: entry.AsSpan(start: Math.Min(val1: entry.Length, val2: ShaderCompiler.CacheHeaderBytes)), destination: key);
+                            if ((entry.Length != (ShaderCompiler.CacheHeaderBytes + 4)) || !entry.AsSpan(length: key.Length, start: 32).SequenceEqual(other: key)) {
                                 incomplete.Add(item: bytecode);
                             }
                         } catch (FileNotFoundException) {

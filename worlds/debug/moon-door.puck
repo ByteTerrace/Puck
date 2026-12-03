@@ -12,7 +12,7 @@
 
 import "../standard/agreement"
 import "../standard/bounds"
-import "moon-frame"
+import "../gallery/moon-frame"
 import "../standard/portal"
 import "../standard/place"
 import "../standard/reach"

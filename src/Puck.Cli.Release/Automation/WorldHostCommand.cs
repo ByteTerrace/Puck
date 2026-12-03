@@ -23,7 +23,7 @@ public static class WorldHostCommand {
     };
 
     private static Command Build() {
-        var package = new Argument<string>(name: "package") { Description = "The primary world's asset package folder (worlds/debug)." };
+        var package = new Argument<string>(name: "package") { Description = "The primary world's asset package folder (worlds/official)." };
         var output = CliOptions.Output(description: "The host release folder; it must be missing or empty.", required: true);
         var extensions = new Option<string[]>(name: "--extension") { AllowMultipleArgumentsPerToken = true, Description = "A world extension project installed into extensions/<name>/, such as src/Puck.World.Azure for a deployment's store, sign-in and telemetry. Repeatable." };
         var tlsFront = new Option<bool>(name: "--tls-front") { Description = "Carry the TLS front (Caddy, pinned by its archive's digest) at tls/caddy, for a deployment that exposes the hosted MCP front." };
@@ -184,7 +184,7 @@ public static class WorldHostCommand {
     private static Command Request() {
         var method = new Argument<string>(name: "method") { Description = "The HTTP method." };
         var path = new Argument<string>(name: "path") { Description = "The release-control route." };
-        var timeout = CliOptions.Count(defaultValue: 30, description: "Seconds the request may take, 1 to 3600.", maximum: 3600, minimum: 1, name: "--timeout");
+        var timeout = CliOptions.Count(defaultValue: 30, description: "Seconds the request may take, 1 to 3600.", maximum: 3600, minimum: 1, name: "--timeout-seconds");
         var command = new Command(name: "request", description: "Send one release-control request to the silo on loopback and print its body; a refusal's body goes to standard error. Exit 0 success, 1 failure.") { method, path, timeout };
 
         command.SetAction(action: (parse, token) => WorldHostGuest.RequestAsync(cancellationToken: token, method: parse.GetRequiredValue(argument: method), path: parse.GetRequiredValue(argument: path), timeoutSeconds: parse.GetValue(option: timeout)));

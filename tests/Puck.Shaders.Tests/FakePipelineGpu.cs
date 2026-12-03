@@ -111,6 +111,9 @@ internal sealed class FakePipelineGpu : IGpuDeviceContext,
 
     /// <summary>Gets or sets the one-based creation number that throws instead of creating; 0 never throws.</summary>
     public int FailAtCreation { get; set; }
+    /// <summary>Gets the objects created when the injected failure (<see cref="FailAtCreation"/>) fired, or zero before it
+    /// fires. Builds that run beside the failing one may create more after it.</summary>
+    public int CreatedBeforeFailure { get; private set; }
     /// <summary>Gets or sets the device memory ledger every creation that occupies bytes asks and is counted in, as a
     /// backend's creation doors do: a creation the ledger's account refuses throws before anything is created.
     /// <see langword="null"/> asks nothing.</summary>
@@ -209,6 +212,7 @@ internal sealed class FakePipelineGpu : IGpuDeviceContext,
                 ((CreationCount + 1) == FailAtCreation)
             ) {
                 FailAtCreation = 0;
+                CreatedBeforeFailure = CreationCount;
 
                 throw new InvalidOperationException(message: $"Injected allocation failure at creation {(CreationCount + 1)} ({kind}).");
             }

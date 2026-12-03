@@ -13,8 +13,8 @@ import "../standard/ship"
 import "../standard/free-camera"
 import "../standard/styles"
 import "ship-rows"
-import "moon-frame"
-import "shapes"
+import "../gallery/moon-frame"
+import "../gallery/shapes"
 
 // The pad stands on the open floor north-east of the hall, toward the moon's bearing and far enough from the wall
 // under it that the moon shows over the rim, and the ship on it faces that way (moon-frame.puck's `launchPad`,

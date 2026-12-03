@@ -5,8 +5,8 @@ using static Puck.SdfVm.Tests.SdfWorldTablesUploadLawTests;
 
 namespace Puck.SdfVm.Tests;
 
-/// <summary>The process-wide <c>sdf.instances</c> counts read as deltas, which a staging on another test's thread would
-/// move: the laws reading them run alone.</summary>
+/// <summary>The process-wide work counts (each <c>ProcessWork</c> set) read as deltas, which work on another test's
+/// thread would move: the laws reading them run alone.</summary>
 [CollectionDefinition(name: Name, DisableParallelization = true)]
 public sealed class ProcessWorkCollection {
     /// <summary>The collection's name.</summary>

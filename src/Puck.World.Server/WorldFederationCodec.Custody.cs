@@ -16,11 +16,11 @@ public static partial class WorldFederationCodec {
 
         var writer = new WireWriter();
 
-        WorldWireLeaves.WriteTransferKey(writer: writer, key: key);
+        WorldTransferKey.Write(writer: writer, value: key);
         writer.WriteByte(value: (byte)phase);
         writer.WriteArray(
             items: incarnations,
-            writeItem: WorldWireLeaves.WriteEntityAddress
+            writeItem: static (w, address) => WorldEntityAddress.Write(writer: w, value: address)
         );
         return writer.ToArray();
     }
@@ -34,7 +34,7 @@ public static partial class WorldFederationCodec {
     public static bool TryDecodeHopQuery(ReadOnlySpan<byte> body, out WorldTransferKey key, out WorldEntityAddress[] incarnations, out WorldHopPhase phase, out WireFailure failure) {
         var reader = new WireReader(bytes: body);
 
-        key = WorldWireLeaves.ReadTransferKey(reader: ref reader);
+        key = WorldTransferKey.Read(reader: ref reader);
         phase = (WorldHopPhase)reader.ReadByte();
         if (!Enum.IsDefined(value: phase)) {
             incarnations = [];
@@ -43,7 +43,7 @@ public static partial class WorldFederationCodec {
         }
         incarnations = reader.ReadArray(
             field: "hop query companions",
-            readItem: static (ref WireReader r) => WorldWireLeaves.ReadEntityAddress(reader: ref r),
+            readItem: static (ref WireReader r) => WorldEntityAddress.Read(reader: ref r),
             maximum: WorldBodiesLimits.IndexLimit
         );
         return Finish(
@@ -101,13 +101,13 @@ public static partial class WorldFederationCodec {
 
         var writer = new WireWriter();
 
-        WorldWireLeaves.WriteTransferKey(writer: writer, key: key);
+        WorldTransferKey.Write(writer: writer, value: key);
         writer.WriteString(value: destination);
         writer.WriteArray(
             items: members,
             writeItem: static (w, member) => {
-                WorldWireLeaves.WriteEntityAddress(
-                    address: member.Incarnation,
+                WorldEntityAddress.Write(
+                    value: member.Incarnation,
                     writer: w
                 );
                 w.WriteUInt64(value: member.Epoch);
@@ -125,12 +125,12 @@ public static partial class WorldFederationCodec {
     public static bool TryDecodeHopRequest(ReadOnlySpan<byte> body, out WorldTransferKey key, out string destination, out WorldHopRequestMember[] members, out WireFailure failure) {
         var reader = new WireReader(bytes: body);
 
-        key = WorldWireLeaves.ReadTransferKey(reader: ref reader);
+        key = WorldTransferKey.Read(reader: ref reader);
         destination = reader.ReadRequiredString(field: "hop destination");
         members = reader.ReadArray(
             field: "hop request companions",
             readItem: static (ref WireReader r) => new WorldHopRequestMember(
-                Incarnation: WorldWireLeaves.ReadEntityAddress(reader: ref r),
+                Incarnation: WorldEntityAddress.Read(reader: ref r),
                 Epoch: r.ReadUInt64()
             ),
             maximum: WorldBodiesLimits.IndexLimit
@@ -152,8 +152,8 @@ public static partial class WorldFederationCodec {
         writer.WriteArray(
             items: answers,
             writeItem: static (w, answer) => {
-                WorldWireLeaves.WriteEntityAddress(
-                    address: answer.Incarnation,
+                WorldEntityAddress.Write(
+                    value: answer.Incarnation,
                     writer: w
                 );
                 w.WriteByte(value: (byte)answer.Verdict);
@@ -173,7 +173,7 @@ public static partial class WorldFederationCodec {
         answers = reader.ReadArray(
             field: "hop answers",
             readItem: static (ref WireReader r) => {
-                var incarnation = WorldWireLeaves.ReadEntityAddress(reader: ref r);
+                var incarnation = WorldEntityAddress.Read(reader: ref r);
                 var verdict = r.ReadByte();
 
                 if (!r.Failed && !Enum.IsDefined(value: (WorldHopVerdict)verdict)) {
@@ -203,9 +203,9 @@ public static partial class WorldFederationCodec {
     public static byte[] EncodeCompanionHop(WorldTransferKey key, WorldEntityAddress incarnation) {
         var writer = new WireWriter();
 
-        WorldWireLeaves.WriteTransferKey(writer: writer, key: key);
-        WorldWireLeaves.WriteEntityAddress(
-            address: incarnation,
+        WorldTransferKey.Write(writer: writer, value: key);
+        WorldEntityAddress.Write(
+            value: incarnation,
             writer: writer
         );
         return writer.ToArray();
@@ -219,8 +219,8 @@ public static partial class WorldFederationCodec {
     public static bool TryDecodeCompanionHop(ReadOnlySpan<byte> body, out WorldTransferKey key, out WorldEntityAddress incarnation, out WireFailure failure) {
         var reader = new WireReader(bytes: body);
 
-        key = WorldWireLeaves.ReadTransferKey(reader: ref reader);
-        incarnation = WorldWireLeaves.ReadEntityAddress(reader: ref reader);
+        key = WorldTransferKey.Read(reader: ref reader);
+        incarnation = WorldEntityAddress.Read(reader: ref reader);
         return Finish(
             failure: out failure,
             reader: ref reader

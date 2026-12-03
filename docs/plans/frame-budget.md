@@ -353,7 +353,7 @@ handing intermediate records through memory.
 What the registers say, from Mesa's ACO compiler (the AMD shader compiler RADV
 uses) on RADV, where six waves need at most 168 VGPRs, and from the specialized
 kernels a World runs once its programs' specializations land (`puck shaders
-specialize --compile --out`, then `kernel-statistics --directory`):
+specialize --compile --output`, then `kernel-statistics --directory`):
 - **`views-shade`** (the binned views kernel) sits at 180 to 187 pre-scheduling
   VGPRs for `cel` and `cel+ink`, so four waves. Its ranged light walk starts
   with 146 VGPRs live and peaks at 187 inside the occluder search. Ablations

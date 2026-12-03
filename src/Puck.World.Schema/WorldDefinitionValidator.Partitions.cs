@@ -207,8 +207,8 @@ public static partial class WorldDefinitionValidator {
             name: "admission",
             granularity: WorldValidationGranularity.Section,
             owns: WorldDocumentInputs.Of(WorldDocumentInput.Admission),
-            reads: WorldDocumentInputs.Of(WorldDocumentInput.Bodies),
-            validate: static (run, _) => ValidateAdmission(deferred: run.Deferred, entries: run.Definition.Admission, errors: run.Errors, populationCapacity: run.Definition.Population.Capacity)
+            reads: WorldDocumentInputs.Of(WorldDocumentInput.Bodies, WorldDocumentInput.Screens),
+            validate: static (run, _) => ValidateAdmission(deferred: run.Deferred, entries: run.Definition.Admission, errors: run.Errors, populationCapacity: run.Definition.Population.Capacity, screens: run.Definition.Screens)
         ),
         new(
             name: "views.nestingDepth",

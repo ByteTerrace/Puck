@@ -33,6 +33,7 @@ import "../../standard/camera"
 import "../../standard/paths"
 import "../../standard/skies"
 import "lab-kit"
+import "../../standard/inter"
 import "../../standard/pad-kit"
 import "../../standard/contact-course"
 
@@ -213,7 +214,7 @@ rule "look-turntable-rate" {
   lookTurnRate = lookTurnWant
 }
 
-labText()
+interText()
 labFloor(halfX: 158, halfZ: 85, color: "#777777")
 
 // The basis's own floor is dropped for the grey card the stage stands on.

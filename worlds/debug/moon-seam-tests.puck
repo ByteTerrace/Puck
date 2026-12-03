@@ -18,7 +18,7 @@ basis: "debug"
 // The debug world's own id, so the trip leaves from and returns to the boot instance.
 documentId: "debug"
 import "stopped-machines"
-import "shapes"
+import "../gallery/shapes"
 
 test "the ship crosses the sky seam with its pilot and comes back" {
   when {

@@ -461,6 +461,9 @@ internal sealed class SdfMeshProbeScenes : IDisposable {
         internal bool Cancelled => m_cancel.IsCancellationRequested;
         // Whether a chunk or the root is ready to take, under the store's gate.
         internal bool Ready => (m_chunks.Reader.Count > 0) || (m_work is { IsCompletedSuccessfully: true } && m_chunks.Reader.Completion.IsCompleted && (Volatile.Read(ref m_root) is not null));
+        // Whether the worker is still cutting the scene with nothing handed over to take: the upload waits on host work,
+        // not on a residency's upload to carry it. A moment's state, read from any thread.
+        internal bool Cutting => ((Volatile.Read(ref m_work) is { IsCompleted: false }) && !Ready);
 
         internal void Start() => m_work = Task.Run(async () => {
             var export = m_store.CreateExport(upload: this);

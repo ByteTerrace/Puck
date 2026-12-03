@@ -3,7 +3,7 @@ import "../standard/displays"
 import "elements"
 import "../standard/inputs"
 import "../standard/kits"
-import "shapes"
+import "../gallery/shapes"
 import "gametable"
 import "board-cursor"
 

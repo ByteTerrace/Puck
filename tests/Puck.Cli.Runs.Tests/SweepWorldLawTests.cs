@@ -8,19 +8,22 @@ using Xunit;
 namespace Puck.Cli.Runs.Tests;
 
 /// <summary>
-/// CONTRACT UNDER TEST: <c>puck sweep</c> drives a real headless debug World through <c>SweepWorld</c>, <c>SweepRun</c>
+/// CONTRACT UNDER TEST: <c>puck sweep</c> drives a real headless gallery World (<see cref="GalleryRoot"/>) through <c>SweepWorld</c>, <c>SweepRun</c>
 /// and <c>SweepCommand</c>, and silence is never success: a rule whose metric the answer lacks, a World the sweep can no
 /// longer reach, a spent budget and a baseline folder used as the output each fail the run instead of reading clean, and a
 /// World that never attaches releases the lease it was handed.
 /// </summary>
 public sealed class SweepWorldLawTests : IDisposable {
+    // The gallery root, which the debug world's quarantine leaves the sweep to boot; its exposure hold is a one-cell row
+    // that stands at zero until the inspection lever writes it.
+    private const string GalleryRoot = "worlds/debug/gallery-root.puck";
     private const string ShortPlan = """
         {
           "tools": [
-            { "name": "settle-in", "lines": [], "until": { "line": "world.state fuzzer", "metric": "enabled", "in": ["0"] }, "everyTicks": 30, "maxTicks": 60 }
+            { "name": "settle-in", "lines": [], "until": { "line": "world.state galleryExposure", "metric": "row.cells", "in": ["1"] }, "everyTicks": 30, "maxTicks": 60 }
           ],
           "signals": [
-            { "name": "watchdog", "line": "world.state watchdog", "parse": "cells", "recheck": true, "red": ["count > 0", "checked < 1"] },
+            { "name": "exposure", "line": "world.state galleryExposure", "parse": "cells", "recheck": true, "red": ["hold > 0"] },
             { "name": "frames", "line": "host.frames 5", "parse": "frames", "leg": "headless" },
             { "name": "memory", "line": "host.memory", "parse": "pairs" }
           ],
@@ -57,7 +60,7 @@ public sealed class SweepWorldLawTests : IDisposable {
         ExitAfterSeconds = 300,
         StateDirectory = Path.Combine(path1: m_directory, path2: state),
         WorkingDirectory = m_root,
-        World = Path.Combine(path1: m_root, path2: SweepCommand.DefaultWorld),
+        World = Path.Combine(path1: m_root, path2: GalleryRoot),
     };
     private SweepWorld Boot(string name, SuiteBudget budget) {
         Assert.True(condition: SweepWorld.TryBoot(bootTimeout: TimeSpan.FromMinutes(value: 5), budget: budget, error: out var error, logDirectory: Path.Combine(path1: m_directory, path2: name), request: Request(state: name), session: out var world), userMessage: error);
@@ -74,7 +77,7 @@ public sealed class SweepWorldLawTests : IDisposable {
 
         File.WriteAllText(contents: plan, path: file);
 
-        var (exit, text) = ConsoleCapture.Run(run: () => SuiteRoot.Invoke(args: ["sweep", "--plan", file, "--output", output, .. extra]));
+        var (exit, text) = ConsoleCapture.Run(run: () => SuiteRoot.Invoke(args: ["sweep", "--plan", file, "--world", Path.Combine(path1: m_root, path2: GalleryRoot), "--output", output, .. extra]));
 
         return (exit, text, (File.Exists(path: Path.Combine(path1: output, path2: SweepReport.FileName)) ? File.ReadAllText(path: Path.Combine(path1: output, path2: SweepReport.FileName)) : string.Empty));
     }
@@ -86,11 +89,11 @@ public sealed class SweepWorldLawTests : IDisposable {
         var (exit, text, report) = Sweep(plan: ShortPlan, output: first);
 
         Assert.True(condition: (exit == 0), userMessage: text);
-        Assert.Contains(actualString: report, expectedSubstring: "\"name\": \"watchdog\"");
+        Assert.Contains(actualString: report, expectedSubstring: "\"name\": \"exposure\"");
         Assert.DoesNotContain(actualString: report, expectedSubstring: "windowed");
 
         // A rule that reads a metric the answer lacks is unmeasured, and an unmeasured signal fails the run.
-        var (missing, missingText, missingReport) = Sweep(plan: ShortPlan.Replace(newValue: "\"nonexistent > 0\"", oldValue: "\"count > 0\""), output: Path.Combine(path1: m_directory, path2: "missing"), "--baseline", Path.Combine(path1: first, path2: SweepReport.FileName));
+        var (missing, missingText, missingReport) = Sweep(plan: ShortPlan.Replace(newValue: "\"nonexistent > 0\"", oldValue: "\"hold > 0\""), output: Path.Combine(path1: m_directory, path2: "missing"), "--baseline", Path.Combine(path1: first, path2: SweepReport.FileName));
 
         Assert.Equal(actual: missing, expected: 1);
         Assert.Contains(actualString: missingText, expectedSubstring: "unmeasured");
@@ -128,7 +131,7 @@ public sealed class SweepWorldLawTests : IDisposable {
             Assert.Contains(collection: tour.Stills[0].Reasons, filter: static reason => reason.StartsWith(comparisonType: StringComparison.Ordinal, value: "capture refused"));
             // A stop's long tick wait runs as several short calls and none is refused.
             Assert.DoesNotContain(collection: tour.Stills[0].Reasons, filter: static reason => (reason.Contains(comparisonType: StringComparison.Ordinal, value: "world.wait 30") || reason.Contains(comparisonType: StringComparison.Ordinal, value: "world.wait 10")));
-            Assert.Equal(expected: ["watchdog.after-tour"], actual: run.Recheck().Select(selector: static signal => signal.Name));
+            Assert.Equal(expected: ["exposure.after-tour"], actual: run.Recheck().Select(selector: static signal => signal.Name));
 
             cancel.Cancel();
 
@@ -154,7 +157,7 @@ public sealed class SweepWorldLawTests : IDisposable {
         using var world = Boot(budget: budget, name: "scheduled-refusal");
 
         AssertTick(expected: 0);
-        var applied = world.Run("world.state.cell.set fuzzer seed 12345");
+        var applied = world.Run("world.state.cell.set galleryExposure hold 0");
 
         Assert.True(condition: applied.Ok, userMessage: string.Join(separator: "; ", values: applied.Refusals));
         Assert.Contains("world.state.cell.set:", applied.Output);

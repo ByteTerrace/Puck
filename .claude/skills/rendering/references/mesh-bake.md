@@ -1269,7 +1269,7 @@ laws exercise that boundary.
   its clean mesh to 1.3 M rippled triangles; a canvas or sign scored four times
   worse or better by where its faces fell), so a change here is measured by
   `puck mesh audit --cpu` over a whole gallery root
-  (`worlds/debug/gallery-root.puck`) against the previous build's. The pair test is what keeps a 6 cm strip lying between sample rows
+  (`worlds/gallery/gallery.puck`) against the previous build's. The pair test is what keeps a 6 cm strip lying between sample rows
   of a 1.8 m coarse cube in the box while its neighbour a row lands near is
   kept by the distance test (`SdfMeshPathBakeLawTests`, the plates law: four
   standalone 48 m strips); keeping samples within half a cell's diagonal

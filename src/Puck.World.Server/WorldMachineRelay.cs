@@ -195,7 +195,7 @@ public static class WorldMachineRelay {
         writer.WriteByte(value: ImageRecord);
         writer.WriteUInt64(value: epoch);
         writer.WriteUInt64(value: tick);
-        writer.WriteBlock(value: WorldAuthorityCheckpointCodec.EncodeMachines(section: image.Host));
+        writer.WriteBlock(value: WireRecordSupport.Encode(value: image.Host));
         writer.WriteArray(items: image.Instances, writeItem: static (w, row) => {
             w.WriteString(value: row.Name);
             w.WriteString(value: row.Engine);
@@ -276,7 +276,7 @@ public static class WorldMachineRelay {
                             ))
                         ));
                         if (reader.Failed) { break; }
-                        if (!WorldAuthorityCheckpointCodec.TryDecodeMachines(bytes: hostBytes, reason: out var reason, section: out var host)) {
+                        if (!WorldAuthorityCheckpointCodec.TryDecodeSection(bytes: hostBytes, name: "machine", reason: out var reason, section: out WorldMachineHostCheckpoint host)) {
                             failure = reason;
                             return false;
                         }

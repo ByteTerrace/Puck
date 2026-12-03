@@ -1,7 +1,5 @@
 using System.Text.Json.Nodes;
 
-using System.Text;
-
 using Puck.Launcher.Release;
 using Puck.Cli.Automation;
 using Puck.World;
@@ -11,24 +9,23 @@ using Puck.World.Transpiler;
 
 namespace Puck.Cli.Official;
 
-// Resolves sources[] (the authoring workspace: every .puck source under the worlds directory, recursively, the
-// embedding and asset locks a compile reads beside one, and every .world.json document with no .puck source emitting
-// its name — each
-// published byte for byte), documents[] (every document that workspace authors, named by its document name
+// Resolves sources[] (the authoring workspace: every package the published package's entry reads — the package itself
+// and each one its composition imports, bases on or references a file of — with every .puck source in each,
+// recursively, the embedding and asset locks a compile reads beside one, and every .world.json document with no .puck
+// source emitting its name, each published byte for byte and keyed relative to the worlds tree that holds the
+// packages), documents[] (every document that workspace authors, named by its document name
 // (WorldDocumentName) and described by its own JSON — never a full WorldDefinition parse, which most fragments refuse
-// standalone by design — each naming the sources[] file that authors it), and composed[] (the root document, the world
-// production's selected release host names, resolved through its whole basis-and-imports graph, parsed,
+// standalone by design — each naming the sources[] file that authors it), and composed[] (the root document, the
+// package manifest's entry, resolved through its whole basis-and-imports graph, parsed,
 // migrated, validated, and re-serialized — the one document this tree proves boots). A .puck source authors exactly the names it emits (WorldCompilation.DocumentNames):
 // its stem, or one per world a composition source declares, or none for a module library, so a .world.json file named
 // like a library, or like a composition that declares no world of its stem, is that name's carrier; a .world.json file
 // beside the source of its name emitting that name is never read. Every authored document name is unique ignoring
 // case (DocumentName.Comparer), a composition's declared worlds included, under the carriers' own rule.
 public static class OfficialWorldDocumentScanner {
-    private const string BasisDocumentName = "standard";
+    private const string BasisDocumentName = "standard/standard";
     private const string BasisMemberName = "basis";
     private const string ImportsMemberName = "imports";
-
-    private static string RootDocumentName => WorldReleaseHost.Select().RootDocumentName;
 
     // One document the workspace authors: its document name, the sources[] file that authors it, and its JSON.
     private readonly record struct AuthoredDocument(string Name, string Source, byte[] Bytes);
@@ -39,12 +36,14 @@ public static class OfficialWorldDocumentScanner {
     // of its name emitting that name is never read, so it is no part of the workspace), every module library, which carries no document name
     // but is read by the sources importing it, and each lock a source's compile reads beside it (EmbeddingLock and
     // AssetLock own the sidecar suffixes).
-    private static bool TrySourcesIn(string full, out SortedDictionary<string, string> sources, out string reason) {
+    // One package's files, keyed relative to the worlds tree that holds the packages (`official/official.puck`,
+    // `standard/skin.puck`), so a source's relative import (`../gallery/...`) names another workspace key.
+    private static bool TrySourcesIn(string package, string tree, out SortedDictionary<string, string> sources, out string reason) {
         sources = new SortedDictionary<string, string>(comparer: StringComparer.Ordinal);
 
         if (!WorldCompileSession.TryCarriers(
             carriers: out var carriers,
-            directory: full,
+            directory: package,
             libraries: out var libraries,
             option: SearchOption.AllDirectories,
             reason: out reason
@@ -54,7 +53,7 @@ public static class OfficialWorldDocumentScanner {
 
         foreach (var path in carriers.Select(selector: static carrier => carrier.Path).Concat(second: libraries)) {
             sources[Puck.Abstractions.PuckPaths.Relative(
-                relativeTo: full,
+                relativeTo: tree,
                 path: path
             )] = path;
 
@@ -65,10 +64,62 @@ public static class OfficialWorldDocumentScanner {
             foreach (var sidecar in ((ReadOnlySpan<string>)[EmbeddingLock.DeriveLockPath(sourcePath: path), AssetLock.DeriveLockPath(sourcePath: path)])) {
                 if (File.Exists(path: sidecar)) {
                     sources[Puck.Abstractions.PuckPaths.Relative(
-                        relativeTo: full,
+                        relativeTo: tree,
                         path: sidecar
                     )] = sidecar;
                 }
+            }
+        }
+
+        return true;
+    }
+    // Publishes one package's files as sources[] and authors every document they carry; a file an earlier package
+    // already published (a package nested in another) is not published twice.
+    private static bool TryAddPackage(string package, string tree, OfficialObjectWriter writer, Dictionary<string, OfficialSourceEntry> published, List<AuthoredDocument> authored, out string reason) {
+        if (!TrySourcesIn(
+            package: package,
+            reason: out reason,
+            sources: out var workspace,
+            tree: tree
+        )) {
+            return false;
+        }
+
+        foreach (var (name, path) in workspace) {
+            if (published.ContainsKey(key: name)) {
+                continue;
+            }
+
+            byte[] bytes;
+
+            try {
+                bytes = File.ReadAllBytes(path: path);
+            } catch (IOException exception) {
+                reason = $"cannot read {path}: {exception.Message}";
+
+                return false;
+            }
+
+            var (sourcePath, sourceHash, sourceSize) = writer.Put(bytes: bytes);
+
+            published[name] = new OfficialSourceEntry(
+                ContentType: (WorldDocumentName.IsSourceFile(path: name)
+                    ? OfficialSourceContentTypes.Puck
+                    : OfficialSourceContentTypes.Json
+                ),
+                Hash: sourceHash,
+                Name: name,
+                Path: sourcePath,
+                Size: sourceSize
+            );
+
+            if (!TryAuthor(
+                documents: authored,
+                name: name,
+                path: path,
+                reason: out reason
+            )) {
+                return false;
             }
         }
 
@@ -147,9 +198,9 @@ public static class OfficialWorldDocumentScanner {
         var documentId = (root["documentId"] as JsonValue)?.GetValue<string>();
         var hasBasis = root.ContainsKey(propertyName: BasisMemberName);
         var hasImports = root.ContainsKey(propertyName: ImportsMemberName);
-        var role = (document.Name.StartsWith(
+        var role = (document.Name.Contains(
             comparisonType: StringComparison.Ordinal,
-            value: "shards/"
+            value: "/shards/"
         )
             ? OfficialDocumentRoles.Shard
             : (string.Equals(
@@ -223,69 +274,81 @@ public static class OfficialWorldDocumentScanner {
         out IReadOnlyList<OfficialDocumentEntry> documents,
         out IReadOnlyList<OfficialComposedEntry> composed,
         out WorldDefinition? composedDefinition,
+        out string workspaceRoot,
         out string reason
     ) {
         sources = [];
         documents = [];
         composed = [];
         composedDefinition = null;
+        workspaceRoot = string.Empty;
 
-        var machines = CliWorldVocabulary.EnsureInstalled();
-        var catalogFingerprint = CliWorldVocabulary.Fingerprint(catalog: machines);
+        var package = Path.GetFullPath(path: worldsDirectory);
 
-        var full = Path.GetFullPath(path: worldsDirectory);
-        var sourceEntries = new List<OfficialSourceEntry>();
+        if (!WorldPackageManifest.TryFindRoot(manifest: out var manifest, path: package, root: out var packageRoot) || !string.Equals(a: Puck.Abstractions.PuckPaths.Normalize(path: packageRoot), b: Puck.Abstractions.PuckPaths.Normalize(path: package), comparisonType: StringComparison.Ordinal)) {
+            reason = $"{package} is no asset package folder: it holds no {WorldPackageManifest.FileName} naming the world the tree publishes.";
+
+            return false;
+        }
+
+        var tree = Path.GetDirectoryName(path: package)!;
+        var published = new Dictionary<string, OfficialSourceEntry>(comparer: StringComparer.Ordinal);
         var authored = new List<AuthoredDocument>();
 
-        if (!TrySourcesIn(
-            full: full,
+        if (!TryAddPackage(
+            authored: authored,
+            package: package,
+            published: published,
             reason: out reason,
-            sources: out var workspace
+            tree: tree,
+            writer: writer
         )) {
             return false;
         }
 
-        foreach (var (name, path) in workspace) {
-            byte[] bytes;
+        // The root is the package's entry, a document like any other: it resolves by name to its source when it has one.
+        var rootName = $"{Puck.Abstractions.PuckPaths.Relative(relativeTo: tree, path: package)}/{manifest.Entry}";
+        var rootIndex = authored.FindIndex(match: document => string.Equals(
+            a: document.Name,
+            b: rootName,
+            comparisonType: StringComparison.Ordinal
+        ));
 
-            try {
-                bytes = File.ReadAllBytes(path: path);
-            } catch (IOException exception) {
-                reason = $"cannot read {path}: {exception.Message}";
+        if (rootIndex < 0) {
+            reason = $"no document named '{rootName}' ({WorldDocumentName.SourceFile(name: manifest.Entry)} or {WorldDocumentName.DocumentFile(name: manifest.Entry)}, the entry of package '{manifest.Id}') is authored under {package}.";
 
-                return false;
-            }
-
-            var (sourcePath, sourceHash, sourceSize) = writer.Put(bytes: bytes);
-
-            sourceEntries.Add(item: new OfficialSourceEntry(
-                ContentType: (WorldDocumentName.IsSourceFile(path: name)
-                    ? OfficialSourceContentTypes.Puck
-                    : OfficialSourceContentTypes.Json
-                ),
-                Hash: sourceHash,
-                Name: name,
-                Path: sourcePath,
-                Size: sourceSize
-            ));
-
-            if (!TryAuthor(
-                documents: authored,
-                name: name,
-                path: path,
-                reason: out reason
-            )) {
-                return false;
-            }
+            return false;
         }
 
-        // The root is a document like any other: it resolves by name to its source when it has one.
-        if (!authored.Exists(match: document => string.Equals(
-            a: document.Name,
-            b: RootDocumentName,
-            comparisonType: StringComparison.Ordinal
-        ))) {
-            reason = $"no document named '{RootDocumentName}' ({WorldDocumentName.SourceFile(name: RootDocumentName)} or {WorldDocumentName.DocumentFile(name: RootDocumentName)}) is authored under {full}.";
+        var root = authored[rootIndex];
+        var rootPath = Path.Combine(
+            path1: tree,
+            path2: root.Source
+        );
+        WorldDefinition definition;
+
+        // The engine's composer validates the root as publishable and records every file it read, and the packages
+        // those files lie in are the rest of the workspace: the standard, the gallery and whatever else the entry
+        // imports, bases on or references (WorldShipment, the rule a player build ships by).
+        try {
+            var composition = WorldPrepareCommand.Compose(primary: rootPath);
+
+            definition = composition.Worlds[0].Definition;
+
+            foreach (var read in WorldShipment.Of(composed: composition, tree: tree).Packages) {
+                if (!TryAddPackage(
+                    authored: authored,
+                    package: read,
+                    published: published,
+                    reason: out reason,
+                    tree: tree,
+                    writer: writer
+                )) {
+                    return false;
+                }
+            }
+        } catch (InvalidDataException exception) {
+            reason = $"composing '{rootName}' ({root.Source}): {exception.Message}";
 
             return false;
         }
@@ -305,55 +368,18 @@ public static class OfficialWorldDocumentScanner {
             entries.Add(item: entry!);
         }
 
-        var root = authored.Find(match: static document => string.Equals(
-            a: document.Name,
-            b: RootDocumentName,
-            comparisonType: StringComparison.Ordinal
-        ));
-        var rootPath = Path.Combine(
-            path1: full,
-            path2: root.Source
-        );
-
-        if (!WorldCompileSession.Shared.TryCompose(
-            catalog: machines,
-            catalogFingerprint: catalogFingerprint,
-            composed: out var tree,
-            reason: out reason,
-            rootBytes: root.Bytes,
-            rootResolvedPath: rootPath
-        )) {
-            reason = $"composing '{RootDocumentName}' ({root.Source}): {reason}";
-
-            return false;
-        }
-
-        if (!WorldDefinitionLoader.TryReadPublishable(
-            catalog: machines,
-            definition: out var definition,
-            documentDirectory: WorldDocumentPaths.DirectoryOf(documentPath: rootPath),
-            json: ((tree is null)
-                ? Encoding.UTF8.GetString(bytes: root.Bytes)
-                : tree.ToJsonString()),
-            reason: out reason,
-            sourceName: rootPath
-        )) {
-            reason = $"admitting composed '{RootDocumentName}' ({root.Source}): {reason}";
-
-            return false;
-        }
-
         var canonicalBytes = WorldDefinitionSerialization.Serialize(definition: definition);
         var pin = WorldDefinitionFileSource.ComputeContentHash(content: canonicalBytes);
 
         var (objectPath, hash, size) = writer.Put(bytes: canonicalBytes);
-        var identity = (string.IsNullOrWhiteSpace(value: definition!.DocumentId)
+        var identity = (string.IsNullOrWhiteSpace(value: definition.DocumentId)
             ? null
             : $"puck:world/{Uri.EscapeDataString(stringToEscape: definition.DocumentId)}?schema={definition.Schema}&hash={pin}"
         );
 
-        sources = sourceEntries;
+        sources = [.. published.Values.OrderBy(keySelector: static source => source.Name, comparer: StringComparer.Ordinal)];
         documents = entries;
+        workspaceRoot = tree;
         composed = [
             new OfficialComposedEntry(
                 ContentType: "application/json",
@@ -362,7 +388,7 @@ public static class OfficialWorldDocumentScanner {
                 Identity: ((identity is null)
             ? null
             : JsonValue.Create(value: identity)),
-                Name: RootDocumentName,
+                Name: rootName,
                 Path: objectPath,
                 Pin: pin,
                 Size: size

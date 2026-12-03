@@ -102,6 +102,7 @@ public static class WorldHostInstall {
             return ((inputs.Schema == WorldHostInputs.CurrentSchema) ? inputs : throw new InvalidDataException(message: $"the retained host inputs name schema {inputs.Schema}"));
         },
         attempts: InputAttempts,
+        cancellationToken: cancellationToken,
         delay: InputAttemptDelay,
         report: static (exception, attempt) => $"world host install: the retained inputs are not readable yet ({exception.Message}); retrying.",
         // The provider's own failures (an identity endpoint not answering yet) carry its exception types, which this host

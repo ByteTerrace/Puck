@@ -1,7 +1,7 @@
 // The generic machine test driver. All activity is off until an agent sets machineDebugger[run].
 // Configuration is runtime state, not game knowledge. Bus ranges here name hardware RAM only.
 // No panel: results remain readable with world.state regardless of addonHud.
-import "shapes"
+import "../gallery/shapes"
 
 let machineDebuggerFirstBody = (seatPopulation + visitorPopulation + 2)
 // The three bodies the debugger drives, from its first.

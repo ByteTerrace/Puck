@@ -11,6 +11,8 @@ schema: "puck.world.definition.v1"
 basis: "stage"
 documentId: "touch-tests"
 
+import "../standard/inter"
+
 channels [
   { name: "finger", shape: Binary, composition: true }
 ]
@@ -59,17 +61,7 @@ state {
 }
 
 // The font the screen's label draws in.
-text {
-  defaultFont: "inter"
-  fonts [
-    {
-      name: "inter"
-      source: "fonts/inter-regular.ttf"
-      hash: "sha256/40d692fce188e4471e2b3cba937be967878f631ad3ebbbdcd587687c7ebe0c82"
-      codePointRanges ["U+0020-U+007E"]
-    }
-  ]
-}
+interText(ranges: interAscii)
 
 // A two-metre square facing +z, twenty metres in front of the spawn: a ray down -z from (x, y, 0) lands on it at
 // ((x + 1) / 2, (2 - y) / 2) for x in [-1, 1) and y in (0, 2].

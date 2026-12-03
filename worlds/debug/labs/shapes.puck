@@ -1,8 +1,9 @@
 // The shape lab (README.md): one shape station on a bare floor, booted alone so a change to the station, its console or
-// an exhibit boots and bakes without the building. It is the station the gallery stands twelve of: ../shapes.puck's
-// plinth, turntable and console, and ../shape-station.puck's terminal and rules, expanded here for one display whose
-// console lists the whole catalog, so `gallery.show <exhibit>` reaches every exhibit, the blends and cubic blends among
-// them. Boot it with `--world worlds/debug/labs/shapes.puck`; ../shapes.md says how to iterate on it.
+// an exhibit boots and bakes without the building. It is the station the gallery stands twelve of:
+// ../../gallery/shapes.puck's plinth, turntable and console, and ../../gallery/shape-station.puck's terminal and rules,
+// expanded here for one display whose console lists the whole catalog, so `gallery.show <exhibit>` reaches every
+// exhibit, the blends and cubic blends among them. Boot it with `--world worlds/debug/labs/shapes.puck`;
+// ../../gallery/shapes.md says how to iterate on it.
 //
 // The seat boots at the console, on the `hero` spawn point (one `gallery` too, and one per exhibit, which `gallery.go`
 // walks to): stand there, press the context button (E, or the pad's RB) and the camera eases to the station view. Every
@@ -16,10 +17,11 @@ documentId: "lab-shapes"
 import "../still-noon"
 import "../../standard/contexts/modes"
 import "lab-standard"
-import "../shapes"
+import "../../gallery/shapes"
 import "../../standard/frame"
-import "../shape-station"
+import "../../gallery/shape-station"
 import "lab-kit"
+import "../../standard/inter"
 // The swallow glances and bobs on its post, 3 m to the console's side and 4 m before it, beside the moving blend exhibits.
 import "../birds"
 
@@ -80,8 +82,8 @@ inputModes {
   ]
 }
 
-// The font the plinth labels and the console emboss and draw in, as the debug world declares it.
-labText()
+// The font the plinth labels and the console emboss and draw in.
+interText()
 
 state {
   world {

@@ -33,7 +33,7 @@ import "../still-noon"
 import "../../standard/skies"
 import "../../standard/inputs"
 import "../../standard/visitors"
-import "../game-stations"
+import "../../gallery/game-stations"
 import "lab-kit"
 
 metadata {

@@ -71,13 +71,13 @@ public sealed class MachineContentFolderLawTests {
         _ = Directory.CreateDirectory(path: local);
         _ = Directory.CreateDirectory(path: junk);
         _ = Directory.CreateDirectory(path: root.PathOf(name: "empty"));
-        File.WriteAllBytes(path: Path.Combine(path1: carts, path2: "mirror.cgb.cartridge.json"), bytes: Puck.GamingBricks.Forge.CartridgeDocuments.Canonicalize(document: Puck.GamingBricks.Transpiler.CartridgeSource.Read(sourcePath: Shipped(relativePath: "cartridges/cgb/hgb-mirror.cgb.puck"))).Bytes);
-        File.WriteAllBytes(path: Path.Combine(path1: carts, path2: "gun.cgb.cartridge.json"), bytes: Puck.GamingBricks.Forge.CartridgeDocuments.Canonicalize(document: Puck.GamingBricks.Transpiler.CartridgeSource.Read(sourcePath: Shipped(relativePath: "cartridges/cgb/light-gun.cgb.puck"))).Bytes);
-        File.WriteAllBytes(path: Path.Combine(path1: carts, path2: "gun.dmg.cartridge.json"), bytes: Puck.GamingBricks.Forge.CartridgeDocuments.Canonicalize(document: Puck.GamingBricks.Transpiler.CartridgeSource.Read(sourcePath: Shipped(relativePath: "cartridges/cgb/light-gun.cgb.puck"))).Bytes);
-        File.Copy(destFileName: Path.Combine(path1: carts, path2: "source.cgb.puck"), sourceFileName: Shipped(relativePath: "cartridges/cgb/light-gun.cgb.puck"));
+        File.WriteAllBytes(path: Path.Combine(path1: carts, path2: "mirror.cgb.cartridge.json"), bytes: Puck.GamingBricks.Forge.CartridgeDocuments.Canonicalize(document: Puck.GamingBricks.Transpiler.CartridgeSource.Read(sourcePath: Puck.Testing.CommittedCartridges.Find(fileName: "hgb-mirror.cgb.puck"))).Bytes);
+        File.WriteAllBytes(path: Path.Combine(path1: carts, path2: "gun.cgb.cartridge.json"), bytes: Puck.GamingBricks.Forge.CartridgeDocuments.Canonicalize(document: Puck.GamingBricks.Transpiler.CartridgeSource.Read(sourcePath: Puck.Testing.CommittedCartridges.Find(fileName: "light-gun.cgb.puck"))).Bytes);
+        File.WriteAllBytes(path: Path.Combine(path1: carts, path2: "gun.dmg.cartridge.json"), bytes: Puck.GamingBricks.Forge.CartridgeDocuments.Canonicalize(document: Puck.GamingBricks.Transpiler.CartridgeSource.Read(sourcePath: Puck.Testing.CommittedCartridges.Find(fileName: "light-gun.cgb.puck"))).Bytes);
+        File.Copy(destFileName: Path.Combine(path1: carts, path2: "source.cgb.puck"), sourceFileName: Puck.Testing.CommittedCartridges.Find(fileName: "light-gun.cgb.puck"));
         File.WriteAllBytes(bytes: BrickImage(type: 0x00), path: Path.Combine(path1: local, path2: "plain.rom"));
         File.WriteAllBytes(bytes: BrickImage(type: 0x20), path: Path.Combine(path1: local, path2: "banked.rom"));
-        File.WriteAllBytes(path: Path.Combine(path1: local, path2: "gun.cgb.cartridge.json"), bytes: Puck.GamingBricks.Forge.CartridgeDocuments.Canonicalize(document: Puck.GamingBricks.Transpiler.CartridgeSource.Read(sourcePath: Shipped(relativePath: "cartridges/cgb/light-gun.cgb.puck"))).Bytes);
+        File.WriteAllBytes(path: Path.Combine(path1: local, path2: "gun.cgb.cartridge.json"), bytes: Puck.GamingBricks.Forge.CartridgeDocuments.Canonicalize(document: Puck.GamingBricks.Transpiler.CartridgeSource.Read(sourcePath: Puck.Testing.CommittedCartridges.Find(fileName: "light-gun.cgb.puck"))).Bytes);
         File.WriteAllText(contents: "not a cartridge", path: Path.Combine(path1: junk, path2: "notes.txt"));
         File.WriteAllBytes(bytes: new byte[0x40], path: Path.Combine(path1: junk, path2: "short.rom"));
 
@@ -470,7 +470,7 @@ public sealed class MachineContentFolderLawTests {
         var outside = Path.Combine(path1: root.PathOf(name: "world"), path2: "outside.cgb.cartridge.json");
         var nested = Path.Combine(path1: root.PathOf(name: "carts"), path2: "nested");
 
-        File.WriteAllBytes(path: outside, bytes: Puck.GamingBricks.Forge.CartridgeDocuments.Canonicalize(document: Puck.GamingBricks.Transpiler.CartridgeSource.Read(sourcePath: Shipped(relativePath: "cartridges/cgb/light-gun.cgb.puck"))).Bytes);
+        File.WriteAllBytes(path: outside, bytes: Puck.GamingBricks.Forge.CartridgeDocuments.Canonicalize(document: Puck.GamingBricks.Transpiler.CartridgeSource.Read(sourcePath: Puck.Testing.CommittedCartridges.Find(fileName: "light-gun.cgb.puck"))).Bytes);
         _ = Directory.CreateDirectory(path: nested);
         File.Copy(destFileName: Path.Combine(path1: nested, path2: "deep.cgb.cartridge.json"), sourceFileName: outside);
 

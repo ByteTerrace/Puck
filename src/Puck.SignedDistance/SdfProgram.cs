@@ -334,7 +334,12 @@ public sealed partial class SdfProgram {
         // The appearance section follows every table the field interpreter reads, so its size moves no field offset.
         var materialOffsetVectors = checked((partProgramOffset + partPrograms.VectorCount));
 
-        PartCompilationWordCapacity = layout.PartCompilationWordCapacity(appearanceVectors: appearance.Vectors, reservedPathWords: reservedPathWords);
+        var shapes = 0;
+
+        foreach (var instruction in InstructionRows) {
+            if (instruction.Op == SdfOp.ShapeBlend) { shapes++; }
+        }
+        PartCompilationWordCapacity = layout.AtAnalysisCeilings(shapes: shapes).PartCompilationWordCapacity(appearanceVectors: appearance.Vectors, reservedPathWords: reservedPathWords);
 
         InstructionCount = instructionCount;
         m_fieldWordCount = checked((materialOffsetVectors * WordsPerVector));

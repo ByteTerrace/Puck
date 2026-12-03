@@ -125,7 +125,7 @@ For the debug world's portals (a window onto a second world, walking through
 it, and a portal seen through a portal) and the verbs that inspect them, see
 [Debug world portals](../../worlds/debug/debug.md).
 
-For the standalone avatar prototype, see the [Moth flight studio](../../worlds/debug/avatars/moth/moth.md).
+For the standalone avatar prototype, see the [Moth flight studio](../../worlds/gallery/avatars/moth/moth.md).
 It is a rebuilt SDF avatar with inspection cameras, walking and flight poses,
 and live document reload.
 
@@ -574,7 +574,7 @@ stick yaw turns the upright character through `FaceX`/`FaceZ`, while both axes
 orbit/look and never write `Turn`. Authors can pair `player.move` with
 `player.look` for movement-facing/free-orbit alternatives, or use
 `player.move.strafe` with `player.look.steer` for the standard action scheme.
-The debug world's Moth (`worlds/debug/avatars/moth/suits.puck`, with the bar's pages
+The debug world's Moth (`worlds/gallery/avatars/moth/suits.puck`, with the bar's pages
 in `worlds/debug/controls.puck`) binds the left stick to `player.move.strafe`,
 the right stick to `player.look.steer`, mouse buttons 1 and 2 to `player.orbit`
 and `player.steer`, West/J to the authored dash, the `run` channel held on Left Shift and toggled
@@ -582,7 +582,7 @@ and `player.steer`, West/J to the authored dash, the `run` channel held on Left 
 trigger's page, autorun and autofly as toggles of `forward` and `rise` and the
 held `player.look.free`, which suppresses body steering while camera look
 continues. Its full control table is
-[the Moth's controls](../../worlds/debug/avatars/moth/moth.md#controls).
+[the Moth's controls](../../worlds/gallery/avatars/moth/moth.md#controls).
 `views.seatRig` authors framing, `views.seatControl` authors the
 world's `World|Body` yaw reference and pitch envelope, and
 `seatDefaults.seatCameraFeel` authors portable sensitivity/inversion/arming/rate.
@@ -1492,7 +1492,7 @@ identity data belongs to the garden rather than an imported game.
 Physical chess stands on the gallery's game station, whose holodeck stands the
 pieces as bodies while chess is shown
 ([`chess-station.puck`](../../worlds/games/chess-station.puck); its
-[notes](../../worlds/debug/game-station.md) cover play, its computer opponent,
+[notes](../../worlds/gallery/game-station.md) cover play, its computer opponent,
 and its scenarios), near the board game room's Go and Reversi
 ([`go.md`](../../worlds/debug/go.md), [`reversi.md`](../../worlds/debug/reversi.md)). Its board uses the tabletop primitive (see the
 [schema reference](../Puck.World.Schema/README.md#discrete-boards-cards-and-turns)),
@@ -2108,7 +2108,7 @@ block: the seat is captured on `placement:<id>`, its camera eases to a view of
 the whole board from its side, its controls switch through the `engagement`
 context family's `tabletop` state, and the world's rules play the game from
 its channels and `board(pointer|side|engaged, …)` (a game station,
-[`game-station.md`](../../worlds/debug/game-station.md);
+[`game-station.md`](../../worlds/gallery/game-station.md);
 [engagement](../../.claude/skills/puck-world/references/engagement.md#tabletops--the-context-button-sits-a-seat-at-a-board)).
 
 A THIRD registered engine, `tune-instrument`

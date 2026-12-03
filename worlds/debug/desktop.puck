@@ -11,7 +11,7 @@
 import "../standard/bounds"
 import "../standard/contexts/terminal"
 import "../standard/displays"
-import "gallery/layout"
+import "../gallery/building/layout"
 
 // The capture's output extent and cadence, the pane's and the monitor's alike: the primary display at its own size and
 // shape (2560 by 1440), so its text stays sharp. The primary display rather than the one the World's window is on:

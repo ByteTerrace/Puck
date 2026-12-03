@@ -585,7 +585,7 @@ public static partial class AzureCommand {
     // The worker's loopback release-control request, bounded by the deployment's shutdown allowance. A refusal prints the
     // worker's reason, the 409 body WorldSiloReleaseControl writes, to standard error.
     private static string WorldControlRequest(AzureWorldReleaseDeployment deployment, string method, string path) =>
-        $"{WorldHostLayout.HostExecutable} world host request {method} '{path}' --timeout {deployment.ShutdownSeconds}";
+        $"{WorldHostLayout.HostExecutable} world host request {method} '{path}' --timeout-seconds {deployment.ShutdownSeconds}";
     // A failed request prints the worker's refusal reason to stderr, which the run-command output carries back. The
     // substitution runs under `||`, which suspends errexit inside it, so every step of a request script exits on its own
     // failure: the lock and guard carry `|| exit`, and the request runs last.

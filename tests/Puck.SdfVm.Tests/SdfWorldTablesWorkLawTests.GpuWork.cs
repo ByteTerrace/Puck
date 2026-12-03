@@ -82,7 +82,7 @@ public sealed partial class SdfWorldTablesWorkLawTests {
 
     [Fact]
     public void BackgroundLostDeviceAbandonsInFlightJobsBeforeReleasingClientStorage() {
-        using var rig = new Rig(holdFences: true, distinctBuffers: true);
+        using var rig = new Rig(holdFences: true, trackObjects: true);
         rig.Render();
         var client = new BackgroundClient(rig.Gpu.Services);
         rig.Engine.GpuWork.Add(client);

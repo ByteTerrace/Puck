@@ -5,17 +5,16 @@ using Puck.Abstractions.Gpu;
 namespace Puck.Testing;
 
 /// <summary>
-/// A device-free stand-in for every neutral GPU service: each call does nothing, and every handle is a fixed nonzero
-/// value. It lets a node run its whole CPU path — recording, submission, fence waits, uploads — so the GPU work it counts
-/// can be checked exactly without a device. By default a fence reads signaled once submitted, so every submission
-/// completes as soon as a node polls it.
+/// A device-free stand-in for every neutral GPU service. It lets a node run its whole CPU path — recording, submission,
+/// fence waits and uploads — so the GPU work it counts can be checked exactly without a device. By default a fence reads
+/// signaled once submitted, so every submission completes as soon as a node polls it.
 /// <para>
 /// A readback returns zeroed pixels. Nothing here allocates once a node has created its resources.
 /// </para>
 /// <para>
-/// Two modes serve the laws over the counting wrappers themselves. With <c>countCalls</c>, each member of a wrapped
+/// With <c>countCalls</c>, each member of a wrapped
 /// interface adds one to its own entry in <see cref="Calls"/>, keyed <c>Interface.Member</c>, and allocates nothing once
-/// that key exists; the dictionary is not synchronized, so a harness whose node builds on the thread pool leaves it off.
+/// that key exists.
 /// With <c>holdFences</c>, a submitted fence stays unsignaled until the test sets its <see cref="Fence.Completed"/>, and
 /// a fence submitted again before its wait is refused. The submitter arms a fence by casting, as both backends do, so a
 /// fence that is not this fake's own type fails the submit. With <c>trackObjects</c>, every object a factory, the
@@ -57,10 +56,12 @@ internal sealed class FakeGpuDevice :
 
     private int m_admissions;
 
-    // Each live pool's admission into DescriptorHeap, by pool handle, and the next handle a pool takes while a heap is
-    // set and objects are not tracked, so each such pool is released by its own handle.
+    // Each live pool's admission into DescriptorHeap, by pool handle.
     private readonly Dictionary<nint, (GpuDescriptorHeapBudget Heap, GpuDescriptorAdmission Admission)> m_heapPools = [];
-    private nint m_nextHeapPool = 0x10000;
+
+    // A recorder identifies each open list by its handle. Every fake resource draws from one source across devices.
+    private static long LastHandle = 0x10000;
+    internal static nint NextHandle() => checked((nint)Interlocked.Increment(location: ref LastHandle));
 
     /// <summary>Initializes a new instance of the <see cref="FakeGpuDevice"/> class.</summary>
     /// <param name="countCalls">Whether each wrapped member counts its calls into <see cref="Calls"/>.</param>
@@ -81,6 +82,8 @@ internal sealed class FakeGpuDevice :
         m_holdFences = holdFences;
         m_mappedBuffers = mappedBuffers;
         m_trackObjects = trackObjects;
+        Memory = new GpuDeviceMemoryWork(backend: "fake");
+        Memory.BeginDevice(device: DeviceHandle, segments: GpuMemorySegments.FromDirectX(profile: default));
         Services = new GpuDeviceServices {
             Bindings = this,
             BufferFactory = this,
@@ -97,9 +100,6 @@ internal sealed class FakeGpuDevice :
             TimestampFactory = this,
         };
     }
-
-    // The images created with a handle of their own, while DistinctImages is set.
-    private int m_distinctImages;
 
     public long AdapterLuid { get; init; }
     /// <summary>Gets or sets whether an open batch defers its fenced submissions as the backends' batches do: a deferred
@@ -131,12 +131,6 @@ internal sealed class FakeGpuDevice :
     public delegate void ReadbackWriter(GpuObjectName name, Span<byte> destination);
 
     public ReadbackWriter? WriteReadback { get; set; }
-    /// <summary>Gets or sets whether each image created from now on carries an image and view handle of its own rather than
-    /// the fake's one fixed pair, so a law can tell images apart by handle.</summary>
-    public bool DistinctImages { get; set; }
-    /// <summary>Gets or sets whether buffers expose their unique tracked creation handles instead of the fixed
-    /// handle, so a law can associate actual published buffers with their disposal records. Requires object tracking.</summary>
-    public bool DistinctBuffers { get; set; }
     /// <summary>Gets or sets a hook every compute pipeline creation runs first, with the pipeline's description, on
     /// whatever thread creates it — a law holds a pipeline build by blocking here, and counts or orders creations.</summary>
     public Action<GpuComputePipelineDescription>? BeforeComputePipeline { get; set; }
@@ -165,16 +159,7 @@ internal sealed class FakeGpuDevice :
     public List<Creation> Created { get; } = [];
 
     /// <summary>The native device handle the fake's tracked memory is counted under.</summary>
-    public const nint DeviceHandle = 1;
-
-    // The fake device registers one discrete adapter's segments, so its device-local creations count in the local one.
-    private static GpuDeviceMemoryWork RegisteredMemory() {
-        var memory = new GpuDeviceMemoryWork(backend: "fake");
-
-        memory.BeginDevice(device: DeviceHandle, segments: GpuMemorySegments.FromDirectX(profile: default));
-
-        return memory;
-    }
+    public nint DeviceHandle { get; } = NextHandle();
 
     public GpuDeviceIdentity? Identity => null;
     /// <summary>Gets the fence created last.</summary>
@@ -186,7 +171,7 @@ internal sealed class FakeGpuDevice :
     public HashSet<Fence> SubmittedFences { get; } = [];
     /// <summary>Gets the device-local memory of the tracked images and device-local buffers: an image is its width times
     /// its height times four bytes, a buffer its size.</summary>
-    public GpuDeviceMemoryWork Memory { get; } = RegisteredMemory();
+    public GpuDeviceMemoryWork Memory { get; }
 
     /// <summary>Gets or sets the memory profile the device reports; the default reports nothing.</summary>
     public GpuMemoryProfile MemoryProfile { get; set; }
@@ -252,7 +237,7 @@ internal sealed class FakeGpuDevice :
             creation = new Creation(
                 deviceLocal: deviceLocal,
                 gpu: this,
-                handle: ((nint)(0x1000 + (0x10 * number))),
+                handle: NextHandle(),
                 kind: kind,
                 number: number
             );
@@ -415,13 +400,15 @@ internal sealed class FakeGpuDevice :
     }
     nint IGpuBindings.AllocateSet(nint poolHandle, nint descriptorSetLayoutHandle, in GpuObjectName name) {
         Hit(key: "IGpuBindings.AllocateSet");
+        var handle = NextHandle();
+
         m_naming.Name(
-            handle: 7,
+            handle: handle,
             kind: GpuObjectKind.DescriptorSet,
             name: in name
         );
 
-        return 7;
+        return handle;
     }
     bool IGpuBindings.CanAdmit(string owner, IReadOnlyList<GpuDescriptorPoolSizes> pools, out string refusal) {
         Hit(key: "IGpuBindings.CanAdmit");
@@ -482,9 +469,7 @@ internal sealed class FakeGpuDevice :
 
         PoolsCreated.Add(item: sizes);
 
-        var handle = (Track(kind: "descriptor pool")?.Handle ?? ((heap is null)
-            ? 8
-            : m_nextHeapPool++));
+        var handle = (Track(kind: "descriptor pool")?.Handle ?? NextHandle());
 
         if (heap is not null) {
             m_heapPools[handle] = (heap, admission!);
@@ -501,7 +486,7 @@ internal sealed class FakeGpuDevice :
     nint IGpuBindings.CreateSampler(GpuSamplerFilter filter) {
         Hit(key: "IGpuBindings.CreateSampler");
 
-        return (Track(kind: "sampler")?.Handle ?? 9);
+        return (Track(kind: "sampler")?.Handle ?? NextHandle());
     }
     void IGpuBindings.DestroyPool(nint poolHandle) {
         Hit(key: "IGpuBindings.DestroyPool");
@@ -725,7 +710,6 @@ internal sealed class FakeGpuDevice :
 
         var created = new MappedBuffer(
             creation: Track(kind: "mapped buffer"),
-            gpu: this,
             sizeBytes: reservedBytes
         );
 
@@ -770,10 +754,6 @@ internal sealed class FakeGpuDevice :
             width: width
         );
 
-        var distinct = (DistinctImages
-            ? Interlocked.Increment(location: ref m_distinctImages)
-            : 0);
-
         return Named(
             kind: GpuObjectKind.Image,
             name: in name,
@@ -785,8 +765,7 @@ internal sealed class FakeGpuDevice :
                 ),
                 gpu: this,
                 height: height,
-                imageHandle: ((distinct == 0) ? 4 : (0x1000 + distinct)),
-                imageViewHandle: ((distinct == 0) ? 5 : (0x2000 + distinct)),
+                imageViewHandle: NextHandle(),
                 width: width
             )
         );
@@ -811,13 +790,13 @@ internal sealed class FakeGpuDevice :
                 ),
                 gpu: this,
                 height: height,
+                imageViewHandle: NextHandle(),
                 width: width
             )
         );
     }
 
-    // Hands a created object to the device's naming, as a backend's creating members do, under the fake's fixed handle
-    // for its kind.
+    // Hands a created object to the device's naming, as a backend's creating members do.
     private Resource Named(Resource resource, GpuObjectKind kind, in GpuObjectName name) {
         m_naming.Name(
             handle: kind switch {
@@ -986,7 +965,7 @@ internal sealed class FakeGpuDevice :
             if (deviceLocal) {
                 _ = gpu.Memory.CountReleased(
                     allocation: handle,
-                    device: DeviceHandle
+                    device: gpu.DeviceHandle
                 );
             }
         }
@@ -996,19 +975,19 @@ internal sealed class FakeGpuDevice :
 
     // Every resource kind in one: a nonzero handle for each member, the requested extent, and, when the device tracks
     // objects, the creation its disposal releases.
-    // The set layout a pipeline created from a layout allocates each group's sets against: 20 plus the group's ordinal
-    // where it binds one, and zero where it binds none; none for a pipeline created without a layout.
-    private static IReadOnlyList<nint> GroupLayoutsOf(GpuPipelineLayoutDescription? layout) => ((layout is null)
-        ? []
-        : [.. Enumerable.Range(
-            count: ((int)(layout.Groups.Max(selector: static group => group.Ordinal) + 1)),
-            start: 0
-        ).Select(selector: ordinal => (layout.Groups.Any(predicate: group => (group.Ordinal == ordinal))
-            ? ((nint)(20 + ordinal))
-            : 0))]);
+    // The layout a pipeline allocates each group's sets against. Gaps between group ordinals stay zero.
+    private static IReadOnlyList<nint> GroupLayoutsOf(GpuPipelineLayoutDescription? layout) {
+        if (layout?.Groups is not { Count: > 0 } groups) { return []; }
 
-    private sealed class MappedBuffer(FakeGpuDevice gpu, Creation? creation, ulong sizeBytes) : IGpuMappedBuffer {
-        public nint BufferHandle => (gpu.DistinctBuffers ? (creation?.Handle ?? 3) : 3);
+        var handles = new nint[groups.Max(selector: static group => group.Ordinal) + 1];
+
+        foreach (var group in groups) { handles[group.Ordinal] = NextHandle(); }
+
+        return handles;
+    }
+
+    private sealed class MappedBuffer(Creation? creation, ulong sizeBytes) : IGpuMappedBuffer {
+        public nint BufferHandle { get; } = (creation?.Handle ?? NextHandle());
         public ulong ChunkBytes => ((ulong)GpuBufferPages.MinimumPageBytes);
         public ulong MappedBytes => 0UL;
         public GpuBufferPages Pages { get; } = new(bytes: checked((long)Math.Max(sizeBytes, sizeof(uint))), writable: false);
@@ -1019,7 +998,7 @@ internal sealed class FakeGpuDevice :
         public void Map(ulong offset, ulong bytes) { }
         public GpuMappedRelease Unmap(ulong offset, ulong bytes) => GpuMappedRelease.None;
     }
-    private sealed class Resource(FakeGpuDevice gpu, Creation? creation = null, uint width = 1, uint height = 1, ulong sizeBytes = 0, IReadOnlyList<nint>? groupLayouts = null, nint imageHandle = 4, nint imageViewHandle = 5, GpuObjectName readbackName = default) :
+    private sealed class Resource(FakeGpuDevice gpu, Creation? creation = null, uint width = 1, uint height = 1, ulong sizeBytes = 0, IReadOnlyList<nint>? groupLayouts = null, nint imageViewHandle = 0, GpuObjectName readbackName = default) :
         IGpuCommandPool,
         IGpuComputePipeline,
         IGpuFramebuffer,
@@ -1029,23 +1008,25 @@ internal sealed class FakeGpuDevice :
         IGpuReadbackBuffer,
         IGpuShaderModule,
         IGpuStorageBuffer {
-        public nint BufferHandle => (gpu.DistinctBuffers ? (creation?.Handle ?? 3) : 3);
-        public nint CommandBufferHandle => 2;
-        public nint DescriptorSetLayoutHandle => 10;
+        private readonly nint m_handle = (creation?.Handle ?? NextHandle());
+
+        public nint BufferHandle => m_handle;
+        public nint CommandBufferHandle => m_handle;
+        public nint DescriptorSetLayoutHandle { get; } = (groupLayouts is null ? 0 : NextHandle());
         public IReadOnlyList<nint> GroupLayoutHandles => (groupLayouts ?? []);
         public GpuRenderPassDescription Description { get; } = new(Colors: [new GpuColorAttachment(FinalLayout: GpuImageLayout.ShaderReadOnly, Format: GpuPixelFormat.R8G8B8A8Unorm, Load: GpuAttachmentLoad.Clear, Store: GpuAttachmentStore.Store)]);
         public GpuPixelFormat Format => GpuPixelFormat.R8G8B8A8Unorm;
         public IGpuRenderPass RenderPass => this;
         public GpuImageUsage Usage => GpuImageUsage.Sampled;
 
-        nint IGpuComputePipeline.Handle => 11;
-        nint IGpuPipeline.Handle => 11;
-        nint IGpuShaderModule.Handle => 6;
+        nint IGpuComputePipeline.Handle => m_handle;
+        nint IGpuPipeline.Handle => m_handle;
+        nint IGpuShaderModule.Handle => m_handle;
 
         public uint Height => height;
-        public nint ImageHandle => imageHandle;
+        public nint ImageHandle => m_handle;
         public nint ImageViewHandle => imageViewHandle;
-        public nint LayoutHandle => 13;
+        public nint LayoutHandle { get; } = (groupLayouts is null ? 0 : NextHandle());
         public ulong SizeBytes => sizeBytes;
         public uint Width => width;
 
@@ -1059,12 +1040,12 @@ internal sealed class FakeGpuDevice :
             gpu.WriteReadback?.Invoke(name: readbackName, destination: destination);
         }
     }
-    // Every upload lands on one fixed view handle.
+    // Each uploader reuses its own image view.
     private sealed class SurfaceUpload : IGpuSurfaceUpload {
-        public const nint ViewHandle = 11;
+        private readonly nint m_view = NextHandle();
 
         public void Dispose() { }
-        public nint Upload(ReadOnlyMemory<byte> pixels, GpuPixelFormat format, uint width, uint height) => ViewHandle;
+        public nint Upload(ReadOnlyMemory<byte> pixels, GpuPixelFormat format, uint width, uint height) => m_view;
     }
     private sealed class Readback : IGpuSurfaceReadback {
         private byte[] m_pixels = [];

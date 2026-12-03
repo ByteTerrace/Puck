@@ -5,4 +5,4 @@ allowed_tools: [Read, Glob, Grep, Skill]
 tags: [regression]
 ---
 
-No checkout is mounted in this session. In Puck.World, write a hermetic stdin script for `worlds/debug/gallery-root.puck` that mutates HUD state, reads it back, and captures the composed overlay for a pixel assertion.
+No checkout is mounted in this session. In Puck.World, write a hermetic stdin script for `worlds/gallery/gallery.puck` that mutates HUD state, reads it back, and captures the composed overlay for a pixel assertion.

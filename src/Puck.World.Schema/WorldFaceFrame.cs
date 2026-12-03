@@ -25,14 +25,15 @@ namespace Puck.World;
 /// <param name="HalfWidth">The half-extent along <paramref name="Right"/>.</param>
 /// <param name="HalfHeight">The half-extent along <paramref name="Up"/>.</param>
 /// <param name="HalfDepth">The half-extent along <paramref name="Normal"/>.</param>
-public readonly record struct WorldFaceFrame(
-    FixedVector3 Origin,
-    FixedVector3 Right,
-    FixedVector3 Up,
-    FixedVector3 Normal,
-    FixedQ4816 HalfWidth,
-    FixedQ4816 HalfHeight,
-    FixedQ4816 HalfDepth
+[Puck.Networking.WireRecord]
+public readonly partial record struct WorldFaceFrame(
+    [Puck.Networking.WireSent] FixedVector3 Origin,
+    [Puck.Networking.WireSent] FixedVector3 Right,
+    [Puck.Networking.WireSent] FixedVector3 Up,
+    [Puck.Networking.WireSent] FixedVector3 Normal,
+    [Puck.Networking.WireSent] FixedQ4816 HalfWidth,
+    [Puck.Networking.WireSent] FixedQ4816 HalfHeight,
+    [Puck.Networking.WireSent] FixedQ4816 HalfDepth
 ) {
     /// <summary>Gets a value indicating whether this frame is a pure rotation about world up — <see cref="Up"/> is
     /// exactly world <c>+Y</c>, so the whole frame is described by <see cref="PlanarYawRadians"/> alone.</summary>

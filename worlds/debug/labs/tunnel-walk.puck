@@ -10,8 +10,8 @@
 //
 // Every point is in the lab's frame (`labTunnelFrame`) and carried into the world for a route by `tunnelWalkWorld`.
 
-import "../gallery/look"
-import "../gallery/tunnel"
+import "../../gallery/building/look"
+import "../../gallery/building/tunnel"
 import "../../standard/frame"
 import "../../standard/paths"
 
