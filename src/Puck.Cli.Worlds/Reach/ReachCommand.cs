@@ -1,6 +1,5 @@
 using System.CommandLine;
 using System.Globalization;
-using System.Numerics;
 
 using Puck.World.Server;
 
@@ -72,7 +71,7 @@ public static class ReachCommand {
                         break;
                     }
 
-                    Console.Out.WriteLine(value: $"  {Name(kind: finding.Kind)} {finding.Subject} at {Point(at: finding.At)}: {finding.Detail}");
+                    Console.Out.WriteLine(value: $"  {Name(kind: finding.Kind)} {finding.Subject} at {WorldWalkReach.Point(at: finding.At)}: {finding.Detail}");
                     shown++;
                 }
             }
@@ -91,5 +90,4 @@ public static class ReachCommand {
         WorldWalkReach.FindingKind.Unreached => "unreached",
         _ => "no-ground",
     };
-    private static string Point(Vector3 at) => string.Create(provider: CultureInfo.InvariantCulture, handler: $"({at.X:0.##}, {at.Y:0.##}, {at.Z:0.##})");
 }

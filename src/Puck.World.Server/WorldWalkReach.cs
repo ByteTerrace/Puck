@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Numerics;
 
 using Puck.Maths;
@@ -183,7 +184,7 @@ public static class WorldWalkReach {
                 break;
             }
             if (Embedded(at: at, field: field, step: step, volumes: fixedVolumes)) {
-                findings.Add(item: new Finding(At: at, Detail: $"a solid overlaps a body standing there, even lifted {step:0.##} m", Kind: FindingKind.Embedded, Subject: subject));
+                findings.Add(item: new Finding(At: at, Detail: string.Create(provider: CultureInfo.InvariantCulture, handler: $"a solid overlaps a body standing there, even lifted {step:0.##} m"), Kind: FindingKind.Embedded, Subject: subject));
             } else if (Ungrounded(at: at, field: field, step: step, volumes: fixedVolumes) is { } drop) {
                 findings.Add(item: new Finding(At: at, Detail: drop, Kind: FindingKind.Ungrounded, Subject: subject));
             } else if ((yaw is { } heading) && FacesWall(at: at, field: field, height: height, step: step, volumes: fixedVolumes, yawDegrees: heading) is { } wall) {
@@ -242,7 +243,7 @@ public static class WorldWalkReach {
                     findings.Add(item: new Finding(At: target.At, Detail: "no walkable ground lies in it", Kind: FindingKind.NoGround, Subject: target.Subject));
                 }
             } else if (stands || !findings.Any(predicate: finding => (finding.Subject == target.Subject))) {
-                var start = ((target.From == AnySeat) ? "a seat" : $"the route's point ({starts[target.From].X:0.##}, {starts[target.From].Y:0.##}, {starts[target.From].Z:0.##})");
+                var start = ((target.From == AnySeat) ? "a seat" : $"the route's point {Point(at: starts[target.From])}");
 
                 findings.Add(item: new Finding(At: target.At, Detail: Nearest(at: target.At, reached: FeetFrom(from: target.From), stands: stands, start: start), Kind: FindingKind.Unreached, Subject: target.Subject));
             }
@@ -475,12 +476,12 @@ public static class WorldWalkReach {
 
         if (!field.TrySupportDistance(descent: out var descent, orientation: FixedQuaternion.Identity, position: in lifted,
                 reach: FixedQ4816.FromDouble(value: (step + FallReach)), up: FixedVector3.UnitY, volumes: volumes)) {
-            return $"nothing solid lies within {FallReach:0} m below it";
+            return string.Create(provider: CultureInfo.InvariantCulture, handler: $"nothing solid lies within {FallReach:0} m below it");
         }
 
         var drop = ((float)descent - step);
 
-        return ((drop > (step + 0.05f)) ? $"its ground lies {drop:0.##} m below it" : null);
+        return ((drop > (step + 0.05f)) ? string.Create(provider: CultureInfo.InvariantCulture, handler: $"its ground lies {drop:0.##} m below it") : null);
     }
     // Whether a body set down at a point overlaps a solid even lifted a step, which clears the ground and a kerb it
     // stands on: only a wall, a pier or a ceiling it stands inside remains.
@@ -504,7 +505,7 @@ public static class WorldWalkReach {
             }
         }
 
-        return $"a solid stands within {FacingReach:0.#} m ahead along its heading of {yawDegrees:0} degrees, at its feet and at its middle";
+        return string.Create(provider: CultureInfo.InvariantCulture, handler: $"a solid stands within {FacingReach:0.#} m ahead along its heading of {yawDegrees:0} degrees, at its feet and at its middle");
     }
     // Why a seat boots facing away from the world: every target more than FacingNear across lies behind its heading (its
     // bearing more than a right angle off) and nothing stands within FacingOpen ahead of it (so it does not stand at a
@@ -534,7 +535,7 @@ public static class WorldWalkReach {
             judged++;
         }
 
-        return ((judged == 0) ? null : $"all {judged} of the points the check walks to lie behind its heading of {yawDegrees:0} degrees, and nothing stands within {FacingOpen:0} m before it");
+        return ((judged == 0) ? null : string.Create(provider: CultureInfo.InvariantCulture, handler: $"all {judged} of the points the check walks to lie behind its heading of {yawDegrees:0} degrees, and nothing stands within {FacingOpen:0} m before it"));
     }
     // Every foot point a seat's goal field reaches, for naming the gap an unreached target lies across.
     private static List<Vector3> ReachedFeet(List<NavigationGoalField> fields, NavigationRuntime runtime) {
@@ -601,6 +602,8 @@ public static class WorldWalkReach {
         var nearest = reached.MinBy(keySelector: point => Vector2.DistanceSquared(value1: new Vector2(x: point.X, y: point.Z), value2: new Vector2(x: at.X, y: at.Z)));
         var across = Vector2.Distance(value1: new Vector2(x: nearest.X, y: nearest.Z), value2: new Vector2(x: at.X, y: at.Z));
 
-        return $"{standing}; the nearest ground {start} reaches is ({nearest.X:0.##}, {nearest.Y:0.##}, {nearest.Z:0.##}), {across:0.##} m across and {(at.Y - nearest.Y):0.##} m up";
+        return string.Create(provider: CultureInfo.InvariantCulture, handler: $"{standing}; the nearest ground {start} reaches is {Point(at: nearest)}, {across:0.##} m across and {(at.Y - nearest.Y):0.##} m up");
     }
+    /// <summary>A point as a finding prints it: <c>(x, y, z)</c> in metres to the centimetre, culture-invariant.</summary>
+    public static string Point(Vector3 at) => string.Create(provider: CultureInfo.InvariantCulture, handler: $"({at.X:0.##}, {at.Y:0.##}, {at.Z:0.##})");
 }
