@@ -1,4 +1,3 @@
-using System.Buffers;
 using Puck.Maths;
 
 namespace Puck.State.Rules;
@@ -157,23 +156,23 @@ public sealed class OddsOperand : RuleOperand {
 }
 
 /// <summary>An exact without-replacement bag-draw query (<see cref="RuleFacts.BagOddsPrefix"/>) evaluated over the
-/// live integer cells of a keyed state row through <see cref="GeneratingFunction.FromBagDraw(ReadOnlySpan{long}, int, NumberTheoreticTransformPlan?, long)"/>.</summary>
-/// <remarks>The distribution is kept between reads, keyed by the arena and the row's
-/// <see cref="StateArena.RowGeneration"/> (which moves on every mutation of the row, a rewind included), and also by
-/// both clocks when the row declares a value-over-time trait, so a read rebuilds only when the bag it reads changed.
-/// A rebuild may make at most <see cref="RebuildWork"/> table updates, and a bag needing more reads as a fault, so the
-/// price of one read is the row's reads plus that bound, or the tighter bound the row's declared value range
-/// gives.</remarks>
+/// live integer cells of a keyed state row: the answer
+/// <see cref="GeneratingFunction.FromBagDraw(ReadOnlySpan{long}, int, NumberTheoreticTransformPlan?, long)"/> gives for
+/// the row's numbers.</summary>
+/// <remarks>The distribution is kept between reads by an <see cref="ArenaRowAggregate{TFold, TResult}"/>: a read whose
+/// row has not moved (its <see cref="StateArena.RowGeneration"/>, and both clocks when the row declares a trait) takes
+/// the published answer, and one whose row moved hands a <see cref="BagDrawAccumulator"/> only the items that left or
+/// joined, each one exact polynomial division or multiplication. A bag whose rebuild would make more than
+/// <see cref="RebuildWork"/> table updates reads as a fault, exactly as a rebuild refuses it, so the price of one read
+/// stays the row's reads plus that bound, or the tighter bound the row's declared value range gives.</remarks>
 public sealed class BagOddsOperand : RuleOperand {
     /// <summary>The most bivariate table updates one rebuild of the distribution may make
     /// (<see cref="GeneratingFunction.BagDrawWork"/>).</summary>
     public const long RebuildWork = (1L << 16);
 
-    private const int StackCapacity = 256;
-
     private readonly OperandAddress[] m_addresses;
     private readonly long? m_valueSpan;
-    private Memo? m_memo;
+    private readonly ArenaRowAggregate<BagFold, GeneratingFunction?> m_bag;
 
     /// <summary>Initializes the operand.</summary>
     /// <param name="rowOrdinal">The bag row's catalog ordinal.</param>
@@ -201,10 +200,13 @@ public sealed class BagOddsOperand : RuleOperand {
             first: TargetFrom,
             use: AddressUse.Index
         );
+        m_bag = new ArenaRowAggregate<BagFold, GeneratingFunction?>(create: () => new BagFold(drawCount: drawCount), rowOrdinal: rowOrdinal);
     }
 
     /// <inheritdoc/>
     public override ReadOnlySpan<OperandAddress> Addresses => m_addresses;
+    /// <summary>Gets the mirror that keeps the distribution current, whose counts say how its work was spent.</summary>
+    public ArenaRowMirror Mirror => m_bag.Mirror;
     /// <summary>Gets how many items are drawn without replacement.</summary>
     public int DrawCount { get; }
     /// <summary>Gets the compiled query kind.</summary>
@@ -250,83 +252,102 @@ public sealed class BagOddsOperand : RuleOperand {
             target = keys[0].Index;
         }
 
-        var arena = frame.Arena;
-        var time = frame.Time;
-        var generation = arena.RowGeneration(rowOrdinal: RowOrdinal);
-        var memo = Volatile.Read(location: ref m_memo);
-
-        if ((memo is null) || !memo.Holds(arena: arena, generation: generation, time: in time)) {
-            memo = new Memo(
-                Arena: arena,
-                Distribution: Build(arena: arena, time: in time),
-                EngineTick: time.EngineTick,
-                Generation: generation,
-                Tick: time.Tick,
-                Timed: arena.Layout[RowOrdinal].HasTraits
-            );
-            Volatile.Write(location: ref m_memo, value: memo);
-        }
-
-        return ((memo.Distribution is { } distribution)
+        return ((m_bag.Read(arena: frame.Arena, scratch: frame.Reader.Scratch, time: frame.Time) is { } distribution)
             ? Fact.Finite(kind: ValueKind, value: OddsQueryHelper.Evaluate(distribution: distribution, query: Query, target: target))
             : Fact.Faulted(kind: ValueKind));
     }
 
-    // The bag's distribution as the row holds it now, or null for a bag the field or the rebuild bound refuses.
-    private GeneratingFunction? Build(StateArena arena, in ArenaTime time) {
-        var count = arena.CellCount(rowOrdinal: RowOrdinal);
-        var rented = ((count <= StackCapacity) ? null : ArrayPool<long>.Shared.Rent(minimumLength: count));
-        var values = ((rented is null) ? stackalloc long[count] : rented.AsSpan(start: 0, length: count));
+    // The bag's distribution, or null for a bag the field or the rebuild bound refuses. A table of BagDrawAccumulator
+    // keeps it while the table fits MaxTableLength; a change it cannot take (a value outside the table's room) rebuilds
+    // the table around the bag as it stands.
+    private sealed class BagFold(int drawCount) : IArenaRowAnswer<GeneratingFunction?> {
+        // The most words a table may take; past it the fold keeps the values and every change rebuilds from them.
+        private const long MaxTableLength = (1L << 18);
 
-        try {
-            return GeneratingFunction.FromBagDraw(
-                drawCount: DrawCount,
-                maxWork: RebuildWork,
-                values: values[..ReadValues(arena: arena, destination: values, rowOrdinal: RowOrdinal, time: in time)]
-            );
-        } catch (OverflowException) {
-            return null;
-        } finally {
-            if (rented is not null) {
-                ArrayPool<long>.Shared.Return(array: rented);
+        private BagDrawAccumulator? m_table;
+        // The bag's values, sorted, while no table keeps them; a sorting scratch otherwise.
+        private long[] m_values = [];
+        private int m_count;
+        private GeneratingFunction? m_answer;
+        private bool m_answered;
+
+        public void Rebuild(ReadOnlySpan<long> values) {
+            m_answered = false;
+            if (m_values.Length < values.Length) { m_values = new long[Math.Max(val1: values.Length, val2: (m_values.Length * 2))]; }
+            var sorted = m_values.AsSpan(start: 0, length: values.Length);
+
+            values.CopyTo(destination: sorted);
+            sorted.Sort();
+            m_count = sorted.Length;
+            m_table = null;
+            if (sorted.IsEmpty) { return; }
+            var (least, greatest) = (sorted[0], sorted[^1]);
+            // Room beyond the bag's present values, a quarter of their spread each way, so a value a little outside
+            // them joins in place; without it when the room would not fit.
+            var pad = ((((Int128)greatest) - least) / 4) + 1;
+            var (low, high) = ((long)Int128.Max(x: long.MinValue, y: (least - pad)), (long)Int128.Min(x: long.MaxValue, y: (greatest + pad)));
+
+            if (BagDrawAccumulator.TableLength(drawCount: drawCount, maximum: high, minimum: low) > MaxTableLength) {
+                (low, high) = (least, greatest);
+                if (BagDrawAccumulator.TableLength(drawCount: drawCount, maximum: high, minimum: low) > MaxTableLength) { return; }
             }
-        }
-    }
+            var table = new BagDrawAccumulator(drawCount: drawCount, maximum: high, minimum: low);
 
-    // One published answer: immutable, so concurrent readers see it whole or not at all.
-    private sealed record Memo(StateArena Arena, ulong Generation, ulong Tick, ulong EngineTick, bool Timed, GeneratingFunction? Distribution) {
-        public bool Holds(StateArena arena, ulong generation, in ArenaTime time) =>
-            (ReferenceEquals(objA: Arena, objB: arena) && (Generation == generation) && (!Timed || ((Tick == time.Tick) && (EngineTick == time.EngineTick))));
-    }
+            for (var start = 0; (start < sorted.Length);) {
+                var end = (start + 1);
 
-    internal static int ReadValues(StateArena arena, int rowOrdinal, in ArenaTime time, Span<long> destination) {
-        var cursor = 0;
-        var filled = 0;
-
-        while (arena.TryNextLiveNumber(rowOrdinal: rowOrdinal, cursor: ref cursor, time: in time, key: out _, value: out var value)) {
-            if (filled < destination.Length) {
-                destination[filled++] = value;
+                while ((end < sorted.Length) && (sorted[end] == sorted[start])) { ++end; }
+                table.Add(multiplicity: (end - start), value: sorted[start]);
+                start = end;
             }
+            m_table = table;
         }
-
-        return filled;
+        public bool TryChange(bool removes, long removed, bool adds, long added) {
+            if ((m_table is not { } table) || (adds && !table.Holds(value: added))) {
+                return false;
+            }
+            m_answered = false;
+            if (removes) { table.Remove(value: removed); }
+            if (adds) { table.Add(value: added); }
+            return true;
+        }
+        public GeneratingFunction? Answer() {
+            if (m_answered) {
+                return m_answer;
+            }
+            try {
+                m_answer = ((m_table is { } table)
+                    ? table.Distribution(maxWork: RebuildWork)
+                    : GeneratingFunction.FromBagDraw(drawCount: drawCount, maxWork: RebuildWork, values: m_values.AsSpan(start: 0, length: m_count)));
+            } catch (OverflowException) {
+                m_answer = null;
+            }
+            m_answered = true;
+            return m_answer;
+        }
     }
 }
 
 /// <summary>An exact Schwartz–Zippel multiset fingerprint (<see cref="RuleFacts.FingerprintPrefix"/>) over the live
 /// integer cells of a keyed state row through <see cref="MultisetFingerprint"/>.</summary>
+/// <remarks>The fingerprint is kept between reads by an <see cref="ArenaRowAggregate{TFold, TResult}"/>: a cell whose
+/// number moves from <c>a</c> to <c>b</c> multiplies the product by <c>(r - b) / (r - a)</c> through the field
+/// inverse, so a change costs O(1) field operations, and the value stays the exact product a fold of every cell
+/// gives.</remarks>
 public sealed class FingerprintOperand : RuleOperand {
-    private const int StackCapacity = 256;
-
-    private readonly MultisetFingerprint m_empty;
+    private readonly ArenaRowAggregate<FingerprintFold, ulong> m_fingerprint;
 
     /// <summary>Initializes the operand with a pre-sampled evaluation point for <paramref name="seed"/>.</summary>
     public FingerprintOperand(int rowOrdinal, ulong seed) : base(valueKind: CellKind.Int) {
         RowOrdinal = rowOrdinal;
         Seed = seed;
-        m_empty = MultisetFingerprint.Empty(seed: seed);
+        var empty = MultisetFingerprint.Empty(seed: seed);
+
+        m_fingerprint = new ArenaRowAggregate<FingerprintFold, ulong>(create: () => new FingerprintFold(empty: empty), rowOrdinal: rowOrdinal);
     }
 
+    /// <summary>Gets the mirror that keeps the fingerprint current, whose counts say how its work was spent.</summary>
+    public ArenaRowMirror Mirror => m_fingerprint.Mirror;
     /// <summary>Gets the row's catalog ordinal.</summary>
     public int RowOrdinal { get; }
     /// <summary>Gets the evaluation-point seed.</summary>
@@ -345,38 +366,21 @@ public sealed class FingerprintOperand : RuleOperand {
     public override RuleWork Cost(IRuleCostContext context) =>
         (((long)context.RowCapacity(rowOrdinal: RowOrdinal)) * RuleWork.Known(units: 2L));
     /// <inheritdoc/>
-    public override Fact Read(ref EvaluationFrame frame, scoped ReadOnlySpan<ResolvedKey> keys) {
-        var arena = frame.Arena;
-        var count = arena.CellCount(rowOrdinal: RowOrdinal);
-        var time = frame.Time;
+    public override Fact Read(ref EvaluationFrame frame, scoped ReadOnlySpan<ResolvedKey> keys) => Fact.Finite(
+        kind: CellKind.Int,
+        value: ((long)m_fingerprint.Read(arena: frame.Arena, scratch: frame.Reader.Scratch, time: frame.Time))
+    );
 
-        if (count == 0) {
-            return Fact.Finite(
-                kind: CellKind.Int,
-                value: ((long)m_empty.Value)
-            );
+    private sealed class FingerprintFold(MultisetFingerprint empty) : IArenaRowAnswer<ulong> {
+        private readonly MultisetFingerprint m_empty = empty;
+        private MultisetFingerprint m_value = empty;
+
+        public void Rebuild(ReadOnlySpan<long> values) => m_value = m_empty.AddRange(elements: values);
+        public bool TryChange(bool removes, long removed, bool adds, long added) {
+            if (removes) { m_value = m_value.Remove(element: removed); }
+            if (adds) { m_value = m_value.Add(element: added); }
+            return true;
         }
-        if (count <= StackCapacity) {
-            Span<long> values = stackalloc long[count];
-            var filled = BagOddsOperand.ReadValues(arena: arena, destination: values, rowOrdinal: RowOrdinal, time: in time);
-
-            return Fact.Finite(
-                kind: CellKind.Int,
-                value: ((long)m_empty.AddRange(elements: values[..filled]).Value)
-            );
-        }
-
-        var rented = ArrayPool<long>.Shared.Rent(minimumLength: count);
-
-        try {
-            var filled = BagOddsOperand.ReadValues(arena: arena, destination: rented.AsSpan(start: 0, length: count), rowOrdinal: RowOrdinal, time: in time);
-
-            return Fact.Finite(
-                kind: CellKind.Int,
-                value: ((long)m_empty.AddRange(elements: rented.AsSpan(start: 0, length: filled)).Value)
-            );
-        } finally {
-            ArrayPool<long>.Shared.Return(array: rented);
-        }
+        public ulong Answer() => m_value.Value;
     }
 }

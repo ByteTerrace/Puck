@@ -49,7 +49,21 @@ frame and tick share one thread today.
   (`WorldBody.StepScratch`, [source](../../../../src/Puck.World.Server/WorldBody.SweepRefusal.cs));
   key a cache by what its derivation reads, not by an object a delivery
   replaces, or it is rederived every tick; build a default on first read
-  rather than in an initializer the producer overwrites.
+  rather than in an initializer the producer overwrites. Temporary arrays,
+  lists and bit sets come from a `ScratchContext`
+  ([source](../../../../src/Puck.Abstractions/Memory/ScratchContext.cs)):
+  `using var x = context.Rent<T>(n)` or `context.List<T>()`, from the
+  partition's or arena's context on the tick and from `ScratchContext.OfThread`
+  in a single-threaded compile or layout pass. Never use a new `[ThreadStatic]`
+  list for this ([the contract](../../../../docs/plans/engine-job-system.md#per-job-and-per-partition-scratch)).
+  Sort a span with a struct comparer (`ItemThenIndexOrder<T>` for tuples
+  tagged with their index), never with a capturing lambda, and hold a dense
+  `ulong` set in `BitWords` or `BitSpan`. A region's or a box's items that a
+  pass reads once are an enumerator, not a filled list
+  (`ProgressiveBlueNoise.Region2D`, `WorldScatterGenerator.CellsTouching`).
+  The analyzer's HOT001 refuses a capturing sort lambda in a runtime project,
+  and HOT002 a string a loop makes only to look up or compare
+  ([the rules](../../../../src/Puck.Analyzers/README.md)).
 - **Check:** zero `gen0` in `host.frames` across a standing and a walking read,
   and `puck bench world` at 0 B median. A hot allocation law uses
   `AllocationWindow` on a warmed, active path.

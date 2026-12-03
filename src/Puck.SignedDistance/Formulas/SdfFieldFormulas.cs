@@ -300,6 +300,13 @@ internal static partial class SdfFieldFormulas {
     // inflection instead. Each bracket takes SweepNewtonSteps steps from its midpoint, and the answer is whichever of the
     // start, the end and the two brackets' parameters reads the least gap, the start first on a tie, so the tube never
     // reads above the gap at its start (SdfFieldEvaluator.SweepBounds rests on that).
+    //
+    // s1 and s2 are found on the centreline scaled to unit size (u and w over L = |u| + |w|, which moves no root in t), as
+    // m ∓ √(m² − Q) with m = −u·w / w·w, the inflection, and Q = (2u·u + e·w) / (3w·w), for the fixed-point reader's
+    // 2⁻¹⁶ steps. A nearly straight centreline (2 cm of bend over 35 cm) has a raw w·w of a few dozen steps, where
+    // (u·w)² and w·w(2u·u + e·w) / 3 round to a step or none, and (−u·w ± √disc) / w·w then divides rounding by rounding
+    // and can put both brackets at an end, so no bracket holds the tube's middle. Scaled, w·w keeps about three digits,
+    // and the m form keeps both roots on m's side of zero whenever Q is positive, since √(m² − Q) is then under |m|.
     private static readonly SdfFormula<SdfScalar> SweepParameter = Helper("sdfSweepParameter", static f => {
         var p = f.ParameterOf<SdfVector3>("p");
         var a = f.ParameterOf<SdfVector3>("a");
@@ -311,15 +318,19 @@ internal static partial class SdfFieldFormulas {
         var u = f.Bind("u", b - a);
         var w = f.Bind("w", (a - Scale(b, Two)) + c);
         var k = f.Bind("k", radiusEnd - radiusStart);
-        var ww = f.Bind("ww", Dot(w, w));
-        var uw = f.Bind("uw", Dot(u, w));
-        var discriminant = f.Bind("discriminant", (uw * uw) - ((ww * ((Two * Dot(u, u)) + Dot(e, w))) / Three));
+        var unit = f.Bind("unit", One / Max(Length(u) + Length(w), Epsilon));
+        var unitU = f.Bind("unitU", Scale(u, unit));
+        var unitW = f.Bind("unitW", Scale(w, unit));
+        var ww = f.Bind("ww", Dot(unitW, unitW));
         var curved = f.Bind("curved", ww > Epsilon);
-        var inflection = f.Bind("inflection", Select(curved, Clamp(-uw / ww, Zero, One), Half));
+        var spread = f.Bind("spread", Max(ww, Epsilon));
+        var m = f.Bind("m", -Dot(unitU, unitW) / spread);
+        var discriminant = f.Bind("discriminant", (m * m) - (((Two * Dot(unitU, unitU)) + (Dot(e, unitW) * unit)) / (Three * spread)));
+        var inflection = f.Bind("inflection", Select(curved, Clamp(m, Zero, One), Half));
         var root = f.Bind("root", Sqrt(Max(discriminant, Zero)));
         var split = f.Bind("split", curved & (discriminant > Zero));
-        var first = f.Bind("first", Select(split, Clamp((-uw - root) / ww, Zero, One), inflection));
-        var second = f.Bind("second", Select(split, Clamp((root - uw) / ww, Zero, One), inflection));
+        var first = f.Bind("first", Select(split, Clamp(m - root, Zero, One), inflection));
+        var second = f.Bind("second", Select(split, Clamp(m + root, Zero, One), inflection));
         var below = f.Bind("below0", Vec3(Half * first, Zero, first));
         var above = f.Bind("above0", Vec3(Half * (second + One), second, One));
         for (var step = 1; step <= SweepNewtonSteps; step++) {

@@ -67,6 +67,8 @@ internal sealed class WorldScatterContact {
         public readonly List<Cell> Cells = [];
         public readonly List<int> Identities = [];
         public readonly List<bool> Grips = [];
+        // The sets a composition reads, held only while it composes.
+        public readonly List<FixedStaticColliderSet> Parts = [];
         public WorldScatterContact? Owner;
         public FixedStaticColliderSet? Base;
         public ulong BaseVersion;
@@ -78,17 +80,16 @@ internal sealed class WorldScatterContact {
         public int Identity(int index) => ((index < BaseCount) ? index : Identities[(index - BaseCount)]);
     }
 
+    // Reads an override as the presentation's mirror does (WorldStateMirror.TryReadInt): an integer cell under a key the
+    // arena already holds, so the authority and every view keep and drop the same instances.
     private sealed class StateReader(WorldScatterContact owner) : IWorldScatterState {
-        public bool TryRead(string row, string key, out long value) =>
-            WorldStateReader.TryReadWhole(arena: owner.m_arena, definition: owner.m_definition, engineTick: owner.m_engineTick, key: key, rowName: row,
-                tick: owner.m_tick, whole: out value);
+        public bool TryRead(string row, ulong id, out long value) =>
+            Puck.State.StateReader.TryReadInteger(arena: (owner.m_arena ?? WorldStateReader.Arena(definition: owner.m_definition)), index: id, rowName: row,
+                time: ArenaTime.At(engineTick: owner.m_engineTick, tick: owner.m_tick), value: out value);
     }
 
     [ThreadStatic] private static Composed? ContactMemo;
     [ThreadStatic] private static Composed? HoldableMemo;
-    [ThreadStatic] private static List<Cell>? CellScratch;
-    [ThreadStatic] private static List<WorldScatterCellKey>? KeyScratch;
-    [ThreadStatic] private static List<FixedStaticColliderSet>? PartScratch;
 
     private readonly WorldScatterStore m_store;
     private readonly Entry[] m_entries;
@@ -225,56 +226,54 @@ internal sealed class WorldScatterContact {
     public Composed? Query(in FixedAabb bounds, FixedStaticColliderSet baseSet, ulong baseVersion, IReadOnlyList<bool>? baseGrips = null) {
         if (bounds.IsEmpty) { return null; }
         var holdable = (baseGrips is not null);
-        var cells = (CellScratch ??= []);
-        var keys = (KeyScratch ??= []);
+        var memo = (holdable ? (HoldableMemo ??= new Composed()) : (ContactMemo ??= new Composed()));
+        // The reached cells are written over the memo's own list as they are found, so no list is gathered beside it:
+        // the memo still stands only while every cell matches the one its composition holds at that place.
+        var stands = (ReferenceEquals(objA: memo.Owner, objB: this) && ReferenceEquals(objA: memo.Base, objB: baseSet) && (memo.BaseVersion == baseVersion));
+        var count = 0;
 
-        cells.Clear();
         foreach (var entry in m_entries) {
             if (holdable && !entry.Holdable) { continue; }
-            var stamp = m_store.Generator.Stamp(fields: m_fields, placement: entry.Placement);
+            foreach (var key in m_store.Generator.CellsTouching(box: in bounds, placement: entry.Placement)) {
+                var cell = CellOf(entry: entry, key: key, stamp: m_store.Generator.Stamp(fields: m_fields, key: key));
 
-            keys.Clear();
-            m_store.Generator.CellsTouching(box: in bounds, destination: keys, placement: entry.Placement);
-            foreach (var key in keys) {
-                var cell = CellOf(entry: entry, key: key, stamp: stamp);
-
-                if ((cell.Colliders.Count > 0) && cell.Source.Bounds.Intersects(other: in bounds)) { cells.Add(item: cell); }
+                if ((cell.Colliders.Count == 0) || !cell.Source.Bounds.Intersects(other: in bounds)) { continue; }
+                if (count < memo.Cells.Count) {
+                    stands &= ReferenceEquals(objA: memo.Cells[count], objB: cell);
+                    memo.Cells[count] = cell;
+                } else {
+                    stands = false;
+                    memo.Cells.Add(item: cell);
+                }
+                count++;
             }
         }
-        if (cells.Count == 0) { return null; }
-        var memo = (holdable ? (HoldableMemo ??= new Composed()) : (ContactMemo ??= new Composed()));
-
-        if (ReferenceEquals(objA: memo.Owner, objB: this) && ReferenceEquals(objA: memo.Base, objB: baseSet) && (memo.BaseVersion == baseVersion) && Same(a: memo.Cells, b: cells)) {
-            return memo;
+        stands &= (count == memo.Cells.Count);
+        memo.Cells.RemoveRange(count: (memo.Cells.Count - count), index: count);
+        if (count == 0) {
+            memo.Owner = null;
+            return null;
         }
-        var parts = (PartScratch ??= []);
+        if (stands) { return memo; }
+        var parts = memo.Parts;
 
         parts.Clear();
         parts.Add(item: baseSet);
-        memo.Cells.Clear();
         memo.Identities.Clear();
         memo.Grips.Clear();
         if (baseGrips is not null) {
             foreach (var grip in baseGrips) { memo.Grips.Add(item: grip); }
         }
-        foreach (var cell in cells) {
+        foreach (var cell in memo.Cells) {
             parts.Add(item: cell.Colliders);
-            memo.Cells.Add(item: cell);
             memo.Identities.AddRange(collection: cell.Identities);
             for (var index = 0; holdable && (index < cell.Identities.Length); index++) { memo.Grips.Add(item: cell.GrantedByOverride); }
         }
         memo.Set.Compose(parts: CollectionsMarshal.AsSpan(list: parts));
+        parts.Clear();
         (memo.Owner, memo.Base, memo.BaseVersion, memo.BaseCount) = (this, baseSet, baseVersion, baseSet.Count);
         WorldScatterWork.Composed();
         return memo;
-    }
-
-    private static bool Same(List<Cell> a, List<Cell> b) {
-        if (a.Count != b.Count) { return false; }
-        for (var index = 0; (index < a.Count); index++) {
-            if (!ReferenceEquals(objA: a[index], objB: b[index])) { return false; }
-        }
-        return true;
     }
     private Cell CellOf(Entry entry, WorldScatterCellKey key, ulong stamp) {
         var source = m_store.Get(fields: m_fields, key: key, stamp: stamp);
@@ -377,23 +376,46 @@ internal sealed class WorldScatterContact {
 
     // The fielded cells near a box: every cell whose instances can reach the box grown by one cell's half-width, and in
     // `unvisited` a distance every instance of every other cell lies beyond, since its certified bounds miss the grown box.
-    private void CellsNear(in FixedAabb box, List<Cell> destination, out FixedQ4816 unvisited) {
-        var keys = (KeyScratch ??= []);
-
-        destination.Clear();
+    private NearCells CellsNear(in FixedAabb box, out FixedQ4816 unvisited) {
         unvisited = FarDistance;
         foreach (var entry in m_entries) {
-            var reach = (entry.CellSize * Half);
-            var stamp = m_store.Generator.Stamp(fields: m_fields, placement: entry.Placement);
             var extent = m_store.Generator.Extent(placement: entry.Placement);
 
-            unvisited = FixedQ4816.Min(x: unvisited, y: FixedQ4816.Max(x: reach, y: extent.DistanceTo(other: in box)));
-            keys.Clear();
-            m_store.Generator.CellsTouching(box: box.Grow(margin: reach), destination: keys, placement: entry.Placement);
-            foreach (var key in keys) {
-                var cell = CellOf(entry: entry, key: key, stamp: stamp);
+            unvisited = FixedQ4816.Min(x: unvisited, y: FixedQ4816.Max(x: (entry.CellSize * Half), y: extent.DistanceTo(other: in box)));
+        }
+        return new NearCells(box: in box, owner: this);
+    }
 
-                if (cell.Instances.Length > 0) { destination.Add(item: cell); }
+    // The cells CellsNear names, generated entry by entry as they are enumerated.
+    private struct NearCells(in FixedAabb box, WorldScatterContact owner) {
+        private readonly FixedAabb m_box = box;
+        private int m_entry = -1;
+        private WorldScatterGenerator.TouchingCells m_keys;
+
+        public Cell Current { readonly get; private set; } = null!;
+
+        public readonly NearCells GetEnumerator() => this;
+        public bool MoveNext() {
+            var entries = owner.m_entries;
+            var generator = owner.m_store.Generator;
+
+            while (true) {
+                while (m_keys.MoveNext()) {
+                    var key = m_keys.Current;
+                    var cell = owner.CellOf(entry: entries[m_entry], key: key, stamp: generator.Stamp(fields: owner.m_fields, key: key));
+
+                    if (cell.Instances.Length > 0) {
+                        Current = cell;
+                        return true;
+                    }
+                }
+                if ((m_entry + 1) >= entries.Length) {
+                    m_entry = entries.Length;
+                    return false;
+                }
+                var entry = entries[++m_entry];
+
+                m_keys = generator.CellsTouching(box: m_box.Grow(margin: (entry.CellSize * Half)), placement: entry.Placement);
             }
         }
     }
@@ -430,12 +452,11 @@ internal sealed class WorldScatterContact {
                 throw new ArgumentException(message: $"The box's lower corner {min} exceeds its upper corner {max}.", paramName: nameof(lower));
             }
             var box = new FixedAabb(Maximum: max, Minimum: min);
-            var cells = (CellScratch ??= []);
             var best = new FixedInterval(lower: FarDistance, upper: FarDistance);
             var found = false;
+            var near = owner.CellsNear(box: in box, unvisited: out var outside);
 
-            owner.CellsNear(box: in box, destination: cells, unvisited: out var outside);
-            foreach (var cell in cells) {
+            foreach (var cell in near) {
                 foreach (ref readonly var instance in cell.Instances.AsSpan()) {
                     if (found && (instance.Bounds.DistanceTo(other: in box) >= best.Lower)) { continue; }
                     if (!WorldPosedField.TryBounds(collider: instance.Collider, distance: out var value, lower: in min, upper: in max) || value.IsUnbounded) { return false; }
@@ -452,12 +473,11 @@ internal sealed class WorldScatterContact {
         // The instance nearest a point among the cells near it, its distance, and the distance every unvisited instance
         // lies beyond.
         private Fielded? Nearest(in FixedVector3 point, out FixedQ4816 best, out FixedQ4816 outside) {
-            var cells = (CellScratch ??= []);
             Fielded? winner = null;
+            var near = owner.CellsNear(box: FixedAabb.Around(center: point, radius: FixedQ4816.Zero), unvisited: out outside);
 
             best = FarDistance;
-            owner.CellsNear(box: FixedAabb.Around(center: point, radius: FixedQ4816.Zero), destination: cells, unvisited: out outside);
-            foreach (var cell in cells) {
+            foreach (var cell in near) {
                 foreach (ref readonly var instance in cell.Instances.AsSpan()) {
                     if (instance.Bounds.DistanceTo(point: point) >= best) { continue; }
                     if (WorldPosedField.TryDistance(collider: instance.Collider, distance: out var found, material: out _, point: in point) && (found < best)) {

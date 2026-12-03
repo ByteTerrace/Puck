@@ -2,9 +2,9 @@
 
 [forest.puck](forest.puck) composes a continuous belt around the south valley, with a dense path-side core and three glades. It follows the [selected painterly valley treatment](../../docs/game/art/valley-and-gallery.md): grouped crown silhouettes, restrained greens, warm wood and sparse cream/gold flowers.
 
-The composition has mature overlapping crowns, saplings along the irregular edge, patches of scrub and broad fern fronds, grass in lighter openings, warm fallen-leaf patches, mossy rocks and fallen wood. Glades provide breathing room; the bent paved route stays legible. Bulk trees reuse the lawn's prototype variants. Shared standard templates define the fern and log assets.
+The composition holds hand-placed fallen wood, flower drifts and a veteran tree. Shared standard templates define the fern and log assets.
 
-[forest-layout.puck](forest-layout.puck) owns the belt, glade and density masks. The canopy, understory, floor and clearing fragments use the existing seeded `scatterPoints` sampler. Each layer can be edited independently. Paving exclusions read the same [paths.puck](paths.puck) controls as the lawn.
+[forest-layout.puck](forest-layout.puck) owns the belt, glade and density masks. Paving exclusions read the same [paths.puck](paths.puck) controls as the lawn.
 
 Use `body.pose spawn:forest 0`, `spawn:forest-inside`, `spawn:forest-glade` and `spawn:forest-west` for visual inspection. `spawn:forest-overview` is elevated; pause simulation when inspecting it. Capture presented frames at the entrance, beneath the canopy and across a glade after every composition pass.
 

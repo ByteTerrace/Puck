@@ -346,16 +346,17 @@ unconditionally, like `material` or `parent`.
 
 ### Seeded placement candidates
 
-`scatterPoints(cellSize, width, depth, spacing, radius, seed, worldSeed)` evaluates
-through `CreationStampSampling.ResolveScatter`, the same fixed-point PCG sampler as
-an authored placement Scatter region. It returns local position arrays for ordinary
-`map`, `filter` and `for`, so eligibility, roads, species and variation remain authored
-content. The call does not create play-time work or a second sampling algorithm.
-The normal compilation budget bounds generated collections before allocation.
+`blueNoisePoints(width, depth, minSpacing, seed, worldSeed)` evaluates through
+`ProgressiveBlueNoise.SampleRegion2D` and `blueNoisePoints3D(width, height, depth,
+minSpacing, seed, worldSeed)` through `SampleRegion3D`, the fixed-point progressive
+blue-noise samplers. Each returns local position arrays for ordinary `map`, `filter` and
+`for`, so eligibility, roads, species and variation remain authored content. The call
+does not create play-time work. The normal compilation budget bounds generated
+collections before allocation. Streamed scatter (`scatter { }` on a placement) is the one
+way to scatter copies at play time.
 
 ```puck
-let candidates = scatterPoints(cellSize: 0.25, width: 160, depth: 160,
-  spacing: 16, radius: 1, seed: 317, worldSeed: 9)
+let candidates = blueNoisePoints(width: 160, depth: 160, minSpacing: 16, seed: 317, worldSeed: 9)
 let admitted = filter(candidates, p => p[0] * p[0] + p[2] * p[2] < 300)
 placements {
   for (point, i) in admitted {

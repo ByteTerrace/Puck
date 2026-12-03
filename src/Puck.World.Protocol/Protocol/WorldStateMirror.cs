@@ -569,21 +569,21 @@ public sealed partial class WorldStateMirror : IWorkCounterSource, IWorldClockSo
     public ulong RowVersion(string rowName) =>
         ((!string.IsNullOrEmpty(value: rowName) && m_view.TryResolveRow(ordinal: out var ordinal, rowName: rowName)) ? m_view.RowVersion(ordinal: ordinal) : 0UL);
     /// <inheritdoc/>
-    bool IWorldScatterState.TryRead(string row, string key, out long value) => TryReadInt(key: key, rowName: row, value: out value);
-    /// <summary>Reads an integer cell value by state row name and sparse cell key directly from the underlying state view.</summary>
+    bool IWorldScatterState.TryRead(string row, ulong id, out long value) => TryReadInt(index: id, rowName: row, value: out value);
+    /// <summary>Reads an integer cell value by state row name and index key directly from the underlying state view
+    /// (<see cref="IWorldStateView.TryReadIndex"/>).</summary>
     /// <param name="rowName">Declared keyed state row name.</param>
-    /// <param name="key">Sparse cell key.</param>
+    /// <param name="index">The cell key's integer.</param>
     /// <param name="value">Read integer value when present.</param>
     /// <returns><see langword="true"/> when the row and key exist and hold an integer cell.</returns>
-    public bool TryReadInt(string rowName, string key, out long value) {
+    public bool TryReadInt(string rowName, ulong index, out long value) {
         var tick = Volatile.Read(location: ref m_tick);
         var engineTick = Volatile.Read(location: ref m_engineTick);
 
         if (
             string.IsNullOrEmpty(value: rowName) ||
-            string.IsNullOrEmpty(value: key) ||
             !m_view.TryResolveRow(ordinal: out var ordinal, rowName: rowName) ||
-            !m_view.TryRead(engineTick: engineTick, key: key, ordinal: ordinal, sample: out var sample, target: false, tick: tick) ||
+            !m_view.TryReadIndex(engineTick: engineTick, index: index, ordinal: ordinal, sample: out var sample, target: false, tick: tick) ||
             !sample.Value.HasValue ||
             (sample.Value.Kind != CellKind.Int)
         ) {

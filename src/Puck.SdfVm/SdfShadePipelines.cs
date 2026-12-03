@@ -39,11 +39,72 @@ internal sealed class SdfShadePipelines : IDisposable {
     // kernel that reads anything but this host's interface refuses the whole set, keeping the automatic plain fallback.
     internal static async Task<SdfShadePipelines> BuildAsync(SdfShadeKernels request, ShaderCompiler compiler,
         ShaderTarget target, GpuPassPipelineCache cache, IGpuDeviceContext device, CancellationToken cancellationToken) {
-        if (request.Programs.Count != 1) { throw new ArgumentException("A pipeline permutation owns exactly one program.", nameof(request)); }
         var started = Stopwatch.GetTimestamp();
         var bytecodes = await request.CompileAsync(cancellationToken: cancellationToken, compiler: compiler, target: target).ConfigureAwait(continueOnCapturedContext: false);
-        Console.Error.WriteLine($"[world.shaders: bytecode program={request.Programs[0].Name} seconds={Stopwatch.GetElapsedTime(started).TotalSeconds:F3} bytes={bytecodes.Sum(b => b.Bytecode.Length)}]");
-        started = Stopwatch.GetTimestamp();
+        Console.Error.WriteLine($"[world.shaders: bytecode program={request.Name} seconds={Stopwatch.GetElapsedTime(started).TotalSeconds:F3} bytes={bytecodes.Sum(b => b.Bytecode.Length)}]");
+        return await CreateAsync(bytecodes: bytecodes, cache: cache, cancellationToken: cancellationToken, compiler: compiler, device: device, request: request).ConfigureAwait(continueOnCapturedContext: false);
+    }
+    // Builds a residency's boot unit: one unit holding every program it wants, so a cold boot compiles and translates one
+    // kernel a specialized kernel rather than one a program, and the driver and compiler run once beside the bake instead of
+    // once a program. The cache's unit for exactly these programs is taken when it holds one; otherwise a hinted unit
+    // (SdfShadeSetHints) that holds all but a few of them is reused, the returned unit then holding only the programs it
+    // shares with the request, so the residency builds the rest a program a unit; otherwise the unit compiles and its hint
+    // is recorded. The unit's occupancy is its heaviest arm's.
+    internal static async Task<SdfShadePipelines> BuildBootAsync(SdfShadeKernels request, ShaderCompiler compiler,
+        ShaderTarget target, GpuPassPipelineCache cache, IGpuDeviceContext device, CancellationToken cancellationToken) {
+        var started = Stopwatch.GetTimestamp();
+        var plans = request.PlanUnit(compiler: compiler, target: target);
+        var scope = SdfShadeSetHints.ScopeOf(interpreter: request.Interpreter, target: target);
+
+        if (!plans.All(predicate: plan => compiler.IsCached(plan: plan.Plan)) &&
+            (Reuse(compiler: compiler, request: request, scope: scope, target: target) is var (held, reused))) {
+            Console.Error.WriteLine($"[world.shaders: bytecode program={request.Name} reused={held.Name} seconds={Stopwatch.GetElapsedTime(started).TotalSeconds:F3}]");
+            return await CreateAsync(bytecodes: reused, cache: cache, cancellationToken: cancellationToken, compiler: compiler, device: device, request: held).ConfigureAwait(continueOnCapturedContext: false);
+        }
+
+        var bytecodes = await SdfShadeKernels.CompileAsync(cancellationToken: cancellationToken, compiler: compiler, plans: plans).ConfigureAwait(continueOnCapturedContext: false);
+
+        Console.Error.WriteLine($"[world.shaders: bytecode program={request.Name} seconds={Stopwatch.GetElapsedTime(started).TotalSeconds:F3} bytes={bytecodes.Sum(b => b.Bytecode.Length)}]");
+        SdfShadeSetHints.Write(directory: compiler.CacheDirectory, hint: new SdfShadeSetHints.Hint(
+            Identities: [.. request.Programs.Select(selector: static program => program.Identity)],
+            Keys: [.. plans.Select(selector: static plan => (plan.Kernel, plan.Plan.Key))],
+            Ready: request.Ready,
+            Scope: scope));
+        return await CreateAsync(bytecodes: bytecodes, cache: cache, cancellationToken: cancellationToken, compiler: compiler, device: device, request: request).ConfigureAwait(continueOnCapturedContext: false);
+    }
+    // The cached hinted unit sharing the most programs with a request, if one holds every kernel the request specializes and
+    // lacks no more of its programs than an edit leaves (a quarter of them, at least two), with the request narrowed to the
+    // programs it shares and the cached bytecode of each kernel the request specializes.
+    private static (SdfShadeKernels Held, (SdfKernel Kernel, ReadOnlyMemory<byte> Bytecode)[] Bytecodes)? Reuse(ShaderCompiler compiler, SdfShadeKernels request, string scope, ShaderTarget target) {
+        var allowed = Math.Max(val1: 2, val2: (request.Programs.Count / 4));
+        var kernels = SdfShadeKernels.Specialized.Where(kernel => ((request.Ready & SdfShadeKernels.ReadyOf(kernel: kernel)) != 0u)).ToArray();
+        var candidates = SdfShadeSetHints.Read(directory: compiler.CacheDirectory, scope: scope)
+            .Where(hint => ((hint.Ready & request.Ready) == request.Ready))
+            .Select(hint => (Hint: hint, Held: request.Programs.Where(program => hint.Identities.Contains(value: program.Identity, comparer: StringComparer.Ordinal)).ToArray()))
+            .Where(candidate => ((candidate.Held.Length != 0) && ((request.Programs.Count - candidate.Held.Length) <= allowed)))
+            .OrderByDescending(candidate => candidate.Held.Length);
+
+        foreach (var (hint, held) in candidates) {
+            var bytecodes = new (SdfKernel Kernel, ReadOnlyMemory<byte> Bytecode)[kernels.Length];
+            var whole = true;
+
+            for (var index = 0; whole && (index < kernels.Length); index++) {
+                var key = hint.Keys.FirstOrDefault(pair => (pair.Kernel == kernels[index])).Key;
+
+                if ((key is null) || (compiler.ReadCached(key: key, target: target) is not { } bytecode)) {
+                    whole = false;
+                } else {
+                    bytecodes[index] = (kernels[index], bytecode);
+                }
+            }
+            if (whole) { return (request.With(programs: held), bytecodes); }
+        }
+        return null;
+    }
+    // Reflects and creates a unit's pipelines from its bytecode, one a kernel the request specializes.
+    private static async Task<SdfShadePipelines> CreateAsync(SdfShadeKernels request, (SdfKernel Kernel, ReadOnlyMemory<byte> Bytecode)[] bytecodes,
+        ShaderCompiler compiler, GpuPassPipelineCache cache, IGpuDeviceContext device, CancellationToken cancellationToken) {
+        var started = Stopwatch.GetTimestamp();
         var leases = new Dictionary<SdfKernel, GpuBuildLease<GpuPassPipelineKey, GpuPassPipeline>>();
 
         try {
@@ -62,7 +123,7 @@ internal sealed class SdfShadePipelines : IDisposable {
                 )));
             }
             await Task.WhenAll(tasks: leases.Values.Select(selector: lease => lease.WaitAsync(cancellationToken: cancellationToken))).ConfigureAwait(continueOnCapturedContext: false);
-            Console.Error.WriteLine($"[world.shaders: pipelines program={request.Programs[0].Name} seconds={Stopwatch.GetElapsedTime(started).TotalSeconds:F3}]");
+            Console.Error.WriteLine($"[world.shaders: pipelines program={request.Name} seconds={Stopwatch.GetElapsedTime(started).TotalSeconds:F3}]");
             cancellationToken.ThrowIfCancellationRequested();
             return new SdfShadePipelines(leases: leases, request: request);
         } catch {

@@ -1388,8 +1388,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
             if (regionCells[r] is { Count: > 0 }) { order.Add(item: r); }
             gaps[r] = regions[r].Gap.HasValue;
         }
-        order.Sort(comparison: (a, b) => (gaps[a] != gaps[b]) ? gaps[b].CompareTo(gaps[a]) :
-            ((regionCells[a].Count != regionCells[b].Count) ? regionCells[a].Count.CompareTo(value: regionCells[b].Count) : a.CompareTo(value: b)));
+        System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: order).Sort(comparer: new RegionOrder(Cells: regionCells, Gaps: gaps));
 
         // The mask each split tries and the best one so far: two native masks that trade places when a split serves more
         // regions, so no split's mask is a copy of its own.
@@ -1811,6 +1810,12 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         return m_points.Memory;
     }
     // Each measured cell reaches its finest request on a power-of-two subdivision of the virtual grid.
+    // The order Plan serves regions in: gap regions first, then by fewest cells, then by index.
+    private readonly record struct RegionOrder(bool[] Gaps, List<int>[] Cells) : IComparer<int> {
+        public int Compare(int a, int b) => ((Gaps[a] != Gaps[b])
+            ? Gaps[b].CompareTo(value: Gaps[a])
+            : ((Cells[a].Count != Cells[b].Count) ? Cells[a].Count.CompareTo(value: Cells[b].Count) : a.CompareTo(value: b)));
+    }
     private static int SplitOf(int cell, int refinement, int ordinary, int thinFinest, OwnedBuffer<bool> thinSplit, OwnedBuffer<bool> essential, OwnedBuffer<int> wanted) {
         var need = Math.Max(wanted[cell], thinSplit[cell] ? thinFinest : essential[cell] ? ordinary : 0);
         var reach = Math.Min(need, refinement);

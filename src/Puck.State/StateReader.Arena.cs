@@ -13,6 +13,29 @@ public static partial class StateReader {
             engineTick: engineTick, row: out row, rawValue: out rawValue, text: out text);
     }
 
+    /// <summary>Reads an integer cell by row name and index key, resolving the index's decimal spelling among the keys
+    /// the arena already holds (<see cref="CellKeyTable.TryResolveIndex(ulong, out CellKey)"/>): a key the arena never
+    /// interned names no cell, so the read mints nothing and allocates nothing.</summary>
+    /// <param name="arena">The arena read.</param>
+    /// <param name="rowName">The document row's name.</param>
+    /// <param name="index">The cell key's integer.</param>
+    /// <param name="time">The clocks a trait is evaluated against.</param>
+    /// <param name="value">The cell's live integer, or zero.</param>
+    /// <returns><see langword="true"/> when the row holds an <see cref="CellKind.Int"/> cell under the key.</returns>
+    public static bool TryReadInteger(StateArena arena, string rowName, ulong index, in ArenaTime time, out long value) {
+        ArgumentNullException.ThrowIfNull(argument: arena);
+        value = 0L;
+        if (!arena.Catalog.TryResolve(lane: StateLane.Document, name: rowName, handle: out var handle) ||
+            !TryResolveRowHandle(arena: arena, catalog: arena.Catalog, handle: handle, rowOrdinal: out var ordinal, row: out _) ||
+            !arena.Keys.TryResolveIndex(index: index, key: out var cell) ||
+            !arena.TryReadLive(key: cell, rowOrdinal: ordinal, time: in time, value: out var read) ||
+            (read.Kind != CellKind.Int)) {
+            return false;
+        }
+        value = read.AsInt;
+        return true;
+    }
+
     /// <summary>Reads a catalog-bound row; a stale handle is an error, and an absent cell has no value.</summary>
     public static bool TryReadHandle(StateArena arena, StateCatalog catalog, StateHandle handle, string? key,
         ulong tick, ulong engineTick, [NotNullWhen(true)] out StateRow? row, out long? rawValue, out string? text) {

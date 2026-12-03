@@ -415,6 +415,52 @@ public sealed class SdfSpatialProgram {
         return true;
     }
 
+    /// <summary>Gets a field reader that knows nothing of any field's values: it samples nothing and bounds every row by
+    /// the entire line, so an interval walk over it answers what holds whatever the fields hold.</summary>
+    public static ISpatialFieldReader UnknownFields { get; } = new Unknown();
+
+    /// <summary>Bounds where each field row is sampled over a region of candidates: the interval lowering of every
+    /// position the tape hands a field step, whatever the fields hold, so a candidate of the region samples each row only
+    /// inside its box.</summary>
+    /// <param name="region">The region's input intervals.</param>
+    /// <param name="boxes">The destination, one box per row of <see cref="Fields"/>: the world box the row is sampled in,
+    /// empty for a row the tape never samples.</param>
+    /// <param name="whole">The destination, one flag per row of <see cref="Fields"/>: set where a sampled position is
+    /// unbounded, so the row may be read anywhere and its box is not to be used.</param>
+    /// <exception cref="ArgumentException"><paramref name="boxes"/> or <paramref name="whole"/> is shorter than
+    /// <see cref="Fields"/>.</exception>
+    public void FieldFootprints(in SdfSpatialRegion region, Span<FixedAabb> boxes, Span<bool> whole) {
+        if ((boxes.Length < Fields.Count) || (whole.Length < Fields.Count)) {
+            throw new ArgumentException(message: $"the destinations must hold one entry per field ({Fields.Count}).", paramName: nameof(boxes));
+        }
+        boxes[..Fields.Count].Fill(value: FixedAabb.Empty);
+        whole[..Fields.Count].Clear();
+        var regs = (IntervalRegisters is { } held && (held.Length >= (m_steps.Length * 4)) ? held : (IntervalRegisters = new FixedInterval[Math.Max(val1: (m_steps.Length * 4), val2: 64)]));
+
+        for (var index = 0; (index < m_steps.Length); index++) {
+            ref readonly var step = ref m_steps[index];
+
+            if (step.Op == SdfShadeOp.Field) {
+                var field = (int)step.Immediate;
+
+                if (TrySampledBox(box: out var box, position: step.A, regs: regs)) {
+                    boxes[field] = boxes[field].Enclose(other: in box);
+                } else {
+                    whole[field] = true;
+                }
+            }
+            BoundStep(fields: UnknownFields, index: index, region: in region, regs: regs);
+        }
+    }
+
+    private sealed class Unknown : ISpatialFieldReader {
+        public bool TrySample(int field, in FixedVector3 position, out FixedQ4816 value) {
+            value = FixedQ4816.Zero;
+            return false;
+        }
+        public FixedInterval Bounds(int field, in FixedAabb region) => FixedInterval.Entire;
+    }
+
     private long[] Run(in SdfSpatialContext context, ISpatialFieldReader? fields, int last = int.MaxValue) {
         var count = Math.Min(val1: m_steps.Length, val2: (last + 1));
         var regs = ((Registers is { } held) && (held.Length >= (m_steps.Length * 4)) ? held : (Registers = new long[Math.Max(val1: (m_steps.Length * 4), val2: 256)]));
@@ -590,12 +636,9 @@ public sealed class SdfSpatialProgram {
                 regs[at] = SignedUnit;
                 return;
             case SdfShadeOp.Field: {
-                    var box = new FixedAabb(
-                        Minimum: new FixedVector3(X: regs[step.A * 4].Lower, Y: regs[(step.A * 4) + 1].Lower, Z: regs[(step.A * 4) + 2].Lower),
-                        Maximum: new FixedVector3(X: regs[step.A * 4].Upper, Y: regs[(step.A * 4) + 1].Upper, Z: regs[(step.A * 4) + 2].Upper));
-                    var unbounded = (regs[step.A * 4].IsUnbounded || regs[(step.A * 4) + 1].IsUnbounded || regs[(step.A * 4) + 2].IsUnbounded);
+                    var bounded = TrySampledBox(box: out var box, position: step.A, regs: regs);
 
-                    regs[at] = ((fields is null) ? FixedInterval.FromPoint(value: FixedQ4816.Zero) : (unbounded ? FixedInterval.Entire : fields.Bounds(field: (int)step.Immediate, region: in box)));
+                    regs[at] = ((fields is null) ? FixedInterval.FromPoint(value: FixedQ4816.Zero) : (bounded ? fields.Bounds(field: (int)step.Immediate, region: in box) : FixedInterval.Entire));
                     return;
                 }
             case SdfShadeOp.Hash or SdfShadeOp.Xor or SdfShadeOp.Quantize or SdfShadeOp.Add when step.Words:
@@ -692,6 +735,13 @@ public sealed class SdfSpatialProgram {
         if (strict ? (below.Upper < above.Lower) : (below.Upper <= above.Lower)) { return FixedInterval.FromPoint(value: FixedQ4816.One); }
         if (strict ? (below.Lower >= above.Upper) : (below.Lower > above.Upper)) { return FixedInterval.FromPoint(value: FixedQ4816.Zero); }
         return UnitInterval;
+    }
+    // The box a field step's position register spans, from its three lanes' intervals; false when a lane is unbounded.
+    private static bool TrySampledBox(FixedInterval[] regs, int position, out FixedAabb box) {
+        var (x, y, z) = (regs[position * 4], regs[(position * 4) + 1], regs[(position * 4) + 2]);
+
+        box = new FixedAabb(Maximum: new FixedVector3(X: x.Upper, Y: y.Upper, Z: z.Upper), Minimum: new FixedVector3(X: x.Lower, Y: y.Lower, Z: z.Lower));
+        return !(x.IsUnbounded || y.IsUnbounded || z.IsUnbounded);
     }
     private static bool IsPoint(FixedInterval value, out FixedQ4816 point) {
         point = value.Lower;

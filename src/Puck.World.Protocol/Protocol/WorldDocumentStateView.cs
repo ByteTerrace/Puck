@@ -206,18 +206,26 @@ public sealed class WorldDocumentStateView : IWorldStateView {
             : 0);
     }
     /// <inheritdoc/>
-    public bool TryRead(int ordinal, string? key, bool target, ulong tick, ulong engineTick, out WorldStateSample sample) {
+    public bool TryRead(int ordinal, ReadOnlySpan<char> key, bool target, ulong tick, ulong engineTick, out WorldStateSample sample) =>
+        Read(engineTick: engineTick, index: 0UL, indexed: false, key: key, ordinal: ordinal, sample: out sample, target: target, tick: tick);
+    /// <inheritdoc/>
+    public bool TryReadIndex(int ordinal, ulong index, bool target, ulong tick, ulong engineTick, out WorldStateSample sample) =>
+        Read(engineTick: engineTick, index: index, indexed: true, key: default, ordinal: ordinal, sample: out sample, target: target, tick: tick);
+
+    // An element a key addresses in a row the view stores by index (a body's state, a field): the index itself, or the
+    // characters' unsigned decimal value; -1 for neither.
+    private static int Element(ReadOnlySpan<char> key, ulong index, bool indexed) => (indexed
+        ? ((index <= int.MaxValue) ? (int)index : -1)
+        : (int.TryParse(provider: CultureInfo.InvariantCulture, result: out var parsed, s: key, style: NumberStyles.None) ? parsed : -1));
+    // One read under either key form (TryRead, TryReadIndex).
+    private bool Read(int ordinal, ReadOnlySpan<char> key, ulong index, bool indexed, bool target, ulong tick, ulong engineTick, out WorldStateSample sample) {
         var document = Shape();
         var rows = document.State;
 
         if (BodyStateSlotOf(ordinal: ordinal) is var stateSlot and >= 0) {
             var slots = m_bodyStateOrdinals.Length;
-            var stateCell = ((int.TryParse(
-                provider: CultureInfo.InvariantCulture,
-                result: out var stateBody,
-                s: key,
-                style: NumberStyles.None
-            ) && (((uint)stateBody) < ((uint)(m_bodyState.Length / slots))))
+            var stateBody = Element(index: index, indexed: indexed, key: key);
+            var stateCell = ((((uint)stateBody) < ((uint)(m_bodyState.Length / slots)))
                 ? ((stateBody * slots) + stateSlot)
                 : -1
             );
@@ -243,18 +251,14 @@ public sealed class WorldDocumentStateView : IWorldStateView {
 
         if (m_fieldOfOrdinal[ordinal] is var field and >= 0) {
             var cells = m_cells[field];
+            var element = Element(index: index, indexed: indexed, key: key);
 
             sample = new WorldStateSample(
                 Max: row.Max,
                 Min: row.Min,
                 Motion: WorldStateMotion.Still,
-                Value: ((int.TryParse(
-                    provider: CultureInfo.InvariantCulture,
-                    result: out var index,
-                    s: key,
-                    style: NumberStyles.None
-                ) && (((uint)index) < ((uint)cells.Length)))
-                    ? CellValue.Fixed(rawBits: cells[index])
+                Value: ((((uint)element) < ((uint)cells.Length))
+                    ? CellValue.Fixed(rawBits: cells[element])
                     : default)
             );
 
@@ -265,8 +269,12 @@ public sealed class WorldDocumentStateView : IWorldStateView {
         var value = default(CellValue);
         var motion = WorldStateMotion.Still;
 
-        if (CellName.TryParse(candidate: (key ?? StateRow.SlotKey.Value), name: out var name, reason: out _) &&
-            m_arena.Keys.TryResolve(key: out var cell, name: name)) {
+        // Only a valid name is ever interned, so resolving the characters answers what parsing them first would.
+        var cell = default(CellKey);
+
+        if (indexed
+            ? m_arena.Keys.TryResolveIndex(index: index, key: out cell)
+            : m_arena.Keys.TryResolve(key: out cell, name: (key.IsEmpty ? StateRow.SlotKey.Value : key))) {
             if (target) { m_arena.TryReadLive(key: cell, rowOrdinal: ordinal, time: in time, value: out value); } else { m_arena.TryReadEased(key: cell, rowOrdinal: ordinal, time: in time, value: out value); }
             var behavior = m_arena.LiveBehavior(key: cell, rowOrdinal: ordinal);
 

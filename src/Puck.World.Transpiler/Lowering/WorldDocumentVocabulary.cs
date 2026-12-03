@@ -87,10 +87,6 @@ public sealed class WorldDocumentVocabulary(WorldConstructTable? constructs = nu
             value = WorldShadeLowering.LowerSpatial(expression: expression, scope: scope);
             return true;
         }
-        if (expression is CallExpressionNode { Name: "scatterPoints" } sampled) {
-            value = WorldDocumentSampling.Scatter(call: sampled, scope: scope);
-            return true;
-        }
         if (expression is CallExpressionNode { Name: "blueNoisePoints" } blue2D) {
             value = WorldDocumentSampling.BlueNoise2D(call: blue2D, scope: scope);
             return true;

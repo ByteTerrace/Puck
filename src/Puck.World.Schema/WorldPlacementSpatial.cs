@@ -583,7 +583,7 @@ public static class WorldSpatialQueryCompilation {
     /// <summary>Compiles all eligible rows in authored order.</summary>
     /// <param name="placements">The rows.</param>
     /// <param name="worldSeed">The world's reroll seed (<c>generation.worldSeed</c>), which a dealt child's slot offset
-    /// reads under a noise or scatter region.</param>
+    /// reads under a noise region.</param>
     /// <returns>The compiled index.</returns>
     public static WorldSpatialQueryIndex Compile(IReadOnlyList<WorldPlacement>? placements, ulong worldSeed) => Compile(
         bound: null,

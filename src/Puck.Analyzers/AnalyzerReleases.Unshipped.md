@@ -32,3 +32,5 @@ PUCKFIELD003 | Puck.Field | Error | SdfFieldCatalogueGenerator, [Documentation n
 PUCKFIELD004 | Puck.Field | Error | SdfFieldCatalogueGenerator, [Documentation not provided]
 PUCKSYNTAX001 | Puck.Syntax | Error | SyntaxChildrenGenerator, [Documentation not provided]
 PUCKSCHEMA001 | Puck.Schema | Error | ModelShapeAnalyzer, [Documentation not provided]
+HOT001 | Puck.HotPath | Warning | HotPathAllocationAnalyzer, [Documentation not provided]
+HOT002 | Puck.HotPath | Warning | HotPathAllocationAnalyzer, [Documentation not provided]

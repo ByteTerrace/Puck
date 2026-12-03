@@ -1719,7 +1719,15 @@
       { "Type": "Puck.Maths.ProgressiveBlueNoise", "Name": "PointsPerTile3D" },
       { "Type": "Puck.Maths.ProgressiveBlueNoise", "Name": "MacroScale3D" },
       { "Type": "Puck.Maths.ProgressiveBlueNoise", "Name": "SampleRegion2D" },
-      { "Type": "Puck.Maths.ProgressiveBlueNoise", "Name": "SampleRegion3D" }
+      { "Type": "Puck.Maths.ProgressiveBlueNoise", "Name": "SampleRegion3D" },
+      { "Type": "Puck.Maths.ProgressiveBlueNoise", "Name": "Region2D" },
+      { "Type": "Puck.Maths.ProgressiveBlueNoise", "Name": "Region3D" },
+      { "Type": "Puck.Maths.ProgressiveBlueNoise+RegionSamples2D", "Name": "Current" },
+      { "Type": "Puck.Maths.ProgressiveBlueNoise+RegionSamples2D", "Name": "GetEnumerator" },
+      { "Type": "Puck.Maths.ProgressiveBlueNoise+RegionSamples2D", "Name": "MoveNext" },
+      { "Type": "Puck.Maths.ProgressiveBlueNoise+RegionSamples3D", "Name": "Current" },
+      { "Type": "Puck.Maths.ProgressiveBlueNoise+RegionSamples3D", "Name": "GetEnumerator" },
+      { "Type": "Puck.Maths.ProgressiveBlueNoise+RegionSamples3D", "Name": "MoveNext" }
     ],
     "Legs": [
       {

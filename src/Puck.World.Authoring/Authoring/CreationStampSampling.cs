@@ -4,10 +4,10 @@ namespace Puck.World.Authoring;
 
 /// <summary>
 /// Deterministic hash-lattice placement sampling — the document-neutral engine behind a placement distribution's
-/// Noise/Scatter regions (see <c>Puck.World.WorldDistributionRegion.Noise</c>/<c>.Scatter</c>), resolving the
+/// Noise region (see <c>Puck.World.WorldDistributionRegion.Noise</c>), resolving the
 /// placement-local instance offsets a static placement multiplies into. Routes through
 /// <see cref="Pcg3dLatticeNoise"/> — the same integer PCG3D mix, the same quintic-smoothed value noise, the same
-/// Q48.16 arithmetic throughout as <c>Puck.Physics.Fields.FieldLattice</c>'s Noise/Scatter field fills — so a
+/// Q48.16 arithmetic throughout as <c>Puck.Physics.Fields.FieldLattice</c>'s Noise field fill — so a
 /// scattered stand of trees and a patchy field paint agree on what "the same seed" means. Every decision is
 /// integer/fixed-point; no float ever enters the admission or position math (placements feed colliders, which are
 /// simulation state).
@@ -87,100 +87,5 @@ public static class CreationStampSampling {
         }
 
         return offsets.ToArray();
-    }
-    /// <summary>Resolves a Scatter region's one-jittered-point-per-block local offsets (Y = 0), centered on the
-    /// placement origin — integer PCG3D hash, Q48.16 throughout, the placement twin of
-    /// <c>FieldLattice.ApplyScatterFill</c>'s per-block jitter (unlike the field fill's disc admission, every
-    /// block here yields exactly the one jittered POINT itself, never a filled neighborhood).</summary>
-    /// <param name="cellSize">The local grid's cubic cell edge, world units.</param>
-    /// <param name="width">Cells along the placement's local +X.</param>
-    /// <param name="depth">Cells along the placement's local +Z.</param>
-    /// <param name="spacing">The scatter block edge in cells (at least 2).</param>
-    /// <param name="radius">The jitter inset in cells (at least 1; at most spacing/2 — a point never leaves its block).</param>
-    /// <param name="seed">The hash seed, folded with <paramref name="worldSeed"/>.</param>
-    /// <param name="worldSeed">The world's reroll seed (<c>generation.worldSeed</c>).</param>
-    public static FixedVector3[] ResolveScatter(FixedQ4816 cellSize, int width, int depth, int spacing, int radius, uint seed, ulong worldSeed) {
-        var effectiveWidth = Math.Max(
-            val1: width,
-            val2: 0
-        );
-        var effectiveDepth = Math.Max(
-            val1: depth,
-            val2: 0
-        );
-        var effectiveSpacing = Math.Max(
-            val1: 2,
-            val2: spacing
-        );
-        var effectiveRadius = Math.Max(
-            val1: 1,
-            val2: radius
-        );
-        var (blocksX, blocksZ) = ScatterBlocks(
-            depth: depth,
-            spacing: spacing,
-            width: width
-        );
-        var hashSeed = (seed ^ PackedIntPair.FoldXor(value: worldSeed));
-        var originX = (-GridHalfExtent(
-            cellSize: cellSize,
-            count: effectiveWidth
-        ));
-        var originZ = (-GridHalfExtent(
-            cellSize: cellSize,
-            count: effectiveDepth
-        ));
-        var offsets = new FixedVector3[(blocksX * blocksZ)];
-        var index = 0;
-
-        for (var bz = 0; (bz < blocksZ); bz++) {
-            for (var bx = 0; (bx < blocksX); bx++) {
-                // The point sits inside its block, radius-inset so it (and the creation's own footprint) stays clear
-                // of the block edge — the same point FieldLattice.ApplyScatterFill centres its disc on.
-                var (px, pz) = Pcg3dLatticeNoise.ScatterPoint(
-                    blockX: bx,
-                    blockZ: bz,
-                    radius: effectiveRadius,
-                    seed: hashSeed,
-                    spacing: effectiveSpacing
-                );
-
-                offsets[index++] = new FixedVector3(
-                    X: (originX + (cellSize * FixedQ4816.FromInteger(value: px))),
-                    Y: FixedQ4816.Zero,
-                    Z: (originZ + (cellSize * FixedQ4816.FromInteger(value: pz)))
-                );
-            }
-        }
-
-        return offsets;
-    }
-    /// <summary>The exact, seed-independent block count a Scatter region materializes — every block yields exactly
-    /// one jittered instance, so the count needs no hash evaluation: ceil(width/spacing) x ceil(depth/spacing).</summary>
-    /// <param name="width">Cells along the placement's local +X.</param>
-    /// <param name="depth">Cells along the placement's local +Z.</param>
-    /// <param name="spacing">The scatter block edge in cells (clamped to at least 2, matching resolution).</param>
-    public static long ScatterInstanceCeiling(int width, int depth, int spacing) {
-        var (blocksX, blocksZ) = ScatterBlocks(
-            depth: depth,
-            spacing: spacing,
-            width: width
-        );
-
-        return (((long)blocksX) * blocksZ);
-    }
-
-    // The blocks a Scatter region divides its grid into along each axis: the one definition of its instance count, which
-    // the resolution above walks and the count above multiplies.
-    private static (int BlocksX, int BlocksZ) ScatterBlocks(int width, int depth, int spacing) {
-        var effectiveSpacing = Math.Max(
-            val1: 2,
-            val2: spacing
-        );
-
-        return (
-            Math.Max(val1: width, val2: 0).CeilingDivide(divisor: effectiveSpacing),
-            Math.Max(val1: depth, val2: 0).CeilingDivide(divisor: effectiveSpacing)
-        );
     }
 }

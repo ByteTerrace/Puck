@@ -110,7 +110,7 @@ Part of [`puck.world.definition.v1`](documents.md). See
   a template whose children are dealt from a keyed `state.world` row of any
   cell kind, one child placement per cell named `<template>/<cellKey>`,
   parented to the template at an offset of its own `distribution` region
-  (Lattice/Noise/Scatter only; the region must materialize at least the
+  (Lattice/Noise only; the region must materialize at least the
   row's capacity), carrying the template's prototype and `solid`/`grip`/
   `region`/`emission`; `deal.variants` maps a second keyed row's same-keyed
   cell text to a prototype. The per-tick `SweepPlacementDeals` pass
