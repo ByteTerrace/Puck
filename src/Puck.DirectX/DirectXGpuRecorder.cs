@@ -351,19 +351,7 @@ public sealed unsafe partial class DirectXGpuRecorder(DirectXDeviceContext devic
         var state = DecodeState(commandBufferHandle: commandBufferHandle);
         var commandList = ((ID3D12GraphicsCommandList*)state.CommandList);
         var descriptors = ClearDescriptor(
-            view: new D3D12_UNORDERED_ACCESS_VIEW_DESC {
-                Anonymous = new D3D12_UNORDERED_ACCESS_VIEW_DESC._Anonymous_e__Union {
-                    Buffer = new D3D12_BUFFER_UAV {
-                        CounterOffsetInBytes = 0,
-                        FirstElement = (offsetBytes / 4),
-                        Flags = D3D12_BUFFER_UAV_FLAGS.D3D12_BUFFER_UAV_FLAG_NONE,
-                        NumElements = checked((uint)(sizeBytes / 4)),
-                        StructureByteStride = 0,
-                    },
-                },
-                Format = DXGI_FORMAT.DXGI_FORMAT_R32_UINT,
-                ViewDimension = D3D12_UAV_DIMENSION.D3D12_UAV_DIMENSION_BUFFER,
-            },
+            view: BufferClearView(offsetBytes: offsetBytes, sizeBytes: sizeBytes),
             resource: bufferHandle
         );
         var clearValues = stackalloc uint[4] { 0U, 0U, 0U, 0U };
@@ -766,6 +754,24 @@ public sealed unsafe partial class DirectXGpuRecorder(DirectXDeviceContext devic
         );
     }
 
+    /// <summary>Returns the view a buffer clear (<see cref="ClearStorageBuffer"/>) writes through: a typed 32-bit unsigned
+    /// view of the range, so a range at any four-byte offset clears.</summary>
+    /// <param name="offsetBytes">The first byte cleared; a multiple of four.</param>
+    /// <param name="sizeBytes">The bytes cleared; a multiple of four whose words a buffer view can count.</param>
+    /// <returns>The view.</returns>
+    public static D3D12_UNORDERED_ACCESS_VIEW_DESC BufferClearView(ulong offsetBytes, ulong sizeBytes) => new() {
+        Anonymous = new D3D12_UNORDERED_ACCESS_VIEW_DESC._Anonymous_e__Union {
+            Buffer = new D3D12_BUFFER_UAV {
+                CounterOffsetInBytes = 0,
+                FirstElement = (offsetBytes / 4),
+                Flags = D3D12_BUFFER_UAV_FLAGS.D3D12_BUFFER_UAV_FLAG_NONE,
+                NumElements = checked((uint)(sizeBytes / 4)),
+                StructureByteStride = 0,
+            },
+        },
+        Format = DXGI_FORMAT.DXGI_FORMAT_R32_UINT,
+        ViewDimension = D3D12_UAV_DIMENSION.D3D12_UAV_DIMENSION_BUFFER,
+    };
     // The resource's clear slot for the view (DirectXShaderVisibleHeaps.ClearOf): the view-heap slot the GPU handle names
     // and the CPU-only mirror the CPU handle names, both holding the view.
     private DirectXClearDescriptor ClearDescriptor(D3D12_UNORDERED_ACCESS_VIEW_DESC view, nint resource) =>
