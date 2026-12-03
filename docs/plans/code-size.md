@@ -597,13 +597,11 @@ checkpoint form re-records what it invalidates in the same change.
    plan splits this in two: [its first step](replication.md#the-build-order),
    built, made the generator with exact deltas in the definition and converted
    the body's continuation sections, the entry and the population checkpoint,
-   and its second converts the rest of the checkpoint, of which the grants,
-   escrow, crossings and host row sections and the commit, peer and grant
-   leaves are done ([its step 2](replication.md#the-build-order) lists what
-   remains).
-   *Check:* the count of field reads and writes in `Puck.World.Server`, taken
+   and its second, also built, converted the rest of the checkpoint: only the
+   envelope is written by hand.
+   *Check still to run:* the count of field reads and writes in `Puck.World.Server`, taken
    as this page took it, falls by at least half; the converted files lose at
-   least 3,500 lines; a checkpoint taken and restored on the debug world gives
+   least 3,500 lines; a checkpoint taken and restored on a gallery root gives
    the same state hash; `puck test --reproduce` agrees on a crossing scenario.
 
 4. **Wire records, the links (`wire-links`).** Convert the submission,

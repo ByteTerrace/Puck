@@ -134,9 +134,8 @@ treated as leads and reopened. These checks changed the plan:
    `src/Puck.World.Server/WorldFederationCodec.cs:196`), and an over-cap record is refused before
    it is sent (`WithinResponseCap`, `:962`). They stand here as the example of the class: each is
    an agreement between a writer and a reader that a person has to keep, and the generator makes
-   it structural. Two checkpoint readers still cast a byte to an enum without checking it is
-   declared (`src/Puck.World.Server/WorldEntrySections.cs:130`,
-   `src/Puck.World.Server/WorldAuthorityCheckpointCodec.Arena.cs:51`). The Gemini report also
+   it structural. The two checkpoint readers the reports found casting a byte to an enum unchecked
+   are generated now, and the generator refuses an undeclared enum value by name. The Gemini report also
    lists the arena key's UTF-16 encoding as a defect; the codec's own comment states it as the
    chosen layout, so it is a size question for the generator, not a bug.
 9. **Not rechecked.** Every report's line counts for the hand-written codecs are carried as the
@@ -742,19 +741,12 @@ re-records what it invalidates in the same change.
    seat's own continuation travels as its exact difference from the one its owner holds
    ([decision 4](#decision-4-what-a-delta-is-a-difference-against)'s held image, per stream,
    `WorldOwnBodyStream`), checked by digest at the recipient.
-2. **The rest of the checkpoint (`wire-checkpoint`).** Convert the remaining partials of
-   `WorldAuthorityCheckpointCodec`. The work is mechanical once step 1's definitions exist.
-   Converted so far: the commit member, peer event entry and grant leaves (shared with the
-   federation codec and the replay tape), and the grants, escrow, crossings and host row
-   sections. Still hand-written: the server section with its journal, pending ops, inputs and
-   decisions; the arena, undo and scoped-replay leaves it holds; the search section; and the
-   array helpers in the leaves partial. The delegate `TryDecodeSection` overload and
-   `MaxCollectionCount` go with the last of them; the records that still cap a list with
-   `MaxCollectionCount` (machines, event feed, board enforcement, population, the body and entry
-   sections, the own-body continuation) each need a domain cap stated beside what it bounds.
-   *Check:* code size's own for its step 3; a checkpoint taken and restored on a gallery root
-   gives the same state hash; no collection in the codec reads under
-   `WorldAuthorityCheckpointCodec.MaxCollectionCount` where a domain cap exists.
+2. **The rest of the checkpoint (`wire-checkpoint`): built.** Every section of
+   `WorldAuthorityCheckpointCodec` is a generated record or shape; only the envelope is written by
+   hand. Every list names the domain limit that bounds it, and what the authority grows with
+   nothing authored behind it is bounded by its section's byte budget
+   (`WorldAuthorityCheckpointCodec.MaxSectionElements`). *Check still to run:* a checkpoint taken
+   and restored on a gallery root gives the same state hash.
 3. **Exact samples against a held image (`body-samples`).** Replace `WriteEntity`, `ReadEntity`,
    `WorldBodyImage.Encode`, `WorldBodyHistory` and `WorldSnapshotReceiver` with a generated
    sample record, the held image, derived masks and the record digest. Split state from events.

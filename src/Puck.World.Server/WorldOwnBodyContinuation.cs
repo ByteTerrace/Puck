@@ -15,8 +15,8 @@ namespace Puck.World.Server;
 [WireRecord(Deltas = true)]
 public readonly partial record struct WorldOwnBodyImage(
     [WireSent] WorldPopulationEntryCheckpoint Entry,
-    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount)] WorldAttachedSolidCheckpoint[] Attached,
-    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount)] WorldPopulationEntryCheckpoint[] Carriers
+    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxAuthoredRows)] WorldAttachedSolidCheckpoint[] Attached,
+    [WireSent(Cap = WorldBodiesLimits.IndexLimit)] WorldPopulationEntryCheckpoint[] Carriers
 );
 
 /// <summary>What one own-body record carries on a stream: the continuation whole, or its difference from the one the

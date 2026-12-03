@@ -46,8 +46,8 @@ public readonly partial record struct EntryAdmissionSection(
     [WireSent] FixedVector3 SpawnPosition,
     [WireSent] FixedQ4816 SpawnYaw,
     [WireSent, WireCheck(typeof(WorldFrameIsometry), nameof(WorldFrameIsometry.IsTurn))] FixedQ4816 TravelTurn,
-    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount)] IReadOnlyList<WorldAdmissionGrant> InstalledGrantTemplates,
-    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount)] IReadOnlyList<(WorldCapability Capability, GrantSubject Subject)> RevokedKeys,
+    [WireSent(Cap = WorldGrantsCheckpoint.MaxRows)] IReadOnlyList<WorldAdmissionGrant> InstalledGrantTemplates,
+    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxSectionElements)] IReadOnlyList<(WorldCapability Capability, GrantSubject Subject)> RevokedKeys,
     [WireSent(Cap = WireLimits.MaxStringBytes)] string IdentityDomain,
     [WireSent(Cap = WireLimits.MaxStringBytes)] string IdentitySubject,
     [WireSent] WorldAdmissionTrustIdentity? AdmissionTrust,
@@ -60,7 +60,7 @@ public readonly partial record struct EntryAdmissionSection(
 /// <param name="Targets">The designations, in register order.</param>
 [WireRecord(Deltas = true)]
 public readonly partial record struct EntryDesignationsSection(
-    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount)] ReadOnlyMemory<WorldTargetDesignation> Targets
+    [WireSent(Cap = WorldTargetRegisterTable.MaxRegisters)] ReadOnlyMemory<WorldTargetDesignation> Targets
 ) : IContinuationTableSection<EntryDesignationsSection, WorldTargetDesignation> {
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.Designations;

@@ -62,7 +62,7 @@ public sealed partial class WorldInputRuntime {
         BuiltFrom = read;
         var intervals = checked((FixedTickConversion.DurationEngineTicks(seconds: horizon) + 2));
 
-        if (intervals > 1_000_000) { throw new ArgumentException(message: "inputHistory lateness requires more than 1,000,000 retained engine intervals", paramName: nameof(definition)); }
+        if (intervals > WorldInputHistory.MaxRetainedIntervals) { throw new ArgumentException(message: $"inputHistory lateness requires more than {WorldInputHistory.MaxRetainedIntervals} retained engine intervals", paramName: nameof(definition)); }
         m_intervals = new WorldInputInterval[((int)intervals)];
     }
 

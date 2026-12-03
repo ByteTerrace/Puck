@@ -1,3 +1,4 @@
+using Puck.Networking;
 using Puck.World.Protocol;
 
 namespace Puck.World.Server;
@@ -22,9 +23,23 @@ public enum WorldBaseOriginKind : byte {
 /// <see langword="null"/> for every other kind. In memory a file is the path the rebuild read; a checkpoint writes it
 /// relative to the world's document directory, and writes a store as it is.</param>
 /// <param name="Depth">The <c>host.journalDepth</c> a journal fold held to, or zero for every other kind.</param>
-public readonly record struct WorldBaseOrigin(WorldBaseOriginKind Kind, WorldRebuildOrigin? Source = null, int Depth = 0) {
+[WireRecord(Check = nameof(CheckOrigin))]
+public readonly partial record struct WorldBaseOrigin([WireSent] WorldBaseOriginKind Kind, [WireSent] WorldRebuildOrigin? Source = null, [WireSent] int Depth = 0) {
     /// <summary>Gets the origin of a boot document.</summary>
     public static WorldBaseOrigin Boot { get; } = new(Kind: WorldBaseOriginKind.Boot);
+
+    // A base origin names a loaded file only relative to the world's document directory, the root the restoring host
+    // supplies, so a decoded file path is forward-slashed, not rooted, and never climbs out of that root. A store origin
+    // resolves against nothing and is decoded as it was written.
+    private static void CheckOrigin(ref WireReader reader, in WorldBaseOrigin origin) {
+        var loaded = (origin.Kind is WorldBaseOriginKind.Load or WorldBaseOriginKind.Reload);
+
+        if ((loaded != (origin.Source is not null)) ||
+            ((origin.Source is WorldRebuildOrigin.File { Path: var path }) && ((path.Length == 0) || !WorldCheckpointPaths.IsRelativeUnderRoot(path: path))) ||
+            (origin.Depth < 0)) {
+            reader.Fail(detail: $"server base origin (kind {origin.Kind}, '{origin.Source}', depth {origin.Depth}) is not a loaded file named under its root or a store", refusal: WireRefusal.PayloadMalformed);
+        }
+    }
 
     /// <summary>Returns the origin as a builder reads it.</summary>
     /// <returns>The description.</returns>
