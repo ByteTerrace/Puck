@@ -41,7 +41,7 @@ public sealed partial class WorldPersistence {
                     utf8Json: checkpoint.Server.DefinitionJson, machines: Host.Machines.ValidationCatalog));
             var definition = admission.Definition;
             // Refuse authority before a configuration rewind can replace machines, geometry or population.
-            _ = Host.GrantTable.PrepareRestore(checkpoint.Grants, definition, Principal.World, resetSessionEpochs: true);
+            _ = Host.GrantTable.PrepareRestore(checkpoint.Grants, definition, Principal.World, out _, resetSessionEpochs: true);
             // A malformed guest image must refuse before geometry, machines, or the live definition move.
             using var addonPlan = Host.Addons?.PrepareCheckpoint(definition, (checkpoint.Addons ?? []));
             // The run may have edited geometry or machine configuration after the checkpoint.

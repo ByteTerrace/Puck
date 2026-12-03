@@ -2052,7 +2052,7 @@
               "x-enumDescriptions": {
                 "Body": "The parked body as it stands, its pose and state kept, with the grants the admission door decides for the new connection. The default: the engine neither discards the body the author asked it to keep nor carries a grant past the connection that held it.",
                 "Grants": "The parked body as Body does, and every grant its generation held when it disconnected, runtime acquisitions included, each granted again through the grant door (one a rival took meanwhile is refused by name). A local seat\u0027s grants survive its park whatever this says.",
-                "Fresh": "A fresh body: the parked one is removed, and the reconnect is admitted as a new arrival (a local seat at its spawn, a network player in the body bodies.arrivals.bodies gives it and wherever bodies.arrivals places it). A traveller handed over by another authority has no arrival here, since its credential names the parked body, so it resumes as Body does."
+                "Fresh": "A fresh body: the parked one is removed, and the reconnect is admitted as a new arrival (a local seat at its spawn, a network player in the body bodies.arrivals.bodies gives it and wherever bodies.arrivals places it). A traveller handed over by another authority that resumes by its credential has no arrival here, since the credential names the parked body, so it resumes as Body does."
               }
             },
             "expiry": {

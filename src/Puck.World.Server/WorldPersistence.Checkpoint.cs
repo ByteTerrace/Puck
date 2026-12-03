@@ -554,7 +554,7 @@ public sealed partial class WorldPersistence {
             Host.Population.ValidateCheckpoint(checkpoint: checkpoint.Population);
         }
 
-        var restoredAuthorityTransition = Host.GrantTable.PrepareRestore(checkpoint.Grants, restoredDefinition, Principal.World, resetSessionEpochs);
+        var restoredAuthorityTransition = Host.GrantTable.PrepareRestore(checkpoint.Grants, restoredDefinition, Principal.World, out var releasedPeerRows, resetSessionEpochs);
         var restoredInput = WorldInputRuntime.PrepareRestore(Host, restoredDefinition, (server.Input ?? WorldInputRuntimeCheckpoint.Empty));
 
         // Stage guest decoding and execution before adopting any authority state.
@@ -639,28 +639,12 @@ public sealed partial class WorldPersistence {
         Host.Input.BindRestoredBodies();
         restoredAuthorityTransition.Install();
 
-        // A restored parked PEER generation is released right here, not at its grace deadline: the connection that
-        // occupied it did not survive the restore, so — exactly as the PeerDisconnected arm argues — its rows and
-        // exclusive reservations would only refuse live acquirers while nothing could exercise them (forever, at rate
-        // 0). What a disconnect would have kept of them is kept first, so a resume grants what it would have. The
-        // body's own park-with-grace is untouched, and a local seat's rows are untouched (a seat can be resumed onto).
-        // Same ordinary Revoke door, same loud lines.
-        Host.Population.KeepRestoredParkAuthority(rows: Host.GrantTable.Rows);
-        for (var index = 0; (index < Host.Population.Capacity); index++) {
-            if (
-                !Host.Population.IsParked(index: index) ||
-                !Host.Population.IsAdmittedPeer(bodyIndex: index)
-            ) {
-                continue;
-            }
-
-            foreach (var row in Host.GrantTable.Rows(principal: Host.Population.PeerPrincipal(index: index))) {
-                Host.GrantTable.ApplyRevoke(
-                    grant: row,
-                    actor: Principal.Console
-                );
-            }
-        }
+        // A restored parked peer generation lost its rows in PrepareRestore, not at its grace deadline: the connection
+        // that occupied it did not survive the restore, so, as the PeerDisconnected arm argues, its rows and exclusive
+        // reservations would only refuse live acquirers while nothing could exercise them. What a disconnect would
+        // have kept of them is kept from the released rows, so a resume grants what it would have. The body's own
+        // park-with-grace is untouched, and a local seat's rows are untouched (a seat can be resumed onto).
+        Host.Population.KeepRestoredParkAuthority(rows: principal => (releasedPeerRows.TryGetValue(key: principal, value: out var rows) ? rows : []));
 
         Host.InputHold.Restore(checkpoint: checkpoint.InputHold);
         Host.Events.Restore(checkpoint: checkpoint.EventFeed);

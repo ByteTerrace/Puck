@@ -589,14 +589,14 @@ public sealed partial class WorldPopulation {
         m_revision++;
     }
     // The network players the last Restore parked because their connections did not survive it, in index order; their
-    // rows are still in the restored grant table until the restore releases them (KeepRestoredParkAuthority).
+    // rows are the ones the restore released (KeepRestoredParkAuthority).
     private readonly List<int> m_restoredParks = [];
 
     /// <summary>Records, for every network player the last <see cref="Restore"/> parked because its connection did not
     /// survive it, what its disconnect would have recorded (see <see cref="ApplyPeerDisconnected"/>): its revocations,
-    /// and under <see cref="WorldReconnectResume.Grants"/> its rows. The restore calls this with the restored grant
-    /// table before it releases those rows.</summary>
-    /// <param name="rows">The restored grant table's rows for a principal.</param>
+    /// and under <see cref="WorldReconnectResume.Grants"/> its rows.</summary>
+    /// <param name="rows">The rows the restore released for a peer principal, since its connection did not survive
+    /// the restore.</param>
     public void KeepRestoredParkAuthority(Func<Principal, IReadOnlyList<WorldGrant>> rows) {
         ArgumentNullException.ThrowIfNull(argument: rows);
 
