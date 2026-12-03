@@ -549,6 +549,16 @@ public sealed class SdfGpuWork : IDisposable {
 
     /// <summary>Gets the jobs in flight now.</summary>
     public int InFlight => m_inFlight;
+
+    /// <summary>Gets or sets whether a held frame's drive (<see cref="Drive"/>) offers its clients exact takes
+    /// (<see cref="SdfGpuWorkAllowance.Exact"/>), which wait for every producer of the client's work to finish, so a held
+    /// bake's batches no longer depend on when answers arrive. A measurement option: it costs wall time. Starts as
+    /// <see cref="ExactDriveDefault"/>.</summary>
+    public bool ExactDrive { get; set; } = ExactDriveDefault;
+
+    /// <summary>Gets or sets the <see cref="ExactDrive"/> every service created afterwards starts with: set once at the
+    /// host's boot (the World's <c>--exact-bake</c> option).</summary>
+    public static bool ExactDriveDefault { get; set; }
     /// <summary>Gets the GPU time, in seconds, one budgeted job may take now: the presentation budget's live frame
     /// allowance (<see cref="SdfGpuWorkBudget.FrameAllowanceSeconds"/>), which a client that cuts its jobs ahead of their
     /// take sizes them to. Safe to read from any thread.</summary>
@@ -1191,7 +1201,7 @@ public sealed class SdfGpuWork : IDisposable {
             var allowance = (budgeted ? m_budget.UploadAllowance : MostUploadJobBytes);
             // A held frame queues no frame behind its own work, so its jobs are cut to nothing but their clients' most.
             // Background work fits what the jobs already queued ahead of the next frame leave of its allowance.
-            var fit = (budgeted ? m_budget.AllowanceOf(turn: m_turn) : SdfGpuWorkAllowance.Unbounded);
+            var fit = (budgeted ? m_budget.AllowanceOf(turn: m_turn) : (ExactDrive ? SdfGpuWorkAllowance.UnboundedExact : SdfGpuWorkAllowance.Unbounded));
 
             if (fit.Queued && !(fit.Seconds > 0.0)) {
                 m_deadlineHolds++;

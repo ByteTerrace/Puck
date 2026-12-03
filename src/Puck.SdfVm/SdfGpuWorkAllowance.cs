@@ -21,9 +21,14 @@ namespace Puck.SdfVm;
 /// it.</param>
 /// <param name="Queued">Whether the job must fit <see cref="Seconds"/>: other background work is queued ahead of it, or the
 /// frame is over its period, so a job past <see cref="Seconds"/> must wait rather than run.</param>
-public readonly record struct SdfGpuWorkAllowance(double Seconds, bool Queued) {
+/// <param name="Exact">Whether a client takes only once none of its own producers has work queued, running or unanswered,
+/// so that what a take holds never depends on when its answers happened to arrive: a measurement option of a held frame's
+/// drive (<see cref="SdfGpuWork.ExactDrive"/>), costing wall time.</param>
+public readonly record struct SdfGpuWorkAllowance(double Seconds, bool Queued, bool Exact = false) {
     /// <summary>Gets the allowance of a held frame's own work: no bound, since no frame is queued behind it.</summary>
     public static SdfGpuWorkAllowance Unbounded => new(Queued: false, Seconds: double.PositiveInfinity);
+    /// <summary>Gets the allowance of a held frame's own work taken exactly (<see cref="Exact"/>).</summary>
+    public static SdfGpuWorkAllowance UnboundedExact => new(Queued: false, Seconds: double.PositiveInfinity, Exact: true);
 
     /// <summary>Returns whether a job priced at <paramref name="seconds"/> may be taken: always with nothing queued, and
     /// otherwise when it fits <see cref="Seconds"/>.</summary>
