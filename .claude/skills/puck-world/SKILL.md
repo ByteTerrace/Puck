@@ -269,7 +269,14 @@ as the code changes is the agents' job, never the owner's (the owner's
 ruling): a session that finds its front answering an older protocol or
 build after a fresh Release build treats that as a defect in the follow
 path below, fixes it at its cause, and never asks the owner to approve an
-install by hand. A hook installs completed CLI builds through the
+install by hand. Only a Release build of `src/Puck.Cli` in the main checkout
+moves the machine's front; a build in a worktree leaves it on the old one,
+which is how a front came to answer an older lease protocol than the tree.
+So after the integration branch moves, the lead fast-forwards the main
+checkout and builds its CLI there, and confirms `puck_adapter` names the new
+version. Never activate an install by hand (`--prepare-install` into the main
+install root): the permission classifier refuses it, and building in the main
+checkout is the supported route. A hook installs completed CLI builds through the
 launcher's signed local development channel under `.claude/mcp-install`
 ([CI](../../../docs/development/ci.md)). A persistent front follows activated
 builds without reconnecting the client: on a new `puck-build-ready` stamp it
