@@ -53,8 +53,11 @@ internal static class WorldRigidContacts {
 /// <param name="NormalImpulseRaw">The accumulated normal impulse raw, at Q48.16.</param>
 /// <param name="FrictionImpulse">The accumulated friction impulse, world axes.</param>
 /// <param name="IdleSteps">The associations the slot has missed since it was last claimed.</param>
-public readonly record struct WorldRigidContactSlotImage(int Partner, int Slot, int SourceId, int FeatureId, FixedVector3 AnchorA,
-    FixedVector3 AnchorB, FixedVector3 Normal, long NormalImpulseRaw, FixedVector3 FrictionImpulse, int IdleSteps);
+[Puck.Networking.WireRecord]
+public readonly partial record struct WorldRigidContactSlotImage([Puck.Networking.WireSent] int Partner, [Puck.Networking.WireSent] int Slot,
+    [Puck.Networking.WireSent] int SourceId, [Puck.Networking.WireSent] int FeatureId, [Puck.Networking.WireSent] FixedVector3 AnchorA,
+    [Puck.Networking.WireSent] FixedVector3 AnchorB, [Puck.Networking.WireSent] FixedVector3 Normal, [Puck.Networking.WireSent] long NormalImpulseRaw,
+    [Puck.Networking.WireSent] FixedVector3 FrictionImpulse, [Puck.Networking.WireSent] int IdleSteps);
 public sealed partial class WorldBody {
     // The contacts this body owns, ascending by partner (the surface first): every surface contact, every contact with a
     // locomotion body, and every contact with a rigid body of higher index. Entries are reused once released.

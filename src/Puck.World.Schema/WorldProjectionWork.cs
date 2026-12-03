@@ -95,6 +95,19 @@ public sealed class WorldProjectionWork : WorkLedger<WorkCounterSet> {
     /// <summary>Gets the kind counting, in each session table relayed, the sessions withheld from the recipient's
     /// picture: disclosed otherwise than the stream, or observing another world, whose relay is not built.</summary>
     public static WorkKind SessionsWithheld { get; } = Registry.Declare(name: "world.projection.sessions-withheld", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting own-body continuations a stream sent whole: an owner's first on a stream
+    /// generation, or its first of a new body or occupant.</summary>
+    public static WorkKind OwnBodyWholes { get; } = Registry.Declare(name: "world.projection.own-body-wholes", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting the bytes of the own-body continuations sent whole.</summary>
+    public static WorkKind OwnBodyWholeBytes { get; } = Registry.Declare(name: "world.projection.own-body-whole-bytes", unit: "bytes", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting own-body continuations a stream sent as their difference from the one its
+    /// recipient held.</summary>
+    public static WorkKind OwnBodyDeltas { get; } = Registry.Declare(name: "world.projection.own-body-deltas", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting the bytes of the own-body continuations sent as differences.</summary>
+    public static WorkKind OwnBodyDeltaBytes { get; } = Registry.Declare(name: "world.projection.own-body-delta-bytes", unit: "bytes", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting the bytes those same continuations take whole, beside
+    /// <see cref="OwnBodyDeltaBytes"/>: what the differences saved.</summary>
+    public static WorkKind OwnBodyDeltaWholeBytes { get; } = Registry.Declare(name: "world.projection.own-body-delta-whole-bytes", unit: "bytes", workClass: WorkClass.Pacing);
     /// <summary>Gets the kind counting the session tables a client adopted from another authority's stream.</summary>
     public static WorkKind SessionTablesAdopted { get; } = Registry.Declare(name: "world.projection.session-tables-adopted", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Gets the kind counting replica documents sent as manifests (<see cref="WorldDocumentManifest"/>).</summary>

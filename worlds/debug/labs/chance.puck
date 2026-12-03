@@ -16,6 +16,8 @@
 //   3. Fraction display table (navy felt, [2.6, 0, -3]): `simplestFraction` and `simplestRatio` paired with exact
 //      `odds(...)` and `bagOdds(...)` channels, bound onto a live HUD display panel reading "1 in 6 (5 to 1)",
 //      "1 in 11 (10 to 1)", and "2 in 5 (3 to 2)".
+//
+// The `test` block at the end is its determinism proof: `puck test worlds/debug/labs/chance.puck --reproduce`.
 
 schema: "puck.world.definition.v1"
 basis: "stage"
@@ -97,6 +99,14 @@ state {
 
     // Table 3: Display fractions paired with exact `odds(...)` and `bagOdds(...)`.
     fractionDisplayTableState(prefix: "frac")
+
+    // What the live bag's odds read after the bag loses a card and gets it back.
+    table fracChange capacity(8) {
+      cutTotal = 0
+      cutAtLeast17 = 0
+      backTotal = 0
+      backAtLeast17 = 0
+    }
   }
 }
 
@@ -278,6 +288,31 @@ rule "chance-fractions-compute" {
   fracBag17.against = pairY(fBag) - pairX(fBag)
 }
 
+// The bag the third table reads loses its last card at tick 40 and gets it back at tick 60, and its odds are read again
+// four ticks after each change from the kept distribution.
+rule "chance-bag-cut" {
+  when $tick == 40
+  mode: Level
+  remove fracBag.f
+}
+rule "chance-bag-read-cut" {
+  when $tick == 44
+  mode: Level
+  fracChange.cutTotal = bagOdds(total, fracBag, 2)
+  fracChange.cutAtLeast17 = bagOdds(atLeast, fracBag, 2, 17)
+}
+rule "chance-bag-back" {
+  when $tick == 60
+  mode: Level
+  fracBag.f = 10
+}
+rule "chance-bag-read-back" {
+  when $tick == 64
+  mode: Level
+  fracChange.backTotal = bagOdds(total, fracBag, 2)
+  fracChange.backAtLeast17 = bagOdds(atLeast, fracBag, 2, 17)
+}
+
 // The fraction table's readout: the simplified odds, each over its exact count, and the loot table's longest dry runs,
 // one short line a row. A text row's glyph cell is half again its rect's height and each glyph advances about 0.6 of
 // it, so the rows step a cell apart and a line of up to 30 characters fits the panel's width.
@@ -340,5 +375,70 @@ render {
   farDistance: 200
   atmosphere {
     clearDayAir()
+  }
+}
+
+// Determinism of the draws and the kept readings: the rolling windows end where the scores put them, undo takes the
+// last five turns back to the readings they had and replay brings them to the end's again, the spread draws finish
+// and cover their grids, the fractions are the simplest ones, and the live bag's odds follow a removal and a re-add.
+// `puck test worlds/debug/labs/chance.puck --reproduce` replays the whole run twice and compares the states.
+test "the windows undo and replay exactly, the draws finish, and the bag's odds follow a removal and a re-add" {
+  when {
+    ticks 260
+  }
+  expect {
+    // Table 1: after 7 scores the window of 5 holds 19, 15, 21, 9 and 25, and after all 12 it holds 11, 14, 18, 7 and 22.
+    winTrace.bestAtMid == 25
+    winTrace.streakAtMid == 4
+    winTrace.sumAtMid == 89
+    winTrace.bestAtEnd == 22
+    winTrace.streakAtEnd == 2
+    winTrace.sumAtEnd == 72
+    winTrace.undoMatched == 1
+    winTrace.replayMatched == 1
+    winTrace.bestAfterUndo == winTrace.bestAtMid
+    winTrace.sumAfterReplay == winTrace.sumAtEnd
+    winRound == 12
+    winCtrl.phase == 3
+    // The burst window holds both pushes at tick 6, only the second at tick 12 and neither at tick 16.
+    winTrace.burstPeak == 75
+    winTrace.burstMid == 45
+    winTrace.burstExpired == 0
+    // Table 2: each loot stream finishes its 1,000 draws near the 10% rate, the 16 stratified spawn points cover the
+    // 4 by 4 grid once each, and the dealer's shuffled deck deals every suit in each quarter.
+    lootUniform.draws == 1000
+    lootUniform.done == 1
+    lootLd.draws == 1000
+    lootLd.done == 1
+    lootStrat.draws == 1000
+    lootStrat.done == 1
+    lootUniform.hits >= 70 and lootUniform.hits <= 130
+    lootLd.hits >= 90 and lootLd.hits <= 110
+    lootStrat.hits >= 90 and lootStrat.hits <= 110
+    lootSpawnStats.done == 1
+    lootSpawnStats.covered == 16
+    lootDealerStats.dealt == 16
+    lootDealerStats.balanced == 1
+    // Table 3: 3d6 reads 14 or more in 35 of 216 outcomes (1 in 6), a pair of tens in 120 of 1326 (1 in 11), and the
+    // six-card bag reaches 17 in 6 of 15 pairs (2 in 5).
+    frac3d6.exactNum == 35
+    frac3d6.exactDen == 216
+    frac3d6.num == 1
+    frac3d6.den == 6
+    frac3d6.against == 5
+    fracDeck20.exactNum == 120
+    fracDeck20.exactDen == 1326
+    fracDeck20.num == 1
+    fracDeck20.den == 11
+    fracDeck20.reducedNum == 20
+    fracDeck20.reducedDen == 221
+    fracBag17.num == 2
+    fracBag17.den == 5
+    fracBag17.against == 3
+    // Without its last 10 the bag has ten pairs and three reach 17; with it back, fifteen and six.
+    fracChange.cutTotal == 10
+    fracChange.cutAtLeast17 == 3
+    fracChange.backTotal == 15
+    fracChange.backAtLeast17 == 6
   }
 }

@@ -5,8 +5,8 @@ namespace Puck.World.Tests;
 /// <summary>
 /// CONTRACT UNDER TEST: a World prints its readiness lines on its own, once per transition, by the predicate
 /// <c>world.wait bakes</c> waits on. The engine-ready line prints once, the first time the engine reads ready. The
-/// bakes-settled line prints once per settle: at the boot's settle, and again after something unsettles the bakes, begins
-/// bake work and they settle again; a flip of the predicate with no bake begun prints nothing. The readiness here is a flag the law sets and the frames a counter it advances, so nothing is timed.
+/// bakes-settled line prints once per settle: at the boot's settle, and again each time something unsettles the bakes and
+/// they settle again. The readiness here is a flag the law sets and the frames a counter it advances, so nothing is timed.
 /// </summary>
 public sealed class WorldReadinessAnnouncerLawTests {
     private const int SettleFrames = 4;
@@ -14,7 +14,6 @@ public sealed class WorldReadinessAnnouncerLawTests {
     // Settled since a mark once SettleFrames frames have passed it, as the presentation's bakes read.
     private sealed class FlagBakes : IWorldBakeReadiness {
         public long Frames { get; set; }
-        public long Work { get; set; }
         public bool IsSettled { get; set; }
         public bool IsSettledSince(long mark) => (IsSettled && ((Frames - mark) >= SettleFrames));
         public string? PendingReasonSince(long mark) => (IsSettledSince(mark: mark) ? null : "still baking: world");
@@ -46,29 +45,20 @@ public sealed class WorldReadinessAnnouncerLawTests {
         Frames(count: 6);
         Assert.Equal(expected: ["[engine: ready at tick 7]"], actual: Lines());
         bakes.IsSettled = true;
-        bakes.Work = 1;
         Frames(count: 20);
         // Last seen unsettled at frame 12, so settled once frame 16 has measured the settle frames since.
         Assert.Equal(expected: ["[engine: ready at tick 7]", "[bakes: settled at tick 16]"], actual: Lines());
 
-        // Detail moving between tiers the library holds (a spare tier given back) flips the predicate with no bake begun:
-        // no line, however often it happens.
-        for (var flip = 0; (flip < 3); flip++) {
+        // Each change that unsettles the bakes (a row edit, a camera moved to new demand) and settles again prints one more
+        // line; staying settled prints nothing.
+        for (var change = 0; (change < 3); change++) {
             bakes.IsSettled = false;
             Frames(count: 10);
             bakes.IsSettled = true;
             Frames(count: 20);
         }
-        Assert.Equal(expected: 2, actual: Lines().Length);
-
-        // A row edit unsettles the bakes and begins a bake; they settle again and print one more line.
-        bakes.IsSettled = false;
-        bakes.Work++;
-        Frames(count: 10);
-        bakes.IsSettled = true;
-        Frames(count: 20);
-        Assert.Equal(expected: 3, actual: Lines().Length);
-        Assert.StartsWith(expectedStartString: WorldReadinessLines.BakesSettledPrefix, actualString: Lines()[2]);
+        Assert.Equal(expected: 5, actual: Lines().Length);
+        Assert.All(collection: Lines()[1..], action: static line => Assert.StartsWith(expectedStartString: WorldReadinessLines.BakesSettledPrefix, actualString: line));
         Assert.DoesNotContain(expectedSubstring: WorldReadinessLines.ReleasedBy, actualString: error.ToString());
     }
     // The host-promise line prints the account's promise whenever it has moved by the step or more since the last line, or

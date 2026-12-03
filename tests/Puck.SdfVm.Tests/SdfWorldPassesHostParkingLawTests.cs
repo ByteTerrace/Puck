@@ -17,8 +17,9 @@ namespace Puck.SdfVm.Tests;
 /// walk does when the frame displays it (<see cref="SdfWorldResidency.Want"/>), and no render ever runs, as for a view
 /// that stands on its last image. The invariant: a host residency nothing displays does not stay resident, whatever order
 /// its views arrived in; one the frame displays stays resident whether or not anything renders it, parks once nothing
-/// displays it, and wakes in the frame that displays it again; and a pass build waiting on its tables across a park gets
-/// the tables of the wake, never the parked ones.
+/// displays it, and wakes in the frame that displays it again; a pass build waiting on its tables across a park gets
+/// the tables of the wake, never the parked ones; and an instance whose world was released and that nothing asks for is
+/// forgotten, so the package's instances follow what the runtime runs.
 /// </summary>
 public sealed class SdfWorldPassesHostParkingLawTests {
     private const uint Extent = 32;
@@ -49,10 +50,17 @@ public sealed class SdfWorldPassesHostParkingLawTests {
         rig.Frames(count: PressedFrames);
         Assert.True(condition: rig.Host.IsParked, userMessage: rig.Host.DescribeParking());
 
+        // A host standing parked copies and dresses no frame: it keeps the one it published last.
+        var parked = rig.Host.Frame;
+
+        rig.Frames(count: 8);
+        Assert.Same(expected: parked, actual: rig.Host.Frame);
+
         rig.Displayed = true;
         rig.Frames(count: 1);
         Assert.False(condition: rig.Host.IsParked, userMessage: rig.Host.DescribeParking());
         Assert.NotNull(@object: rig.Host.Tables);
+        Assert.NotSame(expected: parked, actual: rig.Host.Frame);
     }
     [Fact]
     public async Task ABuildWaitingOnTheTablesAcrossAParkGetsTheWakesTables() {
@@ -74,6 +82,27 @@ public sealed class SdfWorldPassesHostParkingLawTests {
 
         Assert.Same(expected: rig.Host.Tables, actual: tables);
     }
+
+    [Fact]
+    public void AnInstanceWhoseWorldWasReleasedAndThatNothingAsksForIsForgotten() {
+        using var rig = new Rig(displayed: true);
+
+        rig.UntilTablesBuilt();
+        rig.Routed = rig.NewResidency(name: "routed");
+        for (var frame = 0; (frame < 4); frame++) {
+            rig.Frame(read: RoutedInstance);
+        }
+        Assert.NotNull(@object: rig.Passes.FindPicker(instance: RoutedInstance));
+
+        // The routed world departs: its residency is released and the runtime no longer names its instance.
+        rig.Routed.Dispose();
+        rig.Routed = null;
+        rig.Frames(count: 2);
+
+        Assert.Null(@object: rig.Passes.FindPicker(instance: RoutedInstance));
+    }
+
+    private const string RoutedInstance = "routed$a$camera$0";
 
     // Wants the host from inside its capture while the frame displays it, as the World's sight walk does.
     private sealed class DisplayingFrameSource(SdfFrame frame, Func<SdfWorldResidency?> host, Func<bool> displayed) : ISdfFrameSource {
@@ -134,9 +163,10 @@ public sealed class SdfWorldPassesHostParkingLawTests {
                 pipelines: SdfTestPipelines.Cache(),
                 width: Extent
             );
+            m_frame = frame;
             m_passes = new SdfWorldPasses(
                 host: Host,
-                resolve: _ => null
+                resolve: name => ((name == RoutedInstance) && (Routed is { } routed)) ? new SdfWorldView(Residency: routed, View: 0) : null
             );
             m_context = new FrameContext(
                 AccumulatorTicks: 0UL,
@@ -154,6 +184,23 @@ public sealed class SdfWorldPassesHostParkingLawTests {
 
         public SdfWorldResidency Host { get; }
         public bool Displayed { get; set; }
+        // The residency the routed instance resolves to, or none.
+        public SdfWorldResidency? Routed { get; set; }
+        public SdfWorldPasses Passes => m_passes;
+
+        private readonly SdfFrame m_frame;
+
+        // A residency of its own rendering the rig's frame, as a routed world's would.
+        public SdfWorldResidency NewResidency(string name) => new(
+            frameSource: new FixedFrameSource(frame: m_frame),
+            height: Extent,
+            kernels: SdfTestPipelines.Kernels(),
+            name: name,
+            pipelines: SdfTestPipelines.Cache(),
+            width: Extent
+        );
+        // A read of an instance this frame, between the frame's start and its reads' preparation.
+        public void Read(string instance) => m_passes.PrepareRead(context: in m_context, instance: instance);
 
         public void Dispose() {
             Host.Dispose();
@@ -161,9 +208,10 @@ public sealed class SdfWorldPassesHostParkingLawTests {
         }
         // One frame of a render graph that renders no view of the host: the frame's start (whose host capture is where
         // the sight wants it), its reads (none) and its renders (none).
-        public void Frame() {
+        public void Frame(string? read = null) {
             m_clock.Advance(by: VirtualClock.Frame);
             m_passes.BeginFrame(context: in m_context);
+            if (read is not null) { Read(instance: read); }
             m_passes.ReadsPrepared(context: in m_context, jobs: null);
             m_passes.RendersScheduled(context: in m_context, instances: [], jobs: null);
         }

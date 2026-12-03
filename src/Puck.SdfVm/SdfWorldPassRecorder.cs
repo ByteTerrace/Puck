@@ -224,7 +224,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
     // The image each screen index samples this frame, which a compute part's decision took, or zero.
     private readonly nint[] m_screenImages = new nint[SdfWorldTables.MaxScreenSurfaces];
 
-    public SdfWorldPassRecorder(RenderGraphPackageRecorderContext context, RenderGraphPackageGroups groups, SdfWorldPasses owner, SdfWorldView view) : base(owner: owner, instance: context.Instance, view: view) {
+    public SdfWorldPassRecorder(RenderGraphPackageRecorderContext context, RenderGraphPackageGroups groups, SdfWorldPasses owner, SdfWorldTables tables, SdfWorldView view) : base(owner: owner, instance: context.Instance, view: view) {
         m_context = context;
         m_shade = new SdfShadeSlots(slots: context.InFlightFrames);
         m_owner = owner;
@@ -243,7 +243,6 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         m_binned = SdfWorldPasses.ShadesInBins(context: context);
 
         var slots = context.InFlightFrames;
-        var tables = (view.Residency.Tables ?? throw new InvalidOperationException(message: $"Residency '{view.Residency.Name}' has no tables for pass '{context.Pass}'."));
 
         m_portTables = new SdfWorldTables?[slots];
         m_portShadows = new long[slots];
@@ -568,7 +567,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
             width: width
         );
         var temporal = m_owner.TemporalOf(
-            instance: m_context.Instance, view: m_view, width: recording.FrameWidth, height: recording.FrameHeight, debug: tables.PassValues.DebugMode, temporal: m_temporal, unread: recording.UnreadFrames, renderWidth: recording.RenderWidth, renderHeight: recording.RenderHeight
+            instance: m_context.Instance, tables: tables, view: m_view, width: recording.FrameWidth, height: recording.FrameHeight, debug: tables.PassValues.DebugMode, temporal: m_temporal, unread: recording.UnreadFrames, renderWidth: recording.RenderWidth, renderHeight: recording.RenderHeight
         );
 
         if (m_part == SdfWorldPackage.Parts.Views) {
@@ -727,7 +726,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                         ? m_owner.ShadePlanOf(instance: m_context.Instance, frame: residency.Frame!, width: recording.Width, height: recording.Height, tableLights: tables.Lights.Count, selectedLights: selectedLights)
                         : SdfShadeDispatch.For(previous: m_shadePlan, frame: residency.Frame!, view: Math.Min(val1: m_view.View, val2: (residency.Frame!.Views.Count - 1)), width: recording.Width, height: recording.Height,
                             tableLights: tables.Lights.Count, selectedLights: selectedLights, glass: false, tier: residency.ShadeTierOf(binned: false)));
-                    m_decided.Selection = m_shade.RecordSelection(plan: m_shadePlan, residency: residency, slot: recording.Slot);
+                    m_decided.Selection = m_shade.RecordSelection(plan: m_shadePlan, residency: residency, slot: recording.Slot, tables: tables);
                     break;
                 }
             case SdfWorldPackage.Parts.ViewsFilter: {

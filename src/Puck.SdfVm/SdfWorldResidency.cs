@@ -1424,6 +1424,9 @@ public sealed partial class SdfWorldResidency : IDisposable {
     }
 
     private bool m_programPending;
+    // Whether a capture skipped while the residency stood parked (Capture) carried a program change, which the capture
+    // that wakes it publishes.
+    private bool m_programChangedParked;
     // The pipeline the residency waits on while it holds its last packed frame (SdfWorldTables.FrameWaiting).
     private SdfPipelineWait? m_pipelineWaiting;
     // Whether the frame's preparation left the tables holding a frame the views can render.
@@ -1520,9 +1523,19 @@ public sealed partial class SdfWorldResidency : IDisposable {
             if (captured is null) {
                 return;
             }
+            // A residency still standing parked once its source has placed this frame's views (the host's, whose sight
+            // wants it from inside this capture) shows nothing of the frame: its copy, mesh demand and dress wait for the
+            // capture that wakes it, which carries a program change made meanwhile.
+            if (StandsParked) {
+                m_programChangedParked |= captured.ProgramChanged;
+                return;
+            }
             // The source's frame is borrowed until its next capture, which may write it again: the residency renders its
             // own copy.
-            frame = capture.CopyFrom(source: captured);
+            frame = ((m_programChangedParked && !captured.ProgramChanged)
+                ? capture.CopyFrom(content: (captured.Content with { ProgramChanged = true }), source: captured)
+                : capture.CopyFrom(source: captured));
+            m_programChangedParked = false;
             if (converging && (SourceWaiting is null)) {
                 // Freeze the authored frame, while derived meshes can still finish under the capture's hold. A frame the
                 // source says is incomplete is never frozen; a later one is.

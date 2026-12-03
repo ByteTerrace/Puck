@@ -24,12 +24,6 @@ public static class WorldWireLeaves {
         }
         return tier;
     }
-    /// <summary>Writes a live intent-source union, refusing an undeclared source before writing any bytes.</summary>
-    public static void WriteIntentSource(WireWriter writer, IntentSource source) {
-        if (!WorldWireCodec.TryWriteIntentSource(source: source, writer: writer)) {
-            throw new InvalidOperationException(message: $"intent source '{source}' is not defined");
-        }
-    }
     /// <summary>Writes the source authority and id that identify one crossing.</summary>
     public static void WriteTransferKey(WireWriter writer, WorldTransferKey key) {
         writer.WriteString(value: key.SourceAuthority);
@@ -98,6 +92,13 @@ public static class WorldWireLeaves {
         writer.WriteNullableString(value: trust.KeyHash);
         writer.WriteByte(value: ((trust.Admits is { } admits) ? checked((byte)(((byte)admits) + 1)) : (byte)0));
     }
+    /// <summary>Returns the bytes <see cref="WriteAdmissionTrust"/> writes for a provenance or its absence.</summary>
+    /// <param name="trust">The provenance, or <see langword="null"/>.</param>
+    /// <returns>The byte count.</returns>
+    public static int AdmissionTrustSize(WorldAdmissionTrustIdentity? trust) => ((trust is null)
+        ? 1
+        : (1 + 1 + WireRecordSupport.StringSize(value: trust.Domain) + WireRecordSupport.NullableStringSize(value: trust.Subject) +
+            WireRecordSupport.NullableStringSize(value: trust.Algorithm) + WireRecordSupport.NullableStringSize(value: trust.KeyHash) + 1));
     /// <summary>Reads the authentication provenance retained by an admission.</summary>
     public static WorldAdmissionTrustIdentity? ReadAdmissionTrust(ref WireReader reader) {
         if (!reader.ReadBoolean()) { return null; }
@@ -335,6 +336,22 @@ public static class WorldWireLeaves {
         writer.WriteInt32(value: address.Generation);
         writer.WriteBoolean(value: address.Titled);
     }
+    /// <summary>Returns the bytes <see cref="WriteEntityAddress"/> writes for an address.</summary>
+    /// <param name="address">The address.</param>
+    /// <returns>The byte count.</returns>
+    public static int EntityAddressSize(WorldEntityAddress address) => (WireRecordSupport.StringSize(value: address.Authority) + sizeof(int) + sizeof(int) + 1);
+    /// <summary>Returns the bytes <see cref="WriteMobility"/> writes for a mobility identity.</summary>
+    /// <param name="mobility">The mobility identity.</param>
+    /// <returns>The byte count.</returns>
+    public static int MobilitySize(WorldMobilityIdentity mobility) => (EntityAddressSize(address: mobility.Incarnation) + sizeof(ulong) + EntityAddressSize(address: mobility.DepartedFrom));
+    /// <summary>The fewest bytes <see cref="WriteMobility"/> writes: two addresses with empty authorities and the epoch.</summary>
+    public const int MobilityMinimumBytes = ((2 * (sizeof(ushort) + sizeof(int) + sizeof(int) + 1)) + sizeof(ulong));
+    /// <summary>Returns the bytes <see cref="WriteContinuum"/> writes: every continuum takes the same.</summary>
+    /// <param name="continuum">The continuum.</param>
+    /// <returns>The byte count.</returns>
+    public static int ContinuumSize(WorldContinuumTrajectory continuum) => ContinuumBytes;
+    /// <summary>The bytes <see cref="WriteContinuum"/> writes: the previous position, four ticks and the boundary count.</summary>
+    public const int ContinuumBytes = ((3 * sizeof(long)) + (4 * sizeof(ulong)) + 1);
     /// <summary>Writes a <see cref="WorldMobilityIdentity"/>. Kept <c>Action&lt;WireWriter, WorldMobilityIdentity&gt;</c>-shaped
     /// (no <see langword="in"/> parameter) so it keeps serving as a bare method-group argument to the checkpoint
     /// codec's generic <c>WriteOptional</c>/<c>WriteArray</c> helpers.</summary>

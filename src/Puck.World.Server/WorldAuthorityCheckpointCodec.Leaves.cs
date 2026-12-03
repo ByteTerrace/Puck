@@ -25,7 +25,7 @@ public static partial class WorldAuthorityCheckpointCodec {
         readItem: static (ref WireReader r) => r.ReadUInt64(),
         maximum: MaxCollectionCount
     );
-    internal static void WriteLongs(WireWriter writer, ReadOnlySpan<long> values) {
+    private static void WriteLongs(WireWriter writer, ReadOnlySpan<long> values) {
         writer.WriteArrayCount(count: values.Length);
         writer.WriteInt64s(values: values);
     }
@@ -158,6 +158,13 @@ public static partial class WorldAuthorityCheckpointCodec {
             )
         );
     }
+    internal static int AdmissionGrantSize(WorldAdmissionGrant grant) =>
+        (WorldWireCodec.CapabilitySize(capability: grant.Capability) +
+            1 + ((grant.Subject is { } subject) ? WorldWireCodec.SubjectSize(subject: subject) : 0) +
+            1 +
+            1 + (grant.Budget.HasValue ? sizeof(int) : 0) +
+            1 + (grant.EventBudget.HasValue ? sizeof(int) : 0) +
+            1 + (grant.KindMask.HasValue ? (2 * sizeof(ulong)) : 0));
     internal static WorldAdmissionGrant ReadAdmissionGrant(ref WireReader reader) {
         var capability = WorldWireCodec.ReadCapability(reader: ref reader);
         var subject = reader.ReadOptional(

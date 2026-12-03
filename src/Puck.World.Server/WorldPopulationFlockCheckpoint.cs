@@ -9,5 +9,7 @@ namespace Puck.World.Server;
 /// <param name="RemainingTicks">Engine ticks until the next perception update.</param>
 /// <param name="SampleOrdinal">Observer-local rotating sample position.</param>
 /// <param name="Target">Last bounded sensed-target observation; never a live target-pose reference.</param>
-public readonly record struct WorldPopulationFlockCheckpoint(bool Seeded, int Generation, FixedVector3 Desired,
-    ulong RemainingTicks, ulong SampleOrdinal, WorldFlockObservation? Target = null);
+[Puck.Networking.WireRecord]
+public readonly partial record struct WorldPopulationFlockCheckpoint([Puck.Networking.WireSent] bool Seeded, [Puck.Networking.WireSent] int Generation,
+    [Puck.Networking.WireSent] FixedVector3 Desired, [Puck.Networking.WireSent] ulong RemainingTicks, [Puck.Networking.WireSent] ulong SampleOrdinal,
+    [Puck.Networking.WireSent] WorldFlockObservation? Target = null);

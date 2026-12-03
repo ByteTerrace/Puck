@@ -1,10 +1,12 @@
 using System.Buffers;
+using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using Puck.Abstractions;
 using Puck.Abstractions.Counting;
 using Puck.Abstractions.Documents;
 using Puck.Assets;
+using Puck.Maths;
 
 namespace Puck.World;
 
@@ -39,6 +41,8 @@ public sealed partial class WorldDisclosureImages {
     /// <summary>Gets the kind counting the bytes serialized to identify disclosed definitions: a whole composition's
     /// document less its rows, and each row's cell-free declaration and storage.</summary>
     public static WorkKind DefinitionBytes { get; } = new(name: "world.disclosure.definition-bytes", unit: "bytes", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting digest bytes hashed into segments and the final disclosed definition identity.</summary>
+    public static WorkKind IdentityBytes { get; } = new(name: "world.disclosure.identity-bytes", unit: "bytes", workClass: WorkClass.Pacing);
     /// <summary>Gets the kind counting the rows whose versions a pass read to find the ones that changed: each window's
     /// start, and each audience's definition and frame check.</summary>
     public static WorkKind RowVisits { get; } = new(name: "world.disclosure.row-visits", unit: "count", workClass: WorkClass.Pacing);
@@ -54,19 +58,20 @@ public sealed partial class WorldDisclosureImages {
     /// <summary>Gets the kind counting placement projections composed for a view's door (<see cref="WorldRecipientView.Placements"/>);
     /// a reading whose inputs stand is answered from the table and counts nothing.</summary>
     public static WorkKind PlacementReadings { get; } = new(name: "world.disclosure.placement-readings", unit: "count", workClass: WorkClass.Pacing);
-    private static readonly WorkKind[] WorkKindOrder = [RowCompositions, RowBytes, RowSkips, IndexRebuilds, DefinitionCompositions, DefinitionBytes, RowVisits, RowImages, FullScans, HoldingRows, PlacementReadings];
+    private static readonly WorkKind[] WorkKindOrder = [RowCompositions, RowBytes, RowSkips, IndexRebuilds, DefinitionCompositions, DefinitionBytes, IdentityBytes, RowVisits, RowImages, FullScans, HoldingRows, PlacementReadings];
 
     // One audience's disclosed definition. Between whole compositions it changes only row by row: a keyed write changes
     // a row's cells, which its image carries, and every other write moves the arena's DisclosureRevision, after which a
     // changed row's skeleton (its declaration and storage, cells removed) is derived again. Everything else in the
     // document (the frame) moves with the source, the audience or a withheld row the placements read. A holding-only
-    // source change can keep the current projection. Identity digests the frame and every row's image and skeleton.
+    // source change can keep the current projection. Identity commits to the frame and the tree of disclosed images
+    // and skeletons. A withheld replica row still has a disclosed declaration and a redacted image.
     // FrameOf reads canonical bytes only when an identity is first asked for, so a console read of a section through
     // a seat's view composes rows and skeletons without serializing the frame. It keeps each row's digest and no
     // image: the document's cells are built when the document is asked for (Definition).
     private sealed class AudienceDefinition(WorldDefinition source, WorldDefinition composed, WorldDefinition frame,
         WorldStateDisclosure.DisclosedFields? fields, bool[] frameRows, WorldStateRow[] rows, ulong[] versions,
-        ulong[] dependencies, long revision, byte[] digests) {
+        ulong[] dependencies, long revision, SegmentedDigest<Sha256Digest> digests, WorkCounterSet work) {
         public WorldDefinition Source { get; private set; } = source;
         public WorldDefinition Composed { get; private set; } = composed;
         private WorldStateSection? FrameState { get; } = frame.StateRaw;
@@ -86,19 +91,26 @@ public sealed partial class WorldDisclosureImages {
         // to: a row that has not moved since then, and that depends on none that has, stands as recorded.
         public StateArena? Arena { get; set; }
         public long MovesRead { get; set; } = -1L;
-        public byte[] Digests { get; } = digests;
         private Sha256Digest m_identity;
         private bool m_identityStale = true;
-        // Identity and Frame read the frame slot, so only FrameOf, which fills it first, hands either out. The
-        // identity is a value: a stream takes it at every delivery, and a pin would cost a string each time.
+        // Only FrameOf completes a frame. The row count binds the shape of the ordered digest tree to the identity.
         public Sha256Digest Identity {
             get {
                 if (FrameDocument is not null) { throw new InvalidOperationException("The frame digest is taken before the identity is read."); }
-                if (m_identityStale) { m_identity = Sha256Digest.Compute(content: Digests); m_identityStale = false; }
+                if (m_identityStale) {
+                    Span<byte> content = stackalloc byte[sizeof(int) + (2 * Sha256Digest.SizeInBytes)];
+                    BinaryPrimitives.WriteInt32LittleEndian(content, Rows.Length);
+                    FrameDigest.CopyTo(content[sizeof(int)..]);
+                    digests.Root.CopyTo(content[(sizeof(int) + Sha256Digest.SizeInBytes)..]);
+                    work.Add(IdentityBytes, content.Length);
+                    m_identity = Sha256Digest.Compute(content);
+                    m_identityStale = false;
+                }
                 return m_identity;
             }
         }
-        // The frame slot is written once, by FillFrame: rows refresh only their own slots.
+        // FillFrame changes only the frame. Row changes invalidate the paths from their own digest slots.
+        public Sha256Digest FrameDigest { get; private set; }
         public ContentPin Frame { get; private set; }
         // The frame's digest less its placements section: two frames that agree here differ in their placements alone.
         public ContentPin Rest { get; private set; }
@@ -157,7 +169,7 @@ public sealed partial class WorldDisclosureImages {
             m_disclosedCells = previous.m_disclosedCells;
         }
         public WorldStateRow DisclosedRow(int row, IReadOnlyList<StateCell> cells) {
-            var skeleton = Sha256Digest.Of(digest: Digests.AsSpan(SkeletonSlot(row), SHA256.HashSizeInBytes));
+            var skeleton = digests[SkeletonSlot(row)];
 
             if (m_disclosedRows.Length != Rows.Length) {
                 m_disclosedRows = new WorldStateRow?[Rows.Length];
@@ -177,25 +189,25 @@ public sealed partial class WorldDisclosureImages {
             return built;
         }
 
-        public static int ImageSlot(int row) => (1 + (2 * row)) * SHA256.HashSizeInBytes;
-        public static int SkeletonSlot(int row) => (2 + (2 * row)) * SHA256.HashSizeInBytes;
-        public bool Holds(int slot, Sha256Digest digest) => (Sha256Digest.Of(digest: Digests.AsSpan(slot, SHA256.HashSizeInBytes)) == digest);
+        public static int ImageSlot(int row) => 2 * row;
+        public static int SkeletonSlot(int row) => ImageSlot(row) + 1;
+        public bool Holds(int slot, Sha256Digest digest) => digests[slot] == digest;
         public void Store(int slot, Sha256Digest digest) {
-            if (Holds(slot: slot, digest: digest)) { return; }
+            if (!digests.Set(slot, digest)) { return; }
             BeforeAppearanceIdentity = null;
-            digest.CopyTo(destination: Digests.AsSpan(slot, SHA256.HashSizeInBytes));
+            m_identityStale = true;
             Dirty = true;
         }
         public void FillFrame(ReadOnlySpan<byte> digest, ReadOnlySpan<byte> rest) {
-            digest.CopyTo(Digests.AsSpan(0, SHA256.HashSizeInBytes));
-            Frame = ContentPin.FromDigest(Digests.AsSpan(0, SHA256.HashSizeInBytes));
+            FrameDigest = Sha256Digest.Of(digest);
+            Frame = ContentPin.FromDigest(digest);
             Rest = ContentPin.FromDigest(rest);
             FrameDocument = null;
             m_identityStale = true;
         }
         public void Settle() {
             if (!Dirty) { return; }
-            m_identityStale = true; Disclosed = null; Dirty = false;
+            Disclosed = null; Dirty = false;
         }
     }
     private readonly WorkCounterSet m_work = new(name: SourceName, kinds: WorkKindOrder);
@@ -795,12 +807,12 @@ public sealed partial class WorldDisclosureImages {
         var versions = new ulong[count];
         var dependencies = new ulong[count];
         var structures = new ulong[count];
-        var digests = new byte[AudienceDefinition.ImageSlot(count)];
+        var digests = new SegmentedDigest<Sha256Digest>(leafCount: AudienceDefinition.ImageSlot(count), fold: FoldIdentitySegment, digestsPerRow: 2);
         for (var row = 0; row < count; row++) {
             versions[row] = arena.RowVersion(row);
             dependencies[row] = DependencyVersions(arena, row);
             structures[row] = arena.RowStructureVersion(row);
-            RowDigest(audience, row).CopyTo(digests.AsSpan(AudienceDefinition.ImageSlot(row), SHA256.HashSizeInBytes));
+            digests.Set(AudienceDefinition.ImageSlot(row), RowDigest(audience, row));
         }
         var fields = WorldStateDisclosure.DisclosedFields.For(source, arena, view.Recipient, view.Unrestricted);
         var disclosed = WorldStateDisclosure.DiscloseDocument(source, arena, view.Recipient, view.Unrestricted, fields);
@@ -813,19 +825,23 @@ public sealed partial class WorldDisclosureImages {
             throw new InvalidOperationException("A disclosed document differs from its source beyond its placements and state sections.");
         }
         for (var row = 0; row < count; row++) {
-            DigestOf(rows[row]).CopyTo(digests.AsSpan(AudienceDefinition.SkeletonSlot(row), SHA256.HashSizeInBytes));
+            digests.Set(AudienceDefinition.SkeletonSlot(row), Sha256Digest.Of(DigestOf(rows[row])));
         }
         var frameRows = rows.Select(row => disclosed.PlacementReads.Contains(row.Name.Value)).ToArray();
         DefinitionsComposed++;
         m_work.Count(DefinitionCompositions);
         var entry = new AudienceDefinition(source, composed, frame, fields, frameRows, rows, versions, dependencies,
-            arena.DisclosureRevision, digests) { Arena = arena, MovesRead = moves, Structures = structures };
+            arena.DisclosureRevision, digests, m_work) { Arena = arena, MovesRead = moves, Structures = structures };
 
         if (Settled(arena)) {
             entry.Inherit(previous: m_definitions.GetValueOrDefault(audience.Text));
             m_definitions[audience.Text] = entry;
         }
         return entry;
+    }
+    private Sha256Digest FoldIdentitySegment(ReadOnlySpan<Sha256Digest> children) {
+        m_work.Add(IdentityBytes, (long)children.Length * Sha256Digest.SizeInBytes);
+        return Sha256Digest.Fold(children);
     }
     private byte[] DigestOf(WorldStateRow skeleton) => Digest(CanonicalJsonDocument.SerializeCompact(skeleton, WorldJsonContext.Default.WorldStateRow));
 }
