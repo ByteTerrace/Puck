@@ -1,5 +1,6 @@
 import "../gallery/building/layout"
 import "../gallery/game-stations"
+import "../games/chess-types"
 // The debug world's game station: the gallery's board game room's first (gallery/layout.puck's galleryGameStations, a1),
 // holding its own chess, Klondike and FreeCell (game-stations.puck), with its deck: the faces, looks and kit every card
 // wears, and the station's 54 bodies (its cursor, 52 cards and held marker) that its patience games lay out
@@ -25,30 +26,4 @@ spawnPoints [
     yawDegrees: gameStationChairYaw(debugStations[0], "near")
   }
 ]
-
-state {
-  // The chess game's vocabularies (game-stations.puck's header).
-  enum PieceKind {
-    None
-    Pawn
-    Knight
-    Bishop
-    Rook
-    Queen
-    King
-  }
-
-  enum MoveKind {
-    Illegal
-    Quiet
-    Capture
-    EnPassant
-    Castle
-  }
-
-  enum TurnColor {
-    White
-    Black
-  }
-}
 

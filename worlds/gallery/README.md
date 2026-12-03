@@ -505,7 +505,8 @@ two puzzles on the play floor use the time field, the standard's personal abilit
 ([time-field.puck](../standard/time-field.puck)): T, or the pad's West with the
 left trigger held, casts a field round the body that stands where it was cast for
 twelve seconds and slows the local time of what it covers to a tenth. Its caster
-keeps normal time. [gallery/time-puzzles.puck](building/time-puzzles.puck) holds
+keeps normal time. Any player casts, one field at a time, and at most the
+standard's `timeFieldsStanding` fields stand at once. [gallery/time-puzzles.puck](building/time-puzzles.puck) holds
 both, in bay 4, which the toybox leaves clear on both galleries (layout.puck's
 `timeButtonBay`); the gallery booted alone has them too. Both are for a body at
 full size: at Alice's size a body slips through any net, and a station's screen
@@ -586,8 +587,9 @@ context button before the counter's outer corner (the returns tray) returns it,
 and leaving level 1 returns it too. `rentalLoan` (keyed by ordinal, 1 to 48)
 holds 0 for a device on the counter and N + 1 while body N holds it;
 `rentalDevice`, `rentalDeviceModel` and `rentalDeviceColour` name each device.
-No device on the counter runs a machine: each seat's body has a pool brick and
-a pool advanced brick (`rental-hgb-<body>`, `rental-agb-<body>`) whose
+No device on the counter runs a machine: each body a player holds (the
+standard's `playerBodies` for the world's players, seats and visitors) has a
+pool brick and a pool advanced brick (`rental-hgb-<body>`, `rental-agb-<body>`) whose
 `runsWhen` advances it only while that body holds a device of its model, so at
 most one handheld runs per player. `machine.state rental-hgb-0` reads
 `running`. Each pool machine has a screen (40 and up, two a body: its brick
@@ -1043,9 +1045,13 @@ needs, and three functions give the values a world's own choices read from it:
 facing the entrance, where the play wheel's Respawn returns),
 `galleryStandBodies(floors)` (the bodies the building stands on its own — lift cars
 and game stations — which a world adds to its players' in `bodies.capacity`) and
-`galleryVisitorControls(floors)` (what a visitor needs Control over to work what
-a local seat works). Every world-level choice stays with the world: its
-namespace, admission, body capacity, seats, sky and metadata. `gallery.puck`,
+`galleryVisitorControls(floors, seats, players)` (what a visitor needs Control
+over to work what a local seat works, its handhelds' screens included). The
+building lends each player's body a handheld, keyed by the standard's
+`playerBodies(players)`, so a world that admits visitors declares the standard's
+`visitorBodies(seats, players)` as its `bodies.arrivals.bodies`. Every
+world-level choice stays with the world: its namespace, admission, body
+capacity, seats, sky and metadata. `gallery.puck`,
 `gallery-shell.puck`, `gallery-half.puck` and `gallery-double.puck` each expand
 `galleryStand` with their own frame and floors over the gallery set's settings
 ([`set.puck`](set.puck)), and take the gallery's own world-level choices: its

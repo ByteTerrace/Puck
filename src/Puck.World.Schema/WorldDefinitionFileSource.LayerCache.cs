@@ -37,21 +37,21 @@ public static partial class WorldDefinitionFileSource {
     // The path index may be stale. Its layers are suitable as operands of the old merge, and a current slot can
     // reuse one only when it computes that same input and code key. Layer entries go through the compile store's
     // key and integrity checks before the index can supply them.
-    internal sealed record LayerIndex(string? BasisName, bool HasImports, (string Document, string? Alias, string Key)[] Imports, string? BasisKey, string OwnKey, Member[] Composed) {
+    internal sealed record LayerIndex(string? BasisName, bool HasImports, (WorldImport Import, string Key)[] Imports, string? BasisKey, string OwnKey, Member[] Composed) {
         public ComposedLayers? Load(IWorldCompositionStore store, byte[] ownBytes) {
             var own = ReadCachedLayer(store: store, key: OwnKey);
             var basis = ((BasisKey is null) ? null : ReadCachedLayer(store: store, key: BasisKey));
 
             if ((own is null) || ((BasisKey is not null) && (basis is null))) { return null; }
             var layers = new ComposedLayer[Imports.Length];
-            var entries = new (string Document, string? Alias)[Imports.Length];
+            var entries = new WorldImport[Imports.Length];
 
             for (var index = 0; index < layers.Length; index++) {
-                var (document, alias, key) = Imports[index];
+                var (import, key) = Imports[index];
 
                 if (ReadCachedLayer(store: store, key: key) is not { } layer) { return null; }
                 layers[index] = layer;
-                entries[index] = (document, alias);
+                entries[index] = import;
             }
             return new ComposedLayers(ownBytes, BasisName, HasImports, entries, basis, layers, own, Composed);
         }
@@ -63,10 +63,10 @@ public static partial class WorldDefinitionFileSource {
         var basisName = ReadOptional(reader);
         var basisKey = ((basisName is null) ? null : ReadKey(reader));
         var hasImports = reader.ReadBoolean();
-        var imports = new (string Document, string? Alias, string Key)[BinaryCacheEntry.ReadCount(reader)];
+        var imports = new (WorldImport Import, string Key)[BinaryCacheEntry.ReadCount(reader)];
 
         for (var index = 0; index < imports.Length; index++) {
-            imports[index] = (reader.ReadString(), ReadOptional(reader), ReadKey(reader));
+            imports[index] = (new WorldImport(reader.ReadString(), ReadOptional(reader), reader.ReadBoolean()), ReadKey(reader));
         }
         if (!hasImports && (imports.Length != 0)) { throw new InvalidDataException("A composition index has unlisted imports."); }
         return new LayerIndex(basisName, hasImports, imports, basisKey, ReadKey(reader), ReadMembers(reader, json));
@@ -82,10 +82,11 @@ public static partial class WorldDefinitionFileSource {
         writer.Write(layers.HasImports);
         writer.Write(layers.Imports.Count);
         for (var index = 0; index < layers.Imports.Count; index++) {
-            var (document, alias) = layers.Imports[index];
+            var (document, alias, defaults) = layers.Imports[index];
 
             writer.Write(document);
             WriteOptional(writer, alias);
+            writer.Write(defaults);
             writer.Write(layers.ImportLayers[index].Key!);
         }
         writer.Write(layers.Own.Key!);

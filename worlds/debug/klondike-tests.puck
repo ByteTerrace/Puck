@@ -10,34 +10,9 @@ basis: "stage"
 documentId: "klondike-tests"
 
 import "../gallery/game-stations"
+import "../games/chess-types"
 
 gameStationRoom(stations: [rootStation])
-
-state {
-  // The chess game's vocabularies (game-stations.puck's header).
-  enum PieceKind {
-    None
-    Pawn
-    Knight
-    Bishop
-    Rook
-    Queen
-    King
-  }
-
-  enum MoveKind {
-    Illegal
-    Quiet
-    Capture
-    EnPassant
-    Castle
-  }
-
-  enum TurnColor {
-    White
-    Black
-  }
-}
 
 
 // The deal: a card a tick gathers, shuffles, then deals the 28 cards of the tableau; the stock keeps 24.

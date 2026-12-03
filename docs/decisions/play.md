@@ -848,6 +848,13 @@ cast at a device holds its unlock for fifteen minutes and keeps its caster from
 spending it elsewhere; resistance eases a target's rate toward normal. "A machine
 the caster operates keeps normal time" is about the emulated machine, which no
 field slows yet: a device's unlock is the room's timer and slows with the room.
+Every player casts, a visitor as a seat does, one field at a time, into a world's
+fixed number of field slots (`timeFields`' `fields`): a field's rules unroll over
+the slots, so their work follows the fields that may stand and never the
+players a world admits, and a cast while every slot stands casts nothing.
+Keying the fields by caster was weighed and refused: it unrolls every rule over
+every player's body and meets the rule compiler's expression and local
+ceilings at a few dozen players.
 
 ## Decided here
 

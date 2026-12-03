@@ -194,9 +194,11 @@ advances. A cell computed from data that may hold whole numbers alone (a templat
 an empty list still decides the row, which then holds no cell. A declaration does not spell `: Int` or another
 kind; such an annotation is refused with PUCK107. The
 word after `:` names an enum instead: `slot left: Element = Air` is an `Int` row whose cells are `Element`'s members,
-and every enum a world document declares reaches its `state.enums`. A document with a `basis` reads the enums its
-basis's composed document declares, so a child writes `slot left: Element = Air` with an enum only its basis
-declares. A row or a record field naming an enum the composed world's `state.enums` does not hold is PUCK119, drawn
+and every enum a world document declares reaches its `state.enums`. A document reads the enums carried by its
+composed basis and document imports before it lowers its own declarations and rules. Put shared enums in a
+document fragment and import it wherever its types and members are used. For example, an importer of a fragment that
+declares `Element` can write `slot left: Element = Element.Air`. The fragment supplies the runtime definition in
+`state.enums`. A row or a record field naming an enum the composed world's `state.enums` does not hold is PUCK119, drawn
 once by the validation of the composed world at the line that names it, and `table cards: Card` naming a record is
 PUCK107, since a table of records is a `pool`. Every refusal the validation of a composed world draws lands on the
 source's own line: the validator's path indexes the composed document, where a basis's or an import's rows come
@@ -881,6 +883,31 @@ The words that differ are the ones only one side has:
 A name bound to a value (a template parameter, a `let`, a loop variable) hides a `function` of the same name in its
 scope, as the innermost binding of a name wins everywhere else in the language; calling it is refused with the two
 names (PUCK041 in a value, PUCK126 in a shade program).
+
+## Composing document imports
+
+A world can import several document fragments. Their objects combine member by
+member, and lists with row identities combine by row. If two imports at the
+same precedence disagree, PUCK035 names the path and both imports. Set the
+disputed member in the importing document to choose its value there.
+
+Use `defaults` on an import to supply values that ordinary imports can refine.
+
+```puck
+import "studio" defaults
+import "daylight"
+```
+
+If both fragments supply fog density, the density comes from `daylight`.
+Settings that only `studio` supplies remain available. Moving either line
+leaves this precedence intact. Within a tier, list order still determines the
+order of rows each import adds. A `defaults` suffix applies to a document
+import, including an aliased one. Library imports bring in declarations.
+
+A document composes its basis first, then its defaults imports, then its
+ordinary imports, then its own body. Each tier refines the layer below it
+using the same rules as a document refining its basis. The importing document
+can settle a disagreement within either tier by writing the disputed value.
 
 ## A section written twice composes
 

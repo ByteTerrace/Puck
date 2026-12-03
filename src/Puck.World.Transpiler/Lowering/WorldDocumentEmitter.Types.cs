@@ -8,9 +8,8 @@ using Puck.Transpiler.Lowering;
 namespace Puck.World.Transpiler.Lowering;
 
 public static partial class WorldDocumentEmitter {
-    // An inherited enum is one the document's basis declares: its members read as they read in the basis, and the
-    // composed document, not this one, carries it into `state.enums`.
-    internal sealed record EnumDefinition(string Name, IReadOnlyList<string> Members, bool Inherited = false);
+    // An inherited enum comes from the basis or an import. That layer supplies its runtime definition.
+    internal sealed record EnumDefinition(string Name, IReadOnlyList<string> Members, bool Inherited = false, ImportNode? Import = null);
     internal sealed record RecordFieldDefinition(string Name, string TypeName, IReadOnlyList<StateModifierNode> Modifiers, ExpressionNode? Default, SourceSpan Span);
     internal sealed record RecordDefinition(string Name, IReadOnlyList<RecordFieldDefinition> Fields);
 
@@ -29,7 +28,6 @@ public static partial class WorldDocumentEmitter {
     internal static Dictionary<string, string> GetOrCreateRecordPools(DocumentScope scope) =>
         GetOrCreateScopeDictionary<string>(key: "WorldRecordPools", scope: scope);
     internal static void IndexTypesAndDerivedState(IEnumerable<StatementNode> statements, DocumentScope scope) {
-        var enums = GetOrCreateEnums(scope: scope);
         var records = GetOrCreateRecords(scope: scope);
         var derived = GetOrCreateDerivedState(scope: scope);
         var recordPools = GetOrCreateRecordPools(scope: scope);
@@ -84,8 +82,8 @@ public static partial class WorldDocumentEmitter {
     }
 
     // Binds an enum's members: each qualified member, and each bare member no other name in the scope spells.
-    private static void RegisterEnum(EnumDeclarationNode enumNode, DocumentScope scope, bool inherited) {
-        GetOrCreateEnums(scope: scope)[enumNode.Name] = new EnumDefinition(Name: enumNode.Name, Members: [.. enumNode.Members.Select(selector: static member => member.Name)], Inherited: inherited);
+    private static void RegisterEnum(EnumDeclarationNode enumNode, DocumentScope scope, bool inherited, ImportNode? import = null) {
+        GetOrCreateEnums(scope: scope)[enumNode.Name] = new EnumDefinition(Name: enumNode.Name, Members: [.. enumNode.Members.Select(selector: static member => member.Name)], Inherited: inherited, Import: import);
         for (var i = 0; (i < enumNode.Members.Count); i++) {
             var member = enumNode.Members[i].Name;
 
@@ -96,9 +94,10 @@ public static partial class WorldDocumentEmitter {
             // every bare read of it is refused rather than one enum's winning.
             if (scope.Constants.TryGetValue(key: member, value: out var existing)) {
                 if (!EnumMemberConstants.TryGetValue(key: existing, value: out var owner)) {
+                    var origin = !inherited ? string.Empty : (import is null ? " (declared by the basis)" : $" (imported from '{import.Path}')");
                     scope.Diagnostics.ReportError(
                         code: PuckDiagnosticCodes.EnumMemberShadowsConstant,
-                        message: $"enum '{enumNode.Name}'{(inherited ? " (declared by the basis)" : string.Empty)} member '{member}' is spelled like a let or module parameter in the same scope, and a bare member reads as its ordinal; rename one, or read the member as '{enumNode.Name}.{member}'",
+                        message: $"enum '{enumNode.Name}'{origin} member '{member}' is spelled like a let or module parameter in the same scope, and a bare member reads as its ordinal; rename one, or read the member as '{enumNode.Name}.{member}'",
                         span: enumNode.Members[i].Span
                     );
 
@@ -125,10 +124,8 @@ public static partial class WorldDocumentEmitter {
         }
     }
 
-    // Binds the enums a document's basis declares before the document's own declarations, so a member the document
-    // writes reads as the basis reads it (`slot left: Element = Air`). An enum the document declares itself is its
-    // own, and a basis member spelled like one of the document's names is refused at the `basis` line, the only
-    // place in this source the member comes from.
+    // Binds enums inherited through document composition before local enum declarations.
+    // An enum declared here supplies the vocabulary used by this body.
     internal static void IndexInheritedEnums(IReadOnlyList<EnumDefinition> enums, DocumentNode document, DocumentScope scope) {
         if (enums.Count == 0) {
             return;
@@ -138,15 +135,12 @@ public static partial class WorldDocumentEmitter {
 
         CollectEnumNames(declared: declared, statements: document.Statements);
 
-        var span = ((document.BasisSpan.Length > 0)
-            ? document.BasisSpan
-            : (document.Statements.OfType<ImportNode>().FirstOrDefault()?.Span ?? document.Span));
-
         foreach (var inherited in enums) {
             if (declared.Contains(item: inherited.Name)) {
                 continue;
             }
 
+            var span = inherited.Import?.Span ?? document.BasisSpan;
             RegisterEnum(
                 enumNode: new EnumDeclarationNode(
                     Column: span.Column,
@@ -156,6 +150,7 @@ public static partial class WorldDocumentEmitter {
                     Name: inherited.Name,
                     Offset: span.Offset
                 ),
+                import: inherited.Import,
                 inherited: true,
                 scope: scope
             );

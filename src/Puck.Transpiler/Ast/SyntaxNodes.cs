@@ -156,6 +156,8 @@ public sealed partial record ImportNode(
     /// <summary>Gets the specific declarations selected by <c>import "lib" { a, b }</c>, or empty when all exported
     /// declarations of the library are imported.</summary>
     public IReadOnlyList<string> Names { get; init; } = [];
+    /// <summary>Gets whether this document import supplies defaults for ordinary imports.</summary>
+    public bool Defaults { get; init; }
     /// <summary>Gets whether the import spells a file (<c>"skies.puck"</c>, <c>"theme.world.json"</c>) rather than
     /// the name it carries. An import has one spelling, the name, so a file spelling is refused by name
     /// (<see cref="Diagnostics.PuckDiagnosticCodes.ImportNamesFile"/>) and resolves nothing.</summary>

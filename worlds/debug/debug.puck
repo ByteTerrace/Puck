@@ -1,6 +1,6 @@
 // The debug world: a second author's world composing the gallery package's modules (`../gallery/building/root.puck`'s
-// `galleryStand`) and the standard package on its own terms, standing alone on the gallery set (`../gallery/set.puck`).
-// It never bases on the official world or the gallery's own roots and reads no world-level value from either.
+// `galleryStand`) and the standard package on its own terms, importing the gallery set's defaults (`../gallery/set.puck`).
+// It never bases on another world and reads no world-level value from the official world or the gallery's roots.
 //
 // How it differs from the official world (`../official/official.puck`):
 //
@@ -25,9 +25,9 @@
 // Boot it with `--world worlds/debug`.
 
 schema: "puck.world.definition.v1"
-basis: "../gallery/set"
 documentId: "debug"
 
+import "../gallery/set" defaults
 import "../standard/noclip"
 import "../gallery/player"
 import "still-noon"
@@ -42,6 +42,7 @@ import "../standard/free-camera"
 import "../gallery/building/layout"
 import "../gallery/building/look"
 import "../gallery/building/root"
+import "../games/chess-types"
 import "../gallery/painting-room"
 import "../gallery/route"
 import "labs/lab-kit"
@@ -86,19 +87,26 @@ spawnPoints [galleryForecourtSpawn(galleryFrame)]
 
 // Body capacity summed strictly from this world's own choices and module exports: local seats, networked visitors,
 // per-seat free-camera bodies, and every body the gallery modules stand on their own (lifts + level-2 game stations).
+// Visitors arrive in the standard visitor body pool right after the local seats (`visitorBodies`).
 bodies {
   capacity: (debugPlayers + debugFreeCameraBodies + galleryStandBodies(debugFloors))
   localSeats: debugSeats
   networkPlayers: debugVisitors
+  arrivals {
+    bodies: visitorBodies(debugSeats, debugPlayers)
+  }
   reconnectGraceSeconds: 5
   seatSpawns [forecourt]
 }
 
+// Every player's hand torch.
+flashlight(bodies: playerBodies(debugPlayers))
+
 // Sessions observe the whole world at the replica tier; visitors receive the standard visitor row with Control over
-// every interactive surface the gallery's enabled floors stand.
+// every interactive surface the gallery's enabled floors stand (including each visitor's handheld rentals).
 admission [
   sessionAdmissionRow(domain: "*")
-  visitorAdmissionRow(domain: "*", controls: galleryVisitorControls(debugFloors))
+  visitorAdmissionRow(domain: "*", controls: galleryVisitorControls(debugFloors, debugSeats, debugPlayers))
 ]
 
 // Inspection views: nested portal depth ready for level-3 lab portals, and viewport patrol samples for `world.patrol`.
@@ -191,30 +199,4 @@ keyLights {
   rows [
     { id: "terminal-reach", bound ["interact"], color: keyReachColor, lit: "state.terminalNear.$body" }
   ]
-}
-
-// The board game room's chess vocabularies (../gallery/game-stations.puck's header), which the stations' rules fold.
-state {
-  enum PieceKind {
-    None
-    Pawn
-    Knight
-    Bishop
-    Rook
-    Queen
-    King
-  }
-
-  enum MoveKind {
-    Illegal
-    Quiet
-    Capture
-    EnPassant
-    Castle
-  }
-
-  enum TurnColor {
-    White
-    Black
-  }
 }

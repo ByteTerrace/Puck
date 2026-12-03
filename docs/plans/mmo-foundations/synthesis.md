@@ -87,7 +87,7 @@ the memo:
    adoption asks `HomeIdentity`, which answers only for a non-peer arrival, and
    every reservation decoded from the federation wire is a peer admission
    ([puck-today, section 2](puck-today.md#2-write-back-and-the-travelling-projection)).
-   Reopened **[opened]** (`src/Puck.World.Server/WorldTransferEscrow.cs:1712-1713`):
+   Reopened **[opened]** (`src/Puck.World.Server/WorldTransferEscrow.cs:1745-1746`):
 
    ```csharp
    private WorldIdentity? HomeIdentity(WorldCrossingArrival arrival, int index, string id) => ((
@@ -288,14 +288,14 @@ node, [custody, MMO transfer](custody.md#mmo-transfer-and-failure-evidence))
 **What exists.** Title, hops, epochs, leases, tombstones and the custody
 reducer for companions, steps 1 to 5 of the protocol; steps 6 and 7 have
 record kinds the codec decodes and nothing mints **[opened]**
-(`src/Puck.World.Server/WorldCrossingRecord.cs:127`, `:136`):
+(`src/Puck.World.Server/WorldCrossingRecord.cs:196`, `:207`):
 
 ```csharp
-    public sealed record Recall(WorldEntityAddress Incarnation, ulong Epoch) : WorldCrossingRecord;
+    public sealed partial record Recall([WireSent] WorldEntityAddress Incarnation, [WireSent] ulong Epoch) : WorldCrossingRecord;
 ```
 
 ```csharp
-    public sealed record Release(WorldEntityAddress Incarnation) : WorldCrossingRecord;
+    public sealed partial record Release([WireSent] WorldEntityAddress Incarnation) : WorldCrossingRecord;
 ```
 
 The durable crossing log exists on the silo alone **[opened]**

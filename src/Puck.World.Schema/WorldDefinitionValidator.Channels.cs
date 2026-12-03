@@ -898,6 +898,8 @@ public static partial class WorldDefinitionValidator {
 
         if (!ceilingFinite) {
             errors.Add(item: $"inputHold.ceilingSeconds {settings.CeilingSeconds} must be a finite number.");
+        } else if (settings.CeilingSeconds > WorldInputHoldSettings.MaxCeilingSeconds) {
+            errors.Add(item: $"inputHold.ceilingSeconds {settings.CeilingSeconds} exceeds the longest hold, {WorldInputHoldSettings.MaxCeilingSeconds} second(s); a longer delay makes the held participant's play unresponsive.");
         } else if (!FitsCompiledRange(
             seconds: settings.CeilingSeconds,
             ratePerSecond: ratePerSecond
