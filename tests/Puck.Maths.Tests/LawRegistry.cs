@@ -873,6 +873,7 @@ internal static partial class LawRegistry {
         .. BooleanSatisfiabilityCases(),
         .. WindowedWordCases(),
         .. SlidingAggregateCases(),
+        ClaimCase(claim: RadixSortClaims.StableMaskedOrder, id: "radix-sort.stable-masked-order"),
         .. RationalPolynomialCases(),
         .. SharedKernelCases(),
     ];

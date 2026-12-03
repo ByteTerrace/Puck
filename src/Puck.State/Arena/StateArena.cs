@@ -695,15 +695,6 @@ public sealed partial class StateArena {
         }
 
         m_reindexCount = 0;
-        if (m_keys.Count != m_keyMarks[(m_journal.Scopes - 1)]) {
-            // Topology and ring addresses may have been cached without a membership journal entry. Drop those
-            // derived caches before an abandoned key ordinal can be reused for another name.
-            for (var row = 0; (row < m_layout.RowCount); row++) {
-                if (m_layout[row].Shape is (RowShape.Lattice or RowShape.Ring)) {
-                    m_slotOfKey[row].Clear();
-                }
-            }
-        }
         m_keys.Rewind(count: m_keyMarks[(m_journal.Scopes - 1)]);
         m_journal.RewindScope(mark: mark);
     }
