@@ -1,0 +1,25 @@
+[
+  {
+    "Id": "radix-sort.stable-masked-order",
+    "Tier": "Default",
+    "Members": [
+      { "Type": "Puck.Maths.RadixSort", "Name": "Buckets" },
+      { "Type": "Puck.Maths.RadixSort", "Name": "DigitBits" },
+      { "Type": "Puck.Maths.RadixSort", "Name": "Digits" },
+      { "Type": "Puck.Maths.RadixSort", "Name": "MaxDigits" },
+      { "Type": "Puck.Maths.RadixSort", "Name": "Sort" },
+      { "Type": "Puck.Maths.RadixSort", "Name": "Work" }
+    ],
+    "Legs": [
+      {
+        "Kind": "Classical",
+        "Flavor": "None",
+        "Subject": "Every compared width from zero through 64 bits, empty and singleton inputs, seeded full words with repeated compared keys, keys that all compare equal, and keys with the highest compared bit set. Sort each input alone and in concurrent calls with distinct scratch contents, and check the work bound through the largest possible span length.",
+        "Against": "Array.Sort on pairs of the original word and its input index, ordered by the masked word then by the original index. Compare the entire unmasked word and payload at every output position.",
+        "Shared": "",
+        "Citation": "",
+        "Absolute": ""
+      }
+    ]
+  }
+]

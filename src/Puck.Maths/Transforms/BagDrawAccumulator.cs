@@ -214,7 +214,7 @@ public sealed class BagDrawAccumulator {
         var skip = (int)(DrawCount * (least - Minimum));
 
         return GeneratingFunction.FromTrimmedSpan(
-            offset: (DrawCount * least),
+            offset: ((Int128)DrawCount * least),
             values: m_table.AsSpan(start: ((DrawCount * m_width) + skip), length: (m_width - skip))
         );
     }
