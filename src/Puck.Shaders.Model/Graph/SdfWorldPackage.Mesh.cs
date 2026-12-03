@@ -73,6 +73,10 @@ public static partial class SdfWorldPackage {
     /// <summary>The irradiance volume, a World-group table of uints: per probe slot its cell key and its sky
     /// visibility and radiance ambient cubes as halves (<c>SdfMeshIrradiance</c> in <c>Puck.SdfVm</c>).</summary>
     public const string MeshIrradiance = "sdfMeshIrradiance";
+    /// <summary>The irradiance volume's occluded-light masks, a World-group table of uints: each level's compact table of
+    /// the lights its probes trace, the table's reverse map, and per probe slot a bit for each light of the table it found
+    /// occluded (<c>SdfMeshProbeLightMasks</c> in <c>Puck.SdfVm.Model</c>).</summary>
+    public const string MeshIrradianceLights = "sdfMeshIrradianceLights";
     /// <summary>The pass-block array holding each irradiance level's probe spacing along each axis in metres in xyz,
     /// finest first, zero for a level not yet published (<c>float4</c> a level).</summary>
     public const string MeshIrradianceSpacings = "meshIrradianceSpacings";

@@ -64,6 +64,32 @@ public sealed partial class SdfWorldTables {
         unbinding.Revision = m_bindingRevision;
     }
 
+    // The occluded-light masks the World sets bind (SdfMeshProbeLightMasks), or null for the dummy buffer: the probe
+    // service's mask buffer, bound once a commit that keyed it completed.
+    private IGpuBuffer? m_meshIrradianceLights;
+
+    // Called on the recording thread by the probe service once a job that keyed `lights` completed: binds it, and retires
+    // the masks bound before until the upload carrying the new binding has reached the queue, so every view that bound
+    // them was submitted first. Until that upload no background job is taken (BindsBackgroundWork), and the service
+    // writes every commit into the masks bound before as well (sdfProbeTrailingLightsRW), so a view whose set was
+    // written before this call reads masks that match the records it reads.
+    internal void BindMeshIrradianceLights(IGpuBuffer lights) {
+        if (ReferenceEquals(objA: m_meshIrradianceLights, objB: lights)) { return; }
+
+        var replaced = m_meshIrradianceLights;
+
+        m_meshIrradianceLights = lights;
+        m_bindingRevision++;
+        if (replaced is null) { return; }
+
+        var revision = m_bindingRevision;
+
+        m_retired.Hold(item: replaced, pendingUse: () => (m_uploadedBindingRevision < revision));
+    }
+    // Called on the recording thread by the probe service: retires a mask buffer no World set binds, behind the jobs
+    // submitted before it.
+    internal void RetireMeshIrradianceLights(IGpuBuffer replaced) => m_retired.Hold(item: replaced);
+
     // A bound table its probe service retired: held until the upload that carries its unbinding (Revision, set by
     // SettleMeshIrradiance) has reached the queue.
     private sealed class UnboundTable(IGpuBuffer buffer) {

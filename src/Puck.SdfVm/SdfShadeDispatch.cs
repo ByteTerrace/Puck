@@ -260,9 +260,7 @@ public sealed class SdfShadeDispatch {
     // preserving the views filter's local lanes, apron and barrier even across a partial group row.
     internal void Record(in RenderGraphPackageRecording recording, IGpuComputePipeline pipeline) {
         foreach (var job in m_jobs) {
-            recording.Recorder.PushIndex(bindPoint: GpuBindPoint.Compute, commandBufferHandle: recording.CommandBuffer, index: job.FirstGroup,
-                pipelineLayoutHandle: pipeline.LayoutHandle, stageFlags: GpuShaderStage.Compute);
-            recording.Recorder.Dispatch(commandBufferHandle: recording.CommandBuffer, groupCountX: job.Groups, groupCountY: 1, groupCountZ: 1);
+            recording.Recorder.DispatchStep(commandBufferHandle: recording.CommandBuffer, pipelineLayoutHandle: pipeline.LayoutHandle, index: job.FirstGroup, groupCountX: job.Groups);
         }
     }
     /// <summary>Gets the most groups one job of an unsplit plan dispatches, which every job but the last does; zero for a
