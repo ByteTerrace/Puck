@@ -309,7 +309,7 @@ puck docs build [--output <directory>] [--site <path>]
 puck bundle create <directory> <commit>
 puck bundle verify <directory> <commit>
 puck world prepare <primary-world> --output <directory>
-puck world player <package> --output <directory> [--extension <project>...] [--sign-in <file>] [--backend directx vulkan] [--target [profile@]WIDTHxHEIGHT...] [--no-bake] [--bake-seconds <seconds>] [--channel-url <url> [--channel-name <name>]]
+puck world player <package|entry> --output <directory> [--extension <project>...] [--sign-in <file>] [--backend directx vulkan] [--target [profile@]WIDTHxHEIGHT...] [--no-bake] [--worlds-only] [--bake-seconds <seconds>] [--channel-url <url> [--channel-name <name>]]
 puck world host build <package> --output <directory> [--extension <project>...] [--tls-front]
 puck world host fetch <signed tree> --to <install root> [--source <url|directory>]
 puck world host install | serve --silo <file> [--mcp <file>] [--extensions-dir <directory>] | tls --machine <file> | guard <request> | probe | request <method> <path> [--timeout <seconds>]
@@ -384,8 +384,20 @@ selects it. A player of the build then joins with
 `--connect <host:port> --authentication-config-file world-authentication.json`. The verb then builds `Puck.World` in Release
 with SPIR-V under the build lease and publishes it self-contained for this
 machine's runtime; publishes the stub and the installer (`Puck.Launcher.Setup`)
-self-contained, one file each, into `launcher/`; compiles the package's parent directory into `worlds/` as
-`compile --tree` does; and exports the package's specialized shading kernels into
+self-contained, one file each, into `launcher/`; and ships only the packages the entry
+reads. The argument is a package folder (its manifest names the entry) or a `.puck`
+source or `.world.json` document inside one. The verb composes the entry's worlds
+and records every file the composition reads through the compile door
+(`CompileInputs`: each import, basis, neighbour, library and asset); the package
+owning a file is the nearest `manifest.json` at or above it
+(`WorldPackageManifest.TryFindRoot`). It compiles the world sources among those
+files into `worlds/` and copies every other file of those packages beside them
+(`compile --tree --copy`), whole, since a document names files (cartridge
+folders, fonts, tunes) that no compile reads; a package no read lies in is never
+compiled, copied or validated, and `player.json` lists the shipped ones under
+`packages`. A file the composition reads that lies in no package ships as itself.
+`--worlds-only` stops after `worlds/`, with no engine publish, cache or boot, and
+leaves the folder marked incomplete. The verb also exports the composed worlds' specialized shading kernels into
 `derived/` as `world prepare` does, prewarms the AGB BIOS and Rust addon guests
 those worlds reference there (so a world that references them needs the toolchains
 above), and prepares every file a machine of the
@@ -4672,7 +4684,7 @@ sources are formatted by [`puck format`](#puck-formatthe-one-formatter), the one
 formatter for every source kind.
 
 ```text
-puck compile [<source.puck|document.world.json>...] [--output <out.json-or-directory>] [--tree <root> [--written <report>] [--check]] [--validate [--budget <lines>]] [--measure] [--strict] [--update-assets]
+puck compile [<source.puck|document.world.json>...] [--output <out.json-or-directory>] [--tree <root> [--copy <path>...] [--written <report>] [--check]] [--validate [--budget <lines>]] [--measure] [--strict] [--update-assets]
 puck decompile <source.json> [--output <out.puck>] [--overwrite] [--embeddings <file.embeddings.json>]
 puck embed lock <path> [--check] [--provider <installed-type>] [--settings <json-file>] [--batch-size <n>]
 puck embed probe <path> <text> [--space <name>] [--top <n>] [--provider <installed-type>] [--settings <json-file>]
@@ -4746,7 +4758,11 @@ file name, so a caller reads the report rather than deriving it from the
 sources' names. A release publish runs the tree form over the worlds directory
 (`puck compile --tree worlds --output <publish>/worlds`), so a package and the
 packages it imports by relative path (the debug world's `../standard/…`) keep
-their authored layout.
+their authored layout. `--copy <path>` (repeatable) replaces "every other file of
+the tree" with the files under the folders and the files it names, and checks
+document names for collisions only in those folders: a build that ships the packages one
+world reads (`puck world player`) names exactly those packages, and with no source
+paths the sources are the tree sources among those files.
 `--check` compiles the tree into a scratch directory and compares it with
 `--output` instead of writing there. It exits 1 naming each file a fresh run
 writes that the output lacks or holds with other bytes, and each document,
