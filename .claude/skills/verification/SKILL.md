@@ -259,7 +259,12 @@ carries no verdict. Read the scene from the world before judging any pixel:
 2. `world.view.pick <x> <y>` over every region of the frame (normalized
    coordinates): it names the placement, prototype and material under a pixel.
    No region is named from its colour or shape: glacier lumps have been read
-   as clouds until picks named them.
+   as clouds until picks named them. Pick does not yet report volumes, so a
+   region it passes through is checked against the place guide's volume
+   exhibits (`shape-volume-flow`, `shape-volume-cloud`, `motion-volume` in
+   `worlds/debug/shapes.md`) before anyone calls it a hole or a defect: the
+   gallery's dark volume exhibit has been reported as a "black blob" more than
+   once, by partners and by the lead who routed it.
 3. The authored intent: the placement's `.puck` source and its comments, and
    the state that drives it (`world.state`, the day: `world.state day`).
 4. The view's treatment: `world.toon`, `world.exposure`, `world.lighting`.
