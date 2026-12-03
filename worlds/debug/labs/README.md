@@ -232,7 +232,7 @@ shows `rear-view` while her menu is open, and a HUD frame in the window's corner
 shows `operator`. `route.play operator-run` walks her past each and opens the
 menu. Each subject is judged by `world.view.camera` while it moves: the eye moves
 with what it rides, never standing at the world origin or the thing's resting
-place. Places: `camera-operator`.
+place. Places: `start`, where the seats boot.
 
 ### Companion
 
