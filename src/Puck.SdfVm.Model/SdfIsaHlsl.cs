@@ -408,10 +408,8 @@ public static class SdfIsaHlsl {
         declarations.Tuning(name: "SDF_LIGHT_RECEIVED_SHARE", value: SdfPhotometry.ReceivedShare);
         declarations.Count(name: "SDF_MAX_OCCLUDERS", value: SdfOccluders.MaxOccluders);
         declarations.Tuning(name: "SDF_LUMINANCE_CEILING", value: SdfPhotometry.LuminanceCeiling);
-        declarations.Real(name: "SDF_WINDOW_ADAPTATION", value: SdfPhotometry.WindowAdaptation);
-        declarations.Tuning(name: "SDF_LOCAL_ADAPTATION_RANGE", value: SdfExposure.LocalRange);
-        declarations.Tuning(name: "SDF_LOCAL_REFLECTANCE", value: SdfExposure.LocalReflectance);
-        declarations.Tuning(name: "SDF_REFERENCE_WHITE", value: SdfExposure.ReferenceWhite);
+        declarations.Real(name: "SDF_METER_CALIBRATION", value: SdfPhotometry.MeterCalibration);
+        declarations.Real(name: "SDF_SATURATION_HEADROOM", value: SdfPhotometry.SaturationHeadroom);
         declarations.Tuning(name: "SDF_SKY_PEAK_TARGET", value: SdfExposure.SkyPeakTarget);
         declarations.Count(name: "SDF_EXPOSURE_METER_BINS", value: SdfExposure.MeterBins);
         declarations.Real(name: "SDF_EXPOSURE_METER_LOWEST_STOP", value: SdfExposure.MeterLowestStop);

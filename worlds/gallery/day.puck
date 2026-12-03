@@ -101,6 +101,7 @@ dayCycle(
       $type: "view"
       name: "moon"
       destination: "moon"
+      attention: Glimpsed
       anchor: debugOrigin
       follow: true
       coverage: true

@@ -19,8 +19,12 @@
 
 import "stars"
 
+// A clear day's sky luminance, in nits: a white stop shows 10,000 nits, so a pale horizon stands near 7,000 nits beside
+// a 100,000-lux sun.
+let daySkyLuminance = 10000
+
 // A simple blue-grey backdrop, with both stops authored in sRGB.
-function gradientBackdrop(name = "backdrop") = gradient(name: name, luminance: 10000, stops: [
+function gradientBackdrop(name = "backdrop", luminance = daySkyLuminance) = gradient(name: name, luminance: luminance, stops: [
   { elevation: -1, color: "#383F4B" }
   { elevation: 1, color: "#59647C" }
 ])
@@ -44,11 +48,11 @@ template waterAir(surface = 0, extinction = 0.35, radiance = [100, 900, 1200]) {
 
 // A clear day: a pale horizon under a deep zenith, a sun disc about the first shadowed light, and a cloud layer whose
 // coverage is the cloudiness, drawn from `cloudTier` up. Its air is `clearDayAir`.
-template clearDay(cloudiness = 0.25, sunLight = 0, cloudTier = low) {
+template clearDay(cloudiness = 0.25, sunLight = 0, cloudTier = low, luminance = daySkyLuminance) {
   layers [
-    gradient(name: "air", stops: daySkyStops(dayStops))
-    skyDisc(name: "sun", light: sunLight, radius: 0.53deg, intensity: 12, color: "#FFF1D6")
-    clouds(name: "cumulus", coverage: cloudiness, scale: 2, softness: 0.3, drift: [0.02, 0.005], tier: cloudTier)
+    gradient(name: "air", luminance: luminance, stops: daySkyStops(dayStops))
+    skyDisc(name: "sun", luminance: luminance, light: sunLight, radius: 0.53deg, intensity: 12, color: "#FFF1D6")
+    clouds(name: "cumulus", luminance: luminance, coverage: cloudiness, scale: 2, softness: 0.3, drift: [0.02, 0.005], tier: cloudTier)
   ]
 }
 
@@ -266,7 +270,7 @@ template dayCycle(clock = "day", daySeconds = 1440, start = 10, noonElevation = 
       layers: concat(
         space,
         [
-          gradient(name: "air", opacity: airOpacity, stops: daySkyStops(dayStops))
+          gradient(name: "air", luminance: daySkyLuminance, opacity: airOpacity, stops: daySkyStops(dayStops))
           stars(
             name: "stars",
             luminance: starLuminance,
@@ -281,6 +285,7 @@ template dayCycle(clock = "day", daySeconds = 1440, start = 10, noonElevation = 
         [
           clouds(
             name: "cumulus",
+            luminance: daySkyLuminance,
             opacity: cloudOpacity,
             coverage: cloudiness,
             scale: 2,

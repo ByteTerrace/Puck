@@ -105,10 +105,13 @@ subject names them:
   catalog avatars, while the chase boom is translation-invariant and turns
   through `CrossView` for a turning pair. The debug world's Wonderland
   paintings (`worlds/debug/wonderland.puck`) are the live example.
-  A window's session source may author `ripple: true` (refused off
-  `projection: window`): the opening shimmers and rings from every body that
-  touches or passes through it, presentation only (`WorldOpeningRipples`
-  contacts, `sdfOpeningRipple` in `shade/sdf-environment.hlsli`). A wall
+  A window's session source may author `ripple` (`WorldOpeningRipple`, refused off
+  `projection: window`) and `windowAdaptation` (share of the destination's own
+  exposure applied before the viewer applies the rest, in `[0, 1]`, neutral `0`,
+  refused off `projection: window`): the opening shimmers and rings from every
+  body that touches or passes through it, presentation only
+  (`WorldOpeningRipples` contacts using collider-derived body height/radius,
+  `sdfOpeningRipple` in `shade/sdf-environment.hlsli`). A wall
   painting is a thin rim shape with its centre carved out, face 0, because the
   glass fills the face shape a centimetre short of its faces, and the wall
   behind it holds nothing back while a body stands in the opening.

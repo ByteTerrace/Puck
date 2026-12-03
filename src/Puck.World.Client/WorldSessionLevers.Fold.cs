@@ -86,7 +86,7 @@ public static partial class WorldSessionLevers {
     private static WorldRenderIndirect? FoldIndirect(WorldRenderIndirect? indirect, WorldRenderSettings settings) {
         var folded = indirect;
 
-        if ((indirect?.Tier ?? Puck.SignedDistance.SdfIndirectTier.Medium) != settings.IndirectTier) {
+        if ((indirect?.Tier ?? Puck.SignedDistance.SdfIndirectTier.Off) != settings.IndirectTier) {
             folded = ((folded ?? new WorldRenderIndirect()) with { Tier = settings.IndirectTier });
         }
         if ((settings.IndirectBudget is { } budget) && (folded?.Budget != budget)) {
@@ -98,8 +98,9 @@ public static partial class WorldSessionLevers {
     // The shadow switch keeps the authored tier while it agrees with it; scalar ceilings survive without quantization.
     private static WorldRenderDefaults? FoldRender(WorldRenderDefaults? render, WorldRenderSettings settings) {
         if ((render is null) && (settings.RenderScale == WorldRenderDefaults.Absent.RenderScale) &&
-            (settings.IndirectTier == Puck.SignedDistance.SdfIndirectTier.Medium) && (settings.SkyFieldScale == 1f) && settings.ShadeOverride is null &&
-            !settings.RayQueries && settings.DistantShadows is null && settings.FarShadows is null && settings.ViewsRate is null && settings.Reflections is null && settings.SurfaceQuality is null && settings.IndirectBudget is null) {
+            (settings.SkyQuality == WorldRenderDefaults.Absent.SkyQuality) &&
+            (settings.IndirectTier == Puck.SignedDistance.SdfIndirectTier.Off) && (settings.SkyFieldScale == 1f) && settings.ShadeOverride is null &&
+            !settings.RayQueries && settings.DistantShadows is null && settings.FarShadows is null && settings.ViewsRate is null && settings.Reflections is null && settings.SurfaceQuality is null && settings.Parking is null && settings.IndirectBudget is null) {
             return null;
         }
 
@@ -119,6 +120,7 @@ public static partial class WorldSessionLevers {
             ViewsRate = settings.ViewsRate,
             Reflections = settings.Reflections,
             Surface = settings.SurfaceQuality,
+            Parking = settings.Parking,
             RenderScale = settings.RenderScale,
             UpscaleSharpness = settings.UpscaleSharpness,
             Temporal = settings.Temporal,

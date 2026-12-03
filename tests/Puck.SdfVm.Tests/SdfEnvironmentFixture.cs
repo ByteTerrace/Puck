@@ -5,6 +5,7 @@ namespace Puck.SdfVm.Tests;
 
 internal static class SdfEnvironmentFixture {
     internal const float FogDensity = 0.015f;
+    internal const float GradientScale = 10000f;
     internal const string GradientLabel = "gradient";
 
     internal static SdfLights ShadowedDirectional() {

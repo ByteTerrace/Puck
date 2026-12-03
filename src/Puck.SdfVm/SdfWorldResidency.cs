@@ -1152,7 +1152,8 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// <see cref="FrameWithheld"/>, is that frame's own, which the budget does not meter); publishes the uploads whose
     /// fences have signaled; and polls retired device objects and answers a memory trim the process account asked for.
     /// Called on the frame thread at the top of each frame, before any residency prepares; a residency with no tables
-    /// keeps nothing to serve, beyond giving back the lighting of one parked for <see cref="ForgetLightingSeconds"/>.</summary>
+    /// keeps nothing to serve, beyond giving back the lighting of one parked past
+    /// <see cref="SdfResidencyParking.ForgetLightingSeconds"/>.</summary>
     public void Upkeep() {
         JoinPack();
         if (m_disposed) { return; }

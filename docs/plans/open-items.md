@@ -6156,18 +6156,6 @@ Looks and rules of play held in engine code:
   shadow roles and an unmeasured probe's fade to its measured value are looks
   of the same kind, by the lane's report.
 
-- [medium] A sky layer without an authored luminance reads
-  `SdfSky.DefaultLuminance`. Move that luminance to the standard sky recipes.
-- [medium] Author the share of its own exposure a window applies (`SdfPhotometry.WindowAdaptation`) through [the looks table](rendering-research/step-designs.md#where-each-look-is-authored).
-- [medium] The opening ripple's feel and look are engine constants: reach,
-  margin and strengths in `WorldOpeningRipples`, the lifetime and clock period
-  mirrored in C# and HLSL (`SdfScreenRipple`), and the amplitudes, speeds,
-  glow and idle waves as literals in `sdf-environment.hlsli`. Design one
-  `ripple` material carrying feel and look, with the standard's values as the
-  default; it changes the GPU data layout.
-- [medium] `WorldOverviewCamera.Resolve`, the view of a world with no local
-  seat or camera, bakes in its eye offset, target lift and field of view. Move
-  them into the standard's camera program over a neutral framing.
 - [medium] The clearance op: a blend falls back to whichever endpoint authors
   clearance regardless of weight (`SdfCameraProgram`); bound fade and
   target-migration bands skip the ordering checks literals get

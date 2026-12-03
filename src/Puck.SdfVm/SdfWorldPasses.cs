@@ -539,6 +539,14 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
             m_retiredEntries.Clear();
         }
 
+        // Sync the presenting session's active parking timings from the host frame before upkeep or parking reads them,
+        // so a device-table change reaches already-parked residencies too.
+        if (m_host?.Frame is { } hostFrame) {
+            foreach (var residency in m_residencies.Keys) {
+                residency.ApplyParking(parking: hostFrame.Settings.Parking);
+            }
+        }
+
         // Each residency's background GPU work answers what completed and submits more against its latest upload, before
         // any residency prepares a frame that moves what that upload's World set binds.
         foreach (var residency in m_residencies.Keys) {
@@ -665,9 +673,13 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
             // owes no preparation), so the glance that comes for it would find holes. Pressure parks it all the same.
             if (!pressed && !letGo && residency.MeshesFirstArriving) { continue; }
 
+            var wait = ((pressed || letGo) ? residency.PressedParkAfter : residency.Parking.IdleSeconds);
+
+            if (wait <= 0d) { continue; }
+
             var unobserved = residency.UnobservedSeconds();
 
-            if ((unobserved >= ((pressed || letGo) ? residency.PressedParkAfter : SdfWorldResidency.IdleParkSeconds)) && (unobserved > longest)) {
+            if ((unobserved >= wait) && (unobserved > longest)) {
                 candidate = residency;
                 longest = unobserved;
             }

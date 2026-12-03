@@ -45,10 +45,12 @@ public readonly record struct SdfScreenTreatment(float Scanlines, float Subpixel
 /// <paramref name="Luminance"/> under every exposure, so a dark scene's exposure blows it out as a camera does; one shows
 /// a white picture at display white whatever the exposure, so the display reads the same by day and by night and lights
 /// the room in the same proportion to its picture; between them both follow that share of the exposure's stops.</param>
-public readonly record struct SdfScreenBrightness(float Luminance, float Adaptation) {
+/// <param name="WindowAdaptation">The share, in [0, 1], of an opening's own exposure the window carries
+/// (<c>ScreenMappingData.display.y</c>); zero is physical unadapted radiance, ignored on displays.</param>
+public readonly record struct SdfScreenBrightness(float Luminance, float Adaptation, float WindowAdaptation = 0f) {
     /// <summary>Gets the brightness of a display that authors none: <see cref="SdfScreenEmission.DefaultLuminance"/>, and
     /// no adaptation.</summary>
-    public static SdfScreenBrightness Default => new(Adaptation: 0f, Luminance: SdfScreenEmission.DefaultLuminance);
+    public static SdfScreenBrightness Default => new(Adaptation: 0f, Luminance: SdfScreenEmission.DefaultLuminance, WindowAdaptation: 0f);
 }
 /// <summary>
 /// What each diegetic screen an <see cref="SdfWorldResidency"/> renders shows: the render-graph instance whose image it

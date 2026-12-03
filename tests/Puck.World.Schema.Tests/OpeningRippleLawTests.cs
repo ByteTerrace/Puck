@@ -6,6 +6,14 @@ namespace Puck.World.Schema.Tests;
 /// <summary>An opening ripples only when its session source authors <c>ripple</c> under projection <c>window</c>: a ripple
 /// on a camera projection is refused by name, a window may author it, and the member round-trips through the wire.</summary>
 public sealed class OpeningRippleLawTests {
+    private static readonly WorldOpeningRipple SampleRipple = new(
+        IdleAmplitude: 0.022f,
+        ContactAmplitude: 0.2f,
+        Speed: 1.9f,
+        RingLength: 0.3f,
+        Lifetime: 1.4f
+    );
+
     private static string? ReasonFor(WorldScreenProjection projection) {
         var definition = Fixtures.BuildDocument();
 
@@ -15,7 +23,7 @@ public sealed class OpeningRippleLawTests {
                     Source = new WorldScreenSource.Session(
                         Destination: "elsewhere",
                         Projection: projection,
-                        Ripple: true
+                        Ripple: SampleRipple
                     ),
                 }],
             },
@@ -43,9 +51,9 @@ public sealed class OpeningRippleLawTests {
     [Fact]
     public void ARippleIsOmittedFromTheWireUnlessAuthored() {
         var plain = JsonSerializer.Serialize<WorldScreenSource>(new WorldScreenSource.Session(Destination: "elsewhere", Projection: WorldScreenProjection.Window), WorldJsonContext.Default.Options);
-        var rippling = JsonSerializer.Serialize<WorldScreenSource>(new WorldScreenSource.Session(Destination: "elsewhere", Projection: WorldScreenProjection.Window, Ripple: true), WorldJsonContext.Default.Options);
+        var rippling = JsonSerializer.Serialize<WorldScreenSource>(new WorldScreenSource.Session(Destination: "elsewhere", Projection: WorldScreenProjection.Window, Ripple: SampleRipple), WorldJsonContext.Default.Options);
 
         Assert.DoesNotContain(actualString: plain, comparisonType: StringComparison.Ordinal, expectedSubstring: "ripple");
-        Assert.Contains(actualString: rippling, comparisonType: StringComparison.Ordinal, expectedSubstring: "\"ripple\": true");
+        Assert.Contains(actualString: rippling, comparisonType: StringComparison.Ordinal, expectedSubstring: "\"ripple\": {");
     }
 }

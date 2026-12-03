@@ -84,6 +84,23 @@ let portalFallbackSelf = "#10141B"
 // against its own `simulation.stepsAt`, so a world nobody stands near costs its clocks alone.
 let portalAttention = { watchedWithin: 12, glimpsedWithin: 26 }
 
+// The standard portal's window exposure adaptation share and event-horizon ripple look: three-quarters eye adaptation
+// across the opening, slow interfering waves with pale ice-blue caustics, and rings radiating from every body contact.
+let portalWindowAdaptation = 0.75
+let portalRipple = {
+  idleAmplitude: 0.022
+  contactAmplitude: 0.2
+  speed: 1.9
+  ringLength: 0.3
+  lifetime: 1.4
+  edge: 0.06
+  glow: 0.09
+  glowColor [0.75, 0.9, 1]
+  touchStrength: 0.75
+  crossStrength: 1
+  reach: 0.1
+}
+
 // How a look letters a title: capitals `em` metres tall in the palette row `ink`, on a board of the row `board` that
 // stands on the frame's head, as wide as the frame and tall enough for one line with a margin. A look without a `title`
 // member letters in the default, pale capitals a quarter of a metre tall on a dark board, which read across a room from
@@ -354,7 +371,8 @@ template portalFace(destination, counterpart, fallback, routes = null, open = nu
         fallback: fallback
         projection: window
         attention: portalAttention
-        ripple: true
+        ripple: portalRipple
+        windowAdaptation: portalWindowAdaptation
       }
     } with ((routes == null) ? {} : { routes: routes }))
   ]
