@@ -360,17 +360,23 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
                         var (aSite, bSite, cSite) = (m_site[v0], m_site[v1], m_site[v2]);
                         var (abSite, bcSite, caSite) = (sites[(int)cut01], sites[(int)cut12], sites[(int)cut20]);
 
-                        // When both adjoining cuts snap to the ends of one side, averaging the cuts would add a
-                        // second point on that shared side. Keep the junction inside the triangle.
-                        var onSide = ((bcSite == bSite) && (caSite == aSite)) ||
-                            ((caSite == cSite) && (abSite == bSite)) ||
-                            ((abSite == aSite) && (bcSite == cSite));
-                        var centrePoint = (onSide
-                            ? (((positions[v0] + positions[v1]) + positions[v2]) / 3f)
-                            : (((positions[(int)cut01] + positions[(int)cut12]) + positions[(int)cut20]) / 3f));
+                        // If the two cuts from one corner snap to the other corners, that corner owns the whole
+                        // interior. Split only at the cut its opposite side shares with the next triangle.
+                        if ((bcSite == bSite) && (caSite == aSite)) {
+                            Quad(a: (uint)v2, b: (uint)v0, c: cut01, d: (uint)v1, material: m2);
+                            continue;
+                        }
+                        if ((caSite == cSite) && (abSite == bSite)) {
+                            Quad(a: (uint)v0, b: (uint)v1, c: cut12, d: (uint)v2, material: m0);
+                            continue;
+                        }
+                        if ((abSite == aSite) && (bcSite == cSite)) {
+                            Quad(a: (uint)v1, b: (uint)v2, c: cut20, d: (uint)v0, material: m1);
+                            continue;
+                        }
                         var centre = Add(
                             normal: ((normals[(int)cut01] + normals[(int)cut12]) + normals[(int)cut20]),
-                            point: centrePoint
+                            point: (((positions[(int)cut01] + positions[(int)cut12]) + positions[(int)cut20]) / 3f)
                         );
 
                         Piece(a: ((uint)v0), b: cut01, c: centre, d: On(a: v0, b: v2), material: m0);
