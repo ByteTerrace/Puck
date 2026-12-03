@@ -1,6 +1,8 @@
 import "layout"
 
-// A room's plan box, extending half a metre below the floor.
+// A room's plan box over (x0, x1) by (z0, z1), from half a metre below its floor to 3.7 m above it, 0.3 m short of the
+// floor above's box. A storey's place takes the whole footprint with the projecting wing's strip on every level, so on
+// the levels under the wing it holds the forecourt too.
 function storeyPlace(name, level, x0, x1, z0, z1) = {
   id: name
   at [((x0 + x1) / 2), (galleryFloor[level] + 1.6), ((z0 + z1) / 2)]

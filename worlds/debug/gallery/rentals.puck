@@ -2,11 +2,12 @@
 // Bricks, 48 devices in all, each one of a kind (its stall, its model and its colourway). The world holds only these
 // 48, so a device is either in its cubby or on loan to one body, and rules can name any one of them.
 //
-// The stalls wrap the open corner of the two spiral stairs (layout.puck's `galleryStairs`, south-east and north-west),
-// an L-shaped counter whose two arms are the corner's two sides, its corner on the diagonal out from the stair's, so
-// the plan reads the same turned half round with the switchbacks. The south-east stall's west arm shows its bricks and
-// its north arm its advanced bricks; the north-west stall, turned half round, its east and south arms. A device stands
-// on the counter facing whoever walks up to it.
+// The stalls stand in the arcade bay beside each of the two spiral stairs' bays (layout.puck's `galleryStairs`,
+// south-east and north-west), an L-shaped counter whose two arms are the corner's two sides, so the plan reads the same
+// turned half round with the switchbacks. Each stall's advanced-brick arm runs along the arcade's pier row, so it stands
+// wholly in the clear span between two piers' feet and every customer's body stands clear of them. The south-east
+// stall's west arm shows its bricks and its north arm its advanced bricks; the north-west stall, turned half round, its
+// east and south arms. A device stands on the counter facing whoever walks up to it.
 //
 // Renting: stand before a device and press the context button (`interact`, E or RB on a pad). The device leaves its
 // cubby and rides the renter's hip, and the renter's own handheld machine starts. A body rents one device at a time.
@@ -50,21 +51,34 @@ import "look"
 import "../../standard/frame"
 
 // The stalls, each by its L's corner in the plan and its turn: 0 for the south-east, whose arms run south and east
-// from the corner, 180 for the north-west, turned half round. `sign` turns the stall's own frame into the plan's. The
-// south-east stall stands a bay west of its stair's open corner, since the south lift's landing (layout.puck's
-// galleryLifts) opens onto the strip before that stair.
+// from the corner, 180 for the north-west, turned half round. `sign` turns the stall's own frame into the plan's. Each
+// stall stands in the bay (`bay`, between piers `bay` and `bay + 1`) beside its stair's: the south-east in the one west
+// of the stair's, since the south lift's landing (layout.puck's galleryLifts) opens onto the strip before that stair,
+// and the north-west in the one east of the stair's, which mirrors it about the hall's middle. A customer stands before
+// the advanced-brick arm in the pier row, between the piers' feet (a tile wide) and the balcony edge, so the arm's
+// devices all lie in the span a visitor's body (layout.puck's `galleryVisitorRadius`) clears both piers over, with
+// `rentalStallEdge` to spare at the end the returns tray does not take; the tray's floor takes the other end's room.
 let rentalStallInset = 0.9
+let rentalPierHalf = (galleryTile / 2)
+let rentalStallEdge = 0.1
+// The span a customer's body stands in along bay `b`: from where it clears the west pier's foot to where it clears the east's.
+function rentalBaySpan(b) = [
+  (pierX(b) + rentalPierHalf + galleryVisitorRadius)
+  (pierX(b + 1) - rentalPierHalf - galleryVisitorRadius)
+]
+let rentalSouthEastBay = (galleryBays - 2)
+let rentalNorthWestBay = 1
 let rentalStalls = [
   {
     id: "se"
-    x: ((galleryStair("south-east").well.x0 - rentalStallInset) - arcadePitch)
+    x: ((rentalBaySpan(rentalSouthEastBay)[1] - rentalStallEdge) - rentalAlong((rentalPerModel - 1)))
     z: (galleryStair("south-east").well.z1 + rentalStallInset)
     yaw: 0
     sign: 1
   }
   {
     id: "nw"
-    x: (galleryStair("north-west").well.x1 + rentalStallInset)
+    x: ((rentalBaySpan(rentalNorthWestBay)[0] + rentalStallEdge) + rentalAlong((rentalPerModel - 1)))
     z: (galleryStair("north-west").well.z0 - rentalStallInset)
     yaw: 180
     sign: -1
@@ -192,16 +206,19 @@ function rentalCanRent() = (rentalHolder[$each] > 0)
 
 // The cartridge rack: the deck library's titles (toybox.puck's `toyboxLibrary`) as cartridges a body rents and inserts
 // into a toybox station's deck. A slot is a library title number and the copies of it the rack lends: the two shipped
-// programs by their titles (layout.puck's `toyboxTitleOf`), then the slots holding whatever the owner's local deck folder
-// lists, in its listing order from `toyboxLocalFirst`, so their labels name the title's number rather than a file. Moth
-// Valley, the shipped cartridge, is not on the rack: the play floor's group puzzle unlocks it (time-puzzles.puck). A slot
-// whose title the library does not hold still lends its cartridge, and a deck it is inserted into runs its own program.
+// programs by their titles (layout.puck's `toyboxTitleOf`), then the slots for whatever the owner's local deck folder
+// lists, in its listing order from `toyboxLocalFirst`. A local slot's label is the name of one of Puck's own games
+// (`rentalLocalLabels`, the titles worlds/debug/cartridges carries): the folder's contents are the owner's, so the label
+// says nothing of which program that slot's number holds. Moth Valley, the shipped cartridge, is not on the rack: the
+// play floor's group puzzle unlocks it (time-puzzles.puck). A slot whose title the library does not hold still lends its
+// cartridge, and a deck it is inserted into runs its own program.
+let rentalLocalLabels = ["TETROMINO", "FIELD NOTES", "LIGHT GUN", "PIP"]
 let rentalCartridgeSlots = concat(
   [
     { title: toyboxTitleOf("colour-bars.deck"), label: "COLOUR BARS", copies: 2 }
     { title: toyboxTitleOf("moving-sprite.deck"), label: "MOVING SPRITE", copies: 2 }
   ],
-  map(range(0, 4), i => { title: (toyboxLocalFirst + i), label: $"DECK TITLE {toyboxLocalFirst + i}", copies: 1 })
+  map(range(0, length(rentalLocalLabels)), i => { title: (toyboxLocalFirst + i), label: rentalLocalLabels[i], copies: 1 })
 )
 // Every cartridge, each by its loan ordinal, which follows the devices' in the one loan row (`rentalLoan`), its slot and
 // its place on the rack.
@@ -216,16 +233,19 @@ let rentalCartridgeItems = map(
 // A cartridge in a station's deck is on loan to the station: its loan reads `rentalStationLoan` plus the station's place
 // in toyboxStations.
 let rentalStationLoan = 1000
-// The rack stands on level 1's south gallery in bay 9, against the wall, facing the nave (+z); its cartridges stand on
-// its top 0.14 m apart, the first at its west end, and the returns tray is its east end.
-let rentalRackAt = [bayX(9), tileZ((wallRowSouth + 1))]
+// The rack stands on level 1's south gallery in bay 9, its back `rentalRackWall` off the wall's inner face and its front
+// toward the nave (+z); its cartridges stand on its top 0.14 m apart, the first at its west end, and the returns tray is
+// its east end. A customer stands in the floor before it.
+let rentalRackDepth = 0.22
+let rentalRackWall = 0.03
+let rentalRackAt = [bayX(9), (galleryWall + rentalRackWall + rentalRackDepth)]
 let rentalRackTop = 0.9
 let rentalRackHalfWidth = (((length(rentalCartridgeItems) + 2) * 0.14) / 2)
 function rentalRackX(n) = ((rentalRackAt[0] - rentalRackHalfWidth) + (0.14 * (n + 1)))
 function rentalRackReach(x0, x1) = {
   x0: x0
   x1: x1
-  z0: (rentalRackAt[1] + 0.3)
+  z0: (rentalRackAt[1] + rentalRackDepth)
   z1: (rentalRackAt[1] + 1.4)
   y0: (galleryFloor[toyboxLevel] - 0.5)
   y1: (galleryFloor[toyboxLevel] + 1)
@@ -267,8 +287,8 @@ let rentalKeyBounds = {
   y1: (galleryRoof + 4)
 }
 
-// A device's creation, standing on its base with its face toward -Z (the side a placement's yaw turns to face): a
-// brick is 75 x 133 x 27.5 mm upright, an advanced brick 144 x 82 x 25 mm landscape. Each shell is its colourway's
+// A device's creation, standing on its base with its face toward +Z (the side its placement's yaw turns to its customer,
+// `rentalArmYaw`): a brick is 75 x 133 x 27.5 mm upright, an advanced brick 144 x 82 x 25 mm landscape. Each shell is its colourway's
 // plastic, its screen dark glass behind a bezel, its pad and buttons the colourway's keys.
 let rentalBezel = { color: "#1A1820", roughness: 0.2, specular: 0.05 }
 let rentalGlass = { color: "#0E1418", roughness: 0.06, specular: 0.06, coat: 0.6 }
@@ -943,8 +963,9 @@ template galleryRentals(frame, home = "") {
         }
       }
     }
-    // The cartridge rack: a counter in the stalls' colours, its top at rentalRackTop, the returns tray inset at its east
-    // end (+x). Its front faces -Z, the creation's front.
+    // The cartridge rack: a counter in the stalls' colours, its top at rentalRackTop, the returns tray inset at its -x end.
+    // Its front is -Z, the creation's front, and its placement turns it half round (yaw 180) to face the nave (+z), which
+    // carries the tray to the world's east end.
     prototype "rental-cartridge-rack" {
       occlusion: propOcclusion
       document {
@@ -965,14 +986,14 @@ template galleryRentals(frame, home = "") {
         }
         shape Box "tray" {
           material: 3
-          position [(rentalRackHalfWidth - 0.1), (rentalRackTop + 0.01), -0.02]
+          position [(0.1 - rentalRackHalfWidth), (rentalRackTop + 0.01), -0.02]
           scale [0.08, 0.012, 0.12]
           rounding: 0.01
         }
       }
     }
-    // A deck cartridge for each rack slot, standing on its base with its label toward +Z: a graphite shell 120 by 135 by
-    // 20 mm, its label the slot's.
+    // A deck cartridge for each rack slot, standing on its base with its label toward -Z, the creation's front: a graphite
+    // shell 120 by 135 by 20 mm, its label the slot's.
     for (slot, s) in rentalCartridgeSlots {
       prototype $"rental-cartridge-{s}" {
         document {
@@ -1067,6 +1088,7 @@ template galleryRentals(frame, home = "") {
       prototype: "rental-cartridge-rack"
       parent: "gallery"
       position [rentalRackAt[0], galleryFloor[toyboxLevel], rentalRackAt[1]]
+      yawDegrees: 180
       solid
     }
     reach(
@@ -1079,6 +1101,7 @@ template galleryRentals(frame, home = "") {
         prototype: rentalCartridgePrototype(c.slot)
         parent: "gallery"
         position [rentalRackX(c.place), (galleryFloor[toyboxLevel] + rentalRackTop), (rentalRackAt[1] + 0.05)]
+        yawDegrees: 180
         respond [
           {
             when: state(state: rentalLoan, key: $"{c.ordinal}", comparison: NotEqual, value: 0)
@@ -1092,7 +1115,8 @@ template galleryRentals(frame, home = "") {
         box: rentalRackReach((rentalRackX(c.place) - 0.07), (rentalRackX(c.place) + 0.07))
       )
     }
-    // The cartridge a seat's body holds rides its right hip, its label out.
+    // The cartridge a seat's body holds is carried at hip height, 0.3 m right of its centre line (a body faces -Z, so +X is
+    // its right) and 0.38 m ahead of it, just clear of the capsule's 0.35 m radius, its label toward the front.
     for b in rentalBodies {
       placement $"rental-cartridge-carried-{b}" {
         prototype: "rental-device-empty"
@@ -1141,8 +1165,10 @@ template galleryRentals(frame, home = "") {
       )
     }
     // A key a seat's body holds is not drawn on the body; it still passes while switched on.
-    // The device a seat's body holds rides its left hip (a body faces -Z, so -X is its left), its face out, and while the
-    // body plays it, its hands, its face toward the body. Each row shows the device while `rentalShown` names it there.
+    // The device a seat's body holds is carried at hip height, 0.3 m left of its centre line (a body faces -Z, so -X is its
+    // left) and 0.38 m ahead of it, just clear of the capsule, its face toward the front (the half turn), and while the body
+    // plays it, in its hands 0.5 m ahead and 1.3 m up, its face toward the body. Each row shows the device while
+    // `rentalShown` names it there.
     for b in rentalBodies {
       placement $"rental-carried-{b}" {
         prototype: "rental-device-empty"

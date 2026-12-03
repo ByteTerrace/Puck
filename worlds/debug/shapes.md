@@ -207,15 +207,15 @@ exhibits list on the `blends` console (`motionRow`) and the `stretched` console 
 |---|---|
 | `primitives` | sphere |
 | `stretched` | twist (moving) |
-| `extruded` | tumbled jittered lattice |
-| `revolved` | morph |
+| `extruded` | filled drawn outline |
+| `revolved` | revolved convex profile |
 | `facets` | cells F2 − F1 |
 | `blends` | moving smooth blend |
 | `folds` | wallpaper P6M |
 | `warps` | log-spherical fold |
 | `forms` | four-strand braided sweep |
 | `surfaces` | volume cloud |
-| `styles` | volume flow |
+| `styles` | cel style |
 | `glass` | glass |
 
 A display's console works as [gallery.md](gallery.md#display-consoles) says.

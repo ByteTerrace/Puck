@@ -123,8 +123,8 @@ let galleryAisleTiles = 6
 let galleryNaveTiles = 25
 let gridTilesX = ((galleryBays * galleryBayTiles) + 1)
 let gridTilesZ = ((2 * galleryAisleTiles) + galleryNaveTiles)
-// The grid's south-west corner in the plan's frame. The plan's x 0 is the hall's old west face, three tiles east of
-// the grid's west edge; z 0 is the south wall's outer face.
+// The grid's south-west corner in the plan's frame. The plan's x 0 is the hall's old west face, 3.45 m east of the
+// grid's west edge (three tiles less a wall's thickness); z 0 is the south wall's outer face.
 let gridX0 = (galleryWall - (3 * galleryTile))
 let gridZ0 = galleryWall
 // A tile's centre, a tile's west or south edge, along x and z.
@@ -190,14 +190,14 @@ let northAisleMid = ((naveNorth + galleryNorth) / 2)
 // How far inside a balcony's edge its balustrade (or level 1's lattice) stands, in metres.
 let balconyInset = 0.08
 
-// The stairs: one in each corner of the aisles, in the end rest bays (0 and 12) between the end wall and the first
+// The stairs: one in each corner of the aisles, in the end rest bays (0 and 14) between the end wall and the first
 // arcade bay, inside the aisle's first five tile rows, every dimension a count of tiles. Switchbacks stand in the
 // south-west and north-east corners and spiral stairs in the south-east and north-west, so the plan reads the same
 // turned half round. Each serves every storey in eighteen 0.25 m risers to the storey. A row's `well` is the stair's
 // footprint in the plan, which every upper floor leaves open over it; the stair's kit piece (the standard's
 // `switchbackStair` and `spiralStair`, architecture.puck) stands at the well's centre, one copy a storey, turned by
-// `yaw` so the piece's front (+Z: where a switchback's first flight starts and its second arrives, and where a spiral
-// starts and arrives) faces the nave. Both forms fill four tiles by four, so every stair arrives on the aisle's tile row
+// `yaw` so the piece's front (-Z, the creation's front: where a switchback's first flight starts and its second arrives,
+// and where a spiral starts and arrives) faces the nave. Both forms fill four tiles by four, so every stair arrives on the aisle's tile row
 // in front of the arcade's (`arcadeRowSouth` and its north twin) and the end pier standing in that row is clear of its
 // head: a switchback, two flights two tiles wide less a spine, each a run of three tiles, and a half landing a tile deep
 // against the long wall; a spiral, one turn round its newel to the storey.
