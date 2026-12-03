@@ -31,7 +31,7 @@ public static class WorldAdmission {
             throw new HostAdmissionRefusedException(step: step);
         }
 
-        return (reservation ?? EmptyAdmission.Instance);
+        return (reservation ?? HeavyLease.Unheld);
     }
     /// <summary>Holds the machine's heavy lease for a heavy verb's work in this process (<see cref="HeavyLease.Hold"/>), admitted
     /// by the installed admission on the verb's expected peak class: the one door by which a verb that bakes, audits or
@@ -50,14 +50,9 @@ public static class WorldAdmission {
     /// on it.</exception>
     /// <exception cref="TimeoutException">The lease stayed held exclusively or queued past the wait.</exception>
     public static IDisposable HoldHeavy(string verb, HostStartKind kind, int waitSeconds, CancellationToken cancellationToken = default) {
-        if ((Installed is not { } admit) || (Puck.RepositoryPaths.FindRoot() is not { } checkout) || !CliGit.TryResolveMainCheckout(mainCheckout: out _, repository: checkout)) { return EmptyAdmission.Instance; }
+        if ((Installed is not { } admit) || (Puck.RepositoryPaths.FindRoot() is not { } checkout) || !CliGit.TryResolveMainCheckout(mainCheckout: out _, repository: checkout)) { return HeavyLease.Unheld; }
 
         return HeavyLease.Hold(admit: admit, cancellationToken: cancellationToken, clock: TimeProvider.System, kind: kind, repositoryRoot: checkout, verb: verb, wait: TimeSpan.FromSeconds(seconds: waitSeconds));
-    }
-    private sealed class EmptyAdmission : IDisposable {
-        public static readonly EmptyAdmission Instance = new();
-
-        public void Dispose() { }
     }
 
     /// <summary>Waits until the host can take a start, at most <paramref name="bound"/>, printing what holds it back on

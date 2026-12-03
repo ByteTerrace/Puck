@@ -50,7 +50,7 @@ public static class HeavyLease {
     /// <param name="cancellationToken">Cancels acquisition.</param>
     /// <returns>The hold to dispose when the verb's work ends.</returns>
     public static IDisposable Hold(string repositoryRoot, string verb, HostStartKind kind, TimeSpan wait, HostAdmit admit, TimeProvider clock, CancellationToken cancellationToken = default) =>
-        ((Volatile.Read(location: ref HeldCount) > 0) ? Reused.Instance : Acquire(admit: admit, cancellationToken: cancellationToken, clock: clock, holder: verb, kind: kind, repositoryRoot: repositoryRoot, wait: wait));
+        ((Volatile.Read(location: ref HeldCount) > 0) ? Unheld : Acquire(admit: admit, cancellationToken: cancellationToken, clock: clock, holder: verb, kind: kind, repositoryRoot: repositoryRoot, wait: wait));
     /// <summary>Creates a heavy verb's <c>--wait</c> option: the seconds it waits for the heavy lease and host headroom
     /// before it refuses (exit 2), <see cref="CliLease.DefaultWait"/> by default; zero refuses at once when the lease is
     /// held exclusively or the machine has no headroom, as <c>puck lease heavy --wait 0</c> does.</summary>
@@ -66,9 +66,11 @@ public static class HeavyLease {
             lease.Dispose();
         }
     }
-    private sealed class Reused : IDisposable {
-        public static readonly Reused Instance = new();
+    /// <summary>Gets a hold that holds nothing: what an admission returns when the work it covers is already held or no
+    /// admission applies. Disposing it does nothing.</summary>
+    public static IDisposable Unheld { get; } = new Nothing();
 
+    private sealed class Nothing : IDisposable {
         public void Dispose() { }
     }
 }
