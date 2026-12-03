@@ -56,8 +56,8 @@ host tool.
 - Text occurrences do not prove C# references, implementers, overrides, rename
   safety or deletion safety. Route those questions to `symbol-analysis`, whose
   verbs are `puck references` and `puck declarations`.
-- For a `.puck` name, use `puck declarations puck <file> <name>` or
-  `puck references puck <file> <name>`. Use `puck eval <file> "<expression>"`
+- For a `.puck` name, use `puck symbol <file> <name>`, and `--uses` for its
+  authored uses across imports and importers. Use `puck eval <file> "<expression>"`
   for a compile-time value in that scope. See [puck-dsl](../puck-dsl/SKILL.md).
 - Quote patterns for the active shell; do not silently rewrite regex syntax.
 - The walk also reads `.puck` DSL sources by default, beside the other text files
