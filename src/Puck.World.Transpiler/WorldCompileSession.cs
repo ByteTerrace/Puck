@@ -363,36 +363,43 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
             return true;
         }
 
-        // One compile per source at a time: a caller that waited here finds the compile the one before it held.
-        lock (m_state.Compiling.GetOrAdd(key: key, valueFactory: static _ => new Lock())) {
+        var gate = m_state.Compiling.GetOrAdd(key: key, valueFactory: static _ => new Lock());
+        // A cold top-level reader can wait for another reader of the same source. A nested read of a source
+        // held by another thread cannot wait: an invalid composition can point back to the source we hold.
+        // The nested reader takes a private compile in that case and leaves publication to the lock holder.
+        if (WorldCompiler.ReadingInheritedState) {
+            if (!gate.TryEnter()) {
+                return CompileUnheld(out compiled, out failure);
+            }
+        } else {
+            gate.Enter();
+        }
+
+        try {
             if (TryServe(compiled: out compiled, hold: hold, key: key)) {
                 return true;
             }
 
-            var compilation = CompileFile(
-                includeTests: includeTests,
-                allowMultiple: true,
-                path: fullPath
-            );
-
-            if (!compilation.Success) {
-                compiled = null;
-                failure = compilation;
-
-                return false;
-            }
-
-            compiled = WorldCompiledSource.From(compilation: compilation);
+            if (!CompileUnheld(out compiled, out failure)) { return false; }
             // Only the caller holding this source's lock stores a compile, so the one it stores is the newest.
             if (hold) {
-                m_state.Held.Set(key: key, value: compiled);
+                m_state.Held.Set(key: key, value: compiled!);
             }
             WriteCompile(
-                compiled: compiled,
+                compiled: compiled!,
                 key: key
             );
 
             return true;
+        } finally {
+            gate.Exit();
+        }
+
+        bool CompileUnheld(out WorldCompiledSource? result, out WorldCompilation? refused) {
+            var compilation = CompileFile(includeTests: includeTests, allowMultiple: true, path: fullPath);
+            result = compilation.Success ? WorldCompiledSource.From(compilation: compilation) : null;
+            refused = compilation.Success ? null : compilation;
+            return compilation.Success;
         }
     }
 

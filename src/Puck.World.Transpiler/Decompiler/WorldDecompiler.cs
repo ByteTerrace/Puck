@@ -221,23 +221,15 @@ public static partial class WorldDecompiler {
                 ) {
                     var docPath = (docPathNode?.ToString() ?? "");
 
-                    if (
-                        importObj.TryGetPropertyValue(
-                        jsonNode: out var asNode,
-                        propertyName: "as"
-                    ) &&
-                        (asNode is not null)
-                    ) {
-                        sb.AppendLine(
-                            CultureInfo.InvariantCulture,
-                            $"import {PuckStrings.Write(value: docPath)} as {asNode}"
-                        );
-                    } else {
-                        sb.AppendLine(
-                            CultureInfo.InvariantCulture,
-                            $"import {PuckStrings.Write(value: docPath)}"
-                        );
+                    sb.Append(CultureInfo.InvariantCulture, $"import {PuckStrings.Write(value: docPath)}");
+                    if (importObj[WorldImport.AsMemberName] is { } alias) {
+                        sb.Append(CultureInfo.InvariantCulture, $" as {alias}");
                     }
+                    if (importObj[WorldImport.DefaultsMemberName] is JsonValue value &&
+                        value.TryGetValue<bool>(out var defaults) && defaults) {
+                        sb.Append(" defaults");
+                    }
+                    sb.AppendLine();
                 }
             }
             hasHeaders = true;

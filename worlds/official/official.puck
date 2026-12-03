@@ -1,4 +1,4 @@
-// The official world: the one the release builds, hosts and ships to players. It stands alone, on the gallery's set,
+// The official world: the one the release builds, hosts and ships to players. It imports the gallery set's defaults
 // and composes the gallery package's modules the way any author's world does: it stands the building with every floor
 // the owner laid out (../gallery/building/root.puck's `galleryStand`) and its painting wing, and makes every
 // world-level choice itself:
@@ -15,9 +15,9 @@
 // one party, each with its own pane. Boot it with `--world worlds/official`.
 
 schema: "puck.world.definition.v1"
-basis: "../gallery/set"
 documentId: "official"
 
+import "../gallery/set" defaults
 import "../standard/noclip"
 import "../gallery/player"
 import "../gallery/day-alone"
@@ -32,6 +32,7 @@ import "../standard/benchmark"
 import "../standard/visitors"
 import "../gallery/building/layout"
 import "../gallery/building/root"
+import "../games/chess-types"
 import "../gallery/painting-room"
 import "../gallery/route"
 
@@ -72,29 +73,3 @@ admission [
   sessionAdmissionRow(domain: "*")
   visitorAdmissionRow(domain: "*", controls: galleryVisitorControls(galleryFloorsAll))
 ]
-
-// The board game room's chess vocabularies (../gallery/game-stations.puck's header), which the stations' rules fold.
-state {
-  enum PieceKind {
-    None
-    Pawn
-    Knight
-    Bishop
-    Rook
-    Queen
-    King
-  }
-
-  enum MoveKind {
-    Illegal
-    Quiet
-    Capture
-    EnPassant
-    Castle
-  }
-
-  enum TurnColor {
-    White
-    Black
-  }
-}
