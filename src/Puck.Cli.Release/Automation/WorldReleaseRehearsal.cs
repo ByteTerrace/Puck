@@ -54,7 +54,7 @@ public static class WorldReleaseRehearsal {
         var documents = new Option<string?>("--document-directory") { Description = "The asset layout the release's documents resolve their relative paths beside, as the deployed silo's documentDirectory; absent, the current directory." };
         var mode = new Option<Mode>("--mode") { DefaultValueFactory = static _ => Mode.Scratch, Description = "The hosted-data policy whose deployment path is rehearsed: scratch (a first deployment's bootstrap) or durable (the bootstrap, a reset deployment through the source's drain, and a failed deployment the source is recovered from)." };
         var output = CliOptions.Output(description: "A fresh directory for the rehearsal's store, silo documents, keys and logs; absent, a new directory under artifacts/world-release-rehearsals.");
-        var timeout = CliOptions.Count(defaultValue: 900, description: "Seconds each silo may take to answer private health before the rehearsal fails.", maximum: 7200, minimum: 10, name: "--timeout");
+        var timeout = CliOptions.Count(defaultValue: 900, description: "Seconds each silo may take to answer private health before the rehearsal fails.", maximum: 7200, minimum: 10, name: "--timeout-seconds");
         var command = new Command(
             description: "Rehearse a release package's deployment locally, as a scratch or durable deployment group runs it, against a local store and the release's own silo.",
             name: "rehearse"
@@ -67,11 +67,7 @@ public static class WorldReleaseRehearsal {
             --silo or --install, or an output directory that already exists).
             """);
         command.SetAction(action: (parse, token) => {
-            var directory = Path.GetFullPath(path: (parse.GetValue(option: output) ?? Path.Combine(
-                path1: "artifacts",
-                path2: "world-release-rehearsals",
-                path3: Guid.NewGuid().ToString(format: "N")
-            )));
+            var directory = Path.GetFullPath(path: (parse.GetValue(option: output) ?? RepositoryPaths.Artifact(relativePath: $"world-release-rehearsals/{Guid.NewGuid():N}")));
             var packageDirectory = ((parse.GetValue(argument: package) is { } given) ? Path.GetFullPath(path: given) : null);
             var timeoutSeconds = parse.GetValue(option: timeout);
             var selected = parse.GetValue(option: mode);
@@ -118,7 +114,7 @@ public static class WorldReleaseRehearsal {
             arguments: [
                 "world", "release", "rehearse", (packageDirectory ?? worlds), "--silo", executable, "--document-directory", worlds,
                 "--output", Path.Combine(path1: outputDirectory, path2: "run"), "--mode", mode.ToString().ToLowerInvariant(),
-                "--timeout", timeoutSeconds.ToString(provider: System.Globalization.CultureInfo.InvariantCulture),
+                "--timeout-seconds", timeoutSeconds.ToString(provider: System.Globalization.CultureInfo.InvariantCulture),
             ],
             cancellationToken: token,
             capture: false,

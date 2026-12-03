@@ -896,6 +896,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `screens[].material` | ScreenMaterial | Names | Binding | `WorldScreen.Material` |
 | `screens[].presentationFrame` | Placement | Names | Read | `WorldScreen.PresentationFrame` |
 | `screens[].parent` | Placement | Names | Read | `WorldScreen.Parent` |
+| `screens[].name` | Screen | Declares |  | `WorldScreen.Name` |
 | `screenMaterials[].id` | ScreenMaterial | Declares |  | `WorldScreenMaterial.Id` |
 | `cameras[].name` | Camera | Declares |  | `WorldCamera.Name` |
 | `cameras[].rig.operations[][anchor].subject[placement].placementId` | Placement | Names | Read | `WorldCameraSubject.Placement.PlacementId` |
@@ -1021,6 +1022,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `bodies.distribution.region[lattice].stepB` | State | Binding | Binding | `WorldDistributionRegion.Lattice.StepB` |
 | `bodies.capacityRow` | State | Names | Read | `WorldBodiesDefaults.CapacityRow` |
 | `bodies.seatPose.position` | State | Binding | Binding | `WorldSeatSpawnPose.Position` |
+| `bodies.arrivals.spawns` | SpawnPoint | Names | Read | `WorldArrivals.Spawns` |
 | `seatDefaults.seatCameraFeel.gyro.deadZone` | State | Binding | Binding | `WorldSeatGyro.DeadZoneRaw` |
 | `seatDefaults.seatCameraFeel.gyro.yaw` | State | Binding | Binding | `WorldSeatGyro.YawRaw` |
 | `seatDefaults.seatCameraFeel.gyro.pitch` | State | Binding | Binding | `WorldSeatGyro.PitchRaw` |

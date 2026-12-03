@@ -45,7 +45,7 @@ census implies a body (`bodies.capacity > 0`), the same derived refusal
 `kits` carries, and a seatless document may author none. The chase camera is the
 standard's `chaseCamera` template (`worlds/standard/camera.puck`, a library),
 which an avatar expands in a document of its own with its body offsets. The
-Moth's is `worlds/debug/avatars/moth/contract.puck`, imported by the Moth basis
+Moth's is `worlds/gallery/avatars/moth/contract.puck`, imported by the Moth basis
 that the debug world and the garden inherit; her inspection layouts stay in the
 basis's own `views` block:
 
@@ -91,7 +91,7 @@ cannot stand on: each clearance case becomes a `blend` of its `-ground` and
 writes that row from the `HoldingUnwalkable` fact, and the row's `dynamics`
 trait (`camera-wall`) eases what the rig reads, so the eye draws back and looks
 up the face as a climber takes it and returns as she lets go or mantles. The
-debug world's Moth opts in (`worlds/debug/avatars/moth/contract.puck`).
+debug world's Moth opts in (`worlds/gallery/avatars/moth/contract.puck`).
 
 The document members are `views.layouts`, `views.seatControl`, `views.seatRig`
 and `seatDefaults.seatCameraFeel` (C# `WorldDefinition.PlayerDefaults.SeatLook`,
@@ -409,7 +409,7 @@ still write `Turn`, and a drive kit may interpret its left-stick roles
 according to their own motion program. In the debug world the left-stick
 press (and N) toggles the `run` channel, Left Shift holds it, West/J dash, and the
 left trigger's page turns the stick presses into autorun and autofly
-([the Moth's controls](../../../../worlds/debug/avatars/moth/moth.md#controls)).
+([the Moth's controls](../../../../worlds/gallery/avatars/moth/moth.md#controls)).
 
 ## Camera programs and layouts
 
@@ -486,7 +486,15 @@ Named `cameras` resolve through authored anchors independently of the seat
 state. `views.layouts` maps normalized slots to joined seats, named cameras,
 or `views.graphs` instances (`instance`; a slot names at most one of `camera`
 and `instance`).
-An empty list uses the built-in one-to-four-seat ladder. Layout transition
+An empty list uses the built-in one-to-four-seat ladder. Selection
+(`WorldViewComposer.Select`) takes an override, then a layout whose
+`seatCount` equals the joined seats, then a `seatCount: 0` catch-all, then the
+built-in ladder, so a document whose only layout is a one-slot catch-all shows
+one pane however many seats join. The standard player authors `play` (the
+catch-all) beside `play-2`, `play-3` and `play-4` (`playerSplits` in
+`worlds/standard/player/player.puck`), one pane per local seat; a world forcing
+a layout on a moment (`view.override layout …`) writes `auto` to return to the
+seat-count choice rather than naming `play`. Layout transition
 duration and the mid-transition render-scale dip (a layout's `transition`:
 `seconds` and `renderScale`, the same `WorldViewTransition` that
 `views.builtinTransition` carries for the built-in ladder) remain authored on

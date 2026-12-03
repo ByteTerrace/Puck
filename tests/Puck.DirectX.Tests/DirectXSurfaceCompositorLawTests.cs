@@ -35,6 +35,11 @@ public sealed class DirectXSurfaceCompositorLawTests {
         );
 
         typeof(DirectXSurfaceCompositor).GetField(bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic, name: "m_bindings")!.SetValue(obj: compositor, value: bindings);
+        // The display encode stands built (EnsureEncode), so Blit reaches its descriptor decision rather than skipping the
+        // present while the pipeline builds.
+        var encodeDrawCommands = (DirectXDrawCommand[]?[])typeof(DirectXSurfaceCompositor).GetField(bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic, name: "m_encodeDrawCommands")!.GetValue(obj: compositor)!;
+
+        Array.Fill(array: encodeDrawCommands, value: []);
         const nint Resource = 0x1234;
         var first = DirectXImageViews.Register(view: new DirectXImageView { Format = DXGI_FORMAT.DXGI_FORMAT_R8G8B8A8_UNORM, ResourceHandle = Resource });
         nint next = 0;

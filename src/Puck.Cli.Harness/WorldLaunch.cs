@@ -83,7 +83,7 @@ public sealed record WorldLaunchRequest(string Step, string Artifact) {
         _ => HostStartKind.HeadlessWorld,
     };
     /// <summary>Gets the world the host admission learns and judges this start's peak by, a path as <see cref="World"/>
-    /// takes, when the World boots a staged copy of it (a delta written beside the world for one run), or
+    /// takes, when the World boots a staged copy of it (a delta composed over the world into a run's own directory), or
     /// <see langword="null"/> for <see cref="World"/> itself.</summary>
     public string? AdmissionWorld { get; init; }
     /// <summary>Predicts the profile the host admission judges the World by: its <see cref="Kind"/>, and for a World that

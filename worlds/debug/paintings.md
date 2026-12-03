@@ -5,13 +5,13 @@ as in Mario 64. Walk or jump into a canvas and you pass through it; until you
 do, its glass shows where it leads. Each canvas ripples like an event horizon
 (see [the ripple](#the-ripple)).
 
-[painting-room.puck](painting-room.puck) stands the wing's room, its fins; the
+[painting-room.puck](../gallery/painting-room.puck) stands the wing's room, its fins; the
 full-size gallery root imports it, and the debug world
 through [paintings.puck](paintings.puck). That file adds the showcase paintings
 onto the debug world set's other worlds, and only the debug world imports it: each showcase world's way back leads into the debug
 world, which no gallery root reaches
 ([build/HeldWorlds.txt](../../build/HeldWorlds.txt)). The frames and the rule
-that hangs a row as a portal are [painting-frames.puck](painting-frames.puck)'s,
+that hangs a row as a portal are [painting-frames.puck](../gallery/painting-frames.puck)'s,
 which both share.
 
 | Where | Painting | What it does |
@@ -27,16 +27,16 @@ which both share.
 Every painting is the standard's portal module
 ([portal.puck](../standard/portal.puck)) hung on a wall, as level 3's portals
 are the same module standing free
-([gallery.md](gallery.md#the-portals)): a row that painting-frames.puck's
+([gallery.md](../gallery/README.md#the-portals)): a row that painting-frames.puck's
 `paintingPortals` reads names where it hangs, its frame (the look's rings round
 the canvas) and where it leads, an entry of the debug world's destinations
 ([destinations.puck](destinations.puck)). A painting leads to one world for
 good, so it stands no panel. The linked pair across the east court and the
 endless fall in the floor are not hung at present
-([gallery.md](gallery.md#what-was-taken-out)).
+([gallery.md](../gallery/README.md#what-was-taken-out)).
 
 The wing is level 0's south aisle east of the entrance lobby
-([gallery.md](gallery.md#the-plan)), open to the nave through the arcade, under
+([gallery.md](../gallery/README.md#the-plan)), open to the nave through the arcade, under
 a "PAINTING WING" board where the lobby meets it. Three fins stand out from its
 windowless south wall and make it two courts, the last screening the south-east
 stair that fills its east end.

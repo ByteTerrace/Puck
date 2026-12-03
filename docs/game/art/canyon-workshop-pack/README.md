@@ -69,8 +69,8 @@ Use the board room study for furniture and spatial design. The actual game
 surfaces and positions come from the existing authored tables.
 
 The existing implementation and functions are mapped by
-[Debug world shape gallery](../../../../worlds/debug/shapes.md),
-[gallery.puck](../../../../worlds/debug/gallery/gallery.puck),
+[the shape gallery](../../../../worlds/gallery/shapes.md),
+[gallery.puck](../../../../worlds/gallery/gallery.puck),
 [paintings.puck](../../../../worlds/debug/paintings.puck) and
 [the game station](../../../../worlds/standard/game-station.puck) and
 [go.puck](../../../../worlds/debug/go.puck). The

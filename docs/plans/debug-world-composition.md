@@ -80,7 +80,7 @@ route between neighbours crosses a seam this page names.
 | The gallery hall (`gallery/gallery.puck`, `shapes.puck`) | Its footprint, x 10 to 70, z 12 to 40, four storeys at 4.5 m; the entrance in the south wall facing the spawn | The centre every other place is measured from; its east wings stack the play rooms (below) and its upper west windows and lift tower look over the stream to the falls |
 | The painting wing (`paintings.puck`) | Level 0's east end, x 51 to 69.7, z 12.3 to 39.7 | Stays; the B projecting wing. Its north wall paintings face the valley's north lawn behind the building, so a window through a painting and the real window beside it are compared from one spot |
 | The rules arcade (port lane 7, with lane 1's pass) | Level 1's east end, over the painting wing | The play rooms stack in the projecting wing: portals on 0, the drawn-board arcade on 1, the tables on 2. One lift and one stair serve all three, so a visitor climbs from doors to boards to tables |
-| The board game room and every table (lanes 5, 8, 11, 12) | Level 2's east end, x 51 to 69.7, z 12.3 to 39.7 ([the room](../../worlds/debug/shapes.md#the-board-game-room)) | Stays; its east window band looks over the climate wing to the traversal course and the lowest wall, which is the "canyon terrace" the discovery pack gives it |
+| The board game room and every table (lanes 5, 8, 11, 12) | Level 2's east end, x 51 to 69.7, z 12.3 to 39.7 ([the room](../../worlds/gallery/shapes.md#the-board-game-room)) | Stays; its east window band looks over the climate wing to the traversal course and the lowest wall, which is the "canyon terrace" the discovery pack gives it |
 | The lobby, the desktop and Wonderland's painting (`desktop.puck`, `wonderland.puck`, `devices.puck`) | Level 0's west end, as built | Stays; the arrival choices the discovery pack describes are already here |
 | The garden and the night field (`garden.puck`, `night.puck`) | Destinations behind the wing's north paintings | Stay as destinations: the garden is the creature garden's home (below), and two skies at two times of day seen from one room is a feature of the window system |
 | The avatar studio (`studio.puck`) | Its pavilion at (48, 0, −48), ending at x 72 | Stays as a low cream module on the south-east lawn in B's vocabulary. Its function is a sealed neutral room with fixed cameras; the discovery pack's level-3 studio would trade that for a view, so the plan keeps the pavilion and leaves level 3 to exhibits |
@@ -275,7 +275,7 @@ memo and the weather decision reach them.
   the terrain pass's lighting-direction step take it.
 - **The Moth climbs:** an indoor rock-climbing wall is a must-have; it stands
   in the nave before the north edge in bay 10 and climbs to level 3
-  ([the climbing wall](../../worlds/debug/gallery.md#the-climbing-wall)). Climbability scales from one
+  ([the climbing wall](../../worlds/gallery/README.md#the-climbing-wall)). Climbability scales from one
   wall to a whole world, because the owner expects some worlds to be fully
   climbable. It is authored policy resolved from contact, with precedence:
   - a world default (the debug world: not climbable; a fully climbable world:

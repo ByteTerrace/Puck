@@ -133,10 +133,7 @@ public static class DocsBuildCommand {
             }
 
             return RunAsync(
-                output: Path.GetFullPath(path: (parseResult.GetValue(option: outputOption) ?? Path.Combine(
-                    path1: root,
-                    path2: "artifacts/docs"
-                ))),
+                output: Path.GetFullPath(path: (parseResult.GetValue(option: outputOption) ?? RepositoryPaths.Artifact(relativePath: "docs"))),
                 root: root,
                 site: ((parseResult.GetValue(option: siteOption) is { Length: > 0 } site) ? Path.GetFullPath(path: site) : null)
             );

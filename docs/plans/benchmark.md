@@ -40,16 +40,16 @@ puck benchmark compare <earlier report directory> <this report directory>
 ```
 
 Without `--world` or `--route` the verb opens the
-[gallery root](../../worlds/debug/gallery-root.puck) and plays
+[gallery root](../../worlds/gallery/gallery.puck) and plays
 `gallery-quick` and `gallery`, each in a fresh World on each backend. Use
 `--route` to run either by itself:
 
 ```sh
-puck benchmark --world worlds/debug/gallery-root.puck --route gallery-quick
-puck benchmark --world worlds/debug/gallery-root.puck --route gallery
+puck benchmark --world worlds/gallery/gallery.puck --route gallery-quick
+puck benchmark --world worlds/gallery/gallery.puck --route gallery
 ```
 
-The [gallery guide](../../worlds/debug/gallery.md#benchmark-routes) describes
+The [gallery guide](../../worlds/gallery/README.md#benchmark-routes) describes
 the walks. Their final stops hold a stationary view while the World keeps
 running at its normal pace. Check `settledAtEnd` in the closing chapter and
 `settled` in the run. A partial stamp names the work still pending.
@@ -97,7 +97,7 @@ checkout's CLI, pointed at its player install, so the World, its package and its
 prewarmed caches are the release's and nothing is built or baked:
 
 ```sh
-puck benchmark --world-artifact <install>/Puck.World.dll --world <install>/worlds/debug/gallery-root.puck --cache-dir <install>/cache
+puck benchmark --world-artifact <install>/Puck.World.dll --world <install>/worlds/gallery/gallery.puck --cache-dir <install>/cache
 ```
 
 A launch of a self-contained build starts its own host

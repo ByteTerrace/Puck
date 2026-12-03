@@ -14,17 +14,17 @@ public static partial class AzureCommand {
     /// <summary>The asset package of the primary world the release prepares and the silo hosts, repository-relative.
     /// The host release composes the same package (<c>puck world host build</c>), whose manifest's entry is
     /// <see cref="HostedWorldName"/>.</summary>
-    public const string HostedWorldSource = "worlds/debug";
+    public const string HostedWorldSource = "worlds/official";
     /// <summary>The document name of the entry of <see cref="HostedWorldSource"/>: the world the silo hosts as its
     /// primary, the official build's composed root, and the deployment's configured <c>worldName</c>
     /// (<c>src/Puck.Azure.Resources/main.bicepparam</c>).</summary>
-    public const string HostedWorldName = "debug";
+    public const string HostedWorldName = "official";
 
     /// <summary>Gets this checkout's copy of the asset layout a host release ships at
     /// <see cref="WorldHostLayout.WorldsDirectory"/>, which the release copies from <see cref="HostedWorldSource"/>: the directory a
     /// step on this machine validates the composed documents beside, so their relative assets resolve against the files
-    /// the deployed silo resolves them against. Resolved against the current directory, the checkout's root.</summary>
-    public static string LocalWorldsDirectory => Puck.Abstractions.PuckPaths.Normalize(path: Path.GetFullPath(path: HostedWorldSource));
+    /// the deployed silo resolves them against. Resolved against the checkout the process runs within.</summary>
+    public static string LocalWorldsDirectory => Puck.Abstractions.PuckPaths.Normalize(path: RepositoryPaths.Resolve(relativePath: HostedWorldSource));
 
     private static JsonObject SiloDocument(string keyFile, string owner, JsonObject store, string world, JsonNode? lifecycle = null, string? documentDirectory = null) {
         var result = new JsonObject {
@@ -166,7 +166,7 @@ public static partial class AzureCommand {
             );
             File.WriteAllBytes(
                 bytes: key.ExportSubjectPublicKeyInfo(),
-                path: "artifacts/world-silo.public-key"
+                path: AzurePaths.WorldSiloPublicKey
             );
             // A player's sign-in configuration: the provider the deployment's issuer checks, and the primary world's
             // transport key, the one the client presents its credential to and joins.
@@ -174,7 +174,7 @@ public static partial class AzureCommand {
 
             authentication["remoteKeyHash"] = ContentDigest.HexOf(content: key.ExportSubjectPublicKeyInfo());
             CliFiles.WriteJson(
-                path: "artifacts/world-authentication.json",
+                path: AzurePaths.WorldAuthentication,
                 value: authentication
             );
             var workers = await StableWorkersAsync(
@@ -199,7 +199,7 @@ public static partial class AzureCommand {
                     path2: "ssh.pub"
                 )).Trim();
             }
-            var templatePath = "artifacts/production-world-compute.json";
+            var templatePath = AzurePaths.ProductionWorldCompute;
 
             if (!File.Exists(path: templatePath)) {
                 if (CliGitHub.IsActions) { throw new FileNotFoundException(message: "CI release preparation requires its compiled compute template"); }
@@ -211,7 +211,7 @@ public static partial class AzureCommand {
                     "bicep",
                     "build",
                     "--file",
-                    "src/Puck.Azure.Resources/worldSiloCompute.bicep",
+                    AzurePaths.Resource(name: "worldSiloCompute.bicep"),
                     "--outfile",
                     templatePath
                 );
@@ -230,15 +230,13 @@ public static partial class AzureCommand {
             );
         }
     }
-    /// <summary>The server channel's tree as the deploy pushed it, signed: the host release a deployment installs.</summary>
-    private const string HostReleaseTree = "artifacts/source/azure-server-channel";
-    /// <summary>Reads the signed host release this deploy pushed (<see cref="HostReleaseTree"/>), addressed at the
+    /// <summary>Reads the signed host release this deploy pushed (<see cref="AzurePaths.HostReleaseTree"/>), addressed at the
     /// deployment's public release channels, which its machines install from.</summary>
     /// <param name="outputs">The deployment's outputs.</param>
     /// <returns>The release.</returns>
     private static WorldHostRelease HostRelease(JsonNode outputs) => WorldHostRelease.FromTree(
         source: $"{Text(value: Value(key: "officialContentBaseUrl", outputs: outputs)).TrimEnd('/')}/releases",
-        tree: HostReleaseTree
+        tree: AzurePaths.HostReleaseTree
     );
     /// <summary>Renders a release's deployment inputs from the deployment's outputs: the hosting machine's typed inputs
     /// and the signed host release it installs. The inputs name each hosted world's signing key by its credential file and
@@ -431,12 +429,12 @@ public static partial class AzureCommand {
     /// <summary>Deploys the world compute template, first recreating the scale set when its priority differs from the declared <c>Regular</c> or <c>Spot</c>.</summary>
     /// <remarks>Callers reach this only after the source worker has drained and stopped.</remarks>
     private static async Task ApplyWorldComputeAsync(string group, string parameters, string scaleSet, string priority, TimeProvider clock, string? retainedTemplate = null) {
-        const string CompiledCompute = "artifacts/production-world-compute.json";
+        var compiledCompute = AzurePaths.ProductionWorldCompute;
 
         if (
             (retainedTemplate is null) &&
             CliGitHub.IsActions &&
-            !File.Exists(path: CompiledCompute)
+            !File.Exists(path: compiledCompute)
         ) { throw new FileNotFoundException(message: "CI world deployment requires its compiled compute template."); }
         var existing = (await AzJsonAsync(
             "vmss",
@@ -474,9 +472,9 @@ public static partial class AzureCommand {
             "--name",
             (scaleSet + "-application"),
             "--template-file",
-            (retainedTemplate ?? (File.Exists(path: CompiledCompute)
-            ? CompiledCompute
-            : "src/Puck.Azure.Resources/worldSiloCompute.bicep")),
+            (retainedTemplate ?? (File.Exists(path: compiledCompute)
+            ? compiledCompute
+            : AzurePaths.Resource(name: "worldSiloCompute.bicep"))),
             "--parameters",
             ("@" + parameters),
             "-o",

@@ -42,9 +42,9 @@ public static partial class CompileCommand {
     // Writes the compiled world of `document`, composed as the file `composeAt` (where its basis and imports resolve),
     // beside `besidePath`. A module fragment, which declares no world, has no compiled world; that is reported and is
     // not a failure. A document that declares a world and does not draw is refused.
-    /// <summary>The line a document with no compiled world is reported by. The refusal comes from the world loader and
-    /// names the source it composed, which crosses the output boundary as its display path; a fragment's refusal can
-    /// quote the whole payload it could not parse, so only its head is kept.</summary>
+    /// <summary>The line a document that declares a world and has no compiled world is refused by. The refusal comes
+    /// from the world loader and names the source it composed, which crosses the output boundary as its display path;
+    /// it can quote the whole payload it could not parse, so only its head is kept.</summary>
     /// <param name="besidePath">The document the compiled world would sit beside.</param>
     /// <param name="composeAt">The source the loader composed, which its refusal may name.</param>
     /// <param name="reason">The loader's refusal.</param>
@@ -81,15 +81,14 @@ public static partial class CompileCommand {
             path: composeAt,
             reason: out var reason
         )) {
-            var line = NoCompiledWorld(besidePath: besidePath, composeAt: composeAt, reason: reason);
-
             // A document that declares a world is refused, as `puck world` would refuse to boot it. Only a fragment,
-            // which declares none, is allowed to have no compiled world.
+            // which declares none, is allowed to have no compiled world, and the loader's refusal is no finding about it:
+            // a fragment reads as missing every member its importer supplies, so its line names what it is, not that.
             if (DeclaresWorld(document: document)) {
-                Console.Error.WriteLine(value: $"error: {line}");
+                Console.Error.WriteLine(value: $"error: {NoCompiledWorld(besidePath: besidePath, composeAt: composeAt, reason: reason)}");
                 return 1;
             }
-            Console.WriteLine(value: line);
+            Console.WriteLine(value: $"Module fragment '{CliPaths.ToDisplay(fullPath: besidePath)}' declares no world, so it has no compiled world.");
             return 0;
         }
 

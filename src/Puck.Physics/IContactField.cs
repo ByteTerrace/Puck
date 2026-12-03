@@ -212,6 +212,67 @@ public static class FixedContactProbe {
 
         return ((resolved == end) && !contact.Unproved && (contact.Refusal == ContactRefusal.None));
     }
+
+    /// <summary>Says whether a body set down at a foot point would stand there, with the body's own checks and none of its
+    /// motion: the pose lifted <paramref name="rise"/> along <paramref name="up"/> (which clears the ground and a kerb the
+    /// body steps onto, so only a wall, a pier or a ceiling it stands inside remains) resolves clear
+    /// (<see cref="IsClear"/>); ground lies below it within <paramref name="reach"/> (<see cref="IContactField.TrySupportDistance"/>,
+    /// the query a ground snap lowers by) and no deeper than <paramref name="fall"/> under the foot point; and the body
+    /// lowered onto that ground rests grounded on a walkable surface the field proves. It moves nothing, allocates
+    /// nothing and is fixed point, so an authority may decide admission with it.</summary>
+    /// <param name="field">The contact field the body would stand in.</param>
+    /// <param name="position">The foot point the body is set down at.</param>
+    /// <param name="orientation">The body's local-to-world orientation.</param>
+    /// <param name="up">The body's unit up axis.</param>
+    /// <param name="volumes">The body's local volumes.</param>
+    /// <param name="rise">How far the body is lifted for the clearance check, in metres: its step height.</param>
+    /// <param name="fall">The deepest ground below the foot point that still counts as standing, in metres: what a snap
+    /// or a step settles the body onto.</param>
+    /// <param name="reach">How far below the foot point to look for ground, in metres, at least <paramref name="fall"/>;
+    /// a caller that only decides standing passes <paramref name="fall"/>, one that reports how deep the ground lies
+    /// passes more.</param>
+    /// <param name="drop">How far the ground lies below the foot point, in metres (negative where the ground lies above
+    /// it); zero when no ground was found.</param>
+    /// <returns><see cref="FixedStanding.Stands"/>, or the check that refused it.</returns>
+    public static FixedStanding Stand(IContactField field, in FixedVector3 position, in FixedQuaternion orientation, in FixedVector3 up, ReadOnlySpan<FixedBodyColliderVolume> volumes, FixedQ4816 rise, FixedQ4816 fall, FixedQ4816 reach, out FixedQ4816 drop) {
+        drop = FixedQ4816.Zero;
+
+        var lifted = (position + (up * rise));
+
+        if (!IsClear(end: in lifted, field: field, orientation: in orientation, start: in lifted, up: in up, volumes: volumes)) {
+            return FixedStanding.Embedded;
+        }
+        if (!field.TrySupportDistance(descent: out var descent, orientation: in orientation, position: in lifted,
+                reach: (rise + FixedQ4816.Max(x: fall, y: reach)), up: in up, volumes: volumes)) {
+            return FixedStanding.NoGround;
+        }
+
+        drop = (descent - rise);
+        if (drop > fall) {
+            return FixedStanding.Drop;
+        }
+
+        var landed = (lifted - (up * descent));
+        var velocity = FixedVector3.Zero;
+        var contact = field.Resolve(orientation: in orientation, position: ref landed, up: in up, velocity: ref velocity, volumes: volumes);
+
+        return ((contact.Grounded && !contact.Unproved && (contact.Refusal == ContactRefusal.None)) ? FixedStanding.Stands : FixedStanding.Unwalkable);
+    }
+}
+
+/// <summary>What <see cref="FixedContactProbe.Stand"/> found of a foot point.</summary>
+public enum FixedStanding : byte {
+    /// <summary>A body set down there stands: clear of every solid, on walkable ground within its fall.</summary>
+    Stands,
+    /// <summary>A solid overlaps the body even lifted by its rise: a wall, a pier or a ceiling it stands inside.</summary>
+    Embedded,
+    /// <summary>No ground lies within the search reach below the foot point.</summary>
+    NoGround,
+    /// <summary>The ground lies deeper below the foot point than the body's fall.</summary>
+    Drop,
+    /// <summary>The ground within the fall is no surface the body rests on: too steep, or the field could not prove
+    /// it.</summary>
+    Unwalkable,
 }
 /// <summary>The input and outcome of the last walkable analytic push. Read-back only; never part of simulation decisions.</summary>
 /// <param name="Collider">The effective collider used by the solve.</param>

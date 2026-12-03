@@ -116,7 +116,7 @@ public static partial class AzureCommand {
                 // A reset qualifies the candidate alone from its own fresh state, as a bootstrap does.
                 var runner = new WorldReleaseQualificationRunner(
                     fixtureDirectory,
-                    Path.GetFullPath(path: "artifacts/world-release-qualification"),
+                    AzurePaths.WorldReleaseQualification,
                     (((source is null) || (reset is not null)) ? candidateEngine : sourceEngine),
                     candidateEngine,
                     archive: context.Archive,

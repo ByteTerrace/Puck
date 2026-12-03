@@ -12,9 +12,9 @@ public static partial class FrameBenchmarks {
 
     // Filing and execution parse the same grammar and derive the same metric names from the selected stops and passes.
     private sealed class Options {
-        public readonly Argument<string> World = new("world") { Arity = ArgumentArity.ZeroOrOne, DefaultValueFactory = _ => "worlds/debug" };
-        public readonly Option<string?> Artifact = new("--world-artifact");
-        public readonly Option<string?> Output = new("--output");
+        public readonly Argument<string> World = new("world") { Arity = ArgumentArity.ZeroOrOne, DefaultValueFactory = _ => "worlds/debug", Description = "The world's asset package folder or .puck source to boot; worlds/debug when omitted." };
+        public readonly Option<string?> Artifact = new("--world-artifact") { Description = "Measure this Puck.World entry assembly instead of the build of the checkout's sources." };
+        public readonly Option<string?> Output = new("--output") { Description = "The directory each run's logs and report go under, in a folder of their own; artifacts/frames when omitted." };
         public readonly Option<string?> Plan = new("--plan") { Description = "Sweep plan whose tour to measure; omitted measures boot, retaining its initial frame history." };
         public readonly Option<string[]> Stops = new("--stop") { AllowMultipleArgumentsPerToken = true, Description = "Tour stop names; omitted selects every stop. Requires --plan." };
         public readonly Option<string[]> Passes = new("--gpu-pass") { AllowMultipleArgumentsPerToken = true, Description = "Exact node/pass names from world.gpu-timing to require and report, e.g. world/sdf.world$glass-shade." };
@@ -23,9 +23,9 @@ public static partial class FrameBenchmarks {
         public readonly Option<int> Timeout = CliOptions.Count("--timeout-seconds", "Bound for each process, excluding lease admission (default 600).", 1, 600, 7200);
         public readonly Option<int> Width = CliOptions.Count("--width", "Window width (default 2560, the frame bar's size on the RTX 4070).", 1, 2560, 16384);
         public readonly Option<int> Height = CliOptions.Count("--height", "Window height (default 1440).", 1, 1440, 16384);
-        public readonly Option<string?> Cache = new("--cache-dir");
+        public readonly Option<string?> Cache = new("--cache-dir") { Description = "The World's device-cache root; its per-user default when omitted." };
         public readonly Option<Puck.World.WorldBackendPreference?> Backend = WorldLaunch.BackendOption("Windowed graphics backend: auto, directx or vulkan.");
-        public readonly Option<bool> Json = new("--json");
+        public readonly Option<bool> Json = new("--json") { Description = "Print the report as JSON on standard output, the progress lines on standard error." };
         public readonly Option<bool> Window = new("--window") { Description = "Read each selected stop's own timeline as a player takes it: display-paced, nothing settled first, from the stop's window-opening tick to its end. Reports the slowest frame, the counters' change across the window and its presented bursts; a reading with no source today is named absent. Requires --plan; one stop per process reads the first crossing after boot." };
         public readonly Option<bool> Headless = new("--headless") { Description = "Boot without a window or renderer; readings that need one are reported absent. Requires --window." };
         public Command Command { get; }
@@ -75,7 +75,7 @@ public static partial class FrameBenchmarks {
     private static int Run(Options options, ParseResult parse, BenchHostSample? sampleHost, CancellationToken token) {
         var (tour, stops, passes) = options.Selection(parse);
         var root = RepositoryPaths.RequireRoot();
-        var directory = Path.GetFullPath(Path.Combine(parse.GetValue(options.Output) ?? "artifacts/frames", Guid.NewGuid().ToString("N")));
+        var directory = Path.GetFullPath(Path.Combine(parse.GetValue(options.Output) ?? RepositoryPaths.Artifact("frames"), Guid.NewGuid().ToString("N")));
         Directory.CreateDirectory(directory);
         var backend = parse.GetValue(options.Backend);
         var window = parse.GetValue(options.Window);

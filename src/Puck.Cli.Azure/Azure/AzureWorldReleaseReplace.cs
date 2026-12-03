@@ -171,7 +171,7 @@ public static partial class AzureCommand {
         ).ConfigureAwait(continueOnCapturedContext: false);
         var qualification = await new WorldReleaseQualificationRunner(
             fixtureDirectory,
-            Path.GetFullPath(path: "artifacts/world-release-qualification"),
+            AzurePaths.WorldReleaseQualification,
             candidateEngine,
             candidateEngine,
             archive: context.Archive,

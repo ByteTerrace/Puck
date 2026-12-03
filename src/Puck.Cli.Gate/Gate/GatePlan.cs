@@ -51,6 +51,7 @@ public static class GatePlan {
     public static readonly IReadOnlyDictionary<string, string> CheckExclusions = new Dictionary<string, string>(comparer: StringComparer.Ordinal) {
         ["agents link"] = "Checks one machine's harness links in one checkout, state outside the change.",
         ["compile"] = "Needs a tree and output; affected runs the shipped catalog check when reached.",
+        ["deps update"] = "Asks the package feeds what would move, state outside the change; the weekly dependency workflow runs it.",
         ["embed lock"] = "Needs an authored embedding root; checked by its owning change.",
         ["migrate"] = "Needs a named migration and source path; no migration is implied by qualification.",
     };

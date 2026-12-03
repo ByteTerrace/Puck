@@ -45,7 +45,7 @@ places in the labs that author it; elsewhere `body.pose spawn:<place>` does.
 A lab imports [lab-standard.puck](lab-standard.puck), one import that brings:
 
 - **The controller UI**: the debug world set's controls
-  ([set-controls.puck](../set-controls.puck), over the standard's), whose binding
+  ([set-controls.puck](../../gallery/set-controls.puck), over the standard's), whose binding
   bar, play wheel and HUD show what each button does.
 - **Noclip**: the standard's
   ([noclip.puck](../../standard/noclip.puck)), the seat's `noclip` channel and
@@ -97,7 +97,7 @@ camera sees before naming anything in a frame (`world.view.camera`,
 ### Climbing
 
 [climbing.puck](climbing.puck): the Moth's climb (`climbAction`, granted by her
-[contract](../avatars/moth/contract.puck)) on a studio floor under a
+[contract](../../gallery/avatars/moth/contract.puck)) on a studio floor under a
 held midday. Three bays face the seat along one line, which boots before them
 facing +Z ([climbing-plan.puck](climbing-plan.puck) holds the plan):
 
@@ -110,7 +110,7 @@ facing +Z ([climbing-plan.puck](climbing-plan.puck) holds the plan):
   ([climbing.md](../../../docs/plans/climbing.md)) as far up as the height of
   level 3: the standard's kit (`worlds/standard/climbing.puck`) as the hall
   stands it, with the same routes
-  ([gallery/climbing-routes.puck](../gallery/climbing-routes.puck)) to that
+  ([gallery/climbing-routes.puck](../../gallery/building/climbing-routes.puck)) to that
   height, its frame, the holds and the pad. The hall's wall runs on to its
   ceiling with no ledge; the lab's ends in a coping whose top is a ledge, with
   a landing past it, so a climb here ends in the climb's mantle.
@@ -410,7 +410,7 @@ each row) and `surface-sight` (the sight line's head, facing east along it).
 on a grey floor under the held midday. Eight stations stand apart, each course
 running north (-Z, the way she faces) from its spawn point, and nothing here
 adds or re-authors an ability: the walk, run, jump, dash, mantle, climb and
-jetpack are her forms' own ([contract.puck](../avatars/moth/contract.puck),
+jetpack are her forms' own ([contract.puck](../../gallery/avatars/moth/contract.puck),
 read by the standard player module).
 
 - `look-stage`: a closed grey room round the origin, lit only by its own lamps
@@ -501,7 +501,7 @@ stops at the first, and a walker steps up the low flight of stairs.
 ### Shapes
 
 [shapes.puck](shapes.puck): one display station holding the whole catalog, as
-[shapes.md](../shapes.md) describes. `gallery.show <exhibit>` shows any exhibit
+[shapes.md](../../gallery/shapes.md) describes. `gallery.show <exhibit>` shows any exhibit
 on its turntable, the blends and the cubic blends among them, and
 `gallery.go <exhibit>` stands a body before it.
 
@@ -537,7 +537,7 @@ there instead, its glass showing it at once. MIRROR, the list's last row, leaves
 the portal unconnected: its glass reflects the lab and walking in steps you
 back out, turned about. NOWHERE cannot be reached, so the portal falls back to
 the mirror for it. The gallery's level 3 stands twelve of the same portal
-([gallery.md](../gallery.md#the-portals)).
+([gallery.md](../../gallery/README.md#the-portals)).
 
 Places: `hero` and `portal-panel` at the panel, `portal` 3.2 m before the
 portal's glass; `debug.go <place>` poses a body there. `world.portals` names the
@@ -580,7 +580,7 @@ another live instance answers to. Place: `hero`.
 
 ### Tunnel
 
-[tunnel.puck](tunnel.puck): the gallery's escape tunnel ([gallery/tunnel.puck](../gallery/tunnel.puck),
+[tunnel.puck](tunnel.puck): the gallery's escape tunnel ([gallery/tunnel.puck](../../gallery/building/tunnel.puck),
 gallery.md ruling 9) standing alone before a west wall: the low hatch and the
 false-wall exit open into the hall at floor level, and the high hatch onto a
 balcony 4.5 m up the same wall. The hatches' bores climb and turn to a lit
@@ -606,7 +606,7 @@ reads the false wall's state; `world.state.cell.set sizeTunnel-gallery due
 
 ### Tree
 
-[tree.puck](tree.puck): the gallery tree ([gallery/tree.puck](../gallery/tree.puck))
+[tree.puck](tree.puck): the gallery tree ([gallery/tree.puck](../../gallery/building/tree.puck))
 and its walkway alone, with just enough of the building for every branch to
 land: the hall's floor about the trunk, a stretch of balcony at each landing,
 the magic barrier behind each level-1 landing and the doorway at each level-2

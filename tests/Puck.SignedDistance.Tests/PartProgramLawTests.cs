@@ -511,7 +511,7 @@ public sealed class PartProgramLawTests {
             0,
             PartTable(words: b.CopyWords())
         );
-        Assert.True(condition: (a.PartCompilationWordCapacity >= b.WordCount));
+        Assert.True(condition: (a.PartCompilationWordCapacity >= b.WordCount), userMessage: $"reserved {a.PartCompilationWordCapacity} (b reserves {b.PartCompilationWordCapacity}), b packs {b.WordCount}, a packs {a.WordCount}; instructions {a.InstructionCount}/{b.InstructionCount}");
     }
     [Fact]
     public void NonUnionGenericScopeDisablesIndependentTracingOfOtherParts() {

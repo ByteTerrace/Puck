@@ -1899,7 +1899,7 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   pixel's luma range over the still region. A world whose day runs on the
   engine's clock shows different sun, haze and exposure in captures minutes
   apart (the gallery roots' day, through `day-alone.puck`, lasts
-  `sharedDaySeconds` of `worlds/debug/moon-frame.puck`): compare captures taken
+  `sharedDaySeconds` of `worlds/gallery/moon-frame.puck`): compare captures taken
   within a minute, or hold the day.
 - **A `views.graphs` pane is not an SDF image.** It is a render-graph instance
   with its own shader; it reloads with `pipeline.reload`, not

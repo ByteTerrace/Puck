@@ -1344,6 +1344,15 @@ public sealed partial class WorldEngagement {
             }
         }
     }
+    /// <summary>Returns the name the live definition's screen at an index carries (<see cref="WorldScreen.Name"/>), the
+    /// stable subject a grant names it by, read from the per-definition screen index without allocating.</summary>
+    /// <param name="screenIndex">The engine screen index.</param>
+    /// <returns>The name, or <see langword="null"/> when no screen stands at the index or it carries none.</returns>
+    public string? ScreenName(int screenIndex) {
+        IndexRows();
+
+        return (m_screenRows.TryGetValue(key: screenIndex, value: out var screen) ? screen.Name : null);
+    }
     // A screen's application policy from the live definition's row for that index, compiled once per row object; null
     // when the definition declares no screen at that index. Allocates nothing once the row's entry is compiled.
     private ScreenPolicy? PolicyOf(int screenIndex) {

@@ -41,6 +41,12 @@ public sealed class IdentityKeyBuilder : IByteSink {
     /// <returns>The key.</returns>
     public static UInt128 Of(ReadOnlySpan<byte> content) =>
         XxHash128.HashToUInt128(source: content);
+    /// <summary>Writes the key of bytes in one call, as a builder that appended only them writes it
+    /// (<see cref="KeyTo(Span{byte})"/>).</summary>
+    /// <param name="content">The bytes to hash.</param>
+    /// <param name="destination">The destination, at least <see cref="SizeInBytes"/> bytes long; written most significant byte first.</param>
+    public static void KeyTo(ReadOnlySpan<byte> content, Span<byte> destination) =>
+        BinaryPrimitives.WriteUInt128BigEndian(destination: destination, value: Of(content: content));
     /// <summary>Gets the key of bytes as <see cref="HexLength"/> lowercase hexadecimal digits.</summary>
     /// <param name="content">The bytes to hash.</param>
     /// <returns>The hexadecimal key.</returns>

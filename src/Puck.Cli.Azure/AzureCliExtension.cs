@@ -26,7 +26,6 @@ public sealed class AzureCliExtension : IPuckExtension {
     }
 
     private sealed class AzureReleaseHost : WorldReleaseHost {
-        public override string RootDocumentName => AzureCommand.HostedWorldName;
         public override Command CreateCommand(TimeProvider clock) => AzureCommand.Create(clock: clock);
         public override Task<WorldReleaseGroupSnapshot?> ReadWorldReleaseStatusAsync(CancellationToken cancellationToken) => AzureCommand.ReadWorldReleaseStatusAsync(cancellationToken);
         public override Task<WorldReleaseGroupSnapshot> FinalizeWorldReleaseAsync(TimeProvider clock, CancellationToken cancellationToken) => AzureCommand.FinalizeWorldReleaseAsync(clock, cancellationToken);

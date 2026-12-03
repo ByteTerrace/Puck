@@ -1,0 +1,58 @@
+// The painting wing's frames and the faces they hang on: what the wing's room (painting-room.puck) and the debug
+// world's showcase paintings (../debug/paintings.puck) share. A module library: it hands its importers lets and emits no
+// document.
+//
+// Every wall painting is the standard's portal module (../standard/portal.puck) hung on a wall, as level 3's routed
+// portals (building/portals.puck) are the same module standing free: a row names
+// where it hangs, its frame and where it leads, and `paintingPortals` makes each row a portal of the module, whose canvas,
+// frame, plaque and face it builds.
+
+import "../standard/portal"
+import "building/layout"
+
+// The wing's floor and the slab above it (gallery/layout.puck).
+let wingFloor = galleryFloor[0]
+let wingTop = galleryCeiling[0]
+// The faces paintings hang on: the south wall's inner face, the first two fins' east faces, the last fin's west face
+// (it screens the south-east stair, layout.puck's `courtStairFin`) and the east wall's inner face north of that stair.
+let courtWall = galleryWall
+let courtFins = [courtWest, courtFin, courtStairFin]
+let courtEast = galleryEast
+
+// The frames: rings round a canvas that stands `proud` out from its wall, each ring `width` wide and reaching `front` out
+// from the wall in its palette row, from the canvas out: a dark lip, a mat or not, then the border.
+let canvasProud = 0.03
+let matRow = { color: "#EDEAE3", roughness: 0.7 }
+let brassRow = { color: "#B58F4F", roughness: 0.35, specular: 0.5 }
+let ornate = {
+  proud: canvasProud
+  rings [{ width: 0.05, front: 0.08, back: 0, row: portalLipRow }, { width: 0.22, front: 0.11, back: 0, row: portalGiltRow }]
+  plaque: "wall"
+}
+let modern = {
+  proud: canvasProud
+  rings [{ width: 0.14, front: 0.05, back: 0, row: matRow }, { width: 0.07, front: 0.11, back: 0, row: portalBlackRow }]
+  plaque: "wall"
+}
+let brass = {
+  proud: canvasProud
+  rings [{ width: 0.03, front: 0.08, back: 0, row: portalBlackRow }, { width: 0.12, front: 0.11, back: 0, row: brassRow }]
+  plaque: "wall"
+}
+
+// Wall paintings as portals of the module, hung under the building's root on the wing's floor. A row's `x` and `z` stand
+// the painting's foot on the wall it hangs on, in the building's frame, `yaw` turns its front (yaw 0 faces -Z, 180 faces
+// +Z, 90 faces -X, 270 faces +X), `to` is where it leads and `title` and `note` its plaque, the route's own unless the
+// row says otherwise.
+function paintingPortals(paintings) = map(paintings, painting => portalOf(
+  id: $"painting-{painting.name}",
+  x: painting.x,
+  y: wingFloor,
+  z: painting.z,
+  yaw: painting.yaw,
+  site: galleryFrame,
+  parent: "gallery",
+  look: painting.look,
+  to: painting.to,
+  plaque: ({ title: painting.to.title, note: painting.to.note } with painting)
+))

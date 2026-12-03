@@ -26,15 +26,15 @@ meets by surprise. [The skill](../SKILL.md) routes here.
   So a river's channel is cut with subtractions (`riverChannel`,
   `worlds/standard/water.puck`) and its ground patch away from the channel costs
   no more than a box. The Moth's capsule is set per form (`height` and `radius`
-  of each `playerForm` in `worlds/debug/avatars/moth/contract.puck`); an edge's
+  of each `playerForm` in `worlds/gallery/avatars/moth/contract.puck`); an edge's
   step-up clearance is measured at the local touched edge plus its fillet
   ([physics](../../../../docs/reference/physics.md)).
 - The hall builds a doorway, window or stairwell as a union of boxes around the
   opening, and keeps 2.4 m of headroom over every tread and landing (her height
-  plus the 0.3 m step-up raise). `worlds/debug/gallery/building.puck` is the
+  plus the 0.3 m step-up raise). `worlds/gallery/building/building.puck` is the
   worked building, its modules composed per floor under one root frame
   (position, yaw and uniform scale, `worlds/standard/frame.puck`;
-  [gallery.md](../../../../worlds/debug/gallery.md#the-modules)): a stair in each
+  [gallery.md](../../../../worlds/gallery/README.md#the-modules)): a stair in each
   corner of 0.25 m risers, finer toward level 1 where a body shrinks (the
   standard's `switchbackStair` and `spiralStair` kit pieces, one copy a storey),
   slabs holed over each well by `boundsCutAll` (`worlds/standard/bounds.puck`),
@@ -71,7 +71,7 @@ meets by surprise. [The skill](../SKILL.md) routes here.
   may show an animated creation, which the stamp pool draws while it shows; a row
   that can show one carries no distribution or mirror. Each of the gallery's
   display stations can show every exhibit of the catalog, motion ones included,
-  this way (`displayPlacements` in `worlds/debug/shapes.puck`). A game station's
+  this way (`displayPlacements` in `worlds/gallery/shapes.puck`). A game station's
   tokens are bodies instead (`worlds/standard/holodeck.puck`), since a player
   lifts and knocks them.
 - A portal face can carry `routes` (`WorldFaceRoutes`): a list of destinations

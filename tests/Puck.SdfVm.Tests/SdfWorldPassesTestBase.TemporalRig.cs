@@ -179,7 +179,7 @@ public abstract partial class SdfWorldPassesTestBase {
             Produce();
             return !(Selected.MeshIrradiance.Settling || (Second?.MeshIrradiance.Settling ?? false));
         }, building: () => (Selected.MeshIrradiance.HostWorking || (Second?.MeshIrradiance.HostWorking ?? false)),
-            reason: () => $"The irradiance volume's lighting never settled within {SettleFrames} frames: {Selected.MeshIrradiance.Describe()}");
+            reason: () => $"The irradiance volume's lighting never settled within {SettleFrames} frames: {Selected.MeshIrradiance.Describe()} | {Selected.MeshIrradiance.DescribeCache()} | {Selected.Tables?.MeshStore.Describe()} |{Selected.Tables?.GpuWork.Describe()}");
         // Produces frames until the view has stood a converged period of frames in a row and the irradiance volume is
         // not settling, within StandFrames: waits out settling host work between frames so frame counts, never
         // thread-pool timing, decide when the view stands.
@@ -191,7 +191,7 @@ public abstract partial class SdfWorldPassesTestBase {
                 standing = (Stood() ? (standing + 1U) : 0U);
                 return ((standing >= SdfWorldPackage.ConvergedRenders) && !Selected.MeshIrradiance.Settling && !(Second?.MeshIrradiance.Settling ?? false));
             }, building: () => ((Selected.MeshIrradiance.Settling && Selected.MeshIrradiance.HostWorking) || ((Second?.MeshIrradiance.Settling ?? false) && Second.MeshIrradiance.HostWorking)),
-                reason: () => $"The view never stood {SdfWorldPackage.ConvergedRenders} frames in a row within {StandFrames} frames: {Selected.MeshIrradiance.Describe()}");
+                reason: () => $"The view never stood {SdfWorldPackage.ConvergedRenders} frames in a row within {StandFrames} frames: {Selected.MeshIrradiance.Describe()} | {Selected.Tables?.MeshStore.Describe()} |{Selected.Tables?.GpuWork.Describe()}");
         }
         private const int StandFrames = 4096;
         // Whether the latest frame let the view's previous output stand.

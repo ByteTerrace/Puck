@@ -96,7 +96,7 @@ Each step names the check that shows it worked.
 
 1. **Coverage from the document.** The exhibits are the spawn points named
    after the gallery's catalog entries (`gallerySpawns` in
-   `worlds/debug/shapes.puck`, beside its displays' own) and the places in
+   `worlds/gallery/shapes.puck`, beside its displays' own) and the places in
    `places.puck`. The sweep reads
    both lists from the live World (`world.row spawnPoints`, `world.row
    placements`) and reports every exhibit no route stop captured, by name, as

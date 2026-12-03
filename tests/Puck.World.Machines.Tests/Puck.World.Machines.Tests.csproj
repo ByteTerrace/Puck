@@ -31,6 +31,7 @@
     <ItemGroup>
     </ItemGroup>
     <ItemGroup>
+        <Compile Include="../Shared/CommittedCartridges.cs" Link="CommittedCartridges.cs" />
         <Compile Include="../Shared/World/AllocationCollection.cs" Link="World/AllocationCollection.cs" />
         <Compile Include="../Shared/World/AuthoredGameFixtures.Server.cs" Link="World/AuthoredGameFixtures.Server.cs" />
         <Compile Include="../Shared/World/DocumentCompositionCollection.cs" Link="World/DocumentCompositionCollection.cs" />

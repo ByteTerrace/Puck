@@ -70,16 +70,16 @@ jobs:
           dotnet publish src/Puck.Azure.Functions -c Release --no-build --no-restore -o artifacts/runtime/functions
           dotnet publish src/Puck.World -c Release --no-build --no-restore -p:AppendRuntimeIdentifierToOutputPath=false -o artifacts/world
           dotnet publish src/Puck.Cli.Azure -c Release --no-build --no-restore -o artifacts/cli-extensions/Puck.Cli.Azure
-      # The engine ships no world: the worlds directory is compiled beside it, the debug world's package and every
-      # package it imports (worlds/standard, worlds/games) in their authored layout, documents, compiled worlds and shader package
-      # store included, so the published World boots the debug world compiling nothing.
+      # The engine ships no world: the worlds directory is compiled beside it, the official world's package and every
+      # package it imports (worlds/gallery, worlds/standard, worlds/games) in their authored layout, documents, compiled
+      # worlds and shader package store included, so the published World boots the official world compiling nothing.
       # The native AGB BIOS and the Rust addon guests, prewarmed into the published World's derived store.
       - name: Prewarm the published World's derived products
         run: dotnet src/Puck.Cli/bin/Release/net11.0/Puck.Cli.dll prewarm --output artifacts/world
       - name: Compile the worlds directory into the published World
         run: dotnet src/Puck.Cli/bin/Release/net11.0/Puck.Cli.dll compile --tree worlds --output artifacts/world/worlds
       - name: Verify the published World host
-        run: dotnet src/Puck.Cli/bin/Release/net11.0/Puck.Cli.dll bench startup artifacts/world/worlds/debug --headless --samples 1 --world-artifact artifacts/world/Puck.World.dll --output artifacts/world-startup
+        run: dotnet src/Puck.Cli/bin/Release/net11.0/Puck.Cli.dll bench startup artifacts/world/worlds/official --headless --samples 1 --world-artifact artifacts/world/Puck.World.dll --output artifacts/world-startup
       - name: Capture compiled outputs and their source identity
         run: dotnet src/Puck.Cli/bin/Release/net11.0/Puck.Cli.dll artifacts capture
       - name: Upload compiled Windows assemblies

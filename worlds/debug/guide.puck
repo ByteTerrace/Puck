@@ -4,7 +4,7 @@
 // every one of them. It writes the `guide` state row the panel reads; addons.md beside this file says more. The
 // display's own screen shows the exhibit on its turntable (shapes.puck).
 
-import "shapes"
+import "../gallery/shapes"
 // The companion can attend to the same arrival that triggers the guide's spoken note.
 exports {
   reads [guideAt]

@@ -7,14 +7,7 @@ namespace Puck.AdvancedGamingBrick.Forge.Tests;
 /// compiler finds an image that outgrows its machine (<see cref="CartridgeCapacityException"/>), which would otherwise
 /// surface first as a refused bind in a running world.</summary>
 public sealed class CommittedCartridgeCompileTests {
-    // Every target folder's sources; shared/ holds the modules they import, which are no document of their own.
-    public static TheoryData<string> CommittedSources() => [.. Directory.EnumerateFiles(
-        RepositoryPaths.Resolve(relativePath: "worlds/debug/cartridges"),
-        "*.puck",
-        SearchOption.AllDirectories
-    )
-        .Where(predicate: static path => (Path.GetFileName(path: Path.GetDirectoryName(path: path)) != "shared"))
-        .Order(comparer: StringComparer.Ordinal)];
+    public static TheoryData<string> CommittedSources() => [.. Puck.Testing.CommittedCartridges.Sources()];
 
     [MemberData(nameof(CommittedSources))]
     [Theory]

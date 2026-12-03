@@ -199,7 +199,7 @@ Engine facts those worlds exercised, which hold for any world:
   presentation-only except the shapes' contact geometry.
 - **Body scale.** `Server.WorldBody.Scale` (the body's own `state.body` Counter
   register that `bodies.scale` names, with a `range` envelope; the debug world's
-  is `size`, `worlds/debug/size.puck`, imported by every world a body can walk
+  is `size`, `worlds/standard/size.puck`, imported by every world a body can walk
   into so the size crosses with the body) scales collider volumes, move speed
   and turn rate, hold probes, standoff and reach, a hold's own gravity and
   vertical envelope, and a pull's rate; a scaled portal pair's in-place crossing
@@ -223,7 +223,7 @@ Engine facts those worlds exercised, which hold for any world:
   tick. `body.pose spawn:<id> [body]` is the console mirror of a rule's `pose`
   effect naming a spawn point; `body.pose home [body]` names the point the home
   world's `bodies.seatSpawns` boots that seat at (the debug set's play-wheel
-  Respawn sector, `worlds/debug/pad-kit.puck`).
+  Respawn sector, `worlds/gallery/pad-kit.puck`).
 - **Expressions.** `src/Puck.State/Expressions/ExpressionOperators.cs` owns
   context-free operator spelling, arity, type signature and cost; keep
   payload-bearing literal, state and board lowering specialized. The compiler
@@ -327,6 +327,20 @@ document's own body or an import) declares a spawn point, that layer must also s
 (`WorldSeatSpawnComposition.TryCheck`, called from `WorldDefinitionFileSource.Layers.cs` after the exports check), so a
 world's own `hero` never silently loses to the basis's `stage`. `puck reach` checks where the seats then stand
 ([cli](../../../../docs/reference/cli.md#puck-reachspawn-and-walk-reach)).
+
+**Where remote players arrive.** `bodies.arrivals` (`WorldArrivals`) places a remote human, while `bodies.distribution`
+places only world-simulated bodies. Its `spawns` are anchors cycled by peer index (absent: the seats' spawns), and its
+`spacing` is the clearance kept between arrivals' feet (absent: the seat kit's own width, `FixedColliderBounds.Girth`).
+`WorldPopulation.TryChooseArrival` takes the first `LowDiscrepancy.GoldenSunflower` point about the anchor that is clear
+of standing bodies (no foot within the spacing, through `FixedSweepGrid`) and standable. Standable is
+`FixedContactProbe.Stand` over the world's contact field with the seat kit's volumes: the body lifted its kit's step
+height clears every solid, ground lies below it no deeper than the kit's ground snap or step height plus the contact
+skin, and the body lowered onto it rests on walkable ground the field proves (the check `puck reach` makes of a spawn).
+A point blocked by a solid is skipped like an occupied one, and a world with no contact field or a seat kit with no
+collider has no solid to test. A solid can block any number of points, so the search ends within 144 points (eight
+spacings from the anchor) plus seven per standing body; past it the admission is refused by name with the anchor and the
+counts of occupied and blocked points, never placed at the anchor. It reads only authority state, so a replayed
+admission lands where the live one did.
 
 `WorldDefinitionFileSource.TryComposeChainBytes` returns the content pin with the composed bytes. It folds each
 distinct document's SHA-256 digest once, starting with the root, then its basis, then its imports in authored

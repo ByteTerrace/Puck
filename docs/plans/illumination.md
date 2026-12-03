@@ -943,7 +943,7 @@ streaming plan's
 Cel-specific checks wait with [cel shading](#cel-shading).
 
 The day cycle is standard data (`dayCycle` in `worlds/standard/skies.puck`,
-expanded by `worlds/debug/day.puck`); writing `day` moves the time and its
+expanded by `worlds/gallery/day.puck`); writing `day` moves the time and its
 advance holds the sun (`worlds/debug/debug.md`, "Time of day"). The hold is
 `world.row.set`, which no authored command may run; a bindable hold needs a
 rule effect that writes a row's advance.

@@ -21,7 +21,7 @@
 // placements and spawn points move with the wall by layout.puck's `galleryWestShift`, except inside
 // the two paintings, which are authored in their own frame (x across the canvas, y up, z out of the wall).
 import "../standard/bounds"
-import "gallery/layout"
+import "../gallery/building/layout"
 import "../standard/portal"
 
 let wonderWall = "#6FA6A8"

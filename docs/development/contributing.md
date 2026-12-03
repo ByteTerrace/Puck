@@ -461,9 +461,9 @@ fork-PR patch path. Never run a repository-wide sweep to fix one entry point.
 
 The forcing function is about half a minute from saving an engine C# or HLSL
 file to seeing it in the running world (AGENTS.md, "Waits are judged with
-judgement"): a gallery root such as `worlds/debug/gallery-root.puck` while the
+judgement"): a gallery root such as `worlds/gallery/gallery.puck` while the
 debug world is not validated, booted with `--world
-worlds/debug/gallery-root.puck`, on Direct3D 12, the World's default backend on
+worlds/gallery/gallery.puck`, on Direct3D 12, the World's default backend on
 Windows. The figure is not a finish line; a change is judged by what it does
 for the person waiting.
 
@@ -472,7 +472,7 @@ built unoptimized, and keep it running:
 
 ```powershell
 $env:DOTNET_WATCH_RESTART_ON_RUDE_EDIT = '1'
-dotnet watch --project src/Puck.World --non-interactive run -c Release --no-restore --property:PuckHotReload=Puck.World.Client -- --world worlds/debug/gallery-root.puck --devices all
+dotnet watch --project src/Puck.World --non-interactive run -c Release --no-restore --property:PuckHotReload=Puck.World.Client -- --world worlds/gallery/gallery.puck --devices all
 ```
 
 `PuckHotReload` names the projects, comma-separated
@@ -536,7 +536,7 @@ defaults lie outside it.
 Without hot reload, one command builds and boots:
 
 ```powershell
-dotnet run --project src/Puck.World -c Release --no-restore -- --world worlds/debug/gallery-root.puck --devices none
+dotnet run --project src/Puck.World -c Release --no-restore -- --world worlds/gallery/gallery.puck --devices none
 ```
 
 A Windows build of one project builds DXIL alone, so a Vulkan run
@@ -612,7 +612,7 @@ build publishes those kernels without compiling them. A change to a C# struct,
 buffer layout or binding needs the C# loop instead.
 
 The engine's build compiles no world: a world boots from its source
-(`--world worlds/debug/gallery-root.puck`), compiled in memory and cached per user, so a
+(`--world worlds/gallery/gallery.puck`), compiled in memory and cached per user, so a
 world edit is a `world.reload` and an engine edit rebuilds only the engine.
 
 Time each loop by its phases (the build, the boot to `world.wait ready`, the

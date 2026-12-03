@@ -33,6 +33,7 @@
         <RuntimeHostConfigurationOption Include="System.Runtime.TieredCompilation" Value="false" />
     </ItemGroup>
     <ItemGroup>
+        <Compile Include="../Shared/CommittedCartridges.cs" Link="CommittedCartridges.cs" />
         <Compile Include="../Shared/ShippedWorldDocuments.cs" Link="ShippedWorldDocuments.cs" />
     </ItemGroup>
     <ItemGroup>

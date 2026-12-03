@@ -27,9 +27,9 @@ public static class MeshReplayBakeCommand {
         var captureArgument = new Argument<string>(name: "capture") { Description = "The capture file world.shaders.bake-capture wrote." };
         var kernelOption = new Option<string?>(name: "--kernel") { Description = "The gradient kernel's SPIR-V; absent reads this build's deployed sdf-mesh-bake-gradient.comp.spv." };
         var surfaceOption = new Option<string?>(name: "--surface-kernel") { Description = "The surface kernel's SPIR-V, which searches a surface lattice's edges; absent reads this build's deployed sdf-mesh-bake-surface.comp.spv." };
-        var repeatOption = new Option<int>(name: "--repeat") { DefaultValueFactory = static _ => 1, Description = "Runs the dispatch this many times, reporting each, to tell a steady miscompile from a race." };
-        var distanceOption = new Option<float>(name: "--distance-tolerance") { DefaultValueFactory = static _ => 1e-3f, Description = "The largest distance miss that matches, in metres." };
-        var gradientOption = new Option<float>(name: "--gradient-tolerance") { DefaultValueFactory = static _ => 0.05f, Description = "The largest distance between the device's and the CPU's unit gradient directions that matches where the CPU's gradient is exact; one whose CPU gradient took the four taps matches within the larger of this and the taps' own resolution bound." };
+        var repeatOption = CliOptions.Count(defaultValue: 1, description: "Runs the dispatch this many times, reporting each, to tell a steady miscompile from a race.", minimum: 1, name: "--repeat");
+        var distanceOption = CliOptions.Amount(defaultValue: 1e-3, description: "The largest distance miss that matches, in metres.", minimum: 0, name: "--distance-tolerance");
+        var gradientOption = CliOptions.Amount(defaultValue: 0.05, description: "The largest distance between the device's and the CPU's unit gradient directions that matches where the CPU's gradient is exact; one whose CPU gradient took the four taps matches within the larger of this and the taps' own resolution bound.", minimum: 0, name: "--gradient-tolerance");
         var validationOption = new Option<bool>(name: "--validation") { Description = "Runs the device under the Khronos validation layer, its messages on standard error." };
         var latticesOption = new Option<bool>(name: "--lattices") { Description = "Also prints each compared lattice's mismatches." };
         var samplesOption = new Option<string?>(name: "--samples-out") { Description = "Writes the last replay's samples to this file, raw, in the capture's layout, for comparing two runs of a module that no longer computes the captured field (a reduced one)." };
@@ -41,8 +41,8 @@ public static class MeshReplayBakeCommand {
 
         command.SetAction(action: parseResult => Run(
             capturePath: parseResult.GetValue(argument: captureArgument)!,
-            distanceTolerance: parseResult.GetValue(option: distanceOption),
-            gradientTolerance: parseResult.GetValue(option: gradientOption),
+            distanceTolerance: (float)parseResult.GetValue(option: distanceOption)!.Value,
+            gradientTolerance: (float)parseResult.GetValue(option: gradientOption)!.Value,
             kernelPath: parseResult.GetValue(option: kernelOption),
             lattices: parseResult.GetValue(option: latticesOption),
             poison: parseResult.GetValue(option: poisonOption),

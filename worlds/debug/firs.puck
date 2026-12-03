@@ -1,7 +1,7 @@
 // A small fir grove in the open meadow: plain firs, one strung with classic bulbs, and two fibre-optic firs whose tips
 // wheel through their colours on the `fiber` clock, a minute of clock time every six seconds.
 import "../standard/conifer"
-import "fir-fiber"
+import "../standard/fir-fiber"
 
 prototypes {
   firTree(id: "fir")

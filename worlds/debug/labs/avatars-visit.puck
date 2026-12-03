@@ -11,6 +11,7 @@ import "../still-noon"
 import "lab-standard"
 import "../../standard/portal"
 import "lab-kit"
+import "../../standard/inter"
 
 metadata {
   title: "Avatar lab: the visit"
@@ -18,7 +19,7 @@ metadata {
 }
 
 labFloor(halfX: 12, halfZ: 12)
-labText()
+interText()
 
 // Where a seat boots: before the door home, with a sign ahead on its left saying what the visit is.
 labSign(

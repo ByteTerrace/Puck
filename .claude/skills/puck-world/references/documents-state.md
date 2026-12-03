@@ -774,7 +774,7 @@ the row changes (`WorldSpatialQueryCompilation.Resolve`).
 be stood by one row places everything relative to a root placement whose frame
 is a position, a yaw and a uniform scale (the standard's `frame.puck`), and four
 mechanisms carry that frame past plain placements
-([the debug world's gallery](../../../../worlds/debug/gallery.md#one-frame)
+([the gallery](../../../../worlds/gallery/README.md#one-frame)
 uses all four):
 
 - A placement's `parent` names the root, and an `inhabit` row may name one

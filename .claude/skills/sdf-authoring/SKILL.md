@@ -48,7 +48,7 @@ and z negated) by name; `puck migrate frame <path>` converts it
 ## Authoring in `.puck`
 
 `.puck` is the checked-in source for shipped creations:
-`worlds/debug/avatars/moth/suits.puck` sculpts the Moth's suit frame as
+`worlds/gallery/avatars/moth/suits.puck` sculpts the Moth's suit frame as
 `shape` rows inside a `suitPrototype` template that emits `prototypes { prototype ... { document { } } }`. A shape
 row is `shape Type "name" { field: value ... }`: array-valued fields take
 brackets with no colon (`position [0, 1.02, 0]`, `scale [x, y, z]`), scalar

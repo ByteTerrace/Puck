@@ -31,7 +31,7 @@ the local content tree and start its server. Leave the server running:
 dotnet publish src/Puck.Cli -c Release -o src/Puck.Cli/publish
 dotnet publish src/Puck.World.Browser -c Release
 src/Puck.Cli/publish/puck.exe official build --tree artifacts/official --channel dev \
-  --engine src/Puck.World.Browser/bin/Release/net11.0/publish/wwwroot --allow-dirty
+  --engine src/Puck.World.Browser/bin/Release/net11.0/publish/wwwroot --worlds worlds/official --allow-dirty
 src/Puck.Cli/publish/puck.exe official serve --tree artifacts/official --port 61102
 ```
 
@@ -348,12 +348,16 @@ its sources. So is a manifest naming any object hash not spelled
 `sha256/<64 lowercase hex>`, the engine's own pin grammar: the refusal names the
 field before any byte is fetched.
 
-`sources[]` is the authoring workspace: every `.puck` file under the worlds
-directory, its sidecar locks, and every `.world.json` document that has no
-`.puck` source, each named by its worlds-relative path
-(`games/klondike.puck`). A `documents[]` entry is named by its document name
-(`games/klondike`, `puck`), which the studio treats as opaque, and names the
-`sources[]` file that authors it; `composed[]` names the island root. The
+`sources[]` is the authoring workspace: every package the published package's
+entry reads (the package itself and each one it imports, bases on or
+references a file of), with every `.puck` file in each, its sidecar locks, and
+every `.world.json` document that has no `.puck` source, each named by its
+path relative to the worlds tree holding the packages
+(`gallery/building/toybox.puck`), so a source's relative import names another
+`sources[]` file. A `documents[]` entry is named by its document name
+(`gallery/building/toybox`, `official/official`), which the studio treats as
+opaque, and names the `sources[]` file that authors it; `composed[]` names the
+island root, the package's entry. The
 studio finds the island root through `composed[]`, never by a file name.
 
 `native/engineBoot.ts`'s `bootEngineFromOfficial` boots the engine from those

@@ -3,7 +3,7 @@ schema: "puck.world.definition.v1"
 basis: "debug"
 documentId: "machine-debugger-tests"
 
-import "gallery/layout"
+import "../gallery/building/layout"
 
 // Schedules act as seat1. Positioning another body requires the same explicit Drive grant as live play.
 grants: map(range(14, 17), i => { grantee: "seat1", budget: 64, capability: Drive, subject: $"body:{i}" })
@@ -36,9 +36,9 @@ machines: concat(
       engine: "humble-gaming-deck"
       configuration {
         schema: "puck.humble-gaming-deck.configuration.v1"
-        content { path: "cartridges/deck/colour-bars.deck" }
+        content { path: "../gallery/cartridges/deck/colour-bars.deck" }
       }
-      contentFolders ["cartridges/deck"]
+      contentFolders ["../gallery/cartridges/deck"]
       preferFolderDefault: false
     }
     // The range's televisions and the gallery toybox's decks are no part of these checks: mounted, but not advanced.

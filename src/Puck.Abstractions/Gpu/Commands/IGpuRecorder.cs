@@ -79,18 +79,6 @@ public interface IGpuRecorder {
         System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(destination: data, value: index);
         PushConstants(bindPoint: bindPoint, commandBufferHandle: commandBufferHandle, data: data, offset: 0, pipelineLayoutHandle: pipelineLayoutHandle, stageFlags: stageFlags);
     }
-    /// <summary>Records one step of a compute kernel whose push index chooses its work: the index, read by the compute
-    /// stage (<see cref="PushIndex"/>), then a dispatch of the given groups (<see cref="Dispatch"/>).</summary>
-    /// <param name="commandBufferHandle">The command buffer being recorded.</param>
-    /// <param name="pipelineLayoutHandle">The bound compute pipeline's layout.</param>
-    /// <param name="index">The index.</param>
-    /// <param name="groupCountX">The X group count.</param>
-    /// <param name="groupCountY">The Y group count.</param>
-    /// <param name="groupCountZ">The Z group count.</param>
-    void DispatchStep(nint commandBufferHandle, nint pipelineLayoutHandle, uint index, uint groupCountX, uint groupCountY = 1u, uint groupCountZ = 1u) {
-        PushIndex(bindPoint: GpuBindPoint.Compute, commandBufferHandle: commandBufferHandle, index: index, pipelineLayoutHandle: pipelineLayoutHandle, stageFlags: GpuShaderStage.Compute);
-        Dispatch(commandBufferHandle: commandBufferHandle, groupCountX: groupCountX, groupCountY: groupCountY, groupCountZ: groupCountZ);
-    }
     /// <summary>Binds a geometry buffer's vertices at vertex binding 0.</summary>
     /// <param name="commandBufferHandle">The command buffer being recorded.</param>
     /// <param name="bufferHandle">The <see cref="IGpuBuffer.BufferHandle"/> of a buffer created with
@@ -227,24 +215,6 @@ public interface IGpuRecorder {
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="sizeBytes"/> is zero or not a multiple of four, or
     /// <paramref name="offsetBytes"/> is not a multiple of four.</exception>
     void ClearStorageBuffer(nint commandBufferHandle, nint bufferHandle, ulong sizeBytes, ulong offsetBytes = 0);
-    /// <summary>Records a zero fill of a range of a buffer that compute dispatches read and write, between them: every
-    /// earlier compute access of the buffer finishes before the fill (<see cref="ClearStorageBuffer"/>), and the fill is
-    /// visible to every later one.</summary>
-    /// <param name="commandBufferHandle">The command buffer being recorded.</param>
-    /// <param name="bufferHandle">The buffer.</param>
-    /// <param name="sizeBytes">The bytes filled; positive and a multiple of four, the range lying within the buffer.</param>
-    /// <param name="offsetBytes">The first byte filled; a multiple of four.</param>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="sizeBytes"/> is zero or not a multiple of four, or
-    /// <paramref name="offsetBytes"/> is not a multiple of four.</exception>
-    void ClearComputeBuffer(nint commandBufferHandle, nint bufferHandle, ulong sizeBytes, ulong offsetBytes = 0) {
-        TransitionBuffer(commandBufferHandle: commandBufferHandle, bufferHandle: bufferHandle,
-            sourceAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
-            destinationAccessMask: GpuAccess.TransferWrite, destinationStageMask: GpuStage.Transfer);
-        ClearStorageBuffer(commandBufferHandle: commandBufferHandle, bufferHandle: bufferHandle, sizeBytes: sizeBytes, offsetBytes: offsetBytes);
-        TransitionBuffer(commandBufferHandle: commandBufferHandle, bufferHandle: bufferHandle,
-            sourceAccessMask: GpuAccess.TransferWrite, sourceStageMask: GpuStage.Transfer,
-            destinationAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
-    }
     /// <summary>Records a barrier moving an image between layouts over the given access and stage scopes.</summary>
     /// <param name="commandBufferHandle">The command buffer being recorded.</param>
     /// <param name="imageHandle">The image.</param>
@@ -272,14 +242,6 @@ public interface IGpuRecorder {
     /// <param name="sourceStageMask">The prior stages.</param>
     /// <param name="destinationStageMask">The following stages.</param>
     void TransitionBuffer(nint commandBufferHandle, nint bufferHandle, GpuAccess sourceAccessMask, GpuAccess destinationAccessMask, GpuStage sourceStageMask, GpuStage destinationStageMask);
-    /// <summary>Records a barrier on one buffer that orders every earlier compute dispatch's reads and writes of it before
-    /// every later compute dispatch's, as the steps of one pass over the same buffer need (<see cref="TransitionBuffer"/>).</summary>
-    /// <param name="commandBufferHandle">The command buffer being recorded.</param>
-    /// <param name="bufferHandle">The buffer.</param>
-    void OrderComputeBuffer(nint commandBufferHandle, nint bufferHandle) =>
-        TransitionBuffer(commandBufferHandle: commandBufferHandle, bufferHandle: bufferHandle,
-            sourceAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
-            destinationAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
     /// <summary>Records an acceleration-structure build (<see cref="IGpuAccelerationStructures"/>) into a structure's
     /// storage, with the barriers around it: every earlier transfer, compute and build write is visible to the build's
     /// reads of its inputs and scratch, and the build's write is visible to every later build, copy and compute read.

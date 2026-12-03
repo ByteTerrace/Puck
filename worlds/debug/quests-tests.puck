@@ -12,7 +12,7 @@ schema: "puck.world.definition.v1"
 basis: "stage"
 documentId: "quests-tests"
 
-import "set-controls"
+import "../gallery/set-controls"
 import "../standard/quests"
 
 seatDefaults {

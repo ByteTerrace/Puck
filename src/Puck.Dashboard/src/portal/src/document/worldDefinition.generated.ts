@@ -6562,6 +6562,17 @@ export type WorldAnchorSeat = {
   partId?: string | null;
 };
 
+export type WorldArrivals = {
+  /**
+   * The spawn points arrivals anchor at, cycled by peer index, each arrival facing its anchor's yaw; absent anchors at the seats' spawns (bodies.seatSpawns, or bodies.seatPose).
+   */
+  spawns?: (string | null)[] | null;
+  /**
+   * The least distance, in metres, between an arrival's foot and any standing body's, strictly positive; absent keeps the seat kit's own width, the widest its collider stands about its foot.
+   */
+  spacing?: number | null;
+};
+
 export type WorldAttention = "Unobserved" | "Glimpsed" | "Watched" | "Occupied";
 
 export type WorldAudioCue = {
@@ -6970,6 +6981,7 @@ export type WorldBodiesDefaults = {
   seatPose?: WorldSeatSpawnPose | null;
   localTimeRate?: string | null;
   movingBodies?: number | null;
+  arrivals?: WorldArrivals | null;
 };
 
 export type WorldBodyContactMode = "Overlap" | "Solid";
@@ -15734,6 +15746,10 @@ export type WorldScreen = {
    * The share, in [0, 1], of the viewing eye's adaptation the display's picture follows: zero shows a white picture at Luminance under every exposure, so a dark scene's exposure blows it out as a camera does; one shows it at display white whatever the exposure, so the display reads the same by day and by night. The light the picture casts follows the same share, so it keeps its proportion to the picture. Absent is zero. A screen whose source is a window onto another world ignores it. Omitted from the wire when null.
    */
   adaptation?: number | null;
+  /**
+   * The screen's stable name, unique among the document's screens (IsName), or null for an unnamed screen. A grant names a screen by it (screen:<name>), which holds whatever Index a composition gives the screen, so a module that declares screens can hand its importers the subjects their visitors need. Omitted from the wire when null.
+   */
+  name?: string | null;
 };
 
 export type WorldScreenCarry = {
@@ -17724,7 +17740,7 @@ export type WorldUpTurnRates = {
    */
   field?: number;
   /**
-   * The ceiling on how fast a measured ground-contact normal may turn the up axis — a discontinuity filter, not a smoothing rate: it should sit an order of magnitude above the fastest curvature this kit's own top speed can walk, so ordinary running adopts the surface exactly and only a collider crease is spread across a few ticks. Both rates must remain positive after Q48.16 compilation.
+   * The ceiling on how fast a measured ground-contact normal may turn the up axis — a discontinuity filter, not a smoothing rate: it should sit an order of magnitude above the fastest curvature this kit's own top speed can walk, so ordinary running adopts the surface exactly and only a collider crease is spread across a few ticks. Each rate is non-negative, and a positive rate must stay positive after Q48.16 compilation.
    */
   contact?: number;
 };

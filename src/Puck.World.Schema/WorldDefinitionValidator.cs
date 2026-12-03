@@ -1120,6 +1120,11 @@ public static partial class WorldDefinitionValidator {
             localSeats: localSeats,
             errors: errors
         );
+        ValidateArrivals(
+            arrivals: definition.Population.Arrivals,
+            spawnPointIds: spawnPointIds,
+            errors: errors
+        );
         // Validated in the AUTHORED seconds, not definition.CompiledInputHold: every compiled *Ticks field
         // collapses to 0 at simulation.rateHz 0 (a legal, non-stepping world), so a ticks-domain check would refuse
         // an ordinary input-hold section on such a world. The rate is threaded through so ValidateInputHold can also
@@ -1253,6 +1258,7 @@ public static partial class WorldDefinitionValidator {
         var addonNames = ValidateAddons(
             addons: definition.Addons,
             populationCapacity: definition.Population.Capacity,
+            screens: definition.Screens,
             errors: errors
         );
 
@@ -1667,9 +1673,18 @@ public static partial class WorldDefinitionValidator {
         // band; these two are the only rules that hand out a screen index, and they must exclude ONE set.
         // A world declares any number of screens: a residency holds a slot only for those resident at once
         // (SdfWorldTables.SettleScreenSlots), so only the identity's format bounds the indices.
+        var screenNames = new HashSet<string>(comparer: StringComparer.Ordinal);
         foreach (var screen in definition.Screens) {
             if (screen is { Index: >= 0 and < SdfProgramBuilder.MaxScreenIdentities } && !screenIndices.Add(screen.Index)) {
                 errors.Add(item: $"screens index {screen.Index} is duplicated.");
+            }
+            if (screen?.Name is not { } name) {
+                continue;
+            }
+            if (!WorldScreen.IsName(text: name)) {
+                errors.Add(item: $"screens index {screen.Index} name '{name}' is not a screen name: one without whitespace or ':', and not a number, which a screen subject reads as an index.");
+            } else if (!screenNames.Add(item: name)) {
+                errors.Add(item: $"screens name '{name}' is duplicated.");
             }
         }
         if (((long)WorldPlacementPolicy.ScreenSpan(definition: definition) + authoring.AuthoringHeadroomScreens) > SdfProgramBuilder.MaxScreenIdentities) {
@@ -1724,6 +1739,7 @@ public static partial class WorldDefinitionValidator {
             addonNames: addonNames,
             groupIds: groupIds,
             populationCapacity: definition.Population.Capacity,
+            screens: definition.Screens,
             localSeats: localSeats,
             errors: errors
         );

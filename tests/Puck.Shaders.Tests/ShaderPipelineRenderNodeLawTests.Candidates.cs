@@ -111,9 +111,11 @@ public sealed partial class ShaderPipelineRenderNodeLawTests {
                 expected: installedPlan,
                 actual: node.Plan
             );
+            // The graph's passes build side by side, so passes beside the failing one may create objects after it; the
+            // build releases those too.
             Assert.Equal(
                 expected: (failAt - 1),
-                actual: candidate.Length
+                actual: (gpu.CreatedBeforeFailure - installed.Length)
             );
             Assert.All(
                 action: static created => Assert.Equal(

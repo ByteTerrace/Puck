@@ -59,11 +59,11 @@ public sealed partial class SdfProgramBuilder {
             Instances: m_instances.Count,
             Instructions: instructions,
             PathEdges: pathEdges,
-            RigidLeaves: checked((2 * shapes)),
+            RigidLeaves: 0,
             Segments: segments,
             SweepCurves: m_sweepCurves.Count,
-            WorldSegments: segments
-        );
+            WorldSegments: 0
+        ).AtAnalysisCeilings(shapes: shapes);
 
         return new SdfProgramCapacity(
             Instances: m_instances.Count,

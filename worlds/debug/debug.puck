@@ -18,6 +18,7 @@ basis: "stage"
 documentId: "debug"
 
 import "../standard/skies"
+import "../standard/inter"
 import "../standard/free-camera"
 import "../standard/benchmark"
 import "../standard/visitors"
@@ -29,7 +30,7 @@ import "benchmark-route"
 import "moon-route"
 // The trip on past the moon to the star (`world.benchmark run sun`).
 import "sun-route"
-import "shapes"
+import "../gallery/shapes"
 import "studio"
 import "controls"
 import "devices"
@@ -53,10 +54,11 @@ import "traversal"
 import "kinematics-scope"
 import "targeting"
 import "companion"
-// The camera's exposure, which the gallery's inspection lever drives (exposure.puck), and the gallery itself, a building
-// as modules under one root placement (gallery/gallery.puck): this world stands it at layout.puck's `galleryFrame`.
-import "exposure"
-import "gallery/gallery"
+// The camera's exposure, which the gallery's inspection lever drives (../gallery/exposure.puck), and the gallery itself,
+// a building as modules under one root placement (gallery-debug.puck): this world stands it at layout.puck's
+// `galleryFrame`.
+import "../gallery/exposure"
+import "gallery-debug"
 import "firs"
 import "../standard/conifer"
 // The board game room's hidden-information tables, which hold no bodies: the sealed-bid auction, the shedding card game,
@@ -84,7 +86,7 @@ import "input-modes"
 // The seat's instrument and the score its presses are judged against (bard.puck).
 import "bard"
 import "press"
-import "size"
+import "../standard/size"
 import "addon-hud"
 import "watchdog"
 import "guide"
@@ -97,8 +99,8 @@ import "water"
 import "pool"
 import "water-scenery"
 import "forest"
-// The time of day: the sun and the sky on one clock (day.puck).
-import "day"
+// The time of day: the sun and the sky on one clock (../gallery/day.puck).
+import "../gallery/day"
 
 
 // The test room's palette slots.
@@ -143,18 +145,7 @@ admission [
 // (paintings.puck) wires and declares; the gallery itself wires none.
 
 // The font the shape gallery's plinth labels emboss in.
-text {
-  defaultFont: "inter"
-  fonts [
-    {
-      name: "inter"
-      source: "fonts/inter-regular.ttf"
-      hash: "sha256/40d692fce188e4471e2b3cba937be967878f631ad3ebbbdcd587687c7ebe0c82"
-      // ASCII, and the signs the shape stations' learn panels typeset formulas with (middle dot, minus, root, ≤ and ≥).
-      codePointRanges ["U+0020-U+007E", "U+00B7", "U+2212", "U+221A", "U+2264-U+2265"]
-    }
-  ]
-}
+interText()
 
 // How many levels of windows inside windows the presentation draws; a face past it shows its session's fallback colour.
 // Six paintings that each show a world holding the six make every level six times the one before, so two levels.

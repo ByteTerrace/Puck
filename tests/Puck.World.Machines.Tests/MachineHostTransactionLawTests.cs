@@ -19,10 +19,7 @@ public sealed class MachineHostTransactionLawTests {
     private const string CgbEngine = "gaming-brick";
     private const int MachineScreen = 8;
 
-    private static string CartridgePath(string file) => Path.Combine(
-        path1: RepositoryPaths.Resolve(relativePath: "worlds/debug/cartridges/cgb"),
-        path2: file
-    );
+    private static string CartridgePath(string file) => Puck.Testing.CommittedCartridges.Find(fileName: file);
     private static WorldDefinition WithMachineScreen(string engine, string contentPath, string? options) {
         var document = Fixtures.BuildDocument();
         var configuration = JsonSerializer.SerializeToElement(new { schema = "puck.gaming-brick.configuration.v1", model = "cgb", boot = "fast", content = new { path = contentPath } });

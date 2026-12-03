@@ -53,7 +53,7 @@ public static partial class AzureCommand {
     // The deployment's outputs: those a deploy job left in artifacts/production-outputs.json, or, on a machine that did not
     // deploy (the GPU machine writing cache sets), the platform deployment's own, read through the Azure CLI's sign-in and
     // its current subscription.
-    private static async Task<JsonNode> DeployedOutputsAsync() => (File.Exists(path: OutputsPath)
+    private static async Task<JsonNode> DeployedOutputsAsync() => (File.Exists(path: AzurePaths.Outputs)
         ? Outputs()
         : await AzJsonAsync("deployment", "group", "show", "-g", DefaultResourceGroup, "-n", "puck-production-platform", "--query", "properties.outputs", "-o", "json").ConfigureAwait(continueOnCapturedContext: false));
 }

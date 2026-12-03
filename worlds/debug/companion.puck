@@ -5,10 +5,10 @@
 import "../standard/inputs"
 import "../standard/companion"
 import "../standard/player/player"
-import "avatars/moth/contract"
+import "../gallery/avatars/moth/contract"
 import "../standard/lockon"
 import "../standard/marks"
-import "shapes"
+import "../gallery/shapes"
 
 let companionBody = (galleryPopulation - 1)
 

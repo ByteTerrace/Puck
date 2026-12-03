@@ -22,7 +22,7 @@ this file is corrected in the same change.
 | Shared audio compilation | `AudioDocumentCompiler`, `ApuNotePeriod` in the shared forge package; `TuneRom.Build` for world audio |
 | Boot ROMs | `BootRomBuilder`, `BootDivPrediction`, `BootRomLayout` in `Puck.HumbleGamingBrick`; the native ARM7TDMI firmware in [`Puck.AdvancedGamingBrick/Firmware`](../../../src/Puck.AdvancedGamingBrick/Firmware/README.md) |
 | The in-engine console | `src/Puck.World/ForgeCommandModule.cs` (`forge.new/open/show/set/remove/undo/check/build/save/export/play`) |
-| Shipped sources | `worlds/debug/cartridges/<target>/*.<target>.puck` (one folder per target, `cgb/`, `dmg/` and `agb/`, and `deck/` for `*.hgd.puck` beside the `.deck` selections, which a world lists in a machine's `contentFolders`), authored source only; `shared/` holds the modules several targets import, each declaring `schema: "puck.cartridge.v1"` so a world-source walk of the package never takes it for a world module |
+| Shipped sources | `worlds/<package>/cartridges/<target>/*.<target>.puck` in the package whose machines load them (the gallery's games in `worlds/gallery/cartridges`, the test cartridges in `worlds/debug/cartridges`; one folder per target, `cgb/`, `dmg/` and `agb/`, and `deck/` for `*.hgd.puck` beside the `.deck` selections, which a world lists in a machine's `contentFolders`), authored source only; `shared/` holds the modules several targets import, each declaring `schema: "puck.cartridge.v1"` so a world-source walk of the package never takes it for a world module |
 
 Every compiler consumes the same rules, variables, sprites and input conditions, through
 `CartridgeRuleLowering`: a compiler supplies labels, jumps, one comparison, a counted loop's
@@ -46,7 +46,7 @@ into a C# template. `Puck.GamingBricks.Forge` depends on Abstractions, Assets an
    hot-loads the draft into a screen, where `<play>` is a file directly in one of
    the target machine's `contentFolders` (`*.cartridge.json` is git-ignored
    under `worlds/`). In a gallery root only the toybox's Deck stations name
-   folders (`toyboxLibrary`, so `worlds/debug/cartridges/deck/`); the rental
+   folders (`toyboxLibrary`, so `worlds/gallery/cartridges/deck/`); the rental
    bricks name none, so `forge.play` refuses there and a cgb or agb cartridge is
    seen through the machine's configured content path instead (below). The console cannot
    compile `.puck`, so `forge.open` reads JSON only.
@@ -110,7 +110,7 @@ cached.
   `import` a `.puck` module; its templates and constants come in
   (`CartridgeDocumentEmitter.LowerSource`, which `puck compile`, the language
   server and the round-trip test use), never rows. The game lives once as a
-  template in `worlds/debug/cartridges/shared/` (`tetromino.puck`), and each target's source
+  template in `worlds/gallery/cartridges/shared/` (`tetromino.puck`), and each target's source
   imports it, declares `target` and `palettes`, and calls it. A module contributes no standalone document.
 - **A Color-only image cannot run on the DMG.** The cgb image arms the speed
   switch and executes STOP, which parks a monochrome processor until a key is
