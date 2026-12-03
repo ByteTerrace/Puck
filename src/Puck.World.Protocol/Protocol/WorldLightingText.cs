@@ -488,7 +488,7 @@ public static class WorldLightingText {
         var exposure = WorldRenderExposure.Resolve(exposure: definition.Render.Exposure);
 
         echo = echo.Segment().Head(head: "indirect")
-            .Field(key: "tier", value: (indirect?.Tier ?? SdfIndirectTier.Medium).ToString().ToLowerInvariant())
+            .Field(key: "tier", value: (indirect?.Tier ?? SdfIndirectTier.Off).ToString().ToLowerInvariant())
             .Field(key: "lights", value: Describe((indirect?.Sources?.Lights ?? new BindableScalar(literal: 1f))))
             .Field(key: "emission", value: Describe((indirect?.Sources?.Emission ?? new BindableScalar(literal: 1f))))
             .Field(key: "screens", value: Describe((indirect?.Sources?.Screens ?? new BindableScalar(literal: 1f))))

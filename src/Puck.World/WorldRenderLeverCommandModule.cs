@@ -376,6 +376,7 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
         link.SubmitSessionLever(lever: WorldSessionLevers.ShadowTexelsPolicy(preset: preset), principal: principal);
         link.SubmitSessionLever(lever: WorldSessionLevers.ReflectionsPolicy(reflections: preset.Reflections), principal: principal);
         link.SubmitSessionLever(lever: WorldSessionLevers.SurfaceQualityPolicy(surface: preset.Surface), principal: principal);
+        link.SubmitSessionLever(lever: WorldSessionLevers.ParkingPolicy(parking: preset.Parking), principal: principal);
         link.SubmitSessionLever(lever: WorldSessionLevers.IndirectBudgetPolicy(preset: preset), principal: principal);
         link.SubmitSessionLever(lever: new WorldSessionLever(Section: WorldSection.Render, Name: WorldSessionLevers.NestedTable, A: 0d, View: table), principal: principal);
         SubmitLever(
@@ -389,10 +390,7 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
         SubmitLever(link, principal, WorldSessionLevers.SkyFieldScale, preset.SkyFieldScale);
         SubmitLever(link, principal, WorldSessionLevers.BloomQuality, ((double)preset.Bloom));
         SubmitLever(link, principal, WorldSessionLevers.RayQueries, (preset.RayQueries ? 1.0 : 0.0));
-        SubmitLever(link, principal, WorldSessionLevers.Indirect, ((double)(preset.Indirect ?? (tier switch {
-            QualityTier.Low or QualityTier.Medium => SdfIndirectTier.Medium,
-            _ => SdfIndirectTier.High,
-        }))));
+        SubmitLever(link, principal, WorldSessionLevers.Indirect, ((double)(preset.Indirect ?? SdfIndirectTier.Off)));
         SubmitLever(link, principal, WorldSessionLevers.RenderScale,
             WorldRenderScaleTiers.Scale(tier: preset.RenderScaleFloor), b: ((double)WorldRenderScaleOperation.Floor),
             section: WorldSection.Views);

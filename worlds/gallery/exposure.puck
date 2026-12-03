@@ -3,6 +3,7 @@
 // the building owns the lever.
 
 import "../standard/skies"
+import "../standard/tones"
 import "shapes"
 
 // The exposure's floor and key through the day (the `exposure` block below): EV 7 and a stop and a quarter from dawn to
@@ -64,6 +65,7 @@ render {
     maximum: 16
     adaptation: 0.75
     local: 0.5
+    localReflectance: localReflectance
     band: 0.75
     low {
       clock: altitude

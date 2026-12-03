@@ -336,15 +336,29 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
         }
 
         return WorldOverviewCamera.Resolve(
-            definition: definition,
             height: height,
             width: width
         );
     }
 
     private static WorldCamera? ResolveCameraRow(WorldDefinition definition, string? name) {
-        if (name is not null) {
-            foreach (var camera in definition.Cameras) {
+        if (FindCamera(cameras: definition.Cameras, name: name) is { } named) {
+            return named;
+        }
+        if (FindCamera(cameras: definition.Cameras, name: definition.Views.DefaultCamera) is { } authoredDefault) {
+            return authoredDefault;
+        }
+
+        return ((definition.Cameras.Count > 0)
+            ? definition.Cameras[0]
+            : null
+        );
+
+        static WorldCamera? FindCamera(IReadOnlyList<WorldCamera> cameras, string? name) {
+            if (name is null) {
+                return null;
+            }
+            foreach (var camera in cameras) {
                 if (string.Equals(
                     a: camera.Name,
                     b: name,
@@ -353,19 +367,8 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
                     return camera;
                 }
             }
-
-            // The named camera vanished from a LATER destination mutation — fall through to the destination's
-            // default projection rather than freezing on a dangling reference.
-            return ((definition.Cameras.Count > 0)
-                ? definition.Cameras[0]
-                : null
-            );
+            return null;
         }
-
-        return ((definition.Cameras.Count > 0)
-            ? definition.Cameras[0]
-            : null
-        );
     }
     /// <inheritdoc/>
     public SdfFrame Dress(SdfProgram program, DynamicTransform[] transforms, SdfMovedTransforms moved, SdfMeshDrawList meshDraws, uint width, uint height, float deltaSeconds, float interpolationAlpha) {
@@ -402,6 +405,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
             RenderScale = (((Session is { } settings) && (ViewName is { } name)) ? settings.Ceiling(view: name) : 1f),
             // A window shows the luminance beyond its glass, which the view looking through it exposes.
             Unexposed = (m_windowFit is not null),
+            WindowAdaptation = ((m_windowFit is not null) ? WindowAdaptation : 0f),
         });
         Film?.Invoke(obj: m_views);
 
@@ -448,7 +452,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
             // Its tier is the destination's own: its views read its own irradiance volume, which also meters its
             // exposure and occludes its fixtures, as a seat presented there would.
             settings: WorldRenderSettings.FrameSettingsOf(definition: m_mirror.Definition, environment: in environment, levers: Session,
-                indirectTier: (m_mirror.Definition.Render.Indirect?.Tier ?? SdfIndirectTier.Medium),
+                indirectTier: (m_mirror.Definition.Render.Indirect?.Tier ?? SdfIndirectTier.Off),
                 shadeDefault: WorldRenderSettings.CompileShade(Session?.ShadeOverride ?? m_mirror.Definition.Render.Shade?.Definition)) with {
                 // The far plane the panel was dressed at, which its field surface queries end at too.
                 FarDistance = m_dressedFarDistance,
@@ -462,6 +466,8 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
 
         return ((HostFrame is { } host) ? TakeLevers(frame: m_frameWriter, height: height, host: host(), views: m_views, width: width) : frame);
     }
+    /// <summary>Gets or sets the authored window exposure adaptation share for an opening view, in [0, 1].</summary>
+    public float WindowAdaptation { get; set; }
     /// <summary>Gets or sets the frame the presentation dressed this frame, whose levers the frames of a session rendered
     /// through a residency of its own take (<see cref="TakeLevers"/>), or <see langword="null"/> for an emitter whose scene
     /// takes them itself (<see cref="WorldRoutedScene"/>).</summary>

@@ -29,6 +29,11 @@ public sealed partial class WorldRenderSettings {
     /// or <see langword="null"/> for <see cref="SdfSurfaceQuality.Default"/>. Boots at <c>render.surface</c>; a quality
     /// preset's row (the device table) moves it live.</summary>
     public SdfSurfaceQuality? SurfaceQuality { get => m_surfaceQuality; set { m_surfaceQuality = value; m_revision++; } }
+    private SdfResidencyParking? m_parking;
+    /// <summary>The residency-parking timings (<see cref="Puck.SdfVm.SdfFrameSettings.Parking"/>), or
+    /// <see langword="null"/> for <see cref="SdfResidencyParking.None"/>. Boots at <c>render.parking</c>; a quality
+    /// preset's row (the device table) moves it live.</summary>
+    public SdfResidencyParking? Parking { get => m_parking; set { m_parking = value; m_revision++; } }
     private WorldFarShadows? m_farShadows;
     private WorldRenderIndirectBudget? m_indirectBudget;
     private bool m_cadenceGate;
@@ -68,12 +73,13 @@ public sealed partial class WorldRenderSettings {
         Temporal = defaults.Temporal;
         SkyQuality = defaults.SkyQuality;
         SkyFieldScale = defaults.SkyFieldScale;
-        IndirectTier = (defaults.Indirect?.Tier ?? SdfIndirectTier.Medium);
+        IndirectTier = (defaults.Indirect?.Tier ?? SdfIndirectTier.Off);
         RayQueries = defaults.RayQueries;
         DistantShadows = defaults.DistantShadows;
         ViewsRate = defaults.ViewsRate;
         Reflections = defaults.Reflections;
         SurfaceQuality = defaults.Surface;
+        Parking = defaults.Parking;
         FarShadows = defaults.FarShadows;
         DynamicResolution = defaults.DynamicResolution;
         CadenceGate = true;

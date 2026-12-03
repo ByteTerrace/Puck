@@ -43,6 +43,7 @@ public sealed partial class WorldRenderSettings {
             ShadowTexels = ResolveShadowTexels(row: levers?.ShadowTexels),
             Reflections = ((levers is { } reflecting) ? reflecting.Reflections : render.Reflections),
             SurfaceQuality = ((levers is { } surfacing) ? surfacing.SurfaceQuality : render.Surface),
+            Parking = ((levers is { } parking) ? parking.Parking : render.Parking),
             IndirectSources = environment.Indirect.Gains.Sources,
             IndirectGains = environment.Indirect.Gains,
             IndirectBounces = environment.Indirect.Bounces,

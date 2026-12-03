@@ -12,19 +12,14 @@ namespace Puck.SignedDistance;
 /// <param name="InkHigh">The curvature magnitude at which the ink outline saturates.</param>
 /// <param name="InkColor">The ink outline's linear RGB color.</param>
 public readonly record struct SdfCurvature(float Cavity, float Rim, float Ink, float InkLow, float InkHigh, Vector3 InkColor) {
-    /// <summary>The default curvature magnitude at which the ink outline saturates.</summary>
-    public const float DefaultInkHigh = 16f;
-    /// <summary>The default curvature magnitude at which the ink outline starts.</summary>
-    public const float DefaultInkLow = 6f;
+    /// <summary>The neutral curvature magnitude at which the ink outline saturates when unauthored.</summary>
+    public const float DefaultInkHigh = 1f;
+    /// <summary>The neutral curvature magnitude at which the ink outline starts when unauthored.</summary>
+    public const float DefaultInkLow = 0f;
 
-    /// <summary>Gets the default ink outline color.</summary>
-    public static Vector3 DefaultInkColor { get; } = new(
-        x: 0.02f,
-        y: 0.02f,
-        z: 0.03f
-    );
-    /// <summary>Gets the curvature shading an unauthored world renders: every gain zero, the ink band and color at their
-    /// defaults.</summary>
+    /// <summary>Gets the neutral ink outline color when unauthored (black).</summary>
+    public static Vector3 DefaultInkColor { get; } = Vector3.Zero;
+    /// <summary>Gets the curvature shading an unauthored world renders: every gain zero, unit ink band and black ink.</summary>
     public static SdfCurvature Default { get; } = new(
         Cavity: 0f,
         Ink: 0f,
@@ -40,12 +35,12 @@ public readonly record struct SdfCurvature(float Cavity, float Rim, float Ink, f
 /// table the shadow and views passes read (<see cref="Pack"/>), and bin them into <see cref="SdfLightGrid"/> for tile selection.
 /// </summary>
 public sealed class SdfLights {
-    /// <summary>The default point or spot light's luminous intensity, in candela: about a 1,000-lumen bulb's.</summary>
-    public const float DefaultPointIntensity = 80f;
-    /// <summary>The default rim exponent.</summary>
-    public const float DefaultRimPower = 3f;
-    /// <summary>The pinned sun's illuminance, in lux: a clear midday sun.</summary>
-    public const float DefaultSunIlluminance = 100000f;
+    /// <summary>The neutral luminous intensity, in candela, for a point, spot or tube light that authors none: zero.</summary>
+    public const float DefaultPointIntensity = 0f;
+    /// <summary>The neutral rim falloff exponent when unauthored: one (linear).</summary>
+    public const float DefaultRimPower = 1f;
+    /// <summary>The neutral illuminance, in lux, for a directional light that authors none: zero.</summary>
+    public const float DefaultSunIlluminance = 0f;
     /// <summary>The largest penumbra half-slope a directional light admits; the shadow gather's cone is three times
     /// it and must stay a valid chord.</summary>
     public const float MaxPenumbraSlope = 0.3f;
@@ -54,12 +49,8 @@ public sealed class SdfLights {
 
     private int m_count;
 
-    /// <summary>Gets the pinned sun direction, from a surface toward the sun.</summary>
-    public static Vector3 DefaultSunDirection { get; } = new(
-        x: 0.51343602f,
-        y: 0.79349202f,
-        z: 0.32673201f
-    );
+    /// <summary>Gets the neutral direction from a surface toward a directional light when unauthored: zenith (+Y).</summary>
+    public static Vector3 DefaultSunDirection { get; } = Vector3.UnitY;
 
     /// <summary>Gets or sets the curvature shading.</summary>
     public SdfCurvature Curvature { get; set; } = SdfCurvature.Default;

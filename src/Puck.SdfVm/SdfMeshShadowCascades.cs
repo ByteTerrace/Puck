@@ -185,7 +185,7 @@ public readonly struct SdfMeshShadowCascades {
         var lights = frame.Lights;
         var key = lights.RoleLight(role: SdfShadowSlots.Primary);
 
-        if (snapshot.Quality.DisableSoftShadows || (key < 0)) {
+        if (snapshot.Quality.DisableSoftShadows || (key < 0) || !frame.ShadowCoverage.IsActive) {
             return default;
         }
 

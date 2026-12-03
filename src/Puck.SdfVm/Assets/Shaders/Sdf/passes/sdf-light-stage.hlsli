@@ -103,13 +103,13 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             // A picture value of one shows at the screen's luminance in nits, adapted by the share of the eye's
             // adaptation the display follows (the display row's x, sdfEmissionAdaptationGain), so a display that follows
             // all of it reads the same under every exposure. An opening's image is the luminance
-            // beyond it raised by the view beyond's exposure to the window share (SDF_WINDOW_ADAPTATION, the composite of
-            // every window view), so this view applies the rest of its own exposure to it: the window shows the world
-            // beyond at an exposure between its own and this view's. The view's screen fidelity eases the scale to the
-            // value that leaves the composite's exposure as the picture itself, so a framed screen shows its source
-            // exactly.
+            // beyond it raised by the view beyond's exposure to its authored window share (opening.display.y, the
+            // composite of every window view), so this view applies the rest of its own exposure to it: at zero the
+            // window shows physical unadapted radiance, at one the world beyond at its own exposure. The view's screen
+            // fidelity eases the scale to the value that leaves the composite's exposure as the picture itself, so a
+            // framed screen shows its source exactly.
             float scale = (isOpening
-                ? pow(max(passGroup.exposure, 1.0e-12), -SDF_WINDOW_ADAPTATION)
+                ? pow(max(passGroup.exposure, 1.0e-12), -opening.display.y)
                 : (opening.state.z * sdfEmissionAdaptationGain(opening.state.z, passGroup.exposure, opening.display.x)));
 
             color *= lerp(scale, (1.0 / max(passGroup.exposure, 1.0e-12)), saturate(passGroup.screenFidelity));
@@ -340,7 +340,7 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             // The local adaptation (SdfExposure.Local): the surface's exposure moves that share of the way from the
             // view's toward the one its own illumination would meter, the light arriving at it (the lights' diffuse
             // terms and the volume's, what a white surface here would show) against the view's meter reading taken as
-            // a scene of SDF_LOCAL_REFLECTANCE albedo, within SDF_LOCAL_ADAPTATION_RANGE stops: a dim ceiling lifts
+            // a scene of passGroup.localReflectance albedo, within passGroup.localAdaptationRange stops: a dim ceiling lifts
             // and a sunlit floor compresses, while a dark paint under the same light stays dark. It precedes the
             // display-referred terms below. The self-emission follows the local gain only by the share its emissive
             // adaptation leaves (sdfEmissionAdaptationGain, which the emissive already took against the view's exposure),
@@ -361,7 +361,8 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             color = sdfShadeInkPhase(shadeBinding, shadeStamp, color, linework, edges);
 #endif
             if (!sdfToonStyled(shadeMaterial) && curvatureShading) {
-                float lit = saturate(((incoming * localGain) * passGroup.exposure) / SDF_REFERENCE_WHITE);
+                float referenceWhite = (SDF_METER_CALIBRATION / ((100.0 * SDF_SATURATION_HEADROOM) * max(passGroup.localReflectance, 1.0e-4)));
+                float lit = saturate(((incoming * localGain) * passGroup.exposure) / referenceWhite);
 
                 color = (applyCurvatureShading((color * passGroup.exposure), s.curvature, lit) / max(passGroup.exposure, 1.0e-12));
             }

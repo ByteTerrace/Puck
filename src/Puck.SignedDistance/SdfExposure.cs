@@ -45,19 +45,21 @@ public enum SdfExposureMode {
 /// <param name="Center">How far the meter weights the image toward its centre, in [0, 1]: a pixel counts
 /// <c>1 − Center · r²</c>, with <c>r</c> its distance from the centre over the half diagonal. Zero weights every pixel
 /// alike.</param>
-public readonly record struct SdfExposure(SdfExposureMode Mode, float Ev100, float Minimum, float Maximum, float Compensation, float Adaptation, float Local, float Band, float Low, float High, float Center) {
-    /// <summary>The most stops the local adaptation moves a surface's exposure from the view's, either way.</summary>
-    public const float LocalRange = 6f;
-    /// <summary>The reflectance the local adaptation takes the meter's reading, a scene luminance, to stand for: the
-    /// illuminance over π a surface of this albedo would show the reading at, which each surface's own illumination is
-    /// measured against.</summary>
-    public const float LocalReflectance = 0.4f;
-    /// <summary>The exposed linear value, before the tone curve and encode, of a white surface under the illumination an automatic
-    /// exposure's meter aims for: the meter's calibration over the saturation headroom at ISO 100 and over
-    /// <see cref="LocalReflectance"/>, about a quarter. The stylized curvature terms take their full strength on a
-    /// surface lit this brightly and fade with its light below it, so a dim room's edges stay as dim as its
-    /// walls.</summary>
-    public const float ReferenceWhite = (SdfPhotometry.MeterCalibration / ((100f * SdfPhotometry.SaturationHeadroom) * LocalReflectance));
+/// <param name="LocalReflectance">The reflectance the local adaptation takes the meter's reading to stand for, in (0, 1];
+/// absent is <see cref="DefaultLocalReflectance"/> (0.18, standard middle grey).</param>
+/// <param name="LocalRange">The most stops the local adaptation moves a surface's exposure from the view's, either way;
+/// absent is <see cref="DefaultLocalRange"/>.</param>
+public readonly record struct SdfExposure(SdfExposureMode Mode, float Ev100, float Minimum, float Maximum, float Compensation, float Adaptation, float Local, float Band, float Low, float High, float Center, float LocalReflectance = SdfExposure.DefaultLocalReflectance, float LocalRange = SdfExposure.DefaultLocalRange) {
+    /// <summary>The default stops the local adaptation moves a surface's exposure from the view's, either way.</summary>
+    public const float DefaultLocalRange = 6f;
+    /// <summary>The neutral reflectance the local adaptation takes the meter's reading to stand for: 18% middle grey.</summary>
+    public const float DefaultLocalReflectance = 0.18f;
+    /// <summary>Returns the exposed linear value, before the tone curve and encode, of a white surface under the
+    /// illumination an automatic exposure's meter aims for at <paramref name="localReflectance"/>.</summary>
+    /// <param name="localReflectance">The assumed scene reflectance, positive.</param>
+    /// <returns>The reference white exposed luminance.</returns>
+    public static float ReferenceWhiteOf(float localReflectance) =>
+        (SdfPhotometry.MeterCalibration / ((100f * SdfPhotometry.SaturationHeadroom) * localReflectance));
     /// <summary>The exposed linear value, before the tone curve and encode, the local adaptation scales a view's sky share down to where its
     /// brightest texel would exceed it, so a window from a dim room shows the sky's gradient rather than white.</summary>
     public const float SkyPeakTarget = 1f;
@@ -82,7 +84,7 @@ public readonly record struct SdfExposure(SdfExposureMode Mode, float Ev100, flo
     public const int MeterPixelWeight = 64;
 
     /// <summary>Gets the identity exposure used when the author supplies no exposure.</summary>
-    public static SdfExposure Default { get; } = new() { High = 1f, UnitGain = true };
+    public static SdfExposure Default { get; } = new() { High = 1f, LocalRange = DefaultLocalRange, LocalReflectance = DefaultLocalReflectance, UnitGain = true };
 
     /// <summary>Whether the view applies a gain of one without converting EV100 to a multiplier.</summary>
     public bool UnitGain { get; init; }

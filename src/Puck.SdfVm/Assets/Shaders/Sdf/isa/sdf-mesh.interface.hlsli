@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-mesh' (sha256/732032fc9483cfdd8fba9a8c7a398d0f7694918f056f39b987a10aa53a56764f). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-mesh' (sha256/db1199a98724d93214e4d85a5a05b2c4c7f56002d8c0222874a4580c431e31bc). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_MESH
 #define PUCK_SHADER_INTERFACE_SDF_MESH
 
@@ -61,10 +61,10 @@ struct SdfMeshPass {
     [[vk::offset(384)]] uint lightCount;
     [[vk::offset(388)]] float lightScale;
     [[vk::offset(392)]] float localAdaptation;
-    [[vk::offset(396)]] uint meshDraws;
-    [[vk::offset(400)]] uint2 meshIrradianceGeometry;
-    [[vk::offset(408)]] uint _pad408;
-    [[vk::offset(412)]] uint _pad412;
+    [[vk::offset(396)]] float localAdaptationRange;
+    [[vk::offset(400)]] float localReflectance;
+    [[vk::offset(404)]] uint meshDraws;
+    [[vk::offset(408)]] uint2 meshIrradianceGeometry;
     [[vk::offset(416)]] int4 meshIrradianceLevels[3];
     [[vk::offset(464)]] float4 meshIrradianceSpacings[3];
     [[vk::offset(512)]] float4 meshShadowCascades[16];
