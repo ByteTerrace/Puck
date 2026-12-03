@@ -1066,6 +1066,8 @@ public static partial class WorldDefinitionValidator {
             errors.Add(item: $"bodies.networkPlayers {definition.Population.NetworkPlayers} is outside 0..{peerCapacity} for the authored capacity.");
         }
 
+        ValidateVisitorBodies(population: definition.Population, errors: errors);
+
         // 0 disables the reconnect grace window (immediate teardown); the 600s ceiling mirrors world.wait's own
         // ten-minute bound. Validated in authored seconds, not derived ticks — at rate 0 a positive value means
         // NEVER, not a tick count (see CompiledTickDuration).

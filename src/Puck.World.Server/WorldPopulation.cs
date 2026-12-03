@@ -273,9 +273,15 @@ public sealed partial class WorldPopulation : IWorldInhabitants {
     // counts humans only, never a census bot, inhabitant or companion, and is a CEILING, never a boot reservation.
     // Refreshed by CompileFixedTables on a swap/rebuild.
     private int m_remoteCap;
-    // The lowest slot index a live inhabited body occupies (Capacity = none). Inhabited bodies claim the top of the
-    // entity table (capacity minus one downward); the census ceiling reads this floor so census peers never reach an inhabitant.
-    // Reconciled by ReconcileInhabitants.
+    // Which body an arrival takes, compiled from bodies.visitorBodies by CompileFixedTables on every build: the body
+    // indices a visitor takes in order (the declared list, or every peer index ascending when none is declared), the
+    // indices anything else arriving takes (every peer index not held for visitors, ascending), the local seats' for a
+    // seat-door traveler, and the mask of bodies held for visitors (null when none is declared). Every door that picks
+    // a body reads these, through ArrivalOrder, SeatOrder and HoldsFor.
+    private int[] m_visitorOrder = [];
+    private int[] m_autonomousOrder = [];
+    private int[] m_seatOrder = [];
+    private bool[]? m_heldForVisitors;
     private int m_revision;
     private byte m_seatKit;
     // Where each seat's body spawns, from the definition — staggered around the origin,

@@ -127,6 +127,36 @@ public sealed partial class WorldPopulation {
         m_lookAssignment = definition.LookAssignment;
         // The remote-human admission cap moves with the live document (a swap can raise or lower networkPlayers).
         m_remoteCap = definition.Population.NetworkPlayers;
+        CompileArrivalOrders(visitorBodies: definition.Population.VisitorBodies);
+    }
+    // The validator admits only distinct peer indices within the capacity; an index past this table (a document whose
+    // capacity grew without a rebuild of the table) is left out rather than trusted.
+    private void CompileArrivalOrders(IReadOnlyList<int>? visitorBodies) {
+        var peers = Math.Max(val1: 0, val2: (Capacity - LocalSeatCount));
+
+        m_seatOrder = [.. Enumerable.Range(start: 0, count: Math.Min(val1: LocalSeatCount, val2: Capacity))];
+
+        if (visitorBodies is null) {
+            m_visitorOrder = [.. Enumerable.Range(start: LocalSeatCount, count: peers)];
+            m_autonomousOrder = m_visitorOrder;
+            m_heldForVisitors = null;
+
+            return;
+        }
+
+        var held = new bool[Capacity];
+        var order = new List<int>(capacity: visitorBodies.Count);
+
+        foreach (var body in visitorBodies) {
+            if ((body >= LocalSeatCount) && (body < Capacity) && !held[body]) {
+                held[body] = true;
+                order.Add(item: body);
+            }
+        }
+
+        m_visitorOrder = [.. order];
+        m_autonomousOrder = [.. Enumerable.Range(start: LocalSeatCount, count: peers).Where(predicate: index => !held[index])];
+        m_heldForVisitors = held;
     }
     // What the solid rows compile into: the contact field the definition selects (the ONE derivation both a fresh
     // activation and a live body read; the field provider's program is handed in pre-built at runtime, and at boot it

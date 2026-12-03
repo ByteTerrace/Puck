@@ -1417,6 +1417,28 @@ public static partial class WorldDefinitionValidator {
             errors.Add(item: "bodies.seatActivation[0] must be 'eager' — the session's first seat cannot start on-demand.");
         }
     }
+    // A visitor body is a peer body (never a local seat's, never past the capacity), named once, and the list holds a
+    // body for every visitor the networkPlayers cap admits, so the cap, not the list, is what turns a visitor away.
+    private static void ValidateVisitorBodies(WorldBodiesDefaults population, List<string> errors) {
+        if (population.VisitorBodies is not { } bodies) {
+            return;
+        }
+
+        var named = new HashSet<int>(capacity: bodies.Count);
+
+        for (var index = 0; (index < bodies.Count); index++) {
+            var body = bodies[index];
+
+            if ((body < population.LocalSeats) || (body >= population.Capacity)) {
+                errors.Add(item: $"bodies.visitorBodies[{index}] {body} is outside {population.LocalSeats}..{(population.Capacity - 1)}: a visitor body is a peer body past the local seats, within the capacity.");
+            } else if (!named.Add(item: body)) {
+                errors.Add(item: $"bodies.visitorBodies[{index}] names body {body} again.");
+            }
+        }
+        if (bodies.Count < population.NetworkPlayers) {
+            errors.Add(item: $"bodies.visitorBodies names {bodies.Count} bodies, fewer than the {population.NetworkPlayers} visitors bodies.networkPlayers admits.");
+        }
+    }
     private static void ValidateSeatSpawns(IReadOnlyList<string> seatSpawns, HashSet<string> spawnPointIds, int localSeats, List<string> errors, WorldSeatSpawnPose? pose) {
         if (pose is { } authored) {
             if ((seatSpawns.Count != 0) || !VectorFunctions.IsFinite(vector: authored.Position) || !float.IsFinite(f: authored.YawDegrees)) {
