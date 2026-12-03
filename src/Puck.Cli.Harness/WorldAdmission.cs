@@ -3,7 +3,9 @@ namespace Puck.Cli;
 /// <summary>The host admission (<c>HostAdmission</c>, in this harness) that <c>puck gate</c>,
 /// <c>puck affected</c> and <c>puck lease heavy|gpu</c> wait on, as the World starts reach it. The harness installs it by default; <see cref="Install"/> can replace it for a test. A World process passes it inside <see cref="WorldLaunch.Admit"/> before every process a verb
 /// starts (each replica of <c>puck test --reproduce</c> and <c>--workers</c>, a sweep's legs, a canary's boots); a World
-/// booted inside this process (<c>puck bench</c>, <c>puck determinism</c>) passes it through <see cref="WaitInProcess"/>.
+/// booted inside this process (<c>puck bench</c>, <c>puck determinism</c>) passes it through <see cref="WaitInProcess"/>,
+/// and a heavy verb working in its own process (<c>mesh audit</c>, <c>mesh preview</c>, <c>mesh scene</c>) through
+/// <see cref="HoldHeavy"/>.
 /// The wait is the admission's own bounded, heartbeat-printing wait on the host's timer, never a spin, and the waiting
 /// process's own descendants and the holds of its ancestors hold back neither a heavy start's CPU wait nor a device step's
 /// wait for room on the GPU, so a verb under <c>puck lease heavy</c> or the gate does not wait on its own runs.</summary>
@@ -30,6 +32,27 @@ public static class WorldAdmission {
         }
 
         return (reservation ?? EmptyAdmission.Instance);
+    }
+    /// <summary>Holds the machine's heavy lease for a heavy verb's work in this process (<see cref="HeavyLease.Hold"/>), admitted
+    /// by the installed admission on the verb's expected peak class: the one door by which a verb that bakes, audits or
+    /// traces in its own process, rather than in a World it starts, takes host admission before its work. The lease's queue,
+    /// headroom wait and wait lines are <c>puck lease heavy</c>'s, so two such verbs started together share the machine by
+    /// measured headroom, and the second waits, printing why on standard error, or is refused. It nests beneath an
+    /// ancestor's heavy lease, and holds nothing when no admission is installed (a test) or no checkout owns a lease root.</summary>
+    /// <param name="verb">The verb, which names the holder in the lease and in its wait lines.</param>
+    /// <param name="kind">The verb's expected peak class, from its own estimate of the work: <see cref="HostStartKind.Step"/>
+    /// for a bounded focused run, <see cref="HostStartKind.HeavySuite"/> otherwise.</param>
+    /// <param name="waitSeconds">The seconds the verb waits for the lease and headroom (its <see cref="HeavyLease.WaitOption"/>);
+    /// zero refuses at once.</param>
+    /// <param name="cancellationToken">Stops the wait.</param>
+    /// <returns>The hold, which the verb disposes when its work ends.</returns>
+    /// <exception cref="HostAdmissionRefusedException">The machine had no headroom within the wait, or the work can never fit
+    /// on it.</exception>
+    /// <exception cref="TimeoutException">The lease stayed held exclusively or queued past the wait.</exception>
+    public static IDisposable HoldHeavy(string verb, HostStartKind kind, int waitSeconds, CancellationToken cancellationToken = default) {
+        if ((Installed is not { } admit) || (Puck.RepositoryPaths.FindRoot() is not { } checkout) || !CliGit.TryResolveMainCheckout(mainCheckout: out _, repository: checkout)) { return EmptyAdmission.Instance; }
+
+        return HeavyLease.Hold(admit: admit, cancellationToken: cancellationToken, clock: TimeProvider.System, kind: kind, repositoryRoot: checkout, verb: verb, wait: TimeSpan.FromSeconds(seconds: waitSeconds));
     }
     private sealed class EmptyAdmission : IDisposable {
         public static readonly EmptyAdmission Instance = new();
