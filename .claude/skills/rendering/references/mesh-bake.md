@@ -300,7 +300,8 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
   `SdfMeshCpuField`, the field levels and the laws' stand-ins read it) and the
   kernel's (`isa/sdf-edge-root.hlsli`, which `passes/sdf-mesh-bake-stage.hlsli`
   runs for a surface lattice). A surface lattice is a gradient points lattice
-  whose mode word sets bit 2: its record's height word names where its edge
+  whose mode word's plane field carries `SdfMeshBakeLattice.SearchFlag`: its
+  record's height word names where its edge
   rows start in the point table (`SdfMeshBakeBatch.EdgeBase`), each row its
   start sample's point plus an edge row (`SdfEdgeRoot.EdgeRow`), and a row
   whose edge row is zero is a plain sample, answered by one probe. Each row
@@ -591,7 +592,15 @@ slot's last job is released (`GpuBufferSizing.Granule`), and bound through the s
 own World set at the bake's point member, where the tables' World sets bind the
 unused-member buffer (`SdfWorldTables.BackgroundWorldSet`).
 `SdfMeshBakeBatch.InputRows` is the highest input prefix actually read: explicit
-points retain their sample offsets; saved poses still begin after all samples.
+points retain their sample offsets; saved poses begin after all samples, then
+every surface lattice's edge rows, then every lattice's selection runs, each
+section's lattices in dispatch order. `SdfMeshBakeBatch.PointRuns` walks that
+layout and the three bases (`PoseBase`, `EdgeBase`, `SelectionBase`) sum the
+same rows; `SdfMeshBakeLattice` tables every word of a lattice's record, which
+`SdfMeshBakeBlock.WriteLattice` writes and the kernels read through its
+generated `SDF_MESH_BAKE_*` constants. A selection run is a row of exact float
+values (first instance, count), as every other row of the float table carries
+its numbers.
 A grid-only batch without poses needs no input rows. Do not allocate or write
 its sample-count holes; nothing reserves `MeshBakeMaxSamples` rows merely
 because that is the sampled output budget. Interior holes before explicit
@@ -604,6 +613,22 @@ scheduler takes no work and every group behind it waits. Cold bakes expose this;
 warm meshes bypass it. Keep the sampled-output bound while allowing the input
 table to carry all the batch's poses. The posed-cube and growing-input-table
 laws exercise that boundary.
+
+- **Every input a group's samples or mesh read is in its sealed geometry.**
+  The one door is `SdfMeshBakeGroup.Seal`: it stages the pose rows
+  (`SdfMeshGeometryBuilder.StagePoseRows` hashes them as staged, and stages the
+  turn and a slot's lanes only where the geometry reads them) and the group's
+  selection (`SdfMeshBakeSelection`, the instances whose instructions the
+  geometry hashed), then seals. The finished mesh key and in-flight reuse read
+  `Sealed`, and the checkpoints read `GroupInput` over the same hash, so all
+  three see one closure. The kernel holds up its side: the mask selects exactly
+  the selection's runs (after the poses and edge rows in the point table,
+  `SdfMeshBakeBatch.SelectionBase`), a chain's skip sphere is centred where the
+  staged chain puts it (`sdfDynamicChainCenter`, no turn), and the bake's walk
+  takes no whole-program skip (`SDF_GROUP_LOCAL_WALK`). CPU interval bounds
+  admit a group only when the geometry's resource closure
+  (`SdfMeshGeometryBuilder.Resources`, each instruction asked with its blend)
+  holds nothing they cannot see (`SdfMeshPathBake.Boundable`).
 
 - **Edge weathering reads the baked normal field.** `sdfMeshSurfaceNormal`
   supplies the visibility record's curvature through `sdfMeshMeanCurvature`:
@@ -1877,8 +1902,9 @@ laws exercise that boundary.
   which the geometry hashes before the tier and the operands' poses, its
   palette and its pose rows. The closure is the group's own: no packed field,
   program step scale (which clamps a march, never a bake sample) or static
-  run's place in the program joins it (`SampleInput` writes a run selector as
-  the run's first place), so an edit keys again only the groups whose geometry
+  run's place in the program joins it (`SampleInput` writes the lattice's
+  selection as none, since the geometry hashed the selected instances'
+  instructions), so an edit keys again only the groups whose geometry
   reads what it changed, and one canonical field keys alike wherever a program
   schedules it (`SdfFieldGraph`). A tier
   changes what a lattice samples only through those rows or the lattice's own

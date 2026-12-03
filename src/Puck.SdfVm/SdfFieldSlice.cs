@@ -157,7 +157,7 @@ public sealed class SdfFieldSlice {
                 Origin: Vector3.Zero,
                 Selector: (((index & 1) == 0) ? -1 : worldSelector)
             ) {
-                Instances = (((index & 1) == 0) ? instances : 1),
+                Selection = (((index & 1) == 0) ? SdfMeshBakeSelection.Run(count: instances, first: 0) : SdfMeshBakeSelection.None),
                 LivePoses = true,
                 Points = m_points.AsMemory(start: first, length: count),
             };

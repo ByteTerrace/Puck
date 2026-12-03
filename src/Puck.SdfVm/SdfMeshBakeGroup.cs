@@ -105,6 +105,11 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
     /// <summary>Gets the program ordinals of the instances the group holds, in program order; none for the world
     /// group.</summary>
     public IReadOnlyList<int> InstanceIndices => m_instances;
+    /// <summary>Gets the instances every lattice of the group samples (<see cref="SdfMeshBakeRequest.Selection"/>):
+    /// <see cref="InstanceIndices"/> as runs, set when the group is sealed, so the bake kernel's mask selects the instances
+    /// the geometry hashed and the CPU excerpt reads, and never another instance riding the group's slot (one that bakes
+    /// separately); none for the world group.</summary>
+    public SdfMeshBakeSelection Selection { get; private set; } = SdfMeshBakeSelection.None;
 
     /// <summary>Gets what a skinned group's influences and rigid fallback read (<see cref="SdfMeshSkinSource"/>), taken
     /// from the program the group was planned from when it was sealed; <see langword="null"/> for a group whose geometry
@@ -143,9 +148,10 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
     /// <summary>Gets the first slot of <see cref="PoseRows"/>.</summary>
     public int PoseFirst { get; private set; }
 
-    /// <summary>Gets the poses the group bakes through: the turn from world axes into its frame, then from its first slot
-    /// three rows a slot as the dynamic-transform table lays one out, what its geometry hashed, so its samples never read
-    /// the frame's transforms and its mesh is a function of its geometry, whatever frame each lattice dispatches in. A slot
+    /// <summary>Gets the poses the group bakes through (<see cref="SdfMeshGeometryBuilder.StagePoseRows"/>): the turn from
+    /// world axes into its frame where its geometry keys it, then from its first slot three rows a slot as the
+    /// dynamic-transform table lays one out, each row hashed into its geometry as staged, so its samples never read the
+    /// frame's transforms and its mesh is a function of its geometry, whatever frame each lattice dispatches in. A slot
     /// between two the group reads holds the identity.</summary>
     public Vector4[] PoseRows { get; private set; } = [];
 
@@ -807,26 +813,18 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
         }
         Geometry.AppendOperands(cell: SdfMeshTier.Cell(tier: Tier), transforms: transforms);
         Geometry.AppendTier(tier: Tier);
+        // What the bake kernel reads beside the program words of the group's own instructions, staged from the geometry
+        // and keyed by it before it seals: the pose rows (hashed as staged) and the instances its lattices select, the
+        // same list whose instructions the geometry hashed. The sealed geometry is the one closure the group's mesh key,
+        // its checkpoints and in-flight reuse all read.
+        PoseRows = Geometry.StagePoseRows(first: out var poseFirst);
+        PoseFirst = Math.Max(val1: 0, val2: poseFirst);
+        Selection = (IsWorld ? SdfMeshBakeSelection.None : SdfMeshBakeSelection.Of(instances: m_instances));
         Geometry.Seal();
         Sealed = Geometry.Geometry;
         Form = Geometry.Form;
         MaterialOrder = [.. Geometry.Materials];
         SampledSnapshots = [.. Geometry.Sampled.Select(selector: static entry => (entry.Key, entry.Value))];
-
-        var (first, last) = Geometry.PoseSlots;
-
-        if (first < 0) { return; }
-
-        var rows = new Vector4[(1 + (3 * ((last - first) + 1)))];
-        var turn = Geometry.BoundTurn;
-
-        rows[0] = new Vector4(w: turn.W, x: turn.X, y: turn.Y, z: turn.Z);
-        for (var row = 2; (row < rows.Length); row += 3) {
-            rows[row] = new Vector4(w: 1f, x: 0f, y: 0f, z: 0f);
-        }
-        Geometry.WritePoseRows(first: first, rows: rows.AsSpan(start: 1));
-        PoseFirst = first;
-        PoseRows = rows;
     }
     // The displacement a program's instance is drawn through.
     private static SdfMeshDisplacement DisplacementOf(SdfProgram program, int instance) {

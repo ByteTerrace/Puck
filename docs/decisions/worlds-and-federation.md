@@ -603,7 +603,10 @@ attended: a participant holds a control application on a screen that shows it
 possesses (a free camera, a vehicle) stands
 within the authored distance of one of those screens, measured in fixed point
 from the screen's place, and, where the author says how far behind a screen's
-face still counts (`behind`), on the side its picture faces. On every other
+face still counts (`behind`), on the side its picture faces, and, where the
+author names a place (`region`), from inside that place, so a screen behind a
+wall runs for no one outside it. Inside is the place's region occupancy, which
+the world-events feed senses after the same advance. On every other
 tick it is **suspended**: its clock
 stops, it keeps its hardware state, and it resumes from that state on the tick
 it is attended again. The tick decides it in one place, `WorldTick`'s

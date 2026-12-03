@@ -148,7 +148,7 @@ public sealed class SdfFieldSliceLawTests {
         Assert.Equal((2 * slice.Chunks), first.Lattices.Length);
         Assert.All(first.Lattices, request => Assert.True(request.Gradients));
         Assert.Equal(expected: -1, actual: lattice.Selector);
-        Assert.Equal(expected: 1, actual: lattice.Instances);
+        Assert.Equal(expected: (0, 1), actual: lattice.Selection.RunAt(index: 0));
         Assert.True(condition: lattice.Gradients);
         // An abandoned dispatch hands its lattice back, and the next frame takes it again.
         bake.Abandon(batch: first);
