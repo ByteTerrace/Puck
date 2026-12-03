@@ -46,7 +46,7 @@ public sealed partial class SdfWorldTablesWorkLawTests {
 
     [Fact]
     public void GeometryLandsThroughBackgroundWorkAndWaitsForItsOwnSubmissionButNotLaterPoseOrLightingUploads() {
-        using var rig = new Rig(holdFences: true, distinctBuffers: true);
+        using var rig = new Rig(holdFences: true, trackObjects: true);
         var mesh = ResidencyTriangle();
         var draw = new SdfMeshDraw(identity: "geometry", material: 0, mesh: mesh, objectToWorld: Matrix4x4.Identity);
         var frame = rig.Frame with { MeshDraws = [draw], MeshDrawsRevision = 1 };
@@ -91,7 +91,7 @@ public sealed partial class SdfWorldTablesWorkLawTests {
 
     [Fact]
     public void ARelocatedMeshBufferCannotBecomeResidentThroughItsOldGeometryFence() {
-        using var rig = new Rig(holdFences: true, distinctBuffers: true);
+        using var rig = new Rig(holdFences: true, trackObjects: true);
         // Beyond the arena's retained slack: removing this mesh forces relocation and a real region shrink.
         const int BigVertices = ((40 << 20) / (SdfMeshRecord.VertexWords * sizeof(uint)));
         var big = new SdfMesh(positions: new Vector3[BigVertices], indices: new uint[] { 0, 1, 2 });

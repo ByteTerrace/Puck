@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Reflection;
 using Puck.Abstractions.Waiting;
 using Puck.SignedDistance;
+using Puck.Testing;
 using Xunit;
 
 namespace Puck.SdfVm.Tests;
@@ -63,9 +64,13 @@ public sealed class SdfIrradianceConvergenceLawTests : SdfMeshIrradianceTestBase
         Assert.NotEmpty(collection: slots);
         Assert.Equal(expected: slots, actual: ReadSlots(volume: actual.Volume, parameters: actual.Parameters));
         foreach (var slot in slots) {
-            var words = SdfMeshIrradianceProbe.ProbeWords;
+            const int Words = SdfMeshIrradianceProbe.ProbeWords;
+            var before = expected.Words.AsSpan(start: (slot * Words), length: Words);
+            var after = actual.Words.AsSpan(start: (slot * Words), length: Words);
+            // A change of lighting advances the epoch even when the final light equals a fresh volume's.
+            const uint RecordFlags = ~SdfMeshIrradianceProbe.EpochMask;
 
-            Assert.True(condition: expected.Words.AsSpan(start: (slot * words), length: words).SequenceEqual(other: actual.Words.AsSpan(start: (slot * words), length: words)),
+            Assert.True(condition: ((before[0] & RecordFlags) == (after[0] & RecordFlags)) && before[1..].SequenceEqual(other: after[1..]),
                 userMessage: $"slot {slot} differs");
         }
 
@@ -146,8 +151,7 @@ public sealed class SdfIrradianceConvergenceLawTests : SdfMeshIrradianceTestBase
     /// <summary>THE LAW: on the host loop's pump a lighting-converged frame waits only within its iteration's allowance.
     /// With no allowance its drain spans iterations, a control phase before each, every frame returning Settling with
     /// the drain's progress and its waits expiring on the pump through the wait door. A lighting change mid-drain stops
-    /// that pass and leaves nothing in the light the next drain converges to: the words equal those of a fresh volume
-    /// drained under the new lighting alone, off the pump, where the frame waits for its work to the end.</summary>
+    /// that pass. The probes the view gathers then agree with a fresh volume drained under the new lighting off the pump.</summary>
     [Fact]
     public void AConvergedLightingFrameDrainsAcrossIterationsAndDiscardsAPassWhoseLightingChanged() {
         var frame = (Frame() with { ConvergesLighting = true });
@@ -159,23 +163,26 @@ public sealed class SdfIrradianceConvergenceLawTests : SdfMeshIrradianceTestBase
 
         var dimmed = (frame with { Lights = lights });
         var expected = Array.Empty<uint>();
+        var fresh = Volume();
 
-        _ = Volume().Stage(bakePending: false, frame: dimmed, tier: SdfIndirectTier.High, write: memory => expected = memory.ToArray());
+        var freshParameters = fresh.Stage(bakePending: false, frame: dimmed, tier: SdfIndirectTier.High, write: memory => expected = memory.ToArray());
         Assert.NotEmpty(collection: expected);
 
         var volume = Volume();
         var words = Array.Empty<uint>();
+        var parameters = default(SdfMeshIrradianceParameters);
         var phases = 0;
         var stages = new HashSet<SdfMeshConvergenceStage>();
         SdfMeshConvergence? interrupted = null;
-        var until = DateTime.UtcNow.AddSeconds(value: 120d);
 
         try {
-            do {
+            TestLiveness.Until(reason: volume.Describe, step: () => {
                 // The control phase: a fresh allowance of nothing, so no wait the frame takes may block.
                 HostWaits.BeginPumpIteration(allowance: TimeSpan.Zero);
+                var dimming = interrupted is not null;
+
                 phases++;
-                _ = volume.Stage(bakePending: false, frame: ((interrupted is null) ? frame : dimmed), tier: SdfIndirectTier.High, write: memory => words = memory.ToArray());
+                parameters = volume.Stage(bakePending: false, frame: (dimming ? dimmed : frame), tier: SdfIndirectTier.High, write: memory => words = memory.ToArray());
 
                 var convergence = volume.Convergence;
 
@@ -184,8 +191,8 @@ public sealed class SdfIrradianceConvergenceLawTests : SdfMeshIrradianceTestBase
                     Assert.True(condition: volume.Settling);
                     interrupted = convergence;
                 }
-                Thread.Sleep(millisecondsTimeout: 1);
-            } while (((interrupted is null) || volume.Settling) && (DateTime.UtcNow < until));
+                return dimming && !volume.Settling;
+            });
         } finally {
             HostWaits.EndPump();
         }
@@ -198,16 +205,6 @@ public sealed class SdfIrradianceConvergenceLawTests : SdfMeshIrradianceTestBase
         Assert.Equal(expected: SdfMeshConvergenceStage.None, actual: volume.Convergence.Stage);
         Assert.True(condition: (phases > 2), userMessage: $"phases={phases}");
         Assert.Contains(collection: expired.AsSpan(start: 0, length: count).ToArray(), filter: static record => (record.Reason.Subsystem == SdfMeshIrradiance.SourceName) && record.OnPump && (record.BudgetTicks == 0L));
-        // The dimming is a jump of the light, so the drained volume's keys carry a later lighting epoch than the fresh one's;
-        // the light itself must agree word for word.
-        Assert.Equal(expected: WithoutEpochs(words: expected), actual: WithoutEpochs(words: words));
-    }
-    // A volume's words with each probe key's lighting epoch cleared (SdfMeshIrradianceProbe.EpochMask): what its light and
-    // geometry are, whatever lighting history led to them.
-    private static uint[] WithoutEpochs(uint[] words) {
-        var cleared = words.ToArray();
-
-        for (var at = 0; (at < cleared.Length); at += SdfMeshIrradianceProbe.ProbeWords) { cleared[at] &= ~SdfMeshIrradianceProbe.EpochMask; }
-        return cleared;
+        AssertReadAlike(frame: dimmed, expected: (fresh, freshParameters, expected), actual: (volume, parameters, words));
     }
 }

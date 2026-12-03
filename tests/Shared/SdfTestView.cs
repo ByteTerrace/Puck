@@ -139,9 +139,8 @@ internal sealed class SdfTestView : IDisposable {
             reason: () => $"The irradiance volume never came to rest within {SettleFrames} frames: {Residency.MeshIrradiance.Describe()}"
         );
     }
-    // Produces frames until the view has stood a converged period in a row and its irradiance volume has settled
-    // (modeled on TemporalRig.StandConverged).
-    public void StandConverged(in FrameContext context) {
+    // Produces frames until cadence has kept the view's output for a full convergence period.
+    public void WaitForCadence(in FrameContext context) {
         var frameContext = context;
         var node = Runtime.NodeOf(instance: Instance)!;
         var standing = 0U;
@@ -153,7 +152,7 @@ internal sealed class SdfTestView : IDisposable {
 
                 _ = Produce(context: in frameContext);
                 standing = ((node.FrameCounter == rendered) ? (standing + 1U) : 0U);
-                return ((standing >= SdfWorldPackage.ConvergedRenders) && !Residency.MeshIrradiance.Settling);
+                return (standing >= SdfWorldPackage.ConvergedRenders);
             },
             building: () => (Residency.MeshIrradiance.Settling && Residency.MeshIrradiance.HostWorking),
             reason: () => $"The view never stood {SdfWorldPackage.ConvergedRenders} frames in a row within {StandFrames} frames: {Residency.MeshIrradiance.Describe()}"
