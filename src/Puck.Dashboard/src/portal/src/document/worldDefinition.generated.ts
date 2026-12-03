@@ -6970,6 +6970,7 @@ export type WorldBodiesDefaults = {
   seatPose?: WorldSeatSpawnPose | null;
   localTimeRate?: string | null;
   movingBodies?: number | null;
+  visitorBodies?: number[] | null;
 };
 
 export type WorldBodyContactMode = "Overlap" | "Solid";

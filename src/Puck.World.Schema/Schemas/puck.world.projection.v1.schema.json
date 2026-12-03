@@ -1926,6 +1926,15 @@
             "integer",
             "null"
           ]
+        },
+        "visitorBodies": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer"
+          }
         }
       },
       "additionalProperties": false,

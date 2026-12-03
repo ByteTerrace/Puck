@@ -41,6 +41,21 @@ admits (`TryAdmitRemotePeerAt`: a connection or a human's transfer) is a remote
 human and checks `CountRemoteHumans() >= m_remoteCap`; a parked human still
 counts.
 
+**Which body a visitor takes is authored (`bodies.visitorBodies`).** A visitor,
+by connection or by crossing, takes the first free body of
+`WorldPopulation.ArrivalOrder(remoteHuman: true)`: the declared list in its
+order, or with none declared every peer body ascending (the neutral default:
+the next body past the seats, the order the census fills in). A declared body
+holds only a visitor: the census (`IsCensusSlot`), inhabitants
+(`HighestFreeSlot`), companions and autonomous travelers
+(`WorldTransferEscrow.ArrivalSlot`) take from `ArrivalOrder(remoteHuman: false)`,
+and `TryAdmitTransferredEntityAtCore`, the door every peer admission passes,
+refuses a visitor on any other body and anything else on a visitor's
+(`HoldsFor`). The validator requires distinct peer indices within the capacity,
+at least `networkPlayers` of them. A pool keyed by the bodies players hold (the
+standard's `playerBodies` and `visitorBodies`, `worlds/standard/visitors.puck`)
+serves a visitor only in a world that declares them. A live edit moves no body.
+
 The receiving instance decides who is a human from what it hands out, never from
 a sender's claim (a federation sender's signature proves who speaks, not that it
 is honest). A traveler lands as a human
@@ -153,7 +168,7 @@ SAME retained body and generation in place
 templates — which is also what unparks and re-mints a replayed resume
 (`ApplyPeerAdmitted`'s generation-guarded unpark). An unverified or
 non-matching reconnect claims a fresh slot via `TryAdmitRemotePeer`'s
-`HighestFreeSlot`, which SKIPS a still-parked slot (its `Active` stays true)
+`FirstFreeVisitorBody`, which SKIPS a still-parked slot (its `Active` stays true)
 without ever reusing it.
 
 ## The `$parked:<bodyRef>` reserved rule channel

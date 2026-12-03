@@ -3119,6 +3119,7 @@ public static partial class WorldModelShape {
                 M("seatPose", typeof(global::System.Nullable<global::Puck.World.WorldSeatSpawnPose>), typeof(global::Puck.World.WorldBodiesDefaults), "SeatPose", Read | Write, static value => ((global::Puck.World.WorldBodiesDefaults)value).SeatPose),
                 M("localTimeRate", typeof(global::System.String), typeof(global::Puck.World.WorldBodiesDefaults), "LocalTimeRate", Read | Write, static value => ((global::Puck.World.WorldBodiesDefaults)value).LocalTimeRate, text: "a per-body clock rate counter"),
                 M("movingBodies", typeof(global::System.Nullable<global::System.Int32>), typeof(global::Puck.World.WorldBodiesDefaults), "MovingBodiesRaw", Read | Write, static value => ((global::Puck.World.WorldBodiesDefaults)value).MovingBodiesRaw),
+                M("visitorBodies", typeof(global::System.Collections.Generic.IReadOnlyList<global::System.Int32>), typeof(global::Puck.World.WorldBodiesDefaults), "VisitorBodies", Read | Write, static value => ((global::Puck.World.WorldBodiesDefaults)value).VisitorBodies),
                 M("observerDisclosure", typeof(global::Puck.World.WorldObserverDisclosure), typeof(global::Puck.World.WorldBodiesDefaults), "ObserverDisclosure", None),
             ],
             []),
