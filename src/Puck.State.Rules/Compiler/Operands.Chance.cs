@@ -288,7 +288,8 @@ public sealed class BagDrawDistribution {
     /// <param name="time">The clocks live numbers are read at.</param>
     /// <param name="scratch">The calling thread's scratch.</param>
     /// <returns>The distribution, or <see langword="null"/> for a bag the field or the rebuild bound refuses.</returns>
-    public GeneratingFunction? Read(StateArena arena, in ArenaTime time, Puck.Abstractions.Memory.ScratchContext scratch) => m_bag.Read(arena: arena, scratch: scratch, time: in time);
+    public GeneratingFunction? Read(StateArena arena, in ArenaTime time, Puck.Abstractions.Memory.ScratchContext scratch) =>
+        (DrawCount == 0 ? GeneratingFunction.One : m_bag.Read(arena: arena, scratch: scratch, time: in time));
 
     // The bag's distribution, or null for a bag the field or the rebuild bound refuses. A table of BagDrawAccumulator
     // keeps it while the table fits MaxTableLength; a change it cannot take (a value outside the table's room) rebuilds

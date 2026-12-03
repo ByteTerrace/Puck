@@ -1,5 +1,6 @@
 using Puck.Commands;
 using Puck.Networking;
+using Puck.World.Protocol;
 
 namespace Puck.World.Server;
 
@@ -14,4 +15,7 @@ public static partial class WorldAuthorityCheckpointCodec {
         );
     }
     internal static Principal ReadScriptActor(ref WireReader reader) => (!reader.ReadBoolean() ? default : ReadProgramOrPrincipal(reader: ref reader));
+    internal static int ScriptActorSize(Principal actor) => ((actor == default)
+        ? 1
+        : (1 + 1 + ((actor.Kind == PrincipalKind.World) ? 0 : WorldWireCodec.PrincipalSize(principal: actor))));
 }

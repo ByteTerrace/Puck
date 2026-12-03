@@ -6,7 +6,12 @@ namespace Puck.SdfVm;
 // An owner with several forms (a body that can switch looks: its own body, or that body in a suit) rides every form in
 // the program at once, each on dynamic slots of its own (SdfFrame.MeshForms). The bake draws one form of each owner and
 // keeps the others dormant: planned, baked and measured where their slots stand (the body's root, so at the tier its
-// demand asks), named ahead of the draws so the mesh region keeps their words, and drawn by no row.
+// demand asks), and drawn by no row. A dormant form is not resident: its meshes stand in the library and the store
+// (which takes their planes back once idle, SdfMesh.Restore), not in the mesh region. The form an owner's look names
+// while the owner still draws another (a held form) is named ahead of the draws, so its meshes land, from the store
+// where their planes were let go; the hold below keeps the owner on its old form until they stand. A dormant form
+// rests at its body's root, so its geometry is keyed in its slot's own frame and units (SdfMeshGeometryBuilder): every
+// body wearing one look shares one bake of it and one mesh in the region (SdfMeshLibrary.Share).
 //
 // The invariant: a frame draws an owner's named form only once every group of it shows what a settled bake of it shows
 // (ShowsProduct: its own product past the floor an arrival plans first, or no surface) and every piece of every such
@@ -32,14 +37,15 @@ public sealed partial class SdfMeshPathBake {
     private readonly HashSet<int> m_dormantSlots = [];
     private readonly HashSet<int> m_heldSlots = [];
     private readonly HashSet<int> m_placedDormant = [];
+    private readonly HashSet<int> m_placedHeld = [];
     // Whether DecideForms handed a form the draws since PlaceForms last ran, the owners whose named form is held, and the
     // forms handed the draws and the decisions that held one, since the bake began.
     private bool m_formsDecided;
     private int m_formsHeld;
     private long m_formsHanded;
     private long m_formHolds;
-    // One more each time the dormant set changes, and its value and the product revision when ServeAhead last named the
-    // dormant groups' meshes ahead.
+    // One more each time the dormant or the held set changes, and its value and the product revision when ServeAhead
+    // last named the held forms' meshes ahead.
     private long m_dormantRevision;
     private long m_dormantNamed = -1L;
     private long m_dormantNamedProduct = -1L;
@@ -86,7 +92,7 @@ public sealed partial class SdfMeshPathBake {
             if (range.Named && m_formDrawn.TryAdd(key: range.Form.Owner, value: index)) { range.Form.Drawn = true; }
         }
         m_placedDormant.Clear();
-        m_heldSlots.Clear();
+        m_placedHeld.Clear();
         m_formsHeld = 0;
         for (var index = 0; (index < m_forms.Count); index++) {
             var range = m_forms[index];
@@ -100,7 +106,7 @@ public sealed partial class SdfMeshPathBake {
             if (!range.Named) { continue; }
             m_formsHeld++;
             for (var slot = range.FirstSlot; (slot < (range.FirstSlot + range.SlotCount)); slot++) {
-                _ = m_heldSlots.Add(item: slot);
+                _ = m_placedHeld.Add(item: slot);
                 for (var at = m_groups.FirstOf(dynamic: true, key: slot); (at >= 0); at = m_groups.NextOf(index: at)) {
                     var group = m_groups[at];
 
@@ -109,6 +115,11 @@ public sealed partial class SdfMeshPathBake {
                     if (group.Leader is { Done: false } leader) { RaiseFirst(group: leader); }
                 }
             }
+        }
+        if (!m_placedHeld.SetEquals(other: m_heldSlots)) {
+            m_heldSlots.Clear();
+            m_heldSlots.UnionWith(other: m_placedHeld);
+            m_dormantRevision++;
         }
         if (m_placedDormant.SetEquals(other: m_dormantSlots)) { return; }
         m_dormantSlots.Clear();
@@ -165,16 +176,17 @@ public sealed partial class SdfMeshPathBake {
     private bool Dormant(SdfMeshBakeGroup group) => (group.Dynamic && (m_dormantSlots.Count > 0) && m_dormantSlots.Contains(item: group.Slot));
     // Whether a group rides a named form its owner still holds, which bakes ahead of everything else.
     private bool HeldForm(Group group) => (group.Dynamic && (m_heldSlots.Count > 0) && m_heldSlots.Contains(item: group.Slot));
-    // Whether the dormant groups' meshes must be named ahead again: the set moved, or a group's product did while any is
-    // dormant.
-    private bool DormantNamesMoved() => ((m_dormantNamed != m_dormantRevision) || ((m_dormantSlots.Count > 0) && (m_dormantNamedProduct != m_productRevision)));
-    // Appends the pieces of every dormant group's shown mesh, so the region keeps a form that draws nothing landed for
-    // the switch to it.
-    private void AppendDormantMeshes(List<SdfMesh> meshes) {
+    // Whether the held forms' meshes must be named ahead again: the dormant or held set moved, or a group's product did
+    // while a form is held.
+    private bool DormantNamesMoved() => ((m_dormantNamed != m_dormantRevision) || ((m_heldSlots.Count > 0) && (m_dormantNamedProduct != m_productRevision)));
+    // Appends the pieces of every held form's groups' shown meshes, so the region lands the form an owner's look names
+    // while the owner still draws another (FormStands waits on them). A dormant form no look names is named by nothing:
+    // its meshes leave the region and land again when a look names it.
+    private void AppendHeldMeshes(List<SdfMesh> meshes) {
         m_dormantNamed = m_dormantRevision;
         m_dormantNamedProduct = m_productRevision;
-        if (m_dormantSlots.Count == 0) { return; }
-        foreach (var slot in m_dormantSlots) {
+        if (m_heldSlots.Count == 0) { return; }
+        foreach (var slot in m_heldSlots) {
             for (var at = m_groups.FirstOf(dynamic: true, key: slot); (at >= 0); at = m_groups.NextOf(index: at)) {
                 var group = m_groups[at];
 
@@ -183,24 +195,35 @@ public sealed partial class SdfMeshPathBake {
             }
         }
     }
-    // Describes the forms: the owners listed, those holding their named form, the hand-overs and holding decisions, and
-    // the dormant groups with the distinct meshes they keep resident and those meshes' bytes, an upper bound of what the
-    // dormant forms add, since a mesh a drawn group shares costs nothing more. Under the gate.
+    // Describes the forms: the owners listed, those holding their named form, the hand-overs and holding decisions; the
+    // dormant groups no look names, with the distinct meshes they keep in the library and the store and those meshes'
+    // bytes, which the mesh region does not hold for them; and the held forms' distinct meshes and their bytes, which it
+    // holds named ahead, an upper bound of what they add, since a mesh a drawn group shares costs nothing more. Under the
+    // gate.
     private void DescribeForms(StringBuilder line) {
         var dormantGroups = 0;
         var dormantBytes = 0L;
-        var meshes = new HashSet<SdfMesh>(comparer: ReferenceEqualityComparer.Instance);
+        var heldBytes = 0L;
+        var dormant = new HashSet<SdfMesh>(comparer: ReferenceEqualityComparer.Instance);
+        var held = new HashSet<SdfMesh>(comparer: ReferenceEqualityComparer.Instance);
 
         foreach (var slot in m_dormantSlots) {
+            var isHeld = m_heldSlots.Contains(item: slot);
+
             for (var at = m_groups.FirstOf(dynamic: true, key: slot); (at >= 0); at = m_groups.NextOf(index: at)) {
                 var group = m_groups[at];
 
                 if (group.Retired) { continue; }
-                dormantGroups++;
-                if ((group.Shown is { } shown) && meshes.Add(item: shown)) { dormantBytes += SdfMeshRegion.PlacedBytesOf(mesh: shown); }
+                if (!isHeld) { dormantGroups++; }
+                if (group.Shown is not { } shown) { continue; }
+                if (isHeld) {
+                    if (held.Add(item: shown)) { heldBytes += SdfMeshRegion.PlacedBytesOf(mesh: shown); }
+                } else if (dormant.Add(item: shown)) {
+                    dormantBytes += SdfMeshRegion.PlacedBytesOf(mesh: shown);
+                }
             }
         }
-        _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" forms={m_formDrawn.Count} forms-held={m_formsHeld} forms-handed={m_formsHanded} form-holds={m_formHolds} forms-dormant-groups={dormantGroups} forms-dormant-meshes={meshes.Count} forms-dormant-bytes={dormantBytes}B");
+        _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" forms={m_formDrawn.Count} forms-held={m_formsHeld} forms-handed={m_formsHanded} form-holds={m_formHolds} forms-dormant-groups={dormantGroups} forms-dormant-meshes={dormant.Count} forms-dormant-bytes={dormantBytes}B forms-held-meshes={held.Count} forms-held-bytes={heldBytes}B");
         AppendHeldOn(line: line);
     }
     // Names, for each held form, the first group that keeps it from standing and why (FormStands), so a hold that never

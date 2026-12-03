@@ -13,12 +13,17 @@ namespace Puck.World;
 // program, a change delivered before the wait (a world.reload, a camera moved to a stop) reads settled while its program
 // is still queued or building, or while the bake has yet to measure its groups against the moved demand, since the
 // residency's bake of what came before it is done. The detail is the world's own residency's: the others draw at their
-// own cadence, so one that stops drawing would hold a wait on frames that never come. Read on the host pump.
+// own cadence, so one that stops drawing would hold a wait on frames that never come. The world's own residency holds
+// none of those conditions while it stands aside (HostStandsAside). Read on the host pump.
 public sealed partial class WorldScreenBinder : IWorldBakeReadiness {
     /// <inheritdoc/>
     public long Frames => (Presenter?.Composed.Frames ?? 0L);
-    /// <inheritdoc/>
-    public long Work => SdfMeshPathBake.Begun;
+
+    // Whether the world's own residency owes a reading nothing: it stands parked (SdfWorldResidency.StandsParked: no render
+    // or sight has wanted it since it gave its tables back). Every frame that displays the world, or sees or nears a window
+    // onto it, wants it in the host's capture (WorldViewGraphHost.WantSightedWorlds), which claims the wake before the
+    // pump reads this, so a world anything shows never stands aside.
+    internal bool HostStandsAside => (ViewHost is { StandsParked: true });
 
     /// <inheritdoc/>
     public bool IsSettledSince(long mark) => (
@@ -27,8 +32,8 @@ public sealed partial class WorldScreenBinder : IWorldBakeReadiness {
         ((presenter.Composed.Frames - mark) >= SdfMeshTier.SettleFrames) &&
         !presenter.Composed.Building &&
         !m_stamps.Rigid.HasPendingScatterCells &&
-        (ViewHost is { MeshPathBake: { StillPending: false, DetailSettled: true } bake }) &&
-        ReferenceEquals(objA: bake.Program, objB: presenter.Composed.Program) &&
+        (ViewHost is { } world) &&
+        (HostStandsAside || ((world.MeshPathBake is { StillPending: false, DetailSettled: true } bake) && ReferenceEquals(objA: bake.Program, objB: presenter.Composed.Program))) &&
         !ViewsBake()
     );
     /// <inheritdoc/>
@@ -55,10 +60,11 @@ public sealed partial class WorldScreenBinder : IWorldBakeReadiness {
         }
 
         var names = new List<string>();
+        var parked = HostStandsAside;
 
-        if (!ReferenceEquals(objA: world.MeshPathBake.Program, objB: presenter.Composed.Program)) {
+        if (!parked && !ReferenceEquals(objA: world.MeshPathBake.Program, objB: presenter.Composed.Program)) {
             names.Add(item: $"the world's bake holds another program than the presenter's ({Reasons(bake: world.MeshPathBake)}) {world.MeshPathBake.Describe()}");
-        } else if (world.MeshPathBake.StillPending) {
+        } else if (!parked && world.MeshPathBake.StillPending) {
             names.Add(item: Named(bake: world.MeshPathBake));
         }
         foreach (var residency in m_routedResidencies.Values) {
@@ -71,7 +77,7 @@ public sealed partial class WorldScreenBinder : IWorldBakeReadiness {
             if ((entry.Residency is { } residency) && Bakes(bake: residency.MeshPathBake)) { names.Add(item: Named(bake: residency.MeshPathBake)); }
         }
 
-        if ((names.Count == 0) && !world.MeshPathBake.DetailSettled) {
+        if ((names.Count == 0) && !parked && !world.MeshPathBake.DetailSettled) {
             return $"the world's meshes are still moving to the detail their demand asks ({Reasons(bake: world.MeshPathBake)}): {world.MeshPathBake.Describe()}";
         }
         if ((names.Count == 0) && m_stamps.Rigid.HasPendingScatterCells) {
@@ -100,14 +106,16 @@ public sealed partial class WorldScreenBinder : IWorldBakeReadiness {
         if (presenter.Composed.Frames < SdfMeshTier.SettleFrames) {
             return "measuring demand";
         }
-        if (!ReferenceEquals(objA: world.MeshPathBake.Program, objB: presenter.Composed.Program)) {
-            return "bake behind program";
-        }
-        if (world.MeshPathBake.StillPending) {
-            return ((world.MeshPathBake.DescribeUnsettled() is { Length: > 0 } reasons) ? reasons : "baking");
-        }
-        if (!world.MeshPathBake.DetailSettled) {
-            return ((world.MeshPathBake.DescribeUnsettled() is { Length: > 0 } reasons) ? reasons : "detail moving");
+        if (!HostStandsAside) {
+            if (!ReferenceEquals(objA: world.MeshPathBake.Program, objB: presenter.Composed.Program)) {
+                return "bake behind program";
+            }
+            if (world.MeshPathBake.StillPending) {
+                return ((world.MeshPathBake.DescribeUnsettled() is { Length: > 0 } reasons) ? reasons : "baking");
+            }
+            if (!world.MeshPathBake.DetailSettled) {
+                return ((world.MeshPathBake.DescribeUnsettled() is { Length: > 0 } reasons) ? reasons : "detail moving");
+            }
         }
         foreach (var residency in m_routedResidencies.Values) {
             if (Bakes(bake: residency.MeshPathBake)) { return $"{residency.Name} baking"; }
@@ -130,7 +138,7 @@ public sealed partial class WorldScreenBinder : IWorldBakeReadiness {
 
     private string? PendingMeshResidency => ((ViewHost is not { } host)
         ? "the world has no residency"
-        : ((host.MeshResidencyPending is { } pending)
+        : ((!HostStandsAside && (host.MeshResidencyPending is { } pending))
         ? $"the world's residency {pending}"
         : ((m_renderProbe is { Root.Runtime: { } runtime, Views: { } views })
             ? views.PendingMeshesIn(runtime: runtime)

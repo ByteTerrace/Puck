@@ -50,7 +50,10 @@ take the package folder, and the release publish compiles the package beside
 the published engine. `puck world player` composes those same steps into the
 folder a consumer machine runs (the owner's ruling: the RTX 2060 machine runs a
 prepared release build with its caches prewarmed and never builds, compiles a
-cartridge or cold-bakes). The published engine fills that folder's caches
+cartridge or cold-bakes). It ships exactly the packages its entry reads: the
+packages owning the files the entry's composition read through the compile door,
+each whole, so a world built from packages ships and plays as those packages and
+no sibling of them. The published engine fills that folder's caches
 itself, so each identity it ships is the one the consumer's boot derives; a
 consumer device whose window size or memory bars demand other mesh tiers is a
 baking target of its own.

@@ -106,6 +106,10 @@ public sealed partial class SdfWorldResidency {
         if (m_clock is { } clock) { m_wantedAt = clock.GetTimestamp(); }
         ClaimWake();
     }
+    /// <summary>Marks the residency as judged by the presentation's sight before anything has wanted it, so a residency
+    /// nothing ever renders or wants lets go on the pressed wait (<see cref="SightLetGo"/>), its arrival included, rather
+    /// than waiting on a first want that never comes. Called on the frame thread.</summary>
+    internal void JudgeBySight() => m_sighted = true;
     /// <summary>Records that a reader of the frame asked for the residency: a view the frame renders, or for a residency
     /// the sight does not judge (<see cref="Sighted"/>), a view the frame reads. A parked residency wakes at its next
     /// preparation.</summary>
@@ -161,7 +165,11 @@ public sealed partial class SdfWorldResidency {
             return false;
         }
 
-        m_tables = null;
+        // The signals reset before the tables go, so a build that finds no tables behind a completed signal knows another
+        // is coming (WaitTablesAsync, WaitReadyTablesAsync).
+        ResetReady();
+        Reset(source: ref m_tablesBuilt);
+        Volatile.Write(location: ref m_tables, value: null);
         m_probeTables = null;
         m_parked = true;
         m_wakeOwed = false;
@@ -170,7 +178,6 @@ public sealed partial class SdfWorldResidency {
         m_lightingForgotten = false;
         m_parks++;
         ForgetContent();
-        ResetReady();
         Array.Clear(array: m_renderedSignatures);
         // The clients unwind now, so the lighting's worker waiting on a job the parked tables will never pump lets go
         // before the retirement disposes them.

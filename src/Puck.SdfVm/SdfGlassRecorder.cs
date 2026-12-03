@@ -55,7 +55,7 @@ internal sealed class SdfGlassRecorder : SdfViewRecorder, IRenderGraphPackageRec
     private SdfShadeDispatch? m_shadePlan;
     private readonly SdfShadeSlots m_shade;
 
-    internal SdfGlassRecorder(RenderGraphPackageRecorderContext context, RenderGraphPackageGroups groups, SdfWorldPasses owner, SdfWorldView view) : base(owner: owner, instance: context.Instance, view: view) {
+    internal SdfGlassRecorder(RenderGraphPackageRecorderContext context, RenderGraphPackageGroups groups, SdfWorldPasses owner, SdfWorldTables tables, SdfWorldView view) : base(owner: owner, instance: context.Instance, view: view) {
         m_context = context;
         m_shade = new SdfShadeSlots(slots: context.InFlightFrames);
         m_owner = owner;
@@ -75,7 +75,7 @@ internal sealed class SdfGlassRecorder : SdfViewRecorder, IRenderGraphPackageRec
         m_reflectionDepthInput = Array.IndexOf(array: inputs, value: SdfWorldPackage.Parts.ReflectionDepth);
         m_reflectionColorInput = Array.IndexOf(array: inputs, value: SdfWorldPackage.Parts.ReflectionColor);
         m_history = new SdfHistoryPorts(inputs: inputs, outputs: [], slots: context.InFlightFrames);
-        m_sets = new RenderGraphPackageSets(context: context, groups: groups, groupLayoutHandles: view.Residency.Tables!.Pipeline(kernel: SdfKernel.Glass).GroupLayoutHandles);
+        m_sets = new RenderGraphPackageSets(context: context, groups: groups, groupLayoutHandles: tables.Pipeline(kernel: SdfKernel.Glass).GroupLayoutHandles);
         m_work = new RenderGraphPackageWorkCounters(context: context, sets: m_sets);
     }
 
@@ -130,7 +130,7 @@ internal sealed class SdfGlassRecorder : SdfViewRecorder, IRenderGraphPackageRec
         // The plan whose job widths the glass tiles pass wrote this pass's arguments at.
         m_shadePlan = m_owner.ShadePlanOf(instance: m_context.Instance, frame: frame, width: recording.RenderWidth, height: recording.RenderHeight,
             tableLights: tables.Lights.Count, selectedLights: tables.SelectedLightCountOf(frame: frame, view: index, glass: true), glass: true);
-        var selection = m_shade.RecordSelection(recording.Slot, residency, m_shadePlan, glass: true);
+        var selection = m_shade.RecordSelection(slot: recording.Slot, residency: residency, tables: tables, plan: m_shadePlan, glass: true);
         var singleShade = tables.GlassSingleShade(frame: frame, selection: selection.Programs);
 
         SdfFrameBlock.SetGlassSingleShade(passBlock: recording.PassBlock, singleShade: singleShade);

@@ -85,8 +85,7 @@ public sealed class SdfSkyEnvironmentPasses(SdfWorldPasses views) : IRenderGraph
     /// (<see cref="SdfWorldResidency.StandsParked"/>).</remarks>
     public bool IsUnchanged(string instance, long unreadFrames, in FrameContext context, in RenderGraphReadStands reads) {
         if (BegunResidencyOf(instance: instance) is { StandsParked: true }) { return true; }
-        if ((BegunResidencyOf(instance: instance) is not { } residency) || !residency.Prepare(context: context)) { return false; }
-        var tables = residency.Tables!;
+        if ((BegunResidencyOf(instance: instance) is not { } residency) || !residency.Prepare(context: context) || (residency.Tables is not { } tables)) { return false; }
 
         // Image cadence is decided only after the runtime acquires the same reads that recording would sample.
         return (!tables.SkyEnvironmentHasImages && !tables.SkyEnvironmentOwes &&
@@ -109,8 +108,8 @@ public sealed class SdfSkyEnvironmentPasses(SdfWorldPasses views) : IRenderGraph
 
         residency.Retain();
         try {
-            await residency.WaitReadyAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
-            return new Built(residency: residency, tables: residency.Tables!, view: registration.View);
+            var tables = await residency.WaitReadyTablesAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+            return new Built(residency: residency, tables: tables, view: registration.View);
         } catch { residency.Release(); throw; }
     }
     /// <inheritdoc/>

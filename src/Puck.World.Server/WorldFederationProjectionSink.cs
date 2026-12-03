@@ -80,6 +80,7 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
         )
         : null);
     private readonly WorldBodyHistory m_history = new();
+    private readonly WorldOwnBodyStream m_ownBodies = new();
 
     private readonly record struct Record(WorldFederationResponse Kind, ReadOnlyMemory<byte> Head,
         ReadOnlyMemory<byte> Bodies = default, ReadOnlyMemory<byte> Tail = default) {
@@ -260,6 +261,7 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
         }
         m_manifestBasis = null;
         m_history.Clear();
+        m_ownBodies.Clear();
         m_opening = true;
 
         return true;
@@ -618,6 +620,9 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
         // One snapshot in SnapshotCheckEvery is sealed with the digest of its whole image, which the receiver compares
         // with the image it rebuilt from the changes; the others carry no digest.
         if ((stamp.Ordinal % SnapshotCheckEvery) == 0L) { projected = projected with { Check = WorldFederationCodec.SnapshotDigest(snapshot: in projected) }; }
+        // The owner's own body travels as its difference from the continuation the recipient holds, whose digest the
+        // snapshot's own check above was taken over whole.
+        projected = projected with { OwnBodies = m_ownBodies.Write(bodies: projected.OwnBodies, stamp: stamp) };
         var (ordinal, baseline) = m_history.Baseline(stamp);
         var image = frame.Capture(projected.Entries);
         var changes = frame.Changes(image, baseline);
@@ -663,6 +668,7 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
         m_heldBack.Clear();
         m_machineHold?.Dispose();
         m_history.Clear();
+        m_ownBodies.Clear();
         m_feed?.Release(); m_cursor.Release(); server?.DetachCursor(cursor: m_cursor, recipient: recipient);
     }
     /// <summary>Serves the sink as a whole stream of its own: writes its records, reads the recipient's

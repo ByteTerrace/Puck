@@ -39,6 +39,11 @@ public readonly record struct WorldTimedBodyMove(FixedTimedMove Motion, FixedQ48
         writer.WriteFixedVector(value: move.Owed);
     }
 
+    // The bytes Write writes: the active flag, and an active move's lanes, ticks, curve and exclusivity.
+    internal static int Size(in WorldTimedBodyMove move) => (move.IsActive ? (1 + ActiveBytes) : 1);
+    private const int Vector = (3 * sizeof(long));
+    private const int ActiveBytes = (Vector + sizeof(long) + sizeof(long) + sizeof(ulong) + sizeof(ulong) + 1 + Vector + 1 + Vector + Vector);
+
     internal static WorldTimedBodyMove Read(ref WireReader reader) {
         if (!reader.ReadBoolean()) { return default; }
 

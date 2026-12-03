@@ -224,7 +224,7 @@ a research report disagrees with the code, the code wins.
 | A selector across residencies | Built for bytes and background GPU time (`SdfResidencySelector`): one detail bias, a budget for each residency's bake, a reservation for each mesh region and one budget of background GPU work. Each residency still owns its `SdfWorldResidency.MeshDemand` and its mesh region. Background GPU work is weighed across residencies by display share (`SdfGpuWorkBudget.Weigh`); memory and bake admission are not yet ordered across them. |
 | Lighting on the same demand points | Partly built. Each level of the probe window already centres on the box of every view's camera when it fits (`SdfMeshIrradiance.WindowLow`), and probe urgency reads every view. What remains: the window is anchored on the first view (`SdfMeshIrradiance.CaptureViewCameras`), the lighting derives its own view list (`SdfMeshIrradiance.CaptureViewCameras`), the trace scene is built from every static draw of the frame (`SdfMeshIrradiance.StaticKey`), and `SdfMeshIrradiance.ProbeCache` is bounded by window cells, not bytes. |
 | Demand mapped through portal faces | `SdfViewSnapshot.HasDisplayDemand` admits a filmed view to the mesh planner through its graph readers. `SdfMeshDemand.Observe` sizes detail inside each widened camera frustum at its displayed height. Arrival still needs a render because `SdfWorldPasses.PrepareRender` submits the residency upload. `WorldViewGraphHost.ReserveArrivals` can request a small render for that purpose. |
-| Eviction under a byte budget | Partly built: a group that keeps a floor and whose finer tier the region refuses is evicted to that floor, a share of the keepers a frame (`SdfMeshPathBake.CollectEvictions`, `SdfMeshPathBake.Evict`); eviction by the selector's priority and of a group with no floor are not. Under pressure otherwise a group is planned again at a coarser tier or every demand is coarsened half a rung (`SdfMeshTier.Biased`). The ladder runs past each group's floor to a rung of a few cells (`SdfMeshTier.Coarsest`) for a group no view resolves finer; the bias itself stops at the floor (`SdfMeshTier.Demanded`), since past it the pressure cost the world a player stands in its lettering and thin parts, and it is given back within seconds of the room returning (`SdfMeshTier.BiasQuietFrames`). A mesh the arena cannot place is refused and its draws leave the frame (`SdfMeshRegionArena.Refused`), which shows as a hole unless its group keeps a floor; only a group that arrived in view keeps one ([step 5](#step-5-the-floor-and-eviction)). A growth the account or the device refuses leaves the region as it is, and the placements it could not hold are refused the same way (`SdfMeshRegionArena.Clip`). |
+| Eviction under a byte budget | Partly built: a group that keeps a floor and whose finer tier the region refuses is evicted to that floor, a share of the keepers a frame (`SdfMeshPathBake.CollectEvictions`, `SdfMeshPathBake.Evict`). The region places floors before detail and newly named detail by priority, so the detail it refuses is the least wanted of what arrived, and speculative products give their words up before a draw is refused (`SdfMeshRegionArena.Plan`); eviction of placed detail by priority, and of a group with no floor, are not built. Under pressure otherwise a group is planned again at a coarser tier or every demand is coarsened half a rung (`SdfMeshTier.Biased`). The ladder runs past each group's floor to a rung of a few cells (`SdfMeshTier.Coarsest`) for a group no view resolves finer; the bias itself stops at the floor (`SdfMeshTier.Demanded`), since past it the pressure cost the world a player stands in its lettering and thin parts, and it is given back within seconds of the room returning (`SdfMeshTier.BiasQuietFrames`). A mesh the arena cannot place is refused and its draws leave the frame (`SdfMeshRegionArena.Refused`), which shows as a hole unless its group keeps a floor; only a group that arrived in view keeps one ([step 5](#step-5-the-floor-and-eviction)). A growth the account or the device refuses leaves the region as it is, and the placements it could not hold are refused the same way (`SdfMeshRegionArena.Clip`). |
 | Authored areas | Not built. |
 | Terrain tiles, then the moons | Not built: a bake group is an instance, a slot or a union, so one large instance has one tier and one demand box. |
 
@@ -1198,9 +1198,10 @@ Two identical constants used to turn ambient occlusion and every cascade off
 for all session and camera views, so a portal that filled the screen was lit
 differently from the room behind it; a merged constant would have kept a
 visible choice in engine code for every author, which is why a table replaced
-both. A window's image is still sized by its slab's projected bounds and
-becomes full size if any corner is at or behind the near plane
-(`WorldPortalVisibility`).
+both. A window's image is sized by the part of its glass its consumer sees,
+the slab clipped to the near plane and the widened frustum
+(`WorldPortalVisibility.Coverage`), and its frustum fitted to that part
+(`WorldPortalVisibility.Window`, `WorldWindowFrustumFit`).
 
 **Why.** The authored table removes a pop in lighting and antialiasing at every
 portal crossing and a look built into the engine twice: the owner has ruled
@@ -3542,8 +3543,30 @@ then planned at the tier its demand asks, so what a viewer walked away from
 stops standing in the region. Under pressure the spare tiers hold the bias
 only while giving them all back could bring the draws under the budget
 (`SdfMeshPathBake`'s tier decision): a backlog that could not no longer keeps
-the pool over a lowered limit for as long as its bakes take. Still to build,
-in order:
+the pool over a lowered limit for as long as its bakes take.
+
+What gives way in the mesh region is decided in one order, in one place
+(`SdfMeshRegionArena.Plan`): the floors named ahead are placed first, so a draw
+that falls back finds its floor standing; then the meshes the draws newly name,
+highest priority first whenever their words pass the room the limit leaves
+(`SdfMeshPriorityOrder`, counted as `priority-plans` on the mesh-store line);
+then the products named ahead. A draw's mesh that finds no free run takes the
+placed products' words, largest first, before it is refused (`displaced`), and
+a floor is never taken. A plan gives a placement only through the arena's one
+placing door (`TryPlace`). The priority is the store's one measure
+(`SdfMeshRegionStore.MeasureUse`), which the landing order ranks by too: each
+residency measures its own rows in its own staging, every mesh its staging
+newly names before that staging's plan ranks anything, so no mesh is ranked
+unmeasured, and a plan outside a staging (a bake naming meshes ahead) ranks by
+what each residency last measured. A body's dormant looks (a form no look names)
+wait in the library and the store rather than the region; the form a body's
+look names while the body still draws another is named ahead, lands, and
+takes the draws once it stands (`SdfMeshPathBake.Forms.cs`), and bodies
+wearing one look share one bake of it. The forms line prints the dormant forms'
+bytes held outside the region (`forms-dormant-bytes`) and the held forms' bytes
+named ahead (`forms-held-bytes`).
+
+Still to build, in order:
 
 - a windowed residency planned at its windows' demand. A residency planned
   before its views are observed plans every floor, and a second scene of the
@@ -3561,9 +3584,10 @@ in order:
   library or was replanned while it drew, baked behind the demanded set so
   the boot's minute does not carry it. Whether the cold-bake bar's demanded set counts
   these floors is settled here, against the bar's wording above;
-- placing floors in the arena before detail, so pressure refuses detail first;
-- eviction by the selector's priority under a lowered budget, with the rungs
-  of what gives way counted;
+- eviction of placed detail by the selector's priority: a newly named mesh of
+  higher priority that finds no room takes only a product's words, never a
+  placed draw's of lower priority, so under a lowered budget the detail placed
+  first holds its words until its own group is coarsened or retired;
 - the lead that wakes a parked world before its glass is seen
   ([step 4](#step-4-staged-by-demand)). A residency no reader has asked for
   gives its tables back on a live device through the door a device loss uses

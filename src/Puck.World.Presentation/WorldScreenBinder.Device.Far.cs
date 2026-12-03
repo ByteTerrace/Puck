@@ -115,8 +115,12 @@ public sealed partial class WorldScreenBinder {
         }
         // One build a version: a version whose build failed or kept nothing is not built again until the world changes.
         if ((state.BuiltFor == mirror.Document.Version) || (Stopwatch.GetTimestamp() < state.RetryAt)) { return; }
-        // The product is taken from a settled residency only: one still bringing its meshes would leave out what it owes.
-        if (residency.MeshesArriving || (residency.Frame is not { } frame)) { return; }
+        // The product reads the residency until it is taken: one the sight judges (the World's own) is wanted meanwhile, so
+        // it neither parks with its bake unfinished nor stays parked while the product is owed.
+        if (residency.Sighted) { residency.Want(consumer: instance, why: "far-product"); }
+        // The product is taken from a settled residency only: one still bringing its meshes, or parked with its bake
+        // stopped, would leave out what it owes.
+        if (residency.IsParked || residency.MeshesArriving || (residency.Frame is not { } frame)) { return; }
         var options = OptionsOf(render: mirror.Definition.Render?.FarProduct);
         var bake = residency.MeshPathBake;
         var inputs = SdfFarProduct.Take(bake: bake, frame: frame, options: options);

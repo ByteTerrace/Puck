@@ -54,7 +54,7 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
 
     private bool m_disposed;
 
-    internal SdfResolveRecorder(RenderGraphPackageRecorderContext context, RenderGraphPackageGroups groups, SdfWorldPasses owner, SdfWorldView view) : base(owner: owner, instance: context.Instance, view: view) {
+    internal SdfResolveRecorder(RenderGraphPackageRecorderContext context, RenderGraphPackageGroups groups, SdfWorldPasses owner, SdfWorldTables tables, SdfWorldView view) : base(owner: owner, instance: context.Instance, view: view) {
         m_context = context;
         m_owner = owner;
         m_portTables = new SdfWorldTables?[context.InFlightFrames];
@@ -66,7 +66,7 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
         m_glassTilesInput = Array.FindIndex(array: inputs, match: SdfGlassTilesRecorder.IsTilesVersion);
         m_glassWindowInput = Array.IndexOf(array: inputs, value: SdfWorldPackage.Parts.GlassWindow);
         m_litOutput = Array.IndexOf(array: LocalNames(pass: context.Pass, part: SdfWorldPackage.Resolve, ports: context.Outputs), value: SdfWorldPackage.Parts.Lit);
-        m_sets = new RenderGraphPackageSets(context: context, groups: groups, groupLayoutHandles: view.Residency.Tables!.Pipeline(kernel: SdfKernel.Resolve).GroupLayoutHandles);
+        m_sets = new RenderGraphPackageSets(context: context, groups: groups, groupLayoutHandles: tables.Pipeline(kernel: SdfKernel.Resolve).GroupLayoutHandles);
         m_work = new RenderGraphPackageWorkCounters(context: context, sets: m_sets);
     }
 
@@ -85,7 +85,7 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
         var render = (Width: recording.RenderWidth, Height: recording.RenderHeight);
 
         m_owner.RecordHits(instance: m_context.Instance, part: SdfWorldPackage.Resolve, tables: tables);
-        var temporal = m_owner.TemporalOf(instance: m_context.Instance, view: m_view, width: recording.FrameWidth, height: recording.FrameHeight, debug: tables.PassValues.DebugMode, temporal: m_temporal, unread: recording.UnreadFrames, renderWidth: render.Width, renderHeight: render.Height);
+        var temporal = m_owner.TemporalOf(instance: m_context.Instance, tables: tables, view: m_view, width: recording.FrameWidth, height: recording.FrameHeight, debug: tables.PassValues.DebugMode, temporal: m_temporal, unread: recording.UnreadFrames, renderWidth: render.Width, renderHeight: render.Height);
 
         SdfFrameBlock.WriteInto(passBlock: recording.PassBlock, copies: FrameCopies, tables: tables.PassValues, frame: frame, view: index,
             width: render.Width, height: render.Height, temporal: temporal, temporalEnabled: m_temporal, residency: residency,

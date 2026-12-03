@@ -313,7 +313,7 @@ puck docs build [--output <directory>] [--site <path>]
 puck bundle create <directory> <commit>
 puck bundle verify <directory> <commit>
 puck world prepare <primary-world> --output <directory>
-puck world player <package> --output <directory> [--extension <project>...] [--sign-in <file>] [--backend directx vulkan] [--target [profile@]WIDTHxHEIGHT...] [--no-bake] [--bake-seconds <seconds>] [--channel-url <url> [--channel-name <name>]]
+puck world player <package|entry> --output <directory> [--extension <project>...] [--sign-in <file>] [--backend directx vulkan] [--target [profile@]WIDTHxHEIGHT...] [--no-bake] [--worlds-only] [--bake-seconds <seconds>] [--channel-url <url> [--channel-name <name>]]
 puck world host build <package> --output <directory> [--extension <project>...] [--tls-front]
 puck world host fetch <signed tree> --to <install root> [--source <url|directory>]
 puck world host install | serve --silo <file> [--mcp <file>] [--extensions-dir <directory>] | tls --machine <file> | guard <request> | probe | request <method> <path> [--timeout <seconds>]
@@ -388,8 +388,20 @@ selects it. A player of the build then joins with
 `--connect <host:port> --authentication-config-file world-authentication.json`. The verb then builds `Puck.World` in Release
 with SPIR-V under the build lease and publishes it self-contained for this
 machine's runtime; publishes the stub and the installer (`Puck.Launcher.Setup`)
-self-contained, one file each, into `launcher/`; compiles the package's parent directory into `worlds/` as
-`compile --tree` does; and exports the package's specialized shading kernels into
+self-contained, one file each, into `launcher/`; and ships only the packages the entry
+reads. The argument is a package folder (its manifest names the entry) or a `.puck`
+source or `.world.json` document inside one. The verb composes the entry's worlds
+and records every file the composition reads through the compile door
+(`CompileInputs`: each import, basis, neighbour, library and asset); the package
+owning a file is the nearest `manifest.json` at or above it
+(`WorldPackageManifest.TryFindRoot`). It compiles the world sources among those
+files into `worlds/` and copies every other file of those packages beside them
+(`compile --tree --copy`), whole, since a document names files (cartridge
+folders, fonts, tunes) that no compile reads; a package no read lies in is never
+compiled, copied or validated, and `player.json` lists the shipped ones under
+`packages`. A file the composition reads that lies in no package ships as itself.
+`--worlds-only` stops after `worlds/`, with no engine publish, cache or boot, and
+leaves the folder marked incomplete. The verb also exports the composed worlds' specialized shading kernels into
 `derived/` as `world prepare` does, prewarms the AGB BIOS and Rust addon guests
 those worlds reference there (so a world that references them needs the toolchains
 above), and prepares every file a machine of the
@@ -3043,11 +3055,9 @@ under `.claude/scratch/`, or an absolute path to a markdown file outside the che
 
 Every prose `path:line`, `path:start-end` or `path#Lline` citation must name a
 file and a valid inclusive, one-based range. The checker reads Git blobs at
-HEAD, rather than uncommitted source edits. A standalone declaration
-`Citation revision: <revision>` selects the revision for subsequent citations;
-`path@revision:line` selects it for one citation. A missing revision fails.
+HEAD, rather than uncommitted source edits, and documents name no revision.
 Paths resolve relative to the document or repository, then by a unique suffix
-in that revision. A link's full target disambiguates its bare filename label;
+at HEAD. A link's full target disambiguates its bare filename label;
 links into another worktree are mapped to this repository's Git blobs. Compact
 lists such as `path:12`, `:24`, `:65` retain the preceding path on that line.
 
@@ -4677,7 +4687,7 @@ sources are formatted by [`puck format`](#puck-formatthe-one-formatter), the one
 formatter for every source kind.
 
 ```text
-puck compile [<source.puck|document.world.json>...] [--output <out.json-or-directory>] [--tree <root> [--written <report>] [--check]] [--validate [--budget <lines>]] [--measure] [--strict] [--update-assets]
+puck compile [<source.puck|document.world.json>...] [--output <out.json-or-directory>] [--tree <root> [--copy <path>...] [--written <report>] [--check]] [--validate [--budget <lines>]] [--measure] [--strict] [--update-assets]
 puck decompile <source.json> [--output <out.puck>] [--overwrite] [--embeddings <file.embeddings.json>]
 puck embed lock <path> [--check] [--provider <installed-type>] [--settings <json-file>] [--batch-size <n>]
 puck embed probe <path> <text> [--space <name>] [--top <n>] [--provider <installed-type>] [--settings <json-file>]
@@ -4751,7 +4761,11 @@ file name, so a caller reads the report rather than deriving it from the
 sources' names. A release publish runs the tree form over the worlds directory
 (`puck compile --tree worlds --output <publish>/worlds`), so a package and the
 packages it imports by relative path (the debug world's `../standard/…`) keep
-their authored layout.
+their authored layout. `--copy <path>` (repeatable) replaces "every other file of
+the tree" with the files under the folders and the files it names, and checks
+document names for collisions only in those folders: a build that ships the packages one
+world reads (`puck world player`) names exactly those packages, and with no source
+paths the sources are the tree sources among those files.
 `--check` compiles the tree into a scratch directory and compares it with
 `--output` instead of writing there. It exits 1 naming each file a fresh run
 writes that the output lacks or holds with other bytes, and each document,
@@ -5781,7 +5795,7 @@ again removes the mark, and a heavy suite no longer waits for the idle run to ex
 machine's one heavy slot, since the memory it holds is already in the headroom a start is admitted by. Admission
 never stops or times out the process; its owner decides that. `puck lease list` and `puck host load` name it
 (`idle since`). A World
-that reports ready also releases its reserve: the launch reads the World's output and marks it ready (`WorldReadiness`, a mark beside the leases) once a headless World answers on its console or publishes its attachment, or a device World's renderer is ready or its bakes settle, and from then on its actual usage is what counts. Each bake a ready World begins after that (`[sdf.mesh-bake] start ... groups=G baking=N ... residency-id=R`, N above zero: a reload or row edit restarting its program with `cause=program`, demand resampling groups finer as the view reaches a new area with `cause=resample`, or a promotion) reserves its own growth from the moment the launch reads its start line until residency R's one `[sdf.mesh-bake] done` line (`BakeReservations`, a mark under `bake-reservation` in the lease root), and work that joins the running bake prints `[sdf.mesh-bake] grow residency-id=R groups=G baking=N`, whose whole count replaces R's entry: N/G of a whole cold bake, priced at the World's cold profile's expected peak and never past that peak above what the World holds now. The World stays ready and its profile is not made cold; the start line carries no byte price, since the bake prices a group's workspace only once it has planned the group's lattice. Each start names its profile (`HostStartProfile`): its kind (a windowed World, a headless World, or a `--test-batch` replica) and, for a windowed World, the backend it boots on, whether its mesh store is warm or cold, and the world document it boots (`HostStartProfile.DocumentOfWorld`: the `--world` path's last name up to its first dot, so a checkout's `worlds/debug`, its `debug.puck` and a player install's compiled document of it are all `debug`, and a gallery-only root world beside it is measured apart; a run that boots a staged copy names the world it stands for, `WorldLaunchRequest.AdmissionWorld`). The launch predicts the store once (`WorldLaunchRequest.PredictProfile`): a World reads and fills only the set of its `--cache-dir`'s `meshes` folder, or of the per-user store, that its build's bake identity names (`MeshBuildIdentity.ValueOf`, read through the build's own code, the identity `puck mesh identity` prints), so the store is warm only when that set holds an entry, a store holding only another build's sets bakes every mesh as an empty one does, and a build whose identity cannot be read is predicted cold and records the profile for every observer (`StartProfiles`, a file named by process id and start ticks under `start-profile` in the lease root); the World's own `[sdf.mesh-bake] start ... baking=N` report before it is ready makes its store cold whatever was predicted, so the cold bake's far larger peak is learned apart from a warm session's.
+that reports ready also releases its reserve: the launch reads the World's output and marks it ready (`WorldReadiness`, a mark beside the leases) once a headless World answers on its console or publishes its attachment, or a device World's renderer is ready or its bakes settle, and from then on its actual usage is what counts. Beyond that usage a ready World reserves exactly the host bytes its own memory account has promised and not yet allocated, which no reading from outside the process can see: the World prints `[memory: host promised B bytes]` (`MemoryPromiseLine`) whenever that figure moves by 64 MiB or more or reaches or leaves zero, and the launch records the latest figure (`HostPromises`, a mark under `host-promise` in the lease root). The figure is the World's promise, not an estimate, and a World that has printed none promises nothing: a bake it begins after ready (a reload, a row edit, demand resampling finer, a promotion) prices each group exactly once it plans the group's lattice and admits it against the machine's measured free memory in process (`MemoryAccount`'s authoring allowance), so until then its own door paces it, and a start admitted meanwhile slows the bake without overcommitting the machine. Each start names its profile (`HostStartProfile`): its kind (a windowed World, a headless World, or a `--test-batch` replica) and, for a windowed World, the backend it boots on, whether its mesh store is warm or cold, and the world document it boots (`HostStartProfile.DocumentOfWorld`: the `--world` path's last name up to its first dot, so a checkout's `worlds/debug`, its `debug.puck` and a player install's compiled document of it are all `debug`, and a gallery-only root world beside it is measured apart; a run that boots a staged copy names the world it stands for, `WorldLaunchRequest.AdmissionWorld`). The launch predicts the store once (`WorldLaunchRequest.PredictProfile`): a World reads and fills only the set of its `--cache-dir`'s `meshes` folder, or of the per-user store, that its build's bake identity names (`MeshBuildIdentity.ValueOf`, read through the build's own code, the identity `puck mesh identity` prints), so the store is warm only when that set holds an entry, a store holding only another build's sets bakes every mesh as an empty one does, and a build whose identity cannot be read is predicted cold and records the profile for every observer (`StartProfiles`, a file named by process id and start ticks under `start-profile` in the lease root); the World's own `[sdf.mesh-bake] start ... baking=N` report before it is ready makes its store cold whatever was predicted, so the cold bake's far larger peak is learned apart from a warm session's.
 `HostStartTracker` keeps, per profile, the private-byte, private working-set and working-set peaks of its last ten observed
 processes (plateaued, or finished after a full plateau window; a shorter run counts only to raise a profile that has
 observations) and expects the high percentile of them (the fourth fifth), so one unusual session raises the

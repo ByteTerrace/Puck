@@ -2286,9 +2286,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         }
 
         for (var slot = 0; (slot < m_seatRoutes.Length); slot++) {
-            if (!seatSlotBound[slot]) {
-                m_seatRoutes[slot] = default;
-            }
+            if (!seatSlotBound[slot]) { m_seatRoutes[slot] = default; }
         }
 
         RetireRoutedScenes();

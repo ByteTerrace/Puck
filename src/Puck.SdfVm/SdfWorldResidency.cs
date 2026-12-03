@@ -516,12 +516,13 @@ public sealed partial class SdfWorldResidency : IDisposable {
         } else {
             MeshIrradiance.Dispose();
         }
-        m_tables?.Dispose();
-        m_tables = null;
-        m_probeTables = null;
-        ForgetContent();
+        // The signals reset before the tables go, as a park's do (Park).
         ResetReady();
         Reset(source: ref m_tablesBuilt);
+        m_tables?.Dispose();
+        Volatile.Write(location: ref m_tables, value: null);
+        m_probeTables = null;
+        ForgetContent();
         CancelShaderReload(reason: (deviceLost ? "the device was lost" : "the residency was released"));
         ReleaseShadePipelines();
         m_pipelines.Release(retired: m_pipelines.Catalog.RetiredBuilds);
@@ -554,13 +555,37 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// <returns>The task, canceled with <paramref name="cancellationToken"/>.</returns>
     public Task WaitReadyAsync(CancellationToken cancellationToken) =>
         Volatile.Read(location: ref m_ready).Task.WaitAsync(cancellationToken: cancellationToken);
-    /// <summary>Returns a task that completes once the residency holds its tables (<see cref="Tables"/>), which exist once
-    /// the bake's kernels are built and before the frame's other pipelines are, so a build that adds pipelines of its own
-    /// starts them beside the rest rather than after them. It never completes on the frame thread's stack.</summary>
+    /// <summary>Returns the residency's tables (<see cref="Tables"/>) once it holds them, which is once the bake's kernels
+    /// are built and before the frame's other pipelines are, so a build that adds pipelines of its own starts them beside
+    /// the rest rather than after them. A park between the tables' build and the continuation waits for the next tables.
+    /// It never completes on the frame thread's stack.</summary>
     /// <param name="cancellationToken">Cancels the wait.</param>
-    /// <returns>The task, canceled with <paramref name="cancellationToken"/>.</returns>
-    public Task WaitTablesAsync(CancellationToken cancellationToken) =>
-        Volatile.Read(location: ref m_tablesBuilt).Task.WaitAsync(cancellationToken: cancellationToken);
+    /// <returns>The tables, or a task canceled with <paramref name="cancellationToken"/>.</returns>
+    public Task<SdfWorldTables> WaitTablesAsync(CancellationToken cancellationToken) =>
+        TablesAfterAsync(cancellationToken: cancellationToken, signal: static residency => Volatile.Read(location: ref residency.m_tablesBuilt));
+    /// <summary>Returns the residency's tables once it is ready (<see cref="IsReady"/>), for a build on the thread pool. A
+    /// park between readiness and the continuation waits for the next readiness. It never completes on the frame thread's
+    /// stack.</summary>
+    /// <param name="cancellationToken">Cancels the wait.</param>
+    /// <returns>The tables, or a task canceled with <paramref name="cancellationToken"/>.</returns>
+    public Task<SdfWorldTables> WaitReadyTablesAsync(CancellationToken cancellationToken) =>
+        TablesAfterAsync(cancellationToken: cancellationToken, signal: static residency => Volatile.Read(location: ref residency.m_ready));
+
+    // Waits on a signal the tables complete, then takes the tables. A park or release resets its signals before it lets
+    // the tables go (Park, ReleaseDeviceObjects), so tables missing behind the signal the wait completed on mean a newer
+    // signal stands, which the wait takes in turn; missing behind the same signal is a broken invariant, refused by name
+    // rather than waited on in a loop.
+    private async Task<SdfWorldTables> TablesAfterAsync(Func<SdfWorldResidency, TaskCompletionSource> signal, CancellationToken cancellationToken) {
+        while (true) {
+            var awaited = signal(arg: this);
+
+            await awaited.Task.WaitAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+            if (Volatile.Read(location: ref m_tables) is { } tables) { return tables; }
+            if (ReferenceEquals(objA: awaited, objB: signal(arg: this))) {
+                throw new InvalidOperationException(message: $"Residency '{Name}' completed a tables signal without holding tables.");
+            }
+        }
+    }
     /// <summary>Blocks, on the frame thread between frames, until the pipeline builds the residency's frames started have
     /// finished, successfully or not: its pipeline set's, its region-copy and mesh pass pipelines', and a kernel reload's.
     /// It takes nothing and starts nothing, so the next frame (<see cref="Prepare"/>) builds the tables, refuses a failed
@@ -1399,6 +1424,9 @@ public sealed partial class SdfWorldResidency : IDisposable {
     }
 
     private bool m_programPending;
+    // Whether a capture skipped while the residency stood parked (Capture) carried a program change, which the capture
+    // that wakes it publishes.
+    private bool m_programChangedParked;
     // The pipeline the residency waits on while it holds its last packed frame (SdfWorldTables.FrameWaiting).
     private SdfPipelineWait? m_pipelineWaiting;
     // Whether the frame's preparation left the tables holding a frame the views can render.
@@ -1495,9 +1523,19 @@ public sealed partial class SdfWorldResidency : IDisposable {
             if (captured is null) {
                 return;
             }
+            // A residency still standing parked once its source has placed this frame's views (the host's, whose sight
+            // wants it from inside this capture) shows nothing of the frame: its copy, mesh demand and dress wait for the
+            // capture that wakes it, which carries a program change made meanwhile.
+            if (StandsParked) {
+                m_programChangedParked |= captured.ProgramChanged;
+                return;
+            }
             // The source's frame is borrowed until its next capture, which may write it again: the residency renders its
             // own copy.
-            frame = capture.CopyFrom(source: captured);
+            frame = ((m_programChangedParked && !captured.ProgramChanged)
+                ? capture.CopyFrom(content: (captured.Content with { ProgramChanged = true }), source: captured)
+                : capture.CopyFrom(source: captured));
+            m_programChangedParked = false;
             if (converging && (SourceWaiting is null)) {
                 // Freeze the authored frame, while derived meshes can still finish under the capture's hold. A frame the
                 // source says is incomplete is never frozen; a later one is.
@@ -1573,10 +1611,12 @@ public sealed partial class SdfWorldResidency : IDisposable {
         // pipeline is (EnsureProbeWork).
         tables.Grant.Name = MeshPathBake.Residency;
         MeshIrradiance.Time = tables.Grant.Selector.Time;
-        // A residency built for a reader counts as observed from now; a park's wake withholds the views until what the
-        // park took is back (Waking).
+        // A residency built for a reader counts as observed from now, and one the sight judges but has not yet wanted on
+        // this clock (a want made before the residency had a clock, or none) counts as wanted from now, so its wait to be
+        // let go (SightLetGo) starts here; a park's wake withholds the views until what the park took is back (Waking).
         m_clock = tables.Grant.Selector.Time;
         m_observedAt = m_clock.GetTimestamp();
+        if (m_wantedAt == 0L) { m_wantedAt = m_observedAt; }
         Wake();
         tables.GpuWork.Add(client: new SdfMeshBakeGpuWork(bake: MeshPathBake, capture: BakeCapture, tables: tables));
         MeshPathBake.DispatchReport = tables.GpuWork.Describe;

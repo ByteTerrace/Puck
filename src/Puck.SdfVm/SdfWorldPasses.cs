@@ -31,10 +31,14 @@ public readonly record struct SdfWorldView(SdfWorldResidency Residency, int View
 public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     private readonly Func<string, SdfWorldView?> m_resolve;
 
-    // Each instance the runtime asked about: the view it renders, resolved on the frame thread at most once a frame, and
-    // its counter, whose revision moves when its passes cannot follow the resolved view. An entry stays while the
-    // package lives, keeping its revision's count of switches even while the runtime does not ask about the instance.
+    // Each instance the runtime asks about: the view it renders, resolved on the frame thread at most once a frame, and
+    // its counter, whose revision moves when its passes cannot follow the resolved view. An entry stays while anything
+    // holds it: a recorder of its passes (whose installed graph holds the entry as its counter, Entry.Recorders), a
+    // residency it resolved, or a resolution this frame. One nothing holds is retired (BeginFrame), so the entries
+    // follow the instances the runtime runs, not every instance a client has ever seen.
     private readonly Dictionary<string, Entry> m_entries = new(comparer: StringComparer.Ordinal);
+    // The entries BeginFrame retires this frame.
+    private readonly List<string> m_retiredEntries = [];
     // Guards the entries, which a pass's build reads on the thread pool.
     private readonly Lock m_gate = new();
     // Every residency an entry resolves or a recorder holds, with its holds.
@@ -52,8 +56,9 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     /// <param name="resolve">Returns the view an instance renders, or <see langword="null"/> when the host renders no view
     /// of that name. It runs on the frame thread.</param>
     /// <param name="host">The residency whose frame the host's other residencies film, or <see langword="null"/>: the
-    /// package holds it for its lifetime, so its frame is started and prepared every frame whether or not any instance
-    /// renders a view of it.</param>
+    /// package holds it for its lifetime, so its frame is started and captured every frame whether or not any instance
+    /// renders a view of it; it is prepared while a render or the sight wants it, and parks like any other residency
+    /// when neither has for a while.</param>
     /// <exception cref="ArgumentNullException"><paramref name="resolve"/> is <see langword="null"/>.</exception>
     public SdfWorldPasses(Func<string, SdfWorldView?> resolve, SdfWorldResidency? host = null) {
         ArgumentNullException.ThrowIfNull(argument: resolve);
@@ -63,6 +68,10 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
 
         if (host is not null) {
             Hold(residency: host);
+            // The sight judges the host from its first frame (SdfWorldResidency.Want, which the presentation calls for
+            // every residency a view it displays resolves to, and for what reads it), so whether it stays resident never
+            // depends on the order its seats arrived in: one nothing displays or reads lets it go like any other world.
+            host.JudgeBySight();
         }
     }
 
@@ -172,25 +181,23 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
 
         view.Residency.Retain();
 
+        SdfWorldTables ready;
+
         try {
             // The pass's on-demand pipelines start once the tables exist, beside the residency's up-front set: started after
             // the residency is ready, a cold driver translates them only once the whole set is built, and the first frame
             // waits for both in turn.
             if (OnDemandKernelsOf(context: context) is { Length: > 0 } kernels) {
-                await view.Residency.WaitTablesAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+                var tables = await view.Residency.WaitTablesAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
                 Volatile.Write(location: ref m_onDemandSource, value: new OnDemandSource(Cache: context.Pipelines, Device: context.Device));
-                await Task.WhenAll(
-                    view.Residency.Tables!.Pipelines.BuildOnDemandAsync(cache: context.Pipelines, device: context.Device, kernels: kernels, cancellationToken: cancellationToken),
-                    view.Residency.WaitReadyAsync(cancellationToken: cancellationToken)
-                ).ConfigureAwait(continueOnCapturedContext: false);
-            } else {
-                await view.Residency.WaitReadyAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+                await tables.Pipelines.BuildOnDemandAsync(cache: context.Pipelines, device: context.Device, kernels: kernels, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
             }
+            ready = await view.Residency.WaitReadyTablesAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
         } catch {
             view.Residency.Release();
             throw;
         }
-        return new Built(view: view);
+        return new Built(tables: ready, view: view);
     }
     // Whether a views pass shades in bins: its fragment gave it the filter record to read (SdfWorldPackage.WithBins).
     internal static bool ShadesInBins(RenderGraphPackageRecorderContext context) =>
@@ -214,36 +221,36 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
 
         var objects = ((built as Built) ?? throw new ArgumentException(message: "An sdf.world pass is created from its own build.", paramName: nameof(built)));
         var view = objects.Take();
+        // The recorders lay out their sets against the build's tables, never the residency's current ones, which a park
+        // since the build has given back.
+        var tables = objects.Tables;
 
         Hold(residency: view.Residency);
 
+        IRenderGraphPackageRecorder recorder;
+
         try {
-            if ((context.Part == SdfWorldPackage.Display) || (context.Part?.StartsWith(comparisonType: StringComparison.Ordinal, value: "bloom-") == true)) {
-                return new SdfOpticsRecorder(context: context, groups: groups, owner: this, view: view);
-            }
-            if (context.Part == SdfWorldPackage.Resolve) {
-                return new SdfResolveRecorder(context: context, groups: groups, owner: this, view: view);
-            }
-            if ((context.Part == SdfWorldPackage.Parts.Sky) || (context.Part == SdfWorldPackage.Parts.Composite)) {
-                return new SdfSkyRecorder(context: context, groups: groups, owner: this, view: view);
-            }
-            if (context.Part == SdfWorldPackage.Parts.GlassShade) {
-                return new SdfGlassRecorder(context: context, groups: groups, owner: this, view: view);
-            }
-            if (context.Part is SdfWorldPackage.Parts.GlassClear or SdfWorldPackage.Parts.GlassTiles) {
-                return new SdfGlassTilesRecorder(context: context, groups: groups, owner: this, view: view);
-            }
-            return new SdfWorldPassRecorder(
-                context: context,
-                groups: groups,
-                owner: this,
-                view: view
-            );
+            recorder = (((context.Part == SdfWorldPackage.Display) || (context.Part?.StartsWith(comparisonType: StringComparison.Ordinal, value: "bloom-") == true))
+                ? new SdfOpticsRecorder(context: context, groups: groups, owner: this, tables: tables, view: view)
+                : (context.Part == SdfWorldPackage.Resolve)
+                    ? new SdfResolveRecorder(context: context, groups: groups, owner: this, tables: tables, view: view)
+                    : ((context.Part == SdfWorldPackage.Parts.Sky) || (context.Part == SdfWorldPackage.Parts.Composite))
+                        ? new SdfSkyRecorder(context: context, groups: groups, owner: this, tables: tables, view: view)
+                        : (context.Part == SdfWorldPackage.Parts.GlassShade)
+                            ? new SdfGlassRecorder(context: context, groups: groups, owner: this, tables: tables, view: view)
+                            : (context.Part is SdfWorldPackage.Parts.GlassClear or SdfWorldPackage.Parts.GlassTiles)
+                                ? new SdfGlassTilesRecorder(context: context, groups: groups, owner: this, tables: tables, view: view)
+                                : new SdfWorldPassRecorder(context: context, groups: groups, owner: this, tables: tables, view: view));
         } catch {
             Leave(view: view);
 
             throw;
         }
+        // The recorder holds its instance's entry until it leaves its view (Leave), so the entry outlives no recorder and
+        // retires once none is left (BeginFrame).
+        EntryOf(instance: context.Instance).Recorders++;
+
+        return recorder;
     }
     /// <inheritdoc/>
     public IShaderPipelineStorageCounter? CounterOf(string instance) => Refresh(instance: instance);
@@ -359,14 +366,14 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     // render's poses as current and the preceding upload's as previous, which the instance reads as its own scope's
     // (PosesOf), so only a draw its view can show moving breaks its history. Temporal names whether the recording pass belongs
     // to the temporal fragment, which every pass of one installed graph agrees on; unread is the instance's unread frames
-    // the recording carries.
-    internal SdfTemporalHistory TemporalOf(string instance, SdfWorldView view, uint width, uint height, int debug, bool temporal, long unread, uint renderWidth = 0, uint renderHeight = 0) {
+    // the recording carries; tables are the ones the recording staged (SdfWorldResidency.Staged).
+    internal SdfTemporalHistory TemporalOf(string instance, SdfWorldTables tables, SdfWorldView view, uint width, uint height, int debug, bool temporal, long unread, uint renderWidth = 0, uint renderHeight = 0) {
         var entry = Refresh(instance: instance);
 
         if (entry.TemporalFrame != m_frame) {
             entry.TemporalFrame = m_frame;
             entry.InstalledTemporal = temporal;
-            var poses = PosesOf(entry: entry, tables: view.Residency.Tables!);
+            var poses = PosesOf(entry: entry, tables: tables);
 
             entry.Temporal.Prepare(
                 camera: SnapshotOf(view: view).Camera,
@@ -513,11 +520,23 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         m_context = context;
         ShadeReleases.BeginFrame();
 
-        foreach (var entry in m_entries.Values) {
+        foreach (var (instance, entry) in m_entries) {
             if (entry.Residency is { IsReleased: true } released) {
                 Unhold(residency: released);
                 entry.Residency = null;
             }
+            if ((entry.Residency is null) && (entry.Recorders == 0) && (entry.Frame < m_frame) && (entry.Convergence is null or { Request.Completion.IsCompleted: true })) {
+                m_retiredEntries.Add(item: instance);
+            }
+        }
+        if (m_retiredEntries.Count > 0) {
+            lock (m_gate) {
+                foreach (var instance in m_retiredEntries) { _ = m_entries.Remove(key: instance); }
+            }
+            lock (m_imageWindowsGate) {
+                foreach (var instance in m_retiredEntries) { _ = m_imageWindows.Remove(key: instance); }
+            }
+            m_retiredEntries.Clear();
         }
 
         // Each residency's background GPU work answers what completed and submits more against its latest upload, before
@@ -535,6 +554,8 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
             }
         }
         SdfCaptureWork.ProcessWork.Add(kind: SdfCaptureWork.Held, amount: m_residencies.Count);
+        // Parking reads the wants up to the last frame's; this frame's are made when the host's capture places the views
+        // (the presentation's sight walk), after which a parked residency they want builds its tables below.
         ParkUnobserved();
         // A frame that ended before its readers were all prepared leaves captures of its own behind.
         m_packsPending.Clear();
@@ -589,6 +610,9 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
             m_minimumServed.Add(item: owed);
         }
         SdfCaptureWork.ProcessWork.Add(kind: SdfCaptureWork.MinimumHeld, amount: held);
+        // The host was captured above and packs below whatever reads it, but a host no view renders this frame (one the
+        // sight woke ahead of a window onto it) is staged only as the minimum, so its bake and lighting bind their work.
+        if (m_host is { IsReleased: false, OwesPreparation: true } owed) { m_minimumServed.Add(item: owed); }
         // The host's pack needs nothing the readers' rounds resolve: its screens' sources were published before the frame
         // and its views were filmed with its capture. So it begins here and runs on its lane beside the rounds, and the
         // frame's pack (ReadsPrepared) joins it.
@@ -604,15 +628,18 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     // The device bytes parked residencies gave back within the last ParkSettleSeconds, with when, on the selector's clock.
     private readonly Queue<(long At, long Bytes)> m_parkedRecently = new();
 
-    // Parks at most one residency a frame (SdfWorldResidency.Park): of the residencies other than the host that hold
-    // tables, the one no reader has asked for longest, once that is SdfWorldResidency.PressedParkAfter while the
+    // Parks at most one residency a frame (SdfWorldResidency.Park): of the residencies that hold tables, the host among
+    // them, the one no reader has asked for longest, once that is SdfWorldResidency.PressedParkAfter while the
     // device's pool stands past its limit (SdfResidencySelector.Excess, less what parks in the last ParkSettleSeconds gave
     // back and the retirement has yet to dispose) or while the sight has let the world go (SdfWorldResidency.SightLetGo),
     // and SdfWorldResidency.IdleParkSeconds otherwise, when its meshes are no longer making their arrival
     // (SdfWorldResidency.MeshesFirstArriving). The pool's limit follows
     // the system's budget for the process, so a world nobody looks at gives its fixed storage back before the system
-    // moves memory a view reads out of the device. Runs after every residency began its frame and before any is
-    // captured, so no residency it parks has begun a preparation.
+    // moves memory a view reads out of the device. The host parks too: its capture still places the cameras every frame
+    // (CaptureForPack, whose preparation of a parked residency settles nothing), but a presentation that displays and
+    // reads nothing of the host's own world keeps nothing of it, so its tables, bake and lighting are the sight's to
+    // keep (SdfWorldResidency.Want) like any other world's. Runs after every residency began its frame and before
+    // any is captured, so no residency it parks has begun a preparation.
     private void ParkUnobserved() {
         SdfResidencySelector? selector = null;
 
@@ -633,7 +660,7 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         var longest = 0d;
 
         foreach (var residency in m_residencies.Keys) {
-            if (residency.IsReleased || ReferenceEquals(objA: residency, objB: m_host) || (residency.Tables is null)) { continue; }
+            if (residency.IsReleased || (residency.Tables is null)) { continue; }
 
             // A world the sight has let go (SdfWorldResidency.SightLetGo) is behind glass no rendering view sees or is led
             // to: nothing will show it before a view's approach wants it again, which wakes it, so it parks on the pressed
@@ -875,6 +902,9 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     public void PrepareRender(string instance, in FrameContext context) {
         if (BegunResidencyOf(instance: instance) is not { } residency) { return; }
         residency.Observe(reader: instance);
+        // A render observes and never wants: the sight wants what each frame displays, whether its render runs or stands
+        // on its last image, and a window rendered only so its world's meshes arrive must not keep that world wanted
+        // (SdfWorldResidency.SightLetGo), the host's own world included.
         var staged = residency.Stage(context: in context);
         NoteImageWindow(instance: instance, residency: residency);
         if (staged) { PrepareGlass(context: in context, instance: instance); }
@@ -990,8 +1020,24 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         Begin(residency: residency);
         _ = residency.StageLate(context: in context);
     }
-    // Gives back the hold and the retain a recorder keeps on the view it records, as it is released.
-    internal void Leave(SdfWorldView view) {
+    // An instance's entry, made the first time the instance is named, without resolving its view.
+    private Entry EntryOf(string instance) {
+        lock (m_gate) {
+            if (!m_entries.TryGetValue(key: instance, value: out var entry)) {
+                entry = new Entry();
+                m_entries.Add(key: instance, value: entry);
+            }
+            return entry;
+        }
+    }
+    // Gives back the hold and the retain a recorder keeps on the view it records, and, for a recorder Create returned, its
+    // hold on its instance's entry, as it is released.
+    internal void Leave(SdfWorldView view, string? instance = null) {
+        if (instance is not null) {
+            lock (m_gate) {
+                if (m_entries.TryGetValue(key: instance, value: out var entry)) { entry.Recorders--; }
+            }
+        }
         Unhold(residency: view.Residency);
         view.Residency.Release();
     }
@@ -1047,20 +1093,7 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     // for the first time is prepared at once, so its tables exist when the instance decides whether its passes follow it
     // in place or rebuild against it.
     private Entry Refresh(string instance) {
-        Entry? entry;
-
-        lock (m_gate) {
-            if (!m_entries.TryGetValue(
-                key: instance,
-                value: out entry
-            )) {
-                entry = new Entry();
-                m_entries.Add(
-                    key: instance,
-                    value: entry
-                );
-            }
-        }
+        var entry = EntryOf(instance: instance);
 
         if (entry.Frame == m_frame) {
             return entry;
@@ -1142,7 +1175,12 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     // Where an on-demand pass's pipelines came from.
     private sealed record OnDemandSource(GpuPassPipelineCache Cache, IGpuDeviceContext Device);
     // What a pass's build hands its recorder: the view, whose residency the build holds until the recorder takes it.
-    private sealed class Built(SdfWorldView view) : IDisposable {
+    // A pass's build: the view it renders, held, and the tables its residency held when it was ready, whose pipelines lay
+    // out the recorder's sets. A park retires the tables but never the residency's pipelines (SdfWorldTables takes them
+    // from the residency and disposes none), so a recorder created after a park still lays out against valid layouts.
+    private sealed class Built(SdfWorldView view, SdfWorldTables tables) : IDisposable {
+        public SdfWorldTables Tables => tables;
+
         private bool m_taken;
 
         public void Dispose() {
@@ -1173,6 +1211,8 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
 
         // The frame the entry was last resolved in.
         public long Frame { get; set; }
+        // The live recorders of the instance's passes (Create, Leave), on the frame thread.
+        public int Recorders { get; set; }
 
         public long TemporalFrame { get; set; } = -1;
         public SdfTemporalHistory Temporal { get; } = new();

@@ -359,9 +359,9 @@ nothing **[opened]**.
 Signers in world code: `LocalKeySigningOracle` (the only `ISigningOracle`
 implementation in `src/`) signs the federation identity claim, and
 `PeerIdentity.SignClaim` signs the transport handshake
-(`src/Puck.World.Protocol/Codecs/ISigningOracle.cs@bf4f360bb4:27`, `src/Puck.Networking/Peers/PeerIdentity.cs:145`)
+(`ISigningOracle.Sign`, `src/Puck.Networking/Peers/PeerIdentity.cs:145`)
 **[opened]**. The interface describes a remote-issuer shape that nothing in
-`src/` implements **[opened]** (`src/Puck.World.Protocol/Codecs/ISigningOracle.cs@bf4f360bb4:7-12`):
+`src/` implements **[opened]** (`ISigningOracle`):
 
 ```csharp
 /// Signs a federation-identity claim over a challenge nonce. <see cref="WorldAttestedAuthenticator"/> never
@@ -378,7 +378,7 @@ Verifiers in world code, from a search for `VerifyChain(` outside
 | Verifier | Purpose | Where |
 |---|---|---|
 | `WorldAttestedAuthenticator.VerifyAsync` | federation identity proof | `src/Puck.World.Protocol/Codecs/WorldAttestedAuthenticator.cs:79-150` |
-| `WorldAdmissionDoor.TryAdmit` | interactive peer admission (`puck.world.tcp-admission`) | `src/Puck.World.Schema/WorldAdmissionDoor.cs@bf4f360bb4:115-196` |
+| `WorldAdmissionDoor.TryAdmit` | interactive peer admission (`puck.world.tcp-admission`) | `src/Puck.World.Schema/WorldAdmissionDoor.cs` |
 | `WorldCounterpartAttestationProtocol.TryVerify` | a counterpart's border terms | `src/Puck.World.Schema/WorldCounterpartAttestation.cs:232-321` |
 | `PeerAuthenticator`, `PeerLink` | transport peer identity | `src/Puck.Networking/Peers/PeerAuthenticator.cs:97`, `src/Puck.Networking/Peers/PeerLink.cs:275` |
 
@@ -386,7 +386,7 @@ Verifiers in world code, from a search for `VerifyChain(` outside
 writes one: `HandshakeWireFormat.WriteHelloIdentityAsync` has no caller outside
 its definition (`src/Puck.Networking/HandshakeWireFormat.cs:240`), and the
 purpose string `puck.world.tcp-admission` appears only at its declaration
-(`src/Puck.World.Schema/WorldAdmissionDoor.cs@bf4f360bb4:401`) **[opened]**. No fact,
+(`WorldAdmissionDoor.TryMatchEntry`) **[opened]**. No fact,
 record, projection or arrival is signed anywhere **[inference]** from the
 signer list.
 
@@ -421,7 +421,7 @@ sites above.
 
 **API users on the Azure path.** `EntraWorldAuthenticator` sends the user's
 Entra access token as the proof **[opened]**
-(`src/Puck.World.Azure/EntraWorldAuthenticator.cs@bf4f360bb4:137-141`):
+(its `Prove`):
 
 ```csharp
     public byte[] Prove(ReadOnlySpan<byte> challenge) {
@@ -433,7 +433,7 @@ Entra access token as the proof **[opened]**
 
 The server validates issuer, audience, signature and lifetime with no clock
 skew, requires the configured tenant, group and scope, and names the source
-`"{oid}/{session}"` **[opened]** (`src/Puck.World.Azure/EntraWorldAuthenticator.cs@bf4f360bb4:202-221`):
+`"{oid}/{session}"` **[opened]** (its `VerifyAsync`):
 
 ```csharp
             if (
@@ -452,8 +452,8 @@ skew, requires the configured tenant, group and scope, and names the source
 The token is echoed beside the challenge, not signed over it, so the proof is
 a bearer credential for the token's lifetime **[inference]** from the
 `Prove` concatenation. The client caches the token until two minutes before
-expiry (`src/Puck.World.Azure/EntraWorldAuthenticator.cs@bf4f360bb4:85`), and the session
-segment is a per-process GUID the client mints (`:31`) **[opened]**. The token
+expiry (its `ReadClientToken`), and the session
+segment is a per-process GUID the client mints **[opened]**. The token
 lifetime is Entra's policy and is not in this repository **[unverified]**. The
 deployed silo selects this provider with one group **[opened]**
 (`src/Puck.Azure.Resources/main.bicepparam`):
@@ -509,7 +509,7 @@ reference's owner (`src/Puck.World.Azure/WorldApiCounterpartResolver.cs:31-34`,
 
 The admission door's trust list sets no per-entry, root-binding or
 subject-binding age ceiling and no replay horizon **[opened]**
-(`src/Puck.World.Schema/WorldAdmissionDoor.cs@bf4f360bb4:88-94`; each entry is built with `MaximumAge: null` by `WorldAdmissionDoor.TrustEntry`):
+(`WorldAdmissionDoor.TryBuildTrustList`; each entry is built with `MaximumAge: null` by `WorldAdmissionDoor.TrustEntry`):
 
 ```csharp
         return new TrustList(
@@ -638,7 +638,7 @@ are matched by the silo's control sessions only
 (`WorldAdmissionDoor.TryMatchOAuthEntry`, called from `src/Puck.World.Silo/SiloControlSessionHost.cs:16`)
 **[opened]**. `WorldAdmissionDoor.TryAdmitArrival` maps an authenticated
 namespace to grants by an exact row, else the `*` row
-(`src/Puck.World.Schema/WorldAdmissionDoor.cs@bf4f360bb4:206-260`) **[opened]**. Because
+(`WorldAdmissionDoor.TryAdmitArrival`) **[opened]**. Because
 the Entra session segment is minted per process, only a `*` row can admit an
 API user's arrivals **[inference]**.
 
@@ -784,7 +784,7 @@ The operator reads the live document whole (`WorldStateReadView.IsOperator`,
 current visibility.
 
 Local and colocated sinks take every body **[opened]**
-(`src/Puck.World.Server/WorldOutputHub.cs@d1ac00b941:11-15`):
+(`WorldSinkDisclosure.Full`):
 
 ```csharp
 public readonly record struct WorldSinkDisclosure(WorldObserverDisclosure Policy, int ObserverBodyIndex) {
@@ -988,7 +988,7 @@ exist **[opened]**, with their reach **[inference]**:
 |---|---|---|
 | Claim validity window | `LocalKeySigningOracle` (five minutes), `MaximumClaimAge` | ends a live federation connection at expiry |
 | Admission edit | `WorldPeerHost.Credential.IsValid` re-verifies on a policy change | evicts a live connection within a second; per world |
-| Entra token lifetime and group | `EntraWorldAuthenticator.VerifyAsync` | per tenant; a removed user keeps any unexpired token |
+| Entra token lifetime and group | the Entra authenticator's `VerifyAsync` | per tenant; a removed user keeps any unexpired token |
 | Binding expiry | `IssuingKeyOptions.SubjectBindingValidity` (30 days) | unused by world code today |
 | Grant revoke | `world.revoke` (`src/Puck.World.Console/WorldGrantCommandModule.cs:61-65`) | one world's grants, not identity |
 

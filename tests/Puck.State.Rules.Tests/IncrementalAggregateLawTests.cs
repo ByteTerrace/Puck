@@ -290,6 +290,79 @@ public sealed class IncrementalAggregateLawTests {
     }
     private static long Walked(ArenaEffectHost host, int row) => Cells(host: host, row: row).Sum(selector: static cell => cell.Value);
 
+    [Fact]
+    public void KeptDistributionsFollowTransfersUndoAndRestoredImages() {
+        const string Group = "turn";
+        var leftRow = new StateRow(Name: TransformFixture.Name(value: "left"), Kind: CellKind.Int, Capacity: 8,
+            Cells: [TransformFixture.Cell(key: "a", value: 1L), TransformFixture.Cell(key: "b", value: 2L)]);
+        var rightRow = new StateRow(Name: TransformFixture.Name(value: "right"), Kind: CellKind.Int, Capacity: 8,
+            Cells: [TransformFixture.Cell(key: "c", value: 5L), TransformFixture.Cell(key: "d", value: 10L)]);
+        var section = new StateSection(Rows: [leftRow, rightRow]);
+        var context = TransformFixture.Context(section: section);
+        var host = TransformFixture.Host(context: context, section: section);
+        var arena = host.Arena;
+        int[] rows = [TransformFixture.Ordinal(context: context, name: "left"), TransformFixture.Ordinal(context: context, name: "right")];
+        var selected = rows.ToHashSet();
+        var kept = rows.Select(selector: row => new BagDrawDistribution(rowOrdinal: row, drawCount: 2)).ToArray();
+        var rng = Pcg32XshRr.Create(state: 0x2E57_0715_143FUL, stream: 11UL);
+
+        Check();
+        for (var trial = 0; trial < 48; trial++) {
+            arena.ConfigureUndo(plans: [new ArenaUndoPlan(Name: Group, Rows: rows, Depth: 1)]);
+            var image = arena.CaptureScope(rows: selected);
+            var from = (int)(rng.NextUInt32() & 1U);
+            var candidates = Cells(host: host, row: rows[from]);
+            var member = candidates[(int)(rng.NextUInt32() % (uint)candidates.Count)].Key;
+
+            arena.BeginUndoTurn(group: Group);
+            arena.BeginUndoPass(group: Group);
+            var mark = arena.BeginScope();
+
+            Assert.True(condition: arena.TryTransfer(fromOrdinal: rows[from], toOrdinal: rows[1 - from], key: member,
+                insertFirst: (rng.NextUInt32() & 1U) == 0U, reason: out var reason), userMessage: reason);
+            Check();
+            var value = 20L + (rng.NextUInt32() % 50U);
+            Assert.True(condition: arena.TryWrite(rowOrdinal: rows[1 - from], key: member, operand: value, write: StateWriteKind.Set,
+                reason: out reason), userMessage: reason);
+            arena.Commit(mark: mark);
+            arena.EndUndoPass(group: Group);
+            arena.CommitUndoTurn(group: Group);
+            Check();
+
+            if ((rng.NextUInt32() & 1U) == 0U) {
+                Assert.True(condition: arena.TryRewindGroup(group: Group, reason: out reason), userMessage: reason);
+            } else {
+                arena.RestoreScope(image: image);
+            }
+            Check();
+
+            var capacity = (8 + (trial % 2));
+            var relayout = new StateSection(Rows: [leftRow with { Capacity = capacity }, rightRow with { Capacity = capacity }]);
+            Assert.True(condition: arena.TryRelayout(catalog: StateCatalog.Compile(section: relayout), section: relayout, time: host.Time,
+                reason: out reason), userMessage: reason);
+            Check();
+        }
+
+        void Check() {
+            for (var index = 0; index < rows.Length; index++) {
+                var values = Cells(host: host, row: rows[index]).Select(selector: cell => cell.Value).ToArray();
+                var expected = GeneratingFunction.FromBagDraw(values: values, drawCount: 2);
+                Assert.Equal(expected: expected, actual: kept[index].Read(arena: arena, time: host.Time, scratch: arena.Scratch));
+            }
+        }
+    }
+
+    [Fact]
+    public void DrawingNothingDoesNotBuildATableOverTheBagValueRange() {
+        var section = new StateSection(Rows: [new StateRow(Name: TransformFixture.Name(value: "bag"), Kind: CellKind.Int,
+            Cells: [TransformFixture.Cell(key: "a", value: long.MinValue), TransformFixture.Cell(key: "b", value: long.MaxValue)])]);
+        var context = TransformFixture.Context(section: section);
+        var host = TransformFixture.Host(context: context, section: section);
+        var count = Compile(context: context, infix: "bagOdds(count, bag, 0, 0)", kind: CellKind.Int);
+
+        Assert.Equal(expected: 1L, actual: Evaluate(program: count, host: host, kind: CellKind.Int));
+    }
+
     /// <summary>CONTRACT UNDER TEST: a cell a projection import writes outside every scope is reported under the key the
     /// slot holds once the import lands: a slot whose key is replaced names the key that left and the one that joined,
     /// and a free slot taken names the key that joined, so a kept fold over the row answers what the walk answers.</summary>
