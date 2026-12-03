@@ -652,7 +652,7 @@ then `onFailure` runs in the firing's own scope, and the firing commits with
 - Arms queued inside a failed savepoint are discarded with it.
 - Inside a transaction, removing a cell the row doesn't hold is submitted and
   refused, so a step that can't do its work rolls the savepoint back.
-- A transaction holds 1 to 256 effects, and its `onFailure` at most 256.
+- A transaction needs at least one effect in its main branch.
   Transactions never nest, directly or through an intervening `if`.
 
 `transaction` is the only way to scope a partial failure. There is no implicit
@@ -968,9 +968,9 @@ covers what a host does with each call.
 - **No reordering.** Evaluation order is document order. The compiler doesn't
   reorder rules, and it doesn't infer invariants such as "these flags are
   exclusive."
-- **Bounded rules.** A rule holds at most 256 top-level effects and 256 effects
-  per transaction branch. A gate compiles to at most 1,024 tokens nested at
-  most 64 deep, and an expression can share up to 64 subprograms.
+- **Bounded rules.** The journal limits the writes in one firing. A gate
+  compiles to at most 1,024 tokens nested at most 64 deep, and an expression
+  can share up to 64 subprograms.
 - **A bounded tick.** A document's rules are priced statically at their worst
   case, and the whole sheet, converted to time with each device's calibration, must
   stay within the tick's rule budget (`WorldRuleTimePricing`); the

@@ -98,7 +98,10 @@ template flashlight(torches = 0) {
             localOffset: flashlightCarry
           }
           respond [
-            { when: state(state: flashlightHolder, key: $"{t}", comparison: GreaterOrEqual, value: 0), prototypeId: "flashlight-lit" }
+            {
+              when: state(state: flashlightHolder, key: $"{t}", comparison: GreaterOrEqual, value: 0)
+              prototypeId: "flashlight-lit"
+            }
           ]
         }
       }

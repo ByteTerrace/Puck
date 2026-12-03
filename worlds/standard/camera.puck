@@ -58,7 +58,8 @@ function lookCamera(name, eye, target, fov, focusDistance = 6, width = 1280, hei
 
 // An elevated overview camera over `origin`: the standard framing for a world with no local seat or session camera,
 // which a world wires as `views { defaultCamera: "overview" }` and places in `cameras`.
-function overviewCamera(name = "overview", origin = [0, 0, 0], eyeOffset = [0, 14, 18], targetOffset = [0, 1, 0], fov = (pi / 3), focusDistance = 20, width = 1280, height = 900) = lookCamera(
+function overviewCamera(name = "overview", origin = [0, 0, 0], eyeOffset = [0, 14, 18], targetOffset = [0, 1, 0], fov = (pi /
+  3), focusDistance = 20, width = 1280, height = 900) = lookCamera(
   name: name,
   eye: (origin + eyeOffset),
   target: (origin + targetOffset),
@@ -218,7 +219,9 @@ template cameraResponse() {
   export binding `camera-boom`
 
   seatDefaults {
-    rightStick { deadzone: 0.12 }
+    rightStick {
+      deadzone: 0.12
+    }
     seatCameraFeel {
       invertPitch: false
       invertYaw: false

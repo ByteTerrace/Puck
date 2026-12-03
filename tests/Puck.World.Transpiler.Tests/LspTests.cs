@@ -99,7 +99,7 @@ public class LspTests {
     public async Task FileUrisResolveCanonicalBasis(bool escapeDriveColon) {
         var sourcePath = Path.Combine(
             path1: ShippedWorlds.FindDirectory(),
-            path2: "debug/moth-courtyard.puck"
+            path2: "debug/labs/moth.puck"
         );
         var uri = new Uri(uriString: sourcePath).AbsoluteUri;
 
@@ -117,7 +117,7 @@ public class LspTests {
         }
 
         var published = await LanguageServerClient.PublishedAsync(
-            text: "schema: \"puck.world.definition.v1\"\nbasis: \"avatars/moth\"\n",
+            text: "schema: \"puck.world.definition.v1\"\nbasis: \"stage\"\n",
             uri: uri
         );
 

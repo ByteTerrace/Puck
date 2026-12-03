@@ -55,21 +55,24 @@ function barkRidges(q, seed, furrow) = min(
 // How old the bark reads, 0 (young, smooth) to 1 (old, deeply furrowed), from the stem's girth: its surface curvature
 // (1/m, a thin stem's high) passing `youngCurvature`, and, with `ageHeight` above 0, smoother toward that height in
 // the draw's frame.
-function barkAge(p, curvature, youngCurvature, ageHeight) = (1 - smoothstep(0.4, youngCurvature, curvature)) * mix(
-  1,
-  0.55,
-  smoothstep(0, max(ageHeight, 0.001), p.y) * min(ageHeight * 1000, 1)
-)
+function barkAge(p, curvature, youngCurvature, ageHeight) = (1 - smoothstep(0.4, youngCurvature, curvature)) *
+  mix(
+    1,
+    0.55,
+    smoothstep(0, max(ageHeight, 0.001), p.y) * min(ageHeight * 1000, 1)
+  )
 // A furrow's width where the stem is `age` old, opened wider over the flare below `flareHeight` metres.
 function barkFurrow(furrow, age, p, flareHeight) = furrow *
   mix(0.45, 1.4, age) *
   (1 + 0.3 * (1 - smoothstep(0, max(flareHeight, 0.001), p.y)) * min(flareHeight * 1000, 1))
 // The bark's height in metres for its relief: ridges `depth` proud of their furrows where the bark is old.
-function barkHeight(p, frame, twist, size, seed, depth, furrow, age, flareHeight) = depth * age * barkRidges(
-  barkGrain(p, frame, twist, size, seed),
-  seed,
-  barkFurrow(furrow, age, p, flareHeight)
-)
+function barkHeight(p, frame, twist, size, seed, depth, furrow, age, flareHeight) = depth *
+  age *
+  barkRidges(
+    barkGrain(p, frame, twist, size, seed),
+    seed,
+    barkFurrow(furrow, age, p, flareHeight)
+  )
 
 // The hollows between `count` flutes round the vertical axis of the draw's frame at point `p`, as barkFace's `hollows`:
 // 1 midway between two flutes, with a painted edge about a quarter of the way to a crest. The first flute stands at
@@ -81,9 +84,10 @@ function barkHeight(p, frame, twist, size, seed, depth, furrow, age, flareHeight
 // `fluteBend` is the bend itself, in degrees at bearing `angle` and share `t` of the span: limbs.puck's braidPoint bends a
 // braid's stems by it, and `fluteBase` takes it out again in two fixed-point steps, which holds while neighbouring flutes
 // bend alike (its slope along the bearing under 1). `fluteAlong` is a point's share of the span.
-function fluteBend(angle, t, wander) = wander * (0.6 * sin(angle * (pi / 90) + 5.1 * t + 0.7) + 0.4 * sin(
-  angle * (pi / 60) - 3.7 * t + 2.3
-))
+function fluteBend(angle, t, wander) = wander *
+  (0.6 * sin(angle * (pi / 90) + 5.1 * t + 0.7) + 0.4 * sin(
+    angle * (pi / 60) - 3.7 * t + 2.3
+  ))
 function fluteBase(angle, t, wander) = angle - fluteBend(angle - fluteBend(angle, t, wander), t, wander)
 function fluteAlong(p, span) = saturate((p.y - span.x) / (span.y - span.x))
 function barkFlute(p, count, bearing, turn, span, reach, wander = 0) = smoothstep(

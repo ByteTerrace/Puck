@@ -101,12 +101,13 @@ function terminalCamera(name, anchor, centre, halfHeight, fill = 0.5, tilt = 0, 
       { $type: "anchor", subject: anchor }
       {
         $type: "offset"
-        value: (centre + (((out * cosine((tilt * pi / 180))) + ([0, 1, 0] * sine((tilt * pi / 180)))) *
-          terminalDistance(
-            halfHeight,
-            fill,
-            fieldOfView
-          )))
+        value: (centre +
+          (((out * cosine((tilt * pi / 180))) + ([0, 1, 0] * sine((tilt * pi / 180)))) *
+            terminalDistance(
+              halfHeight,
+              fill,
+              fieldOfView
+            )))
       }
       { $type: "lookAt", subject: anchor, targetOffset: centre }
       { $type: "fieldOfView", fieldOfViewRadians: (fieldOfView * pi / 180) }
@@ -173,10 +174,11 @@ function pointerCapture(tapSources = ["mouse.button1"], restingPage = "base", sc
 
 // Whether `body`, standing at (px, py, pz), stands within `r` of a terminal's `at` on the ground plane and `h` of it up or
 // down, and holds every register the terminal `needs`: one rule expression, its needs folded at compile time.
-function terminalIn(terminal, body, px, py, pz, r, h) = reachedFrom(terminal.at, px, py, pz, r, h) and all(
-  terminal.conditions,
-  need => (bodyState(body, need.register) >= need.atLeast)
-)
+function terminalIn(terminal, body, px, py, pz, r, h) = reachedFrom(terminal.at, px, py, pz, r, h) and
+  all(
+    terminal.conditions,
+    need => (bodyState(body, need.register) >= need.atLeast)
+  )
 // The registers terminalIn folds for a terminal: its `needs`, or, for a terminal with none, the module's own `terminal`
 // register, which is never below 0, so every terminal's fold has a term and reads true when nothing is needed.
 function terminalConditions(terminal) = ((length(terminal.needs) == 0) ? [{ register: "terminal", atLeast: 0 }] :

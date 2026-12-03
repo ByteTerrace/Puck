@@ -768,9 +768,10 @@ template windMeadowTile(id, tile, origin = [0, 0, 0], fringe = [5.5, 6.7, 3.2, 3
       ]
       for blade in filter(
         filter(meadowBlades, b => (tile[0] + b["x"] - fringe[0]) * (tile[0] + b["x"] - fringe[0]) / fringe[2] +
-          (tile[1] + b["z"] - fringe[1]) * (tile[1] + b["z"] - fringe[1]) / fringe[3] < 1 - feather * weylShare(
-          b["id"] * 7 + tile[0] * 13 + tile[1] * 29
-        )),
+          (tile[1] + b["z"] - fringe[1]) * (tile[1] + b["z"] - fringe[1]) / fringe[3] <
+          1 - feather * weylShare(
+            b["id"] * 7 + tile[0] * 13 + tile[1] * 29
+          )),
         b => (tile[0] + b["x"] - clearing[0]) * (tile[0] + b["x"] - clearing[0]) +
           (tile[1] + b["z"] - clearing[1]) * (tile[1] + b["z"] - clearing[1]) >
           clearing[2]

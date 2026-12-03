@@ -616,7 +616,7 @@ export type ActionEffectSetState = {
 };
 
 /**
- * Applies a bounded list of effects atomically, as a savepoint inside the firing: each effect fires once, and when any refuses, the savepoint rewinds so none apply and OnFailure runs instead. The compiler refuses an empty main branch, a branch of more than MaxTransactionEffects effects, and a transaction anywhere inside another, including inside an If branch.
+ * Applies effects in order within a savepoint. On refusal the savepoint rewinds and OnFailure runs. The compiler requires a non-empty main branch and forbids nested transactions, including through an If branch.
  */
 export type ActionEffectTransaction = {
   $type?: "transaction";

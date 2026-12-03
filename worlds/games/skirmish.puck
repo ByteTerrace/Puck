@@ -47,12 +47,17 @@ let skirmishEnemies = [[], [4, 5, 6], [4, 5, 6], [4, 5, 6], [1, 2, 3], [1, 2, 3]
 // What a unit on cell `o` sees, bit `c` for cell `c`: the cells around it, and the cells up to three along its row or
 // column with no wall strictly between.
 let skirmishSightMasks = map(range(0, skirmishCells), o => reduce(range(0, skirmishCells), 0, (mask, c) => (mask |
-  (((absolute(floor(o / 6) - floor(c / 6)) <= 1 and absolute(o % 6 - c % 6) <= 1) or (floor(o / 6) == floor(c / 6) and
-    absolute(o % 6 - c % 6) <= 3 and length(
-    filter(skirmishWalls, w => floor(w / 6) == floor(o / 6) and (w % 6 - o % 6) * (w % 6 - c % 6) < 0)
-  ) == 0) or (o % 6 == c % 6 and absolute(floor(o / 6) - floor(c / 6)) <= 3 and length(
-    filter(skirmishWalls, w => w % 6 == o % 6 and (floor(w / 6) - floor(o / 6)) * (floor(w / 6) - floor(c / 6)) < 0)
-  ) == 0)) ? 1 << c : 0))))
+  (((absolute(floor(o / 6) - floor(c / 6)) <= 1 and absolute(o % 6 - c % 6) <= 1) or
+    (floor(o / 6) == floor(c / 6) and
+      absolute(o % 6 - c % 6) <= 3 and
+      length(
+        filter(skirmishWalls, w => floor(w / 6) == floor(o / 6) and (w % 6 - o % 6) * (w % 6 - c % 6) < 0)
+      ) == 0) or
+    (o % 6 == c % 6 and
+      absolute(floor(o / 6) - floor(c / 6)) <= 3 and
+      length(
+        filter(skirmishWalls, w => w % 6 == o % 6 and (floor(w / 6) - floor(o / 6)) * (floor(w / 6) - floor(c / 6)) < 0)
+      ) == 0)) ? 1 << c : 0))))
 
 template skirmishState(origin, cellSize) {
   sealedInbox(name: "skirmishOrder", seats: 2, fields: ["unit", "to", "result"], empty: -1)
@@ -390,9 +395,11 @@ template skirmishSearch() {
         shapes [
           relocate(displace: true)
         ]
-        score: 0 - (absolute(skirmishPos["4"] / 6 - skirmishPos["1"] / 6) + absolute(
-          skirmishPos["4"] % 6 - skirmishPos["1"] % 6
-        ))
+        score: 0 -
+          (absolute(skirmishPos["4"] / 6 - skirmishPos["1"] / 6) +
+            absolute(
+              skirmishPos["4"] % 6 - skirmishPos["1"] % 6
+            ))
       }
       {
         name: "skirmishFair"
@@ -407,9 +414,11 @@ template skirmishSearch() {
         shapes [
           relocate(displace: true)
         ]
-        score: 0 - (absolute(skirmishFairPos["4"] / 6 - skirmishKnows2["1"] / 6) + absolute(
-          skirmishFairPos["4"] % 6 - skirmishKnows2["1"] % 6
-        ))
+        score: 0 -
+          (absolute(skirmishFairPos["4"] / 6 - skirmishKnows2["1"] / 6) +
+            absolute(
+              skirmishFairPos["4"] % 6 - skirmishKnows2["1"] % 6
+            ))
       }
     ]
   }

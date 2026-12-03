@@ -100,11 +100,11 @@ public class OperandAtomLawTests {
         Assert.DoesNotContain(expectedSubstring: "99", actualString: computed.ToJsonString(), comparisonType: StringComparison.Ordinal);
     }
     [Fact]
-    public void AKeyMemberAndADotAccessBothNameALiteralKey() {
+    public void AKeyArgumentResolvesItsBindingWhileDotAccessNamesALiteralKey() {
         var effect = Effect(body: "let a0 = \"a1\"\n\nrule \"r\" {\n    setState(state: deck, key: a0, expression: deck.a0)\n}");
 
-        Assert.Equal(expected: "a0", actual: effect["key"]!.GetValue<string>());
-        Assert.DoesNotContain(expectedSubstring: "a1", actualString: effect.ToJsonString(), comparisonType: StringComparison.Ordinal);
+        Assert.Equal(expected: "a1", actual: effect["key"]!.GetValue<string>());
+        Assert.Equal(expected: "a0", actual: effect["expression"]!["instructions"]![0]!["key"]!.GetValue<string>());
     }
     [Fact]
     public void AnInterpolatedStringStillComputesAWholeNameOrKey() {

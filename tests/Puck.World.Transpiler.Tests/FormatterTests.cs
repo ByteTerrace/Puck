@@ -143,4 +143,19 @@ public class FormatterTests {
         Assert.Equal(expected: fromSingle, actual: PuckFormat.Format(source: fromSingle));
         Assert.Equal(expected: MultiLine, actual: fromMulti);
     }
+
+    [Fact]
+    public void WrappingAnInnerCallDoesNotChangeTheOuterOperatorLayoutOnReparse() {
+        const string Source = """
+            function facesTarget(t) = (bodyForward(body, 0, x) * (bodyPosition(body, t, x) - bodyPosition(body, 0, x)) +
+              bodyForward(body, 0, z) * (bodyPosition(body, t, z) - bodyPosition(body, 0, z))) /
+              squareRoot((bodyPosition(body, t, x) - bodyPosition(body, 0, x)) * (bodyPosition(body, t, x) - bodyPosition(body, 0, x)) +
+              (bodyPosition(body, t, z) - bodyPosition(body, 0, z)) * (bodyPosition(body, t, z) - bodyPosition(body, 0, z)))
+
+            """;
+        var formatted = PuckFormat.Format(source: Source);
+
+        Assert.NotEqual(expected: Source, actual: formatted);
+        Assert.Equal(expected: formatted, actual: PuckFormat.Format(source: formatted));
+    }
 }

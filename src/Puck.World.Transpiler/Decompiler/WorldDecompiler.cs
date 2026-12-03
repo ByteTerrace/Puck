@@ -464,10 +464,7 @@ public static partial class WorldDecompiler {
         if ((value is not JsonArray addons) || HoldsNull(levels: 1, node: addons)) {
             return false;
         }
-        DecompileAddonsBlock(
-            addons: addons,
-            sb: sb
-        );
+        DecompileNamedRows(sb: sb, keyword: "addon", rows: addons, holder: typeof(WorldAddonRow));
 
         return true;
     }
@@ -490,10 +487,7 @@ public static partial class WorldDecompiler {
         if (value is not JsonArray materials) {
             return false;
         }
-        DecompileMaterialsBlock(
-            materials: materials,
-            sb: sb
-        );
+        DecompileNamedRows(sb: sb, keyword: "material", rows: materials);
 
         return true;
     }
@@ -1028,47 +1022,17 @@ public static partial class WorldDecompiler {
             $"{indent}}}"
         );
     }
-    private static void DecompileAddonsBlock(StringBuilder sb, JsonArray addons) {
-        foreach (var item in addons) {
-            if (item is JsonObject addonObj) {
-                var name = (addonObj.TryGetPropertyValue(
-                    jsonNode: out var n,
-                    propertyName: "name"
-                )
-                    ? n?.ToString()
-                    : null
-                );
-
+    private static void DecompileNamedRows(StringBuilder sb, string keyword, JsonArray rows, Type? holder = null) {
+        foreach (var item in rows) {
+            if (item is JsonObject row) {
                 DecompileNamedBlock(
                     sb,
-                    "addon",
-                    name,
-                    addonObj,
+                    keyword,
+                    row["name"]?.ToString(),
+                    row,
                     indentLevel: 0,
-                    excludedKeys: ["name"]
-                );
-                sb.AppendLine();
-            }
-        }
-    }
-    private static void DecompileMaterialsBlock(StringBuilder sb, JsonArray materials) {
-        foreach (var item in materials) {
-            if (item is JsonObject matObj) {
-                var name = (matObj.TryGetPropertyValue(
-                    jsonNode: out var n,
-                    propertyName: "name"
-                )
-                    ? n?.ToString()
-                    : null
-                );
-
-                DecompileNamedBlock(
-                    sb,
-                    "material",
-                    name,
-                    matObj,
-                    indentLevel: 0,
-                    excludedKeys: ["name"]
+                    excludedKeys: ["name"],
+                    holder: holder
                 );
                 sb.AppendLine();
             }
@@ -1357,14 +1321,14 @@ public static partial class WorldDecompiler {
             var sb = new StringBuilder();
 
             sb.AppendLine(value: "[");
-            foreach (var item in arr) {
+            for (var index = 0; index < arr.Count; index++) {
                 sb.AppendLine(
                     CultureInfo.InvariantCulture,
                     $"{itemIndent}{FormatValue(
                         context: context,
                         indentLevel: (indentLevel + 1),
-                        node: item
-                    )}"
+                        node: arr[index]
+                    )}{((index + 1) < arr.Count ? "," : "")}"
                 );
             }
             sb.Append(
@@ -1469,12 +1433,17 @@ public static partial class WorldDecompiler {
     }
     // An expression program prints as its infix text where the model says the member holds an expression, which is
     // where a source's bare text lowers back to the program; anywhere else it prints as the object it is.
-    private static bool PrintsAsText(JsonNode? node, WorldArgumentForm form) => (
-        (form == WorldArgumentForm.Expression) &&
-        (node is JsonObject { Count: > 0 } program) &&
-        (program["instructions"] is JsonArray) &&
-        (WorldExpressionJson.Text(node: node) is { Length: > 0 })
-    );
+    private static bool PrintsAsText(JsonNode? node, WorldArgumentForm form) =>
+        (form == WorldArgumentForm.Expression) && (PrintableExpression(node: node) is not null);
+
+    // Postfix programs can represent deeper expressions than the source operand grammar. Keep their typed
+    // document form when that grammar cannot read the infix spelling.
+    private static string? PrintableExpression(JsonNode? node) =>
+        (node is JsonObject { } program) && (program["instructions"] is JsonArray) &&
+        (WorldExpressionJson.SourceText(node: node) is { Length: > 0 } text) &&
+        ExpressionSpelling.TryParseSyntax(text: text, atoms: [], syntax: out _, error: out _)
+            ? text
+            : null;
     // An argument is printed in its one spelling: a name, a key, an expression and a closed word bare, text quoted.
     // The bare forms print the document's spelling and the finished text is respelled with the rest of the source;
     // a key is the exception, since its document spelling reads as an operand anywhere outside brackets.
@@ -1486,11 +1455,8 @@ public static partial class WorldDecompiler {
         return FormatArgument(context: context, form: form, indentLevel: indentLevel, node: node);
     }
     private static string FormatArgument(JsonNode? node, WorldArgumentForm form, int indentLevel, Type? context = null) {
-        if (PrintsAsText(form: form, node: node)) {
-            var text = WorldExpressionJson.Text(node: node);
-
-            return ((ExpressionSpelling.TryParse(error: out _, program: out var program, text: text) &&
-                ExpressionSpelling.TryPrintSource(program: program, text: out var source)) ? source : text);
+        if ((form == WorldArgumentForm.Expression) && (PrintableExpression(node: node) is { } text)) {
+            return text;
         }
         if ((node is JsonObject reference) && (form == WorldArgumentForm.Name) && (reference["field"] is not null)) {
             return StateChannelRefJsonConverter.FromNode(node: reference).Spelling;
@@ -1504,6 +1470,10 @@ public static partial class WorldDecompiler {
         if ((node is JsonValue value) && value.TryGetValue<string>(value: out var written) && (written.Length > 0)) {
             switch (form) {
                 case WorldArgumentForm.Name:
+                    if ((context == typeof(StateChannelRef)) && (StateChannelRef.Parse(spelling: written) is { Call: not null } stateReference) &&
+                        ExpressionSpelling.TryPrintSource(program: new ExpressionProgram(Instructions: [Instruction.Operand(name: stateReference)]), text: out var spelling)) {
+                        return spelling;
+                    }
                     return DocumentLowering.BareSpelling(form: DocumentValueForm.Name, written: written);
                 case WorldArgumentForm.Expression:
                     return ((ExpressionSpelling.TryParse(error: out _, program: out var expression, text: written) &&
