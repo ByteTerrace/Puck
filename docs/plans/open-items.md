@@ -5731,7 +5731,8 @@ memo owns the design and the stages; this packet holds what a stage does not.
   neighbours, references) beside the delta, not beside the basis, so a delta
   over the debug world written anywhere but the debug world's own folder is
   refused for the moon neighbour it cannot find. The benchmark's remote pair
-  stages its delta beside the entry for that reason and removes it after.
+  composes its delta into the run directory through `WorldStaging.TryStageReaching`
+  (the staging `puck test` uses), which stages the documents the references reach.
   Resolve a basis's references beside the basis (`WorldDefinitionFileSource`'s
   basis composition), as its file fields already are.
 - [high] `world.wait bakes` and `world.wait residency` never settle while the
