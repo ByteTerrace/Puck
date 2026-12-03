@@ -74,7 +74,11 @@ engine flaws met along the way are fixed at their cause with no workaround,
 and long-term performance and scalability are weighed in every change. The
 proof of a module is two worlds by different authors composing it
 differently: the official world and a fresh debug world both import the
-gallery package, each changing it as it needs.
+gallery package, each changing it as it needs. Each stands alone: a world
+composes the gallery's exported modules by import and makes its own
+world-level choices (namespace, seats, bodies, admission, sky), and never
+bases on another world. A missing piece is a missing module export, added to
+the module. Only a variant or test of one world bases on it.
 
 **The old debug world moves to `experimental/`** (the owner's ruling): it is
 kept only as reference, and the fresh debug world takes its place in
