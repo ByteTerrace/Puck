@@ -21,4 +21,6 @@ using Puck.World.Server;
 [assembly: WireLeaf(typeof(WorldAdmissionTrustIdentity), typeof(WorldWireLeaves), nameof(WorldWireLeaves.WriteAdmissionTrust), nameof(WorldWireLeaves.ReadAdmissionTrust), nameof(WorldWireLeaves.AdmissionTrustSize), 1)]
 [assembly: WireLeaf(typeof(WorldIdentityProjection), typeof(WorldIdentityProjectionWire), nameof(WorldIdentityProjectionWire.Write), nameof(WorldIdentityProjectionWire.Read), nameof(WorldIdentityProjectionWire.Size), WorldIdentityProjectionWire.MinimumBytes)]
 [assembly: WireShape(typeof(FixedTetherConstraintState))]
+[assembly: WireShape(typeof(Puck.Physics.Fields.FieldLattice.Checkpoint))]
+[assembly: WireShapeMember(typeof(Puck.Physics.Fields.FieldLattice.Checkpoint), nameof(Puck.Physics.Fields.FieldLattice.Checkpoint.Raw), Cap = WorldFieldCapacity.MaxFields, ElementCap = WorldFieldCapacity.MaxCells)]
 [assembly: WireShape(typeof(FixedNetState), Cap = (WorldPlacementNet.MaxNodesPerEdge * WorldPlacementNet.MaxNodesPerEdge))]

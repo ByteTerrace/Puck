@@ -1,11 +1,15 @@
 using Puck.Maths;
+using Puck.Networking;
 
 namespace Puck.World.Server;
 
 /// <summary>The board-enforcement latch's checkpointed image — one remembered verdict per
 /// <see cref="WorldBoardEnforcement.Return"/>-bound board binding, keyed by its carrying placement's id.</summary>
 /// <param name="Entries">The remembered (placement id, verdict) pairs.</param>
-public sealed record WorldBoardEnforcementCheckpoint(IReadOnlyList<(string PlacementId, long Verdict)> Entries) {
+[WireRecord]
+public sealed partial record WorldBoardEnforcementCheckpoint(
+    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount, StringCap = WireLimits.MaxStringBytes)] IReadOnlyList<(string PlacementId, long Verdict)> Entries
+) {
     /// <summary>Gets an empty image, for a checkpoint captured before this section existed.</summary>
     public static WorldBoardEnforcementCheckpoint Empty { get; } = new(Entries: []);
 }

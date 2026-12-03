@@ -1,10 +1,16 @@
 using Puck.Commands;
 using System.Text;
+using Puck.Networking;
 using Puck.World.Protocol;
 
 namespace Puck.World.Server;
 
-public readonly record struct WorldSubmittedInput(bool HasIntent, PlayerIntent Intent, PlayerIntent HeldChannels);
+/// <summary>One tick's submitted input as an input hold remembers it.</summary>
+/// <param name="HasIntent">Whether the participant submitted input that tick.</param>
+/// <param name="Intent">The submitted movement intent.</param>
+/// <param name="HeldChannels">The submitted held channels.</param>
+[WireRecord]
+public readonly partial record struct WorldSubmittedInput([WireSent] bool HasIntent, [WireSent] PlayerIntent Intent, [WireSent] PlayerIntent HeldChannels);
 /// <summary>Applies the authored and measured participant input holds before submitted input reaches body simulation.</summary>
 public sealed class WorldInputHoldRuntime {
     private readonly int[] m_authored;

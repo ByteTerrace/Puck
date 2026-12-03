@@ -347,11 +347,12 @@ test "stacked crates stand, pucks lie flat, and the balls roll the ramp down to 
 }
 
 // A walker run into the foot of a stack of crates meets a body she cannot step onto, since a crate is higher than her
-// step, and pushes it from its place.
+// step, and pushes it from its place. She is posed at yaw 0, which a forward run follows toward -Z, 2.5 m south of the
+// stack's front crate and in line with it.
 test "a walker run into a stack of crates moves the crate she meets" {
   when {
     ticks 200
-    seat1: body.pose -10 0 7 180 0 0 0
+    seat1: body.pose -10 0 12.5 0 0 0 0
     ticks 10
     seat1: body.fly 1 0 0 0 0 0 1.5
     ticks 90
@@ -377,14 +378,19 @@ test "a walker run at the thin walls stops at the first" {
   }
 }
 
-// A walker climbs the stairs whose risers are lower than her step height: run 1.5 s from 2 m before the first tread, she
-// stands at least four risers up (a metre) and no higher than the flight's two-metre top.
+// A walker climbs the stairs whose risers are lower than her step height. Her body form walks at 5 m/s, so a run of 0.9 s
+// from 1 m before the first tread (the foot line is 4 m north of the hero spawn) covers at most 4.5 m: she cannot pass
+// the flight's last tread and the landing past it, and a run that falls short of four risers (a metre) fails. A step's
+// command is text, so the pose is spelled once from the course's own numbers and handed to the step.
+let physicsStairsPose = $"{physicsStairs[0].x} 0 {physicsCourseAt[2] + 1} 0 0 0 0"
 test "a walker steps up the low flight of stairs" {
   when {
     ticks 10
-    seat1: body.pose physicsStairs[0].x 0 -2 0 0 0 0
+    for pose in [physicsStairsPose] {
+      seat1: body.pose {pose}
+    }
     ticks 10
-    seat1: body.fly 1 0 0 0 0 0 1.5
+    seat1: body.fly 1 0 0 0 0 0 0.9
     ticks 90
   }
   expect {

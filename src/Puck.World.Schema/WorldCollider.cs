@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Puck.World.Authoring;
 using Puck.Abstractions.Documents;
 using Puck.Maths;
+using Puck.Networking;
 using Puck.Physics;
 using Puck.SignedDistance;
 
@@ -128,7 +129,8 @@ public sealed record WorldCollision(IReadOnlyList<WorldContactRequirement> Requi
 /// begin/end sensing.</param>
 /// <param name="BeginBudget">The maximum collision-begin relationships admitted in one authority tick. Existing
 /// relationships and their ends are not delayed.</param>
-public sealed record WorldCollisionEvents(int CandidateBudget = 0, int MaxPairsPerBody = 0, int BeginBudget = 0) {
+[WireRecord]
+public sealed partial record WorldCollisionEvents([WireSent] int CandidateBudget = 0, [WireSent] int MaxPairsPerBody = 0, [WireSent] int BeginBudget = 0) {
     /// <summary>The largest accepted per-tick begin budget.</summary>
     public const int MaximumBeginBudget = 8192;
     /// <summary>The largest accepted per-body candidate budget.</summary>
