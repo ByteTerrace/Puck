@@ -34,8 +34,13 @@ public sealed partial class WorldBody {
     // never touched by ProcessLaneActions, so a role ordinal is naturally always inert here.
     private const int ActionLaneCount = ChannelLimits.MaxChannels;
     private const long EngineTicksPerSecond = ((long)FixedTickConversion.TicksPerSecond);
-    // The tape ring's initial slot count — the no-growth floor. It doubles on demand, never dropping a segment.
+    // The tape ring's initial slot count — the no-growth floor. It doubles on demand up to MaxTapeSegments.
     private const int InitialTapeCapacity = 8;
+
+    /// <summary>The most scripted segments one body's tape queues. A segment queued while the tape is full is ignored,
+    /// so a rule that queues a run every tick cannot grow a body's memory, or the transfer and checkpoint that carry
+    /// its tape, without bound.</summary>
+    public const int MaxTapeSegments = 1024;
 
     /// <summary>The engine backstop for a timed channel press, in seconds. A grant row may narrow it; a held live
     /// key/button has no timer.</summary>

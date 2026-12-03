@@ -45,7 +45,7 @@ public static partial class WorldAuthorityCheckpointCodec {
     /// <summary>The one envelope version this codec writes and reads. An envelope of any other version is refused
     /// before its payload is read; there is no compatibility reader. Raise it whenever the envelope or body layout
     /// changes, and never reuse an earlier value.</summary>
-    public const ushort SupportedVersion = 49;
+    public const ushort SupportedVersion = 50;
 
     /// <summary>Encodes a full checkpoint.</summary>
     /// <param name="checkpoint">The checkpoint to encode.</param>
@@ -59,11 +59,11 @@ public static partial class WorldAuthorityCheckpointCodec {
         body.WriteString(value: WorldDefinitionFileSource.ComputeContentHash(content: checkpoint.Server.DefinitionJson));
         WriteSection(body, EncodeServer(section: checkpoint.Server), MaxServerSectionBytes);
         WriteSection(body, WireRecordSupport.Encode(value: checkpoint.Population), MaxSectionBytes);
-        WriteSection(body, EncodeGrants(section: checkpoint.Grants), MaxSectionBytes);
-        WriteSection(body, EncodeEscrow(section: checkpoint.Escrow), MaxSectionBytes);
+        WriteSection(body, WireRecordSupport.Encode(value: checkpoint.Grants), MaxSectionBytes);
+        WriteSection(body, WireRecordSupport.Encode(value: checkpoint.Escrow), MaxSectionBytes);
         WriteSection(body, WireRecordSupport.Encode(value: checkpoint.InputHold), MaxSectionBytes);
         WriteSection(body, WireRecordSupport.Encode(value: checkpoint.EventFeed), MaxSectionBytes);
-        WriteSection(body, EncodeHostRow(section: checkpoint.HostRow), MaxSectionBytes);
+        WriteSection(body, WireRecordSupport.Encode(value: checkpoint.HostRow), MaxSectionBytes);
         WriteSection(body, WireRecordSupport.Encode(value: new FieldsSection(Regions: (checkpoint.Fields ?? []))), MaxSectionBytes);
         WriteSection(body, EncodeSearch(section: (checkpoint.Search ?? ArenaSearchCheckpoint.Empty)), MaxSectionBytes);
         WriteSection(body, WireRecordSupport.Encode(value: (checkpoint.BoardEnforcement ?? WorldBoardEnforcementCheckpoint.Empty)), MaxSectionBytes);
@@ -268,18 +268,10 @@ public static partial class WorldAuthorityCheckpointCodec {
         if (!TryDecodeSection(bytes: populationBytes, name: "population", reason: out reason, section: out WorldPopulationCheckpoint population)) {
             return false;
         }
-        if (!TryDecodeGrants(
-            bytes: grantsBytes,
-            reason: out reason,
-            section: out var grants
-        )) {
+        if (!TryDecodeSection(bytes: grantsBytes, name: "grants", reason: out reason, section: out WorldGrantsCheckpoint grants)) {
             return false;
         }
-        if (!TryDecodeEscrow(
-            bytes: escrowBytes,
-            reason: out reason,
-            section: out var escrow
-        )) {
+        if (!TryDecodeSection(bytes: escrowBytes, name: "escrow", reason: out reason, section: out WorldTransferEscrowCheckpoint escrow)) {
             return false;
         }
         if (!TryDecodeSection(bytes: inputHoldBytes, name: "input hold", reason: out reason, section: out WorldInputHoldCheckpoint inputHold)) {
@@ -288,11 +280,7 @@ public static partial class WorldAuthorityCheckpointCodec {
         if (!TryDecodeSection(bytes: eventFeedBytes, name: "event feed", reason: out reason, section: out WorldEventFeedCheckpoint eventFeed)) {
             return false;
         }
-        if (!TryDecodeHostRow(
-            bytes: hostRowBytes,
-            reason: out reason,
-            section: out var hostRow
-        )) {
+        if (!TryDecodeSection(bytes: hostRowBytes, name: "host row", reason: out reason, section: out WorldAuthorityHostRowCheckpoint hostRow)) {
             return false;
         }
 
