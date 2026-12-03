@@ -347,7 +347,7 @@ public static partial class CreationStampEmitter {
         ArgumentNullException.ThrowIfNull(document);
 
         foreach (var shape in (document.Shapes ?? [])) {
-            if ((shape.Blend ?? SdfBlendOp.Union) != SdfBlendOp.Union) {
+            if (shape.ComposedBlend != SdfBlendOp.Union) {
                 return true;
             }
         }
@@ -379,7 +379,7 @@ public static partial class CreationStampEmitter {
         var frame = new StampShapeFrame(frame: StampFrame.Of(transform: transform), materialFor: materialFor, paletteIds: null);
         var shapes = (document.Shapes ?? []);
 
-        foreach (var (scoped, members) in GroupRuns(shapes: shapes, blendOf: static shape => (shape.Blend ?? SdfBlendOp.Union), includes: index => ((hidden is null) || !hidden[index]))) {
+        foreach (var (scoped, members) in GroupRuns(shapes: shapes, blendOf: static shape => shape.ComposedBlend, includes: index => ((hidden is null) || !hidden[index]))) {
             if (scoped) { _ = builder.PushField(compose: SdfBlendOp.Union); }
             foreach (var index in members) {
                 ShapeEmission.Emit(builder: builder, frame: in frame, inScope: inScope, material: materialFor(arg: shapes[index]), shape: shapes[index], shapes: shapes);

@@ -6464,6 +6464,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `machines[].runsWhen.comparandKey` | State | Key | Read | `WorldPlacementResponseCondition.StateCondition.ComparandKey` |
 | `machines[].contentBy.state` | State | Names | Read | `WorldMachineContentSelector.State` |
 | `machines[].contentBy.key` | State | Key | Read | `WorldMachineContentSelector.Key` |
+| `machines[].attention.region` | Placement | Names | Read | `WorldMachineAttention.Region` |
 | `ruleGroups[].name` | RuleGroup | Declares |  | `RuleGroupDeclaration.Name` |
 | `ruleGroups[].steps[].rule` | Rule | Names | Read | `RuleGroupStep.Rule` |
 | `ruleGroups[].trigger[compareState].state` | State | Names | Read | `ActionPredicate.CompareState.State` |

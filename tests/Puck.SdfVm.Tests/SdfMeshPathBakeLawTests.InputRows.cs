@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Shaders;
 using Xunit;
 
 namespace Puck.SdfVm.Tests;
@@ -74,5 +75,49 @@ public sealed partial class SdfMeshPathBakeLawTests {
         Assert.Equal(expected: poses, actual: input[6..8]);
         Assert.Equal(expected: edges, actual: input[8..10]);
         Assert.Equal(expected: later, actual: input[10..]);
+    }
+
+    // A lattice's selection runs follow every sample, pose and edge row, each lattice's after the earlier ones', and the
+    // record the dispatch writes names the same rows the table holds them at: its selection word (offset 28) the runs'
+    // first row, its height word (offset 36) a searching lattice's edge rows, its mode word's high half the run count
+    // (SdfMeshBakeLattice).
+    [Fact]
+    public void SelectionRunsFollowEveryEdgeRowAndTheRecordNamesEachBase() {
+        Vector4[] points = [new(w: 1f, x: 1f, y: 2f, z: 3f), new(w: 1f, x: 4f, y: 5f, z: 6f)];
+        Vector4[] edges = [Vector4.Zero, new(w: 0f, x: 1f, y: 2f, z: 0.5f)];
+        Vector4[] poses = [new(w: 1f, x: 0f, y: 0f, z: 0f), Vector4.Zero];
+        var split = SdfMeshBakeSelection.Of(instances: [2, 3, 7]);
+        var single = SdfMeshBakeSelection.Run(first: 5, count: 1);
+        SdfMeshBakeRequest[] lattices = [
+            new(Origin: Vector3.Zero, Cell: Vector3.One, Dims: (2, 1, 1), Selector: 1, Gradients: true) { Points = points, Edges = edges, Selection = split },
+            new(Origin: Vector3.Zero, Cell: Vector3.One, Dims: (3, 1, 1), Selector: SdfMeshBakeGroup.WorldSelector, Gradients: false),
+            new(Origin: Vector3.Zero, Cell: Vector3.One, Dims: (1, 1, 1), Selector: -6, Gradients: false) { Points = points[..1], Selection = single },
+        ];
+        var batch = new SdfMeshBakeBatch(Lattices: lattices, Tickets: ["searching", "world", "points"]) { Poses = [(0, poses)] };
+        var input = new Vector4[batch.InputRows];
+
+        Assert.Equal(expected: 6, actual: batch.Samples);
+        Assert.Equal(expected: 8, actual: batch.EdgeBase(lattice: 0));
+        Assert.Equal(expected: 10, actual: batch.SelectionBase(lattice: 0));
+        Assert.Equal(expected: 12, actual: batch.SelectionBase(lattice: 2));
+        Assert.Equal(expected: 13, actual: batch.InputRows);
+        Assert.True(condition: batch.WritePoints(table: input));
+        Assert.Equal(expected: edges, actual: input[8..10]);
+        Assert.Equal(expected: [new Vector4(x: 2f, y: 2f, z: 0f, w: 0f), new Vector4(x: 7f, y: 1f, z: 0f, w: 0f)], actual: input[10..12]);
+        Assert.Equal(expected: new Vector4(x: 5f, y: 1f, z: 0f, w: 0f), actual: input[12]);
+
+        var block = new byte[SdfMeshBakeBlock.SizeBytes];
+        var records = (int)SdfWorldInterfaces.MeshBakeParameters.BlockOffsetOf(member: SdfWorldPackage.MeshBakeLattices);
+        uint Word(int lattice, int offset) => BitConverter.ToUInt32(value: block, startIndex: (records + (lattice * SdfMeshBakeLattice.Rows * 16) + offset));
+
+        SdfMeshBakeBlock.Write(block: block, batch: batch, instanceMaskWordCount: 1u, workCounterRow: 0u, workCounterDetailRow: 0u);
+        Assert.Equal(expected: 10u, actual: Word(lattice: 0, offset: 28));
+        Assert.Equal(expected: 8u, actual: Word(lattice: 0, offset: 36));
+        Assert.Equal(expected: SdfMeshBakeLattice.ModeWord(mode: SdfMeshBakeLattice.ModeGradients, plane: SdfMeshBakeLattice.SearchFlag, runs: 2), actual: Word(lattice: 0, offset: 44));
+        Assert.Equal(expected: SdfMeshBakeLattice.WorldSelection, actual: Word(lattice: 1, offset: 28));
+        Assert.Equal(expected: 1u, actual: Word(lattice: 1, offset: 36));
+        Assert.Equal(expected: 0u, actual: (Word(lattice: 1, offset: 44) >> SdfMeshBakeLattice.RunShift));
+        Assert.Equal(expected: 12u, actual: Word(lattice: 2, offset: 28));
+        Assert.Equal(expected: SdfMeshBakeLattice.ModeWord(mode: SdfMeshBakeLattice.ModePoints, plane: 0u, runs: 1), actual: Word(lattice: 2, offset: 44));
     }
 }

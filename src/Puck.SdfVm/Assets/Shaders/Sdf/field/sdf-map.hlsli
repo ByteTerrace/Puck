@@ -200,10 +200,17 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
     uint instanceSegmentEnd = SDF_SEGMENT_NONE;
     uint pendingInstance = SDF_SEGMENT_NONE;
     // The instance whose whole-instance skip was last decided (sdfInstanceCannotWin), and whether the root is a hard
-    // union of independent operands, which admits that skip for an instance the part table does not compile.
+    // union of independent operands, which admits that skip for an instance the part table does not compile. That
+    // certificate is the whole program's (every root row, owned or not), and the skip compares rounded candidates, so it
+    // can change a sample at a tie; a walk whose answer is keyed by its own instances alone (SDF_GROUP_LOCAL_WALK, the
+    // mesh bake's) never takes it, and keeps the compiled part's skip, which reads that part alone.
     uint testedInstance = SDF_SEGMENT_NONE;
     uint testedWord = SDF_SEGMENT_NONE;
+#ifdef SDF_GROUP_LOCAL_WALK
+    bool rootUnion = false;
+#else
     bool rootUnion = sdfCanTracePartsIndependently();
+#endif
 
     worldCount = (sdfMapOmitWorldSegments ? 0u : SDF_WORLD_SEGMENT_COUNT(sdfProgramWord(worldSegmentOffset)));
     worldNext = ((0u < worldCount) ? sdfProgramWord(worldSegmentOffset + SDF_DIRECTORY_HEADER_VECTORS).x : SDF_SEGMENT_NONE);
@@ -335,7 +342,7 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
 
 #ifdef SDF_DYNAMIC_TRANSFORMS
             if (segmentBoundMode == SDF_BOUND_DYNAMIC) {
-                boundCenter = sdfDynamicBoundCenter(boundCenter, segmentMeta.y);
+                boundCenter = sdfDynamicChainCenter(boundCenter, segmentMeta.y);
                 boundReady = true;
             }
 #endif

@@ -222,6 +222,14 @@
               "null"
             ],
             "default": null
+          },
+          "region": {
+            "description": "The place a body must stand inside to attend the machine: the id of a placement carrying a region facet (WorldPlacementRegion), such as the room or storey the screens stand in, or null for a machine attended wherever the body stands. A body outside the place attends nothing at any distance, so a screen behind a wall runs for no one who cannot see it; inside it, Within and Behind decide. Inside is the region\u0027s own occupancy as the world-events feed sensed it this tick (the same latches a rule\u0027s region(...) reads), so it is authority state. A participant engaged on a screen attends it wherever its body stands. Omitted from the wire when null.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           }
         },
         "required": [

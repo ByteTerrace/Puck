@@ -105,8 +105,9 @@ let galleryPlaces = concat(
     }
     { id: "climbing-wall-top", at [(climbWallFace - 0.6), (climbWallTop - 1.5), climbWallZ], half [0.6, 1.5, climbWallFrameHalf] }
   ],
-  // Each gallery level whole, and the north lift's landing before its door on it.
-  galleryStoreyPlaces,
+  // The building's inside and each gallery level whole (gallery/regions.puck), and the north lift's landing before its
+  // door on each level.
+  galleryBuildingPlaces,
   map(
     range(0, 4),
     level => storeyPlace(

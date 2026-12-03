@@ -27,7 +27,15 @@ reach is left: a one-line fix to a file outside your change is made, in its own
 commit. A note alone drops the finding, so a finding is fixed or handed back
 as work, never only noted.
 
-Two kinds of finding have a fixed rule beyond the Found tier:
+Three kinds of finding have a fixed rule beyond the Found tier:
+
+- **Anything in `worlds/standard/` or `worlds/debug/labs/`**, by AGENTS.md's
+  "the labs and the standard set the bar": these documents are the examples
+  authors copy, so a document you open there is read whole and left at the bar
+  (modularity, correctness, performance, taste), whatever your change set out
+  to do. The tiers do not apply there. What you see is fixed, in its own commit
+  when it is outside your subject. A lead routes such a finding to a lane the
+  same session.
 
 - **Duplicate code**, by AGENTS.md's vigilance against duplication: a second
   implementation, copied logic or parallel helper you read or touch is

@@ -412,22 +412,26 @@ public sealed partial class SdfMeshPathBakeLawTests : IClassFixture<SdfMeshPathB
         var (first, rows) = Assert.Single(collection: near.Poses);
         var farRows = Assert.Single(collection: far.Poses).Rows;
 
-        // The slots' rows agree; only the first row, the turn a dynamic bound's world-axis offset takes into the group's
-        // frame, follows where the frame turned the pair.
+        // Every row agrees, the first included: it holds the turn a dynamic bound's world-axis offset takes into the
+        // group's frame only where the geometry keys that turn, and this bound sits at its slot, so it holds the identity
+        // however the frame turned the pair (SdfMeshGeometryBuilder.StagePoseRows).
         Assert.Equal(actual: first, expected: 1);
-        Assert.Equal(expected: rows.Span[1..].ToArray(), actual: farRows.Span[1..].ToArray());
+        Assert.Equal(expected: rows.ToArray(), actual: farRows.ToArray());
         Assert.Equal(expected: new Vector4(w: 1f, x: 0f, y: 0f, z: 0f), actual: rows.Span[0]);
-        Assert.Equal(expected: Quaternion.Inverse(value: turn).W, actual: farRows.Span[0].W, tolerance: 0.0001f);
         Assert.Equal(expected: [Vector4.Zero, new Vector4(w: 1f, x: 0f, y: 0f, z: 0f), Vector4.Zero], actual: rows.Span[1..4].ToArray());
         Assert.Equal(expected: 0.3f, actual: rows.Span[4].X, tolerance: 0.001f);
         Assert.Equal(expected: hinge.X, actual: rows.Span[5].X, tolerance: 0.001f);
 
-        // The poses follow the batch's points in the point table, where the lattice's fourth row names them.
+        // The poses follow the batch's points in the point table, where the lattice's fourth row names them, and the
+        // group's selection runs follow the poses, where its selection word names them.
         var table = new Vector4[near.InputRows];
+        var selection = near.Lattices[0].Selection;
 
         Assert.True(condition: near.WritePoints(table: table));
-        Assert.Equal(expected: rows.ToArray(), actual: table.AsSpan(start: near.PoseBase(lattice: 0)).ToArray());
+        Assert.Equal(expected: rows.ToArray(), actual: table.AsSpan(start: near.PoseBase(lattice: 0), length: rows.Length).ToArray());
         Assert.Equal(expected: (near.Samples + rows.Length), actual: near.PoseBase(lattice: 1));
+        Assert.Equal(expected: 1, actual: selection.Count);
+        Assert.Equal(expected: selection.Rows.ToArray(), actual: table.AsSpan(start: near.SelectionBase(lattice: 0), length: selection.RunCount).ToArray());
     }
     // A blend group's two shapes ride two slots, the group's own and a second turned on a hinge: each vertex of its mesh
     // rides the slot of the shape it lies on, so the second shape's vertices follow that slot as it moves (SdfMesh.Members),
@@ -637,15 +641,15 @@ public sealed partial class SdfMeshPathBakeLawTests : IClassFixture<SdfMeshPathB
         });
     }
     // The bake kernel's answer to a batch: each lattice's samples, x fastest, grid or points, over the instances its
-    // selector names.
+    // selection names (one run: every group here is one static instance or one union of neighbours).
     private static byte[] Answer(SdfMeshBakeBatch batch, int[] materials, Shape[] shapes) {
         var bytes = new byte[batch.OutputBytes];
         var offset = 0;
 
         foreach (var lattice in batch.Lattices) {
-            var first = -(lattice.Selector + 1);
+            Assert.Equal(expected: 1, actual: lattice.Selection.RunCount);
+            var (first, count) = lattice.Selection.RunAt(index: 0);
             var spacing = lattice.TapSpacing;
-            var count = lattice.Instances;
 
             if (lattice.Searches) {
                 _ = lattice.Search(output: bytes.AsSpan(offset, lattice.OutputBytes), probe: SdfMeshBakeTaps.Probe(field: point => Nearest(count: count, first: first, point: point, shapes: shapes).Value, spacing: spacing));

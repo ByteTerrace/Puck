@@ -183,8 +183,8 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
         var masks = recording.DeviceBuffer(bytes: Math.Max(val1: maskBytes, val2: sizeof(uint)), part: MasksPart, usage: GpuBufferUsage.Storage);
         var samplesBuffer = recording.DeviceBuffer(bytes: Math.Max(val1: sampleBytes, val2: sizeof(uint)), part: SamplesPart, usage: GpuBufferUsage.Storage);
 
-        // A split lattice's windows share one instance mask (a function of the lattice's selector and the program's
-        // instance directory alone, never of its sample window), so a window this slot's mask buffer already holds the
+        // A split lattice's windows share one instance mask (a function of the lattice's selection and the program's
+        // instance count alone, never of its sample window), so a window this slot's mask buffer already holds the
         // mask for, written by an earlier window of the same lattice under the same program, dispatches no mask: the
         // earlier window's fence signaled before this slot was handed out again, so its writes stand.
         var window = job as BakeWindow;

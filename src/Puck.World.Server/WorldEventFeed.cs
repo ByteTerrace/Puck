@@ -1196,6 +1196,14 @@ public sealed class WorldEventFeed {
         ? occupancy.Occupants.Count
         : 0
     );
+    /// <summary>Reads which bodies the placement region named <paramref name="placementId"/> holds as of the most recent
+    /// <see cref="Collect"/>, by body index: the same latches <see cref="OccupantCount"/> counts.</summary>
+    /// <param name="placementId">The region-carrying placement's stable id.</param>
+    /// <returns>Each body's latch, true while it stands inside, valid until the next <see cref="Collect"/>; empty for a
+    /// placement this feed has never seen carry a region, which holds no body.</returns>
+    public ReadOnlySpan<bool> Holds(string placementId) => (m_regionOccupancy.TryGetValue(key: placementId, value: out var occupancy)
+        ? occupancy.Bodies
+        : []);
     /// <summary>Appends the bodies inside the placement region named <paramref name="placementId"/> as of the most
     /// recent <see cref="Collect"/>, in ascending index order: the bodies a rule's <c>forEach: region(...)</c> sweep
     /// binds.</summary>

@@ -1,6 +1,6 @@
 // What a world that boots the gallery alone stands beside the building: the grounds it stands on, the seat's spawn on
 // the west forecourt facing the entrance (where the play wheel's Respawn, `body.pose home`, returns too), the population the building's
-// modules ask for, and the font its labels and signs emboss in. A module library: gallery-root.puck, gallery-shell.puck
+// modules ask for, the building's places (regions.puck), and the font its labels and signs emboss in. A module library: gallery-root.puck, gallery-shell.puck
 // and the scaled roots (gallery-half.puck, gallery-double.puck) each expand `galleryRoot(frame, floors)` with their own
 // frame and floors over the debug world set (../set.puck), beside the documents the building reads (gallery.md, "The
 // modules").
@@ -13,6 +13,7 @@ import "layout"
 import "look"
 import "shell"
 import "building"
+import "regions"
 
 // The grounds: a lawn with its top at the ground's level (y 0, just under the forecourts' paving), reaching
 // `galleryGroundsMargin` metres past the west forecourt, the south forecourt and the building's north and east walls,
@@ -56,6 +57,9 @@ template galleryRoot(frame, floors) {
     }
   ]
   galleryBuilding(frame: frame, floors: floors, home: "gallery/")
+  // The building's places (regions.puck): the storeys a scripted route reads, and the inside the toybox's decks attend
+  // from.
+  galleryRegions(places: galleryBuildingPlaces)
 
   state {
     body [
