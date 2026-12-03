@@ -237,9 +237,9 @@ let near = sizeTunnelTurnNear(br, bore, l, s) in
   fore: sizeTunnelFore(near, bore, l, s)
   aft: sizeTunnelAft(near, bore, l, s)
   tile: ((k == (length(ls) - 1)) ? maximum(((0.6 * bore.spacing) * s), (br.total - l)) : ((0.6 * bore.spacing) * s))
-  j0: weylShare(k, 0.6180339887, (br.index * 0.37))
-  j1: weylShare(k, 0.7548776662, (br.index * 0.37))
-  j2: weylShare(k, 0.569840291, (br.index * 0.37))
+  j0: weylShare(k, weylRatios.golden, (br.index * 0.37))
+  j1: weylShare(k, weylRatios.plastic, (br.index * 0.37))
+  j2: weylShare(k, weylRatios.plasticSquared, (br.index * 0.37))
 }
 function sizeTunnelSections(br, bore) = let ls = sizeTunnelMarch(br, bore) in
 map(
@@ -447,7 +447,7 @@ template sizeTunnelChamber(t, laid) {
   for i in range(0, count) {
     let angle = (((2 * pi) * i) / count)
     let out = [cosine(angle), 0, sine(angle)]
-    let j = weylShare(i, 0.6180339887, 0.11)
+    let j = weylShare(i, salt: 0.11)
     if not any(leaves, d => (dot(out, d) > cosine(gap))) {
       // The exit's false wall: how long it stays open after the last body leaves its bore and how long a swing takes,
       // seconds; how far into the bore from the mouth a body opens it, metres at the mouth's size; how far its leaves turn,
