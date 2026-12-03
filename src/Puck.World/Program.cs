@@ -200,11 +200,14 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         DefaultValueFactory = static _ => null,
         Description = "Boot into a remote authority (an \"ip:port\" pair) through the normal window/headless composition. --world supplies the initial definition until the authority's definition revision arrives.",
     };
-    // The other half of naming a remote authority: where it is reached is --connect, and who it must prove to be is
-    // this. Both are this one run's inputs, so neither is read from a document the run happens to boot.
-    var connectAuthorityOption = new Option<string?>(name: "--connect-authority") {
+    // The authority namespace of the world this run plays, named by the run rather than read from the document it boots,
+    // so one document serves as a pair's authority and as its client. A --connect run plays the remote's world, so the
+    // name is what the remote must prove at its handshake; any other run is the authority, so the name replaces the boot
+    // document's host.authorityNamespace before its admission, and the run's identity and federation signing subject
+    // follow it.
+    var authorityNamespaceOption = new Option<string?>(name: "--authority-namespace") {
         DefaultValueFactory = static _ => null,
-        Description = "The authority namespace the remote at --connect must prove at its handshake (its host.authorityNamespace). Requires --connect. Absent expects the namespace the --world document declares.",
+        Description = "The authority namespace of the world this run plays. With --connect, the namespace the remote must prove at its handshake; otherwise this run's own, in place of the --world document's host.authorityNamespace. Absent uses the namespace the --world document declares.",
     };
     var federationKeyFileOption = new Option<string?>(name: "--federation-key-file") {
         DefaultValueFactory = static _ => null,
@@ -279,7 +282,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         backendOption,
         debugAllocatorOption,
         connectOption,
-        connectAuthorityOption,
+        authorityNamespaceOption,
         controlOption,
         devicesOption,
         federationKeyFileOption,
@@ -353,12 +356,13 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         Console.Error.WriteLine(value: "[memory.guard] native allocations are guarded: double frees, overruns and writes after free end the run");
     }
     var connectTarget = parseResult.GetValue(option: connectOption);
-    var connectAuthority = parseResult.GetValue(option: connectAuthorityOption);
+    var authorityNamespace = parseResult.GetValue(option: authorityNamespaceOption);
 
-    if ((connectAuthority is not null) && ((connectTarget is null) || string.IsNullOrWhiteSpace(value: connectAuthority))) {
-        Console.Error.WriteLine(value: "[world.connect: --connect-authority names the namespace the authority at --connect must prove; it needs --connect and a value]");
+    if ((authorityNamespace is not null) && string.IsNullOrWhiteSpace(value: authorityNamespace)) {
+        Console.Error.WriteLine(value: "[world.authority: --authority-namespace names the authority namespace of the world this run plays; it needs a value]");
         return 1;
     }
+    var connectAuthority = ((connectTarget is not null) ? authorityNamespace : null);
     Puck.World.Server.WorldExtensionConfiguration? extensionsConfiguration = null;
 
     if (parseResult.GetValue(option: extensionsConfigFileOption) is { } extensionsPath) {
@@ -465,8 +469,12 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     Puck.Networking.IAuthenticator authenticator = new Puck.World.Protocol.WorldAttestedAuthenticator();
     Puck.World.Server.WorldServer? admissionServer = null;
     string? connectionSubject = null;
-    // Read before the world so an override it carries reaches the document before its one admission, never after.
-    Func<WorldDefinition, WorldDefinition>? bootOverrides = null;
+    // Read before the world so an override it carries reaches the document before its one admission, never after. An
+    // authority's run-named namespace is one: the server's identity and the federation signing subject below both read
+    // the admitted document's host.authorityNamespace.
+    Func<WorldDefinition, WorldDefinition>? bootOverrides = ((connectTarget is null) && (authorityNamespace is { } ownNamespace))
+        ? definition => (definition with { HostRaw = definition.Host with { AuthorityNamespace = ownNamespace } })
+        : null;
 
     if (parseResult.GetValue(option: authenticationConfigFileOption) is { } authenticationPath) {
         try {

@@ -138,8 +138,8 @@ public static partial class BenchmarkCommand {
                 }
 
                 var entries = new List<WorldAdmissionEntry>(collection: (basisDefinition.Admission ?? []));
-                // Each arrival kind is admitted by one federated row: a world that authors one (the gallery root authors
-                // only its session row) keeps it, and the pair adds the kinds it lacks.
+                // Each arrival kind is admitted by one federated row: a world that authors one keeps it, with the
+                // controls its visitor row grants, and the pair adds the kinds it lacks.
                 var admitsVisitor = entries.Any(predicate: static entry =>
                     (entry.Mode == WorldAdmissionTrustMode.FederatedAuthority) &&
                     entry.AdmitsArrival(kind: WorldAdmissionArrival.Visitor));
