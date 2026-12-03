@@ -3294,7 +3294,7 @@ puck benchmark compare <baseline report.json or directory> <candidate report.jso
 - **Topology and seats.** `--remote local` stages a delta over the world's entry beside it (its own namespace, a
   wildcard arrival row admitting one remote player, and a row pinning the authority's federation key under its namespace and one pinning the
   client's own key under the client's subject, the namespace joined to `-client`), boots it as a listening authority headless, boots the measured World
-  with `--connect` to it, `--connect-authority` naming the namespace the staged authority proves and
+  with `--connect` to it, `--authority-namespace` naming the namespace the staged authority proves and
   `--federation-subject` naming the client's own, so the two sides never share a namespace (`world.benchmark topology`
   reads them as `authority` and `own`), and waits on `world.benchmark topology`
   until the seat's body is delivered by the remote authority; a reservation the authority refuses ends the wait at once
@@ -3304,7 +3304,8 @@ puck benchmark compare <baseline report.json or directory> <candidate report.jso
   document pins, as a hosted world's player does. `--remote <ip:port>` connects to an authority already listening,
   signing in with `--authentication-config-file <file>` (a deployment's `world-authentication.json`). Against such an
   authority the measured World expects the namespace its own `--world` document declares; a World run by hand against an
-  authority whose namespace its document does not declare names it with `Puck.World`'s `--connect-authority <namespace>`.
+  authority whose namespace its document does not declare names it with `Puck.World`'s `--authority-namespace <namespace>`,
+  and an authority run by hand from such a document names its own the same way.
   A client of a remote authority boots running, since a paused boot commits no transfer, so its runs
   are `attached`. `--seats <n>` plays the route on that many seats of one client (`world.benchmark run ... seats <n>`).
   `--jitter-ms <n>` with `--remote` runs every peer stream of the measured World, and of a local authority, on a seeded

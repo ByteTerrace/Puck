@@ -977,12 +977,15 @@ with the reason.
 
 | The document authors | Without it |
 |---|---|
-| `host.authorityNamespace` | `--connect` refuses: the name the client expects at the endpoint is the one its own document authors |
+| `host.authorityNamespace`, or `--authority-namespace <name>` on both runs (the authority takes it as its own, the client as the name the remote must prove) | `--connect` refuses (`WorldInstanceHost.TransferResolution`): the name the client expects at the endpoint is the one its own document authors or its run names |
 | `bodies.networkPlayers` of at least one, inside `capacity` | No slot for the arriving body |
-| An `admission` row of mode `FederatedAuthority` (`domain: "*"` or the namespace) whose grants give the arrival an exclusive `Drive` and an `Observe` with no subject (its own body, which the fetch door `WorldProjectionPrototypeFetch` requires of a traveller); its `disclosure` is the tier the client is delivered | No authority's traveller is admitted: an absent row denies |
+| An `admission` row of mode `FederatedAuthority` (`domain: "*"` or the namespace) whose grants give the arrival an exclusive `Drive` and an `Observe` with no subject (its own body, which the fetch door `WorldProjectionPrototypeFetch` requires of a traveller); its `disclosure` is the tier the client is delivered. The standard's `visitorAdmissionRow` (`worlds/standard/visitors.puck`) writes it, with `controls` naming each table, screen and pointer surface the visitor may work | No authority's traveller is admitted: an absent row denies. A visitor without `Control` over a subject cannot engage that screen or table, and a contact sweep or pointer read over that surface skips it |
 | An `admission` row of mode `SignsDirectly` that pins the key file's public key: `domain` the lowercase hex SHA-256 of the key's `SubjectPublicKeyInfo` (the `peer=` the listener prints), `subject` the namespace, `algorithm: "ecdsa-p256-sha256"`, `publicKey` the base64 `SubjectPublicKeyInfo`, `grants []` | `AuthenticationFailed: the presented proof did not verify` |
 
 The key file is a PKCS8 P-256 private key in DER, made for the run and never
-committed. On the client `world.nesting` lists the delivered world
+committed, so no committed world carries the last row: `puck benchmark serve`
+stages it (and the namespace and visitor row a world lacks) in a delta and
+writes the client's half to a bundle, or the authority runs an issuer and the
+client signs in through it. On the client `world.nesting` lists the delivered world
 ([views](views.md)), and `world.counters assets.content` reads where its content
 was found.

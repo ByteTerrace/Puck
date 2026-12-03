@@ -1,8 +1,14 @@
 // Visitor admission for a federated world: an arriving body or party receives exclusive Drive and Observe over the
 // body its admission assigns, at the presentation tier unless the caller widens it. A library: it hands its importers
-// a function and a template, and emits no document. `controls` names the subjects (a `placement:<id>` tabletop, a
-// `screen:<n>`) a visitor may also compose its control set onto, which is what sitting at a table or engaging a screen
-// asks of the authority; a world's visitors sit only where it lists.
+// functions and a template, and emits no document. `controls` names the subjects (a `placement:<id>` tabletop or
+// pointer surface, a `screen:<n>`) a visitor may also compose its control set onto or touch, which is what sitting at
+// a table, engaging a screen or tapping a glass asks of the authority; a world's visitors sit only where it lists.
+// Each kind of thing a visitor works derives its subjects beside its own definition (game-station.puck's
+// `gameStationControls`, panel.puck's `panelControls`, `screenControls` below), and a world concatenates them.
+
+// The subjects a world's visitors need Control over to engage the screens at `indices` (a terminal's full view, a
+// machine's pad).
+function screenControls(indices) = map(indices, index => $"screen:{index}")
 
 function visitorAdmissionRow(domain = "*", driveBudget = 8, observeBudget = 64, disclosure = Presentation, controls = []) = {
   admits: Visitor

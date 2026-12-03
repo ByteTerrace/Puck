@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Puck.World.Presentation.Tests;
 
-/// <summary>Laws for the namespace a run names for the authority it connects to (<c>--connect-authority</c>, carried to
+/// <summary>Laws for the namespace a run names for the authority it connects to (<c>--authority-namespace</c> beside <c>--connect</c>, carried to
 /// <see cref="WorldInstanceHost.JoinRemote"/>). The remote authority must prove that namespace at its handshake,
 /// whatever the document the run booted declares: a run that names the authority's own namespace joins although its
 /// document declares none, and a run that names another is refused by name although its document declares the right
