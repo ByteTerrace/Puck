@@ -331,7 +331,7 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
 - **The crossings walk only the cells a crossing may lie in.**
   `SdfSampledLattice.MarkCells` keeps three planes of a bit per coarse cell
   (crossed corners, refined, and of a refined cell, mixed), and
-  `CrossingEdges`, `ListGradientSamples` and `PrimeSigns` walk their set bits
+  `CrossingEdges`, `ListGradientSamples` and `MarkSignBlocks` walk their set bits
   in cell order, so their lists are those of a whole-lattice walk. A refined
   cell is mixed unless every value its fine samples are built from (its coarse
   corners and the measured samples in or on its box) lies below `SureInside`
@@ -340,6 +340,17 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
   marks every refined cell, since a zero weight times it is not zero.
   `CloseSample` marks the cells about each sample it closes, so the plane
   stays a superset through `CloseSheets`.
+- **A mixed cell walks only its sign blocks that may change sign.**
+  `SdfSampledLattice.MarkSignBlocks` splits each mixed refined cell into at
+  most four blocks a side, each a whole number of the strides its samples
+  interpolate (`SignBlockSide`), and marks a block by the same rule from the
+  coarse and measured values in its closed box (and an unmeasured cell's
+  coarse corners), read after `CloseSheets`. `CrossingEdges` and `PrimeSigns`
+  read the fine samples of marked blocks only, in the whole cell's z, y, x
+  order, so the lists are unchanged. A block holding a closed sample is always
+  marked, because `CloseSheets` caches signs through `FineInside` before it
+  closes the samples they interpolate, and only the closed sample's own sign is
+  refreshed.
 - **Features are placed and shaded as features.** A vertex whose crossings'
   planes all meet within `FeatureResidual` and turn by over 30 degrees is a
   feature: it lies on the crease, inside its cell (a point past the cell folds
