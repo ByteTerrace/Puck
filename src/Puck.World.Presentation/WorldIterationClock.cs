@@ -182,7 +182,7 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
         }
         m_followed = (now, previous);
         Chain.Follow(advance: (m_follow ??= Followed));
-        m_readiness.Observe(bakes: bakes, engineReady: probe.IsReady, tick: feed.CompletedTick);
+        m_readiness.Observe(bakes: bakes, engineReady: probe.IsReady, promised: Puck.Hosting.Jobs.MemoryAccount.Shared.Read().Reserved, tick: feed.CompletedTick);
     }
 
     // The World's own readiness lines, read over the same produced frames.

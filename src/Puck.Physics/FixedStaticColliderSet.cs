@@ -100,7 +100,6 @@ public sealed class FixedStaticColliderSet {
     private FixedAabb[] m_boxes;
     private FixedColliderFrame[] m_frames;
     private int m_count;
-    private int m_compiled;
     // Group g holds slots [m_groupStarts[g], m_groupStarts[g + 1]), keyed by m_groupKeys[g] and bounded by m_groupBoxes[g].
     private int[] m_groupStarts = [0];
     private int[] m_groupKeys = [];
@@ -189,8 +188,7 @@ public sealed class FixedStaticColliderSet {
         }
         m_groupStarts[groups] = count;
         m_groupCount = groups;
-        m_count = count;
-        m_compiled = Math.Max(val1: m_compiled, val2: count);
+        SetCount(count: count);
     }
     /// <summary>Replaces the colliders of a set that owns its storage with other sets' in order, taking each collider's
     /// bounds, certificate and group as compiled there, so composing computes no bound again.</summary>
@@ -224,8 +222,7 @@ public sealed class FixedStaticColliderSet {
         }
         m_groupStarts[groups] = count;
         m_groupCount = groups;
-        m_count = count;
-        m_compiled = Math.Max(val1: m_compiled, val2: count);
+        SetCount(count: count);
     }
     /// <summary>Lists the colliders whose bounds meet a region grown by the contact skin, ascending and distinct, for a
     /// query whose body stays inside <paramref name="region"/>: a group whose box misses the region is passed over
@@ -272,7 +269,7 @@ public sealed class FixedStaticColliderSet {
             m_colliders = new FixedStaticCollider[count];
             m_boxes = new FixedAabb[count];
             m_frames = new FixedColliderFrame[count];
-            m_compiled = 0;
+            m_count = 0;
         }
         if (m_groupStarts.Length <= count) {
             m_groupStarts = new int[(count + 1)];
@@ -285,7 +282,7 @@ public sealed class FixedStaticColliderSet {
         var group = -1;
 
         for (var index = 0; (index < count); index++) {
-            if ((index >= m_compiled) || (m_colliders[index] != colliders[index])) {
+            if ((index >= m_count) || (m_colliders[index] != colliders[index])) {
                 m_colliders[index] = colliders[index];
                 m_boxes[index] = colliders[index].WorldBox();
                 m_frames[index] = FixedColliderFrame.Of(collider: in colliders[index]);
@@ -302,7 +299,10 @@ public sealed class FixedStaticColliderSet {
         }
         m_groupCount = (group + 1);
         m_groupStarts[m_groupCount] = count;
+        SetCount(count: count);
+    }
+    private void SetCount(int count) {
+        if (count < m_count) { m_colliders.AsSpan(start: count, length: (m_count - count)).Clear(); }
         m_count = count;
-        m_compiled = Math.Max(val1: m_compiled, val2: count);
     }
 }

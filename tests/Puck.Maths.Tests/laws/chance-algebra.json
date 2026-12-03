@@ -163,7 +163,7 @@
       {
         "Kind": "Structural",
         "Flavor": "None",
-        "Subject": "GeneratingFunction refuses exactness overflow (>= NumberTheoreticTransform.Modulus) with OverflowException instead of wrapping modulo p, refuses invalid bounds and negative draw/power counts with ArgumentOutOfRangeException, and refuses ExpectedValue on Zero with InvalidOperationException",
+        "Subject": "GeneratingFunction refuses coefficient and exponent overflow, retains representable bag sums even when a table offset or a partial sum needs more than 64 bits, counts cumulative weights across the signed exponent range, refuses invalid bounds and negative draw or power counts, and refuses ExpectedValue on Zero.",
         "Against": "",
         "Shared": "",
         "Citation": "",

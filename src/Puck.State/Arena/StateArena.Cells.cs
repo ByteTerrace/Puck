@@ -342,25 +342,21 @@ public sealed partial class StateArena {
             return true;
         }
 
-        // A lattice or ring row's addresses are the decimal spellings of its cell ordinals and its own slot indices:
-        // neither is minted, so the first read of one caches the mapping instead of the row carrying it up front.
+        // Positional addresses are derived from their integer and the current layout. Reads leave the member index
+        // alone so concurrent readers can resolve a positional key without racing to populate a map.
         var extent = (layout.Shape switch {
             RowShape.Lattice => layout.Topology!.CellCount,
             RowShape.Ring => layout.CellCapacity,
             _ => 0,
         });
 
-        if (!m_keys.TryKeyInteger(key: key, integer: out var position) || (((ulong)position) >= ((ulong)extent))) {
+        if ((extent == 0) || !m_keys.TryKeyInteger(key: key, integer: out var position) || (((ulong)position) >= ((ulong)extent))) {
             slot = -1;
 
             return false;
         }
 
         slot = CellSlotAt(layout: layout, position: ((int)position));
-        if (ordinal >= 0) {
-            resolved[ordinal] = slot;
-        }
-
         return true;
     }
     /// <summary>Attempts a numeric write against a row's declared envelope, overflow policy, and symbolic

@@ -763,20 +763,23 @@ public sealed class HostAdmissionLawTests {
         Assert.False(condition: Admits(boundSeconds: 0, clock: clock, kind: HostStartKind.OfflineBake, on: machine, reading: Sample(ram: 11.5, holds: [HeavyHold(kind: HostStartKind.OfflineBake, privateGb: 1.5)]), tracker: new HostStartTracker(directory.RootPath)));
     }
 
-    // A ready windowed World counts only what it holds, until it opens a bake: that bake's share of a whole cold bake is
-    // reserved at once, at the cold profile's expected peak (22 GB here, 15.4 GB resident), never past that peak above what
-    // the World already holds, and nothing once the bake is done.
+    // A ready windowed World counts what it holds and exactly what its own account has promised and not yet allocated, in
+    // both quantities, whatever its profile's peak: nothing while it promises nothing.
     [Fact]
-    public void AReadyWorldsOpenBakeReservesItsShareOfAColdBakeFromTheFirstReading() {
+    public void AReadyWorldReservesExactlyWhatItHasPromised() {
         var clock = new GateClock();
         var tracker = new HostStartTracker();
         var world = new HostRunningStart(Id: 31, Kind: HostStartKind.WindowedWorld, PrivateGb: 6, PrivateResidentGb: 4, Ready: true, StartTicks: 31);
-        double Growth(HostRunningStart start) => tracker.Judge(clock: clock, kind: HostStartKind.Step, reading: Sample(commit: 25, starts: [start]), reserve: false, thresholds: Thresholds).GrowthGb;
+        (double Commit, double Resident) Growth(HostRunningStart start) {
+            var demand = tracker.Judge(clock: clock, kind: HostStartKind.Step, reading: Sample(commit: 25, starts: [start]), reserve: false, thresholds: Thresholds);
 
-        Assert.Equal(expected: 0, actual: Growth(start: world));
-        Assert.Equal(expected: 5.5, actual: Growth(start: (world with { BakeShare = 0.25 })), precision: 6);
-        Assert.Equal(expected: 16, actual: Growth(start: (world with { BakeShare = 1.25 })), precision: 6);
-        Assert.Equal(expected: 0, actual: Growth(start: world));
+            return (demand.GrowthGb, demand.ResidentGrowthGb);
+        }
+
+        Assert.Equal(expected: (0.0, 0.0), actual: Growth(start: world));
+        Assert.Equal(expected: (1.5, 1.5), actual: Growth(start: (world with { PromisedGb = 1.5 })));
+        Assert.Equal(expected: (40.0, 40.0), actual: Growth(start: (world with { PromisedGb = 40 })));
+        Assert.Equal(expected: (0.0, 0.0), actual: Growth(start: world));
     }
 
     private static string HostAdmissionReason(double ram) {

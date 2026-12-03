@@ -370,8 +370,8 @@ remains that could roll them back.
 
 A rewind does more than restore values. It rebuilds the key-to-slot index of
 every row whose membership it restored, releases keys first interned inside the
-scope, drops cached topology and ring addresses when a key was released, and
-returns the visibility bytes and vector snapshot space the scope used. A closed
+scope, and returns the visibility bytes and vector snapshot space the scope used.
+Topology and ring addresses are resolved from the live key and layout. A closed
 scope keeps no reference to the text, visibility, or provenance it recorded.
 
 A write made while no scope is open isn't journaled and can't be rewound.

@@ -55,6 +55,7 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
     public const int MaxDenseSpan = (1 << 20);
 
     private GeneratingFunction(ulong[] trimmed, long offset, ulong totalWeight) {
+        if (trimmed.Length != 0) { _ = checked(offset + (trimmed.Length - 1L)); }
         m_coefficients = trimmed;
         m_offset = offset;
         m_totalWeight = totalWeight;
@@ -143,7 +144,7 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
         }
     }
 
-    internal static GeneratingFunction FromTrimmedSpan(ReadOnlySpan<ulong> values, long offset) {
+    internal static GeneratingFunction FromTrimmedSpan(ReadOnlySpan<ulong> values, Int128 offset) {
         var start = 0;
 
         while (
@@ -177,7 +178,7 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
         }
 
         return new(
-            offset: checked((offset + start)),
+            offset: checked((long)(offset + start)),
             totalWeight: ((ulong)total),
             trimmed: slice.ToArray()
         );
@@ -696,14 +697,14 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
         }
 
         if (drawCount == totalItems) {
-            var sum = 0L;
+            var sum = Int128.Zero;
 
             foreach (var (value, multiplicity) in groups) {
-                sum = checked((sum + checked((value * multiplicity))));
+                sum += ((Int128)value * multiplicity);
             }
 
             return Term(
-                exponent: sum,
+                exponent: checked((long)sum),
                 weight: 1UL
             );
         }
@@ -752,9 +753,6 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
         if (sparseWork > maxWork) {
             throw new OverflowException(message: $"The bag draw needs {sparseWork} table updates, more than the {maxWork} allowed.");
         }
-        // The answer's least exponent, which the table's lane is offset by.
-        _ = checked((drawCount * minValue));
-
         return null;
     }
     private static GeneratingFunction FromSortedBagGroups(ReadOnlySpan<(long Value, int Multiplicity)> groups, int totalItems, int drawCount, NumberTheoreticTransformPlan? plan, long maxWork) {
@@ -870,7 +868,7 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
         );
 
         return FromTrimmedSpan(
-            offset: checked((drawCount * minValue)),
+            offset: ((Int128)drawCount * minValue),
             values: root.AsSpan(
                 length: laneLength,
                 start: laneStart
@@ -925,7 +923,7 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
             }
 
             return FromTrimmedSpan(
-                offset: checked((drawCount * minValue)),
+                offset: ((Int128)drawCount * minValue),
                 values: table.Slice(start: laneStart, length: sliceLength)
             );
         } finally {
@@ -1025,9 +1023,9 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
             return m_totalWeight;
         }
 
-        var delta = (minimum - m_offset);
+        var delta = unchecked((ulong)(minimum - m_offset));
 
-        return ((delta >= m_coefficients.Length) ? 0UL : (m_totalWeight - Measured().Prefix[((int)delta)]));
+        return ((delta >= (ulong)m_coefficients.Length) ? 0UL : (m_totalWeight - Measured().Prefix[((int)delta)]));
     }
     /// <summary>Returns the exact sum of coefficients at or below <paramref name="maximum"/>.</summary>
     /// <param name="maximum">The inclusive upper bound on the outcome.</param>
@@ -1037,9 +1035,9 @@ public sealed class GeneratingFunction : IEquatable<GeneratingFunction> {
             return 0UL;
         }
 
-        var delta = (maximum - m_offset);
+        var delta = unchecked((ulong)(maximum - m_offset));
 
-        return ((delta >= (m_coefficients.Length - 1)) ? m_totalWeight : Measured().Prefix[(((int)delta) + 1)]);
+        return ((delta >= (ulong)(m_coefficients.Length - 1)) ? m_totalWeight : Measured().Prefix[(((int)delta) + 1)]);
     }
     /// <summary>Returns the exact sum of coefficients in the inclusive range <c>[minimum, maximum]</c>.</summary>
     /// <param name="minimum">The inclusive lower bound.</param>
