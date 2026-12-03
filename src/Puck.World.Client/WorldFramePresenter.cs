@@ -2285,11 +2285,17 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             );
         }
 
+        var seatsHere = 0;
+
         for (var slot = 0; (slot < m_seatRoutes.Length); slot++) {
             if (!seatSlotBound[slot]) {
                 m_seatRoutes[slot] = default;
+            } else if (m_seatRoutes[slot].Scene is null) {
+                seatsHere++;
             }
         }
+
+        Volatile.Write(location: ref m_seatsHere, value: seatsHere);
 
         RetireRoutedScenes();
 
