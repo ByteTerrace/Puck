@@ -50,10 +50,17 @@ public sealed class SdfWorldPassesHostParkingLawTests {
         rig.Frames(count: PressedFrames);
         Assert.True(condition: rig.Host.IsParked, userMessage: rig.Host.DescribeParking());
 
+        // A host standing parked copies and dresses no frame: it keeps the one it published last.
+        var parked = rig.Host.Frame;
+
+        rig.Frames(count: 8);
+        Assert.Same(expected: parked, actual: rig.Host.Frame);
+
         rig.Displayed = true;
         rig.Frames(count: 1);
         Assert.False(condition: rig.Host.IsParked, userMessage: rig.Host.DescribeParking());
         Assert.NotNull(@object: rig.Host.Tables);
+        Assert.NotSame(expected: parked, actual: rig.Host.Frame);
     }
     [Fact]
     public async Task ABuildWaitingOnTheTablesAcrossAParkGetsTheWakesTables() {
