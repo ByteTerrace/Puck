@@ -161,11 +161,19 @@ public static partial class RuleCompiler {
             b: right.Space.Name.Value,
             comparisonType: StringComparison.Ordinal
         ) ||
-            (left.Space.Identity != right.Space.Identity)
+            !left.Space.SameKind(other: right.Space)
         ) {
             throw new RuleException(
                 detail: $"'{verb}' vector call spaces mismatch: left is '{left.Space.Name}', right is '{right.Space.Name}'",
                 refusal: RuleRefusal.VectorSpaceMismatch,
+                ruleName: ruleName
+            );
+        }
+
+        if ((operation == ExpressionOp.Similarity) && (left.Space.Metric == VectorMetric.Euclidean)) {
+            throw new RuleException(
+                detail: $"'{verb}' vector similarity is undefined in euclidean space '{left.Space.Name}', whose vectors are positions; rank by distance with nearest, or compare with dot",
+                refusal: RuleRefusal.VectorMetricMismatch,
                 ruleName: ruleName
             );
         }
@@ -206,7 +214,7 @@ public static partial class RuleCompiler {
             a: space.Name.Value,
             b: expectedSpace.Name.Value,
             comparisonType: StringComparison.Ordinal
-        ) || (space.Identity != expectedSpace.Identity))
+        ) || !space.SameKind(other: expectedSpace))
         ) {
             throw new RuleException(
                 detail: $"{where} vector space mismatch: row '{rowName}' is in space '{space.Name}', but expected space '{expectedSpace.Name}'",
@@ -618,10 +626,13 @@ public static partial class RuleCompiler {
             out var unlessWithin
         ) ||
             (unlessWithin.Value < 0L) ||
-            (unlessWithin.Value > FixedQ4816.One.Value)
+            ((space.Metric == VectorMetric.Cosine) && (unlessWithin.Value > FixedQ4816.One.Value))
         ) {
             throw new RuleException(
-                detail: $"remember unlessWithin '{remember.UnlessWithin}' must be a decimal in [0, 1]",
+                detail: ((space.Metric == VectorMetric.Cosine)
+                    ? $"remember unlessWithin '{remember.UnlessWithin}' must be a cosine similarity in [0, 1]"
+                    : $"remember unlessWithin '{remember.UnlessWithin}' must be a distance of at least 0, in euclidean space '{space.Name}''s units"
+                ),
                 refusal: RuleRefusal.VectorRememberShape,
                 ruleName: ruleName
             );

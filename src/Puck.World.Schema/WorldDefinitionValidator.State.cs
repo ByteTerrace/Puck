@@ -1192,7 +1192,7 @@ public static partial class WorldDefinitionValidator {
                 errors.Add(item: $"{path}.name '{space.Name}' length {space.Name.Value.Length} exceeds the maximum of {StateSpace.MaxNameLength}.");
             }
 
-            _ = space.Identity.TryValidate(
+            _ = space.TryValidate(
                 path: path,
                 refusals: errors
             );

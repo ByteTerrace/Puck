@@ -61,6 +61,33 @@ public sealed class StateVector : IEquatable<StateVector> {
 
         return true;
     }
+    /// <summary>Tries to create a validated vector admitted by a space of <paramref name="metric"/>: a unit vector for
+    /// <see cref="VectorMetric.Cosine"/> (<see cref="TryCreate(ReadOnlySpan{sbyte}, out StateVector?, out string?)"/>),
+    /// or any in-range position, the origin included, for <see cref="VectorMetric.Euclidean"/>.</summary>
+    /// <param name="components">The candidate components.</param>
+    /// <param name="metric">The metric of the space the vector belongs to.</param>
+    /// <param name="vector">The created vector on success; otherwise <see langword="null"/>.</param>
+    /// <param name="error">The refusal reason on failure; otherwise <see langword="null"/>.</param>
+    /// <returns><see langword="true"/> if creation succeeded; otherwise <see langword="false"/>.</returns>
+    public static bool TryCreate(ReadOnlySpan<sbyte> components, VectorMetric metric, [NotNullWhen(true)] out StateVector? vector, [NotNullWhen(false)] out string? error) {
+        if (metric == VectorMetric.Cosine) {
+            return TryCreate(components: components, error: out error, vector: out vector);
+        }
+        if ((components.Length < StateCapacity.MinVectorDimensions) || (components.Length > StateCapacity.MaxVectorDimensions)) {
+            vector = null;
+            error = $"Vector dimensions {components.Length} outside admitted bounds [{StateCapacity.MinVectorDimensions}, {StateCapacity.MaxVectorDimensions}].";
+            return false;
+        }
+        if (components.Contains(value: (sbyte)-128)) {
+            vector = null;
+            error = "Vector component -128 is not permitted.";
+            return false;
+        }
+
+        vector = new StateVector(components: components.ToArray());
+        error = null;
+        return true;
+    }
     /// <summary>Encodes the vector components as an unpadded base64url string.</summary>
     public string ToBase64Url() {
         var byteSpan = MemoryMarshal.Cast<sbyte, byte>(span: m_components);

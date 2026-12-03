@@ -31,10 +31,16 @@ public static partial class ArenaVectorTransforms {
         )) {
             return false;
         }
-        if ((request.UnlessWithinQ16 < 0L) || (request.UnlessWithinQ16 > FixedQ4816.One.Value)) {
+        var space = arena.Layout.SpaceOf(ordinal: into.RowOrdinal);
+        var euclidean = (space?.Metric == VectorMetric.Euclidean);
+
+        if ((request.UnlessWithinQ16 < 0L) || (!euclidean && (request.UnlessWithinQ16 > FixedQ4816.One.Value))) {
             refusal = Refused(
                 code: RuleRefusal.VectorRememberShape,
-                reason: $"row '{into.RowName()}' takes a cosine threshold within [0, 1], not {FixedQ4816.FromRawBits(value: request.UnlessWithinQ16)}"
+                reason: (euclidean
+                    ? $"row '{into.RowName()}' takes a distance threshold of at least 0, not {FixedQ4816.FromRawBits(value: request.UnlessWithinQ16)}"
+                    : $"row '{into.RowName()}' takes a cosine threshold within [0, 1], not {FixedQ4816.FromRawBits(value: request.UnlessWithinQ16)}"
+                )
             );
 
             return false;
@@ -52,14 +58,27 @@ public static partial class ArenaVectorTransforms {
 
         var cursor = 0;
         var queryNorm = SignedByteVectorFunctions.SumOfSquares(components: components.Span);
+        // A Euclidean threshold is a distance in the author's units: a stored point within it, in whole squared
+        // component steps, is a near duplicate.
+        var withinSteps = (euclidean
+            ? ((FixedQ4816.FromRawBits(value: request.UnlessWithinQ16) / space!.Scale!.Value) is var steps
+                ? ((steps * steps).Value >> FixedQ4816.FractionBitCount)
+                : 0L)
+            : 0L);
         while (arena.TryNextCell(cursor: ref cursor, key: out var key, rowOrdinal: into.RowOrdinal)) {
             if (arena.Keys[key: key] != request.Key &&
                 arena.TryReadVectorMemory(rowOrdinal: into.RowOrdinal, key: key, withNorm: true, components: out var stored, norm: out var norm) &&
-                SignedByteVectorFunctions.CosineFromProductsQ16(
-                    dot: SignedByteVectorFunctions.Dot(left: stored.Span, right: components.Span),
-                    sumA: norm,
-                    sumB: queryNorm
-                ) >= request.UnlessWithinQ16) {
+                (euclidean
+                    ? (SignedByteVectorFunctions.SquaredDistanceFromProducts(
+                        dot: SignedByteVectorFunctions.Dot(left: stored.Span, right: components.Span),
+                        sumA: norm,
+                        sumB: queryNorm
+                    ) <= withinSteps)
+                    : (SignedByteVectorFunctions.CosineFromProductsQ16(
+                        dot: SignedByteVectorFunctions.Dot(left: stored.Span, right: components.Span),
+                        sumA: norm,
+                        sumB: queryNorm
+                    ) >= request.UnlessWithinQ16))) {
                 refusal = default;
 
                 return true;
@@ -118,6 +137,7 @@ public static partial class ArenaVectorTransforms {
         if (!StateVector.TryCreate(
             components: components,
             error: out var error,
+            metric: into.Metric,
             vector: out _
         )) {
             refusal = Refused(

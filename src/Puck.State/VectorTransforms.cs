@@ -19,6 +19,8 @@ public static class VectorTransforms {
     /// <param name="refusal">The refusal reason if the operation fails — a <see cref="RuleRefusal"/> for a shape the
     /// compiler also checks, a <see cref="RuleEffectRefusal"/> for one only the data decides; otherwise
     /// <see langword="null"/>.</param>
+    /// <param name="metric">The destination space's metric: a cosine space renormalizes the sum to unit length; a
+    /// Euclidean space writes the weighted mean, rounded half to even, which only a zero weight total refuses.</param>
     /// <returns><see langword="true"/> on success; otherwise <see langword="false"/>.</returns>
     /// <exception cref="ArgumentException"><paramref name="sum"/> is narrower than
     /// <paramref name="destination"/>.</exception>
@@ -27,7 +29,8 @@ public static class VectorTransforms {
         ReadOnlySpan<int> weights,
         Span<sbyte> destination,
         Span<long> sum,
-        [NotNullWhen(false)] out Enum? refusal
+        [NotNullWhen(false)] out Enum? refusal,
+        VectorMetric metric = VectorMetric.Cosine
     ) {
         if ((vectors.Length == 0) || (vectors.Length > StateCapacity.MaxMixTerms) || (vectors.Length != weights.Length)) {
             refusal = RuleRefusal.VectorMixTerms;
@@ -72,6 +75,24 @@ public static class VectorTransforms {
             }
         }
 
+        // Positions mix as their weighted mean, the origin included; only a zero weight total has no mean.
+        if (metric == VectorMetric.Euclidean) {
+            var total = 0L;
+
+            for (var termIndex = 0; (termIndex < weights.Length); termIndex++) {
+                total += weights[termIndex];
+            }
+            if ((total == 0L) || !SignedByteVectorFunctions.TryDivideRounded(components: sum, destination: destination, divisor: total)) {
+                refusal = RuleEffectRefusal.VectorMixZero;
+
+                return false;
+            }
+
+            refusal = null;
+
+            return true;
+        }
+
         var isAllZero = true;
 
         for (var dimensionIndex = 0; (dimensionIndex < dimensions); dimensionIndex++) {
@@ -106,6 +127,8 @@ public static class VectorTransforms {
     /// <param name="refusal">The refusal reason if the operation fails — a <see cref="RuleRefusal"/> for a shape the
     /// compiler also checks, a <see cref="RuleEffectRefusal"/> for one only the data decides; otherwise
     /// <see langword="null"/>.</param>
+    /// <param name="metric">The destination space's metric: a cosine space renormalizes the centroid to unit length; a
+    /// Euclidean space writes the arithmetic mean, rounded half to even, which may be the origin.</param>
     /// <returns><see langword="true"/> on success; otherwise <see langword="false"/>.</returns>
     /// <exception cref="ArgumentException"><paramref name="sum"/> is narrower than
     /// <paramref name="destination"/>.</exception>
@@ -113,7 +136,8 @@ public static class VectorTransforms {
         ReadOnlySpan<ReadOnlyMemory<sbyte>> candidates,
         Span<sbyte> destination,
         Span<long> sum,
-        [NotNullWhen(false)] out Enum? refusal
+        [NotNullWhen(false)] out Enum? refusal,
+        VectorMetric metric = VectorMetric.Cosine
     ) {
         if (candidates.Length == 0) {
             refusal = RuleEffectRefusal.VectorMeanEmpty;
@@ -147,6 +171,19 @@ public static class VectorTransforms {
             for (var dimensionIndex = 0; (dimensionIndex < dimensions); dimensionIndex++) {
                 sum[dimensionIndex] += candidate[dimensionIndex];
             }
+        }
+
+        // Positions average to their arithmetic mean, which may be the origin.
+        if (metric == VectorMetric.Euclidean) {
+            if (!SignedByteVectorFunctions.TryDivideRounded(components: sum, destination: destination, divisor: candidates.Length)) {
+                refusal = RuleEffectRefusal.VectorMeanEmpty;
+
+                return false;
+            }
+
+            refusal = null;
+
+            return true;
         }
 
         var isAllZero = true;
@@ -217,20 +254,35 @@ public static class VectorTransforms {
         private readonly long? m_threshold;
         private readonly long m_queryNorm;
         private readonly bool m_cosine;
+        private readonly bool m_euclidean;
         private readonly bool m_farthest;
         private readonly bool m_heap;
         private int m_count;
 
         /// <summary>Creates a selector that will keep up to the full length of its result buffer.</summary>
-        public NearestSelection(ReadOnlySpan<sbyte> query, Span<NearestMatch> results, bool isFixedScore, bool farthest, long? threshold) {
+        /// <param name="query">The query vector.</param>
+        /// <param name="results">The buffer the retained matches are ranked into; its length is k.</param>
+        /// <param name="isFixedScore">Whether a cosine space scores by cosine similarity rather than dot product.</param>
+        /// <param name="farthest">Whether the lowest score ranks first.</param>
+        /// <param name="threshold">The score past which a candidate is dropped, or <see langword="null"/> to keep every one.</param>
+        /// <param name="metric">The space's metric. A <see cref="VectorMetric.Euclidean"/> space scores each candidate by
+        /// its negated exact squared distance, so the nearest scores highest and every ranking rule, threshold and tie
+        /// break applies unchanged; <see cref="EuclideanDistance"/> reads a score back as a distance.</param>
+        public NearestSelection(ReadOnlySpan<sbyte> query, Span<NearestMatch> results, bool isFixedScore, bool farthest, long? threshold, VectorMetric metric = VectorMetric.Cosine) {
             m_query = query;
             m_results = results;
             m_threshold = threshold;
-            m_queryNorm = isFixedScore ? SignedByteVectorFunctions.SumOfSquares(components: query) : 0L;
-            m_cosine = isFixedScore;
+            m_euclidean = (metric == VectorMetric.Euclidean);
+            m_cosine = (isFixedScore && !m_euclidean);
+            m_queryNorm = ((m_cosine || m_euclidean) ? SignedByteVectorFunctions.SumOfSquares(components: query) : 0L);
             m_farthest = farthest;
             m_heap = results.Length >= 16;
         }
+
+        /// <summary>Returns the exact squared distance, in component steps squared, that a Euclidean score stands for.</summary>
+        /// <param name="score">A score this selector produced in a Euclidean space.</param>
+        /// <returns>The squared distance.</returns>
+        public static long EuclideanDistance(long score) => -score;
 
         /// <summary>Offers a candidate with an optional exact squared norm computed from its current bytes.</summary>
         public void Consider(CellName key, scoped ReadOnlySpan<sbyte> vector, int? squaredNorm = null) {
@@ -239,7 +291,13 @@ public static class VectorTransforms {
             }
 
             var dot = SignedByteVectorFunctions.Dot(left: vector, right: m_query);
-            var score = m_cosine
+            var score = m_euclidean
+                ? -SignedByteVectorFunctions.SquaredDistanceFromProducts(
+                    dot: dot,
+                    sumA: squaredNorm ?? SignedByteVectorFunctions.SumOfSquares(components: vector),
+                    sumB: m_queryNorm
+                )
+                : m_cosine
                 ? SignedByteVectorFunctions.CosineFromProductsQ16(
                     dot: dot,
                     sumA: squaredNorm ?? SignedByteVectorFunctions.SumOfSquares(components: vector),

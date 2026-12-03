@@ -159,6 +159,11 @@ public enum RuleRefusal : byte {
     [Refusal(door: "state.rule.compile", condition: "vector operands do not belong to the same space", kind: RefusalKind.Verdict)]
     VectorSpaceMismatch,
 
+    /// <summary>A vector operation that its space's metric does not define: <c>similarity</c> in a Euclidean space,
+    /// whose vectors are positions rather than directions, or <c>point</c> into a cosine space.</summary>
+    [Refusal(door: "state.rule.compile", condition: "a vector operation is not defined for its space's metric", kind: RefusalKind.Verdict)]
+    VectorMetricMismatch,
+
     /// <summary>An operand expected to be a vector is not of kind Vector.</summary>
     [Refusal(door: "state.rule.compile", condition: "an operand is not a vector", kind: RefusalKind.Verdict)]
     VectorOperandNotVector,

@@ -760,10 +760,12 @@ public static partial class WorldDocumentEmitter {
         }
 
         if (decimal.TryParse(unlessWithin, NumberStyles.Number, CultureInfo.InvariantCulture, out var uwDec)) {
-            if (uwDec is < 0m or > 1m) {
+            // The upper bound depends on the destination space's metric (a cosine in [0, 1], or a euclidean
+            // distance), which the rule compiler checks; only a negative threshold is wrong in every space.
+            if (uwDec < 0m) {
                 scope.Diagnostics.ReportError(
                     code: PuckDiagnosticCodes.VectorOperandMismatch,
-                    message: $"'remember' unlessWithin must be in [0, 1], got {unlessWithin}.",
+                    message: $"'remember' unlessWithin must be at least 0, got {unlessWithin}.",
                     span: call.Span
                 );
             }

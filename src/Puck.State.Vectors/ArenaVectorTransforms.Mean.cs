@@ -95,6 +95,7 @@ public static partial class ArenaVectorTransforms {
         if (!VectorTransforms.TryMean(
             candidates: candidates,
             destination: destination,
+            metric: into.Metric,
             refusal: out var code,
             sum: sumLease.Span
         )) {
