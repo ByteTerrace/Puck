@@ -88,4 +88,29 @@ public sealed class WorldReadinessLawTests {
         Assert.Null(Share());
         Assert.Equal(expected: (true, warm), actual: (readiness.Ready, StartProfiles.Among(root: root, running: running)[key]));
     }
+
+    // Work that joins a running bake prints a grow line with the bake's whole count so far, which replaces its residency's
+    // one entry rather than adding a second; the bake's one done line releases all of it.
+    [Fact]
+    public void AGrowLineReplacesItsResidencysReservationWithTheBakesWholeCount() {
+        using var checkout = new TemporaryDirectory();
+
+        GitScratchCheckout.Initialize(repository: checkout.RootPath);
+        using var process = Process.GetCurrentProcess();
+        var root = Path.Combine(path1: checkout.RootPath, path2: ".claude/leases");
+        var key = (process.Id, ProcessInspection.StartTicks(processId: process.Id));
+        var running = new Dictionary<int, long> { [key.Id] = key.Item2 };
+        var readiness = WorldReadiness.For(process: process, opensDevice: true, checkout: checkout.RootPath, profile: new HostStartProfile(Kind: HostStartKind.WindowedWorld));
+        double? Share() => (BakeReservations.Among(root: root, running: running).TryGetValue(key: key, value: out var share) ? share : null);
+
+        readiness.Observe(line: "[engine: ready at tick 1]", stdout: false);
+        readiness.Observe(line: "[sdf.mesh-bake] start residency=a residency-id=r1 groups=8 baking=2 loading=6 cause=resample", stdout: false);
+        Assert.Equal(expected: 0.25, actual: Share());
+
+        readiness.Observe(line: "[sdf.mesh-bake] grow residency=a residency-id=r1 groups=8 baking=6 added=4 cause=resample", stdout: false);
+        Assert.Equal(expected: 0.75, actual: Share());
+
+        readiness.Observe(line: "[sdf.mesh-bake] done residency=a residency-id=r1 groups=8 meshes=6", stdout: false);
+        Assert.Null(Share());
+    }
 }

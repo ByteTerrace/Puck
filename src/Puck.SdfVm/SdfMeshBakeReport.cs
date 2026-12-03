@@ -518,6 +518,17 @@ internal static class SdfMeshBakeReport {
             });
         }
     }
+    /// <summary>Writes the line a restart, resample or promotion that began more work in a bake still running opens with: the
+    /// bake's whole count of groups begun as a bake so far, not the work just added, so a reader replaces what the bake's start
+    /// line (or its last grow line) said. The bake's one done line covers the joined work too.</summary>
+    /// <param name="residency">The residency's name.</param>
+    /// <param name="residencyId">The bake's own identifier, as its start line printed it.</param>
+    /// <param name="groups">The groups the bake holds.</param>
+    /// <param name="baking">The groups begun as a bake since the bake's start line, the added ones included.</param>
+    /// <param name="added">The groups the joining work began as a bake.</param>
+    /// <param name="cause">What began the joining work: resample, operand, rung or promote.</param>
+    public static void Grow(string residency, string residencyId, int groups, int baking, int added, string cause) =>
+        Say(line: $"[sdf.mesh-bake] grow residency={residency} residency-id={residencyId} groups={groups} baking={baking} added={added} cause={cause}");
     /// <summary>Writes the done line of a bake whose last group finished.</summary>
     /// <param name="residency">The residency's name.</param>
     /// <param name="residencyId">The bake's own identifier.</param>

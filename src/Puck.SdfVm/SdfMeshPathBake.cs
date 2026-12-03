@@ -2317,11 +2317,18 @@ public sealed partial class SdfMeshPathBake {
             m_loadsDone = 0;
             m_loadFirst = ((started.Loading > 0) ? restarted : 0);
             m_loadLast = 0;
+            m_bakingBegun = started.Baking;
             SdfMeshBakeReport.Start(baking: started.Baking, cause: cause, disk: Library.Disk, dynamic: m_groups.Count(predicate: static group => group.Dynamic), groups: m_groups.Count, identity: Identity, instances: instances, joined: started.Joined, loading: started.Loading, named: started.Named, residency: Residency, residencyId: ResidencyId, shared: started.Shared, stencil: StencilOpsOf(program: Program));
         } else if (begun > 0) {
             m_accounts.Joined += started.Joined;
             m_loadsQueued += started.Loading;
             if ((started.Loading > 0) && (m_loadFirst == 0)) { m_loadFirst = restarted; }
+            // Groups joining the running bake as bakes grow what its start line announced, so the host reserving the bake's
+            // memory hears the bake's new whole count.
+            if (started.Baking > 0) {
+                m_bakingBegun += started.Baking;
+                SdfMeshBakeReport.Grow(added: started.Baking, baking: m_bakingBegun, cause: cause, groups: m_groups.Count, residency: Residency, residencyId: ResidencyId);
+            }
         }
     }
     // Whether a new program's group stays its predecessor, bound where it is (SdfMeshBakeGroup.SameBinding, which a bake

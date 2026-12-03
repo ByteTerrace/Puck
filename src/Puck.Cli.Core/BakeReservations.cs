@@ -5,8 +5,9 @@ namespace Puck.Cli;
 /// <summary>
 /// The mesh bakes each ready World has begun and not finished, recorded machine-wide so every process's host admission
 /// reserves their growth (<see cref="WorldReadiness.Observe"/>): the launch reads a bake's start line
-/// (<c>[sdf.mesh-bake] start … groups=G baking=N … residency-id=R</c>) and records it, and removes it when that residency's
-/// done line lands. A mark is a file under the shared lease directory (<see cref="ProcessMarks"/>) holding one line per open
+/// (<c>[sdf.mesh-bake] start … groups=G baking=N … residency-id=R</c>) and records it, replaces it with the bake's new whole
+/// count when work joining the running bake prints a grow line (<c>[sdf.mesh-bake] grow residency-id=R groups=G
+/// baking=N</c>), and removes it when that residency's one done line lands. A mark is a file under the shared lease directory (<see cref="ProcessMarks"/>) holding one line per open
 /// bake, its groups baking and the groups its residency holds. The share is what admission prices: the open bakes' baking
 /// groups over their residencies' groups, as a fraction of a whole cold bake of the World.
 /// </summary>

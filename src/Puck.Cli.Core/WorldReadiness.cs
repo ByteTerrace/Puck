@@ -18,6 +18,7 @@ namespace Puck.Cli;
 public sealed class WorldReadiness {
     private const string AttachmentLine = "[world.control: operator attachment ";
     private const string BakeLine = "[sdf.mesh-bake] start ";
+    private const string BakeGrowLine = "[sdf.mesh-bake] grow ";
     private const string BakeDoneLine = "[sdf.mesh-bake] done ";
     private const string Folder = "world-ready";
 
@@ -90,6 +91,9 @@ public sealed class WorldReadiness {
                 if (Ready) { Reserve(baking: baking, groups: CliLineFields.Count(line: line, name: "groups"), residency: CliLineFields.Field(line: line, name: "residency-id")); }
                 else { MarkCold(); }
             }
+        } else if (line.StartsWith(comparisonType: StringComparison.Ordinal, value: BakeGrowLine)) {
+            // The bake's whole count so far replaces its residency's entry, as a start line's would.
+            if (Ready) { Reserve(baking: CliLineFields.Count(line: line, name: "baking"), groups: CliLineFields.Count(line: line, name: "groups"), residency: CliLineFields.Field(line: line, name: "residency-id")); }
         } else if (line.StartsWith(comparisonType: StringComparison.Ordinal, value: BakeDoneLine)) {
             Release(residency: CliLineFields.Field(line: line, name: "residency-id"));
         }
@@ -110,7 +114,9 @@ public sealed class WorldReadiness {
     }
     // A bake a ready World begins (a reload or row edit restarting its program, demand resampling groups finer as the view
     // reaches a new area, a promotion) reserves its own share of the World's cold bake from the moment its start line is
-    // read until its done line, whatever the next host reading shows (BakeReservations). A bake begun before ready is
+    // read until its done line, whatever the next host reading shows (BakeReservations); work that joins the running bake
+    // prints a grow line with the bake's new whole count, which replaces the entry. A bake prints one done line, after every
+    // group it began, joined ones included, has finished. A bake begun before ready is
     // already inside the growth reserved toward the World's expected peak.
     private void Reserve(int baking, int groups, string? residency) {
         if ((residency is null) || (m_process is not { } identity)) { return; }
