@@ -233,9 +233,13 @@ public static class FixedContactProbe {
     /// passes more.</param>
     /// <param name="drop">How far the ground lies below the foot point, in metres (negative where the ground lies above
     /// it); zero when no ground was found.</param>
+    /// <param name="landed">Where the body rests once set down: the foot point lowered onto the ground and resolved
+    /// clear of it (so at most a contact skin above the ground), when it stands; otherwise
+    /// <paramref name="position"/>.</param>
     /// <returns><see cref="FixedStanding.Stands"/>, or the check that refused it.</returns>
-    public static FixedStanding Stand(IContactField field, in FixedVector3 position, in FixedQuaternion orientation, in FixedVector3 up, ReadOnlySpan<FixedBodyColliderVolume> volumes, FixedQ4816 rise, FixedQ4816 fall, FixedQ4816 reach, out FixedQ4816 drop) {
+    public static FixedStanding Stand(IContactField field, in FixedVector3 position, in FixedQuaternion orientation, in FixedVector3 up, ReadOnlySpan<FixedBodyColliderVolume> volumes, FixedQ4816 rise, FixedQ4816 fall, FixedQ4816 reach, out FixedQ4816 drop, out FixedVector3 landed) {
         drop = FixedQ4816.Zero;
+        landed = position;
 
         var lifted = (position + (up * rise));
 
@@ -252,11 +256,16 @@ public static class FixedContactProbe {
             return FixedStanding.Drop;
         }
 
-        var landed = (lifted - (up * descent));
+        var rest = (lifted - (up * descent));
         var velocity = FixedVector3.Zero;
-        var contact = field.Resolve(orientation: in orientation, position: ref landed, up: in up, velocity: ref velocity, volumes: volumes);
+        var contact = field.Resolve(orientation: in orientation, position: ref rest, up: in up, velocity: ref velocity, volumes: volumes);
 
-        return ((contact.Grounded && !contact.Unproved && (contact.Refusal == ContactRefusal.None)) ? FixedStanding.Stands : FixedStanding.Unwalkable);
+        if (!contact.Grounded || contact.Unproved || (contact.Refusal != ContactRefusal.None)) {
+            return FixedStanding.Unwalkable;
+        }
+        landed = rest;
+
+        return FixedStanding.Stands;
     }
 }
 

@@ -158,7 +158,7 @@
       ],
       "properties": {
         "spawns": {
-          "description": "The spawn points arrivals anchor at, cycled by peer index, each arrival facing its anchor\u0027s yaw; absent anchors at the seats\u0027 spawns (bodies.seatSpawns, or bodies.seatPose).",
+          "description": "The spawn points arrivals anchor at, cycled by peer index, each arrival facing its anchor\u0027s yaw; absent anchors at the seats\u0027 spawns (bodies.seatSpawns, or bodies.seatPose), or at the world\u0027s origin when neither is authored.",
           "type": [
             "array",
             "null"
@@ -171,13 +171,50 @@
           },
           "default": null
         },
-        "spacing": {
-          "description": "The least distance, in metres, between an arrival\u0027s foot and any standing body\u0027s, strictly positive; absent keeps the seat kit\u0027s own width, the widest its collider stands about its foot.",
+        "spread": {
+          "description": "Spreads arrivals over the golden sunflower about the anchor (WorldArrivalSpread); absent, the anchor is the only point an arrival is offered.",
           "type": [
-            "number",
+            "object",
             "null"
           ],
-          "default": null
+          "properties": {
+            "spacing": {
+              "description": "The least distance, in metres, between an arrival\u0027s foot and any standing body\u0027s, strictly positive.",
+              "type": "number"
+            },
+            "radius": {
+              "description": "The farthest from the anchor, in metres, an arrival is placed. Absent, eight spacings (DefaultRadiusSpacings): 144 points, room for about a hundred arrivals standing a spacing apart. The disc may hold at most MaximumPoints points, which keeps an admission\u0027s search finite.",
+              "type": [
+                "number",
+                "null"
+              ],
+              "default": null
+            }
+          },
+          "required": [
+            "spacing"
+          ],
+          "additionalProperties": false,
+          "default": null,
+          "title": "WorldArrivalSpread"
+        },
+        "ground": {
+          "description": "Offers only a point where a body of the seat kit stands: lifted its step height it is clear of every solid, and walkable ground the contact field proves lies under it no deeper than the kit settles onto (its ground snap or step height, and the contact skin). The arrival is set down on that ground, so it never starts inside the floor. A seat kit with no collider, or a world with no contact field, has nothing to test, and every point stands. Absent (false), a point is offered at the anchor\u0027s own height whatever lies there.",
+          "type": "boolean",
+          "default": false
+        },
+        "fallback": {
+          "description": "What an arrival does when no point offered qualifies: Anchor (the default) is placed at its anchor anyway, Refuse is refused admission.",
+          "enum": [
+            "Anchor",
+            "Refuse"
+          ],
+          "default": "Anchor",
+          "title": "WorldArrivalFallback",
+          "x-enumDescriptions": {
+            "Anchor": "Placed at its anchor anyway, at the anchor\u0027s height. The default: the engine refuses no one.",
+            "Refuse": "Refused admission by name, with the anchor and why each point failed."
+          }
         }
       },
       "additionalProperties": false,

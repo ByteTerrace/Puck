@@ -1446,8 +1446,22 @@ public static partial class WorldDefinitionValidator {
         if (arrivals is null) {
             return;
         }
-        if ((arrivals.Spacing is { } spacing) && (!float.IsFinite(f: spacing) || (spacing <= 0f))) {
-            errors.Add(item: $"bodies.arrivals.spacing {spacing} must be a finite distance greater than zero.");
+        if (!Enum.IsDefined(value: arrivals.Fallback)) {
+            errors.Add(item: $"bodies.arrivals.fallback {arrivals.Fallback} is not Anchor or Refuse.");
+        }
+        if (!Enum.IsDefined(value: arrivals.WithoutSpawns)) {
+            errors.Add(item: $"bodies.arrivals.withoutSpawns {arrivals.WithoutSpawns} is not Seats or Refuse.");
+        } else if ((arrivals.WithoutSpawns == WorldArrivalAnchors.Refuse) && (arrivals.Spawns is not null)) {
+            errors.Add(item: "bodies.arrivals.withoutSpawns: Refuse admits no visitors, yet bodies.arrivals.spawns names where they arrive; author one or the other.");
+        }
+        if (arrivals.Spread is { } spread) {
+            if (!float.IsFinite(f: spread.Spacing) || (spread.Spacing <= 0f)) {
+                errors.Add(item: $"bodies.arrivals.spread.spacing {spread.Spacing} must be a finite distance greater than zero.");
+            } else if ((spread.Radius is { } radius) && (!float.IsFinite(f: radius) || (radius < 0f))) {
+                errors.Add(item: $"bodies.arrivals.spread.radius {radius} must be a finite distance of zero or more.");
+            } else if (FixedArrivalSpread.Compile(spread: spread).Points > FixedArrivalSpread.MaximumPoints) {
+                errors.Add(item: $"bodies.arrivals.spread holds more than {FixedArrivalSpread.MaximumPoints} points to search: at a spacing of {spread.Spacing} m its radius may reach at most about {(42f * spread.Spacing):0.##} m, or the spacing is too fine for fixed point.");
+            }
         }
         if (arrivals.Spawns is not { } spawns) {
             return;

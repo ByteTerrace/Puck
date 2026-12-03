@@ -340,6 +340,13 @@ hands `bodies.sleepAfterSeconds` the idle floor `kits.puck` authors
 (`idleSleepAfter`, half a second): how long a body nothing drives or moves stays
 idle before its motion program stops until something wakes it.
 
+`spread-arrivals.puck` chooses how remote players arrive, where the engine's default places each exactly at its
+anchor and tests nothing (`bodies.arrivals`): an arrival takes the first point outward from its anchor that no standing
+body is within a metre of and where the seat kit's body stands on walkable ground, set down on that ground, and arrives
+at its anchor when none qualifies. A world opts in by importing it, keeping its own `arrivals.spawns`. Whether players
+then push one another apart is the player module's `bodyContact` (`player(..., bodyContact: "Overlap")` lets them pass
+through one another).
+
 `styles.puck` is a library of cel styles (`celStyle`, `celHardStyle`): `celMaterial(row, style)` lays a style's band
 and its ink on a palette row, `celHatched` adds the ink's strokes in the shade, and `celPaint` is the band with no
 line. Each marks its row styled, which `world.toon` switches live; `continuousStyle` keeps a row unstyled.
