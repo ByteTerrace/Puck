@@ -18,8 +18,10 @@ public sealed class WorldBootCompositionLawTests {
         }
     });
 
+    // The composed modules under a registry whose console operates: the host is built but never started, so no boot row
+    // stands for the World's own authority to resolve its grants from.
     private static void WithHeadlessRegistry(Action<CommandRegistry> inspect) => WithHeadlessHost(Fixtures.BuildDocument(), services =>
-        inspect(new CommandRegistry(modules: services.GetServices<ICommandModule>())));
+        inspect(new CommandRegistry(modules: services.GetServices<ICommandModule>(), authority: new ConsoleOperates())));
 
     internal static void WithHeadlessHost(WorldDefinition definition, Action<IServiceProvider> inspect, Action<IServiceCollection>? configure = null) {
         using var scratch = new Puck.Testing.TemporaryDirectory(

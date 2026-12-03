@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 namespace Puck.Cli.Sweep;
 
 /// <summary>What a sweep runs: the tools it drives for a bounded span, the signals it reads, and the capture tour
-/// (<c>worlds/debug/sweep.json</c>). Every line is an existing console verb or an authored <c>commands</c> row.</summary>
+/// (<c>worlds/gallery/sweep.json</c> by default). Every line is an existing console verb or an authored <c>commands</c> row.</summary>
 /// <param name="Tools">The tools, run in order before the signals on the headless leg.</param>
 /// <param name="Signals">The signals, read in order on every leg they name.</param>
 /// <param name="Tour">The capture tour, run on the windowed leg.</param>

@@ -156,7 +156,7 @@ state {
 prototypes {
   prototype "tableTop" {
     document {
-      schema: "puck.creation.v1"
+      schema: "puck.creation.v2"
 
       shape Box "felt" {
         material: 0
@@ -174,7 +174,7 @@ prototypes {
 
   prototype "seat" {
     document {
-      schema: "puck.creation.v1"
+      schema: "puck.creation.v2"
 
       shape Cylinder "stool" {
         material: 1

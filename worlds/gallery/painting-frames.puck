@@ -26,7 +26,10 @@ let matRow = { color: "#EDEAE3", roughness: 0.7 }
 let brassRow = { color: "#B58F4F", roughness: 0.35, specular: 0.5 }
 let ornate = {
   proud: canvasProud
-  rings [{ width: 0.05, front: 0.08, back: 0, row: portalLipRow }, { width: 0.22, front: 0.11, back: 0, row: portalGiltRow }]
+  rings [
+    { width: 0.05, front: 0.08, back: 0, row: portalLipRow }
+    { width: 0.22, front: 0.11, back: 0, row: portalGiltRow }
+  ]
   plaque: "wall"
 }
 let modern = {
@@ -36,7 +39,10 @@ let modern = {
 }
 let brass = {
   proud: canvasProud
-  rings [{ width: 0.03, front: 0.08, back: 0, row: portalBlackRow }, { width: 0.12, front: 0.11, back: 0, row: brassRow }]
+  rings [
+    { width: 0.03, front: 0.08, back: 0, row: portalBlackRow }
+    { width: 0.12, front: 0.11, back: 0, row: brassRow }
+  ]
   plaque: "wall"
 }
 

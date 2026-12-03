@@ -720,13 +720,19 @@ template patienceStationRules(klondike, freecell) {
     local edges = gameStationEdgesOf[$each].near
     local picked = (edges & pick) != 0
     local fresh = (edges & gameStationBits.action) != 0
-    local klondikeIdle = (klondikeRequest[$each] == klondikeApplied[$each] and klondikeStage[$each] == 0 and klondikeBusy[$each] == 0)
-    local freecellIdle = (freecellRequest[$each] == freecellApplied[$each] and freecellStage[$each] == 0 and freecellBusy[$each] == 0)
+    local klondikeIdle = (
+      klondikeRequest[$each] == klondikeApplied[$each] and klondikeStage[$each] == 0 and klondikeBusy[$each] == 0
+    )
+    local freecellIdle = (
+      freecellRequest[$each] == freecellApplied[$each] and freecellStage[$each] == 0 and freecellBusy[$each] == 0
+    )
     local card = patienceSeatCard[$each]
     local klondikeDown = klondikeFaceDownOf[$each][card]
     local zone = patienceSeatZone[$each]
     local heldZone = patienceSeatHeldZone[$each]
-    local lifts = (card >= 0 and (solitaireTable[$each] == 1 ? (zone > 0 and klondikeDown == 0) : (zone < 4 or zone >= 8)))
+    local lifts = (
+      card >= 0 and (solitaireTable[$each] == 1 ? (zone > 0 and klondikeDown == 0) : (zone < 4 or zone >= 8))
+    )
     when solitaireTable[$each] and (picked or fresh)
     mode: Level
     forEach: solitaireTable

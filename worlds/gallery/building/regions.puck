@@ -12,7 +12,12 @@ function storeyPlace(name, level, x0, x1, z0, z1) = {
 function galleryStoreyId(level) = $"gallery-level-{level}"
 
 let galleryStoreyPlaces = map(range(0, 4), level => storeyPlace(
-  galleryStoreyId(level), level, galleryWestIn, galleryEast, (wingSouth + galleryWall), galleryNorth
+  galleryStoreyId(level),
+  level,
+  galleryWestIn,
+  galleryEast,
+  (wingSouth + galleryWall),
+  galleryNorth
 ))
 
 // The building's inside as one place: within the walls' inner faces, from half a metre under level 0's floor to the
@@ -21,8 +26,16 @@ let galleryStoreyPlaces = map(range(0, 4), level => storeyPlace(
 // in (toybox.puck's decks).
 let galleryInteriorPlace = {
   id: "gallery-interior"
-  at [((galleryWestIn + galleryEast) / 2), ((galleryFloor[0] - 0.5 + galleryRoof) / 2), ((galleryWall + galleryNorth) / 2)]
-  half [((galleryEast - galleryWestIn) / 2), ((galleryRoof - (galleryFloor[0] - 0.5)) / 2), ((galleryNorth - galleryWall) / 2)]
+  at [
+    ((galleryWestIn + galleryEast) / 2),
+    ((galleryFloor[0] - 0.5 + galleryRoof) / 2),
+    ((galleryWall + galleryNorth) / 2)
+  ]
+  half [
+    ((galleryEast - galleryWestIn) / 2),
+    ((galleryRoof - (galleryFloor[0] - 0.5)) / 2),
+    ((galleryNorth - galleryWall) / 2)
+  ]
 }
 
 // The building's own places, which every world that stands the gallery declares (root.puck, ../places.puck).
@@ -39,7 +52,9 @@ template galleryRegions(places) {
         prototype: "place"
         parent: "gallery"
         position: place.at
-        region { halfExtents: place.half }
+        region {
+          halfExtents: place.half
+        }
       }
     }
   }

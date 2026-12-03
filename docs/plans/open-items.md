@@ -438,6 +438,19 @@ the behaviour it now meets, and delete it only when the behaviour it pins is
 gone. Then run full-solution Release verification across the remaining
 projects, and push `main` once a bulk window and the Azure release pass.
 
+- **Unproven until their test worlds pass; author nothing on them yet.** Each
+  landed with passing engine laws but fails its first world run. The
+  `first-runs` lane owns all three:
+  - Long-list folds (`minimum`, `maximum`, `sum`, `count` over an authored list
+    of any length, lowered in `WorldDocumentEmitter.OperandExpansion.cs`):
+    `puck test worlds/debug/labs/rules-fold-tests.puck --reproduce` reads every
+    fold as 0 at tick 7, at 1 and at 4 workers.
+  - Rentals that attach by state cell: `worlds/gallery/rentals-tests.puck`
+    fails its cartridge step at tick 291 (`cartridgeProbe.inserted` reads 0,
+    not -2); the handheld rent and return steps pass.
+  - `TestCommandLawTests.EveryScenarioStartsPristineInItsOwnHost`: a
+    scenario's `world.state.cell.set` is refused ("no grant names it") though
+    the world grants it.
 - `tests/Puck.World.Transpiler.Tests`: the construct-table, generated-name,
   clock-spelling, LSP basis, constant-fold and projection laws.
 - `tests/Puck.World.Tests` and the irradiance laws in `tests/Puck.SdfVm.Tests`.
@@ -6639,6 +6652,15 @@ the model.
   seat and a visitor's body at a terminal cannot type into it. Let one rule
   sweep every player's step events (each event bound with its owner), as
   `$players` sweeps their bodies.
+- [medium] A text paint takes one literal cell key (`menuScreenPaints(key: "0")`,
+  and a screen's `{state.row.key}` placeholder refuses `$body`), so a worn
+  screen's glass shows the first seat's menu text on every body that wears it.
+  Let a text paint read the cell of the body wearing the screen, as
+  `$players` reads a row per body.
+- [medium] The gallery's wonder module (`worlds/gallery/building/wonder.puck`,
+  `wonderAskBodies`) still seeds its per-body rows by the world's `seats` and caps
+  them at `players`, the shape `worlds/standard/player-rows.puck` replaces; key
+  them as the standard's rows are keyed (a gallery document, so its own pass).
 - [low] The terminal console closes only on the backtick: Escape opens the
   menu ([play decisions](../decisions/play.md#the-game)), which the console's
   controls do not offer. Decide whether Escape should also close an open console

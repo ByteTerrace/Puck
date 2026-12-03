@@ -143,7 +143,11 @@ template galleryToybox(frame, home = "") {
     contentFolders: toyboxLibrary(home)
     preferFolderDefault: true
     contentBy { state: toyboxTitle, key: s.id, wrapFrom: toyboxLocalFirst }
-    attention { within: frameLength(frame, toyboxAttention), behind: frameLength(frame, toyboxBehind), region: toyboxAttendedFrom }
+    attention {
+      within: frameLength(frame, toyboxAttention)
+      behind: frameLength(frame, toyboxBehind)
+      region: toyboxAttendedFrom
+    }
   }))
 
   // Each station's picture stands in its frame (a cabinet's bezel, a television's), upright in a television's and leaning

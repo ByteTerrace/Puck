@@ -21,7 +21,7 @@ internal static class ShippedWorldDocuments {
     /// <summary>Returns the file that carries each document under <paramref name="directory"/>, once however many
     /// names it carries, and every module library there, which carries no document name but is a source all the same
     /// (<see cref="Puck.World.Transpiler.WorldCompileSession.TryCarriers"/>), as full forward-slashed paths
-    /// in ordinal order.</summary>
+    /// in ordinal order, less what no law boots (<see cref="ReachesQuarantined"/>).</summary>
     /// <param name="directory">The full path of the directory to enumerate.</param>
     /// <param name="option">Whether subdirectories are enumerated.</param>
     /// <returns>The carrying files and the module libraries.</returns>
@@ -42,11 +42,11 @@ internal static class ShippedWorldDocuments {
         : throw new InvalidDataException(message: reason)
     );
     /// <summary>Determines whether <paramref name="path"/> names a document the checkout holds out of validation
-    /// (<c>build/HeldWorlds.txt</c>, the debug world while the gallery is the focus) or a world whose basis chain
-    /// reaches one. Compiling such a world compiles the held one, which automated verification must never do, so the
-    /// chain is read from each file's parsed <c>basis:</c> header and resolved as the composer resolves a name beside
-    /// its referrer, compiling nothing. A gate that only compiles filters on this; a law that boots a world filters on
-    /// <see cref="ReachesQuarantined"/>.</summary>
+    /// (<c>build/HeldWorlds.txt</c>) or a world whose basis chain reaches one. Compiling such a world compiles the held
+    /// one, which automated verification must never do, so the chain is read from each file's parsed <c>basis:</c>
+    /// header and resolved as the composer resolves a name beside its referrer, compiling nothing. Every law that walks
+    /// the shipped sources and only compiles, lints or formats each one filters on this; a law that boots a world
+    /// filters on <see cref="ReachesQuarantined"/>.</summary>
     /// <param name="path">The file path to inspect.</param>
     /// <returns><see langword="true"/> when the file is quarantined.</returns>
     public static bool IsQuarantined(string path) {
@@ -84,7 +84,7 @@ internal static class ShippedWorldDocuments {
     /// recursively through imported fragments, without compiling any quarantined file, returning the resolved full file
     /// paths of imported fragments and libraries they account for.</summary>
     /// <param name="directory">The directory to scan (typically <see cref="WorldDirectory"/>).</param>
-    /// <returns>The resolved file paths referenced by quarantined worlds.</returns>
+    /// <returns>The resolved file paths the left-out documents import.</returns>
     public static IReadOnlySet<string> QuarantinedImportTargets(string directory) {
         var targets = new HashSet<string>(comparer: StringComparer.OrdinalIgnoreCase);
 

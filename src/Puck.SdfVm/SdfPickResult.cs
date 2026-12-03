@@ -22,8 +22,27 @@ public readonly record struct SdfPickResult(long Request, uint X, uint Y, uint W
     public SdfMeshRowStamp RowStamp { get; init; }
     /// <summary>Gets the host identity from the table captured by this request.</summary>
     public object? Target => (RowIdentityStands ? Map?.Resolve(identity: Identity) : null);
-    /// <summary>Gets the host material name captured beside the rendered program.</summary>
-    public string? MaterialName => (RowIdentityStands ? Map?.MaterialName(identity: Identity, material: Material) : null);
+    /// <summary>Gets the host material name captured beside the rendered program, or <see langword="null"/> when the
+    /// host names none; a reader that names a pick every frame writes it with <see cref="TryWriteMaterialName"/>.</summary>
+    public string? MaterialName {
+        get {
+            Span<char> name = stackalloc char[MaterialNameCapacity];
+
+            return (TryWriteMaterialName(destination: name, written: out var written) ? new string(value: name[..written]) : null);
+        }
+    }
+    /// <summary>The most characters <see cref="MaterialName"/> reads of a host's material name.</summary>
+    public const int MaterialNameCapacity = 512;
+
+    /// <summary>Writes the host material name captured beside the rendered program into a caller's buffer.</summary>
+    /// <param name="destination">The buffer the name is written to.</param>
+    /// <param name="written">The characters written, zero when this returns <see langword="false"/>.</param>
+    /// <returns><see langword="false"/> when the host names no material here or the name does not fit.</returns>
+    public bool TryWriteMaterialName(Span<char> destination, out int written) {
+        written = 0;
+
+        return (RowIdentityStands && (Map?.TryWriteMaterialName(identity: Identity, material: Material, destination: destination, written: out written) == true));
+    }
 
     private bool RowIdentityStands => ((Kind != SdfVisibilityKind.Mesh) || (RowStamp.Rows is null) || RowStamp.Rows.IdentityStands(((int)Source), RowStamp.Revision));
 

@@ -63,7 +63,9 @@ citizenLooks(coats: ["#3E6E8E"], hats: ["#2F2A26"])
 // The crossing spans x 4.5 .. 7.5 of the south straight; the vehicle's approach (`crossing-approach`) is the 4.5 m of
 // road before it.
 let possessionVehicles = [{ key: 3, group: "loop" }]
-let possessionCrossings = [{ region: "crossing", approach: "crossing-approach", group: "loop", cx0: 4.5, cx1: 7.5, cz0: -11, cz1: -5 }]
+let possessionCrossings = [
+  { region: "crossing", approach: "crossing-approach", group: "loop", cx0: 4.5, cx1: 7.5, cz0: -11, cz1: -5 }
+]
 vehicleCrossings(vehicles: possessionVehicles, crossings: possessionCrossings)
 
 // The day: home until noon, work after it. It starts at 09:36 and runs a fiftieth of a day a second, so noon comes at
@@ -247,7 +249,7 @@ test "a possessed curve vehicle leaves its loop under the seat" {
   }
   expect {
     producer(body, 3, possessed) == 1
-    (absolute(bodyPosition(body, 3, z) + 8) > 2.5) or (absolute(bodyPosition(body, 3, x)) > 15)
+    absolute(bodyPosition(body, 3, z) + 8) > 2.5 or absolute(bodyPosition(body, 3, x)) > 15
   }
 }
 
@@ -267,6 +269,6 @@ test "a released curve vehicle rejoins its loop at the nearest station" {
     producer(body, 3, down) == 0
     absolute(bodyPosition(body, 3, x)) < 14
     absolute(bodyPosition(body, 3, z)) < 10
-    (absolute(bodyPosition(body, 3, x)) > 9) or (absolute(bodyPosition(body, 3, z)) > 5)
+    absolute(bodyPosition(body, 3, x)) > 9 or absolute(bodyPosition(body, 3, z)) > 5
   }
 }

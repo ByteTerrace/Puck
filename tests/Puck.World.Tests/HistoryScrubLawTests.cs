@@ -87,7 +87,7 @@ public sealed class HistoryScrubLawTests {
                 seats: WorldEmbodiedSeats.None,
                 stateRoot: new WorldStateRoot(path: m_state.RootPath)
             );
-            Registry = new CommandRegistry(modules: [new WorldHistoryCommandModule(history: harness.History, instances: m_instances)]);
+            Registry = new CommandRegistry(modules: [new WorldHistoryCommandModule(history: harness.History, instances: m_instances)], authority: new ConsoleOperates());
 
             var router = new InputRouter(
                 bindings: new NoBindings(),

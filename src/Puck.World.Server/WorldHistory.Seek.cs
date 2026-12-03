@@ -165,12 +165,13 @@ public sealed partial class WorldHistory {
             return null;
         }
 
-        // The fingerprint proves the live base and journal are the keyframe's own, so they are kept by identity: the
-        // restore's decoded copies would hold equal content under new references, and every later in-place restore
-        // reads that identity.
+        // The fingerprint proves the live base, source revision and journal are the keyframe's own, so each is kept by
+        // identity: the restore's decoded copies would hold equal content under new references, and every later in-place
+        // restore reads that identity (WorldHistoryFingerprint names what it compares).
         var document = m_server.Document;
         var baseDefinition = document.Base;
         var baseOrigin = document.BaseOrigin;
+        var revision = document.Revision;
         var journal = document.Journal;
 
         m_server.RestoreCheckpoint(checkpoint: checkpoint!);
@@ -178,6 +179,7 @@ public sealed partial class WorldHistory {
             definition: baseDefinition,
             origin: baseOrigin
         );
+        document.AdoptRevision(revision: revision);
         document.SetJournal(journal: journal);
         m_counters = (m_counters with { InPlaceRestores = (m_counters.InPlaceRestores + 1L) });
 

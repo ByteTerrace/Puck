@@ -735,7 +735,9 @@ on `$tick >= cell` and removes the cell after handling it.
 
 Two kinds of cell change what a write means. A write to a cell the row doesn't
 hold mints the cell with the operand, so `setState` and `addState` land the same
-value there (an add starts from zero). A write to a cell under a trait lands on
+value there (an add starts from zero); a text write mints the same way, so a rule
+that copies or writes a line into `row[$each]` needs no cell seeded for the body
+first. A write to a cell under a trait lands on
 the value a reader sees: an add to an advancing cell adds to its displayed value
 and rebases its clock, and a write to a cycling cell addresses its stored phase.
 [Row and cell behavior](traits.md) describes the traits.

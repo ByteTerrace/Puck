@@ -1,5 +1,5 @@
 // The Moth's lab (README.md): where her look, her motion and her camera are judged, on a plain floor under a held
-// midday. Eight stations stand apart on one floor, each course running north (-Z, the way she faces at yaw 0) from its
+// midday. Nine stations stand apart on one floor, each course running north (-Z, the way she faces at yaw 0) from its
 // spawn point, which is also its place name:
 //
 //   look-stage   a closed grey room round the origin lit by its own lamps (a key, a fill, two rim lights behind her and a
@@ -17,6 +17,9 @@
 //   camera       a tight corridor, a low ceiling and pillars, for the chase camera's clearance, fade and cutaway
 //   suits        four pads, one for each form she owns (her body, the mech, scout and bell suits), a ledge to try each
 //                form's mantle on and a board of what each grants; `moth.suit` or the suit press switches her
+//   motion       a walled studio west of the slalom (motion-studio.puck), where `puck motion` judges how she moves: a
+//                metric grid lane, height poles and a contact course, seen by four cameras that ride her; its scenarios
+//                are moth-motion.scenarios.json, and `debug.go motion` stands her at the grid lane's start
 //
 // Her player and her abilities are the stage's (../player.puck: the standard player module wearing the Moth, whose
 // contract, ../avatars/moth/contract.puck, lists what each form grants): nothing here adds or re-authors one.
@@ -36,6 +39,7 @@ import "lab-kit"
 import "../../standard/inter"
 import "../../standard/pad-kit"
 import "../../standard/contact-course"
+import "motion-studio"
 
 metadata {
   title: "Moth lab"
@@ -60,8 +64,12 @@ render {
   }
 }
 
+// The motion studio's centre (motion-studio.puck), 30 m clear of the slalom's west posts; the studio's walls stand 24 m
+// either side of it across x and from 32 m north to 24 m south of it.
+let mothMotionAt = [-100, 0, 0]
+
 // Where each station starts: the point its course runs north from, and its spawn point. The terrain's four framings each
-// stand her beside the group they show.
+// stand her beside the group they show; the motion studio's start is its grid lane's foot.
 let mothStations = [
   { id: "look-stage", at [0, 0, 0] }
   { id: "locomotion", at [-30, 0, 48] }
@@ -77,6 +85,7 @@ let mothStations = [
   { id: "camera", at [148, 0, -8] }
   { id: "camera-pillar", at [148, 0, -49] }
   { id: "suits", at [20, 0, 40] }
+  { id: "motion", at: (mothMotionAt + [-16, 0, 18]) }
 ]
 // Where the station `id` starts.
 function mothStation(id) = find(mothStations, s => (s.id == id)).at
@@ -113,7 +122,8 @@ let mothStageTarget = [0, 1.03, 0]
 
 cameras: concat(
   map(mothStageCameras, c => lookCamera($"stage-{c.id}", c.eye, mothStageTarget, 0.65)),
-  map(mothFrames, f => lookCamera($"frame-{f.id}", f.eye, f.target, f.fov))
+  map(mothFrames, f => lookCamera($"frame-{f.id}", f.eye, f.target, f.fov)),
+  motionStudioCameras
 )
 
 views {
@@ -153,7 +163,7 @@ bindingOverlays [
 
 commands [
   goCommand(
-    help: "Poses a body at one of the Moth lab's stations (hero and look-stage, locomotion, slalom, terrain and its four framings, jump, climb, flight, camera, camera-pillar, suits, or any spawn point) and returns the view to the play layout's chase camera."
+    help: "Poses a body at one of the Moth lab's stations (hero and look-stage, locomotion, slalom, terrain and its four framings, jump, climb, flight, camera, camera-pillar, suits, motion, or any spawn point) and returns the view to the play layout's chase camera."
   )
   {
     name: "moth.suit"
@@ -315,7 +325,7 @@ template mothBoards(boards) {
 let mothSigns = [
   {
     id: "lab", at [-9, 0, -13.5], yaw: 225, title: "MOTH LAB"
-    note: "West: the running lane and slalom. East: steps, slopes, gaps, ledges, a climb, flight and a tight corridor. The grey room is through the gap in its wall."
+    note: "West: the running lane, the slalom and the walled motion studio (debug.go motion). East: steps, slopes, gaps, ledges, a climb, flight and a tight corridor. The grey room is through the gap in its wall."
   }
   {
     id: "look-stage", at [-6.4, 0, -11.5], yaw: 225, title: "LOOK STAGE"
@@ -1194,3 +1204,7 @@ placements {
     position: mothSuitsAt
   }
 }
+
+// ---- Motion: the studio `puck motion` judges her on ----
+
+motionStudio(at: mothMotionAt)

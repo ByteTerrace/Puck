@@ -10,7 +10,7 @@ import "../standard/walker"
 import "../standard/lockon"
 import "../standard/kits"
 
-lockOn(targets: [2, 3, 4], seats: 2)
+lockOn(targets: [2, 3, 4])
 
 bodies {
   capacity: 5
@@ -119,9 +119,13 @@ placements {
 
 // The cosine between where body 0 faces and the way to its target, planar: 1 when it faces it exactly.
 function facesTarget(t) = (bodyForward(body, 0, x) * (bodyPosition(body, t, x) - bodyPosition(body, 0, x)) +
-  bodyForward(body, 0, z) * (bodyPosition(body, t, z) - bodyPosition(body, 0, z))) /
-  squareRoot((bodyPosition(body, t, x) - bodyPosition(body, 0, x)) * (bodyPosition(body, t, x) - bodyPosition(body, 0, x)) +
-  (bodyPosition(body, t, z) - bodyPosition(body, 0, z)) * (bodyPosition(body, t, z) - bodyPosition(body, 0, z)))
+  bodyForward(body, 0, z) * (bodyPosition(body, t, z) - bodyPosition(body, 0, z))) / squareRoot((bodyPosition(
+  body,
+  t,
+  x
+) - bodyPosition(body, 0, x)) * (bodyPosition(body, t, x) - bodyPosition(body, 0, x)) + (bodyPosition(body, t, z) -
+  bodyPosition(body, 0, z)) *
+  (bodyPosition(body, t, z) - bodyPosition(body, 0, z)))
 
 // A press picks the most central, nearest post in the cone: the one dead ahead.
 test "a lock takes the target dead ahead" {
@@ -131,8 +135,8 @@ test "a lock takes the target dead ahead" {
     ticks 10
   }
   expect {
-    lockOn["0"] == 1
-    lockTarget["0"] == 3
+    count(lockOn, c -> c == 1) == 1
+    count(lockTarget, c -> c == 3) == 1
   }
 }
 
@@ -146,7 +150,7 @@ test "cycling steps to the right and wraps to the left" {
     ticks 10
   }
   expect {
-    lockTarget["0"] == 2
+    count(lockTarget, c -> c == 2) == 1
   }
 }
 
@@ -161,7 +165,7 @@ test "a second cycle wraps to the leftmost target" {
     ticks 10
   }
   expect {
-    lockTarget["0"] == 4
+    count(lockTarget, c -> c == 4) == 1
   }
 }
 
@@ -175,7 +179,7 @@ test "a locked body strafes and keeps facing its target" {
     ticks 40
   }
   expect {
-    lockTarget["0"] == 3
+    count(lockTarget, c -> c == 3) == 1
     bodyPosition(body, 0, x) > 0.5
     facesTarget(3) > 0.98
   }
@@ -191,8 +195,8 @@ test "a second press releases the lock" {
     ticks 10
   }
   expect {
-    lockOn["0"] == 0
-    lockTarget["0"] == -1
+    count(lockOn, c -> c == 1) == 0
+    count(lockTarget, c -> c >= 0) == 0
     bodyState(body, 0, faceAt) == 0
   }
 }
