@@ -595,8 +595,8 @@ owner's local `roms/hgd`), and each title of it is a number: the mountable
 files in listing order, folder by folder, by file name within one
 (`WorldMachineContentFolder.TryTitle`), so the shipped titles are 1 to 3
 (layout.puck's `toyboxShipped`: the colour bars, Moth Valley, the moving sprite) whatever the local folder holds; `machine.content <deck>` prints each
-file's `title=`. A rack on level 1's south gallery (bay 9, against the wall)
-lends the library as cartridges (rentals.puck's `rentalCartridgeSlots`: a
+file's `title=`. A low rack on level 1's south gallery (bay 9, before a
+window's sill, its cartridges below the glass) lends the library as cartridges (rentals.puck's `rentalCartridgeSlots`: a
 title, a label and how many copies). Its cartridges go on loan through the
 devices' own `rentalLoan` row (ordinals 49 and up) and the same
 `rentalCanRent` hook; the cartridge a body holds is `rentalCartridgeHeld`, and

@@ -345,7 +345,9 @@ let kitAlong = [0, 0, -0.7071, 0.7071]
 
 // A window bay's surround, facing -Z: a thick cream head and sill with rounded edges and ochre jambs between them,
 // standing proud of a wall `wall` thick whose centre plane is z 0, about an opening `width` by `height` that starts
-// `sill` above the bay's origin on the floor. Its palette is the kit's from `base`.
+// `sill` above the bay's origin on the floor. Its palette is the kit's from `base`. The sill stands `windowSillProud`
+// proud of the wall's +Z face, so a piece set against that face clears it by that much.
+let windowSillProud = 0.14
 template windowSurround(base, width, height, sill, wall) {
   shape Box "bay-head" {
     material: (base + kitCream)
@@ -356,7 +358,7 @@ template windowSurround(base, width, height, sill, wall) {
   shape Box "bay-sill" {
     material: (base + kitCream)
     position [0, (sill - 0.24), -0.05]
-    scale [((width / 2) + 0.48), 0.24, ((wall / 2) + 0.19)]
+    scale [((width / 2) + 0.48), 0.24, (((wall / 2) + windowSillProud) + 0.05)]
     rounding: 0.07
   }
   for side in [-1, 1] {
