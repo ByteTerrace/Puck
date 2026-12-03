@@ -1,10 +1,16 @@
 using Puck.Maths;
+using Puck.Networking;
 
 namespace Puck.World.Server;
 
 /// <summary>One consumed event in an authored consumption group.</summary>
-public readonly record struct WorldInputClaim(int Group, ulong Event);
+[WireRecord]
+public readonly partial record struct WorldInputClaim([WireSent] int Group, [WireSent] ulong Event);
 public sealed partial class WorldInputOwner {
+    /// <summary>The most consumed-event claims an owner holds: one per retained event in each consumption group, and
+    /// a world declares at most <see cref="CompiledWorldInputPattern.MaxPatterns"/> groups.</summary>
+    public const int MaxClaims = (CompiledWorldInputPattern.MaxPatterns * WorldInputHistory.MaxRetainedEvents);
+
     private readonly CompiledWorldInputPattern[] m_patterns;
     private readonly ulong[][] m_claimed;
     private readonly int[] m_matchPaths;

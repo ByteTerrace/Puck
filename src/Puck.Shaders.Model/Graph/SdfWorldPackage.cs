@@ -120,9 +120,9 @@ public static partial class SdfWorldPackage {
     public const string ShadeIdentity = "shadeIdentity";
     /// <summary>The default's conservative shadow demand, including unassigned base wrap.</summary>
     public const string ShadeDemand = "shadeDemand";
-    /// <summary>The world's default style's mode (<c>SdfToon.Mode</c>, a material's row 22 alike), negative while every
+    /// <summary>The world's default style's mode (<c>SdfShadeStyle.Mode</c>, a material's row 22 alike), negative while every
     /// style is suppressed (<c>float</c>).</summary>
-    public const string ToonMode = "toonMode";
+    public const string StyleMode = "styleMode";
     /// <summary>The display pixels one of the view's render pixels spans, the unit a shade program's widths are in
     /// (<c>surface.pixel</c>, the <c>edge.*</c> distances), then the height that ratio was taken from when the view
     /// renders into an image apart from the output (<c>SdfViewSnapshot.DemandHeight</c>), so a signature built without
@@ -426,7 +426,7 @@ public static partial class SdfWorldPackage {
         ShaderInterfaceMember.Value(group: ShaderInterfaceGroup.Pass, name: ShadeIdentity, type: ShaderValueType.Uint4, length: (Puck.Maths.IdentityKeyBuilder.SizeInBytes / 16)),
         Value(name: ShadeDemand, type: ShaderValueType.Float4),
         Value(name: ShadeBinWidths, type: ShaderValueType.Uint4),
-        Value(name: ToonMode, type: ShaderValueType.Float),
+        Value(name: StyleMode, type: ShaderValueType.Float),
         Value(name: DisplayPixels, type: ShaderValueType.Float2),
         Value(name: InkEdges, type: ShaderValueType.Uint),
         Value(name: WorldLanes, type: ShaderValueType.Float4),

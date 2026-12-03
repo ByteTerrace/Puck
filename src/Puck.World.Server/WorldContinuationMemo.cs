@@ -272,6 +272,7 @@ internal sealed class WorldContinuationMemo {
 
         if ((held.Generation != current.Generation) ||
             (held.IsAuthorityTransferred != current.IsAuthorityTransferred) ||
+            (held.IsArrivalPlaced != current.IsArrivalPlaced) ||
             (held.IsRemoteHuman != current.IsRemoteHuman) ||
             (held.KitIndex != current.KitIndex) ||
             (held.SelectedKit != current.SelectedKit) ||

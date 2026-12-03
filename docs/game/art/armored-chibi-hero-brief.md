@@ -111,7 +111,7 @@ These are implementation entry points inspected while preparing this brief, not 
 | Foot and hand constraints | [CreationEffector](../../../src/Puck.World.Authoring/Authoring/CreationEffector.cs) |
 | Dynamic emission, palette handling, body registration, transform packing and bounds | [WorldCreationInstances](../../../src/Puck.World.Client/WorldCreationInstances.cs) |
 | Primitive composition and scope behavior | [CreationStampEmitter](../../../src/Puck.World.Authoring/Authoring/CreationStampEmitter.cs) |
-| Studio inspection and motion-bench staging module, imported by the debug world | [studio.puck](../../../worlds/debug/studio.puck) |
+| Studio inspection and motion-bench staging module, prior art from the old debug world | [studio.puck](../../../experimental/debug-world/studio.puck) |
 | Production world integration | [debug.puck](../../../worlds/debug/debug.puck) |
 | Shared material and lighting implementation | [SdfMaterial](../../../src/Puck.SignedDistance/SdfMaterial.cs), [sdf-material.hlsli](../../../src/Puck.SdfVm/Assets/Shaders/Sdf/shade/sdf-material.hlsli), [sdf-lighting.hlsli](../../../src/Puck.SdfVm/Assets/Shaders/Sdf/shade/sdf-lighting.hlsli) |
 
@@ -182,7 +182,7 @@ Apply the palette, face, three identifying features, and restrained specular/emi
 
 Use existing material controls first. If the image still needs help, identify the precise defect with an A/B capture: washed-out plate boundaries, unstable highlights, or loss of shape in shade. Add only the reusable control that fixes that defect.
 
-The optional `world.toon` mode supplies a soft cel ramp, bounded highlight patches and depth/normal outlines; `render.toon` tunes it independently of the default look ([cel shading](../../rendering/sdf/handbook/lighting-and-shading.md#cel-shading)). Judge the suited and out-of-suit Moth in motion as well as in stills: lighting thresholds must not crawl during rotation, and outlines must not trail. A rim must not draw through occluders or brighten every dark edge. Bloom and a different material stack remain separate work.
+The optional `world.styled` mode supplies a soft cel ramp, bounded highlight patches and depth/normal outlines; `render.styled` tunes it independently of the default look ([cel shading](../../rendering/sdf/handbook/lighting-and-shading.md#cel-shading)). Judge the suited and out-of-suit Moth in motion as well as in stills: lighting thresholds must not crawl during rotation, and outlines must not trail. A rim must not draw through occluders or brighten every dark edge. Bloom and a different material stack remain separate work.
 
 **Exit:** armor, undersuit, face, and equipment lights remain visibly different under neutral, warm, cool, and shadowed conditions. Bright light does not clip away the character's color hierarchy. Any shared shader change has a no-change/default control on existing content.
 

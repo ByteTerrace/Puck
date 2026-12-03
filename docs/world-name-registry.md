@@ -1495,6 +1495,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.faceSources[].routes.key` | State | Key | Read | `WorldFaceRoutes.Key` |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.attach.localOffset` | State | Binding | Binding | `WorldPlacementAttach.LocalOffset` |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.attach.placement` | Placement | Names | Read | `WorldPlacementAttach.Placement` |
+| `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.attach.state` | State | Names | Read | `WorldPlacementAttach.State` |
+| `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.attach.key` | State | Key | Read | `WorldPlacementAttach.Key` |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.contribution.slotCreationId` | Prototype | Names | Read | `WorldPlacementContribution.SlotCreationId` |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.respond[].when[field].field` | Field | Names | Read | `WorldPlacementResponseCondition.FieldCondition.Field` |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.respond[].when[field].value{row}` | State | Names | Read | `WorldLatticeScalar.Row` |
@@ -2131,6 +2133,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.faceSources[].routes.key` | State | Key | Read | `WorldFaceRoutes.Key` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.attach.localOffset` | State | Binding | Binding | `WorldPlacementAttach.LocalOffset` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.attach.placement` | Placement | Names | Read | `WorldPlacementAttach.Placement` |
+| `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.attach.state` | State | Names | Read | `WorldPlacementAttach.State` |
+| `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.attach.key` | State | Key | Read | `WorldPlacementAttach.Key` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.contribution.slotCreationId` | Prototype | Names | Read | `WorldPlacementContribution.SlotCreationId` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.respond[].when[field].field` | Field | Names | Read | `WorldPlacementResponseCondition.FieldCondition.Field` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.respond[].when[field].value{row}` | State | Names | Read | `WorldLatticeScalar.Row` |
@@ -2767,6 +2771,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.faceSources[].routes.key` | State | Key | Read | `WorldFaceRoutes.Key` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.attach.localOffset` | State | Binding | Binding | `WorldPlacementAttach.LocalOffset` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.attach.placement` | Placement | Names | Read | `WorldPlacementAttach.Placement` |
+| `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.attach.state` | State | Names | Read | `WorldPlacementAttach.State` |
+| `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.attach.key` | State | Key | Read | `WorldPlacementAttach.Key` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.contribution.slotCreationId` | Prototype | Names | Read | `WorldPlacementContribution.SlotCreationId` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.respond[].when[field].field` | Field | Names | Read | `WorldPlacementResponseCondition.FieldCondition.Field` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.respond[].when[field].value{row}` | State | Names | Read | `WorldLatticeScalar.Row` |
@@ -3261,6 +3267,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `placements.rows[].faceSources[].routes.key` | State | Key | Read | `WorldFaceRoutes.Key` |
 | `placements.rows[].attach.localOffset` | State | Binding | Binding | `WorldPlacementAttach.LocalOffset` |
 | `placements.rows[].attach.placement` | Placement | Names | Read | `WorldPlacementAttach.Placement` |
+| `placements.rows[].attach.state` | State | Names | Read | `WorldPlacementAttach.State` |
+| `placements.rows[].attach.key` | State | Key | Read | `WorldPlacementAttach.Key` |
 | `placements.rows[].contribution.slotCreationId` | Prototype | Names | Read | `WorldPlacementContribution.SlotCreationId` |
 | `placements.rows[].respond[].when[field].field` | Field | Names | Read | `WorldPlacementResponseCondition.FieldCondition.Field` |
 | `placements.rows[].respond[].when[field].value{row}` | State | Names | Read | `WorldLatticeScalar.Row` |
@@ -3656,7 +3664,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `state.world[].field.material.weathering.turn` | State | Binding | Binding | `PaletteWeatheringDocument.Turn` |
 | `state.world[].field.material.inset.origin` | State | Binding | Binding | `PaletteInsetDocument.Origin` |
 | `state.world[].field.material.inset.rotation` | State | Binding | Binding | `PaletteInsetDocument.Rotation` |
-| `state.world[].field.material.toonSelect.state` | State | Binding | Binding | `PaletteToonSelectDocument.State` |
+| `state.world[].field.material.styleSelect.state` | State | Binding | Binding | `PaletteStyleSelectDocument.State` |
 | `state.world[].field.material.flow.velocity` | State | Binding | Binding | `PaletteFlowDocument.Velocity` |
 | `state.world[].field.material.flow.region.center` | State | Binding | Binding | `PaletteFlowRegionDocument.Center` |
 | `state.world[].field.material.flow.region.velocity` | State | Binding | Binding | `PaletteFlowRegionDocument.Velocity` |
@@ -4148,6 +4156,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].effects[][upsertPlacement].placement.faceSources[].routes.key` | State | Key | Read | `WorldFaceRoutes.Key` |
 | `rules[].effects[][upsertPlacement].placement.attach.localOffset` | State | Binding | Binding | `WorldPlacementAttach.LocalOffset` |
 | `rules[].effects[][upsertPlacement].placement.attach.placement` | Placement | Names | Read | `WorldPlacementAttach.Placement` |
+| `rules[].effects[][upsertPlacement].placement.attach.state` | State | Names | Read | `WorldPlacementAttach.State` |
+| `rules[].effects[][upsertPlacement].placement.attach.key` | State | Key | Read | `WorldPlacementAttach.Key` |
 | `rules[].effects[][upsertPlacement].placement.contribution.slotCreationId` | Prototype | Names | Read | `WorldPlacementContribution.SlotCreationId` |
 | `rules[].effects[][upsertPlacement].placement.respond[].when[field].field` | Field | Names | Read | `WorldPlacementResponseCondition.FieldCondition.Field` |
 | `rules[].effects[][upsertPlacement].placement.respond[].when[field].value{row}` | State | Names | Read | `WorldLatticeScalar.Row` |
@@ -4802,6 +4812,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.options[].effects[][upsertPlacement].placement.faceSources[].routes.key` | State | Key | Read | `WorldFaceRoutes.Key` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.attach.localOffset` | State | Binding | Binding | `WorldPlacementAttach.LocalOffset` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.attach.placement` | Placement | Names | Read | `WorldPlacementAttach.Placement` |
+| `rules[].decision.options[].effects[][upsertPlacement].placement.attach.state` | State | Names | Read | `WorldPlacementAttach.State` |
+| `rules[].decision.options[].effects[][upsertPlacement].placement.attach.key` | State | Key | Read | `WorldPlacementAttach.Key` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.contribution.slotCreationId` | Prototype | Names | Read | `WorldPlacementContribution.SlotCreationId` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.respond[].when[field].field` | Field | Names | Read | `WorldPlacementResponseCondition.FieldCondition.Field` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.respond[].when[field].value{row}` | State | Names | Read | `WorldLatticeScalar.Row` |
@@ -5479,6 +5491,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.faceSources[].routes.key` | State | Key | Read | `WorldFaceRoutes.Key` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.attach.localOffset` | State | Binding | Binding | `WorldPlacementAttach.LocalOffset` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.attach.placement` | Placement | Names | Read | `WorldPlacementAttach.Placement` |
+| `rules[].decision.onNoChoice[][upsertPlacement].placement.attach.state` | State | Names | Read | `WorldPlacementAttach.State` |
+| `rules[].decision.onNoChoice[][upsertPlacement].placement.attach.key` | State | Key | Read | `WorldPlacementAttach.Key` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.contribution.slotCreationId` | Prototype | Names | Read | `WorldPlacementContribution.SlotCreationId` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.respond[].when[field].field` | Field | Names | Read | `WorldPlacementResponseCondition.FieldCondition.Field` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.respond[].when[field].value{row}` | State | Names | Read | `WorldLatticeScalar.Row` |
@@ -6098,6 +6112,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `interactions.interactions[].effects[][upsertPlacement].placement.faceSources[].routes.key` | State | Key | Read | `WorldFaceRoutes.Key` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.attach.localOffset` | State | Binding | Binding | `WorldPlacementAttach.LocalOffset` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.attach.placement` | Placement | Names | Read | `WorldPlacementAttach.Placement` |
+| `interactions.interactions[].effects[][upsertPlacement].placement.attach.state` | State | Names | Read | `WorldPlacementAttach.State` |
+| `interactions.interactions[].effects[][upsertPlacement].placement.attach.key` | State | Key | Read | `WorldPlacementAttach.Key` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.contribution.slotCreationId` | Prototype | Names | Read | `WorldPlacementContribution.SlotCreationId` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.respond[].when[field].field` | Field | Names | Read | `WorldPlacementResponseCondition.FieldCondition.Field` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.respond[].when[field].value{row}` | State | Names | Read | `WorldLatticeScalar.Row` |
@@ -6690,6 +6706,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `seatDefaults.avatars[].registers` | `WorldAvatarExport.Registers` | a per-body slot name |
 | `seatDefaults.admit.restyle` | `WorldAvatarAdmission.Restyle` | a look row name |
 | `seatDefaults.admit.substitute` | `WorldAvatarAdmission.Substitute` | an avatar name |
+| `seatDefaults.consoleToggle` | `WorldPlayerDefaults.ConsoleToggle` | a console toggle input source |
+| `seatDefaults.controllerColors` | `WorldPlayerDefaults.ControllerColors` | controller indicator color literals |
 | `channels[].name` | `WorldChannel.Name` | an input channel name |
 | `channels[].relative.unit` | `WorldRelativeChannel.Unit` | a relative channel unit |
 | `inputModes.global` | `WorldInputModes.Global` | logical input channels |
@@ -7062,6 +7080,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onPress.effects[][upsertHudPanel].panel.elements[].voice.patchId` | `WorldVoiceProfile.PatchId` | a synth patch id |
 | `kits.rows[].actions{*}.onPress.effects[][upsertHudPanel].panel.elements[].voice.sampleSet` | `WorldVoiceProfile.SampleSet` | a sample set id |
 | `kits.rows[].actions{*}.onPress.effects[][upsertHudPanel].panel.elements[].voice.hash` | `WorldVoiceProfile.Hash` | a content hash |
+| `kits.rows[].actions{*}.onPress.effects[][upsertHudPanel].panel.elements[].voice.sounds[].characters` | `WorldSpeechSound.Characters` | Unicode characters in this speech group |
 | `kits.rows[].actions{*}.onPress.effects[][upsertHudPanel].panel.elements[].plotReferenceBinding` | `WorldHudElement.PlotReferenceBinding` | a presentation reading's source name, in the readings vocabulary |
 | `kits.rows[].actions{*}.onPress.effects[][removeHudPanel].id` | `WorldEffect.RemoveHudPanel.Id` | a HUD panel id |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.distribution.fill.name` | `WorldSequence.Name` | a sequence name |
@@ -7524,6 +7543,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onRelease.effects[][upsertHudPanel].panel.elements[].voice.patchId` | `WorldVoiceProfile.PatchId` | a synth patch id |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertHudPanel].panel.elements[].voice.sampleSet` | `WorldVoiceProfile.SampleSet` | a sample set id |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertHudPanel].panel.elements[].voice.hash` | `WorldVoiceProfile.Hash` | a content hash |
+| `kits.rows[].actions{*}.onRelease.effects[][upsertHudPanel].panel.elements[].voice.sounds[].characters` | `WorldSpeechSound.Characters` | Unicode characters in this speech group |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertHudPanel].panel.elements[].plotReferenceBinding` | `WorldHudElement.PlotReferenceBinding` | a presentation reading's source name, in the readings vocabulary |
 | `kits.rows[].actions{*}.onRelease.effects[][removeHudPanel].id` | `WorldEffect.RemoveHudPanel.Id` | a HUD panel id |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.distribution.fill.name` | `WorldSequence.Name` | a sequence name |
@@ -7986,6 +8006,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onFact[].effects[][upsertHudPanel].panel.elements[].voice.patchId` | `WorldVoiceProfile.PatchId` | a synth patch id |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertHudPanel].panel.elements[].voice.sampleSet` | `WorldVoiceProfile.SampleSet` | a sample set id |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertHudPanel].panel.elements[].voice.hash` | `WorldVoiceProfile.Hash` | a content hash |
+| `kits.rows[].actions{*}.onFact[].effects[][upsertHudPanel].panel.elements[].voice.sounds[].characters` | `WorldSpeechSound.Characters` | Unicode characters in this speech group |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertHudPanel].panel.elements[].plotReferenceBinding` | `WorldHudElement.PlotReferenceBinding` | a presentation reading's source name, in the readings vocabulary |
 | `kits.rows[].actions{*}.onFact[].effects[][removeHudPanel].id` | `WorldEffect.RemoveHudPanel.Id` | a HUD panel id |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.distribution.fill.name` | `WorldSequence.Name` | a sequence name |
@@ -8525,6 +8546,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `hud.panels[].elements[].voice.patchId` | `WorldVoiceProfile.PatchId` | a synth patch id |
 | `hud.panels[].elements[].voice.sampleSet` | `WorldVoiceProfile.SampleSet` | a sample set id |
 | `hud.panels[].elements[].voice.hash` | `WorldVoiceProfile.Hash` | a content hash |
+| `hud.panels[].elements[].voice.sounds[].characters` | `WorldSpeechSound.Characters` | Unicode characters in this speech group |
 | `hud.panels[].elements[].plotReferenceBinding` | `WorldHudElement.PlotReferenceBinding` | a presentation reading's source name, in the readings vocabulary |
 | `icons.rows[].name` | `WorldIconRow.Name` | an icon name |
 | `icons.rows[].glyph.font` | `WorldIconGlyphRef.Font` | a font name |
@@ -8611,6 +8633,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `state.pools[].initial[].values[].field` | `StatePoolValue.Field` | a field local to its record |
 | `state.pairPools[].snapshot.live[].values[].field` | `StatePoolValue.Field` | a field local to its record |
 | `state.pairPools[].initial[].values[].field` | `StatePoolValue.Field` | a field local to its record |
+| `theme.styles.toast.okLabel` | `WorldThemeToastStyle.OkLabel` | a toast success badge |
+| `theme.styles.toast.errorLabel` | `WorldThemeToastStyle.ErrorLabel` | a toast error badge |
 | `markers[].id` | `WorldMarkerRow.Id` | a marker id |
 | `markers[].icon` | `WorldMarkerRow.Icon` | an icon name |
 | `haptics[].id` | `WorldHapticRow.Id` | a haptic row id |
@@ -8802,6 +8826,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].effects[][upsertHudPanel].panel.elements[].voice.patchId` | `WorldVoiceProfile.PatchId` | a synth patch id |
 | `rules[].effects[][upsertHudPanel].panel.elements[].voice.sampleSet` | `WorldVoiceProfile.SampleSet` | a sample set id |
 | `rules[].effects[][upsertHudPanel].panel.elements[].voice.hash` | `WorldVoiceProfile.Hash` | a content hash |
+| `rules[].effects[][upsertHudPanel].panel.elements[].voice.sounds[].characters` | `WorldSpeechSound.Characters` | Unicode characters in this speech group |
 | `rules[].effects[][upsertHudPanel].panel.elements[].plotReferenceBinding` | `WorldHudElement.PlotReferenceBinding` | a presentation reading's source name, in the readings vocabulary |
 | `rules[].effects[][removeHudPanel].id` | `WorldEffect.RemoveHudPanel.Id` | a HUD panel id |
 | `rules[].effects[][upsertPlacement].placement.distribution.fill.name` | `WorldSequence.Name` | a sequence name |
@@ -9281,6 +9306,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.options[].effects[][upsertHudPanel].panel.elements[].voice.patchId` | `WorldVoiceProfile.PatchId` | a synth patch id |
 | `rules[].decision.options[].effects[][upsertHudPanel].panel.elements[].voice.sampleSet` | `WorldVoiceProfile.SampleSet` | a sample set id |
 | `rules[].decision.options[].effects[][upsertHudPanel].panel.elements[].voice.hash` | `WorldVoiceProfile.Hash` | a content hash |
+| `rules[].decision.options[].effects[][upsertHudPanel].panel.elements[].voice.sounds[].characters` | `WorldSpeechSound.Characters` | Unicode characters in this speech group |
 | `rules[].decision.options[].effects[][upsertHudPanel].panel.elements[].plotReferenceBinding` | `WorldHudElement.PlotReferenceBinding` | a presentation reading's source name, in the readings vocabulary |
 | `rules[].decision.options[].effects[][removeHudPanel].id` | `WorldEffect.RemoveHudPanel.Id` | a HUD panel id |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.distribution.fill.name` | `WorldSequence.Name` | a sequence name |
@@ -9778,6 +9804,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.onNoChoice[][upsertHudPanel].panel.elements[].voice.patchId` | `WorldVoiceProfile.PatchId` | a synth patch id |
 | `rules[].decision.onNoChoice[][upsertHudPanel].panel.elements[].voice.sampleSet` | `WorldVoiceProfile.SampleSet` | a sample set id |
 | `rules[].decision.onNoChoice[][upsertHudPanel].panel.elements[].voice.hash` | `WorldVoiceProfile.Hash` | a content hash |
+| `rules[].decision.onNoChoice[][upsertHudPanel].panel.elements[].voice.sounds[].characters` | `WorldSpeechSound.Characters` | Unicode characters in this speech group |
 | `rules[].decision.onNoChoice[][upsertHudPanel].panel.elements[].plotReferenceBinding` | `WorldHudElement.PlotReferenceBinding` | a presentation reading's source name, in the readings vocabulary |
 | `rules[].decision.onNoChoice[][removeHudPanel].id` | `WorldEffect.RemoveHudPanel.Id` | a HUD panel id |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.distribution.fill.name` | `WorldSequence.Name` | a sequence name |
@@ -10050,6 +10077,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `identity.voice.patchId` | `WorldVoiceProfile.PatchId` | a synth patch id |
 | `identity.voice.sampleSet` | `WorldVoiceProfile.SampleSet` | a sample set id |
 | `identity.voice.hash` | `WorldVoiceProfile.Hash` | a content hash |
+| `identity.voice.sounds[].characters` | `WorldSpeechSound.Characters` | Unicode characters in this speech group |
 | `identity.facts.state` | `WorldIdentityFacts.State` | an identity-lane row name |
 | `identity.avatar` | `WorldIdentityDefinition.Avatar` | an avatar module's content key |
 | `identity.homeScoped` | `WorldIdentityDefinition.HomeScoped` | a fact key or pool name on the identity's own document |
@@ -10249,6 +10277,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `interactions.interactions[].effects[][upsertHudPanel].panel.elements[].voice.patchId` | `WorldVoiceProfile.PatchId` | a synth patch id |
 | `interactions.interactions[].effects[][upsertHudPanel].panel.elements[].voice.sampleSet` | `WorldVoiceProfile.SampleSet` | a sample set id |
 | `interactions.interactions[].effects[][upsertHudPanel].panel.elements[].voice.hash` | `WorldVoiceProfile.Hash` | a content hash |
+| `interactions.interactions[].effects[][upsertHudPanel].panel.elements[].voice.sounds[].characters` | `WorldSpeechSound.Characters` | Unicode characters in this speech group |
 | `interactions.interactions[].effects[][upsertHudPanel].panel.elements[].plotReferenceBinding` | `WorldHudElement.PlotReferenceBinding` | a presentation reading's source name, in the readings vocabulary |
 | `interactions.interactions[].effects[][removeHudPanel].id` | `WorldEffect.RemoveHudPanel.Id` | a HUD panel id |
 | `interactions.interactions[].effects[][upsertPlacement].placement.distribution.fill.name` | `WorldSequence.Name` | a sequence name |

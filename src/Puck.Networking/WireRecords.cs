@@ -394,6 +394,36 @@ public static class WireRecordSupport {
         T.Write(writer: writer, value: in value);
         return writer.ToArray();
     }
+    [ThreadStatic] private static WireWriter? MeasureScratch;
+    /// <summary>Returns the exact bytes a hand-written leaf writer writes for a value, by writing it into a reused
+    /// scratch writer: the sizer of a leaf whose layout has no closed form (a nested codec with its own tables). It
+    /// costs one extra write of the value, so a leaf whose size has a closed form computes it instead.</summary>
+    /// <typeparam name="T">The value type.</typeparam>
+    /// <param name="value">The value.</param>
+    /// <param name="write">The leaf writer.</param>
+    /// <returns>The byte count.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="write"/> is <see langword="null"/>.</exception>
+    public static int MeasuredSize<T>(T value, Action<WireWriter, T> write) {
+        ArgumentNullException.ThrowIfNull(argument: write);
+
+        // A writer that itself measures a nested leaf takes a fresh scratch, so the outer measurement is not reset.
+        var scratch = (MeasureScratch ?? new WireWriter());
+
+        MeasureScratch = null;
+        var measured = 0;
+
+        try {
+            scratch.Reset();
+            write(arg1: scratch, arg2: value);
+            measured = scratch.Length;
+            return measured;
+        } finally {
+            scratch.Reset();
+            // A scratch grown past a small leaf is dropped rather than held by the thread.
+            MeasureScratch = ((measured <= MaxRetainedMeasureBytes) ? scratch : null);
+        }
+    }
+    private const int MaxRetainedMeasureBytes = (64 * 1024);
     /// <summary>Returns the bytes a UTF-8 string takes behind its 16-bit length.</summary>
     /// <param name="value">The string; <see langword="null"/> takes what an empty string takes.</param>
     /// <returns>The byte count.</returns>

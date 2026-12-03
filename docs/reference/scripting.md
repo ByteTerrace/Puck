@@ -49,7 +49,7 @@ native-runtime-bearing NuGet dependency; the verified path is framework-dependen
 **This reference is the single home of the addon ABI contract.** The guest-side workspace
 ([`wasm/README.md`](../../wasm/README.md)) covers authoring a module in Rust and links here for the
 wire; it does not restate any of the tables below. A guest can also be written by hand as WebAssembly text against
-these tables: the debug world's three addons ([worlds/debug/addons.md](../../worlds/debug/addons.md)) are, and need no
+these tables: the prior-art debug world's addons ([experimental/debug-world/addons.md](../../experimental/debug-world/addons.md)) are, and need no
 toolchain beyond the engine.
 
 ## Key features

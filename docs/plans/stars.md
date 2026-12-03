@@ -10,7 +10,7 @@ This page records what was settled, what is built in the debug world, and
 what is left. The mechanisms it rests on are
 [influence between worlds](../decisions/worlds-and-federation.md#influence-between-worlds-is-a-delayed-value-and-a-tide)
 and [reading and acting across worlds](../decisions/worlds-and-federation.md#reading-and-acting-across-worlds).
-[sun.md](../../worlds/debug/sun.md) says how to visit the star.
+[sun.md](../../experimental/debug-world/sun.md) says how the prior-art debug world visited the star.
 
 ## What was settled
 

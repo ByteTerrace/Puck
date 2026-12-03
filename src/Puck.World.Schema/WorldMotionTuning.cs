@@ -298,6 +298,7 @@ public static class WorldMotionTuningFactory {
             // share one), slotted by the same predicate flattener the action lanes use — extended here to resolve a
             // `held` predicate's channel against the world's own table.
             var gate = BodyActionSpecFactory.CompileGate(
+                owner: $"motion shaping row {index}",
                 predicate: row.When,
                 recencyFacts: recencyFacts,
                 recencyWindows: recencyWindows,
@@ -400,6 +401,7 @@ public static class WorldMotionTuningFactory {
 
         for (var index = 0; (index < holdGates.Length); index++) {
             holdGates[index] = BodyActionSpecFactory.CompileGate(
+                owner: $"motion hold row {index}",
                 channels: channels,
                 predicate: tuning.Holds![index]?.When,
                 recencyFacts: recencyFacts,
@@ -407,6 +409,7 @@ public static class WorldMotionTuningFactory {
                 stateSlots: stateSlots
             );
             holdRestoreGates[index] = BodyActionSpecFactory.CompileGate(
+                owner: $"motion hold row {index} restore",
                 channels: channels,
                 predicate: tuning.Holds[index]?.Restore?.When,
                 recencyFacts: recencyFacts,

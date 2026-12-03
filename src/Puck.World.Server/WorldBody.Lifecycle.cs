@@ -271,16 +271,26 @@ public sealed partial class WorldBody {
     /// <paramref name="intent"/>, overriding the held keys (or, on a population entry, its producer), for
     /// <paramref name="seconds"/> of advance time. All six channels are clamped to <c>[-1, 1]</c> — the planar three
     /// three leave the 6DOF three at their zero default, and <c>body.fly</c>'s full six carry all of them.
-    /// A non-positive duration is ignored.</summary>
+    /// A non-positive duration queues nothing.</summary>
     /// <param name="intent">The intent the segment holds while live.</param>
     /// <param name="seconds">How long (advance seconds) the segment drives before it expires.</param>
-    public void EnqueueRun(PlayerIntent intent, float seconds) => EnqueueRun(intent, seconds, Principal.World);
+    /// <returns><see langword="false"/> when the tape already holds <see cref="MaxTapeSegments"/> segments and the
+    /// segment is refused; the caller reports the refusal.</returns>
+    public bool EnqueueRun(PlayerIntent intent, float seconds) => EnqueueRun(intent, seconds, Principal.World);
     /// <summary>Queues a scripted segment under the actor who authorized it.</summary>
-    public void EnqueueRun(PlayerIntent intent, float seconds, Principal actor) {
+    /// <param name="intent">The intent the segment holds while live.</param>
+    /// <param name="seconds">How long (advance seconds) the segment drives before it expires.</param>
+    /// <param name="actor">The principal that queued the segment.</param>
+    /// <returns><see langword="false"/> when the tape already holds <see cref="MaxTapeSegments"/> segments and the
+    /// segment is refused; the caller reports the refusal.</returns>
+    public bool EnqueueRun(PlayerIntent intent, float seconds, Principal actor) {
         var duration = FixedQ4816.FromDouble(value: seconds);
 
-        if ((duration <= FixedQ4816.Zero) || (m_tapeCount >= MaxTapeSegments)) {
-            return;
+        if (duration <= FixedQ4816.Zero) {
+            return true;
+        }
+        if (m_tapeCount >= MaxTapeSegments) {
+            return false;
         }
 
         // Grow the ring (doubling) before writing when it is full; steady-state this branch never fires, so the enqueue
@@ -297,6 +307,7 @@ public sealed partial class WorldBody {
             Actor = actor,
         };
         m_tapeCount++;
+        return true;
     }
     /// <summary>Reads this tick's continuity hint without consuming it — the non-consuming counterpart to
     /// <see cref="TakeContinuity"/> for a primer snapshot built for a newly attached sink

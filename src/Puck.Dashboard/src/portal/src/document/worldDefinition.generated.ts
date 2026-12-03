@@ -2845,13 +2845,13 @@ export type PaletteEntryDocument = {
    */
   glass?: PaletteGlassDocument | null;
   /**
-   * The slot's own cel style (ToonStyleDocument, on unless it says enabled: false, which keeps the slot continuous); null shades the slot with the world's default style (render.toon).
+   * The slot's own shade style (ShadeStyleDocument, on unless it says enabled: false, which keeps the slot continuous); null shades the slot with the world's default style (render.styled).
    */
-  toon?: ToonStyleDocument | null;
+  styled?: ShadeStyleDocument | null;
   /**
-   * The slot's styles chosen live by a state cell (PaletteToonSelectDocument), whose case replaces Toon while the cell names one; null keeps Toon.
+   * The slot's styles chosen live by a state cell (PaletteStyleSelectDocument), whose case replaces Styled while the cell names one; null keeps Styled.
    */
-  toonSelect?: PaletteToonSelectDocument | null;
+  styleSelect?: PaletteStyleSelectDocument | null;
   /**
    * The slot's flow layer (PaletteFlowDocument): shading that moves along an authored flow over still geometry; null moves nothing.
    */
@@ -2940,13 +2940,13 @@ export type PaletteEntryDocumentVariant2 = {
    */
   glass?: PaletteGlassDocument | null;
   /**
-   * The slot's own cel style (ToonStyleDocument, on unless it says enabled: false, which keeps the slot continuous); null shades the slot with the world's default style (render.toon).
+   * The slot's own shade style (ShadeStyleDocument, on unless it says enabled: false, which keeps the slot continuous); null shades the slot with the world's default style (render.styled).
    */
-  toon?: ToonStyleDocument | null;
+  styled?: ShadeStyleDocument | null;
   /**
-   * The slot's styles chosen live by a state cell (PaletteToonSelectDocument), whose case replaces Toon while the cell names one; null keeps Toon.
+   * The slot's styles chosen live by a state cell (PaletteStyleSelectDocument), whose case replaces Styled while the cell names one; null keeps Styled.
    */
-  toonSelect?: PaletteToonSelectDocumentVariant2 | null;
+  styleSelect?: PaletteStyleSelectDocumentVariant2 | null;
   /**
    * The slot's flow layer (PaletteFlowDocument): shading that moves along an authored flow over still geometry; null moves nothing.
    */
@@ -3363,6 +3363,39 @@ export type PaletteRevealDocument = {
   surface: PaletteSurfaceDocumentNonNullable;
 };
 
+export type PaletteStyleCaseDocument = {
+  /**
+   * The case's style (ShadeStyleDocument), or null for none.
+   */
+  styled?: ShadeStyleDocument | null;
+  /**
+   * The case's program, or null for none.
+   */
+  shade?: ShadeReference;
+};
+
+export type PaletteStyleSelectDocument = {
+  /**
+   * The state.<row>[.<key>] binding naming the cell.
+   */
+  state: string;
+  /**
+   * Gets the looks, the first for the value zero (PaletteStyleCaseDocument). The list is owned.
+   */
+  cases: (PaletteStyleCaseDocument | null)[];
+};
+
+export type PaletteStyleSelectDocumentVariant2 = {
+  /**
+   * The state.<row>[.<key>] binding naming the cell.
+   */
+  state: string;
+  /**
+   * Gets the looks, the first for the value zero (PaletteStyleCaseDocument). The list is owned.
+   */
+  cases: PaletteStyleCaseDocument[];
+};
+
 /**
  * An authored surface tint and reflectance.
  */
@@ -3379,39 +3412,6 @@ export type PaletteSurfaceDocumentNonNullable = {
   color: string;
   roughness: number;
   metal: number;
-};
-
-export type PaletteToonCaseDocument = {
-  /**
-   * The case's style (ToonStyleDocument), or null for none.
-   */
-  toon?: ToonStyleDocument | null;
-  /**
-   * The case's program, or null for none.
-   */
-  shade?: ShadeReference;
-};
-
-export type PaletteToonSelectDocument = {
-  /**
-   * The state.<row>[.<key>] binding naming the cell.
-   */
-  state: string;
-  /**
-   * Gets the looks, the first for the value zero (PaletteToonCaseDocument). The list is owned.
-   */
-  cases: (PaletteToonCaseDocument | null)[];
-};
-
-export type PaletteToonSelectDocumentVariant2 = {
-  /**
-   * The state.<row>[.<key>] binding naming the cell.
-   */
-  state: string;
-  /**
-   * Gets the looks, the first for the value zero (PaletteToonCaseDocument). The list is owned.
-   */
-  cases: PaletteToonCaseDocument[];
 };
 
 export type PaletteWeatheringDocument = {
@@ -4264,6 +4264,16 @@ export type SeatActivationPolicy = "Eager" | "OnDemand";
  * A shade program a document uses (a palette row's, a look case's or the world's default): the program's identity, and the program once the document's table has supplied it. The identity is computed from the program's canonical bytes (KeyOf), never authored, so every use of one program names one row of the world's shades table and a program used by many creations is held, written and compiled once.
  */
 export type ShadeReference = string | SdfShadeDefinition;
+
+/**
+ * A style mark on the wire (SdfShadeStyle): the world's default (render.styled) and a palette row's own (Styled) are this one shape. A style marks its material styled and carries no look: the banding and the ink are the material's shade program (the standard's celMaterial writes both), and the live world.styled off shades every styled material continuously and uninked. Presentation only; no field enters simulation state or the bake.
+ */
+export type ShadeStyleDocument = {
+  /**
+   * Whether the style is on; absent is on. False on a palette row keeps that material unstyled whatever the world's default is; false on render.styled leaves the world's default off.
+   */
+  enabled?: boolean | null;
+};
 
 /**
  * The engine-wide shadow tier: whether the shadow cascades render, and at what resolution. Each step down halves every cascade's texels along each side, a quarter of its memory and fill, so its shadows soften and lose their finest contacts over the same reach.
@@ -6189,16 +6199,6 @@ export type TextRunDocument = {
 export type TilingFamily = "Triangular" | "Kagome" | "TruncatedSquare" | "Rhombitrihexagonal" | "TruncatedHexagonal" | "ElongatedTriangular" | "TruncatedTrihexagonal" | "Penrose";
 
 /**
- * A style mark on the wire (SdfToon): the world's default (render.toon) and a palette row's own (Toon) are this one shape. A style marks its material styled and carries no look: the banding and the ink are the material's shade program (the standard's celMaterial writes both), and the live world.toon off shades every styled material continuously and uninked. Presentation only; no field enters simulation state or the bake.
- */
-export type ToonStyleDocument = {
-  /**
-   * Whether the style is on; absent is on. False on a palette row keeps that material unstyled whatever the world's default is; false on render.toon leaves the world's default off.
-   */
-  enabled?: boolean | null;
-};
-
-/**
  * One authored direction of a discrete LatticeTopology: the (X, Y, Z) cell step a neighbour walk, ray, or leaper offset takes, and the case-sensitive token a rule or $board:/$match: channel names it by. X/Y are the topology's own planar axes (a Grid's column/row, a Hex's q/r); Z is a Box's layer step and must be zero on every other kind.
  */
 export type TopologyDirection = {
@@ -6599,7 +6599,7 @@ export type WorldArrivals = {
    */
   withoutSpawns?: WorldArrivalAnchors;
   /**
-   * The body indices a visitor takes, in the order it takes them, each a distinct peer body within the capacity, at least bodies.networkPlayers of them; they are held for visitors alone, so no census stand-in, inhabitant, companion or autonomous traveler takes one. A world that keys a pool by the bodies its players hold (a torch or a handheld each) names them, so every visitor holds a body the pool serves. Absent, a visitor takes the lowest free peer body and no body is held for visitors.
+   * The body indices a visitor takes, in the order it takes them, each a distinct peer body within the capacity, at least bodies.networkPlayers of them; they are held for visitors alone, so no census stand-in, inhabitant, companion or autonomous traveler takes one. A world that keys a pool by the bodies its players hold (a torch or a handheld each) names them, so every visitor holds a body the pool serves. Absent, a visitor takes the lowest free peer body and no body is held for visitors. Which body a visitor takes never moves where it arrives.
    */
   bodies?: number[] | null;
 };
@@ -8202,6 +8202,8 @@ export type WorldDeviceProfile = {
    */
   rules?: RuleCostCalibration | null;
 };
+
+export type WorldDeviceSeating = "Explicit" | "SharedFirstSeat" | "SeparateGamepads";
 
 export type WorldDisclosureTier = "Frames" | "Presentation" | "Replica";
 
@@ -11972,7 +11974,7 @@ export type WorldPlacement = {
  */
 export type WorldPlacementAttach = {
   /**
-   * The 0-based population entity index the placement rides — the same indexing Entity and the console's body:<n> grant subject use, not the 1-based player.* seat number (body:1 is "player 2"). Validated within 0..the world's authored population capacity; the target need not be active at author time (see remarks — an inactive body at runtime makes the row contribute nothing, it does not refuse). Absent when Placement names the carrier; a row authors exactly one of the two.
+   * The 0-based population entity index the placement rides — the same indexing Entity and the console's body:<n> grant subject use, not the 1-based player.* seat number (body:1 is "player 2"). Validated within 0..the world's authored population capacity; the target need not be active at author time (see remarks — an inactive body at runtime makes the row contribute nothing, it does not refuse). Absent when Placement names the carrier; a row authors exactly one of the three carrier spellings.
    */
   bodyIndex: number | null;
   /**
@@ -11987,6 +11989,14 @@ export type WorldPlacementAttach = {
    * The inhabited placement whose body the row rides, named by its Id: the lowest active entity that placement's inhabit facet spawned. The population assigns a body its index when it admits it, so a module that names its carrier this way rides it in whatever world composes the module and in whatever order. While no body inhabits the placement the row contributes nothing.
    */
   placement?: string | null;
+  /**
+   * The declared Int state.world row whose cell names the body the row rides: the cell holds a 0-based entity index, read as a rule's cell:<row>:<key> body reference reads one (BodyOfCell), so the row rides whichever body a rule writes there, follows it while the cell holds it, and contributes nothing once the cell clears (a negative number, or no cell). A pool of carried things (a stall's handhelds, a rack of torches) is one row per thing, each naming its holder's cell, so what the world stands follows the things it stocks rather than the bodies that could hold them.
+   */
+  state?: string | null;
+  /**
+   * The cell inside State, or null for its slot cell: present exactly when the row is keyed.
+   */
+  key?: string | null;
 };
 
 /**
@@ -12748,6 +12758,11 @@ export type WorldPlayerDefaults = {
   identityTemplate?: string | null;
   avatars?: (WorldAvatarExport | null)[] | null;
   admit?: WorldAvatarAdmission | null;
+  deviceSeating?: WorldDeviceSeating;
+  leftStick?: WorldStickResponse | null;
+  rightStick?: WorldStickResponse | null;
+  consoleToggle?: string | null;
+  controllerColors?: (string | null)[] | null;
 };
 
 /**
@@ -13554,9 +13569,9 @@ export type WorldRenderDefaults = {
    */
   exposure?: WorldRenderExposure | null;
   /**
-   * The world's default cel style (ToonStyleDocument), which every material that authors no style of its own takes: its ink, and the styled mark the live world.toon off suppresses with the Shade default it inks. On unless it says enabled: false; absent is off.
+   * The world's default shade style (ShadeStyleDocument), which every material that authors no style of its own takes: its ink, and the styled mark the live world.styled off suppresses with the Shade default it inks. On unless it says enabled: false; absent is off.
    */
-  toon?: ToonStyleDocument | null;
+  styled?: ShadeStyleDocument | null;
   /**
    * Optional camera scatter. Absent is off.
    */
@@ -16979,6 +16994,20 @@ export type WorldSpeakerSourceTune = {
   tuneId: string;
 };
 
+/**
+ * Pronunciation or pause for a group of Unicode scalars. An omitted group supplies the voiced fallback.
+ */
+export type WorldSpeechSound = {
+  characters?: string | null;
+  slots?: number;
+  rest?: boolean;
+  firstHz?: number;
+  secondHz?: number;
+  onsetHz?: number;
+};
+
+export type WorldSpeechSoundList = (WorldSpeechSound | null)[];
+
 export type WorldSpeed = {
   /**
    * Locomotion speed in world units per second — the profileless fallback a stand-in advances on (a seated player reads its live profile's speed instead, so identity.motion stays real-time).
@@ -17303,6 +17332,15 @@ export type WorldStateSection = {
    * Gets the bounded pools of endpoint pairs.
    */
   pairPools?: (StatePairPool | null)[] | null;
+};
+
+/**
+ * Shapes a calibrated stick in physical input routing before it reaches a binding.
+ */
+export type WorldStickResponse = {
+  deadzone?: number;
+  exponent?: number;
+  axial?: boolean;
 };
 
 export type WorldStorageDefaults = {
@@ -17683,6 +17721,18 @@ export type WorldThemeToastStyle = {
    * The status rail's width, px.
    */
   railWidth: number;
+  /**
+   * The visible lifetime in milliseconds. Zero disables toasts.
+   */
+  holdMs?: number;
+  /**
+   * The success badge, or omitted for no badge.
+   */
+  okLabel?: string | null;
+  /**
+   * The error badge, or omitted for no badge.
+   */
+  errorLabel?: string | null;
 };
 
 export type WorldThemeType = {
@@ -18104,6 +18154,10 @@ export type WorldVoiceProfile = {
    * Optional SHA-256 content pin of the canonical SampleSet manifest so a delivered world with no document directory resolves its voice samples through Resolver.
    */
   hash?: string | null;
+  /**
+   * The optional pronunciation and pause groups.
+   */
+  sounds?: WorldSpeechSoundList | null;
 };
 
 /**

@@ -174,8 +174,8 @@ declared `patches` row referencing a `puck.synthesizer-patch.v1` document:
 ```
 
 The patch owns oscillator, pitch, envelope, sweep and vibrato. The voice's
-`pitchThousandths` scales that pitch; `formantThousandths` shifts vowel
-resonances; `paceThousandths` scales speed. Each scale is 250..4000, with
+`pitchThousandths` scales that pitch; `formantThousandths` scales authored
+formant frequencies; `paceThousandths` scales speed. Each scale is 250..4000, with
 1000 neutral. `cadenceTicks` is 1..240 ticks at the audio clock's 240 Hz,
 independent of the world's simulation rate. One character's interval is
 `cadenceTicks * 200 * 1000 / paceThousandths` audio frames, using integer
@@ -184,36 +184,26 @@ division at 48 kHz.
 `WorldHudSpeechFeed` observes the visible panels. A visible arrival, resolved
 text change or voice change speaks once; a hidden, removed or empty element
 stops. Literal `text`, `binding` and `template` resolve through the same HUD
-binding resolver and template grammar the screen uses. The debug guide's note
-and the nearby map sign use this hook in `worlds/debug/guide.puck`, behind
-the existing `addonHud` toggle. The sign reads the same directions the map
-board embosses, in its own sampled voice.
+binding resolver and template grammar the screen uses.
 
-`TextSpeechSource` pulls the existing `VoiceSynth` at exact character
-boundaries. Each Unicode scalar has an interval: vowels select two band-pass
-formants (Y uses I); consonants add a short seeded noise onset to a neutral
-vowel. Digits use that neutral syllable. Spaces and other non-alphanumeric
-characters rest; comma/semicolon/colon rest for two intervals, sentence
-punctuation and newline for three. A syllable releases within three quarters
-of its interval, leaving a quiet tail even between adjacent letters. Noise
-seeds derive from the text and character ordinal. No wall clock, frame delta
-or utterance history enters the schedule or samples. The director binds the
-source into its existing mixer as listener-placed speech, with four concurrent
-utterances; a fifth replaces the oldest slot. `voice.state` adds `textStarted`
+Each Unicode scalar has an interval. A voice's `sounds` can name
+case-insensitive `characters`, a duration in `slots`, and `rest: true`.
+Synthesized groups can name `firstHz`, `secondHz` and `onsetHz` for band-pass
+formants and a brief high-pass noise onset. A row with omitted `characters`
+is the fallback for unlisted letters and digits. With no authored formants,
+synthesized syllables use the patch's filter. Unlisted non-alphanumeric
+characters rest for one interval. The standard's `speech.puck` exports
+`speechSounds`, a five-vowel preset with punctuation rests.
+
+A syllable releases within three quarters of its interval. The text and
+character ordinal seed the noise. The mixer places speech at the listener and
+keeps four concurrent utterances, replacing the oldest when a fifth starts. `voice.state` adds `textStarted`
 and `textSources` to its read-back.
 
 The operator verb `audio.render <panelId> <elementId> <output.wav>` exports a fresh utterance
 through the same source as 48 kHz stereo s16 PCM, without a device. It resolves
 the live text but ignores panel visibility, so a headless World can render a
-hidden guide or sign. It exports the voice before the mixer's master gain and
-spatialization. For example, in a debug World:
-
-```text
-body.pose spawn:shape-sphere 0
-world.wait 4
-audio.render guide note speech-guide.wav
-audio.render gallery-sign directions speech-sign.wav
-```
+hidden guide or sign. It exports the voice before the mixer's master gain and spatialization.
 
 Two exports of unchanged text and voice are byte-identical. The Windows
 `WorldAudioRenderService` remains the device governor; offline export drives
@@ -232,19 +222,22 @@ voice { sampleSet: "voices/gallery.sample-set.json", cadenceTicks: 18,
 ```
 
 The set is a JSON asset resolved beside the document authoring the voice;
-its six WAV paths resolve beside the set itself:
+each WAV path resolves beside the set itself:
 
 ```json
-{ "name": "gallery-syllables", "a": "gallery/a.wav", "e": "gallery/e.wav",
-  "i": "gallery/i.wav", "o": "gallery/o.wav", "u": "gallery/u.wav",
-  "consonant": "gallery/b.wav", "playbackRateThousandths": 1500 }
+{ "name": "gallery-syllables", "syllables": [
+    { "characters": "あ", "source": "gallery/a.wav" },
+    { "characters": "い", "source": "gallery/i.wav" },
+    { "source": "gallery/other.wav" }
+  ], "playbackRateThousandths": 1500 }
 ```
 
 WAV assets must be nonempty signed 16-bit PCM at 48 kHz, mono or stereo,
 and at most one second each. Stereo is averaged to mono. Loading refuses
-missing files, unsupported formats and malformed chunks by name. The bank
-requires all six classes; Y uses I, and other letters and digits use the
-consonant class, matching synthesis. Non-alphanumeric characters stay silent.
+missing files, unsupported formats and malformed chunks by name. Group
+characters must be unique across the bank. One clip may omit `characters` to
+serve unlisted letters and digits. Unmatched characters are silent. A voice
+can still author `sounds` rows for pauses.
 
 `playbackRateThousandths` defaults to 1500 (1.5 times recorded speed), in
 250..4000. Playback rate multiplies the speaker's `pitchThousandths`; integer

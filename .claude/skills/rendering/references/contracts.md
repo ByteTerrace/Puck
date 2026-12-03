@@ -1299,11 +1299,11 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   kernel bands. Its specular disc scales and softens with coat-adjusted
   roughness, `softness` and per-pixel normal turn, and fades in cavities and
   contour-thin bevels so matte materials and soft fillets take no false band.
-  A palette row's `toon` (`SdfMaterial.Toon`, material row 22) is
+  A palette row's `styled` (`SdfMaterial.Styled`, material row 22) is
   the styled mark the engine keeps beside it, and nothing else.
-  Every other material inherits the world's default (`render.toon`) through the
-  pass block's `toonMode` (`SdfToon.Mode`), read by `sdfToonStyled` and
-  `sdfToonAuthored` (`shade/sdf-toon.hlsli`). `world.toon off` writes a
+  Every other material inherits the world's default (`render.styled`) through the
+  pass block's `styleMode` (`SdfShadeStyle.Mode`), read by `sdfStyleEnabled` and
+  `sdfStyleAuthored` (`shade/sdf-style.hlsli`). `world.styled off` writes a
   negative default mode, and `sdfShadeBinding` then marks a styled material's
   binding unstyled: `sdfShadeHas` reads its light, compose and ink phases as
   omitted while its surface phase (a terrain under cel) still runs.

@@ -26,8 +26,8 @@ public sealed class NetworkPlayersCapLawTests {
     private static bool AdmitTraveler(WorldPopulation population, int slot, out string refusal) => population.TryAdmitTransferredEntityAt(
         admitted: out _,
         occupant: new WorldTransferredOccupant(
-
-            TravelTurn: FixedQ4816.Zero
+            TravelTurn: FixedQ4816.Zero,
+            Placed: false
         ),
         refusal: out refusal,
         slot: slot,

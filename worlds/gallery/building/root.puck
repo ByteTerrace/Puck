@@ -10,12 +10,9 @@
 //   galleryStandBodies(floors)       the bodies the building's modules stand on their own (the lifts' cars, the game
 //                                    stations' cards and pieces), which a world adds to its players' bodies in
 //                                    `bodies.capacity`
-//   galleryVisitorControls(floors, seats, players)
+//   galleryVisitorControls(floors)
 //                                    what a visitor needs Control over to work what a local seat works, for the
 //                                    standard's `visitorAdmissionRow` (../../standard/visitors.puck)
-//
-// The building keys what it lends each player (level 1's handhelds) by the standard's `playerBodies(players)`, so a
-// world that admits visitors declares the standard's `visitorBodies(seats, players)` as its `bodies.arrivals.bodies`.
 //
 // The world also imports the documents the building's modules read (building.puck's header: the standard's place, size
 // and fir-fiber). When level 2 stands the game stations, the world imports ../../games/chess-types.
@@ -58,27 +55,35 @@ function galleryForecourtSpawn(frame) = {
   yawDegrees: frameYaw(frame, 270)
 }
 
-// The bodies a building standing `floors` stands on its own: each lift's car (lifts.puck's `galleryLiftCar`) and, while
-// level 2 holds the game stations, room for each station's largest game.
+// The bodies a building standing `floors` stands on its own: each lift's car (lifts.puck's `galleryLiftCar`) when
+// `lifts` is enabled and, while level 2 holds the game stations, room for each station's largest game.
 function galleryStandBodies(floors) = ((galleryModulesOf(floors).lifts ? length(galleryLifts) : 0) +
   (galleryModulesOf(floors).gameStations ? (gameStationBodies * galleryRoomStood) : 0))
 
-// The subjects a world's visitors need Control over to work what a local seat works in a building standing `floors`,
-// for a world of `seats` local seats and `players` bodies its players hold (the standard's visitors.puck,
-// `visitorAdmissionRow`'s `controls`): each toybox deck's screen, by the name it carries (toybox.puck), each visitor
-// body's two handheld screens (rentals.puck's `rentalHandhelds`, which only the device's holder engages), each shape
+// The subjects a world's visitors need Control over to work what a local seat works in a building standing `floors`
+// (the standard's visitors.puck, `visitorAdmissionRow`'s `controls`): each toybox deck's screen, by the name it carries (toybox.puck), each rental
+// device's handheld screen (rentals.puck's `rentalHandhelds`, which only the device's holder engages), each shape
 // display's console (shapes.puck's `display-<id>-screen`, which its contact sweeps read) and each game station's table.
-function galleryVisitorControls(floors, seats, players) = concat(
+function galleryVisitorControls(floors) = concat(
   (galleryModulesOf(floors).toybox ? screenControls(toyboxMachines) : []),
-  (galleryModulesOf(floors).rentals ? screenControls(rentalHandhelds(visitorBodies(seats, players))) : []),
+  (galleryModulesOf(floors).rentals ? screenControls(rentalHandhelds) : []),
   (galleryModulesOf(floors).displays ? map(galleryDisplays, display => $"placement:display-{display.id}-screen") : []),
   (galleryModulesOf(floors).gameStations ? gameStationControls(galleryRoomStations) : [])
 )
 
 // The building in `frame` with the modules `floors` enable, for a world seating `seats` local players and holding
-// `players` bodies for its players at once (seats and visitors, building.puck's `galleryBuilding`).
-template galleryStand(frame, floors, seats, players, home) {
-  galleryBuilding(frame: frame, floors: floors, seats: seats, players: players, home: home)
+// `players` bodies for its players at once (seats and visitors, building.puck's `galleryBuilding`). `portalLibrary`
+// and `portalWiring` default to empty (mirrors, linking to no other world) so each world chooses its own destinations.
+template galleryStand(frame, floors, seats, players, home, portalLibrary = [], portalWiring = []) {
+  galleryBuilding(
+    frame: frame,
+    floors: floors,
+    seats: seats,
+    players: players,
+    home: home,
+    portalLibrary: portalLibrary,
+    portalWiring: portalWiring
+  )
   // The building's places (regions.puck): the storeys a scripted route reads, and the inside the toybox's decks attend
   // from.
   galleryRegions(places: galleryBuildingPlaces)

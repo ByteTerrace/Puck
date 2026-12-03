@@ -765,7 +765,7 @@ others run beside the second. The remaining review mediums are checks here.
    backends; the 6 cm slab exit over the panel shadows it; the grazing panel
    behind a sloping sheet a metre ahead reads shadowed, inside its triangle
    and, as a small panel, unresolved and dark; the Moth's cheek shows no band
-   at its terminator under `world.toon off` and a presented burst shows no
+   at its terminator under `world.styled off` and a presented burst shows no
    flicker there; two coplanar wrapped slabs of different bodies under one roof
    keep their own visibilities across their seam.
 3. **`transmit-authored`: authored meshes.** `MeshOf` draws every authored

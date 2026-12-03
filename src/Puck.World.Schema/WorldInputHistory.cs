@@ -22,9 +22,21 @@ public sealed record WorldInputHistory(
     WorldInputJudgement Judgement = WorldInputJudgement.Capture,
     IReadOnlyList<WorldInputCrossing>? Crossings = null
 ) {
+    /// <summary>The largest authorable <see cref="EventCapacity"/>: an owner's event ring is indexed by a 16-bit
+    /// count.</summary>
+    public const int MaxEventCapacity = ushort.MaxValue;
+
+    /// <summary>The most events an owner's history retains: its event ring plus the cancellation reserve, at most one
+    /// per button (<c>WorldInputCatalog.HistoryCapacity</c>).</summary>
+    public const int MaxRetainedEvents = (MaxEventCapacity + Puck.World.Protocol.ChannelLimits.MaxButtons);
+
+    /// <summary>The most engine intervals the authority's clock history retains: the lateness horizon in engine ticks
+    /// plus the open and the last closed interval.</summary>
+    public const int MaxRetainedIntervals = 1_000_000;
+
     /// <summary>Refuses unsafe retention/work bounds before allocating any owner state.</summary>
     public void Validate() {
-        if ((EventCapacity is < 1 or > ushort.MaxValue) || (MaximumEventsPerStep is < 1 or > ushort.MaxValue) ||
+        if ((EventCapacity is < 1 or > MaxEventCapacity) || (MaximumEventsPerStep is < 1 or > MaxEventCapacity) ||
             (MaximumEventsPerStep > EventCapacity) || (RetentionSeconds <= 0) || (MaximumLatenessSeconds < 0) ||
             (MaximumLatenessSeconds > RetentionSeconds) || (CalibrationLimitSeconds < 0) || !Enum.IsDefined(value: Judgement) ||
             ((Crossings?.Count ?? 0) > WorldInputCatalog.MaximumLogicalChannels)) {
@@ -32,8 +44,8 @@ public sealed record WorldInputHistory(
         }
         _ = FixedQ4816.Parse(RetentionSeconds.ToString(provider: System.Globalization.CultureInfo.InvariantCulture), System.Globalization.CultureInfo.InvariantCulture);
         _ = FixedQ4816.Parse(CalibrationLimitSeconds.ToString(provider: System.Globalization.CultureInfo.InvariantCulture), System.Globalization.CultureInfo.InvariantCulture);
-        if (FixedTickConversion.DurationEngineTicks(seconds: MaximumLatenessSeconds) > 999_998) {
-            throw new ArgumentException(message: "inputHistory lateness requires more than 1,000,000 retained engine intervals");
+        if (FixedTickConversion.DurationEngineTicks(seconds: MaximumLatenessSeconds) > (MaxRetainedIntervals - 2)) {
+            throw new ArgumentException(message: $"inputHistory lateness requires more than {MaxRetainedIntervals} retained engine intervals");
         }
     }
 }

@@ -11,6 +11,8 @@ namespace Puck.World.Server;
 /// admission identity and grants a remote occupant holds.</summary>
 /// <param name="Generation">The slot's occupant generation.</param>
 /// <param name="IsAuthorityTransferred">Whether the occupant arrived through an authority transfer.</param>
+/// <param name="IsArrivalPlaced">Whether that transfer placed the occupant itself (a mapped or posed arrival), so no
+/// <c>bodies.arrivals</c> policy chose its spawn.</param>
 /// <param name="IsRemoteHuman">Whether the slot is bound to a remote-admitted human connection.</param>
 /// <param name="KitIndex">The kit row the assignment policy resolved for the slot.</param>
 /// <param name="SelectedKit">The kit row the body's own selector cell picks, or -1.</param>
@@ -37,6 +39,7 @@ namespace Puck.World.Server;
 public readonly partial record struct EntryAdmissionSection(
     [WireSent] int Generation,
     [WireSent] bool IsAuthorityTransferred,
+    [WireSent] bool IsArrivalPlaced,
     [WireSent] bool IsRemoteHuman,
     [WireSent] byte KitIndex,
     [WireSent] int SelectedKit,
@@ -49,8 +52,8 @@ public readonly partial record struct EntryAdmissionSection(
     [WireSent] FixedVector3 SpawnPosition,
     [WireSent] FixedQ4816 SpawnYaw,
     [WireSent, WireCheck(typeof(WorldFrameIsometry), nameof(WorldFrameIsometry.IsTurn))] FixedQ4816 TravelTurn,
-    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount)] IReadOnlyList<WorldAdmissionGrant> InstalledGrantTemplates,
-    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount)] IReadOnlyList<(WorldCapability Capability, GrantSubject Subject)> RevokedKeys,
+    [WireSent(Cap = WorldGrantsCheckpoint.MaxRows)] IReadOnlyList<WorldAdmissionGrant> InstalledGrantTemplates,
+    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxSectionElements)] IReadOnlyList<(WorldCapability Capability, GrantSubject Subject)> RevokedKeys,
     [WireSent(Cap = WireLimits.MaxStringBytes)] string IdentityDomain,
     [WireSent(Cap = WireLimits.MaxStringBytes)] string IdentitySubject,
     [WireSent] WorldAdmissionTrustIdentity? AdmissionTrust,
@@ -65,7 +68,7 @@ public readonly partial record struct EntryAdmissionSection(
 /// <param name="Targets">The designations, in register order.</param>
 [WireRecord(Deltas = true)]
 public readonly partial record struct EntryDesignationsSection(
-    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount)] ReadOnlyMemory<WorldTargetDesignation> Targets
+    [WireSent(Cap = WorldTargetRegisterTable.MaxRegisters)] ReadOnlyMemory<WorldTargetDesignation> Targets
 ) : IContinuationTableSection<EntryDesignationsSection, WorldTargetDesignation> {
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.Designations;

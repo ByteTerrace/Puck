@@ -94,9 +94,11 @@ let galleryModuleFrames = concat(
     }
   ]
 )
-// The debug world's: every module but level 2's game stations, since the debug world stands its own station beside the
-// board game room's older tables (../game-station-deck.puck).
-let galleryFloorsDebug = map(galleryFloorsAll, f => (f with { modules: filter(f.modules, m => (m != "gameStations")) }))
+// Every module that scales with the building's frame: everything except level 2's game stations, which take no scale yet.
+let galleryFloorsScalable = map(
+  galleryFloorsAll,
+  f => (f with { modules: filter(f.modules, m => (m != "gameStations")) })
+)
 // The shell and its theme alone: four empty floors.
 let galleryFloorsShell = map(range(0, 4), k => galleryFloorOf(k, []))
 

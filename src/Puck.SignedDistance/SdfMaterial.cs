@@ -58,8 +58,8 @@ namespace Puck.SignedDistance;
 /// <see cref="SdfGlass.Depth"/> of it, and its <paramref name="Roughness"/> is its frost. A shape carrying one bakes
 /// into a group of its own and draws in the glass pass over the opaque image; inside an opaque group (a mixed dynamic
 /// group) it shades opaque with the tint as albedo.</param>
-/// <param name="Toon">The material's own cel style (its ink, and the mark the live <c>world.toon off</c> reads), or
-/// <see langword="null"/> to take the world's default style. A style whose <see cref="SdfToon.Enabled"/> is false keeps
+/// <param name="Styled">The material's own shade style (its ink, and the mark the live <c>world.styled off</c> reads), or
+/// <see langword="null"/> to take the world's default style. A style whose <see cref="SdfShadeStyle.Enabled"/> is false keeps
 /// the material unstyled whatever the default is. The banding is <paramref name="Shade"/>'s. Presentation only: the
 /// irradiance trace and every query ignore it.</param>
 /// <param name="Flow">The flow layer, shading that moves along an authored flow over still geometry, or
@@ -76,7 +76,7 @@ namespace Puck.SignedDistance;
 /// share of the exposure's stops. The light the emission casts follows the same share, so it keeps its proportion to what
 /// the surface shows: an emitter face's light at each view's exposure, and an emitting patch's light in the irradiance
 /// volume at the world's brightest exposure (<see cref="SdfPhotometry.AdaptedLuminance"/>). Presentation only.</param>
-public readonly record struct SdfMaterial(Vector3 Albedo, float Emissive = 0f, float Specular = 0f, float Roughness = SdfMaterial.DefaultRoughness, float Sheen = 0f, float Metal = 0f, float Coat = 0f, SdfWeathering? Weathering = null, float Wrap = 0f, float Soften = 0f, Vector3 Fill = default, SdfInset? Inset = null, Vector3? Bleed = null, float Receive = 1f, IReadOnlyList<SdfPaint>? Paints = null, int? EmissiveLane = null, SdfGlass? Glass = null, SdfToon? Toon = null, SdfFlow? Flow = null, SdfShadeProgram? Shade = null, bool CastsNoShadow = false, float EmissiveAdaptation = 0f) {
+public readonly record struct SdfMaterial(Vector3 Albedo, float Emissive = 0f, float Specular = 0f, float Roughness = SdfMaterial.DefaultRoughness, float Sheen = 0f, float Metal = 0f, float Coat = 0f, SdfWeathering? Weathering = null, float Wrap = 0f, float Soften = 0f, Vector3 Fill = default, SdfInset? Inset = null, Vector3? Bleed = null, float Receive = 1f, IReadOnlyList<SdfPaint>? Paints = null, int? EmissiveLane = null, SdfGlass? Glass = null, SdfShadeStyle? Styled = null, SdfFlow? Flow = null, SdfShadeProgram? Shade = null, bool CastsNoShadow = false, float EmissiveAdaptation = 0f) {
     /// <summary>Gets whether the material is glass: it carries a <see cref="Glass"/> response.</summary>
     public bool IsGlass => (Glass is not null);
     /// <summary>Gets whether the glass response, when present, is admissible with this material's albedo as its tint

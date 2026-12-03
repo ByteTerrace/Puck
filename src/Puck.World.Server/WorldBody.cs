@@ -37,10 +37,13 @@ public sealed partial class WorldBody {
     // The tape ring's initial slot count — the no-growth floor. It doubles on demand up to MaxTapeSegments.
     private const int InitialTapeCapacity = 8;
 
-    /// <summary>The most scripted segments one body's tape queues. A segment queued while the tape is full is ignored,
-    /// so a rule that queues a run every tick cannot grow a body's memory, or the transfer and checkpoint that carry
-    /// its tape, without bound.</summary>
-    public const int MaxTapeSegments = 1024;
+    /// <summary>The most scripted segments one body's tape queues: a resource backstop, not an authoring limit. A tape
+    /// holds segments queued one per command (<c>body.run</c>, <c>body.fly</c>) and drains as they expire, so authored
+    /// play keeps a handful queued; this bounds only a runaway rule that queues a segment every tick, so one body's memory,
+    /// and the transfer and checkpoint that carry its tape, cannot grow without bound. A segment queued while the tape is
+    /// full is refused by name (<see cref="EnqueueRun(PlayerIntent, float, Puck.Commands.Principal)"/>). A power of two, so the ring's
+    /// doublings land on it exactly.</summary>
+    public const int MaxTapeSegments = (1 << 16);
 
     /// <summary>The engine backstop for a timed channel press, in seconds. A grant row may narrow it; a held live
     /// key/button has no timer.</summary>

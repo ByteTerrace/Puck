@@ -327,12 +327,13 @@ document's own body or an import) declares a spawn point, that layer must also s
 world's own `hero` never silently loses to the basis's `stage`. `puck reach` checks where the seats then stand
 ([cli](../../../../docs/reference/cli.md#puck-reachspawn-and-walk-reach)).
 
-**Where remote players arrive.** `bodies.arrivals` (`WorldArrivals`) places a remote human, while `bodies.distribution`
-places only world-simulated bodies. Its `bodies` are the body indices a visitor takes, in order and held for visitors
-alone (absent: the lowest free peer body; [session lifecycle](session-lifecycle.md) holds the contract). Its `spawns`
-are anchors cycled by arrival ordinal (how many
-remote players already stand in the world, never the body slot the arrival takes, so the body choice cannot move where
-it lands). Without them, `withoutSpawns` says
+**Which body a visitor takes and where it arrives.** `bodies.arrivals` (`WorldArrivals`) is one row for a remote
+human, while `bodies.distribution` places only world-simulated bodies. Its `bodies` are the body indices a visitor
+takes, in order and held for visitors alone (absent: the lowest free peer body; [session
+lifecycle](session-lifecycle.md) holds the contract). Admission chooses the body first and the arrival second, before
+the body activates, so a refused arrival leaves the slot untouched. Its `spawns` are anchors cycled by arrival ordinal
+(how many remote players already stand in the world, never the body the arrival took, so the body choice cannot move
+where it lands). Without them, `withoutSpawns` says
 where an arrival anchors: `Seats` (the default, and what a world with no `arrivals` block gets) takes the seats' spawns
 (`bodies.seatSpawns`, or `bodies.seatPose`), or the origin in a world with no local seats, which is the author's own
 data about where players start; `Refuse` refuses
@@ -358,9 +359,12 @@ air drops it to fall. Three authored options sit on top, and `WorldPopulation.Tr
 Whether arrivals then push one another apart is the seat kit's `bodyContact` (`Solid` or the engine's default
 `Overlap`), which the standard player module sets through `player(..., bodyContact:)`. The standard's
 `spread-arrivals.puck` turns on a metre's spread, the ground test and the anchor fallback for a world that imports it.
-A traveller another authority hands over (`AuthorityTransferred`) is no arrival: it lands where it crossed
-(`WorldTransferEscrow.Land`), and no option, `withoutSpawns: Refuse` included, applies to it. The choice reads only
-authority state, so a replayed admission (`ApplyPeerAdmitted`) lands where the live one did.
+A traveller another authority hands over already placed (a `Mapped` or `Posed` transfer arrival, recorded as
+`WorldPeerEventEntry.ArrivalPlaced`) is no arrival: it lands where `WorldTransferEscrow.Land` puts it, and no option,
+`withoutSpawns: Refuse` included, applies to it. A `Spawn` transfer arrival, which is how a network join reaches its
+authority, takes the policy, refusal included, even though it is recorded as `AuthorityTransferred`. The choice reads
+only authority state and the recorded `ArrivalPlaced`, so a replayed admission (`ApplyPeerAdmitted`) lands where the
+live one did.
 
 `WorldDefinitionFileSource.TryComposeChainBytes` returns the content pin with the composed bytes. It folds each
 distinct document's SHA-256 digest once, starting with the root, then its basis, then its imports in authored

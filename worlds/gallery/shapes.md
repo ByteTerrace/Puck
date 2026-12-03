@@ -95,7 +95,7 @@ inside it, facing in. Its tables stand in two rows.
 
 | Table | Page |
 |---|---|
-| Chess, Go, Reversi, Alchemy and the granary board, along the projecting wing's windows | [`game-station.md`](game-station.md), [`go.md`](../debug/go.md), [`reversi.md`](../debug/reversi.md), [`alchemy.md`](../debug/alchemy.md), [`granaries.md`](../debug/granaries.md) |
+| Chess, Go, Reversi, Alchemy and the granary board, along the projecting wing's windows | [`game-station.md`](game-station.md), [Go](../../experimental/debug-world/go.md), [Reversi](../../experimental/debug-world/reversi.md), [Alchemy](../../experimental/debug-world/alchemy.md), [`granaries.md`](../debug/granaries.md) |
 | The game station (its glass plays chess, Klondike or FreeCell), the auction, the shedding game, social deduction and the fog-of-war skirmish, toward the balustrade | [`game-station.md`](game-station.md), [`auction.puck`](../debug/auction.puck), [`shedding.puck`](../debug/shedding.puck), [`deduction.puck`](../debug/deduction.puck), [`skirmish.puck`](../debug/skirmish.puck) |
 
 Each table's document holds its position (`chessTable` and its fellows) and a
@@ -365,7 +365,7 @@ The inventory comes from the code: `SdfSolidPrimitive`, `SdfBlendOp`,
 | `metal`, `coat`, `sheen`, `emissive` | `shape-metal`, `shape-coat`, `shape-sheen`, `shape-emissive` |
 | `wrap`, `soften` | `shape-wrap-soften` (beside `shape-cells-f1`, the same relief unsoftened) |
 | `fill`, `bleed`, `receive` | `shape-fill-bleed` |
-| `toon` (a palette row's own cel style, `worlds/standard/styles.puck`) | `shape-cel` (`celStyle`) and `shape-cel-hard` (`celHardStyle`) on level 3's styles display: each holds a banded sphere on its left beside a continuous one of the same paint on its right, over a continuous plinth, under a world whose default style is off. Indoors the hall's light is mostly the traced bounce, which a style tints as its shadow band, so the banded sphere reads as its shadow tone with its ink and rim; the lit band shows under a direct light (`world.toon on` at `debug.go stage` for the sun's) |
+| `styled` (a palette row's own cel style, `worlds/standard/styles.puck`) | `shape-cel` (`celStyle`) and `shape-cel-hard` (`celHardStyle`) on level 3's styles display: each holds a banded sphere on its left beside a continuous one of the same paint on its right, over a continuous plinth, under a world whose default style is off. Indoors the hall's light is mostly the traced bounce, which a style tints as its shadow band, so the banded sphere reads as its shadow tone with its ink and rim; the lit band shows under a direct light (`world.styled on` at `debug.go stage` for the sun's) |
 | `render.tone`, the display pass's encode and a hex colour's decode | `shape-grey-card`, third on the styles display: matte patches of 3, 9, 18, 36, 59 and 90% reflectance, each authored as its reflectance's sRGB code, over red, green and blue. At an exposure that maps a white surface's light to display white (the inspection lever's pinned EV against its flat fill), each patch reads back as its own code: frame the card and read a presented burst's `level` over the 18% patch (`world.screenshot <path.png> presented 1 region <x> <y> <w> <h>`), which reads 118 |
 | `weathering` edge with two `under` stages, lines, settle with `deposit` (driven by `floor`) | `shape-weathering-edge`, `-lines`, `-settle`; lines on a moving surface on `motion-spin` |
 | `inset` (refracted radial paint) | `motion-inset` |

@@ -10,44 +10,41 @@
 // east and south arms. A device stands on the counter facing whoever walks up to it.
 //
 // Renting: stand before a device and press the context button (`interact`, E or RB on a pad). The device leaves its
-// cubby and rides the renter's hip, and the renter's own handheld machine starts. A body rents one device at a time.
-// Returning: press the context button at the stall's corner (the returns tray). A renter who leaves level 1, or leaves
-// the world, returns the device to its cubby.
+// cubby and rides the renter's hip, and its handheld machine starts. A body rents one device at a time. Returning: press
+// the context button at the stall's corner (the returns tray). A renter who leaves level 1, or leaves the world,
+// returns the device to its cubby.
 //
-// The state a puzzle reads: `rentalLoan[<ordinal>]` is 0 while the device is in its cubby and N + 1 while body N holds
-// it; `rentalDevice[<ordinal>]` names the device (`se-hgb-01` .. `nw-agb-12`), `rentalDeviceModel` its model (1 a
-// brick, 2 an advanced brick) and `rentalDeviceColour` its colourway's name. `rentalHeld[<body>]` is the ordinal a body
-// holds (0 for none) and `rentalModel[<body>]` its model.
+// The state a puzzle reads: `rentalLoan[<ordinal>]` is the index of the body holding the device, and -1 while it is in
+// its cubby; `rentalDevice[<ordinal>]` names the device (`se-hgb-01` .. `nw-agb-12`), `rentalDeviceModel` its model (1
+// a brick, 2 an advanced brick) and `rentalDeviceColour` its colourway's name. `rentalShown[<ordinal>]` is where it
+// shows: 0 in its cubby, 1 at its holder's hip, 2 in its holder's hands.
 //
-// Handhelds at scale: a device in its cubby, or riding a hip, is a static creation and runs no machine. The machines
-// are a pool, one brick and one advanced brick for each body a player holds (`rentalHandhelds`: `rental-hgb-<body>`,
-// `rental-agb-<body>`), each advanced only while its body holds a device of its model (the machine's `runsWhen`), so at
-// most one handheld runs per player however many devices the stalls hold, and a pool machine whose body holds nothing
-// costs no emulation. The renting interaction is one rule per device over the bodies standing in its reach
-// (../../standard/reach.puck), so its cost is the bodies at the counter.
+// Handhelds at scale: the stalls are a device pool. Each device is one handheld machine and one screen
+// (`rentalHandhelds`), and its carried rows ride the body its loan cell names (an attach facet's `state`), so what the
+// world stands is the devices the stalls stock, whatever its player count. A device's machine is advanced only while
+// the device is on loan (its `runsWhen`), so a device in its cubby costs no emulation. The renting interaction is one
+// rule per device over the bodies standing in its reach (../../standard/reach.puck), so its cost is the bodies at the
+// counter.
 //
-// A module library: `galleryRentals(frame, players, home)` stands the stalls, the rack and the key stand in the frame the
-// building stands in, lending to the bodies the world's `players` hold (the standard's `playerBodies`: its seats' and
-// its visitors'), and building.puck expands it on a floor that enables `rentals`, which needs the toybox's decks for its
-// cartridges; `home` is the path from the expanding document to this folder, which the machines' content paths take.
-//
-// The engage hook: every rent and return gate is `rentalCanRent(each)` and `pressing()`; a size or pass condition
-// (another body state a rule can read) is added to `rentalCanRent` once and gates every stall.
+// A module library: `galleryRentals(frame, home)` stands the stalls, the rack and the key stand in the frame the
+// building stands in, and building.puck expands it on a floor that enables `rentals`, which needs the toybox's decks for
+// its cartridges; `home` is the path from the expanding document to this folder, which the machines' content paths
+// take. Any body that presses the context button may rent; a size or pass condition (another body state a rule can
+// read) joins the gates of the rent rules below.
 //
 // The wonder keys: `rentalKeyCount` keys on a stand on level 3, before the tip of the tree's south branch (layout.puck's
-// `treeLimbs`), lent through the same loan row and the same press. A body holds one key beside its device and cartridge,
-// on a cord at its chest. While it carries its key switched on (`rentalKeyShown` 1) its `wonderKey` register
-// (wonder.puck) is 1, a wonder pass: level 1 keeps it its full size, and each level-1 branch's barrier lets it through
-// (shell.puck). The key toggle (H, or the pad's North under the right trigger, Debug's free plate) switches the carried
-// key off (`rentalKeyShown` 2), dull and passing nothing, and on again. A key goes back to its stand at the stand's
-// tray, or when its holder leaves the gallery or the world.
+// `treeLimbs`), lent through their own loan row (`rentalKeyLoan`) and the same press. A body holds one key beside its
+// device and cartridge; no row draws it on the body. While it carries its key switched on (`rentalKeyLit` 1) its
+// `wonderKey` register (wonder.puck) is 1, a wonder pass: level 1 keeps it its full size, and each level-1 branch's
+// barrier lets it through (shell.puck). The key toggle (H, or the pad's North under the right trigger, Debug's free
+// plate) switches the carried key off (`rentalKeyLit` 0), dull and passing nothing, and on again. A key goes back to
+// its stand at the stand's tray, or when its holder leaves the gallery or the world.
 
 import "../../standard/architecture"
 import "../../standard/displays"
 import "../../standard/occlusion"
 import "../../standard/machines"
 import "../../standard/reach"
-import "../../standard/visitors"
 import "layout"
 import "look"
 import "../../standard/frame"
@@ -203,8 +200,15 @@ function rentalReturnReach(stall) = rentalReachBox(
   rentalReachDepth
 )
 
-// Whether a body may rent or return: one of the players' bodies. A size or pass condition joins here.
-function rentalCanRent() = (rentalHolder[$each] > 0)
+// What a loan cell holds besides its holder's body index: -1 while the thing stands on its stall, rack or stand, and -2
+// while a cartridge sits in a station's deck (toybox.puck's `toyboxCartridge` names which).
+let rentalShelved = -1
+let rentalInDeck = -2
+// Where a device shows (`rentalShown`): in its cubby, at its holder's hip, or in its holder's hands while the holder
+// plays it.
+let rentalAtHip = 1
+let rentalInHands = 2
+let rentalDeviceOrdinals = map(rentalDevices, d => d.ordinal)
 
 // The cartridge rack: the deck library's titles (toybox.puck's `toyboxLibrary`) as cartridges a body rents and inserts
 // into a toybox station's deck. A slot is a library title number and the copies of it the rack lends: the two shipped
@@ -225,19 +229,16 @@ let rentalCartridgeSlots = concat(
     i => { title: (toyboxLocalFirst + i), label: rentalLocalLabels[i], copies: 1 }
   )
 )
-// Every cartridge, each by its loan ordinal, which follows the devices' in the one loan row (`rentalLoan`), its slot and
-// its place on the rack.
+// Every cartridge, each by its loan ordinal (`rentalCartridgeLoan`), its slot and its place on the rack.
 let rentalCartridges = flatMap(
   range(0, length(rentalCartridgeSlots)),
   s => map(range(0, rentalCartridgeSlots[s].copies), c => { slot: s, copy: c })
 )
 let rentalCartridgeItems = map(
   range(0, length(rentalCartridges)),
-  n => (rentalCartridges[n] with { ordinal: (length(rentalDevices) + n + 1), place: n })
+  n => (rentalCartridges[n] with { ordinal: (n + 1), place: n })
 )
-// A cartridge in a station's deck is on loan to the station: its loan reads `rentalStationLoan` plus the station's place
-// in toyboxStations.
-let rentalStationLoan = 1000
+let rentalCartridgeOrdinals = map(rentalCartridgeItems, c => c.ordinal)
 // The rack stands on level 1's south gallery in bay 9, before a window: its back `rentalRackWall` off the window's sill
 // (`windowSillProud` proud of the wall's inner face) and its front toward the nave (+z). It is low enough that its
 // cartridges, standing on its top 0.14 m apart, the first at its west end, stay below the sill and hide none of the
@@ -259,12 +260,14 @@ function rentalRackReach(x0, x1) = {
 }
 function rentalCartridgePrototype(slot) = $"rental-cartridge-{slot}"
 
-// The wonder keys, each by its loan ordinal, which follows the cartridges' in the one loan row.
+// The wonder keys, each by its loan ordinal (`rentalKeyLoan`).
 let rentalKeyCount = 4
-let rentalKeyItems = map(
-  range(0, rentalKeyCount),
-  n => { ordinal: (length(rentalDevices) + length(rentalCartridgeItems) + n + 1), place: n }
-)
+let rentalKeyItems = map(range(0, rentalKeyCount), n => { ordinal: (n + 1), place: n })
+let rentalKeyOrdinals = map(rentalKeyItems, k => k.ordinal)
+// The device, cartridge or key the body at index `self` holds, by its ordinal, or 0 for none.
+function rentalDeviceHeld(self) = first(rentalDeviceOrdinals, k => (rentalLoan[k] == self), k => k, 0)
+function rentalCartridgeHeld(self) = first(rentalCartridgeOrdinals, k => (rentalCartridgeLoan[k] == self), k => k, 0)
+function rentalKeyHeld(self) = first(rentalKeyOrdinals, k => (rentalKeyLoan[k] == self), k => k, 0)
 // The key stand stands on level 3's south gallery 3.4 m in from the balcony edge where the tree's south branch lands,
 // its front toward the nave (+z); its keys stand on its top `rentalKeyPitch` apart from its west end, and its east end
 // is the returns tray.
@@ -705,19 +708,23 @@ template rentalKioskArm(arm) {
   )
 }
 
-// Each player body's two handheld screens, one for each pool machine, their pictures carried by the device their body
-// holds: in its hands while it plays, at its hip otherwise (screens' `carry`, the first of the two rows showing the
-// model's picture box). Only the holder engages its own device, wherever it stands, with the context button (the
-// standard's device route), and the same press leaves. The screen rests where its frame is authored while nobody holds a
-// device of its model, and draws nothing there.
+// Each device's screen, its picture carried by the device: in its holder's hands while the holder plays it, at the hip
+// otherwise (screens' `carry`, the first of the two rows showing the model's picture box). Only the holder engages the
+// device, wherever it stands, with the context button (the standard's device route), and the same press leaves. The
+// screen rests where its frame is authored while the device is in its cubby, and draws nothing there.
 let rentalScreen = 40
-function rentalScreenOf(b, model) = (rentalScreen + (2 * b) + (model - 1))
+function rentalScreenOf(d) = (rentalScreen + d.ordinal - 1)
 let rentalScreenRest = rentalPlan(rentalStalls[0], 0, 0)
-// The handheld of model `m` serving body `b`: the name its machine and the screen showing it share.
-function rentalHandheld(m, b) = $"rental-{m.id}-{b}"
-// Every handheld the pool serving `bodies` holds, a brick and an advanced brick each: a world's visitors' screen
-// controls (root.puck's `galleryVisitorControls`) and a fixture that stops the machines read them.
-function rentalHandhelds(bodies) = flatMap(bodies, b => map(rentalModels, m => rentalHandheld(m, b)))
+// A device's handheld: the name its machine and the screen showing it share.
+function rentalHandheld(d) = $"rental-handheld-{d.id}"
+// Every device's handheld: a world's visitors' screen controls (root.puck's `galleryVisitorControls`) and a fixture
+// that stops the machines read them.
+let rentalHandhelds = map(rentalDevices, d => rentalHandheld(d))
+// A device's machine: every brick in the stalls plays the tetromino game and every advanced brick the moth's pip; their
+// paths are this folder's, which `home` carries to the document that expands the module.
+function rentalMachine(d, home) = ((d.model == 0)
+  ? brickMachine(rentalHandheld(d), $"{home}../cartridges/cgb/tetromino.cgb.puck")
+  : advancedBrickMachine(rentalHandheld(d), $"{home}../cartridges/agb/pip.agb.puck"))
 
 // A station's console: the floor beside the station on its +x side, where the deck's cartridge slot is in reach. Engaging
 // the station's screen from there (the context button) swaps the cartridge the body holds with the one in the deck: a
@@ -740,72 +747,59 @@ function toyboxSlotAt(s) = [
   (toyboxAt(s)[2] + (0.15 * s.facing))
 ]
 
-// Playing: while a body is engaged on either of its screens (only one can be, the one its device's model shows) it plays
-// the device it holds, which moves from its hip to its hands; leaving puts it back on the hip. One rule a body, which
-// writes only when where the device shows moves.
-let rentalPlayed = 64
-function rentalShows(b) = (rentalHeld[$"{b}"] +
-  (rentalPlayed * (engaged($"body:{b}", $"{rentalScreenOf(b, 1)}") + engaged($"body:{b}", $"{rentalScreenOf(b, 2)}"))))
+// Playing: while its holder is engaged on a device's screen it plays the device, which moves from its hip to its hands;
+// leaving puts it back on the hip. One rule a device, which writes only when where the device shows moves.
+function rentalShows(d) = ((rentalLoan[$"{d.ordinal}"] < 0)
+  ? 0
+  : (rentalAtHip + engaged($"cell:rentalLoan:{d.ordinal}", $"{rentalScreenOf(d)}")))
 
-template galleryRentals(frame, players, home = "") {
-  // The bodies the stalls lend to: every body the world's players hold.
-  let rentalBodies = playerBodies(players)
+template galleryRentals(frame, home = "") {
   // Where a lent key may go, in the world: the plan's bounds carried by the frame.
   let rentalKeyBoundsWorld = frameBox(frame, rentalKeyBounds)
 
-  // The title each cartridge carries, which the play floor's unlock (time-puzzles.puck) puts back in a station's deck when
-  // its tease ends over an inserted cartridge.
   state {
     world {
-      // The one loan row: a device's, a cartridge's or a key's ordinal is 0 while it is on its stall, rack or stand, N + 1
-      // while body N holds it, and `rentalStationLoan` plus a station's place while a cartridge sits in that station's deck.
+      // The loan rows: each device's, cartridge's and key's holder by body index, keyed by its ordinal; -1 while it stands
+      // on its stall, rack or stand, and -2 while a cartridge sits in a station's deck. Each thing's carried rows ride the
+      // body its cell names.
       row {
         name: "rentalLoan"
         kind: Int
-        capacity: ((length(rentalDevices) + length(rentalCartridgeItems)) + length(rentalKeyItems))
-        cells: map(
-          flatMap([rentalDevices, rentalCartridgeItems, rentalKeyItems], items => items),
-          d => { key: $"{d.ordinal}", value: 0 }
-        )
-      }
-      // The key a player's body holds (its loan ordinal), 0 for none, and how it shows: 0 none, 1 switched on, 2 off.
-      row {
-        name: "rentalKeyHeld"
-        kind: Int
-        capacity: length(rentalBodies)
-        cells: map(rentalBodies, b => { key: $"{b}", value: 0 })
+        capacity: length(rentalDevices)
+        cells: map(rentalDevices, d => { key: $"{d.ordinal}", value: rentalShelved })
       }
       row {
-        name: "rentalKeyShown"
+        name: "rentalCartridgeLoan"
         kind: Int
-        capacity: length(rentalBodies)
-        cells: map(rentalBodies, b => { key: $"{b}", value: 0 })
+        capacity: length(rentalCartridgeItems)
+        cells: map(rentalCartridgeItems, c => { key: $"{c.ordinal}", value: rentalShelved })
       }
-      // The library title each cartridge carries.
+      row {
+        name: "rentalKeyLoan"
+        kind: Int
+        capacity: length(rentalKeyItems)
+        cells: map(rentalKeyItems, k => { key: $"{k.ordinal}", value: rentalShelved })
+      }
+      // Whether each key is switched on: 1 on, 0 off. A key leaves its stand switched on.
+      row {
+        name: "rentalKeyLit"
+        kind: Int
+        capacity: length(rentalKeyItems)
+        cells: map(rentalKeyItems, k => { key: $"{k.ordinal}", value: 1 })
+      }
+      // The library title each cartridge carries, which the play floor's unlock (time-puzzles.puck) puts back in a
+      // station's deck when its tease ends over an inserted cartridge.
       row {
         name: "rentalCartridgeTitle"
         kind: Int
         capacity: length(rentalCartridgeItems)
         cells: map(rentalCartridgeItems, c => { key: $"{c.ordinal}", value: rentalCartridgeSlots[c.slot].title })
       }
-      // The cartridge a player's body holds (its loan ordinal), 0 for none; a body holds one cartridge beside a device.
-      row {
-        name: "rentalCartridgeHeld"
-        kind: Int
-        capacity: length(rentalBodies)
-        cells: map(rentalBodies, b => { key: $"{b}", value: 0 })
-      }
       row {
         name: "rentalDevice"
         kind: Text
         capacity: length(rentalDevices)
         cells: map(rentalDevices, d => { key: $"{d.ordinal}", value: d.id })
-      }
-      row {
-        name: "rentalOrdinal"
-        kind: Int
-        capacity: length(rentalDevices)
-        cells: map(rentalDevices, d => { key: $"{d.ordinal}", value: d.ordinal })
       }
       row {
         name: "rentalDeviceModel"
@@ -819,32 +813,13 @@ template galleryRentals(frame, players, home = "") {
         capacity: length(rentalDevices)
         cells: map(rentalDevices, d => { key: $"{d.ordinal}", value: rentalColours[d.model][d.colour].name })
       }
-      row {
-        name: "rentalHeld"
-        kind: Int
-        capacity: length(rentalBodies)
-        cells: map(rentalBodies, b => { key: $"{b}", value: 0 })
-      }
-      row {
-        name: "rentalModel"
-        kind: Int
-        capacity: length(rentalBodies)
-        cells: map(rentalBodies, b => { key: $"{b}", value: 0 })
-      }
-      // Where a body's device shows: its ordinal while it rides the hip, its ordinal plus `rentalPlayed` while the body
-      // plays it in its hands (engaged on its screen), 0 while it holds none.
+      // Where each device shows: 0 in its cubby, `rentalAtHip` at its holder's hip, `rentalInHands` while its holder plays
+      // it (engaged on its screen).
       row {
         name: "rentalShown"
         kind: Int
-        capacity: length(rentalBodies)
-        cells: map(rentalBodies, b => { key: $"{b}", value: 0 })
-      }
-      // The number a loan names each player's body by, its index + 1: fixed.
-      row {
-        name: "rentalHolder"
-        kind: Int
-        capacity: length(rentalBodies)
-        cells: map(rentalBodies, b => { key: $"{b}", value: (b + 1) })
+        capacity: length(rentalDevices)
+        cells: map(rentalDevices, d => { key: $"{d.ordinal}", value: 0 })
       }
     }
   }
@@ -1090,7 +1065,7 @@ template galleryRentals(frame, players, home = "") {
         yawDegrees: ((rentalStalls[d.stall].yaw + rentalArmYaw(rentalModels[d.model].arm)) % 360)
         respond [
           {
-            when: state(state: rentalLoan, key: $"{d.ordinal}", comparison: NotEqual, value: 0)
+            when: state(state: rentalLoan, key: $"{d.ordinal}", comparison: NotEqual, value: rentalShelved)
             prototypeId: "rental-device-empty"
           }
         ]
@@ -1118,7 +1093,7 @@ template galleryRentals(frame, players, home = "") {
         yawDegrees: 180
         respond [
           {
-            when: state(state: rentalLoan, key: $"{c.ordinal}", comparison: NotEqual, value: 0)
+            when: state(state: rentalCartridgeLoan, key: $"{c.ordinal}", comparison: NotEqual, value: rentalShelved)
             prototypeId: "rental-device-empty"
           }
         ]
@@ -1129,23 +1104,18 @@ template galleryRentals(frame, players, home = "") {
         box: rentalRackReach((rentalRackX(c.place) - 0.07), (rentalRackX(c.place) + 0.07))
       )
     }
-    // The cartridge a player's body holds is carried at hip height, 0.3 m right of its centre line (a body faces -Z, so +X is
-    // its right) and 0.38 m ahead of it, just clear of the capsule's 0.35 m radius, its label toward the front.
-    for b in rentalBodies {
-      placement $"rental-cartridge-carried-{b}" {
-        prototype: "rental-device-empty"
+    // A held cartridge rides its holder at hip height, 0.3 m right of its centre line (a body faces -Z, so +X is its right)
+    // and 0.38 m ahead of it, just clear of the capsule's 0.35 m radius, its label toward the front. On the rack or in a
+    // deck its loan names no body, so it rides none and draws nothing here.
+    for c in rentalCartridgeItems {
+      placement $"rental-cartridge-carried-{c.ordinal}" {
+        prototype: rentalCartridgePrototype(c.slot)
         position [0, 0, 0]
         attach {
-          bodyIndex: b
+          state: rentalCartridgeLoan
+          key: $"{c.ordinal}"
           localOffset [0.3, 0.92, -0.38]
         }
-        respond: map(
-          rentalCartridgeItems,
-          c => {
-            when: state(state: rentalCartridgeHeld, key: $"{b}", comparison: Equal, value: c.ordinal)
-            prototypeId: rentalCartridgePrototype(c.slot)
-          }
-        )
       }
     }
     // The key stand on level 3, each key on it until it is on loan, the floor before each, and the returns tray's floor.
@@ -1167,7 +1137,7 @@ template galleryRentals(frame, players, home = "") {
         position [rentalKeyX(k.place), (galleryFloor[3] + rentalKeyTop), (rentalKeyAt[1] + 0.05)]
         respond [
           {
-            when: state(state: rentalLoan, key: $"{k.ordinal}", comparison: NotEqual, value: 0)
+            when: state(state: rentalKeyLoan, key: $"{k.ordinal}", comparison: NotEqual, value: rentalShelved)
             prototypeId: "rental-device-empty"
           }
         ]
@@ -1178,81 +1148,71 @@ template galleryRentals(frame, players, home = "") {
         box: rentalKeyReach((rentalKeyX(k.place) - (rentalKeyPitch / 2)), (rentalKeyX(k.place) + (rentalKeyPitch / 2)))
       )
     }
-    // A key a player's body holds is not drawn on the body; it still passes while switched on.
-    // The device a player's body holds is carried at hip height, 0.3 m left of its centre line (a body faces -Z, so -X is its
-    // left) and 0.38 m ahead of it, just clear of the capsule, its face toward the front (the half turn), and while the body
-    // plays it, in its hands 0.5 m ahead and 1.3 m up, its face toward the body. Each row shows the device while
-    // `rentalShown` names it there.
-    for b in rentalBodies {
-      placement $"rental-carried-{b}" {
+    // A key a body holds is not drawn on the body; it still passes while switched on.
+    // A held device rides its holder at hip height, 0.3 m left of its centre line (a body faces -Z, so -X is its left) and
+    // 0.38 m ahead of it, just clear of the capsule, its face toward the front (the half turn), and while the holder plays
+    // it, in its hands 0.5 m ahead and 1.3 m up, its face toward the body. Each row shows the device while `rentalShown`
+    // puts it there; in its cubby its loan names no body, so both ride none.
+    for d in rentalDevices {
+      placement $"rental-carried-{d.ordinal}" {
         prototype: "rental-device-empty"
         position [0, 0, 0]
         attach {
-          bodyIndex: b
+          state: rentalLoan
+          key: $"{d.ordinal}"
           localOffset [-0.3, 0.92, -0.38]
           localYawDegrees: 180
         }
-        respond: map(
-          rentalDevices,
-          d => {
-            when: state(state: rentalShown, key: $"{b}", comparison: Equal, value: d.ordinal)
-            prototypeId: rentalPrototype(d)
-          }
-        )
+        respond [
+          { when: state(state: rentalShown, key: $"{d.ordinal}", comparison: Equal, value: rentalAtHip), prototypeId: rentalPrototype(d) }
+        ]
       }
-      placement $"rental-played-{b}" {
+      placement $"rental-played-{d.ordinal}" {
         prototype: "rental-device-empty"
         position [0, 0, 0]
         attach {
-          bodyIndex: b
+          state: rentalLoan
+          key: $"{d.ordinal}"
           localOffset [0, 1.3, -0.5]
         }
-        respond: map(
-          rentalDevices,
-          d => {
-            when: state(state: rentalShown, key: $"{b}", comparison: Equal, value: (d.ordinal + rentalPlayed))
-            prototypeId: rentalPrototype(d)
-          }
-        )
+        respond [
+          { when: state(state: rentalShown, key: $"{d.ordinal}", comparison: Equal, value: rentalInHands), prototypeId: rentalPrototype(d) }
+        ]
       }
     }
   }
-  screens: flatMap(
-    rentalBodies,
-    b => map(
-      rentalModels,
-      m => {
-        index: rentalScreenOf(b, m.model)
-        name: rentalHandheld(m, b)
-        parent: gallery
-        origin [rentalScreenRest[0], (galleryFloor[toyboxLevel] + rentalCounterTop), rentalScreenRest[1]]
-        right [1, 0, 0]
-        up [0, 1, 0]
-        halfWidth: ((m.model == 1) ? 0.022 : 0.0306)
-        halfHeight: ((m.model == 1) ? 0.0198 : 0.0204)
-        halfDepth: 0.0008
-        round: 0
-        source: machine(instance: $"{rentalHandheld(m, b)}", output: "video")
-        luminance: ((m.model == 1) ? 70nit : 90nit)
-        adaptation: displayAdaptation
-        route: deviceRoute
-        carry {
-          shape: $"screen-{m.id}"
-          placements [$"rental-played-{b}", $"rental-carried-{b}"]
-        }
+  screens: map(
+    rentalDevices,
+    d => {
+      index: rentalScreenOf(d)
+      name: rentalHandheld(d)
+      parent: gallery
+      origin [rentalScreenRest[0], (galleryFloor[toyboxLevel] + rentalCounterTop), rentalScreenRest[1]]
+      right [1, 0, 0]
+      up [0, 1, 0]
+      halfWidth: ((d.model == 0) ? 0.022 : 0.0306)
+      halfHeight: ((d.model == 0) ? 0.0198 : 0.0204)
+      halfDepth: 0.0008
+      round: 0
+      source: machine(instance: $"{rentalHandheld(d)}", output: "video")
+      luminance: ((d.model == 0) ? 70nit : 90nit)
+      adaptation: displayAdaptation
+      route: deviceRoute
+      carry {
+        shape: $"screen-{rentalModels[d.model].id}"
+        placements [$"rental-played-{d.ordinal}", $"rental-carried-{d.ordinal}"]
       }
-    )
+    }
   )
 
-  // Renting: a player's body before a device in its cubby, holding none, presses the context button.
+  // Renting: a body before a device in its cubby, holding none, presses the context button.
   for d in rentalDevices {
     rule $"rental-rent-{d.ordinal}" {
-      when pressing() and rentalCanRent() and rentalLoan[$"{d.ordinal}"] == 0 and rentalHeld[$each] == 0
+      local self = bodyIndex(each)
+      when pressing() and rentalLoan[$"{d.ordinal}"] == rentalShelved and rentalDeviceHeld(self) == 0
       mode: Edge
       forEach: region($"rental-reach-{d.ordinal}")
-      rentalLoan[$"{d.ordinal}"] = rentalHolder[$each]
-      rentalHeld[$each] = d.ordinal
-      rentalModel[$each] = rentalModels[d.model].model
+      rentalLoan[$"{d.ordinal}"] = self
     }
   }
 
@@ -1261,87 +1221,83 @@ template galleryRentals(frame, players, home = "") {
   // releases the engagement on the device nobody holds.
   for stall in rentalStalls {
     rule $"rental-return-{stall.id}" {
-      when (pressing() or rentalShown[$each] > rentalPlayed) and rentalCanRent() and rentalHeld[$each] > 0
+      local held = rentalDeviceHeld(bodyIndex(each))
+      when held > 0 and (pressing() or rentalShown[held] == rentalInHands)
       mode: Edge
       forEach: region($"rental-return-{stall.id}")
-      rentalLoan[rentalHeld[$each]] = 0
-      rentalHeld[$each] = 0
-      rentalModel[$each] = 0
+      rentalLoan[held] = rentalShelved
     }
   }
 
-  // Renting a cartridge: a player's body before a cartridge on the rack, holding none, presses the context button. It goes
-  // on loan through the same row as a device.
+  // Renting a cartridge: a body before a cartridge on the rack, holding none, presses the context button.
   for c in rentalCartridgeItems {
     rule $"rental-cartridge-rent-{c.ordinal}" {
-      when pressing() and rentalCanRent() and rentalLoan[$"{c.ordinal}"] == 0 and rentalCartridgeHeld[$each] == 0
+      local self = bodyIndex(each)
+      when pressing() and rentalCartridgeLoan[$"{c.ordinal}"] == rentalShelved and rentalCartridgeHeld(self) == 0
       mode: Edge
       forEach: region($"rental-cartridge-reach-{c.ordinal}")
-      rentalLoan[$"{c.ordinal}"] = rentalHolder[$each]
-      rentalCartridgeHeld[$each] = c.ordinal
+      rentalCartridgeLoan[$"{c.ordinal}"] = self
     }
   }
 
   // Returning a cartridge at the rack's tray: it goes back to its place on the rack.
   rule "rental-cartridge-return" {
-    when pressing() and rentalCanRent() and rentalCartridgeHeld[$each] > 0
+    local held = rentalCartridgeHeld(bodyIndex(each))
+    when pressing() and held > 0
     mode: Edge
     forEach: region("rental-cartridge-return")
-    rentalLoan[rentalCartridgeHeld[$each]] = 0
-    rentalCartridgeHeld[$each] = 0
+    rentalCartridgeLoan[held] = rentalShelved
   }
 
-  // Taking a key: a player's body before a key on the stand, holding none, presses the context button. It goes on loan
-  // through the same row as a device, switched on.
+  // Taking a key: a body before a key on the stand, holding none, presses the context button. It leaves switched on.
   for k in rentalKeyItems {
     rule $"rental-key-take-{k.ordinal}" {
-      when pressing() and rentalCanRent() and rentalLoan[$"{k.ordinal}"] == 0 and rentalKeyHeld[$each] == 0
+      local self = bodyIndex(each)
+      when pressing() and rentalKeyLoan[$"{k.ordinal}"] == rentalShelved and rentalKeyHeld(self) == 0
       mode: Edge
       forEach: region($"rental-key-reach-{k.ordinal}")
-      rentalLoan[$"{k.ordinal}"] = rentalHolder[$each]
-      rentalKeyHeld[$each] = k.ordinal
-      rentalKeyShown[$each] = 1
+      rentalKeyLoan[$"{k.ordinal}"] = self
+      rentalKeyLit[$"{k.ordinal}"] = 1
     }
   }
 
   // Returning a key at the stand's tray.
   rule "rental-key-return" {
-    when pressing() and rentalCanRent() and rentalKeyHeld[$each] > 0
+    local held = rentalKeyHeld(bodyIndex(each))
+    when pressing() and held > 0
     mode: Edge
     forEach: region("rental-key-return")
-    rentalLoan[rentalKeyHeld[$each]] = 0
-    rentalKeyHeld[$each] = 0
-    rentalKeyShown[$each] = 0
+    rentalKeyLoan[held] = rentalShelved
   }
 
   // The key toggle: a player's keyToggle channel switches the key that player's own body carries off and on, wherever
   // it is.
   rule "rental-key-toggle" {
-    when channel(each, keyToggle) >= 1 and rentalKeyShown[$each] > 0
+    local held = rentalKeyHeld(bodyIndex(each))
+    when channel(each, keyToggle) >= 1 and held > 0
     mode: Edge
     forEach: $players
-    rentalKeyShown[$each] = 3 - rentalKeyShown[$each]
+    rentalKeyLit[held] = 1 - rentalKeyLit[held]
   }
 
   // A key whose holder leaves the gallery, or the world, goes back to its stand.
   rule "rental-key-leave" {
-    when rentalKeyHeld[$each] > 0 and (bodyPosition(each, x) < rentalKeyBoundsWorld.x0 or
-        bodyPosition(each, x) > rentalKeyBoundsWorld.x1 or
-        bodyPosition(each, y) < rentalKeyBoundsWorld.y0 or
-        bodyPosition(each, y) > rentalKeyBoundsWorld.y1 or
-        bodyPosition(each, z) < rentalKeyBoundsWorld.z0 or
-        bodyPosition(each, z) > rentalKeyBoundsWorld.z1)
+    when rentalKeyLoan[$each] >= 0 and (bodyPosition(`cell:rentalKeyLoan:$each`, x) < rentalKeyBoundsWorld.x0 or
+        bodyPosition(`cell:rentalKeyLoan:$each`, x) > rentalKeyBoundsWorld.x1 or
+        bodyPosition(`cell:rentalKeyLoan:$each`, y) < rentalKeyBoundsWorld.y0 or
+        bodyPosition(`cell:rentalKeyLoan:$each`, y) > rentalKeyBoundsWorld.y1 or
+        bodyPosition(`cell:rentalKeyLoan:$each`, z) < rentalKeyBoundsWorld.z0 or
+        bodyPosition(`cell:rentalKeyLoan:$each`, z) > rentalKeyBoundsWorld.z1)
     mode: Level
-    forEach: rentalKeyHeld
-    rentalLoan[rentalKeyHeld[$each]] = 0
-    rentalKeyHeld[$each] = 0
-    rentalKeyShown[$each] = 0
+    forEach: rentalKeyLoan
+    rentalKeyLoan[$each] = rentalShelved
   }
 
-  // The pass a carried key gives: each player's `wonderKey` register (wonder.puck) is 1 while its key shows switched
+  // The pass a carried key gives: each player's `wonderKey` register (wonder.puck) is 1 while it holds a key switched
   // on, the one fact every key rule above moves. The gate and the write read one local, so a firing closes its own gate.
   rule "rental-key-pass" {
-    local target = (rentalKeyShown[$each] == 1) ? 1.0 : 0.0
+    local self = bodyIndex(each)
+    local target = any(rentalKeyOrdinals, k => (rentalKeyLoan[k] == self and rentalKeyLit[k] == 1)) ? 1.0 : 0.0
     when bodyState(each, wonderKey) != target
     mode: Level
     forEach: $players
@@ -1373,64 +1329,52 @@ template galleryRentals(frame, players, home = "") {
 
   for (s, i) in toyboxStations {
     rule $"toybox-cartridge-{s.id}" {
-      when engaged(each, $"{(toyboxScreen + i)}") == 1 and rentalCanRent()
+      local self = bodyIndex(each)
+      local held = rentalCartridgeHeld(self)
+      when engaged(each, $"{(toyboxScreen + i)}") == 1
       mode: Edge
       forEach: region($"toybox-console-{s.id}")
       toyboxSwap[s.id] = toyboxCartridge[s.id]
-      toyboxCartridge[s.id] = rentalCartridgeHeld[$each]
-      rentalCartridgeHeld[$each] = toyboxSwap[s.id]
+      toyboxCartridge[s.id] = held
       toyboxTitle[s.id] = 0
-      if toyboxCartridge[s.id] > 0 {
-        rentalLoan[toyboxCartridge[s.id]] = (rentalStationLoan + i)
-        toyboxTitle[s.id] = rentalCartridgeTitle[toyboxCartridge[s.id]]
+      if held > 0 {
+        rentalCartridgeLoan[held] = rentalInDeck
+        toyboxTitle[s.id] = rentalCartridgeTitle[held]
       }
-      if rentalCartridgeHeld[$each] > 0 {
-        rentalLoan[rentalCartridgeHeld[$each]] = rentalHolder[$each]
+      if toyboxSwap[s.id] > 0 {
+        rentalCartridgeLoan[toyboxSwap[s.id]] = self
       }
     }
   }
 
-  // Leaving level 1, or the world (an absent body stands at the origin), returns the device.
+  // Leaving level 1, or the world (an absent body stands at the origin), returns a device or a cartridge.
   rule "rental-leave" {
-    when rentalHeld[$each] > 0 and (bodyPosition(each, y) < (galleryFloor[toyboxLevel] - 1) or bodyPosition(each, y) > (
-          galleryFloor[toyboxLevel] + 3
-        ))
+    when rentalLoan[$each] >= 0 and (bodyPosition(`cell:rentalLoan:$each`, y) < (galleryFloor[toyboxLevel] - 1) or
+        bodyPosition(`cell:rentalLoan:$each`, y) > (galleryFloor[toyboxLevel] + 3))
     mode: Level
-    forEach: rentalHeld
-    rentalLoan[rentalHeld[$each]] = 0
-    rentalHeld[$each] = 0
-    rentalModel[$each] = 0
+    forEach: rentalLoan
+    rentalLoan[$each] = rentalShelved
   }
   rule "rental-cartridge-leave" {
-    when rentalCartridgeHeld[$each] > 0 and (bodyPosition(each, y) < (galleryFloor[toyboxLevel] - 1) or bodyPosition(
-          each,
-          y
-        ) > (galleryFloor[toyboxLevel] + 3))
+    when rentalCartridgeLoan[$each] >= 0 and (bodyPosition(`cell:rentalCartridgeLoan:$each`, y) < (galleryFloor[toyboxLevel] - 1) or
+        bodyPosition(`cell:rentalCartridgeLoan:$each`, y) > (galleryFloor[toyboxLevel] + 3))
     mode: Level
-    forEach: rentalCartridgeHeld
-    rentalLoan[rentalCartridgeHeld[$each]] = 0
-    rentalCartridgeHeld[$each] = 0
+    forEach: rentalCartridgeLoan
+    rentalCartridgeLoan[$each] = rentalShelved
   }
-  for b in rentalBodies {
-    rule $"rental-shown-{b}" {
-      when rentalShown[$"{b}"] != rentalShows(b)
+  for d in rentalDevices {
+    rule $"rental-shown-{d.ordinal}" {
+      when rentalShown[$"{d.ordinal}"] != rentalShows(d)
       mode: Level
-      rentalShown[$"{b}"] = rentalShows(b)
+      rentalShown[$"{d.ordinal}"] = rentalShows(d)
     }
   }
 
-  // Each player's handheld pool: a brick and an advanced brick, advanced only while the body holds a device of that
-  // model. Every brick in the stalls plays the tetromino game and every advanced brick the moth's pip; their paths are
-  // this folder's, which `home` carries to the document that expands the module.
-  machines: flatMap(
-    rentalBodies,
-    b => [
-      (brickMachine(rentalHandheld(rentalModels[0], b), $"{home}../cartridges/cgb/tetromino.cgb.puck") with {
-        runsWhen { state: rentalModel, key: $"{b}", comparison: Equal, value: rentalModels[0].model }
-      }),
-      (advancedBrickMachine(rentalHandheld(rentalModels[1], b), $"{home}../cartridges/agb/pip.agb.puck") with {
-        runsWhen { state: rentalModel, key: $"{b}", comparison: Equal, value: rentalModels[1].model }
-      })
-    ]
+  // Each device's handheld machine, advanced only while the device is on loan.
+  machines: map(
+    rentalDevices,
+    d => (rentalMachine(d, home) with {
+      runsWhen { state: rentalLoan, key: $"{d.ordinal}", comparison: GreaterOrEqual, value: 0 }
+    })
   )
 }

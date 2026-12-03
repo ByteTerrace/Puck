@@ -285,6 +285,7 @@ public sealed partial class WorldPopulation {
                 ? entry.AdmissionInstalledGrantTemplates
                 : [.. entry.AdmissionInstalledGrantTemplates]),
             IsAuthorityTransferred: entry.IsAuthorityTransferred,
+            IsArrivalPlaced: entry.IsArrivalPlaced,
             IsRemoteHuman: entry.IsRemoteHuman,
             KitIndex: entry.KitIndex,
             Mobility: entry.Mobility,
@@ -478,6 +479,7 @@ public sealed partial class WorldPopulation {
         entry.TravelTurn = admission.TravelTurn;
         entry.Generation = admission.Generation;
         entry.IsAuthorityTransferred = admission.IsAuthorityTransferred;
+        entry.IsArrivalPlaced = admission.IsArrivalPlaced;
         entry.IsRemoteHuman = admission.IsRemoteHuman;
         entry.Mobility = admission.Mobility;
         entry.MobilityGeneration = admission.MobilityGeneration;

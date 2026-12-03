@@ -261,15 +261,21 @@ public readonly record struct WorldInputHoldSettings(
     bool EqualizeByDefault,
     IReadOnlyList<WorldInputHoldParticipant> Participants
 ) {
-    /// <summary>The longest hold, in seconds, any participant's input is delayed by. A hold equalizes the input latency
-    /// of participants on slower links; past a second the delay itself makes play unresponsive, and no link the hold
-    /// equalizes is slower, so a ceiling above it is refused where it is authored.</summary>
-    public const int MaxCeilingSeconds = 1;
+    /// <summary>The fewest expired history entries a held participant drops at once: its history compacts only when at
+    /// least this many, and at least half of it, have expired.</summary>
+    public const int HistoryCompactionFloor = 256;
 
-    /// <summary>The longest hold, in simulation ticks, at the fastest simulation rate a world can author (one step per
-    /// engine tick, <see cref="Puck.Maths.FixedTickConversion.TicksPerSecond"/>): the bound on <see cref="CeilingTicks"/>
-    /// at any rate.</summary>
-    public const int MaxCeilingTicks = (MaxCeilingSeconds * ((int)Puck.Maths.FixedTickConversion.TicksPerSecond));
+    /// <summary>The longest ceiling, in simulation ticks, whose participant history (<see cref="HistoryBound"/>) an
+    /// <see cref="int"/>-counted list can hold. How long a hold may be is the author's choice; this is only the
+    /// representable limit, refused where the hold is authored.</summary>
+    public const int MaxCeilingTicks = (((int.MaxValue - HistoryCompactionFloor) / 2) - 1);
+
+    /// <summary>Returns the most entries a participant's history holds under a ceiling: after every step either fewer
+    /// than <see cref="HistoryCompactionFloor"/> entries have expired ahead of the live window, or fewer than half the
+    /// history has, and the live window is at most one more than the ceiling.</summary>
+    /// <param name="ceilingTicks">The ceiling, at most <see cref="MaxCeilingTicks"/>.</param>
+    /// <returns>The entry count.</returns>
+    public static int HistoryBound(int ceilingTicks) => ((2 * (ceilingTicks + 1)) + HistoryCompactionFloor);
 
     /// <summary>Decompiles this compiled (ticks) settings row back to its authored (seconds) shape, at
     /// <paramref name="ratePerSecond"/> — the inverse of <see cref="WorldInputHoldAuthoring.Compile"/>. Exact whenever

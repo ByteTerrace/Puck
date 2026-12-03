@@ -25,12 +25,13 @@ Three of the owner's rulings in AGENTS.md shape everything below:
   every run, look or feel check reaches the lead as a verification request.
   Boots, windowed runs, benchmarks, look critics and broad tests are the lead's
   batch pass over many landed changes.
-- **The debug world is not validated now** (AGENTS.md, "Puck's purpose"). Every
-  compile, boot, test, sweep and benchmark names a gallery root
-  (`worlds/gallery/gallery.puck` or a variant), a lab under
-  `worlds/debug/labs/`, or a test world based on them. A test world whose basis
-  is `"debug"` is not run, and every check below that names the debug world is
-  held until the owner says otherwise.
+- **Live worlds vs. prior art** (AGENTS.md, "Puck's purpose"). The old debug
+  world and its `basis: "debug"` fixtures sit in `experimental/debug-world/` as
+  reference and are never compiled, booted or tested. Every compile, boot, test,
+  sweep and benchmark names the fresh debug world (`worlds/debug/debug.puck`), a
+  gallery root (`worlds/gallery/gallery.puck` or a variant), the official world
+  (`worlds/official/official.puck`), a lab under `worlds/debug/labs/`, or a test
+  world based on them.
 
 ## The landing bar
 
@@ -71,8 +72,8 @@ the change reaches.
    RTX 4070 at 2560 by 1440 against 16.7 ms.
    - A frame-bar verdict comes only from a real-time route played in motion:
      `puck benchmark` with a `--world` and a `--route` that world carries (a
-     lab's, since the gallery root has none yet; the debug route once the debug
-     world is validated again), in the lead's quiet window once per batch. It
+     lab's, since neither the gallery root nor the fresh debug world carries a
+     route yet), in the lead's quiet window once per batch. It
      never comes from `puck sweep --tour`, whose lockstep and held captures make
      [no frame-time reading](../../../docs/plans/benchmark.md#why-the-tour-is-slow-and-static).
    - The verdict names the device, the size, the backend and the topology it
@@ -267,7 +268,7 @@ carries no verdict. Read the scene from the world before judging any pixel:
    once, by partners and by the lead who routed it.
 3. The authored intent: the placement's `.puck` source and its comments, and
    the state that drives it (`world.state`, the day: `world.state day`).
-4. The view's treatment: `world.toon`, `world.exposure`, `world.lighting`.
+4. The view's treatment: `world.styled`, `world.exposure`, `world.lighting`.
 5. Only then judge the capture (`puck_capture_frame`, settled at a held sun for
    a comparison) against the reference panel, heading by heading, and write
    the verdict with the picks that support it.

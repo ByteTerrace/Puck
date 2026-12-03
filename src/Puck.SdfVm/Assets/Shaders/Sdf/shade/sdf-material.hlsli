@@ -30,8 +30,8 @@ struct SdfMaterialData {
     float scattering;
     float contactReach;
     float contactCoverage;
-    // The material's own style mode (SdfToon, row 22): zero inherits the world's default (sdfToonStyled).
-    float toonMode;
+    // The material's own style mode (SdfShadeStyle, row 22): zero inherits the world's default (sdfStyleEnabled).
+    float styleMode;
 };
 
 // A material's layers, each loaded by its own layer where it runs (sdfMaterialInsetLoad, sdfMaterialWeatheringLoad,
@@ -175,7 +175,7 @@ SdfMaterialData sdfMaterialLoad(int material) {
     data.scattering = asfloat(sdfWords[materialBase + 31u]).w;
     data.contactReach = f16tof32(sdfWords[materialBase + 20u].w & 0xFFFFu);
     data.contactCoverage = f16tof32(sdfWords[materialBase + 20u].w >> 16u);
-    data.toonMode = asfloat(sdfWords[materialBase + 22u]).x;
+    data.styleMode = asfloat(sdfWords[materialBase + 22u]).x;
 
     return data;
 }

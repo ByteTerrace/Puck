@@ -178,7 +178,7 @@ public readonly partial record struct BodyClocksSection(
 /// <param name="Clocks">The clocks, in the table's slot order.</param>
 [WireRecord(Deltas = true)]
 public readonly partial record struct BodyMotionRecencySection(
-    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount)] ReadOnlyMemory<ulong> Clocks
+    [WireSent(Cap = BodyActionSpecFactory.MaxRecencySlots)] ReadOnlyMemory<ulong> Clocks
 ) : IContinuationTableSection<BodyMotionRecencySection, ulong> {
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.MotionRecency;
@@ -297,7 +297,7 @@ public partial struct BodyActionSection : IContinuationSection<BodyActionSection
 /// <param name="Clocks">The clocks, lane by lane.</param>
 [WireRecord(Deltas = true)]
 public readonly partial record struct BodyLaneRecencySection(
-    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount)] ReadOnlyMemory<ulong> Clocks
+    [WireSent(Cap = (ChannelLimits.MaxChannels * BodyActionSpecFactory.MaxRecencySlots))] ReadOnlyMemory<ulong> Clocks
 ) : IContinuationTableSection<BodyLaneRecencySection, ulong> {
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.LaneRecency;
@@ -313,7 +313,7 @@ public readonly partial record struct WorldRegisterWriteImage([WireSent] bool Di
 /// <param name="Rows">The rows, in register order.</param>
 [WireRecord(Deltas = true)]
 public readonly partial record struct BodyRegisterWritesSection(
-    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount)] ReadOnlyMemory<WorldRegisterWriteImage> Rows
+    [WireSent(Cap = Puck.State.StateCapacity.MaxBodySlots)] ReadOnlyMemory<WorldRegisterWriteImage> Rows
 ) : IContinuationTableSection<BodyRegisterWritesSection, WorldRegisterWriteImage> {
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.RegisterWrites;
@@ -333,7 +333,7 @@ public readonly partial record struct WorldDurableInputImage([WireSent] bool Pre
 [WireRecord(Deltas = true)]
 public readonly partial record struct BodyDurableInputSection(
     [WireSent] ulong Tick,
-    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount)] ImmutableArray<WorldDurableInputImage> Rows
+    [WireSent(Cap = Puck.State.StateCapacity.MaxBodySlots)] ImmutableArray<WorldDurableInputImage> Rows
 ) : IContinuationSection<BodyDurableInputSection> {
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.DurableInput;
@@ -394,7 +394,7 @@ public readonly partial record struct WorldTapeSegmentImage([WireSent] PlayerInt
 /// <param name="Segments">The segments, in dequeue order.</param>
 [WireRecord(Deltas = true)]
 public readonly partial record struct BodyTapeSection(
-    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount)] ReadOnlyMemory<WorldTapeSegmentImage> Segments
+    [WireSent(Cap = WorldBody.MaxTapeSegments)] ReadOnlyMemory<WorldTapeSegmentImage> Segments
 ) : IContinuationSection<BodyTapeSection> {
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.Tape;

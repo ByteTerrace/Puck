@@ -343,6 +343,48 @@
       "additionalProperties": false,
       "default": null,
       "title": "WorldAvatarAdmission"
+    },
+    "deviceSeating": {
+      "enum": [
+        "Explicit",
+        "SharedFirstSeat",
+        "SeparateGamepads"
+      ],
+      "default": "Explicit",
+      "title": "WorldDeviceSeating",
+      "x-enumDescriptions": {
+        "Explicit": "Waits for an explicit device assignment.",
+        "SharedFirstSeat": "Shares the first active seat among the first device of each kind.",
+        "SeparateGamepads": "Seats gamepads individually and shares a keyboard and mouse at a seat."
+      }
+    },
+    "leftStick": {
+      "$ref": "./common.schema.json#/$defs/WorldStickResponse",
+      "default": null
+    },
+    "rightStick": {
+      "$ref": "./common.schema.json#/$defs/WorldStickResponse",
+      "default": null
+    },
+    "consoleToggle": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "controllerColors": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "default": null
     }
   },
   "additionalProperties": false,

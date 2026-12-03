@@ -36,6 +36,7 @@ function onFootControls() = {
             { channel: "strafe", id: "left", scale: -1, sources ["keyboard.a", "gamepad.dpadLeft"] }
             { channel: "strafe", id: "right", scale: 1, sources ["keyboard.d", "gamepad.dpadRight"] }
             { command: "player.move.strafe", id: "move", sources ["gamepad.leftStick"] }
+            { command: "player.profile.step", id: "profileStep", sources ["gamepad.leftStick.x"] }
             { command: "player.look.steer", id: "look", sources ["gamepad.rightStick"] }
             { command: "player.orbit", id: "orbit", sources ["mouse.button1"] }
             { command: "player.steer", id: "steer", label: "Steer", sources ["mouse.button2"] }

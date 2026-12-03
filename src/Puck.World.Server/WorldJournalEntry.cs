@@ -88,8 +88,16 @@ public readonly record struct WorldJournalEntry {
 
 // Rules can advance a site between two document edits. Recompose each accepted edit at its actual
 // pre-draw cursor and masks, even when the intervening rule firings are outside the document journal.
-internal sealed class MutationDrawHistory {
-    internal sealed record Position(long Installation, long Cursor, ClosedBitset256[]? Masks);
+internal sealed partial class MutationDrawHistory {
+    [Puck.Networking.WireRecord(Check = nameof(CheckPosition))]
+    internal sealed partial record Position([Puck.Networking.WireSent] long Installation, [Puck.Networking.WireSent] long Cursor,
+        [Puck.Networking.WireSent(Cap = ArenaCapacity.MaxDrawnMasks)] ClosedBitset256[]? Masks) {
+        private static void CheckPosition(ref Puck.Networking.WireReader reader, in Position position) {
+            if ((position.Installation <= 0) || (position.Cursor < 0)) {
+                reader.Fail(detail: $"private mutation position (installation {position.Installation}, cursor {position.Cursor}) is invalid", refusal: Puck.Networking.WireRefusal.PayloadMalformed);
+            }
+        }
+    }
     internal List<PrivateDrawWord> Words { get; } = [];
     internal Dictionary<long, Position> Positions { get; } = [];
 

@@ -180,11 +180,26 @@ motion fusion from live hardware.
 
 DualSense reads its factory gyro and accelerometer calibration from feature
 report `0x05`. Switch reads stick and IMU calibration from SPI flash, preferring
-the user block over the factory one, and each stick's own radial deadzone from its
-device parameters (`0x6086` left, `0x6098` right), normalized by the stick's
-travel; a Pro Controller reads about 0.11. Each falls back to its nominal scale,
-and the deadzone to 0.12, when a read is missing or implausible. Both Steam families use
-the fixed ±2000 deg/s and ±2 g scales of their sensors.
+the user block over the factory one. Missing or implausible calibration falls
+back to nominal travel. The Switch driver leaves stick deadzones to the world. Both Steam families use the fixed ±2000 deg/s and ±2 g
+scales of their sensors.
+
+`seatDefaults.leftStick` and `seatDefaults.rightStick` shape calibrated input
+before binding resolution, including for XInput controllers. Set `deadzone`
+in [0, 1), a positive `exponent`,
+and optionally `axial: true` to shape each axis independently. The standard
+chooses radial deadzones of 0.12. The engine adds no response when these rows
+are absent.
+
+`seatDefaults.deviceSeating` selects explicit device assignment,
+`SharedFirstSeat`, or `SeparateGamepads`. The standard selects
+`SharedFirstSeat`, so the first device of each kind can control the first
+active seat. `player.profile.step` accepts a signed axis and changes the
+candidate for a pending seat only when it crosses `seatDefaults.pickerThreshold`.
+The standard binds `gamepad.leftStick.x` at 0.6 on its resting and tabletop pages.
+`seatDefaults.controllerColors` lists indicator colors in local seat order.
+An unassigned controller or a seat without a color has its configurable
+indicator set to off.
 
 ## Keyboard, mouse commands, text, and pointer browsing
 
@@ -539,7 +554,7 @@ drivers' layouts (`ControllerProtocolTests`). Hardware observation is separate:
   DualSense Edge await a hardware run. Bluetooth input reports whose CRC fails
   are dropped.
 - **Observed on hardware, Switch Pro over USB:** every button including Capture
-  and Home, calibrated sticks and IMU, its stick deadzone from flash, battery,
+  and Home, calibrated sticks and IMU, battery,
   HD rumble at the default carriers and a steady Home LED, at about 75 Hz.
   Bluetooth, HD rumble at other carriers and Home LED patterns await a hardware
   run.

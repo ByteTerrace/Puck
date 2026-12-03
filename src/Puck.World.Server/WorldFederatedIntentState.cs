@@ -1,4 +1,5 @@
 using Puck.Commands;
+using Puck.Networking;
 using Puck.World.Protocol;
 
 namespace Puck.World.Server;
@@ -18,5 +19,6 @@ public readonly record struct WorldFederatedIntentState(long LeaseId, Principal 
     public const int MaximumPending = 1024;
 }
 /// <summary>Replay/checkpoint state for one federated owner. Socket lease identities remain transport-local.</summary>
-public readonly record struct WorldFederatedIntentCheckpoint(int Index, Principal Principal, IntentSubmission? Submission,
-    ReadOnlyMemory<IntentSubmission> Pending);
+[WireRecord]
+public readonly partial record struct WorldFederatedIntentCheckpoint([WireSent] int Index, [WireSent] Principal Principal, [WireSent] IntentSubmission? Submission,
+    [WireSent(Cap = WorldFederatedIntentState.MaximumPending)] ReadOnlyMemory<IntentSubmission> Pending);

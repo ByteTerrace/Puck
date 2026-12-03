@@ -814,9 +814,9 @@
           "default": null,
           "title": "WorldRenderExposure"
         },
-        "toon": {
-          "$ref": "#/$defs/ToonStyleDocument",
-          "description": "The world\u0027s default cel style (ToonStyleDocument), which every material that authors no style of its own takes: its ink, and the styled mark the live world.toon off suppresses with the Shade default it inks. On unless it says enabled: false; absent is off.",
+        "styled": {
+          "$ref": "#/$defs/ShadeStyleDocument",
+          "description": "The world\u0027s default shade style (ShadeStyleDocument), which every material that authors no style of its own takes: its ink, and the styled mark the live world.styled off suppresses with the Shade default it inks. On unless it says enabled: false; absent is off.",
           "default": null
         },
         "bloom": {
@@ -2006,7 +2006,7 @@
               }
             },
             "bodies": {
-              "description": "The body indices a visitor takes, in the order it takes them, each a distinct peer body within the capacity, at least bodies.networkPlayers of them; they are held for visitors alone, so no census stand-in, inhabitant, companion or autonomous traveler takes one. A world that keys a pool by the bodies its players hold (a torch or a handheld each) names them, so every visitor holds a body the pool serves. Absent, a visitor takes the lowest free peer body and no body is held for visitors.",
+              "description": "The body indices a visitor takes, in the order it takes them, each a distinct peer body within the capacity, at least bodies.networkPlayers of them; they are held for visitors alone, so no census stand-in, inhabitant, companion or autonomous traveler takes one. A world that keys a pool by the bodies its players hold (a torch or a handheld each) names them, so every visitor holds a body the pool serves. Absent, a visitor takes the lowest free peer body and no body is held for visitors. Which body a visitor takes never moves where it arrives.",
               "type": [
                 "array",
                 "null"
@@ -2406,6 +2406,48 @@
           "additionalProperties": false,
           "default": null,
           "title": "WorldAvatarAdmission"
+        },
+        "deviceSeating": {
+          "enum": [
+            "Explicit",
+            "SharedFirstSeat",
+            "SeparateGamepads"
+          ],
+          "default": "Explicit",
+          "title": "WorldDeviceSeating",
+          "x-enumDescriptions": {
+            "Explicit": "Waits for an explicit device assignment.",
+            "SharedFirstSeat": "Shares the first active seat among the first device of each kind.",
+            "SeparateGamepads": "Seats gamepads individually and shares a keyboard and mouse at a seat."
+          }
+        },
+        "leftStick": {
+          "$ref": "#/$defs/WorldStickResponse",
+          "default": null
+        },
+        "rightStick": {
+          "$ref": "#/$defs/WorldStickResponse",
+          "default": null
+        },
+        "consoleToggle": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "controllerColors": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "default": null
         }
       },
       "additionalProperties": false,
@@ -6485,13 +6527,13 @@
                       "default": null,
                       "title": "PaletteGlassDocument"
                     },
-                    "toon": {
-                      "$ref": "#/$defs/ToonStyleDocument",
-                      "description": "The slot\u0027s own cel style (ToonStyleDocument, on unless it says enabled: false, which keeps the slot continuous); null shades the slot with the world\u0027s default style (render.toon).",
+                    "styled": {
+                      "$ref": "#/$defs/ShadeStyleDocument",
+                      "description": "The slot\u0027s own shade style (ShadeStyleDocument, on unless it says enabled: false, which keeps the slot continuous); null shades the slot with the world\u0027s default style (render.styled).",
                       "default": null
                     },
-                    "toonSelect": {
-                      "description": "The slot\u0027s styles chosen live by a state cell (PaletteToonSelectDocument), whose case replaces Toon while the cell names one; null keeps Toon.",
+                    "styleSelect": {
+                      "description": "The slot\u0027s styles chosen live by a state cell (PaletteStyleSelectDocument), whose case replaces Styled while the cell names one; null keeps Styled.",
                       "type": [
                         "object",
                         "null"
@@ -6502,18 +6544,18 @@
                           "type": "string"
                         },
                         "cases": {
-                          "description": "Gets the looks, the first for the value zero (PaletteToonCaseDocument). The list is owned.",
+                          "description": "Gets the looks, the first for the value zero (PaletteStyleCaseDocument). The list is owned.",
                           "type": "array",
                           "items": {
-                            "description": "One look a PaletteToonSelectDocument chooses: the slot\u0027s cel style and its shade program while the case is selected. A case that leaves either out shades the slot without it: no style of its own (the world\u0027s default style) and no program of its own (the world\u0027s render.shade).",
+                            "description": "One look a PaletteStyleSelectDocument chooses: the slot\u0027s shade style and its shade program while the case is selected. A case that leaves either out shades the slot without it: no style of its own (the world\u0027s default style) and no program of its own (the world\u0027s render.shade).",
                             "type": [
                               "object",
                               "null"
                             ],
                             "properties": {
-                              "toon": {
-                                "$ref": "#/$defs/ToonStyleDocument",
-                                "description": "The case\u0027s style (ToonStyleDocument), or null for none.",
+                              "styled": {
+                                "$ref": "#/$defs/ShadeStyleDocument",
+                                "description": "The case\u0027s style (ShadeStyleDocument), or null for none.",
                                 "default": null
                               },
                               "shade": {
@@ -6523,7 +6565,7 @@
                               }
                             },
                             "additionalProperties": false,
-                            "title": "PaletteToonCaseDocument"
+                            "title": "PaletteStyleCaseDocument"
                           }
                         }
                       },
@@ -6533,7 +6575,7 @@
                       ],
                       "additionalProperties": false,
                       "default": null,
-                      "title": "PaletteToonSelectDocument"
+                      "title": "PaletteStyleSelectDocument"
                     },
                     "flow": {
                       "description": "The slot\u0027s flow layer (PaletteFlowDocument): shading that moves along an authored flow over still geometry; null moves nothing.",
@@ -13097,15 +13139,15 @@
       "additionalProperties": false,
       "title": "WorldRenderAirHeight"
     },
-    "ToonStyleDocument": {
-      "description": "A style mark on the wire (SdfToon): the world\u0027s default (render.toon) and a palette row\u0027s own (Toon) are this one shape. A style marks its material styled and carries no look: the banding and the ink are the material\u0027s shade program (the standard\u0027s celMaterial writes both), and the live world.toon off shades every styled material continuously and uninked. Presentation only; no field enters simulation state or the bake.",
+    "ShadeStyleDocument": {
+      "description": "A style mark on the wire (SdfShadeStyle): the world\u0027s default (render.styled) and a palette row\u0027s own (Styled) are this one shape. A style marks its material styled and carries no look: the banding and the ink are the material\u0027s shade program (the standard\u0027s celMaterial writes both), and the live world.styled off shades every styled material continuously and uninked. Presentation only; no field enters simulation state or the bake.",
       "type": [
         "object",
         "null"
       ],
       "properties": {
         "enabled": {
-          "description": "Whether the style is on; absent is on. False on a palette row keeps that material unstyled whatever the world\u0027s default is; false on render.toon leaves the world\u0027s default off.",
+          "description": "Whether the style is on; absent is on. False on a palette row keeps that material unstyled whatever the world\u0027s default is; false on render.styled leaves the world\u0027s default off.",
           "type": [
             "boolean",
             "null"
@@ -13114,7 +13156,7 @@
         }
       },
       "additionalProperties": false,
-      "title": "ToonStyleDocument"
+      "title": "ShadeStyleDocument"
     },
     "CameraBloom": {
       "type": [
@@ -15818,6 +15860,29 @@
       "additionalProperties": false,
       "title": "MotionScalarEnvelope"
     },
+    "WorldStickResponse": {
+      "description": "Shapes a calibrated stick in physical input routing before it reaches a binding.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "deadzone": {
+          "type": "number",
+          "default": 0
+        },
+        "exponent": {
+          "type": "number",
+          "default": 1
+        },
+        "axial": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false,
+      "title": "WorldStickResponse"
+    },
     "ShapeNonNullable9": {
       "enum": [
         "ToFixed",
@@ -18178,7 +18243,7 @@
       ],
       "properties": {
         "bodyIndex": {
-          "description": "The 0-based population entity index the placement rides \u2014 the same indexing Entity and the console\u0027s body:\u003Cn\u003E grant subject use, not the 1-based player.* seat number (body:1 is \u0022player 2\u0022). Validated within 0..the world\u0027s authored population capacity; the target need not be active at author time (see remarks \u2014 an inactive body at runtime makes the row contribute nothing, it does not refuse). Absent when Placement names the carrier; a row authors exactly one of the two.",
+          "description": "The 0-based population entity index the placement rides \u2014 the same indexing Entity and the console\u0027s body:\u003Cn\u003E grant subject use, not the 1-based player.* seat number (body:1 is \u0022player 2\u0022). Validated within 0..the world\u0027s authored population capacity; the target need not be active at author time (see remarks \u2014 an inactive body at runtime makes the row contribute nothing, it does not refuse). Absent when Placement names the carrier; a row authors exactly one of the three carrier spellings.",
           "type": [
             "integer",
             "null"
@@ -18195,6 +18260,22 @@
         },
         "placement": {
           "description": "The inhabited placement whose body the row rides, named by its Id: the lowest active entity that placement\u0027s inhabit facet spawned. The population assigns a body its index when it admits it, so a module that names its carrier this way rides it in whatever world composes the module and in whatever order. While no body inhabits the placement the row contributes nothing.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "state": {
+          "description": "The declared Int state.world row whose cell names the body the row rides: the cell holds a 0-based entity index, read as a rule\u0027s cell:\u003Crow\u003E:\u003Ckey\u003E body reference reads one (BodyOfCell), so the row rides whichever body a rule writes there, follows it while the cell holds it, and contributes nothing once the cell clears (a negative number, or no cell). A pool of carried things (a stall\u0027s handhelds, a rack of torches) is one row per thing, each naming its holder\u0027s cell, so what the world stands follows the things it stocks rather than the bodies that could hold them.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "key": {
+          "description": "The cell inside State, or null for its slot cell: present exactly when the row is keyed.",
           "type": [
             "string",
             "null"
@@ -20161,6 +20242,44 @@
       "additionalProperties": false,
       "title": "WorldHudFrameCandidate"
     },
+    "WorldSpeechSound": {
+      "description": "Pronunciation or pause for a group of Unicode scalars. An omitted group supplies the voiced fallback.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "characters": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "slots": {
+          "type": "integer",
+          "default": 1
+        },
+        "rest": {
+          "type": "boolean",
+          "default": false
+        },
+        "firstHz": {
+          "type": "integer",
+          "default": 0
+        },
+        "secondHz": {
+          "type": "integer",
+          "default": 0
+        },
+        "onsetHz": {
+          "type": "integer",
+          "default": 0
+        }
+      },
+      "additionalProperties": false,
+      "title": "WorldSpeechSound"
+    },
     "WorldVoiceProfile": {
       "description": "A character voice over an existing synth patch or an authored syllable sample set. HUD Text elements speak their resolved text on visible arrival or change. Pitch and formant scales distinguish speakers; cadence and pace determine the integer audio-frame schedule. Identity babble also uses the patch and cadence selectors; absent selectors mean no identity babble.",
       "type": [
@@ -20213,6 +20332,17 @@
             "string",
             "null"
           ],
+          "default": null
+        },
+        "sounds": {
+          "description": "The optional pronunciation and pause groups.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/WorldSpeechSound"
+          },
           "default": null
         }
       },

@@ -1724,40 +1724,22 @@ public sealed partial class InputRouter : IDisposable {
     // own sample TIMES the scale, via FixedQ4816's multiply (nearest, ties to even) — never the scale replacing the
     // sample. Any other live kind bound to a channel (no current binding does this) falls back to the constant.
     private static CommandValue ResolveValue(in CommandBinding binding, in InputSignal signal) {
-        if (binding.ChannelScale is not { } channelScale) {
-            return (binding.Value ?? signal.Value);
-        }
-
+        var sample = signal.Value;
         if (binding.Component is { } component) {
-            // An axis-component source decomposes an Axis2D sample into one scalar component BEFORE the exact same
-            // scale multiply the Axis1D branch below applies — the live stick magnitude feeds the channel instead
-            // of falling back to the constant scale (the gap a bare Axis2D source hits).
-            if (signal.Value.Kind != CommandValueKind.Axis2D) {
-                return CommandValue.Axis(value: channelScale);
+            if (sample.Kind != CommandValueKind.Axis2D) {
+                return binding.Value ?? CommandValue.Axis(binding.ChannelScale ?? 0f);
             }
-
-            var axis2 = signal.Value.AsAxis2D;
-            var componentSample = ((component == AxisComponent.X)
-                ? axis2.X
-                : axis2.Y
-            );
-
-            return ScaleThroughChannel(
-                relative: binding.Relative,
-                channelScale: channelScale,
-                sample: componentSample
-            );
+            var axis = sample.AsAxis2D;
+            sample = CommandValue.Axis(component == AxisComponent.X ? axis.X : axis.Y);
         }
 
-        if (signal.Value.Kind != CommandValueKind.Axis1D) {
-            return CommandValue.Axis(value: channelScale);
+        if (binding.ChannelScale is not { } channelScale) {
+            return binding.Value ?? sample;
         }
 
-        return ScaleThroughChannel(
-            relative: binding.Relative,
-            channelScale: channelScale,
-            sample: signal.Value.AsAxis1D
-        );
+        return sample.Kind == CommandValueKind.Axis1D
+            ? ScaleThroughChannel(relative: binding.Relative, channelScale: channelScale, sample: sample.AsAxis1D)
+            : CommandValue.Axis(value: channelScale);
     }
     // The one axis-through-channel conversion the component and Axis1D branches share: sample times the declared
     // scale in FixedQ4816 (nearest, ties to even), never a float multiply, so a channel's contribution rounds

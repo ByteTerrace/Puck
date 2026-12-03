@@ -49,7 +49,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
     // The audio director: its emitter derivation reconciles at the delivery boundary (AFTER the screen binder —
     // the chiasmus ordering, speakers consume screen slots) and its snapshot publishes at the end of every dress.
     private readonly IWorldAudioFrameFeed m_audio;
-    // The binder that owns the diegetic screens' CPU-fed GPU sources. The scene (ground + boulders) and the screens are
+    // The binder that owns the diegetic screens' CPU-fed GPU sources. The scene and the screens are
     // read LIVE from the client's delivered definition each rebuild, so a mutation's new geometry lands on the next
     // program rebuild; the binder's runtime source machinery is reconciled when the definition revision moves.
     private readonly IWorldScreenPresenter m_binder;
