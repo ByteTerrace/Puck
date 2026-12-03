@@ -1,0 +1,49 @@
+// A seat's way through the gallery on its own (gallery-root.puck): `puck test worlds/debug/gallery-root-tests.puck
+// --reproduce --jobs 1`. She walks in from the forecourt, rides the north lift from level 0 to level 2, where the game
+// stations stand, and sits down at the first station's near chair with the context button, so the replay covers the hall's
+// walking contact, the lift car's carried solid and the table's engagement with its chair rows. Every position is read
+// from layout.puck's plan and the station's own place (standard/game-station.puck), so the test follows the hall
+// however it is laid out. The test reads no machine, so the toybox's and the rentals' machines stay mounted but unstepped.
+
+schema: "puck.world.definition.v1"
+basis: "gallery-root"
+documentId: "gallery"
+
+import "gallery/layout"
+import "../standard/game-station"
+
+machines: map(concat(toyboxMachines, rentalMachines), name => { name: name, running: false })
+
+// Where she stands in the north lift's car, 0.575 m behind its middle toward the rail at its back (the car's own
+// geometry, gallery/lifts.puck), and in the first station's near chair, a few centimetres over its floor.
+let galleryCarStand = galleryWorld(galleryLifts[0].x, 0.05, (galleryLifts[0].z - 0.575))
+let galleryChairStand = gameStationChairAt(galleryGameStations[0], "near") + [0, 0.05, 0]
+let galleryChairFacing = gameStationChairYaw(galleryGameStations[0], "near")
+let galleryCarPose = $"{galleryCarStand[0]} {galleryCarStand[1]} {galleryCarStand[2]} 0 0 0 0"
+let galleryChairPose = $"{galleryChairStand[0]} {galleryChairStand[1]} {galleryChairStand[2]} {galleryChairFacing} 0 0 0"
+
+test "a seat walks in, rides the lift to level 2 and sits at the first station" {
+  when {
+    ticks 5
+    seat1: body.fly 1 0 0 0 0 0 2
+    ticks 70
+    for pose in [galleryCarPose] {
+      seat1: body.pose {pose}
+    }
+    ticks 30
+    seat1: world.state.cell.set liftCall 0 2
+    ticks 180
+    for pose in [galleryChairPose] {
+      seat1: body.pose {pose}
+    }
+    ticks 10
+    seat1: body.press interact
+    ticks 20
+  }
+  expect {
+    liftLevel[0] == 2
+    fact(body, 0, Grounded) == 1
+    bodyPosition(body, 0, y) > 9
+    gameStationChairOf[0].near == 1
+  }
+}

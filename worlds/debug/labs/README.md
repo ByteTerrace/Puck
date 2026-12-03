@@ -493,6 +493,11 @@ What decides each, once the bake's done line has printed:
 - **Screen.** Walking at the turned screen's face and edges, she stops at the drawn slab: never at an invisible wall in
   front of it or past its corners, where its world-axis box would have held her.
 
+Its `test` blocks are the determinism proof (`puck test worlds/debug/labs/physics.puck --reproduce --jobs 1`, which
+replays every tick with the schedule off and compares the states): the crates stand and the pucks lie flat, the balls
+roll the ramp down and give up their height, a walker run into a stack moves its first crate, a walker run at the walls
+stops at the first, and a walker steps up the low flight of stairs.
+
 ### Shapes
 
 [shapes.puck](shapes.puck): one display station holding the whole catalog, as
@@ -658,6 +663,11 @@ a held midday:
 Places: `hero` / `odds` facing all four tables, plus `dice`, `deck`, `search`
 and `fingerprint` (`debug.go <place>`).
 
+Its `test` block is the determinism proof (`puck test worlds/debug/labs/odds.puck --reproduce --jobs 1`): the seeded
+tallies finish, the closed-form odds are the true counts, and while the tallies run the live bag loses a card, gets it
+back and has a card's value changed, and the forward bag's fingerprint follows a removal, a re-add and a move, each
+reading checked against the exact answer.
+
 ### Chance
 
 [chance.puck](chance.puck): sliding-window aggregates (`StateDomain.Window` over
@@ -683,6 +693,10 @@ studio floor under a held midday:
 
 Places: `hero` / `chance` facing all three tables, plus `windows`, `spread` and
 `fractions` (`debug.go <place>`).
+
+Its `test` block is the determinism proof (`puck test worlds/debug/labs/chance.puck --reproduce --jobs 1`): the windows
+end where the scores put them and agree after the undo and the replay, the draws finish and cover their grids, the
+fractions are the simplest ones, and the live bag's odds follow a removal and a re-add.
 
 ### Scatter
 
@@ -712,3 +726,8 @@ solid hashed `jitter` colliders.
 Places: `hero`, `slope-band`, `moisture-valley`, `jitter-pad` and `far-plateau`
 (`debug.go <place>`); cameras: `scatter-overview`, `scatter-slope-band`,
 `scatter-moisture-valley` and `scatter-far-stream`.
+
+[scatter-tests.puck](scatter-tests.puck) is the determinism proof (`puck test worlds/debug/labs/scatter-tests.puck
+--reproduce --jobs 1`): the lab with its override table running on the clock, a walker crossing the rocks' collision
+cells at the hill and at the far plateau, and the `moisture` field edited mid-run so the replay restores the edited
+lattice.
