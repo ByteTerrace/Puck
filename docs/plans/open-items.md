@@ -1473,12 +1473,19 @@ Steps 1–7 have landed (step 7 for own-world mirrors, `$self relayed`); what
 remains in this packet is remote interaction admission, prediction and clock
 parity across machines, and the unbuilt steps above.
 
-- [high, M1] **Gallery visitor admission grants no station or machine
-  control.** Remote players must interact with every feature against the CPU or
-  another player, so gallery admission (`worlds/debug/gallery/root.puck`) needs
-  `visitorAdmissionRow(..., controls: ...)` granting `Control` over its
-  stations (`gameStationControls`), tables, terminals and machines, matching
-  `worlds/debug/labs/board-games.puck`.
+- [high, M1] **The gallery admits no visitor.** Its roots' only admission row
+  (`galleryRoot` in `worlds/debug/gallery/root.puck`) admits sessions, so a
+  `--connect` seat's body is refused, and they declare no
+  `host.authorityNamespace` (a hand pair names one with `--authority-namespace`
+  on both runs). The official world that imports the gallery as a module
+  authors both: `visitorAdmissionRow(..., controls: ...)` from
+  `worlds/standard/visitors.puck`, whose controls a visitor needs to work what a
+  local seat works. Each of these is checked by `Control` on the authority: the
+  toybox's deck screens (`toyboxScreen` onward, `screenControls`), the rental
+  handhelds' screens (`rentalScreenOf`, `screenControls`), the shape displays'
+  consoles (`placement:display-<id>-screen`, which their contact sweeps read),
+  the portals' panels once the library is wired (`panelControls`), and the game
+  stations' tables (`gameStationControls`).
 - [high] **Cross-machine `gallery-quick` prediction and authority clock lag.**
   On a Steam Machine seat playing `gallery-quick` against a `gallery-root`
   authority on the RTX 4070 (`puck benchmark serve` and `--pair-bundle`), every
