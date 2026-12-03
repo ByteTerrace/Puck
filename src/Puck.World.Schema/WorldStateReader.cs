@@ -135,7 +135,7 @@ public static class WorldStateReader {
             return false;
         }
 
-        whole = Whole(kind: row.Kind, raw: rawValue);
+        whole = StateCycle.Phase(baseValue: rawValue, kind: row.Kind);
 
         return true;
     }
@@ -166,7 +166,7 @@ public static class WorldStateReader {
     /// <returns><see langword="true"/> when the value is an Int or Fixed number.</returns>
     public static bool TryWhole(CellValue value, out long whole) {
         if (value.HasValue && (value.Kind is CellKind.Int or CellKind.Fixed)) {
-            whole = Whole(kind: value.Kind, raw: value.Raw);
+            whole = StateCycle.Phase(baseValue: value.Raw, kind: value.Kind);
 
             return true;
         }
@@ -175,8 +175,6 @@ public static class WorldStateReader {
 
         return false;
     }
-    // A Fixed cell holds Q48.16; its whole part, floored, is the number.
-    private static long Whole(CellKind kind, long raw) => ((kind == CellKind.Fixed) ? (raw >> FixedQ4816.FractionBitCount) : raw);
     /// <summary>Reads a <c>Fixed</c> cell by name, for a consumer that binds a number to a row and keeps its own value
     /// where the row does not answer.</summary>
     /// <param name="definition">The document whose arena is read.</param>

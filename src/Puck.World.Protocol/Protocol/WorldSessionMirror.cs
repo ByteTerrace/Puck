@@ -1655,13 +1655,8 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
     );
     /// <inheritdoc/>
     /// <remarks>Reads the cell as the latest delivery holds it, at the mirror's tick.</remarks>
-    public bool TryCellBody(string row, string? key, out int index) {
-        index = (m_synchronizedStateView.TryReadWhole(engineTick: EngineTick, key: key, rowName: row, tick: Tick, whole: out var whole)
-            ? WorldBodiesLimits.BodyOfCell(capacity: WorldBodiesLimits.IndexLimit, whole: whole)
-            : -1);
-
-        return (index >= 0);
-    }
+    public bool TryCellBody(string row, string? key, out int index) =>
+        m_synchronizedStateView.TryReadBody(engineTick: EngineTick, index: out index, key: key, rowName: row, tick: Tick);
 
     /// <summary>Gets the in-place portal crossings each entity has made, which a consumer that latched an entity's
     /// world-space pose carries it through, as <c>WorldClient.Carries</c> does for the local world.</summary>
