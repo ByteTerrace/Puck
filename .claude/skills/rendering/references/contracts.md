@@ -573,13 +573,17 @@ render goes through a staging, or its recording reaches `Staged` with no tables.
 `OwesPreparation` would rebuild at once, so a parked residency owes nothing and has nothing arriving.
 The host residency (the boot world's) parks by the same rule. Its capture still places the cameras every frame, but its
 preparation of a parked host settles nothing. The sight judges it from construction (`SdfWorldResidency.JudgeBySight`), so
-whether it stays resident never depends on the order its seats arrived in. A seat presented in it wants it each frame before
-parking is decided (`SdfWorldPasses` `hostSeated`, from `WorldFramePresenter.SeatsHere`), a render of it is the sight's want
-(`SdfWorldPasses.PrepareRender`), and a window onto it wants it through the sight's walk, so a presentation whose every seat
-is routed into another world's scene
-(a client joined to a remote authority) lets it go, arrival included, rather than baking and lighting a world no one sees.
-Readiness and settled skip it only while `WorldScreenBinder.HostStandsAside` holds: it is parked and the last Dress
-presented no seat in it (`WorldFramePresenter.SeatsHere`).
+whether it stays resident never depends on the order its seats arrived in. One door wants every residency: the sight's
+walk (`WorldViewGraphHost.WantSightedWorlds`, inside the host's capture after the routes are dressed) wants the world each
+displayed view resolves to this frame (seats, operator and named cameras, panes, roots, and camera views a displayed
+consumer reads), whether its render runs or stands on its cadence, and the world behind each window it sees or nears; a
+reader that takes from a sighted residency (the far product) wants it while it reads. A render observes but never wants,
+so a window kept rendering only for an arrival lets its world go. A presentation whose every seat is routed into another
+world's scene (a client joined to a remote authority) and that shows nothing of the host lets it go, arrival included.
+Readiness and settled skip it only while `WorldScreenBinder.HostStandsAside` holds, which is `StandsParked`: a frame that
+shows it has claimed its wake before the pump reads either. A parked host the sight wakes with no view rendering it is
+staged as the frame's minimum, so its bake and lighting bind their work, and a park resets the tables-built signal, so a
+pass build waits for the next tables (`SdfWorldResidency.WaitTablesAsync`, `WaitReadyTablesAsync`).
 A view its viewer may not see now is paused (`WorldViewGraphHost.ApplyPause`) and publishes nothing; the render graph
 treats such a producer with no image as it does an absent source (`RenderGraphRuntime.NoteStandIn`), so a reader drawing
 its stand-in (a shut portal's glass) holds no frame completion, engine readiness or capture.
