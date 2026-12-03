@@ -51,8 +51,10 @@ The old debug world sits in `experimental/debug-world/` as reference; every boot
 (`worlds/debug/debug.puck`), a gallery root (`worlds/gallery/gallery.puck` or a variant), the
 official world (`worlds/official/official.puck`), a lab under `worlds/debug/labs/`, or a test world
 based on them. `puck benchmark` defaults to the official world and plays its `gallery-quick` and
-`gallery` routes; another world takes `--world` and a `--route` it carries. Where a procedure below
-names a batch's sweep or route, it runs on those worlds.
+`gallery` routes; another world takes `--world` and a `--route` it carries. `puck sweep` and
+`puck_world_start` default to the gallery, and `puck motion` takes `--world` and `--scenarios` (the
+Moth lab's motion studio carries a set). Where a procedure below names a batch's sweep or route, it
+runs on those worlds.
 
 **Winding down.** When the owner says to let the lanes wrap up naturally, the lead starts no new
 lane and sends the running lanes nothing: each finishes its brief as written, and the lead merges

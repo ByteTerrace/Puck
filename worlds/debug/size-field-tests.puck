@@ -35,7 +35,9 @@ sizeField(
   passSize: "full"
 )
 
-terminalPlay(terminals: [{ at [-6, 0, -2], camera: "moth-camera", spawn: "stand", needs [{ register: "size", atLeast: 0.5 }] }])
+terminalPlay(
+  terminals: [{ at [-6, 0, -2], camera: "moth-camera", spawn: "stand", needs [{ register: "size", atLeast: 0.5 }] }]
+)
 
 spawnPoints [
   { id: "stand", position [-6, 0, -2], yawDegrees: 0 }

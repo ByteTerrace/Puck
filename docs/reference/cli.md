@@ -2498,8 +2498,9 @@ real `Puck.World` on the world `--world` names (required: the world whose layout
 the scenarios or the route are written for; windowed, always with `--devices none`, with a
 state directory of its own that the run removes), turns `world.lockstep` on
 before waiting for the bakes, selects the scenario file's layout (a world's
-`motion` layout, such as the debug world's in `studio.puck`: four cameras riding body 0, `profile`,
-`front`, `feet` and a world-axes `turn` camera), and runs each scenario from a
+`motion` layout, such as the Moth lab's (`worlds/debug/labs/motion-studio.puck`, run with
+`--world worlds/debug/labs/moth.puck --scenarios worlds/debug/labs/moth-motion.scenarios.json`):
+four cameras riding body 0, `profile`, `front`, `feet` and a world-axes `turn` camera), and runs each scenario from a
 reset body on exact ticks with `world.at` and settled `world.screenshot … slots`
 stills. Every scenario runs in the avatar studio, a neutral grey room with
 judging aids ([the studio](#the-studio)). It is GPU work: take the GPU lease and

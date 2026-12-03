@@ -38,22 +38,21 @@ public static class WorldSemanticValidator {
                 continue;
             }
 
-            var candidate = ((JsonObject)composedRoot.DeepClone());
+            // A row the test writes that the root's own body does not declare is either new or a refinement of a row
+            // the root inherits through its basis or imports (a given line on an imported row), so the rows compose
+            // over the composed root by the one overlay rule a document's body composes by, refining by name.
+            var testRows = Added(array: ((test.Json["state"] as JsonObject)?["world"] as JsonArray), known: rootRows);
+            var overlay = ((testRows.Count == 0)
+                ? []
+                : new JsonObject { ["state"] = new JsonObject { ["world"] = new JsonArray(items: [.. testRows.Select(selector: static row => row.DeepClone())]) } });
 
-            if (candidate["state"] is not JsonObject state) {
-                state = [];
-                candidate["state"] = state;
-            }
-            if (state["world"] is not JsonArray rows) {
-                rows = [];
-                state["world"] = rows;
+            if (!WorldDocumentBasis.TryMerge(basis: composedRoot, composed: out var candidate, overlay: overlay, reason: out var mergeReason) || (candidate is null)) {
+                diagnostics.ReportError(code: PuckDiagnosticCodes.SemanticValidation, message: $"test '{test.Test}' does not compose over its world: {mergeReason}", span: SourceSpan.None);
+                continue;
             }
             if (candidate["rules"] is not JsonArray candidateRules) {
                 candidateRules = [];
                 candidate["rules"] = candidateRules;
-            }
-            foreach (var row in Added(array: ((test.Json["state"] as JsonObject)?["world"] as JsonArray), known: rootRows)) {
-                rows.Add(item: row.DeepClone());
             }
             foreach (var rule in rules) {
                 candidateRules.Add(item: rule.DeepClone());

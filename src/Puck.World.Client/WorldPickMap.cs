@@ -1,3 +1,4 @@
+using System.Globalization;
 using Puck.SdfVm;
 
 namespace Puck.World.Client;
@@ -113,9 +114,14 @@ public sealed class WorldPickMapBuilder {
     }
 
     private sealed class WorldPickMap(Dictionary<int, WorldPickTarget> instances, WorldPickTarget?[] meshes, Dictionary<(string Prototype, int Material), int> materials) : ISdfPickMap {
-        // The label is formatted when a pick asks for it; a rebuilt emission stores only the palette slot.
-        public string? MaterialName(uint identity, int material) => (((Resolve(identity: identity) is WorldPickTarget { Prototype: { } prototype }) && materials.TryGetValue(key: (prototype, material), value: out var slot))
-            ? $"{prototype}.palette[{slot}]" : null);
+        // The label is written when a pick asks for it; a rebuilt emission stores only the palette slot.
+        public bool TryWriteMaterialName(uint identity, int material, Span<char> destination, out int written) {
+            written = 0;
+
+            return (Resolve(identity: identity) is WorldPickTarget { Prototype: { } prototype }) &&
+                materials.TryGetValue(key: (prototype, material), value: out var slot) &&
+                destination.TryWrite(provider: CultureInfo.InvariantCulture, charsWritten: out written, handler: $"{prototype}.palette[{slot}]");
+        }
         public string? Name(uint identity) => ((Resolve(identity: identity) is WorldPickTarget { Name: { Length: > 0 } name }) ? name : null);
         public object? Resolve(uint identity) {
             var source = SdfVisibility.SourceOf(identity: identity);

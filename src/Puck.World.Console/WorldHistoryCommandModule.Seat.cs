@@ -17,11 +17,14 @@ public sealed partial class WorldHistoryCommandModule {
         args.Is(index: 0, value: "branch") ||
         args.Is(index: 0, value: "scrub")
     );
-    // The dispatch-time check: the console runs every form; anyone reads the row; a seat runs the seat forms when it
+    // Whether the invocation's principal operates the world, as the registry dispatching it decides for every operator
+    // verb (its ICommandAuthority).
+    private static bool Operates(CommandContext context) => (context.Registry?.IsOperator(context: context) == true);
+    // The dispatch-time check: the operator runs every form; anyone reads the row; a seat runs the seat forms when it
     // holds control over history, and no other form.
-    private CommandResult? Admission(WireArgs args, Principal principal) {
+    private CommandResult? Admission(WireArgs args, Principal principal, bool operates) {
         if (
-            (m_instances.Boot?.Server.Grants.IsOperator(principal) == true) ||
+            operates ||
             ((args.Count == 1) && args.Is(index: 0, value: "row"))
         ) {
             return null;
@@ -49,8 +52,10 @@ public sealed partial class WorldHistoryCommandModule {
             return CommandResult.None;
         }
 
+        var operates = Operates(context: context);
+
         if (
-            (m_instances.Boot?.Server.Grants.IsOperator(context.Principal) != true) &&
+            !operates &&
             !m_history.TryAuthorize(principal: context.Principal, refusal: out var denial)
         ) {
             return CommandResult.Error(output: $"[world.history: drag refused — {denial}]");
@@ -63,7 +68,7 @@ public sealed partial class WorldHistoryCommandModule {
             return CommandResult.None;
         }
 
-        return Seek(target: tick, verb: "drag", principal: context.Principal);
+        return Seek(target: tick, verb: "drag", operates: operates);
     }
     private CommandResult Row() {
         Span<ulong> keyframes = stackalloc ulong[WorldHistory.RowKeyframes];
@@ -120,7 +125,7 @@ public sealed partial class WorldHistoryCommandModule {
 
         return new CommandResult(Output: $"[world.history: saved branch '{name}' as tape '{tape}' ({path}) | forked from '{WorldHistory.SavedBranchParent}' | re-drive {verdict.Describe()}]") { IsError = !verdict.Match };
     }
-    private CommandResult Scrub(WireArgs args, Principal principal) {
+    private CommandResult Scrub(WireArgs args, bool operates) {
         if (
             (args.Count != 2) ||
             !args.TryFloat(index: 1, value: out var fraction) ||
@@ -133,8 +138,8 @@ public sealed partial class WorldHistoryCommandModule {
 
         // With no window there is no tick to name; the seek names why.
         return (m_history.TryTickAt(fraction: fraction, tick: out var tick)
-            ? Seek(target: tick, verb: "scrub", principal: principal)
-            : Seek(target: 0UL, verb: "scrub", principal: principal));
+            ? Seek(target: tick, verb: "scrub", operates: operates)
+            : Seek(target: 0UL, verb: "scrub", operates: operates));
     }
     private CommandResult Switch(WireArgs args) {
         if (args.Count != 2) {

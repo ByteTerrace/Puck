@@ -4,8 +4,9 @@
 // standard player module wearing the Moth, or another avatar such as the standard's walker), stands its own ground,
 // names the spawn point its seats boot at (`bodies.seatSpawns`) and overrides what it needs of the rest by id. The labs'
 // stage (labs/stage.puck) is this set on an 18 m inspection floor, seating the Moth, with the inspection cameras round
-// her; a world that stands its own site, such as the gallery (gallery/root.puck) and the tree's lab, or seats another
-// character, such as the avatar lab's home, is built on the set directly.
+// her; a world that stands its own site, such as the gallery (building/root.puck) and the tree's lab, or seats another
+// character, such as the avatar lab's home, is built on the set directly. It declares no schema: it is no world of its
+// own, and the world built on it declares one.
 import "../standard/inputs"
 import "../standard/quality"
 import "../standard/styles"

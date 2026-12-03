@@ -8,7 +8,7 @@ using Xunit;
 namespace Puck.World.Tests;
 
 /// <summary>
-/// CONTRACT UNDER TEST: <c>world.cull</c> echoes the live cull level, spells the three levels (<c>on</c> is
+/// CONTRACT UNDER TEST: <c>world.cull</c> echoes the live cull level, spells its four levels (<c>on</c> is
 /// <c>occlusion</c>), refuses any other word, and submits a level as the <c>cull</c> session lever carrying the level's
 /// number, without touching the settings itself: the server's grant check applies the lever.
 /// </summary>
@@ -47,6 +47,7 @@ public sealed class WorldCullLeverLawTests {
     }
     [InlineData("on", SdfMeshCullLevel.Occlusion)]
     [InlineData("occlusion", SdfMeshCullLevel.Occlusion)]
+    [InlineData("camera", SdfMeshCullLevel.Camera)]
     [InlineData("frustum", SdfMeshCullLevel.Frustum)]
     [InlineData("off", SdfMeshCullLevel.Off)]
     [Theory]
@@ -81,7 +82,7 @@ public sealed class WorldCullLeverLawTests {
 
         Assert.True(condition: result.IsError);
         Assert.Contains(
-            expectedSubstring: "occlusion|frustum|off|status]",
+            expectedSubstring: "occlusion|camera|frustum|off|status]",
             actualString: result.Output
         );
         Assert.Empty(collection: levers);

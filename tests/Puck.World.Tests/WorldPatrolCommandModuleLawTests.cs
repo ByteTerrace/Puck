@@ -55,7 +55,8 @@ public sealed class WorldPatrolCommandModuleLawTests {
         var script = new WorldTickScript(completedTick: static () => 10UL, registry: static () => throw new InvalidOperationException(), source: static () => throw new InvalidOperationException());
         var module = new WorldPatrolCommandModule(script: script, timeline: timeline, view: () => view);
 
-        return (new CommandRegistry(modules: [module]), script);
+        // world.patrol is an operator verb, and the console line every law submits is the operator's, as in a World.
+        return (new CommandRegistry(modules: [module], authority: new ConsoleOperates()), script);
     }
     private const string Offsets = "0.5,0.3/0.46,0.68/0.54,0.68/0.42,0.38/0.58,0.38";
     private const int SampleCount = 6;

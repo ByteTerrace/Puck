@@ -93,7 +93,10 @@ rule "noclip-form" {
 // In the suit, noclip holds flight mode on, so she wears her flight pose while she flies through things and hovers
 // where she switches noclip off. Out of the suit she has no flight pack (suit-toggle.puck), so she falls when it ends.
 rule "noclip-flight" {
-  when bodyState(each, noclip) == 1 and ((bodyState(each, suit) == 1) or (bodyState(each, suit) == 3)) and bodyState(each, flightFuel) == 0
+  when bodyState(each, noclip) == 1 and (bodyState(each, suit) == 1 or bodyState(each, suit) == 3) and bodyState(
+      each,
+      flightFuel
+    ) == 0
   mode: Level
   forEach: $bodies
   setBodyState(key: $each, state: "flightFuel", expression: 1000)

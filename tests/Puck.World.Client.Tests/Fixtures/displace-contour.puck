@@ -34,6 +34,12 @@ prototypes {
 }
 
 placements {
-  placement "ridge" { prototype: "ridge", position [0, 0, 0] }
-  placement "boards" { prototype: "boards", position [8, 0, 0] }
+  placement "ridge" {
+    prototype: "ridge"
+    position [0, 0, 0]
+  }
+  placement "boards" {
+    prototype: "boards"
+    position [8, 0, 0]
+  }
 }
