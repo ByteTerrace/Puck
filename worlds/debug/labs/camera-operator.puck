@@ -1,6 +1,6 @@
 // The camera operator's lab: cameras that ride things in the world and frame others, read where each frame draws what
 // they ride, on the stage's floor under a clear noon. Boot it with `--world worlds/debug/labs/camera-operator.puck`; the
-// seat starts on the stage. Each camera is the standard's `ridingCamera` (../../standard/camera.puck), shown in the
+// seat starts a few steps south of the stage's middle, facing the lift and the crane. Each camera is the standard's `ridingCamera` (../../standard/camera.puck), shown in the
 // window with `view.override camera <name>` and back with `view.override camera auto`:
 //
 //   rear-view    rides a camera pod the Moth carries over her shoulder (an attached placement), looking back the way she
@@ -46,14 +46,14 @@ let labCraneReach = 3.2
 let labCraneHeight = 2.8
 let labCraneTip = 3
 
-// A few steps south of the stage's middle, facing the lift and the crane north of it (yaw 0 faces -Z). The seats boot on
-// the stage itself.
+// Where the seats boot: a few steps south of the stage's middle, facing the lift and the crane north of it (yaw 0 faces
+// -Z), beside the companion's arrival and where the route starts.
 spawnPoints [
-  { id: "camera-operator", position [0, 0, 4], yawDegrees: 0 }
+  { id: "start", position [0, 0, 4], yawDegrees: 0 }
 ]
 
 bodies {
-  seatSpawns [stage]
+  seatSpawns [start]
 }
 
 companionDesign(population: 8)

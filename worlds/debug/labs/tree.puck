@@ -10,6 +10,9 @@ schema: "puck.world.definition.v1"
 basis: "../set"
 documentId: "lab-tree"
 
+// The Moth walks the tree, noclip ahead of her so its kit selector reads before her suits'.
+import "../../standard/noclip"
+import "../player"
 import "../day-alone"
 import "lab-standard"
 import "../size"

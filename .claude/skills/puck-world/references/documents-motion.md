@@ -275,7 +275,7 @@ reading every server check makes); while the delivered body carries the
 and pitch: forward splits into `cos(pitch)` on the planar pair (and the
 `MoveX/Y/Z` triple when declared) and `-sin(pitch)` added to the `MoveUp` role
 the free hold's `thrust` reads, so a flier travels its view ray. On a surface
-it composes as `World`. The noclip kit (`worlds/debug/noclip.puck`) and the
+it composes as `World`. The noclip kit (`worlds/standard/noclip.puck`) and the
 standard free camera opt in. The client reads the body's own delivered kit,
 not the world's default seat kit, so a kit selected by state moves in its own
 frame. The explicit `MoveUp` channel stays live under every `MoveFrame` and
@@ -337,9 +337,13 @@ the profileless fallback. Absent (the default) is wide-open;
 `min == max` pins the effective speed outright; the
 validator refuses `min > max` and refuses a kit whose OWN `speed.value`
 falls outside its own envelope, by name. `identity.show`'s
-`moveEffective=` echoes what the sim actually applied beside `move=` (the
+`moveEffective=` echoes the walk the sim actually applied beside `move=` (the
 profile's raw request) — the two diverge only when an envelope is
-narrower than what the profile asked for. `MotionScalarEnvelope` is the
+narrower than what the profile asked for; a held run multiplies it after
+the clamp. It and `kit=`/`look=` are read from the instance holding the
+seat's body (its `WorldQuery.PlayerWhere` answer's `BodyWhere` payload),
+so they hold after a crossing; `body.where` prints the same `kit=` and
+`look=`. `MotionScalarEnvelope` is the
 reusable shape every overridable scalar adopts, never a bespoke
 bound.
 

@@ -195,9 +195,11 @@ public sealed partial class WorldBody {
     /// <summary>Formats the standalone <c>body.where</c> echo — the bracket-tagged, index-prefixed line a piped run
     /// asserts against — as the full 6DOF pose plus the fact mask:
     /// <c>[body.where: body:{N} pos=(x.xx, y.yy, z.zz) yaw=ddd° pitch=ddd° roll=ddd° facts=grounded|holdingunwalkable
-    /// home=(x.xx, y.yy, z.zz) scale=s.ss vel=(x.xx, y.yy, z.zz) com=(x.xx, y.yy, z.zz)]</c>. One format always.
-    /// <c>vel=</c> is the body's authoritative velocity in metres per second: its planar velocity's x and z around
-    /// its vertical velocity, or a rigid body's world velocity. A grounded entity keeps a
+    /// home=(x.xx, y.yy, z.zz) scale=s.ss vel=(x.xx, y.yy, z.zz) kit=name look=name com=(x.xx, y.yy, z.zz)]</c>. One
+    /// format always. <c>vel=</c> is the body's authoritative velocity in metres per second: its planar velocity's x
+    /// and z around its vertical velocity, or a rigid body's world velocity. <c>kit=</c> and <c>look=</c> name the kit
+    /// and look rows the body runs and wears now (<see cref="KitName"/>, <see cref="LookName"/>), absent for a body
+    /// bound to no population. A grounded entity keeps a
     /// canonical level orientation — <c>pitch=0 roll=0</c> — while <c>y</c> is its resolved ground foot point
     /// (<c>0.00</c> on the flat plane, following the contact field where solids lift it). <c>facts=</c> is
     /// <see cref="Facts"/> spelled lower-case and <c>|</c>-joined in bit order (<c>none</c> when empty), the same
@@ -255,10 +257,14 @@ public sealed partial class WorldBody {
             ? $" asleep={AsleepSinceTick}"
             : string.Empty
         );
+        var wearSuffix = ((KitName is { } kit)
+            ? $" kit={kit} look={LookName}"
+            : string.Empty
+        );
 
         return string.Create(
             provider: CultureInfo.InvariantCulture,
-            handler: $"[body.where: body:{index} pos=({position.X:0.00}, {position.Y:0.00}, {position.Z:0.00}) yaw={CompassDegrees(radians: yaw):0}° pitch={CompassDegrees(radians: pitch):0}° roll={CompassDegrees(radians: roll):0}° facts={BodyFactVocabulary.Describe(facts: Facts)} home=({home.X:0.00}, {home.Y:0.00}, {home.Z:0.00}) scale={scale:0.00} vel=({planarVelocity.X:0.00}, {verticalVelocity:0.00}, {planarVelocity.Z:0.00}){comSuffix}{carrySuffix}{tetherSuffix}{asleepSuffix} timers=({timerSuffix}){DescribeSweepRefusal()}{DescribeProducerFault()}]"
+            handler: $"[body.where: body:{index} pos=({position.X:0.00}, {position.Y:0.00}, {position.Z:0.00}) yaw={CompassDegrees(radians: yaw):0}° pitch={CompassDegrees(radians: pitch):0}° roll={CompassDegrees(radians: roll):0}° facts={BodyFactVocabulary.Describe(facts: Facts)} home=({home.X:0.00}, {home.Y:0.00}, {home.Z:0.00}) scale={scale:0.00} vel=({planarVelocity.X:0.00}, {verticalVelocity:0.00}, {planarVelocity.Z:0.00}){wearSuffix}{comSuffix}{carrySuffix}{tetherSuffix}{asleepSuffix} timers=({timerSuffix}){DescribeSweepRefusal()}{DescribeProducerFault()}]"
         );
     }
     /// <summary>Enqueues a timed scripted segment onto the tape: while it is live it drives the avatar with

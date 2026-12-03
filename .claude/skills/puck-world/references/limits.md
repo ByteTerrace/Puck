@@ -43,9 +43,10 @@ meets by surprise. [The skill](../SKILL.md) routes here.
   body register: the suit, noclip) steps the body to the nearest pose up its
   axis or along world X or Z where the new volume is not embedded
   (`WorldBody.EscapeEmbedding`), never down: the ordinary solve's shallowest
-  push from deep inside a box can be down through the floor. The debug world's
-  noclip (`worlds/debug/noclip.puck`) is a collider-less free-flight kit
-  selected through the `form` register (suit + 2 × noclip).
+  push from deep inside a box can be down through the floor. The standard's
+  noclip (`worlds/standard/noclip.puck`) is a collider-less free-flight kit
+  selected by its `noclip` body register, ahead of any suit selector; the debug
+  world folds it into the Moth's `form` register (`worlds/debug/noclip.puck`).
 - A moving floor is a solid placement scaled by authority-state `sizeBy`, or an attached solid placement riding a body (`attach` plus
   `solid`, analytic provider only); a body grounded on it rides its translation
   and yaw through the same narrowphase and slope test as ordinary contact.

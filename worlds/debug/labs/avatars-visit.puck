@@ -1,6 +1,7 @@
-// The avatar lab's visit (avatars.puck): the Moth's set on a bare floor, a door back to the home, and an admit policy
-// that takes a visiting character's claimed avatar as it is but holds its pace to 3 m/s. A visitor claiming the home's
-// walker arrives as the walker; one claiming nothing wears this world's own avatar, the Moth.
+// The avatar lab's visit (avatars.puck): the labs' stage, seating the Moth, a door back to the home, and an admit policy
+// that takes a visiting character's claimed avatar as it is but holds its walk to 3 m/s (an installed kit's held run
+// multiplies that, so the walker runs at 6). A visitor claiming the home's walker arrives as the walker; one claiming
+// nothing wears this world's own avatar, the Moth.
 
 schema: "puck.world.definition.v1"
 basis: "stage"
@@ -13,7 +14,7 @@ import "lab-kit"
 
 metadata {
   title: "Avatar lab: the visit"
-  description: "The Moth's set behind the avatar lab's door, admitting a visitor's claimed avatar under a 3 m/s envelope."
+  description: "The Moth's stage behind the avatar lab's door, admitting a visitor's claimed avatar under a 3 m/s walk envelope."
 }
 
 labFloor(halfX: 12, halfZ: 12)
@@ -23,12 +24,13 @@ labText()
 labSign(
   id: "visit-sign",
   title: "AVATAR LAB: THE VISIT",
-  note: "The Moth's world. A visitor who claimed the walker arrives as the walker, held to 3 m/s; one claiming nothing wears the Moth. The door ahead leads home.",
+  note: "The Moth's world. A visitor who claimed the walker arrives as the walker, its walk held to 3 m/s; one claiming nothing wears the Moth. The door ahead leads home.",
   x: -2.8,
   z: 1.5
 )
 
-// The standard's admission (../../standard/character.puck), its pace held lower than the walker's own 4 m/s.
+// The standard's admission (../../standard/character.puck), its walk held lower than the walker's own 4 m/s: an
+// installed kit's speed and its envelope are clamped into this one, and a held run multiplies the clamped walk.
 seatDefaults {
   admit {
     speed {

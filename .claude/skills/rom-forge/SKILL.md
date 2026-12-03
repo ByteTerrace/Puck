@@ -121,8 +121,8 @@ cached.
   long text lives in an array past 256 elements, read through a wide slot
   (`text[cursor]`, `cursor += 1`), since a byte index reaches only the first
   256 (`CartridgeExpressions.ReadsWide`). Shared content such as the learning
-  games' questions and glyphs is a `worlds/standard/learning/` library a
-  cartridge imports by relative path; value functions and compile-time record
+  games' glyphs (`worlds/standard/learning/text.puck`) and questions
+  (`worlds/debug/learning/`) is a library a cartridge imports by relative path; value functions and compile-time record
   members read in operands (`CartridgeOperand.FromOperand`), but an operand
   cannot index a record member directly (`drill.left[0]` is a parse error),
   so write a function (`lowest(drill.left)`).
