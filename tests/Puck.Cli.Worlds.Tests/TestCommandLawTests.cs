@@ -98,7 +98,7 @@ public sealed class TestCommandLawTests {
             schema: "puck.world.definition.v1"
             documentId: "same"
             grants [
-              { capability: Mutate, grantee: "seat1", subject: "section:state" }
+              { budget: 64, capability: Mutate, grantee: "seat1", kindMask: "UpsertStateCell", subject: "section:state" }
               { capability: Edit, grantee: "seat1", subject: "all" }
             ]
             state { world {
@@ -137,7 +137,7 @@ public sealed class TestCommandLawTests {
         var kept = directory.PathOf(name: "kept");
 
         var (exit, output) = RunTest(directory.PathOf(name: "isolation.puck"), "--reproduce", "--keep", kept);
-        Assert.Equal(actual: exit, expected: 0);
+        Assert.True(condition: (exit == 0), userMessage: output);
         Assert.Contains(actualString: output, comparisonType: StringComparison.Ordinal, expectedSubstring: "processes=1 host-boots=4 world-runs=4");
         for (var index = 0; (index < 4); index++) {
             Assert.Contains("\"divergence\":-1", File.ReadAllText(path: Path.Combine(path1: kept, path2: $"worlds/{index:D6}/run1/reproduction.json")), StringComparison.Ordinal);
