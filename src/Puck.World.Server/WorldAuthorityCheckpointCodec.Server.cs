@@ -18,8 +18,8 @@ public static partial class WorldAuthorityCheckpointCodec {
         return name;
     }
     internal static int ArenaKeySize(CellName key) => WireRecordSupport.Utf16StringSize(value: key.Value);
-    // A key is a safe name: at most SafeName.MaxLength code units, two bytes each.
-    private const int ArenaKeyMaxBytes = (SafeName.MaxLength * sizeof(char));
+    // A cell name has no length rule of its own; the arena that interns it holds at most its byte ceiling.
+    private const int ArenaKeyMaxBytes = ((int)ArenaCapacity.MaxBytes);
     internal const int ArenaKeyMinimumBytes = sizeof(int);
 
     // A private draw table restored at a document edit or a reload: its installation counter and the sites it numbered,

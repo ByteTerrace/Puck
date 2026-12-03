@@ -55,7 +55,8 @@ using Puck.World.Server;
 [assembly: WireShape(typeof(WorldInputSeatState), Cap = WireLimits.MaxStringBytes)]
 
 // The arena image and its undo history. State text is UTF-16 code units, isolated surrogates included, which UTF-8
-// cannot carry; each text is bounded by what its cell or name admits.
+// cannot carry. A text value is bounded by a text cell's length ceiling; a row or cell name has no length rule, so it
+// is bounded by the arena's byte ceiling.
 [assembly: WireShape(typeof(ArenaSnapshot), CheckHost = typeof(WorldAuthorityCheckpointCodec), Check = nameof(WorldAuthorityCheckpointCodec.CheckArenaKeys))]
 [assembly: WireShapeMember(typeof(ArenaSnapshot), nameof(ArenaSnapshot.Capacities), Cap = StateCapacity.MaxRows)]
 [assembly: WireShapeMember(typeof(ArenaSnapshot), nameof(ArenaSnapshot.Keys), Cap = StateCapacity.MaxCellKeys)]
@@ -81,7 +82,7 @@ using Puck.World.Server;
 [assembly: WireShape(typeof(StateObservation))]
 [assembly: WireShape(typeof(StateVisibility))]
 [assembly: WireShapeMember(typeof(StateVisibility), nameof(StateVisibility.Readers), Cap = StateCapacity.MaxVisibilityReaders, StringCap = (StateCapacity.MaxVisibilityReaderLength * sizeof(char)), Text = WireText.Utf16)]
-[assembly: WireShapeMember(typeof(StateVisibility), nameof(StateVisibility.ReadersFrom), Cap = (SafeName.MaxLength * sizeof(char)), Text = WireText.Utf16)]
+[assembly: WireShapeMember(typeof(StateVisibility), nameof(StateVisibility.ReadersFrom), Cap = ((int)ArenaCapacity.MaxBytes), Text = WireText.Utf16)]
 [assembly: WireShape(typeof(ArenaUndoSnapshot))]
 [assembly: WireShapeMember(typeof(ArenaUndoSnapshot), nameof(ArenaUndoSnapshot.Groups), Cap = WorldAuthorityCheckpointCodec.MaxUndoEntries)]
 [assembly: WireShape(typeof(ArenaUndoGroupSnapshot), CheckHost = typeof(WorldAuthorityCheckpointCodec), Check = nameof(WorldAuthorityCheckpointCodec.CheckUndoGroup))]
@@ -92,7 +93,7 @@ using Puck.World.Server;
 [assembly: WireShapeMember(typeof(ArenaUndoSegmentSnapshot), nameof(ArenaUndoSegmentSnapshot.Entries), Cap = WorldAuthorityCheckpointCodec.MaxUndoEntries)]
 [assembly: WireShape(typeof(ArenaUndoEntrySnapshot))]
 [assembly: WireShapeMember(typeof(ArenaUndoEntrySnapshot), nameof(ArenaUndoEntrySnapshot.Text), Cap = (StateCapacity.MaxTextValueLength * sizeof(char)), Text = WireText.Utf16)]
-[assembly: WireShapeMember(typeof(ArenaUndoEntrySnapshot), nameof(ArenaUndoEntrySnapshot.MemberKey), Cap = (SafeName.MaxLength * sizeof(char)), Text = WireText.Utf16)]
+[assembly: WireShapeMember(typeof(ArenaUndoEntrySnapshot), nameof(ArenaUndoEntrySnapshot.MemberKey), Cap = ((int)ArenaCapacity.MaxBytes), Text = WireText.Utf16)]
 [assembly: WireShapeMember(typeof(ArenaUndoEntrySnapshot), nameof(ArenaUndoEntrySnapshot.Components), Cap = StateCapacity.MaxVectorDimensions)]
 
 // The search section's suspended jobs. Puck.State.Search holds no wire vocabulary, so its shapes are declared here. A
