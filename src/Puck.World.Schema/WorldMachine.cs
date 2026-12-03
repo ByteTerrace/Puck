@@ -81,8 +81,9 @@ public enum WorldMachineRemote : byte {
 }
 /// <summary>How far a machine's attention reaches (<see cref="WorldMachine.Attention"/>). A machine is attended on a
 /// tick while a participant holds a control application on a screen that shows it (someone is engaged with it or
-/// playing it), or while a body a human occupies or possesses stands within <paramref name="Within"/> of one of those screens and,
-/// where <paramref name="Behind"/> is authored, on the side its picture faces.</summary>
+/// playing it), or while a body a human occupies or possesses stands within <paramref name="Within"/> of one of those screens,
+/// where <paramref name="Behind"/> is authored on the side its picture faces, and where <paramref name="Region"/> is
+/// authored inside that place.</summary>
 /// <remarks>The distances are measured in the world's own fixed-point coordinates, from each occupied body's position
 /// to the screen's place (its authored origin, or the body holding a screen a placement carries), so the reading is an
 /// authority fact: no camera, frustum or presented frame enters it, and a world with no presentation suspends and
@@ -95,10 +96,19 @@ public enum WorldMachineRemote : byte {
 /// and a body stands behind it by the distance from its position to the face's plane, so an allowance of about a
 /// body's height keeps a body beside or just behind the screen attending it. A screen a placement carries is attended
 /// by its holder whichever way it faces. Omitted from the wire when null.</param>
+/// <param name="Region">The place a body must stand inside to attend the machine: the id of a placement carrying a
+/// region facet (<see cref="WorldPlacementRegion"/>), such as the room or storey the screens stand in, or
+/// <see langword="null"/> for a machine attended wherever the body stands. A body outside the place attends nothing at
+/// any distance, so a screen behind a wall runs for no one who cannot see it; inside it, <paramref name="Within"/> and
+/// <paramref name="Behind"/> decide. Inside is the region's own occupancy as the world-events feed sensed it this tick
+/// (the same latches a rule's <c>region(...)</c> reads), so it is authority state. A participant engaged on a screen
+/// attends it wherever its body stands. Omitted from the wire when null.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WorldMachineAttention(
     float Within,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Behind = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Behind = null,
+    [property: DocumentName(WorldNameKind.Placement, WorldNameRole.Names)]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Region = null
 );
 /// <summary>The state cell a machine's <see cref="WorldMachine.ContentBy"/> reads: a declared numeric
 /// <c>state.world</c> row, and the cell inside it when the row is keyed.</summary>

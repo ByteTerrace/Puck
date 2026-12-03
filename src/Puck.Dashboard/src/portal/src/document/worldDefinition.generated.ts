@@ -3655,7 +3655,7 @@ export type RuleCostCalibration = {
    */
   effect: number;
   /**
-   * Picoseconds per unit of the passes a host runs beside the rules (flock affinities, decision perception).
+   * Picoseconds per unit of the host's own passes beside the rules that run no program (Units): a slot a decision's perception image visits as it freezes, and each unit its neighbourhood's rebuild spends keying, sorting and grouping points. Measured by puck bench rules' host leg. A host pass that evaluates a program (a flock affinity) runs on the rule evaluator and is priced at Binding and Check.
    */
   host: number;
   /**
@@ -11165,6 +11165,10 @@ export type WorldMachineAttention = {
    * How far behind a screen's face a body still attends it, in metres, finite and at least zero, or null for a machine attended from every side. A screen's face looks along its Right crossed with its Up (FixedFacing), and a body stands behind it by the distance from its position to the face's plane, so an allowance of about a body's height keeps a body beside or just behind the screen attending it. A screen a placement carries is attended by its holder whichever way it faces. Omitted from the wire when null.
    */
   behind?: number | null;
+  /**
+   * The place a body must stand inside to attend the machine: the id of a placement carrying a region facet (WorldPlacementRegion), such as the room or storey the screens stand in, or null for a machine attended wherever the body stands. A body outside the place attends nothing at any distance, so a screen behind a wall runs for no one who cannot see it; inside it, Within and Behind decide. Inside is the region's own occupancy as the world-events feed sensed it this tick (the same latches a rule's region(...) reads), so it is authority state. A participant engaged on a screen attends it wherever its body stands. Omitted from the wire when null.
+   */
+  region?: string | null;
 };
 
 export type WorldMachineCable = {

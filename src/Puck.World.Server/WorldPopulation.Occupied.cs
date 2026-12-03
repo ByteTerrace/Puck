@@ -85,8 +85,10 @@ public sealed partial class WorldPopulation {
     /// <param name="reach">The distance searched, at least zero.</param>
     /// <returns>The squared distance, or <see langword="null"/> when no occupied body stood within
     /// <paramref name="reach"/> of the point or the image holds none.</returns>
-    public FixedQ4816? NearestOccupiedSquared(in FixedVector3 point, FixedQ4816 reach) =>
-        NearestOccupiedWith(candidates: m_occupiedCandidates, front: null, point: in point, reach: reach);
+    /// <param name="among">The bodies the query counts: every occupied body by default, or only those a region holds
+    /// (<see cref="OccupiedAmong.Held"/>).</param>
+    public FixedQ4816? NearestOccupiedSquared(in FixedVector3 point, FixedQ4816 reach, OccupiedAmong among = default) =>
+        NearestOccupiedWith(among: among, candidates: m_occupiedCandidates, front: null, point: in point, reach: reach);
     /// <summary>Reads the squared distance from a point on a face to the nearest body a human occupied when the image
     /// was last read (<see cref="ReadOccupied"/>), among those within <paramref name="reach"/> of it that stand before
     /// the face or no farther than <paramref name="behind"/> behind its plane.</summary>
@@ -96,11 +98,13 @@ public sealed partial class WorldPopulation {
     /// <param name="behind">The distance behind the face's plane a body may stand, at least zero.</param>
     /// <returns>The squared distance, or <see langword="null"/> when no occupied body stood there or the image holds
     /// none.</returns>
-    public FixedQ4816? NearestOccupiedBeforeSquared(in FixedVector3 point, FixedQ4816 reach, in FixedVector3 facing, FixedQ4816 behind) =>
-        NearestOccupiedWith(candidates: m_occupiedCandidates, front: (facing, behind), point: in point, reach: reach);
+    /// <param name="among">The bodies the query counts: every occupied body by default, or only those a region holds
+    /// (<see cref="OccupiedAmong.Held"/>).</param>
+    public FixedQ4816? NearestOccupiedBeforeSquared(in FixedVector3 point, FixedQ4816 reach, in FixedVector3 facing, FixedQ4816 behind, OccupiedAmong among = default) =>
+        NearestOccupiedWith(among: among, candidates: m_occupiedCandidates, front: (facing, behind), point: in point, reach: reach);
     // The same query over a caller's scratch, at least as long as the image holds occupied bodies, so the partitions of
     // a plan fork ask side by side: the image is read-only between two reads.
-    private FixedQ4816? NearestOccupiedWith(in FixedVector3 point, FixedQ4816 reach, int[] candidates, (FixedVector3 Facing, FixedQ4816 Behind)? front) {
+    private FixedQ4816? NearestOccupiedWith(in FixedVector3 point, FixedQ4816 reach, int[] candidates, (FixedVector3 Facing, FixedQ4816 Behind)? front, OccupiedAmong among = default) {
         if ((m_occupiedGrid is not { } grid) || (m_occupiedCount == 0)) {
             return null;
         }
@@ -110,6 +114,10 @@ public sealed partial class WorldPopulation {
         FixedQ4816? nearest = null;
 
         for (var candidate = 0; (candidate < count); candidate++) {
+            if (!among.Counts(body: candidates[candidate])) {
+                continue;
+            }
+
             var offset = (m_occupiedCenters[candidates[candidate]] - point);
             var squared = offset.LengthSquared;
 
@@ -124,4 +132,26 @@ public sealed partial class WorldPopulation {
 
         return nearest;
     }
+}
+/// <summary>Which occupied bodies a query of the occupied image counts (<see cref="WorldPopulation.NearestOccupiedSquared"/>):
+/// every one, the default, or only those a held set marks, such as the bodies a region holds
+/// (<see cref="WorldEventFeed.Holds"/>).</summary>
+public readonly ref struct OccupiedAmong {
+    private readonly ReadOnlySpan<bool> m_held;
+    private readonly bool m_restricted;
+
+    private OccupiedAmong(ReadOnlySpan<bool> held) {
+        m_held = held;
+        m_restricted = true;
+    }
+
+    /// <summary>Returns a set that counts only the bodies <paramref name="held"/> marks.</summary>
+    /// <param name="held">The latches by body index; a body past its end is not counted, so an empty span counts none.</param>
+    /// <returns>The restricted set, which borrows <paramref name="held"/>.</returns>
+    public static OccupiedAmong Held(ReadOnlySpan<bool> held) => new(held: held);
+
+    /// <summary>Returns whether the set counts a body.</summary>
+    /// <param name="body">The body index.</param>
+    /// <returns><see langword="true"/> for every body of an unrestricted set, or for one the held latches mark.</returns>
+    public bool Counts(int body) => (!m_restricted || (((uint)body < (uint)m_held.Length) && m_held[body]));
 }
