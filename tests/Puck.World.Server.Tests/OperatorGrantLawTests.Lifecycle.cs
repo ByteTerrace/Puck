@@ -74,13 +74,14 @@ public sealed partial class OperatorGrantLawTests {
     [InlineData(WorldDisclosureTier.Presentation)]
     public void LivePeersBelowReplicaCannotAcquireOperateDirectlyOrThroughGroups(WorldDisclosureTier tier) {
         WorldAdmissionEntry entry = new(Domain: "https://issuer.test", Subject: "visitor", Mode: WorldAdmissionTrustMode.OAuth, Disclosure: tier, Grants: []);
-        var document = Document();
-        using var fixture = Fixtures.FreshServer(document with { Admission = [entry], PopulationRaw = document.Population with { CapacityRaw = 8, NetworkPlayers = 4 },
-            Groups = new([Kind(WorldCapability.Operate)], [Group(Principal.Peer(7, 1))], []) });
+        var document = Fixtures.WithPeerRoom(definition: Document());
+        var visitor = Fixtures.FirstPeer(definition: document);
+        using var fixture = Fixtures.FreshServer(document with { Admission = [entry],
+            Groups = new([Kind(WorldCapability.Operate)], [Group(visitor)], []) });
         var server = fixture.Server;
         Assert.True(WorldAdmissionDoor.TryMatchOAuthEntry([entry], entry.Domain, entry.Subject!, out var verdict));
         Assert.True(server.TryAdmitPeerConnection(verdict, server.Definition.Admission, out var peer, out var reason), reason);
-        Assert.Equal(Principal.Peer(7, 1), peer.Identity);
+        Assert.Equal(visitor, peer.Identity);
         Assert.False(server.GrantTable.TryGrant(Operate(peer.Identity), Principal.Console, out _));
         Assert.False(server.GrantTable.TryGrant(Operate(Grantee.Group("operators")), Principal.Console, out _));
         Assert.DoesNotContain(server.GrantTable.Held(peer.Identity), row => row.Capability == WorldCapability.Operate);

@@ -51,6 +51,16 @@ internal static partial class Fixtures {
             throw;
         }
     }
+    /// <summary>Returns the principal the first peer admitted into this document's population takes, read from a
+    /// probe admission rather than assumed, since which body a visitor takes is authored
+    /// (<c>bodies.arrivals.bodies</c>). A law whose document names that peer before it starts (an audience, a group
+    /// member) builds the document with this answer and asserts its own admission matches.</summary>
+    /// <param name="definition">The document, before <see cref="WithPeerRoom"/>; its population decides the body.</param>
+    /// <returns>The first admitted peer's principal.</returns>
+    public static Principal FirstPeer(WorldDefinition definition) {
+        using var probe = FreshServerWithPeer(definition: definition, peer: out var peer);
+        return peer;
+    }
     /// <summary>Admits one more live replica peer into a world <see cref="FreshServerWithPeer"/> started, as a socket
     /// host admits a connection.</summary>
     /// <param name="fixture">The running world.</param>
