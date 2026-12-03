@@ -854,13 +854,16 @@ Which jobs a push to `main` waits on before deploying is listed under
 [build and validate](#build-and-validate). A manual run exposes one `deploy`
 switch; setting it to false performs build and validation only, and its
 `full-reconcile` input forces a full platform reconcile (below). Pull requests
-have no Azure credentials. Trusted infrastructure builds authenticate before
-restoring the pinned `ts/bvm` Template Specs through
-`src/Puck.Azure.Resources/bicepconfig.json`, and refuse a pattern whose pinned
-version is unpublished or differs from its source, since the deploy reads the
-published version. `puck azure publish-template-specs`, run by the owner or the
-lead, publishes a new version or republishes a changed one in place: a published
-version is greenfield, since this repository's deployments are its only clients.
+have no Azure credentials. `puck azure build-infrastructure` is offline: the
+platform imports every pattern module from `src/Puck.Azure.Resources/avm`, so
+the compile restores nothing from Azure (only the public AVM modules and the
+Graph extension come from the Microsoft registry, through Bicep's own cache).
+Trusted infrastructure builds sign in first and run the separate read-only
+`puck azure check-template-specs`, which refuses a pattern whose pinned version
+is unpublished or differs from its source. `puck azure publish-template-specs`,
+run by the owner or the lead, publishes a new version or republishes a changed
+one in place: a published version is greenfield, since this repository's
+deployments are its only clients.
 
 The `Puck` GitHub environment supplies `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, and
 `AZURE_SUBSCRIPTION_ID` for the single CI identity, `bytrcidpzzz` (client ID
