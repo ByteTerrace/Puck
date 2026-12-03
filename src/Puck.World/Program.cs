@@ -159,6 +159,9 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     var budgetedLightingOption = new Option<bool>(name: "--budgeted-lighting") {
         Description = "Keep the renderer's normal per-frame indirect-lighting budget when presentation is tick-locked, instead of synchronously converging its lighting each frame. Does not lower lighting quality.",
     };
+    var exactBakeOption = new Option<bool>(name: "--exact-bake") {
+        Description = "A measurement option: a held frame's mesh bake takes a batch only once no producer of its lattices is queued or running and every answer is consumed, so its batches do not depend on when answers arrive. Costs wall time.",
+    };
     var unpacedOption = new Option<bool>(name: "--unpaced") {
         DefaultValueFactory = static _ => false,
         Description = "Advance a headless world on its fixed simulation tick grid without wall-clock pacing. Intended for an armed authored schedule or another offline run; refused for presented hosts.",
@@ -296,6 +299,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         pausedOption,
         lockstepOption,
         budgetedLightingOption,
+        exactBakeOption,
         exitAfterSecondsOption,
         frameBarOption,
         headlessOption,
@@ -939,6 +943,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
 
     if (parseResult.GetValue(option: lockstepOption)) { pacing.SetTickLocked(locked: true); }
     if (parseResult.GetValue(option: budgetedLightingOption)) { pacing.SetLightingConvergence(enabled: false); }
+    Puck.SdfVm.SdfGpuWork.ExactDriveDefault = parseResult.GetValue(option: exactBakeOption);
     if (parseResult.GetValue(option: pausedOption) && !host.Services.GetRequiredService<WorldInstanceHost>().TryPause(name: WorldInstanceHost.BootInstanceName, reason: out var pauseReason)) {
         Console.Error.WriteLine(value: $"--paused refused: {pauseReason}");
         host.Dispose();

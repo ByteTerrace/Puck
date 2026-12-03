@@ -58,14 +58,20 @@ builds compare the stages' sum and `process-cpu=`, which counts every thread.
 
 Held mode (`--paused --lockstep`) pins the clocks, not the batches. A take forms
 its batch from the groups whose next lattice is ready when the service steps
-(`SdfGpuWork.Drive`, woken by a worker's offer or a job's completion), admission
-paces by measured wall times (`SdfMeshBakeBacklog`), and a lattice's bounds walk
-only while a measured GPU rate says they pay (`SdfMeshPathBake.SampleRate`). So
+(`SdfGpuWork.Drive`, woken by a worker's offer or a job's completion). What a
+bake bounds and admits is priced by counted work in every mode, never by
+measured time: admission waits at a fixed number of rounds of the workers
+(`SdfMeshBakeBacklog`), and a lattice's bounds walk only while the samples they
+skip, in GPU work units, outweigh the instructions the walks visited at a fixed
+ratio (`SdfMeshPathBake.Classify`, `WalkWork`). So `bound=[…]` (`skipped=`,
+`walks=`, `priced-out=`), `refined=`, `edges=`, `softened=` and `merged=` are
+the load-independent reading of what a bake bounded and contoured. What still
+follows the order answers arrive in is which ready lattices share a take, so
 `batches=`, `dispatches=`, `samples-dispatched=`, `taps-dispatched=` and
-`kinds=[…]` (dispatched work, a returned lattice's retry included) vary from
-run to run of one build. `refined=`, `edges=`, `softened=` and `merged=` count
-what landed, so they are the load-independent reading of what a held bake
-contoured. Attach `dotnet-trace collect -p <World pid> --profile
+`kinds=[…]` (dispatched work, a returned lattice's retry included) can vary if
+the readings still do; `--exact-bake` (`SdfGpuWork.ExactDrive`) removes that for
+a measurement: a held take waits until no stage is queued or running and every
+answer is consumed, at a cost in wall time. Attach `dotnet-trace collect -p <World pid> --profile
 dotnet-sampled-thread-time` during the bake and count only `CPU_TIME` leaves: it
 splits the World's processor time across stages and the work beside the bake (the
 desktop capture's readback scaling, the frame). A CPU change to `Land` is measured
@@ -101,9 +107,10 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
   the group (`AffineTrialWalks`, `AffineWalksPerSettle`); both are certified, so
   the policy moves work, never which blocks skip. The walks are priced too: past
   `BoundTrialWalks`, a lattice walks on only while the samples it has skipped
-  would have cost the GPU (the bake client's measured `SdfGpuWorkRate`, which
-  `SdfMeshPathBake.SampleRate` carries) at least the walks' own time, and every
-  box still unsettled is then sampled. A large field's interval walk can cost
+  would have cost the GPU, in work units a take prices (`SampleSetupWork` plus
+  the field's instructions, times the taps), at least the instructions the walks
+  visited at `WalkWork` units each, and every box still unsettled is then
+  sampled. A large field's interval walk can cost
   thousands of samples' GPU time, and an unpriced final lattice of the gallery
   tree walks for tens of seconds on one worker to skip a few percent of its
   samples, on the edit's critical path. A CPU bake has no rate and always
@@ -705,12 +712,10 @@ laws exercise that boundary.
   it needs of the group the take fixed in the batch (`SdfMeshBakeBatch.Poses`,
   `Keeps`). Hashing the points after the answer is queued reads a later
   round's points, or throws `ArgumentOutOfRangeException` on a buffer already
-  cut. A group's lead, which paces
-  admission (`SdfMeshBakeBacklog.ObserveLead`), runs from its admission to its
-  first `Schedule`d stage: a sample probe and an answer are queued urgent
-  (`Enqueue`), never through `Schedule`: a probe ended in the admitting take
-  would measure a lead of microseconds and clamp admission to one round of the
-  workers. Only the groups the process memory account admits hold a final lattice
+  cut. A group admitted counts as a stage on its way
+  (`SdfMeshBakeBacklog`) from its admission to its first `Schedule`d stage: a
+  sample probe and an answer are queued urgent (`Enqueue`), never through
+  `Schedule`, so a probe does not end that wait early. Only the groups the process memory account admits hold a final lattice
   (admitted at its first slab, whose answer allocates the lattice's values), by
   each group's own peak (`PeakOf`); the admission rules are in
   [data and memory](../../dotnet-performance/references/data-and-memory.md#owned-storage-and-byte-admission).
@@ -1710,9 +1715,8 @@ laws exercise that boundary.
   batch the pool has no room for goes back to the bake (`Abandon`), which is
   offered a slot again once one comes back; a client with no slot in use
   reserves its batch as the floor. Admission of a group's final lattice waits
-  on the pool's backlog measured as wall time (`SdfMeshBakeBacklog`): the
-  stages queued and on their way against what the workers drain in an
-  admission's lead. Gradients are measured only at the
+  on the pool's backlog counted in stages (`SdfMeshBakeBacklog`): the
+  stages queued and on their way against a fixed number of rounds of the workers. Gradients are measured only at the
   samples `SdfDualContouring` reads a normal at
   (`SdfSampledLattice.SurfaceRows`): a cell's normal reads its own eight
   corners, so no other sample needs one.

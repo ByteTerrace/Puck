@@ -2672,12 +2672,6 @@ mesh region's growth; the observed owner that stood outside admission.
   RTX 2060 machine they are about 0.65 GB of a 4.83 GB device pool
   ([what it showed](#what-the-rtx-2060-showed)), where elastic detail had
   about half a gigabyte.
-- *The backlog's lead.* The lead `SdfMeshBakeBacklog` is meant to measure is
-  the GPU round of a group's first lattice, but the first stage queued after
-  an admission (where `SdfMeshPathBake` calls `SdfMeshBakeBacklog.ObserveLead`) is the
-  group's sample-checkpoint probe, so the lead reads microseconds and the
-  queue admits about one round of workers (argued from the source, not run;
-  in a lane: bake-latency, with the probe itself).
 - *Retired bytes by segment.* A holder states them and names a pool.
 - *Priority across residencies.* The background budget weighs each
   residency's turn by its share of the display's pixels

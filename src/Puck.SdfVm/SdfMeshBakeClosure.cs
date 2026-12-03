@@ -83,14 +83,14 @@ public sealed class SdfMeshBakeClosure {
         "Puck.Abstractions.Waiting.WaitRecord",
         "Puck.Hosting.HostMemory",
         "Puck.Hosting.Jobs.MemoryAccount",
-        // A measured GPU rate prices whether a lattice's bounds go on walking (SdfMeshPathBake.SampleRate, Classify); a bound
-        // skips only blocks the surface cannot reach and sampling a block is always correct, so the rate moves only the work,
+        // A counted work ratio prices whether a lattice's bounds go on walking (SdfMeshPathBake.Classify); a bound skips
+        // only blocks the surface cannot reach and sampling a block is always correct, so the price moves only the work,
         // never the mesh.
         "Puck.SdfVm.SdfGpuWorkRate",
         "Puck.SdfVm.SdfKernelInterfaces",
         "Puck.SdfVm.SdfMesh/Payload",
         "Puck.SdfVm.SdfMesh/Restorable",
-        // The backlog paces admission by measured worker throughput.
+        // The backlog paces admission by counted stages.
         "Puck.SdfVm.SdfMeshBakeBacklog",
         "Puck.SdfVm.SdfMeshBakeClosure",
         "Puck.SdfVm.SdfMeshBakeIdentity",

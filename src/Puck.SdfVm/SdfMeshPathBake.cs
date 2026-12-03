@@ -1171,19 +1171,28 @@ public sealed partial class SdfMeshPathBake {
 
     // GPU takes price a dispatch in instruction work. A first lattice past the allowance is taken alone, with
     // SplitSampleWork set so the client can dispatch windows of it under this and later allowances.
-    internal bool TryTakeGpu(SdfProgram field, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out SdfMeshBakeBatch? batch, long mostWork, bool queued, bool owedOnly, bool canSplit, out long heldWork) {
+    internal bool TryTakeGpu(SdfProgram field, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out SdfMeshBakeBatch? batch, long mostWork, bool queued, bool owedOnly, bool canSplit, out long heldWork, bool exact = false) {
         if (owedOnly && OwedGroups == 0) {
             batch = null;
             heldWork = 0L;
             return false;
         }
-        return TryTake(field, out batch, new TakeLimit(mostWork, Gpu: true, Queued: queued, CanSplit: canSplit), owedOnly, out heldWork);
+        return TryTake(field, out batch, new TakeLimit(mostWork, Gpu: true, Queued: queued, CanSplit: canSplit, Exact: exact), owedOnly, out heldWork);
+    }
+    // Whether no producer of a lattice is working and no answer is outstanding: no group contouring or in flight, every
+    // readback byte returned, and the pool holding nothing queued or running. An exact take (SdfGpuWorkAllowance.Exact)
+    // waits for this, so the lattices it finds ready are exactly those the work so far leaves, not those the answers' timing
+    // has reached.
+    private bool ProducersRested() {
+        var (flying, working, _, _, _) = m_tally.Read();
+
+        return ((flying == 0) && (working == 0) && (ReadbackRoom == ReadbackBytes) && PoolIdle());
     }
 
     // Allow for the interpreter's per-sample setup even on an empty span. The prior prices these units at 4 ns.
     internal const int SampleSetupWork = 16;
 
-    private readonly record struct TakeLimit(long Most, bool Gpu = false, bool Queued = false, bool CanSplit = true) {
+    private readonly record struct TakeLimit(long Most, bool Gpu = false, bool Queued = false, bool CanSplit = true, bool Exact = false) {
         public long PerSample(in SdfMeshBakeRequest request, int instructions) => Gpu
             ? ((long)SampleSetupWork + instructions) * request.GpuTapsPerSample
             : request.TapsPerSample;
@@ -1259,6 +1268,7 @@ public sealed partial class SdfMeshPathBake {
         using var gate = EnterFrameGate(site: BakeGate.Take);
         try {
             if ((field is null) || !ReferenceEquals(objA: field, objB: m_program)) { return false; }
+            if (limit.Exact && !ProducersRested()) { return false; }
             // Work that finishes from here on offers the next take.
             Volatile.Write(location: ref m_offered, value: 0);
             // A take asked with the program bound is what tells a waiter on this bake's shares that a frame drives it; a
@@ -1430,7 +1440,7 @@ public sealed partial class SdfMeshPathBake {
                     }
                     group.DeferredReported = false;
                     group.Admitted = true;
-                    group.MarkAdmitted(timestamp: Stopwatch.GetTimestamp());
+                    group.MarkAdmitted();
                     admitted++;
                     awaiting++;
                 }
@@ -4040,22 +4050,19 @@ public sealed partial class SdfMeshPathBake {
 
         private bool m_admitted;
         private bool m_parked;
-        // When the group was admitted (a Stopwatch timestamp), until its first stage is queued: its lead, which the
-        // pool's backlog measures, and the mark of a group still on its way to the workers. Zero otherwise.
-        private long m_admittedAt;
+        // Set from the group's admission until its first stage is queued: the mark of a group still on its way to the
+        // workers, which the pool's backlog counts as a stage (SdfMeshBakeBacklog).
+        private int m_awaitsStage;
 
-        public bool AwaitsStage => (Volatile.Read(location: ref m_admittedAt) != 0L);
+        public bool AwaitsStage => (Volatile.Read(location: ref m_awaitsStage) != 0);
 
-        public void MarkAdmitted(long timestamp) {
-            Volatile.Write(location: ref m_admittedAt, value: timestamp);
+        public void MarkAdmitted() {
+            Volatile.Write(location: ref m_awaitsStage, value: 1);
             Settle();
         }
-        public long TakeAdmittedAt() {
-            var at = Interlocked.Exchange(location1: ref m_admittedAt, value: 0L);
-
+        public void EndAwaiting() {
+            _ = Interlocked.Exchange(location1: ref m_awaitsStage, value: 0);
             Settle();
-
-            return at;
         }
         public bool DeferredReported { get; set; }
         // The least peak the group's admission reserves, raised each time the account refused one of its stages

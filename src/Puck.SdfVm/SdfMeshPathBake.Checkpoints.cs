@@ -180,7 +180,7 @@ public sealed partial class SdfMeshPathBake {
     // hold no set of (SdfMeshStore.MayHoldSamples, no file read; on a cold store, every lattice) dispatches in this take.
     // Any other is probed on the bake's pool ahead of every queued stage, an answer's place (LoadSamples), which hashes
     // its points; a miss there hands it back to the next take, which dispatches it unprobed. A probe is never a stage
-    // (Schedule), so a group's lead (SdfMeshBakeBacklog.ObserveLead) runs from its admission to its first real stage. An
+    // (Schedule), so a group stays awaiting its stage (SdfMeshBakeBacklog) from its admission to its first real stage. An
     // answered probe never consumes GPU dispatch budget.
     private bool ProbeSamples(Group group, in SdfMeshBakeRequest request, SampleKeys? keys) {
         if (keys is null) { return false; }

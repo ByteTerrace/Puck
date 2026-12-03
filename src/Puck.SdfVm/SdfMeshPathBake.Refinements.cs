@@ -1,5 +1,3 @@
-using System.Diagnostics;
-
 namespace Puck.SdfVm;
 
 public sealed partial class SdfMeshPathBake {
@@ -159,9 +157,7 @@ public sealed partial class SdfMeshPathBake {
     // material a sample (FinalLattice's two buffers), which is what a group's admission promises.
     private static long SampledPeakOf(FinalLattice final) => checked(((long)final.Lattice.Samples) * (sizeof(float) + sizeof(int)));
 
-    // Ends a group's lead (SdfMeshBakeBacklog): the time from its admission to its first stage queued, or to its
-    // refinement's queueing, so the time a refinement waits for room never reads as the pool's.
-    private static void EndLead(Group group) {
-        if (group.TakeAdmittedAt() is var admittedAt and not 0L) { PoolBacklog.ObserveLead(seconds: Stopwatch.GetElapsedTime(startingTimestamp: admittedAt).TotalSeconds); }
-    }
+    // Ends a group's wait for its first stage (SdfMeshBakeBacklog counts the groups still on their way): at the stage's
+    // queueing, or its refinement's, so a refinement waiting for room never reads as the pool's.
+    private static void EndLead(Group group) => group.EndAwaiting();
 }

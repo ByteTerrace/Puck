@@ -78,7 +78,7 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
         m_tables = tables;
         m_bake = bake;
         m_captureArm = capture;
-        bake.SampleRate = m_rate;
+        bake.SamplesOnGpu = true;
         m_gpu = tables.Gpu;
 
         using var scope = new GpuCreationScope();
@@ -134,7 +134,7 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
         job = TryResume(field, mostWork, allowance.Queued, owed, ref held);
         if (job is null) {
             ref var pending = ref (owed ? ref m_owedSampling : ref m_backgroundSampling);
-            if (!m_bake.TryTakeGpu(field, out var batch, mostWork, allowance.Queued, owed, canSplit: pending is null, out var heldWork)) {
+            if (!m_bake.TryTakeGpu(field, out var batch, mostWork, allowance.Queued, owed, canSplit: pending is null, out var heldWork, exact: allowance.Exact)) {
                 var waits = ((heldWork == 0L) ? held : heldWork);
 
                 estimatedSeconds = m_rate.SecondsOf(units: ((waits == 0L) ? 0L : Math.Max(val1: waits, val2: m_rate.LeastUnits(most: long.MaxValue))));
