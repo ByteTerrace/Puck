@@ -1072,9 +1072,6 @@ image meter alone lands every picture's log-average near sRGB 90. What remains:
   input (`ImageColorEncoding` gains a nits scale and the exposure applied), and
   have the runtime refuse a mismatched join by name. Check: a document whose
   display screen films a `Window`-projection session is refused.
-- **The window's exposure share is an engine constant.** Move
-  `SdfPhotometry.WindowAdaptation` into authored data the window image's
-  declaration carries, with the standard package authoring three quarters.
 - **A sky layer reading an image source.** The `disc` and `panorama` sky kinds
   read their screen source as linear light, which an infinity view publishes; an
   authored image source there is a working image and needs its decode, chosen by

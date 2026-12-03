@@ -50,9 +50,9 @@ The old debug world sits in `experimental/debug-world/` as reference; every boot
 --validate`, sweep, benchmark and test the lead runs names the fresh debug world
 (`worlds/debug/debug.puck`), a gallery root (`worlds/gallery/gallery.puck` or a variant), the
 official world (`worlds/official/official.puck`), a lab under `worlds/debug/labs/`, or a test world
-based on them. `puck benchmark` takes `--world` and a `--route` that world carries (a lab's route,
-since the gallery root and fresh debug world carry none yet). Where a procedure below names a batch's
-sweep or route, it runs on those worlds.
+based on them. `puck benchmark` defaults to the official world and plays its `gallery-quick` and
+`gallery` routes; another world takes `--world` and a `--route` it carries. Where a procedure below
+names a batch's sweep or route, it runs on those worlds.
 
 **Winding down.** When the owner says to let the lanes wrap up naturally, the lead starts no new
 lane and sends the running lanes nothing: each finishes its brief as written, and the lead merges

@@ -345,6 +345,7 @@ public sealed partial class StateArena {
     private void Restore(ArenaJournalEntry entry, ReadOnlySpan<sbyte> components) {
         if (entry.Column == ArenaColumn.Vector) {
             components.CopyTo(destination: VectorSpan(slot: entry.Index));
+            InvalidateVectorNorm(slot: entry.Index);
 
             return;
         }

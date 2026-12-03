@@ -72,7 +72,9 @@ public sealed partial class WorldScreenBinder {
                     _ => false,
                 };
 
-                if (!alive || (System.Diagnostics.Stopwatch.GetElapsedTime(startingTimestamp: consumer.FittedAt).TotalSeconds >= InfinityConsumerRetireSeconds)) {
+                var retireAfter = (Settings?.Parking?.ForgetLightingSeconds ?? 0d);
+
+                if (!alive || ((retireAfter > 0d) && (System.Diagnostics.Stopwatch.GetElapsedTime(startingTimestamp: consumer.FittedAt).TotalSeconds >= retireAfter))) {
                     m_deadInfinityConsumers.Add(item: name);
                 }
             }
@@ -82,11 +84,6 @@ public sealed partial class WorldScreenBinder {
         RebuildInfinityOutputs();
         ReleaseUnreadInfinityResidencies();
     }
-
-    /// <summary>The seconds a consumer of a sky's infinity layers stands after its target last fitted them: a session,
-    /// routed world or layer that has not rendered its sky for this long no longer reads them, as long as a parked
-    /// residency keeps its lighting (<see cref="SdfWorldResidency.ForgetLightingSeconds"/>).</summary>
-    public const double InfinityConsumerRetireSeconds = SdfWorldResidency.ForgetLightingSeconds;
 
     // Scratch for the entries the outputs name; the binder runs on the presentation thread alone.
     private readonly HashSet<InfinityEntry> m_namedInfinityEntries = new(comparer: ReferenceEqualityComparer.Instance);

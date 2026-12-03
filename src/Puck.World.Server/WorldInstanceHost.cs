@@ -69,9 +69,10 @@ namespace Puck.World;
 public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwarder {
     private readonly HostPacing m_pacing;
 
-    // How many times one crossing may be re-queued after a retryable (capacity) refusal before the refusal is
-    // treated as terminal. A work ceiling, not an authored feel parameter: an unbounded retry is a per-tick
-    // reservation attempt against a destination that has already said no.
+    // How many times one crossing is sent again after a reservation got no decided answer (a lost lane, a destination
+    // or title authority that could not decide yet), and how often a full border is retried for a crossing no portal
+    // authors retries for (a seam, a companion's return, a verb). A work ceiling: a portal's own full-border retries are
+    // authored (WorldPortalDefaults.FullRetries).
     private const int TransferRetryCeiling = 8;
 
     /// <summary>The reserved name of a desktop host's boot row (<c>--world</c>, or the shipped default). A start

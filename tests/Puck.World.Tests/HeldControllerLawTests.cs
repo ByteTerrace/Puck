@@ -39,8 +39,8 @@ public sealed class HeldControllerLawTests {
             var boundary = services.GetRequiredService<WorldLinkBoundary>();
             var pump = new FixedStepPump(simulation, router, registry, captureOriginTicks: 0, holdsClock: false);
             var applied = new List<WorldCommand.Stop>();
-            link.CommandTap = command => {
-                if (command is WorldCommand.Stop stop) { applied.Add(stop); }
+            server.SubmissionTap = (payload, _) => {
+                if (payload is WorldSubmissionPayload.Command { Value: WorldCommand.Stop stop }) { applied.Add(stop); }
             };
             var earlier = new WorldCommand.Stop(EntityIndex: 0, Principal: Principal.Seat(0));
             var later = new WorldCommand.Stop(EntityIndex: 0, Principal: Principal.Console);

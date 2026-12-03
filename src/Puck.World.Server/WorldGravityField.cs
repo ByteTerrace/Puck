@@ -402,7 +402,7 @@ public sealed class WorldGravityField {
         ArgumentOutOfRangeException.ThrowIfNegative(value: capacity);
 
         m_compiled = compiled;
-        m_solver = GravitySolvers.Create(kind: compiled.Kind);
+        m_solver = compiled.CreateSolver();
         m_accelerations = new FixedVector3[capacity];
         m_areaActive = new bool[compiled.Areas.Length];
         m_areaPositions = new FixedVector3[compiled.Areas.Length];

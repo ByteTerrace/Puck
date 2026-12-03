@@ -190,7 +190,7 @@ public static class VectorTransforms {
             return 0;
         }
 
-        var count = 0;
+        var selection = new NearestSelection(query: query, results: results[..k], isFixedScore: isFixedScore, farthest: farthest, threshold: threshold);
 
         for (var candidateIndex = 0; (candidateIndex < candidates.Length); candidateIndex++) {
             ref readonly var candidate = ref candidates[candidateIndex];
@@ -203,31 +203,123 @@ public static class VectorTransforms {
                 continue;
             }
 
-            var score = (isFixedScore
-                ? SignedByteVectorFunctions.CosineQ16(left: candidate.Components.Span, right: query)
-                : SignedByteVectorFunctions.Dot(left: candidate.Components.Span, right: query)
-            );
+            selection.Consider(key: candidate.Key, vector: candidate.Components.Span, squaredNorm: candidate.SquaredNorm);
+        }
 
-            if (threshold.HasValue) {
-                if (!farthest && (score < threshold.Value)) {
-                    continue;
-                }
+        return selection.Finish();
+    }
 
-                if (farthest && (score > threshold.Value)) {
-                    continue;
+    /// <summary>A single-pass, scratch-bounded selector over a borrowed result buffer.</summary>
+    /// <remarks>Offer all candidates, then call <see cref="Finish"/> once before reading the ranked buffer.</remarks>
+    public ref struct NearestSelection {
+        private readonly ReadOnlySpan<sbyte> m_query;
+        private readonly Span<NearestMatch> m_results;
+        private readonly long? m_threshold;
+        private readonly long m_queryNorm;
+        private readonly bool m_cosine;
+        private readonly bool m_farthest;
+        private readonly bool m_heap;
+        private int m_count;
+
+        /// <summary>Creates a selector that will keep up to the full length of its result buffer.</summary>
+        public NearestSelection(ReadOnlySpan<sbyte> query, Span<NearestMatch> results, bool isFixedScore, bool farthest, long? threshold) {
+            m_query = query;
+            m_results = results;
+            m_threshold = threshold;
+            m_queryNorm = isFixedScore ? SignedByteVectorFunctions.SumOfSquares(components: query) : 0L;
+            m_cosine = isFixedScore;
+            m_farthest = farthest;
+            m_heap = results.Length >= 16;
+        }
+
+        /// <summary>Offers a candidate with an optional exact squared norm computed from its current bytes.</summary>
+        public void Consider(CellName key, scoped ReadOnlySpan<sbyte> vector, int? squaredNorm = null) {
+            if (m_results.IsEmpty) {
+                return;
+            }
+
+            var dot = SignedByteVectorFunctions.Dot(left: vector, right: m_query);
+            var score = m_cosine
+                ? SignedByteVectorFunctions.CosineFromProductsQ16(
+                    dot: dot,
+                    sumA: squaredNorm ?? SignedByteVectorFunctions.SumOfSquares(components: vector),
+                    sumB: m_queryNorm
+                )
+                : dot;
+            if (m_threshold is { } limit && (m_farthest ? score > limit : score < limit)) {
+                return;
+            }
+
+            var match = new NearestMatch(Key: key, Score: score);
+            if (m_heap) {
+                KeepBest(results: m_results, count: ref m_count, farthest: m_farthest, item: match);
+            } else {
+                InsertRanked(results: m_results, count: ref m_count, capacity: m_results.Length, farthest: m_farthest, item: match);
+            }
+        }
+
+        /// <summary>Orders the retained candidates and returns the occupied prefix length.</summary>
+        public int Finish() {
+            if (m_heap) {
+                for (var end = m_count - 1; end > 0; end--) {
+                    var tail = m_results[end];
+                    m_results[end] = m_results[0];
+                    SinkWorst(results: m_results[..end], farthest: m_farthest, item: tail);
                 }
             }
 
-            InsertRanked(
-                results: results,
-                count: ref count,
-                capacity: k,
-                farthest: farthest,
-                item: new NearestMatch(Key: candidate.Key, Score: score)
-            );
+            return m_count;
+        }
+    }
+
+    private static long CandidateCosine(in NearestCandidate candidate, ReadOnlySpan<sbyte> query, long queryNorm) =>
+        SignedByteVectorFunctions.CosineFromProductsQ16(
+            dot: SignedByteVectorFunctions.Dot(left: candidate.Components.Span, right: query),
+            sumA: candidate.SquaredNorm ?? SignedByteVectorFunctions.SumOfSquares(components: candidate.Components.Span),
+            sumB: queryNorm
+        );
+
+    private static void KeepBest(Span<NearestMatch> results, ref int count, bool farthest, NearestMatch item) {
+        if (count == results.Length) {
+            if (CompareMatches(a: item, b: results[0], farthest: farthest) < 0) {
+                SinkWorst(results: results, farthest: farthest, item: item);
+            }
+
+            return;
         }
 
-        return count;
+        var index = count++;
+        while (index > 0) {
+            var parent = (index - 1) / 2;
+            if (CompareMatches(a: item, b: results[parent], farthest: farthest) <= 0) {
+                break;
+            }
+
+            results[index] = results[parent];
+            index = parent;
+        }
+
+        results[index] = item;
+    }
+
+    private static void SinkWorst(Span<NearestMatch> results, bool farthest, NearestMatch item) {
+        var index = 0;
+
+        while (index < results.Length / 2) {
+            var child = (index * 2) + 1;
+            var right = child + 1;
+            if ((right < results.Length) && (CompareMatches(a: results[right], b: results[child], farthest: farthest) > 0)) {
+                child = right;
+            }
+            if (CompareMatches(a: item, b: results[child], farthest: farthest) >= 0) {
+                break;
+            }
+
+            results[index] = results[child];
+            index = child;
+        }
+
+        results[index] = item;
     }
 
     private static void InsertRanked(
@@ -237,6 +329,10 @@ public static class VectorTransforms {
         bool farthest,
         NearestMatch item
     ) {
+        if ((count == capacity) && (CompareMatches(a: item, b: results[count - 1], farthest: farthest) >= 0)) {
+            return;
+        }
+
         var pos = 0;
 
         while (pos < count) {
@@ -297,6 +393,7 @@ public static class VectorTransforms {
         long unlessWithinQ16,
         out CellName? matchingKey
     ) {
+        var queryNorm = SignedByteVectorFunctions.SumOfSquares(components: vector);
         for (var index = 0; (index < existingCells.Length); index++) {
             ref readonly var candidate = ref existingCells[index];
 
@@ -304,7 +401,7 @@ public static class VectorTransforms {
                 continue;
             }
 
-            var cosine = SignedByteVectorFunctions.CosineQ16(left: candidate.Components.Span, right: vector);
+            var cosine = CandidateCosine(candidate: in candidate, query: vector, queryNorm: queryNorm);
 
             if (cosine >= unlessWithinQ16) {
                 matchingKey = candidate.Key;
@@ -322,4 +419,7 @@ public static class VectorTransforms {
 /// <param name="Key">The candidate cell key.</param>
 /// <param name="Components">The vector components.</param>
 /// <param name="Admitted">Whether this candidate passes the where filter.</param>
-public readonly record struct NearestCandidate(CellName Key, ReadOnlyMemory<sbyte> Components, bool Admitted = true);
+public readonly record struct NearestCandidate(CellName Key, ReadOnlyMemory<sbyte> Components, bool Admitted = true) {
+    /// <summary>The exact squared norm of these bytes, or null to compute it when scored.</summary>
+    public int? SquaredNorm { get; init; }
+}

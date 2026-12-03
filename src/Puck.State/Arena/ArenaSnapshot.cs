@@ -64,6 +64,7 @@ public sealed partial class StateArena {
         }
         if (snapshot.Vectors.Length != m_vectors.Length || Bytes > ArenaCapacity.MaxBytes) { throw new InvalidOperationException(message: "The checkpoint exceeds the admitted arena."); }
         snapshot.Vectors.CopyTo(m_vectors, 0);
+        m_vectorNorms = null;
         for (var row = 0; row < m_layout.RowCount; row++) {
             if (m_layout[row].IsStored) { Reindex(rowOrdinal: row, layout: m_layout[row]); }
             BumpRowVersion(rowOrdinal: row); BumpRowGeneration(row: row);

@@ -2032,7 +2032,7 @@ export type ExpressionComparison = "Equal" | "NotEqual" | "Less" | "LessOrEqual"
 export type ExpressionComparisonNonNullable = "Equal" | "NotEqual" | "Less" | "LessOrEqual" | "Greater" | "GreaterOrEqual";
 
 /**
- * The one expression IR: a bounded postfix program a world rule, decision, cartridge step, or flock affinity evaluates. Each instruction either pushes a value or consumes preceding values; the compiler proves stack shape and numeric kind before simulation begins.
+ * The one expression IR: a postfix program a world rule, decision, cartridge step, or flock affinity evaluates. Each instruction either pushes a value or consumes preceding values; the compiler proves stack shape and numeric kind before simulation begins.
  */
 export type ExpressionProgram = {
   /**
@@ -2047,7 +2047,7 @@ export type ExpressionProgram = {
 };
 
 /**
- * The one expression IR: a bounded postfix program a world rule, decision, cartridge step, or flock affinity evaluates. Each instruction either pushes a value or consumes preceding values; the compiler proves stack shape and numeric kind before simulation begins.
+ * The one expression IR: a postfix program a world rule, decision, cartridge step, or flock affinity evaluates. Each instruction either pushes a value or consumes preceding values; the compiler proves stack shape and numeric kind before simulation begins.
  */
 export type ExpressionProgramNonNullable = {
   /**
@@ -2062,7 +2062,7 @@ export type ExpressionProgramNonNullable = {
 };
 
 /**
- * The one expression IR: a bounded postfix program a world rule, decision, cartridge step, or flock affinity evaluates. Each instruction either pushes a value or consumes preceding values; the compiler proves stack shape and numeric kind before simulation begins.
+ * The one expression IR: a postfix program a world rule, decision, cartridge step, or flock affinity evaluates. Each instruction either pushes a value or consumes preceding values; the compiler proves stack shape and numeric kind before simulation begins.
  */
 export type ExpressionProgramNonNullable2 = {
   /**
@@ -3937,6 +3937,28 @@ export type SdfPrismProfileNullable = {
    * Gets, for Convex only, 3 to MaxConvexVertices local XY points, clockwise (X right, Y up — each turn's 2D cross product of consecutive edges strictly negative), no coincident or collinear vertices, and convex. Ignored by every other kind. The list is owned.
    */
   vertices?: [number, number][] | null;
+};
+
+/**
+ * A device's residency-parking timings: how long an unobserved world keeps its GPU tables when the pool is pressed or sight lets it go, how long an unobserved world keeps them while the pool fits, how long a parked world keeps its measured lighting, and how long a waking world holds its views' prior images while its lighting republishes and meshes land. Every member is in seconds and optional; zero disables that timer, so the neutral engine default (None) neither parks on a timer, drops parked lighting on a timer nor freezes a waking view.
+ */
+export type SdfResidencyParking = {
+  /**
+   * The seconds a residency must go unobserved before it parks while the device's pool stands past its limit or presentation sight has let it go; zero disables pressed and sight-let-go parking.
+   */
+  pressedSeconds?: number;
+  /**
+   * The seconds a residency must go unobserved before it parks while the device's pool fits its limit; zero disables idle parking.
+   */
+  idleSeconds?: number;
+  /**
+   * The seconds a parked residency keeps its measured lighting before giving it back, and the seconds an idle sky-layer consumer stands before retiring; zero keeps both until release.
+   */
+  forgetLightingSeconds?: number;
+  /**
+   * The longest a woken residency withholds its views while its lighting republishes and meshes land, in seconds; zero renders immediately.
+   */
+  wakeHoldSeconds?: number;
 };
 
 /**
@@ -7894,15 +7916,15 @@ export type WorldCollision = {
    */
   requirements: WorldContactRequirement[];
   /**
-   * The signed skin the solver keeps between a body and every surface (world units).
+   * The non-negative skin the solver keeps between a body and every surface (world units).
    */
   contactSkin: number;
   /**
-   * The relaxation iteration count per tick (above 8 is a solver pathology, not a choice).
+   * The relaxation iteration count per tick, 0 to 8: the solver always runs at least one pass, and above 8 is a solver pathology, not a choice.
    */
   maxIterations: number;
   /**
-   * The steepest surface a body still counts as standing on. A contact whose normal leans further from the body's up axis than this pushes the body but never grounds it — the walkable-slope limit.
+   * The steepest surface a body still counts as standing on, 0 to 90 degrees. A contact whose normal leans further from the body's up axis than this pushes the body but never grounds it — the walkable-slope limit. A vertical face never grounds.
    */
   maxSlopeDegrees: number;
   /**
@@ -9497,6 +9519,10 @@ export type WorldGravity = {
    */
   tideOrigin?: string | null;
   /**
+   * How a hierarchical Solver builds and opens its tree (WorldGravityTree); read only by FastMonopole and AdaptiveFmm. Absent takes Exact.
+   */
+  tree?: WorldGravityTree | null;
+  /**
    * Gets a value indicating whether the section declares an active global or bounded local field, an orbit or a tide.
    */
   isActive?: boolean;
@@ -9742,6 +9768,21 @@ export type WorldGravityTide = {
    * A Fixed state row whose value multiplies the source's mass: a followed row carries another world's mass here, and zero is a source that has gone. Absent is one.
    */
   scale?: string | null;
+};
+
+export type WorldGravityTree = {
+  /**
+   * The opening angle in [0, 1]: the size a distant cell may subtend before it is opened rather than summed whole. Larger is faster and less exact; 0 (the default) opens every cell, so the solve is the exact pairwise answer.
+   */
+  openingAngle?: number;
+  /**
+   * The most sources a leaf holds before it splits, at least 1. It shapes the tree, and so the answer, only under a non-zero opening angle.
+   */
+  leafCapacity?: number;
+  /**
+   * The tree's depth limit, 1..64. Like LeafCapacity, it changes the answer only under a non-zero opening angle.
+   */
+  maximumDepth?: number;
 };
 
 export type WorldGroup = {
@@ -10934,6 +10975,7 @@ export type WorldKit = {
   } | null;
   autonomy?: WorldAutonomyCadence | null;
   mount?: WorldMount | null;
+  pushCompliance?: number;
 };
 
 export type WorldKitsSection = {
@@ -11472,6 +11514,10 @@ export type WorldMotion = {
    * The live multipliers read by the motion program.
    */
   factors?: WorldMotionFactors | null;
+  /**
+   * How far, in metres, a body that takes this kit while its new collider is embedded in static geometry (leaving a volumeless kit inside a wall, or taking a taller form under a low ceiling) may be moved to the nearest pose where it is free: searched in sixty-fourths of this distance along the body's up first, then world X and Z, never down, with no sweep along the way, so a reach longer than the geometry about the body can set it past a ceiling or a wall. Zero, the default, moves it nowhere: the ordinary contact solve resolves it from where it stands. Must be finite and non-negative.
+   */
+  embedEscape?: number;
 };
 
 export type WorldMotionDefaults = {
@@ -11801,6 +11847,56 @@ export type WorldObstructionLatch = {
    * How long, in real time, an un-refreshed latch survives a solver pass reporting no push at all — absorbs ordinary query noise near a surface (a gradient/quantization boundary, or a body settled into a wall/ground corner under blended contact geometry). Must convert to a positive exact whole engine-tick count.
    */
   graceSeconds?: number;
+};
+
+/**
+ * An opening's refraction and contact rings (screens[].source.ripple): idle interfering waves, expanding rings when a body touches or crosses the glass, an edge fade and a caustic highlight. Every member is optional and neutral (zero displacement, zero glow, unit contact strengths, exact collider contact) when omitted. Presentation only.
+ */
+export type WorldOpeningRipple = {
+  /**
+   * Metres of image displacement the idle waves add at most; zero leaves the glass still until touched.
+   */
+  idleAmplitude?: number;
+  /**
+   * Metres of image displacement a fresh contact's ring reaches; zero disables contact rings.
+   */
+  contactAmplitude?: number;
+  /**
+   * Metres per second a contact ring's front travels.
+   */
+  speed?: number;
+  /**
+   * Metres between a contact ring's crests.
+   */
+  ringLength?: number;
+  /**
+   * Seconds a contact's rings last.
+   */
+  lifetime?: number;
+  /**
+   * Share of the glass at each edge over which the refraction fades out, in [0, 0.5].
+   */
+  edge?: number;
+  /**
+   * Brightness of the caustic highlight riding the waves and rings.
+   */
+  glow?: number;
+  /**
+   * Linear RGB colour of the caustic highlight; absent is white [1, 1, 1].
+   */
+  glowColor?: DocumentVector3;
+  /**
+   * Strength of a contact made by touching the glass, in [0, 1]; absent is 1.
+   */
+  touchStrength?: number;
+  /**
+   * Strength of a contact made by passing through the glass, in [0, 1]; absent is 1.
+   */
+  crossStrength?: number;
+  /**
+   * Extra distance, in metres past a body's collider radius, within which the body touches the glass; absent is 0.
+   */
+  reach?: number;
 };
 
 export type WorldOwnership = {
@@ -12381,6 +12477,10 @@ export type WorldPlacementPortal = {
    * Who may pass: a condition on a row keyed by body index, read at the traveller's own index (Admits); null admits every traveller the destination admits. A body the gate refuses walks through the frame without crossing. The destination's admission still judges every body the gate lets in.
    */
   gate?: WorldPortalGate | null;
+  /**
+   * What the door does with a traveller its destination refuses for good, or a routed door's destination that does not resolve (see WorldPortalRefusal). Default Pass: the traveller keeps the pose its own motion gave it, as a body the Gate refuses does.
+   */
+  onRefused?: WorldPortalRefusal;
 };
 
 /**
@@ -12872,13 +12972,17 @@ export type WorldPortalDefaults = {
    */
   holdSeconds?: number;
   /**
-   * Whether the client may retry after an immediate full-border refusal.
+   * Whether a crossing a full border refused tries again (see WorldTransferFullPolicy). Default Refuse: the first full refusal is final.
    */
   full?: WorldTransferFullPolicy;
   /**
    * Whether a party transfer reserves and commits as one cohort. When false, each member is a separate atomic body transfer.
    */
   partyAllOrNothing?: boolean;
+  /**
+   * How many more times a crossing a full border refused asks again under Retry, one source tick apart, before the refusal is final; 1 to MaxFullRetries under Retry, and 0 (the default) under Refuse.
+   */
+  fullRetries?: number;
 };
 
 /**
@@ -12898,6 +13002,11 @@ export type WorldPortalGate = {
    */
   value: number;
 };
+
+/**
+ * What a door (OnRefused) does with a traveller whose crossing its destination refused for good: a full border past its retries, an admission that denies the traveller, a destination that could not start, or a routed door's destination that does not resolve.
+ */
+export type WorldPortalRefusal = "Pass" | "Mirror";
 
 export type WorldPortalTravel = "party" | "body";
 
@@ -13223,7 +13332,7 @@ export type WorldQualityPreset = {
    */
   sky?: WorldSkyTier;
   /**
-   * The indirect tier override. Absent selects Off for Low, Medium for Medium and High for High.
+   * The indirect tier override. Absent selects Off.
    */
   indirect?: SdfIndirectTier | null;
   /**
@@ -13270,6 +13379,10 @@ export type WorldQualityPreset = {
    * The surface and glass shading sample rates and tap budgets (SdfSurfaceQuality): reduced-rate ambient occlusion and shadow blocker search cells, penumbra filter taps, contact-hardening floor and glass frost taps. Absent runs Default.
    */
   surface?: SdfSurfaceQuality | null;
+  /**
+   * The residency-parking timings on this device (SdfResidencyParking): pressed/let-go wait, idle wait, parked-lighting lifetime and wake hold, in seconds. Absent runs None.
+   */
+  parking?: SdfResidencyParking | null;
 };
 
 export type WorldReaction = WorldReactionDiffuse | WorldReactionDecay | WorldReactionTransform | WorldReactionEmit | WorldReactionExpose | WorldReactionFlow | null;
@@ -13517,7 +13630,7 @@ export type WorldRenderDefaults = {
    */
   tone?: WorldToneCurve | null;
   /**
-   * The far distance in world units: the depth at which every view's geometry ends — the mesh raster's far plane, the reach of the bake and the indirect volume, and the depth the fog and depth ramps are measured against. Geometry beyond it is never drawn, so an infinite plane ends on a visible horizon curve at this depth unless the atmosphere absorbs it (render.atmosphere). Optional; absent resolves to the engine's pinned 40. Must lie within [MinFarDistance, MaxFarDistance]. Re-read on every definition revision (a world.row.set render lands on the next frame); world.budget echoes it with its derived costs.
+   * The far distance in world units: the depth at which every view's geometry ends — the mesh raster's far plane, the reach of the bake and the indirect volume, and the depth the fog and depth ramps are measured against. Geometry beyond it is never drawn, so an infinite plane ends on a visible horizon curve at this depth unless the atmosphere absorbs it (render.atmosphere). Optional; absent resolves to MaxFarDistance. Must lie within [MinFarDistance, MaxFarDistance]. Re-read on every definition revision (a world.row.set render lands on the next frame); world.budget echoes it with its derived costs.
    */
   farDistance?: number | null;
   /**
@@ -13561,7 +13674,7 @@ export type WorldRenderDefaults = {
    */
   bloom?: CameraBloom | null;
   /**
-   * How far the key light's shadow cascades reach (WorldRenderShadowCoverage). Absent keeps the engine's 16 m near, 120 m far and 200 m caster reach; world.budget prints the coverage with each cascade's texel.
+   * How far the key light's shadow cascades reach (WorldRenderShadowCoverage). Absent draws no shadow cascades; world.budget prints the coverage with each cascade's texel.
    */
   shadowCoverage?: WorldRenderShadowCoverage | null;
   /**
@@ -13620,6 +13733,10 @@ export type WorldRenderDefaults = {
    * The share of the frame's idle GPU time (what its own work leaves of the display's period) the background work an author awaits may take ahead of the next frame: the bakes an edit or a reload owes the views (the changed forms and their first detail), from the edit until they land, when the owed allowance falls back to its own share. Awaited work fills idle time and never stretches a frame past its period; a boot's arrival and streaming take the ordinary shares. Within [0, 1]; absent or zero grants nothing past the ordinary owed allowance. Read off the live definition every frame.
    */
   awaitedWorkShare?: number | null;
+  /**
+   * The residency-parking timings the world boots with (SdfResidencyParking); a quality preset's row replaces it. Absent runs None.
+   */
+  parking?: SdfResidencyParking | null;
 };
 
 export type WorldRenderEnvironment = {
@@ -13682,6 +13799,14 @@ export type WorldRenderExposure = {
    * How far the image meter weights the image toward its centre, in [0, 1]: a pixel counts 1 − Center · r², r its distance from the centre over the half diagonal. Absent is zero, every pixel alike.
    */
   center?: number | null;
+  /**
+   * The assumed scene reflectance in (0, 1] that local adaptation and curvature reference white measure against. Absent is 0.18 (standard 18% middle grey).
+   */
+  localReflectance?: number | null;
+  /**
+   * The maximum stops in [0, 16] local adaptation may shift a surface's exposure either way. Absent is 6.
+   */
+  localRange?: number | null;
 };
 
 export type WorldRenderFog = {
@@ -13736,7 +13861,7 @@ export type WorldRenderIndirect = {
    */
   apply?: WorldRenderIndirectApply | null;
   /**
-   * The boot tier, Medium by default. The live session lever and selected quality preset override it.
+   * The boot tier, Off by default. The live session lever and selected quality preset override it.
    */
   tier?: SdfIndirectTier;
   /**
@@ -13842,7 +13967,7 @@ export type WorldRenderLight = WorldRenderLightDirectional | WorldRenderLightRim
 export type WorldRenderLightDirectional = {
   $type?: "directional";
   /**
-   * The direction from a lit surface toward the light, any nonzero length (normalized host-side before upload). Absent is the pinned sun direction.
+   * The direction from a lit surface toward the light, any nonzero length (normalized host-side before upload). Absent is zenith (+Y).
    */
   direction?: BindableDirection;
   /**
@@ -13850,7 +13975,7 @@ export type WorldRenderLightDirectional = {
    */
   color?: BindableColor;
   /**
-   * The illuminance on a surface facing the light, in lux: a clear midday sun gives about 100,000, an overcast day about 10,000, the full moon about 0.3. Absent is the pinned sun's.
+   * The illuminance on a surface facing the light, in lux: a clear midday sun gives about 100,000, an overcast day about 10,000, the full moon about 0.3. Absent is zero.
    */
   illuminance?: BindableScalar;
   /**
@@ -13972,7 +14097,7 @@ export type WorldRenderLightPoint = {
    */
   color?: BindableColor;
   /**
-   * The luminous intensity, in candela. Refused beside Power; absent with it is the engine default.
+   * The luminous intensity, in candela. Refused beside Power; absent with it is zero.
    */
   intensity?: BindableScalar;
   /**
@@ -14012,7 +14137,7 @@ export type WorldRenderLightRim = {
    */
   luminance?: BindableScalar;
   /**
-   * The falloff exponent — larger confines the highlight nearer the silhouette. Absent is the engine default.
+   * The falloff exponent — larger confines the highlight nearer the silhouette. Absent is one (linear).
    */
   power?: BindableScalar;
   /**
@@ -14230,17 +14355,17 @@ export type WorldRenderScaleTier = "Native" | "ThreeQuarter" | "Half" | "Quarter
 
 export type WorldRenderShadowCoverage = {
   /**
-   * The depth from the eye the near cascade covers, positive and below the far reach (16 when absent).
+   * The depth from the eye the near cascade covers, positive and below Far.
    */
-  near?: number | null;
+  near: number;
   /**
-   * The depth from the eye the far cascade covers, at most the far distance it is clipped to (120 when absent).
+   * The depth from the eye the far cascade covers, at most the far distance it is clipped to.
    */
-  far?: number | null;
+  far: number;
   /**
-   * How far past a cascade toward the light a caster may stand and still shadow it (200 when absent).
+   * How far past a cascade toward the light a caster may stand and still shadow it; absent is zero.
    */
-  casters?: number | null;
+  casters?: number;
 };
 
 export type WorldRenderSky = {
@@ -14364,7 +14489,7 @@ export type WorldRenderSkyLayerAurora = {
    */
   mask?: WorldRenderSkyMask | null;
   /**
-   * Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient's stops, a disc's, the stars', the clouds', an aurora's, a noise's, a pattern's, a panel's, a panorama's image, a view's fallback), so the sky is as bright beside its lights as the real one: a clear sky's horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance, a clear day's sky beside the pinned sun.
+   * Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient's stops, a disc's, the stars', the clouds', an aurora's, a noise's, a pattern's, a panel's, a panorama's image, a view's fallback), so the sky is as bright beside its lights as the real one: a clear sky's horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance (1 nit, unit radiance).
    */
   luminance?: BindableScalar;
   /**
@@ -14460,7 +14585,7 @@ export type WorldRenderSkyLayerClouds = {
    */
   mask?: WorldRenderSkyMask | null;
   /**
-   * Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient's stops, a disc's, the stars', the clouds', an aurora's, a noise's, a pattern's, a panel's, a panorama's image, a view's fallback), so the sky is as bright beside its lights as the real one: a clear sky's horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance, a clear day's sky beside the pinned sun.
+   * Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient's stops, a disc's, the stars', the clouds', an aurora's, a noise's, a pattern's, a panel's, a panorama's image, a view's fallback), so the sky is as bright beside its lights as the real one: a clear sky's horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance (1 nit, unit radiance).
    */
   luminance?: BindableScalar;
   /**
@@ -14528,7 +14653,7 @@ export type WorldRenderSkyLayerDisc = {
    */
   mask?: WorldRenderSkyMask | null;
   /**
-   * Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient's stops, a disc's, the stars', the clouds', an aurora's, a noise's, a pattern's, a panel's, a panorama's image, a view's fallback), so the sky is as bright beside its lights as the real one: a clear sky's horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance, a clear day's sky beside the pinned sun.
+   * Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient's stops, a disc's, the stars', the clouds', an aurora's, a noise's, a pattern's, a panel's, a panorama's image, a view's fallback), so the sky is as bright beside its lights as the real one: a clear sky's horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance (1 nit, unit radiance).
    */
   luminance?: BindableScalar;
   /**
@@ -14608,7 +14733,7 @@ export type WorldRenderSkyLayerFar = {
    */
   mask?: WorldRenderSkyMask | null;
   /**
-   * Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient's stops, a disc's, the stars', the clouds', an aurora's, a noise's, a pattern's, a panel's, a panorama's image, a view's fallback), so the sky is as bright beside its lights as the real one: a clear sky's horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance, a clear day's sky beside the pinned sun.
+   * Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient's stops, a disc's, the stars', the clouds', an aurora's, a noise's, a pattern's, a panel's, a panorama's image, a view's fallback), so the sky is as bright beside its lights as the real one: a clear sky's horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance (1 nit, unit radiance).
    */
   luminance?: BindableScalar;
   /**
@@ -14656,7 +14781,7 @@ export type WorldRenderSkyLayerGradient = {
    */
   mask?: WorldRenderSkyMask | null;
   /**
-   * Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient's stops, a disc's, the stars', the clouds', an aurora's, a noise's, a pattern's, a panel's, a panorama's image, a view's fallback), so the sky is as bright beside its lights as the real one: a clear sky's horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance, a clear day's sky beside the pinned sun.
+   * Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient's stops, a disc's, the stars', the clouds', an aurora's, a noise's, a pattern's, a panel's, a panorama's image, a view's fallback), so the sky is as bright beside its lights as the real one: a clear sky's horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance (1 nit, unit radiance).
    */
   luminance?: BindableScalar;
   /**
@@ -14732,7 +14857,7 @@ export type WorldRenderSkyLayerNoise = {
    */
   mask?: WorldRenderSkyMask | null;
   /**
-   * Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient's stops, a disc's, the stars', the clouds', an aurora's, a noise's, a pattern's, a panel's, a panorama's image, a view's fallback), so the sky is as bright beside its lights as the real one: a clear sky's horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance, a clear day's sky beside the pinned sun.
+   * Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient's stops, a disc's, the stars', the clouds', an aurora's, a noise's, a pattern's, a panel's, a panorama's image, a view's fallback), so the sky is as bright beside its lights as the real one: a clear sky's horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance (1 nit, unit radiance).
    */
   luminance?: BindableScalar;
   /**
@@ -14796,7 +14921,7 @@ export type WorldRenderSkyLayerPanel = {
    */
   mask?: WorldRenderSkyMask | null;
   /**
-   * Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient's stops, a disc's, the stars', the clouds', an aurora's, a noise's, a pattern's, a panel's, a panorama's image, a view's fallback), so the sky is as bright beside its lights as the real one: a clear sky's horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance, a clear day's sky beside the pinned sun.
+   * Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient's stops, a disc's, the stars', the clouds', an aurora's, a noise's, a pattern's, a panel's, a panorama's image, a view's fallback), so the sky is as bright beside its lights as the real one: a clear sky's horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance (1 nit, unit radiance).
    */
   luminance?: BindableScalar;
   /**
@@ -14852,7 +14977,7 @@ export type WorldRenderSkyLayerPanorama = {
    */
   mask?: WorldRenderSkyMask | null;
   /**
-   * Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient's stops, a disc's, the stars', the clouds', an aurora's, a noise's, a pattern's, a panel's, a panorama's image, a view's fallback), so the sky is as bright beside its lights as the real one: a clear sky's horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance, a clear day's sky beside the pinned sun.
+   * Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient's stops, a disc's, the stars', the clouds', an aurora's, a noise's, a pattern's, a panel's, a panorama's image, a view's fallback), so the sky is as bright beside its lights as the real one: a clear sky's horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance (1 nit, unit radiance).
    */
   luminance?: BindableScalar;
   /**
@@ -14916,7 +15041,7 @@ export type WorldRenderSkyLayerPattern = {
    */
   mask?: WorldRenderSkyMask | null;
   /**
-   * Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient's stops, a disc's, the stars', the clouds', an aurora's, a noise's, a pattern's, a panel's, a panorama's image, a view's fallback), so the sky is as bright beside its lights as the real one: a clear sky's horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance, a clear day's sky beside the pinned sun.
+   * Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient's stops, a disc's, the stars', the clouds', an aurora's, a noise's, a pattern's, a panel's, a panorama's image, a view's fallback), so the sky is as bright beside its lights as the real one: a clear sky's horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance (1 nit, unit radiance).
    */
   luminance?: BindableScalar;
   /**
@@ -14984,7 +15109,7 @@ export type WorldRenderSkyLayerStars = {
    */
   mask?: WorldRenderSkyMask | null;
   /**
-   * Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient's stops, a disc's, the stars', the clouds', an aurora's, a noise's, a pattern's, a panel's, a panorama's image, a view's fallback), so the sky is as bright beside its lights as the real one: a clear sky's horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance, a clear day's sky beside the pinned sun.
+   * Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient's stops, a disc's, the stars', the clouds', an aurora's, a noise's, a pattern's, a panel's, a panorama's image, a view's fallback), so the sky is as bright beside its lights as the real one: a clear sky's horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance (1 nit, unit radiance).
    */
   luminance?: BindableScalar;
   /**
@@ -15066,6 +15191,10 @@ export type WorldRenderSkyLayerView = {
    * Whether the view draws the destination's far product (its settled static scene, gathered at the cell its own render.farProduct asks for) rather than a residency of the whole destination: no bake, none of its bodies, creations or screens, and only the product's triangles held. A view that asks for it and has no product yet draws the destination whole until one is built from that residency. Absent is not.
    */
   farProduct?: boolean | null;
+  /**
+   * The maximum attention (WorldAttention) this sky layer grants its destination (Unobserved, Glimpsed or Watched); absent grants Watched (bounded as every observation is by what the owning world's own attention passes on).
+   */
+  attention?: WorldAttention | null;
   layerName?: string | null;
   /**
    * Gets how the layer composes over the colour beneath it. Absent is its kind's: over for a gradient, clouds, noise, a pattern and a panorama, add for stars, a sun disc, an aurora and a panel.
@@ -15080,7 +15209,7 @@ export type WorldRenderSkyLayerView = {
    */
   mask?: WorldRenderSkyMask | null;
   /**
-   * Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient's stops, a disc's, the stars', the clouds', an aurora's, a noise's, a pattern's, a panel's, a panorama's image, a view's fallback), so the sky is as bright beside its lights as the real one: a clear sky's horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance, a clear day's sky beside the pinned sun.
+   * Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient's stops, a disc's, the stars', the clouds', an aurora's, a noise's, a pattern's, a panel's, a panorama's image, a view's fallback), so the sky is as bright beside its lights as the real one: a clear sky's horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance (1 nit, unit radiance).
    */
   luminance?: BindableScalar;
   /**
@@ -16062,13 +16191,17 @@ export type WorldScreenSourceSession = {
    */
   fallback?: string | null;
   /**
-   * Whether the opening ripples: its image is refracted by slow interfering waves all the time, with a faint highlight riding them, and a body that touches or passes through sends rings across the whole glass that fade within about a second. Presentation only (the shading reads the contact and the clock; nothing in the simulation depends on it). Requires Window. Omitted from the wire when false.
+   * The opening's authored refraction and contact-ring style (WorldOpeningRipple). Presentation only (the shading reads the contacts and clock; nothing in the simulation depends on it). Requires Window. Absent disables rippling.
    */
-  ripple?: boolean;
+  ripple?: WorldOpeningRipple | null;
   /**
    * How far this surface's attention reaches (WorldSessionAttention): what the destination's host reads when it decides whether the destination steps. Absent watches the destination at any distance. Omitted from the wire when null.
    */
   attention?: WorldSessionAttention | null;
+  /**
+   * The share, in [0, 1], of its own exposure the opening carries: zero shows the physical unadapted radiance beyond the glass under the viewer's exposure, one shows the destination at its own exposure. Requires Window. Absent is zero.
+   */
+  windowAdaptation?: number;
 };
 
 /**
@@ -17828,6 +17961,10 @@ export type WorldUpTurnRates = {
    * The ceiling on how fast a measured ground-contact normal may turn the up axis — a discontinuity filter, not a smoothing rate: it should sit an order of magnitude above the fastest curvature this kit's own top speed can walk, so ordinary running adopts the surface exactly and only a collider crease is spread across a few ticks. Each rate is non-negative, and a positive rate must stay positive after Q48.16 compilation.
    */
   contact?: number;
+  /**
+   * The weakest solved gravity field, in metres per second squared, that gives the body an up: a field at least this strong turns the up axis toward it, measures its hold cones and decides which surfaces are ground, and a weaker one moves the body without turning it and reads as the weightless fact. 0 (the default) lets every field that pulls at all orient the body, so only a body in no pull at all is weightless. Non-negative.
+   */
+  minField?: number;
 };
 
 export type WorldUpdateDefaults = {
@@ -17902,6 +18039,10 @@ export type WorldViewDefaults = {
    * Additional normalized viewport coordinates for the patrol tool.
    */
   patrolSamples?: WorldPatrolSample[] | null;
+  /**
+   * The named camera in cameras presented when no local seat or session camera frames the world; absent uses the neutral origin camera.
+   */
+  defaultCamera?: string | null;
   /**
    * Gets the authored limit on nested screens, or null for the default limit.
    */

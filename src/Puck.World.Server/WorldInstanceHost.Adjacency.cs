@@ -22,13 +22,15 @@ public sealed partial class WorldInstanceHost {
         );
     }
     // A drain-time refusal against an adjacency border, routed back to that border's own authored treatment.
-    // A portal crossing its destination refused for good, or could not start, falls back to the door's self route: each
-    // member it sent steps back out of the face it walked into, turned about, into the room it left (a door is never a
-    // wall). The member is held from the face (PortalOccupancy.Refuse) until it stands clear of it, and while it is held
-    // the face is a mirror for it without asking the destination again (ScanPortalFace). A portal transfer's border is "<placement>/<face>"; an adjacency's carries its counterpart, and a
-    // verb's transfer has no source frame.
+    // A portal crossing its destination refused for good, or could not start, does what the door authors
+    // (WorldPlacementPortal.OnRefused). Pass leaves each member where its own motion took it. Mirror takes the door's
+    // self route: each member steps back out of the face it walked into, turned about, into the room it left, and is
+    // held from the face (PortalOccupancy.Refuse) until it stands clear of it, the face a mirror for it meanwhile without
+    // asking the destination again (ScanPortalFace). A portal transfer's border is "<placement>/<face>"; an adjacency's
+    // carries its counterpart, and a verb's transfer has no source frame.
     private void ReturnRefusedPortalCrossing(in PendingTransfer transfer, IReadOnlyList<int> members) {
         if (
+            (transfer.OnRefused != WorldPortalRefusal.Mirror) ||
             (transfer.AdjacencyCounterpart is not null) ||
             (transfer.SourceFrame is null) ||
             (transfer.Border.LastIndexOf(value: '/') is not (> 0 and var cut)) ||
@@ -938,6 +940,8 @@ public sealed partial class WorldInstanceHost {
         public required string? Counterpart { get; init; }
         public required WorldDestination Destination { get; init; }
         public required WorldTransferFullPolicy FullPolicy { get; init; }
+        public required int FullRetries { get; init; }
+        public required WorldPortalRefusal OnRefused { get; init; }
         public required double HoldSeconds { get; init; }
         public required bool PartyAllOrNothing { get; init; }
         public required string ReferenceDocument { get; init; }

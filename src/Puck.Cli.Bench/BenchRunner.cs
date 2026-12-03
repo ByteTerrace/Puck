@@ -112,7 +112,7 @@ public static class BenchRunner {
             description: "Run the BenchmarkDotNet micro-benchmarks over the Maths, SDF, and state kernels.",
             name: "kernels"
         ) { benchmarkArguments };
-        var worldArgument = new Argument<string?>(name: "world") { Arity = ArgumentArity.ZeroOrOne, Description = $"The world's asset package folder, .puck source or .world.json document. Default: the debug world, {WorldBenchmarks.DefaultWorldRelativePath}." };
+        var worldArgument = new Argument<string?>(name: "world") { Arity = ArgumentArity.ZeroOrOne, Description = $"The world's asset package folder, .puck source or .world.json document. Default: the official world, {CliPaths.OfficialWorld}." };
         var repeatsOption = CliOptions.Count(defaultValue: 1, description: "How many times the whole lane runs, 1 to 100; each metric's median, p10 and p90 are taken over them.", maximum: 100, minimum: 1, name: "--repeats");
         var artifactOption = new Option<string?>(name: "--world-artifact") { Description = "A World build's Puck.World.dll whose engine is measured in place of this CLI's own; the bench code stays this CLI's." };
         var outputOption = new Option<string?>(name: "--output") { Description = "Parent of a unique run directory that receives report.json (puck.bench.v1)." };
@@ -148,7 +148,7 @@ public static class BenchRunner {
             and 2 when the arguments did not parse or matched no scenario.
             """);
         worldCommand.Detail(detail: """
-            Loads one world, the debug world unless another is named, builds its server without a device, and
+            Loads one world, the official world unless another is named, builds its server without a device, and
             prints one row per number: server construction time, idle-tick time and quiet-tick allocation (median
             over a sampled window, after a warmup), the contact work per sampled tick as deterministic counts
             (sweeps, sweep bounds queries, interval walks with their instructions and rotation expansions, point

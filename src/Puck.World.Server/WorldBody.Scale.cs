@@ -35,12 +35,6 @@ public sealed partial class WorldBody {
     /// <inheritdoc cref="EngageReach(double)"/>
     public FixedQ4816 EngageReach(FixedQ4816 radius) => radius * MotionFactor(m_tuning.Factors.Reach);
 
-    // The growth clearance test: how far the grown body is lifted off its floor before it is asked what holds it, so a
-    // floor it rests on cannot answer, and the pushes past which the answer refuses the size: a 1/256 m push down its
-    // own up (something over it), or a 1/64 m push in all (walls closer than it is wide).
-    private static readonly FixedQ4816 ClearanceLift = FixedQ4816.FromRawBits(value: (1L << (FixedQ4816.FractionBitCount - 5)));
-    private static readonly FixedQ4816 ClearanceDownPush = FixedQ4816.FromRawBits(value: (1L << (FixedQ4816.FractionBitCount - 8)));
-    private static readonly FixedQ4816 ClearancePushSquared = FixedQ4816.FromRawBits(value: (1L << (FixedQ4816.FractionBitCount - 12)));
     // How many halvings the growth search takes between the size held and the size asked for.
     private const int ClearanceSearchSteps = 4;
     // The candidate volumes the growth search asks about, reused from search to search; never read outside it.
@@ -88,8 +82,11 @@ public sealed partial class WorldBody {
 
         return m_scale;
     }
-    // Whether this body at a candidate scale fits where it stands, by the growth clearance test above. It asks with
-    // the collider's volumes scaled into the search's own scratch, so the body's live scale and volumes stay as they are.
+    // Whether this body at a candidate scale fits where it stands. The grown body is lifted a resting push (RestingPush:
+    // the world's contact skin and the solve's band) off where it stands, so the floor it rests on lies beyond what the
+    // solve answers, and the size is refused by a push down its own up past the band (something over it) or a push in
+    // all past a resting push (walls closer than it is wide). It asks with the collider's volumes scaled into the
+    // search's own scratch, so the body's live scale and volumes stay as they are.
     private bool FitsAtScale(IContactField field, FixedQ4816 scale) {
         var volumes = m_collider!.Value.Volumes;
         var candidate = ((m_clearanceVolumes is { } scratch) && (scratch.Length == volumes.Length))
@@ -100,7 +97,8 @@ public sealed partial class WorldBody {
             candidate[index] = volumes[index].Scaled(scale: scale);
         }
 
-        var lifted = (m_position + (m_up * ClearanceLift));
+        var tolerance = RestingPush;
+        var lifted = (m_position + (m_up * tolerance));
         var resolved = lifted;
         var velocity = FixedVector3.Zero;
 
@@ -115,8 +113,8 @@ public sealed partial class WorldBody {
         var push = (resolved - lifted);
 
         return (
-            (FixedVector3.Dot(left: push, right: m_up) >= -ClearanceDownPush) &&
-            (push.LengthSquared <= ClearancePushSquared)
+            (FixedVector3.Dot(left: push, right: m_up) >= -FixedContactPushMath.RestingBand) &&
+            (push.LengthSquared <= (tolerance * tolerance))
         );
     }
 

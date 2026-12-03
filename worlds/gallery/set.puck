@@ -13,6 +13,7 @@ import "../standard/tones"
 import "../standard/kits"
 import "../standard/collision-policy"
 import "../standard/stars"
+import "../standard/skies"
 import "../standard/panel"
 
 bodies {
@@ -60,8 +61,8 @@ render {
       inkLow: 30
       rim: 0.02
     }
-    // The sun, a clear midday's 100,000 lux. The sky fills the shadows: its luminance (each layer's, by default a
-    // white surface's under this sun) reaches every surface the irradiance volume finds open to it.
+    // The sun, a clear midday's 100,000 lux. The sky fills the shadows: its luminance (daySkyLuminance, a clear day's
+    // 10,000 nits) reaches every surface the irradiance volume finds open to it.
     lights [
       sunlight()
     ]
@@ -83,6 +84,7 @@ render {
     compensation: 1.25
     adaptation: exposureAdaptation
     local: 0.5
+    localReflectance: localReflectance
     band: 0.75
     low: 0.1
     high: 0.9
@@ -93,7 +95,7 @@ render {
   shadows: High
   sky {
     layers [
-      gradient(visibility: camera, stops: [
+      gradient(luminance: daySkyLuminance, visibility: camera, stops: [
         {
           color: "#8E8AA3"
           elevation: -1
@@ -113,11 +115,13 @@ render {
       ])
       gradient(
         name: "studio",
+        luminance: daySkyLuminance,
         visibility: lighting,
         stops: [{ elevation: -1, color: "#151117" }, { elevation: 1, color: "#6E6572" }]
       )
       panel(
         name: "panel1",
+        luminance: daySkyLuminance,
         direction: [0.6, 1, -0.5],
         size: [0.25, 0.5],
         color: "#FFF1E0",
@@ -127,6 +131,7 @@ render {
       )
       panel(
         name: "panel2",
+        luminance: daySkyLuminance,
         direction: [-0.6, 0.75, 0.6],
         size: [0.24, 0.6],
         color: "#EEE4FF",

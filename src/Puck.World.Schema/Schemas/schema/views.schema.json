@@ -617,6 +617,14 @@
       },
       "default": null
     },
+    "defaultCamera": {
+      "description": "The named camera in cameras presented when no local seat or session camera frames the world; absent uses the neutral origin camera.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
     "nestingDepth": {
       "description": "Gets the authored limit on nested screens, or null for the default limit.",
       "type": [

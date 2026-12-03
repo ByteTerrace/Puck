@@ -423,6 +423,7 @@ public sealed partial class WorldScreenBinder {
         private string? m_sharedName;
         public WorldScreenProjection Projection { get; } = projection;
         public WorldScreenResolution? Resolution { get; } = resolution;
+        public float WindowAdaptation => ((Projection == WorldScreenProjection.Window) ? Hosted.Source.WindowAdaptation : 0f);
 
         // The session the screen observes as, replaced by the authority when the destination ends it and admits
         // another; null once the destination refused another.

@@ -2336,28 +2336,54 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 WorldClientDiagnostics.Report(channel: "frame", text: "no local seats — presenting the world camera");
             }
 
-            m_views.Add(item: new SdfViewSnapshot(
-                Camera: WorldOverviewCamera.Resolve(
-                    definition: m_client.Definition,
+            var whole = new NormalizedRect(
+                Height: 1f,
+                Width: 1f,
+                X: 0f,
+                Y: 0f
+            );
+            CameraSnapshot defaultSnapshot = default;
+            Puck.Hosting.CameraBloom defaultBloom = default;
+            SdfViewClip defaultClip = default;
+            WorldCameraProgram? defaultProgram = null;
+            var hasDefault = (
+                (m_client.Definition.Views.DefaultCamera is { } defaultCamera) &&
+                ResolveNamedCamera(
+                    bloom: out defaultBloom,
+                    camera: out defaultSnapshot,
+                    clip: out defaultClip,
+                    deltaSeconds: deltaSeconds,
                     height: height,
+                    name: defaultCamera,
+                    program: out defaultProgram,
+                    region: whole,
+                    target: out _,
                     width: width
-                ),
-                Region: new NormalizedRect(
-                    Height: 1f,
-                    Width: 1f,
-                    X: 0f,
-                    Y: 0f
                 )
+            );
+            var fallbackView = new SdfViewSnapshot(
+                Camera: (hasDefault
+                    ? defaultSnapshot
+                    : WorldOverviewCamera.Resolve(
+                        height: height,
+                        width: width
+                    )),
+                Region: whole
             ) {
+                Clip = (hasDefault ? defaultClip : default),
                 CutRevision = ViewCut(index: m_views.Count, source: this, revision: 0),
                 Source = this,
-                Bloom = m_settings.ResolveBloom(m_client.Definition.Render),
+                Bloom = (hasDefault ? defaultBloom : m_settings.ResolveBloom(m_client.Definition.Render)),
                 BloomQuality = m_settings.BloomQuality,
                 Quality = quality,
                 RenderScale = m_settings.RenderCeiling,
                 ResolvedRenderScale = 1f,
                 UpscaleSharpness = m_settings.UpscaleSharpness,
-            });
+            };
+
+            m_views.Add(item: ((hasDefault && (defaultProgram is not null))
+                ? WorldCameraLook.Dress(program: defaultProgram, view: fallbackView)
+                : fallbackView));
         } else {
             m_noLocalSeatsNarrated = false;
         }

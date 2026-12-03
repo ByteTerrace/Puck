@@ -58,8 +58,8 @@ public sealed partial class CountersLawTests {
     private static WorldCountersReport Report(WorldCountersRun vulkan) => new(
         Revision: new WorldCountersRevision(Commit: "0123abcd", SourceState: "state-key"),
         Runs: [vulkan, Run(backend: "directx")],
-        Script: CountersCommand.ScriptPath,
-        Workload: CountersCommand.WorldPath
+        Script: "tests/Puck.Counters/avatar.script.txt",
+        Workload: "tests/Puck.Counters/avatar.puck"
     );
     private static (int ExitCode, string Output, string Error) Compare(WorldCountersReport left, WorldCountersReport right) {
         using var directory = new TemporaryDirectory(prefix: "puck-counters-law-");

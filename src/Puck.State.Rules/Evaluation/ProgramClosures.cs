@@ -140,8 +140,7 @@ internal static class ProgramClosures {
 
     /// <summary>The deepest a program's tree may recurse, through every call and fold body it reaches: a node is one
     /// frame of machine stack (a call's frame carries its arguments), so this bounds an evaluation's stack well inside
-    /// any thread's. A chain of binary operations is one node, so only an expression nested as deep as its token
-    /// ceiling inside calls nested as deep as theirs comes near it; a program deeper than this faults
+    /// any thread's. A left chain of binary operations is one node. A program deeper than this faults
     /// (<see cref="ExpressionFault.Domain"/>) wherever and on whichever thread it is evaluated.</summary>
     internal const int MaxDepth = 2048;
 
@@ -153,8 +152,9 @@ internal static class ProgramClosures {
             var deepest = (body?.Depth ?? 0);
             var memberOnly = (ComputesFromOperands(node: node) && (body?.ReadsOnlyMember ?? true));
 
-            if (node is ChainNode chain) {
-                operands = chain.Operands;
+            if (node is ChainNode) {
+                stack.Add(node);
+                return;
             }
             foreach (var operand in operands) {
                 deepest = Math.Max(val1: deepest, val2: operand.Depth);
@@ -456,10 +456,14 @@ internal static class ProgramClosures {
             var applied = Operation(carrier: carrier, operation: operation);
 
             if (left is ChainNode chain) {
-                return chain.Then(operation: applied, right: right);
+                chain.Append(operation: applied, right: right);
+                return chain;
             }
             if (left is IBinaryNode binary) {
-                return new ChainNode(first: binary.Left, operations: [binary.Operation, applied], rights: [binary.Right, right]);
+                var combined = new ChainNode(first: binary.Left);
+                combined.Append(operation: binary.Operation, right: binary.Right);
+                combined.Append(operation: applied, right: right);
+                return combined;
             }
 
             return applied.Node(left: left, right: right);
@@ -1014,27 +1018,38 @@ internal sealed class BinaryConstantNode<TKernel>(ProgramNode left, TKernel kern
 // Binary operations each over the result before it (`a + b - c * d` read left to right as the postfix walk ran it):
 // the first operand, then each right operand and the operation that takes it. An absent operand is the program's
 // absence once the operation that consumes it runs, and a refused operation stops the chain before the next operand.
-internal sealed class ChainNode(ProgramNode first, BinaryOperation[] operations, ProgramNode[] rights) : ProgramNode {
-    // Every operand the chain runs, first among them, which is what its depth reads.
-    public ProgramNode[] Operands { get; } = [first, .. rights];
+internal sealed class ChainNode : ProgramNode {
+    private readonly ProgramNode m_first;
+    private readonly List<(BinaryOperation Operation, ProgramNode Right)> m_steps = new(capacity: 2);
 
-    public ChainNode Then(BinaryOperation operation, ProgramNode right) => new(first: first, operations: [.. operations, operation], rights: [.. rights, right]);
+    public ChainNode(ProgramNode first) {
+        m_first = first;
+        Depth = first.Depth + 1;
+        ReadsOnlyMember = first.ReadsOnlyMember;
+    }
+
+    // The builder alone extends the popped left operand before publishing the tree.
+    public void Append(BinaryOperation operation, ProgramNode right) {
+        m_steps.Add((operation, right));
+        Depth = Math.Max(Depth, right.Depth + 1);
+        ReadsOnlyMember &= right.ReadsOnlyMember;
+    }
 
     internal override long Run(ref EvaluationFrame frame, ref ProgramContext context) {
         var absent = false;
 
-        if (!Operand(absent: ref absent, context: ref context, frame: ref frame, node: first, value: out var accumulated)) {
+        if (!Operand(absent: ref absent, context: ref context, frame: ref frame, node: m_first, value: out var accumulated)) {
             return 0L;
         }
 
-        for (var index = 0; (index < rights.Length); index++) {
-            if (!Operand(absent: ref absent, context: ref context, frame: ref frame, node: rights[index], value: out var right)) {
+        foreach (var (operation, operand) in m_steps) {
+            if (!Operand(absent: ref absent, context: ref context, frame: ref frame, node: operand, value: out var right)) {
                 return 0L;
             }
             if (absent) {
                 return Stop(context: ref context, halt: Halt.Absent);
             }
-            if (!operations[index].TryApply(left: accumulated, right: right, value: out accumulated)) {
+            if (!operation.TryApply(left: accumulated, right: right, value: out accumulated)) {
                 return Stop(context: ref context, halt: Halt.Domain);
             }
         }

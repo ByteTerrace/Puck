@@ -117,15 +117,23 @@ public sealed record QualificationPipeline(
 /// once, read from every <c>pipeline.inspect</c>'s <c>owned=</c> and <c>peak=</c>; required for a workload with a
 /// pipeline, and <see langword="null"/> for one without.</param>
 /// <param name="PeakDeviceLocalBytes">The most device-local bytes the World process may hold at once, read from every
-/// <c>world.counters --json</c> reading's <c>gpu.memory.device-local.peak</c>; <see langword="null"/> until the cell
-/// has a reading on the reference device to set it from.</param>
+/// <c>world.counters --json</c> reading's <c>gpu.memory.device-local.peak</c>: a measured figure, or, in a document that
+/// sets <paramref name="Device"/>, the figure the device's memory bar gives once <c>puck qualify</c> resolves it from the
+/// world. <see langword="null"/> when the cell has neither a bar nor a reading on the reference device to set it
+/// from.</param>
+/// <param name="Device">The <c>render.devices</c> profile of the workload's world whose memory bar bounds the cell's
+/// device-local peak, so the bound is the world's authored bar rather than a number retyped here: the profile's device
+/// memory bar, or its host memory bar for a unified-memory device that states one bar. The profile's frame bar names
+/// the cell's resolution. <see langword="null"/> for a cell bounded by a measured figure or by none; a document sets at
+/// most one of this and <paramref name="PeakDeviceLocalBytes"/>.</param>
 public sealed record QualificationThreshold(
     string Workload,
     string Backend,
     int Width,
     int Height,
     long? PeakOwnedPipelineBytes,
-    long? PeakDeviceLocalBytes
+    long? PeakDeviceLocalBytes,
+    string? Device = null
 );
 /// <summary>A check qualification does not make yet.</summary>
 /// <param name="Check">The check.</param>

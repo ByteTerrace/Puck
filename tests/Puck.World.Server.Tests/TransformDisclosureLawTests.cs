@@ -101,11 +101,9 @@ public sealed class TransformDisclosureLawTests {
         Assert.Equal(7, fixture.Server.ExportDefinition().State[0].Cells![0].Value.AsInt);
     }
 
-    // The eight-body fixture admits its first peer in slot seven. The authored audience must name that identity.
-    private static readonly Principal Dealer = Principal.Peer(
-        generation: 1,
-        index: 7
-    );
+    // The authored audience must name the dealer before the world starts, so it is the peer the table's population
+    // admits first (Table changes only rules and state); WithDealer asserts the law's own admission matches.
+    private static readonly Principal Dealer = Fixtures.FirstPeer(definition: Fixtures.BuildDocument());
 
     private static WorldFixture WithDealer(WorldDefinition definition) {
         var fixture = Fixtures.FreshServerWithPeer(definition, out var peer);

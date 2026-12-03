@@ -21,8 +21,8 @@
 // What the module authors from them: the body registers every listed action uses, declared once; one kit per form; the
 // kit and look selection by the worn-suit register, so a rule, a replay or the console that writes the register moves
 // both on the same tick; the press that cycles the suits; the chase camera on the worn form's offsets; the play layouts, one pane a local seat;
-// and the default seat kit. World settings (light, air, floor, gravity, bodies, spawn points) are never a player's or
-// an avatar's: the world that seats the player authors them.
+// the default seat kit; and the first seat booting filled. World settings (light, air, floor, gravity, the census,
+// spawn points) are never a player's or an avatar's: the world that seats the player authors them.
 
 import "../kits"
 import "../motion"
@@ -187,6 +187,12 @@ template player(avatar, rig = "player-camera", wall = wallFraming(), focus = nul
   }
 
   defaultSeatKit: $"{worn.kit}"
+
+  // The first seat boots with a body, so a world seating players through this module opens on player 1 at play; every
+  // other seat waits for a join. A world with an attract mode or a title screen authors `seatActivation [OnDemand]`.
+  bodies {
+    seatActivation [Eager]
+  }
 
   seatDefaults {
     avatars [avatarExport(avatar)]

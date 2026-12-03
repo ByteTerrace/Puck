@@ -130,8 +130,9 @@ function starLight(of, turns = [], focus = [0, 0, 0], illuminance = null, color 
 // The star in a world's sky: a disc about its light, as wide as the star stands from the viewer, so it grows as she
 // nears it and is the body's own outline where the body is too far to draw. `intensity` is its brightness against
 // the layer's luminance.
-function starDisc(of, name = "sun", intensity = 12, color = "#FFF1D6") = skyDisc(
+function starDisc(of, name = "sun", intensity = 12, color = "#FFF1D6", luminance = 10000) = skyDisc(
   name: name,
+  luminance: luminance,
   follows: $"{of.light}",
   intensity: intensity,
   color: color

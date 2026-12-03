@@ -379,6 +379,7 @@ public sealed class SessionLeverLawTests {
             WorldSessionLevers.IndirectBudget,
             WorldSessionLevers.MasterVolume,
             WorldSessionLevers.NestedTable,
+            WorldSessionLevers.Parking,
             WorldSessionLevers.Rates,
             WorldSessionLevers.RayQueries,
             WorldSessionLevers.Reflections,

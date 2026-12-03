@@ -7,14 +7,14 @@ checkout, so what it proves is true of the bytes that ship. It needs a GPU on
 each backend it runs, so it runs on a GPU machine with no build or other GPU
 work beside it, like `puck parity` and the GPU canaries.
 
-While the debug world is the one live world, the release profile qualifies it
-alone: its stability matrix boots the debug world, and its functional list is
-empty, because every canary is quarantined under `experimental/`
+The release profile qualifies the official world (`worlds/official`), the one
+the release builds, hosts and ships to players, and the package the CI
+artifact producer publishes carries it: its stability matrix boots the official
+world, and its functional list is empty, because every canary is quarantined
+under `experimental/`
 ([quarantined gates](../plans/open-items.md#quarantined-gates)). Qualification
-runs only when the owner calls for it, and while the debug world is not
-validated (AGENTS.md, "Puck's purpose") no agent runs `puck qualify` against
-this profile at all; `--list`, which boots nothing, still checks a package and
-the matrix.
+runs only when the owner calls for it. `--list`, which boots nothing, still
+checks a package and the matrix.
 
 ## Running it
 
@@ -118,12 +118,13 @@ from readiness rather than from boot.
 
 | Workload | World | What a cell does |
 |---|---|---|
-| `debug` | `worlds/debug/debug.world.json` | Warms up 900 ticks, long enough for the boot's mesh bake, soaks 1800, reloads the world twice with a 900-tick warm-up after each, and soaks 1800 again. |
+| `official` | `worlds/official/official.world.json` | Warms up 900 ticks, soaks 1800, reloads the world twice with a 900-tick warm-up after each, and soaks 1800 again. A warm-up shorter than the world's mesh bake shows as a soak that creates GPU objects, which fails the cell. |
 
-The `debug` workload boots the debug world, the one live world. A workload may
+The `official` workload boots the official world, as `compile --tree worlds`
+composes it into the package. A workload may
 also churn a pipeline (`pipeline`: reloads, resizes, loads and unloads of a
-`views.graphs` row, each settled over counted submissions); the debug world has
-none. The
+`views.graphs` row, each settled over counted submissions); the official world
+has none. The
 [forcing world](../plans/state-and-language.md#the-forcing-world) is a
 planned world, and no workload boots it. Every length is ticks of the world's
 simulation clock or frames the pipeline submits, never time. A workload's `timeoutSeconds` is only the
@@ -173,19 +174,36 @@ A refused profile, package or plan also exits 2.
 
 ## Thresholds
 
-Each cell sets a peak device-local bytes threshold, the most device-local memory
+Each cell can bound its peak device-local bytes, the most device-local memory
 the World process may hold at once: the largest `gpu.memory.device-local.peak`
 any of the cell's `world.counters --json` readings reports. Every cell's report
-records that peak whether or not its cell sets a threshold, which is how a
-threshold is set. Each is the published package's reading on a bar device with
-a tenth added and rounded up to a whole MiB, since the peak is a pacing count
-(when the bake's staging overlaps its meshes moves it), not a deterministic one.
-The values live in `tests/Puck.Qualification/release.profile.json` and are not
-retyped here; a cell whose device has no recorded reading sets none. A pipeline
-workload also sets peak owned
+records that peak whether or not its cell sets a bound. A bound has one of three
+forms, and a row sets at most one:
+
+- `device` names a profile of the workload world's `render.devices`, and the
+  bound is that profile's memory bar: its `deviceMemoryMiB`, or its
+  `hostMemoryMiB` for a unified-memory device such as the Steam Deck, whose one
+  bar covers the process and the GPU. The bar is a play budget the world
+  authors once, so the profile never retypes it. `puck qualify` reads the
+  profile from the composed world inside the package and refuses a cell whose
+  device the world does not author, whose frame bar is not the cell's
+  resolution (the cell must stand for the device), or that states no memory bar.
+  Of two devices with one frame-bar size, the cell names the one with the
+  smaller bar, since a process within it is within the other's: the 1920 by 1080
+  cells name the RTX 2060, not the Steam Machine.
+- `peakDeviceLocalBytes` is a measured figure: a package's reading on a bar
+  device with a tenth added and rounded up to a whole MiB, since the peak is a
+  pacing count (when the bake's staging overlaps its meshes moves it), not a
+  deterministic one. A tripwire tighter than a bar uses this form.
+- Neither is set while the cell has no bar to name and no reading to set a
+  figure from, and the cell judges no device-local bound.
+
+The values live in `tests/Puck.Qualification/release.profile.json` and the
+world's `render.devices`, and are not retyped here. A pipeline workload also
+sets peak owned
 pipeline bytes, a planned count that is the same on every device: its graph's
-planned replacement peak. The `debug` workload churns no pipeline, so its cells
-carry none.
+planned replacement peak. The `official` workload churns no pipeline, so its
+cells carry none.
 
 The profile defers two checks, and a run prints each with its reason:
 

@@ -1,6 +1,7 @@
 using System.Numerics;
 using Puck.Abstractions.Presentation;
 using Puck.SignedDistance;
+using Puck.Testing;
 using Xunit;
 
 namespace Puck.SdfVm.Tests;
@@ -169,17 +170,19 @@ public sealed class SdfCompositionFrameSourceLawTests {
         width: 8
     );
     // Captures until a frame carries the program its content calls for (no build stands and none is waited for) and
-    // satisfies the condition, which the background builds reach within the bound.
+    // satisfies the condition. The source offers no completion signal for its background build, so the captures poll
+    // under the liveness bound, which a loaded pool reaches only when the build never lands.
     private static SdfFrame Settle(SdfCompositionFrameSource source, Func<SdfFrame, bool>? until = null) {
-        for (var attempt = 0; (attempt < 5000); attempt++) {
-            if ((Capture(source: source) is { } frame) && !source.Building && (source.Waiting is null) && (until?.Invoke(arg: frame) ?? true)) {
-                return frame;
-            }
+        SdfFrame? settled = null;
 
-            Thread.Sleep(millisecondsTimeout: 1);
-        }
-
-        throw new Xunit.Sdk.XunitException(userMessage: $"the composition did not settle: {source.Waiting}");
+        TestLiveness.Until(
+            step: () => {
+                settled = ((Capture(source: source) is { } frame) && !source.Building && (source.Waiting is null) && (until?.Invoke(arg: frame) ?? true)) ? frame : null;
+                return (settled is not null);
+            },
+            reason: () => $"the composition did not settle: {source.Waiting}"
+        );
+        return settled!;
     }
 
     // Holds every background build on its own thread, inside the build, while the gate is closed: what a frame does while

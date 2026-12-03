@@ -1,11 +1,13 @@
 using System.Globalization;
+using Puck.Abstractions.Gpu;
+using Puck.SignedDistance;
 
 namespace Puck.SdfVm;
 
 // A residency nothing observes gives its tables back on a live device and builds them again when it is read: the door a
-// device loss uses (the residency keeps its bake, its lighting's measured words for ForgetLightingSeconds, its exposures and its frame, and its
-// next preparation builds tables from its pipeline set, which it keeps leased), opened by the presentation
-// (SdfWorldPasses.BeginFrame) for a world no view has shown for a while.
+// device loss uses (the residency keeps its bake, its lighting's measured words for Parking.ForgetLightingSeconds, its
+// exposures and its frame, and its next preparation builds tables from its pipeline set, which it keeps leased), opened
+// by the presentation (SdfWorldPasses.BeginFrame) for a world no view has shown for a while.
 //
 // Invariant: no submission recorded after a park reads the parked tables, no recording reads a residency that stands
 // parked, and the tables are disposed only after every submission recorded before it completed. The first holds because
@@ -20,19 +22,24 @@ namespace Puck.SdfVm;
 // for the device. Where it stops: a woken residency whose tables' build is refused or still waits on its pipeline set has
 // no tables, and SdfWorldResidency.Staged refuses its recording by name.
 public sealed partial class SdfWorldResidency {
-    /// <summary>The seconds a residency must go unobserved before it parks while the device's pool stands past its
-    /// limit (<see cref="SdfResidencySelector.Excess"/>) or the presentation's sight has let it go
-    /// (<see cref="SightLetGo"/>).</summary>
-    public const double PressedParkSeconds = 2d;
-    /// <summary>The seconds a residency must go unobserved before it parks when the device's pool fits its limit: a
-    /// world no view has shown for this long holds none of its tables, as a world first shown does.</summary>
-    public const double IdleParkSeconds = 30d;
-    /// <summary>The longest a woken residency withholds its views (<see cref="Waking"/>) while its lighting republishes
-    /// and its meshes land, in seconds: past it the views render whatever has arrived.</summary>
-    public const double WakeHoldSeconds = 1.5d;
-    /// <summary>The seconds a residency stays parked before it gives back its measured lighting too: past it, a wake
-    /// lights the world from nothing, as a world first shown is lit.</summary>
-    public const double ForgetLightingSeconds = 60d;
+    // The active residency-parking timings: synced from the presenting host's live frame settings (so a quality table
+    // change updates already-parked residencies too), falling back to this residency's own frame settings, else None.
+    private SdfResidencyParking? m_parking;
+    private bool m_hasHostParking;
+
+    /// <summary>Gets the active parking timings for this residency: the presenting session's device quality row when
+    /// supplied, else this residency's own frame setting, else <see cref="SdfResidencyParking.None"/>.</summary>
+    internal SdfResidencyParking Parking => (m_hasHostParking
+        ? (m_parking ?? SdfResidencyParking.None)
+        : (m_frame?.Settings.Parking ?? SdfResidencyParking.None));
+
+    /// <summary>Applies the presenting session's active parking timings from the host frame, so a device-table change
+    /// reaches already-parked residencies on the next frame.</summary>
+    /// <param name="parking">The active parking timings, or <see langword="null"/> for none.</param>
+    internal void ApplyParking(SdfResidencyParking? parking) {
+        m_parking = parking;
+        m_hasHostParking = true;
+    }
 
     // The clock the residency's observation and wake are timed by (its selector's), taken when its tables are first built.
     private TimeProvider? m_clock;
@@ -41,12 +48,15 @@ public sealed partial class SdfWorldResidency {
     private string? m_observedBy;
     private bool m_parked;
     private long m_parks;
+    // The tables given back because their background service failed (RenewFaultedTables).
+    private long m_renewals;
     private long m_wakes;
     // When the residency last woke, on m_clock, while its views wait for what parking took (Waking); zero otherwise.
     private long m_wokenAt;
     // When it last parked, on m_clock, and how many times over the pressed wait it must go unobserved before it parks
-    // again: doubled by a wake within IdleParkSeconds of its park, so a world read now and then (a sky layer, a window at
-    // the edge of sight) stops rebuilding its tables and lighting every few seconds, and reset by a park that lasts.
+    // again: doubled by a wake within Parking.IdleSeconds of its park, so a world read now and then (a sky layer, a
+    // window at the edge of sight) stops rebuilding its tables and lighting every few seconds, and reset by a park that
+    // lasts.
     private long m_parkedAt;
     private int m_parkBackoff = 1;
     // Whether the current park has given back the lighting (ForgetParkedLighting), and how many parks have.
@@ -54,9 +64,20 @@ public sealed partial class SdfWorldResidency {
     private long m_lightingDrops;
 
     /// <summary>Gets the seconds the residency must go unobserved before it parks while the device's pool stands past
-    /// its limit or the sight has let it go: <see cref="PressedParkSeconds"/>, longer for a residency that woke soon after
-    /// its recent parks, and never past <see cref="IdleParkSeconds"/>.</summary>
-    internal double PressedParkAfter => Math.Min(val1: (PressedParkSeconds * m_parkBackoff), val2: IdleParkSeconds);
+    /// its limit or the sight has let it go: <see cref="SdfResidencyParking.PressedSeconds"/>, longer for a residency
+    /// that woke soon after its recent parks, and never past <see cref="SdfResidencyParking.IdleSeconds"/> when idle
+    /// parking is enabled; zero when pressed parking is disabled.</summary>
+    internal double PressedParkAfter {
+        get {
+            var pressed = Parking.PressedSeconds;
+
+            if (pressed <= 0d) { return 0d; }
+            var idle = Parking.IdleSeconds;
+            var after = (pressed * m_parkBackoff);
+
+            return ((idle > 0d) ? Math.Min(val1: after, val2: idle) : after);
+        }
+    }
     // One more for every tables the residency builds, so a view that bound the earlier tables' objects knows to bind again.
     private long m_tablesGeneration;
 
@@ -81,10 +102,16 @@ public sealed partial class SdfWorldResidency {
     /// read while it is parked, standing on the images they last rendered, and only a render or the sight wakes it.</summary>
     public bool Sighted => m_sighted;
     /// <summary>Gets whether the presentation's sight judges the residency and has not wanted it for
-    /// <see cref="PressedParkSeconds"/>: no rendering view sees its glass or is led to it. A window kept rendering only so
-    /// the world's meshes arrive is not kept for such a world, whose render would otherwise observe it every frame and
-    /// keep it from ever parking.</summary>
-    public bool SightLetGo => (m_sighted && (m_clock is { } clock) && (clock.GetElapsedTime(startingTimestamp: m_wantedAt).TotalSeconds >= PressedParkSeconds));
+    /// <see cref="SdfResidencyParking.PressedSeconds"/> (when positive): no rendering view sees its glass or is led to
+    /// it. A window kept rendering only so the world's meshes arrive is not kept for such a world, whose render would
+    /// otherwise observe it every frame and keep it from ever parking.</summary>
+    public bool SightLetGo {
+        get {
+            var pressed = Parking.PressedSeconds;
+
+            return ((pressed > 0d) && m_sighted && (m_clock is { } clock) && (clock.GetElapsedTime(startingTimestamp: m_wantedAt).TotalSeconds >= pressed));
+        }
+    }
     /// <summary>Gets whether the residency is parked and stands only on its views' last images: no reader has asked to
     /// render it, and the sight has not wanted it, since it parked. A preparation builds no tables for it.</summary>
     public bool StandsParked => (m_parked && !m_wakeOwed);
@@ -139,12 +166,14 @@ public sealed partial class SdfWorldResidency {
         ? ((long)(tables.TableBytes.DeviceLocal + tables.GpuWork.OwnedBytes.DeviceLocal))
         : 0L);
     /// <summary>Gets why a woken residency's views keep the image they last rendered, or <see langword="null"/>: for
-    /// <see cref="WakeHoldSeconds"/> at most after a wake, until its lighting republishes the measured volume into its
-    /// new tables and the meshes its draws name have landed.</summary>
+    /// <see cref="SdfResidencyParking.WakeHoldSeconds"/> at most after a wake (when positive), until its lighting
+    /// republishes the measured volume into its new tables and the meshes its draws name have landed.</summary>
     public string? Waking {
         get {
             if ((m_wokenAt == 0L) || (m_clock is not { } clock)) { return null; }
-            if ((clock.GetElapsedTime(startingTimestamp: m_wokenAt).TotalSeconds >= WakeHoldSeconds) || !(MeshIrradiance.Republishing || (m_tables?.MeshesArriving ?? false))) {
+            var hold = Parking.WakeHoldSeconds;
+
+            if ((hold <= 0d) || (clock.GetElapsedTime(startingTimestamp: m_wokenAt).TotalSeconds >= hold) || !(MeshIrradiance.Republishing || (m_tables?.MeshesArriving ?? false))) {
                 m_wokenAt = 0L;
                 return null;
             }
@@ -155,9 +184,10 @@ public sealed partial class SdfWorldResidency {
     /// <summary>Gives the residency's tables back on a live device: the tables, their regions and draw records, their
     /// shadows and their background work (the lighting's trace scene, hit cache and feedback among it) go to the device's
     /// retirement, which disposes them once every submission recorded before now has completed, and the residency's names
-    /// leave the presentation's mesh region with them. The residency keeps its bake, its lighting's measured volume (for <see cref="ForgetLightingSeconds"/>), its
-    /// exposures, its frame and its pipeline set, and builds its tables again when it is next read
-    /// (<see cref="Prepare"/>). Called on the frame thread between frames, before any residency is staged.</summary>
+    /// leave the presentation's mesh region with them. The residency keeps its bake, its lighting's measured volume (for
+    /// <see cref="SdfResidencyParking.ForgetLightingSeconds"/>), its exposures, its frame and its pipeline set, and
+    /// builds its tables again when it is next read (<see cref="Prepare"/>). Called on the frame thread between frames,
+    /// before any residency is staged.</summary>
     /// <returns><see langword="true"/> when the tables were given back; <see langword="false"/> when the residency has
     /// none, is released, holds its frame for a capture or has begun the frame's preparation.</returns>
     internal bool Park() {
@@ -165,37 +195,57 @@ public sealed partial class SdfWorldResidency {
             return false;
         }
 
-        // The signals reset before the tables go, so a build that finds no tables behind a completed signal knows another
-        // is coming (WaitTablesAsync, WaitReadyTablesAsync).
-        ResetReady();
-        Reset(source: ref m_tablesBuilt);
-        Volatile.Write(location: ref m_tables, value: null);
-        m_probeTables = null;
         m_parked = true;
         m_wakeOwed = false;
         m_wokenAt = 0L;
         m_parkedAt = (m_clock?.GetTimestamp() ?? 0L);
         m_lightingForgotten = false;
         m_parks++;
-        ForgetContent();
-        Array.Clear(array: m_renderedSignatures);
-        // The clients unwind now, so the lighting's worker waiting on a job the parked tables will never pump lets go
-        // before the retirement disposes them.
-        tables.GpuWork.StopClients();
-        // Its service leaves the host's waits now: the parked tables are never pumped again, and the registration would
-        // keep them reachable until the retirement disposes them.
-        tables.GpuWork.Unregister();
-        device.Services.Retirement.Retire(item: tables);
+        GiveBack(tables: tables, device: device);
 
         return true;
     }
-    // Gives back the measured lighting of a residency parked for ForgetLightingSeconds: its irradiance volume (the probe
-    // cache's blocks and tables, the volume's words and the trace scene's hierarchies, all host memory) is disposed and a
-    // fresh one stands in its place, which the next tables bind (EnsureTables hands the volume to the new probe client)
-    // and which lights the world from nothing when it wakes. Only a parked residency drops it: no tables, so no client
-    // or recording reads the old volume, and the parked tables' client was stopped at the park and retired long before.
+    // Gives back tables whose background service failed (SdfGpuWork.Faulted). The service refuses every later pump, and
+    // only its disposal drains the failed submission, so the tables go to the retirement as a park's do and the next
+    // preparation builds new ones with a fresh service. The pump that failed threw on its frame; the frames after it
+    // render again. Called on the frame thread between frames, before any residency prepares (Upkeep).
+    private void RenewFaultedTables(SdfWorldTables tables) {
+        if (m_deviceContext is not { } device) { return; }
+        m_renewals++;
+        Puck.Abstractions.EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture,
+            handler: $"[sdf.residency] renew residency={Name} why=background-work-failed renewals={m_renewals}"));
+        GiveBack(tables: tables, device: device);
+    }
+    // Hands the tables, their regions, their shadows and their background work to the device's retirement, which disposes
+    // them once every submission recorded before now has completed; the residency builds tables again when it is next
+    // prepared (EnsureTables).
+    private void GiveBack(SdfWorldTables tables, IGpuDeviceContext device) {
+        // The signals reset before the tables go, so a build that finds no tables behind a completed signal knows another
+        // is coming (WaitTablesAsync, WaitReadyTablesAsync).
+        ResetReady();
+        Reset(source: ref m_tablesBuilt);
+        Volatile.Write(location: ref m_tables, value: null);
+        m_probeTables = null;
+        ForgetContent();
+        Array.Clear(array: m_renderedSignatures);
+        // The clients unwind now, so the lighting's worker waiting on a job the given-back tables will never pump lets go
+        // before the retirement disposes them.
+        tables.GpuWork.StopClients();
+        // Its service leaves the host's waits now: the given-back tables are never pumped again, and the registration
+        // would keep them reachable until the retirement disposes them.
+        tables.GpuWork.Unregister();
+        device.Services.Retirement.Retire(item: tables);
+    }
+    // Gives back the measured lighting of a residency parked for Parking.ForgetLightingSeconds (when positive): its
+    // irradiance volume (the probe cache's blocks and tables, the volume's words and the trace scene's hierarchies, all
+    // host memory) is disposed and a fresh one stands in its place, which the next tables bind (EnsureTables hands the
+    // volume to the new probe client) and which lights the world from nothing when it wakes. Only a parked residency
+    // drops it: no tables, so no client or recording reads the old volume, and the parked tables' client was stopped at
+    // the park and retired long before.
     private void ForgetParkedLighting() {
-        if (!m_parked || m_lightingForgotten || (m_clock is not { } clock) || (clock.GetElapsedTime(startingTimestamp: m_parkedAt).TotalSeconds < ForgetLightingSeconds)) {
+        var forget = Parking.ForgetLightingSeconds;
+
+        if (!m_parked || m_lightingForgotten || (forget <= 0d) || (m_clock is not { } clock) || (clock.GetElapsedTime(startingTimestamp: m_parkedAt).TotalSeconds < forget)) {
             return;
         }
 
@@ -214,8 +264,11 @@ public sealed partial class SdfWorldResidency {
         m_wakeOwed = false;
         m_wakes++;
         m_wokenAt = (m_clock?.GetTimestamp() ?? 0L);
-        m_parkBackoff = (((m_clock is { } clock) && (clock.GetElapsedTime(startingTimestamp: m_parkedAt).TotalSeconds < IdleParkSeconds))
-            ? Math.Min(val1: (2 * m_parkBackoff), val2: ((int)Math.Ceiling(a: (IdleParkSeconds / PressedParkSeconds))))
+        var idle = Parking.IdleSeconds;
+        var pressed = Parking.PressedSeconds;
+
+        m_parkBackoff = (((idle > 0d) && (pressed > 0d) && (m_clock is { } clock) && (clock.GetElapsedTime(startingTimestamp: m_parkedAt).TotalSeconds < idle))
+            ? Math.Min(val1: (2 * m_parkBackoff), val2: Math.Max(val1: 1, val2: ((int)Math.Ceiling(a: (idle / pressed)))))
             : 1);
     }
     /// <summary>Describes the residency's parking for <c>world.residency</c>.</summary>

@@ -132,7 +132,7 @@ public sealed partial class WorldBody {
             if (m_upKnown) { return m_up; }
             _ = Read(body: body);
             m_up = FixedVector3.UnitY;
-            if (Has && (Magnitude >= MinFieldUpMagnitude)) {
+            if (Has && body.FieldOrients(magnitude: Magnitude)) {
                 var down = Acceleration.Normalize();
 
                 if (down != FixedVector3.Zero) { m_up = -down; }

@@ -233,21 +233,22 @@ public sealed partial class WorldBody {
         }
     }
 
-    // The embedding escape's search: eighth-metre steps out to eight metres, and the push a free pose may still take
-    // (a body resting on a floor is pushed by up to its contact skin).
+    // How many even steps the embedding escape divides its authored reach into: a search budget, so the cost of an
+    // escape is bounded whatever the reach.
     private const int EmbeddingEscapeSteps = 64;
 
-    private static readonly FixedQ4816 EmbeddingEscapeStep = FixedQ4816.FromRawBits(value: (1L << (FixedQ4816.FractionBitCount - 3)));
-    private static readonly FixedQ4816 EmbeddingFreePushSquared = FixedQ4816.FromRawBits(value: (1L << (FixedQ4816.FractionBitCount - 8)));
-
     // Moves a body whose kit just handed it a different collider out of any static geometry that collider finds it
-    // embedded in: a body leaving a volumeless kit inside a wall, or one whose new volume is taller than the room it
-    // stands in. The ordinary solve pushes each volume out along its shallowest axis, which from deep inside a box can
-    // be down through the floor beneath it, so this searches the nearest free pose up the body's axis and along world
-    // X and Z, never down, and takes the first at the least distance (up wins a tie). A body nowhere free within the
-    // search keeps its pose and the ordinary solve resolves it.
+    // embedded in, as far as the kit's authored reach (WorldMotion.EmbedEscape): a body leaving a volumeless kit inside
+    // a wall, or one whose new volume is taller than the room it stands in. The ordinary solve pushes each volume out
+    // along its shallowest axis, which from deep inside a box can be down through the floor beneath it, so this searches
+    // the nearest free pose up the body's axis and along world X and Z, never down, and takes the first at the least
+    // distance (up wins a tie). A kit authoring no reach, and a body nowhere free within it, keeps its pose and the
+    // ordinary solve resolves it.
     private void EscapeEmbedding() {
+        var reach = m_tuning.EmbedEscape;
+
         if (
+            (reach <= FixedQ4816.Zero) ||
             (m_contactField is not { } field) ||
             (m_collider is null) ||
             IsRigid ||
@@ -257,9 +258,10 @@ public sealed partial class WorldBody {
         }
 
         ReadOnlySpan<FixedVector3> directions = [m_up, FixedVector3.UnitX, -FixedVector3.UnitX, FixedVector3.UnitZ, -FixedVector3.UnitZ];
+        var stride = (reach / FixedQ4816.FromInteger(value: EmbeddingEscapeSteps));
 
         for (var step = 1; (step <= EmbeddingEscapeSteps); step++) {
-            var distance = (EmbeddingEscapeStep * FixedQ4816.FromInteger(value: step));
+            var distance = (stride * FixedQ4816.FromInteger(value: step));
 
             foreach (var direction in directions) {
                 var candidate = (m_position + (direction * distance));
@@ -277,6 +279,11 @@ public sealed partial class WorldBody {
         (((left is { } leftCollider) && (right is { } rightCollider))
             ? leftCollider.Volumes.SequenceEqual(other: rightCollider.Volumes)
             : (left.HasValue == right.HasValue));
+    // How far a resting contact may still push a body at a free pose: the world's contact skin and the band every solve
+    // asks beyond it (FixedContactPushMath.RestingBand). The embedding escape and the growth clearance both measure
+    // against it, so neither holds its own world-unit tolerance apart from the authored skin.
+    private FixedQ4816 RestingPush => (m_contactSkin + FixedContactPushMath.RestingBand);
+
     // Whether the static solve pushes this body's volumes further than a resting contact would at a pose.
     private bool IsEmbeddedAt(IContactField field, FixedVector3 position) {
         var resolved = position;
@@ -290,7 +297,9 @@ public sealed partial class WorldBody {
             volumes: ScaledColliderVolumes()
         );
 
-        return ((resolved - position).LengthSquared > EmbeddingFreePushSquared);
+        var tolerance = RestingPush;
+
+        return ((resolved - position).LengthSquared > (tolerance * tolerance));
     }
 
     /// <summary>Applies one deterministic body-contact depenetration without turning it into a teleport. A body whose

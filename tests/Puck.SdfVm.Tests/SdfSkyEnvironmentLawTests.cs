@@ -72,7 +72,7 @@ public sealed partial class SdfSkyEnvironmentLawTests {
         var worst = 0f;
 
         foreach (var direction in Directions()) {
-            worst = MathF.Max(x: worst, y: Error(actual: (SdfSkyEnvironment.Sample(direction: direction, map: map) / SdfSky.DefaultLuminance), expected: SdfSkyEnvironment.Gradient(direction: direction, gradient: SdfEnvironmentFixture.Gradient(scale: 1f))));
+            worst = MathF.Max(x: worst, y: Error(actual: (SdfSkyEnvironment.Sample(direction: direction, map: map) / SdfEnvironmentFixture.GradientScale), expected: SdfSkyEnvironment.Gradient(direction: direction, gradient: SdfEnvironmentFixture.Gradient(scale: 1f))));
         }
 
         Assert.InRange(actual: worst, high: HalfDisplayCode, low: 0f);
@@ -123,7 +123,7 @@ public sealed partial class SdfSkyEnvironmentLawTests {
         // gradient's within the lookup's bound, so no texel holds the disc.
         var sky = SdfEnvironmentFixture.GradientSky();
 
-        _ = sky.Add(blend: SdfSkyBlend.Add, label: "disc", parameters: new SdfSkyDisc { Intensity = (50f * SdfSky.DefaultLuminance), Light = 0 }, visibility: SdfSkyVisibility.Both);
+        _ = sky.Add(blend: SdfSkyBlend.Add, label: "disc", parameters: new SdfSkyDisc { Intensity = (50f * SdfEnvironmentFixture.GradientScale), Light = 0 }, visibility: SdfSkyVisibility.Both);
 
         var layers = new SdfSkyLayer[SdfSky.MaxLayers];
         var map = Render(block: out _, layers: layers, sky: sky);
@@ -136,7 +136,7 @@ public sealed partial class SdfSkyEnvironmentLawTests {
                 continue;
             }
 
-            worst = MathF.Max(x: worst, y: Error(actual: (SdfSkyEnvironment.Sample(direction: direction, map: map) / SdfSky.DefaultLuminance), expected: SdfSkyEnvironment.Gradient(direction: direction, gradient: SdfEnvironmentFixture.Gradient(scale: 1f))));
+            worst = MathF.Max(x: worst, y: Error(actual: (SdfSkyEnvironment.Sample(direction: direction, map: map) / SdfEnvironmentFixture.GradientScale), expected: SdfSkyEnvironment.Gradient(direction: direction, gradient: SdfEnvironmentFixture.Gradient(scale: 1f))));
         }
 
         Assert.InRange(actual: worst, high: HalfDisplayCode, low: 0f);

@@ -617,10 +617,13 @@ public sealed partial class WorldInstanceHost {
             ));
             // A reservation that got no decided answer (the lane lost it, or the destination could not decide yet) is
             // sent again as it was: the destination answers a lease it already holds, and nothing is asked twice.
+            // A resend is the protocol's own recovery, bounded by the work ceiling; a full border is retried only as
+            // often as the portal authors.
             var resend = (reservation.Transient && (transfer.Attempt < TransferRetryCeiling));
-            var willRetry = (resend || (capacityRefusal && (transfer.FullPolicy == WorldTransferFullPolicy.Retry) && (transfer.Attempt < TransferRetryCeiling)));
+            var retryFull = (capacityRefusal && (transfer.FullPolicy == WorldTransferFullPolicy.Retry) && (transfer.Attempt < transfer.FullRetries));
+            var willRetry = (resend || retryFull);
             var retryText = (willRetry
-                ? $"client will retry (attempt {(transfer.Attempt + 1)}/{TransferRetryCeiling}); no destination queue was created"
+                ? $"client will retry (attempt {(transfer.Attempt + 1)}/{(resend ? TransferRetryCeiling : transfer.FullRetries)}); no destination queue was created"
                 : "terminal refusal; no queue was created"
             );
             var reserveReason = $"'{targetName}' refused reservation ({reservation.Reason}; {retryText})";
@@ -1469,6 +1472,8 @@ public sealed partial class WorldInstanceHost {
             sourceFrame: group.SourceFrame,
             holdSeconds: group.HoldSeconds,
             fullPolicy: group.FullPolicy,
+            fullRetries: group.FullRetries,
+            onRefused: group.OnRefused,
             partyAllOrNothing: group.PartyAllOrNothing,
             borderCapacity: group.BorderCapacity,
             border: group.Border
@@ -2214,6 +2219,9 @@ public sealed partial class WorldInstanceHost {
     /// <param name="continuum">The source-step interval captured by an adjacency scan. Omit for portals and spawns.</param>
     /// <param name="holdSeconds">The binding lease duration authored by the source world.</param>
     /// <param name="fullPolicy">Whether a full refusal remains retryable.</param>
+    /// <param name="fullRetries">How many times a full refusal re-queues the crossing under
+    /// <see cref="WorldTransferFullPolicy.Retry"/>.</param>
+    /// <param name="onRefused">What the door does with a traveller its destination refuses for good.</param>
     /// <param name="partyAllOrNothing">Whether the cohort binds as one transaction.</param>
     /// <param name="borderCapacity">The optional capacity authored on the crossed border.</param>
     /// <param name="border">The stable border identity used for destination admission accounting.</param>
@@ -2221,7 +2229,9 @@ public sealed partial class WorldInstanceHost {
     /// <see langword="null"/> for a traveler that rides nothing.</param>
     /// <returns>The transfer id this call's queued crossing will carry, freshly minted from the source's own counter, so
     /// a caller that wants to echo it has the value without re-deriving the enqueue order itself.</returns>
-    public ulong EnqueueTransfer(string sourceInstance, TransferScope scope, int sourceSlot, TransferDestination destination, Principal actingPrincipal, WorldDestination? resolvedDestinationRow = null, IReadOnlyList<int>? frozenCohortSlots = null, string? frozenScopeKey = null, ulong? frozenGenerationId = null, int? testForceJoinRefusalOrdinal = null, WorldPortalArrival arrival = WorldPortalArrival.Spawn, string? counterpart = null, string? adjacencyCounterpart = null, FixedVector3 sourceCrossingPoint = default, WorldFaceFrame? sourceFrame = null, WorldContinuumTrajectory? continuum = null, double holdSeconds = 2.0, WorldTransferFullPolicy fullPolicy = WorldTransferFullPolicy.Retry, bool partyAllOrNothing = true, int? borderCapacity = null, string? border = null, RiddenMount? rides = null) => EnqueuePending(
+    public ulong EnqueueTransfer(string sourceInstance, TransferScope scope, int sourceSlot, TransferDestination destination, Principal actingPrincipal, WorldDestination? resolvedDestinationRow = null, IReadOnlyList<int>? frozenCohortSlots = null, string? frozenScopeKey = null, ulong? frozenGenerationId = null, int? testForceJoinRefusalOrdinal = null, WorldPortalArrival arrival = WorldPortalArrival.Spawn, string? counterpart = null, string? adjacencyCounterpart = null, FixedVector3 sourceCrossingPoint = default, WorldFaceFrame? sourceFrame = null, WorldContinuumTrajectory? continuum = null, double holdSeconds = 2.0, WorldTransferFullPolicy fullPolicy = WorldTransferFullPolicy.Retry, bool partyAllOrNothing = true, int? borderCapacity = null, string? border = null, RiddenMount? rides = null, int fullRetries = TransferRetryCeiling, WorldPortalRefusal onRefused = WorldPortalRefusal.Pass) => EnqueuePending(
+        fullRetries: fullRetries,
+        onRefused: onRefused,
         actingPrincipal: actingPrincipal,
         adjacencyCounterpart: adjacencyCounterpart,
         arrival: arrival,
@@ -2316,7 +2326,7 @@ public sealed partial class WorldInstanceHost {
         return true;
     }
 
-    private ulong EnqueuePending(string sourceInstance, TransferScope scope, int sourceSlot, TransferDestination destination, Principal actingPrincipal, WorldDestination? resolvedDestinationRow, IReadOnlyList<int>? frozenCohortSlots, string? frozenScopeKey, ulong? frozenGenerationId, int? testForceJoinRefusalOrdinal, WorldPortalArrival arrival, string? counterpart, string? adjacencyCounterpart, FixedVector3 sourceCrossingPoint, WorldFaceFrame? sourceFrame, WorldContinuumTrajectory? continuum, double holdSeconds, WorldTransferFullPolicy fullPolicy, bool partyAllOrNothing, int? borderCapacity, string? border, PosedTraveller? posed, bool companionReturn = false, RiddenMount? rides = null) {
+    private ulong EnqueuePending(string sourceInstance, TransferScope scope, int sourceSlot, TransferDestination destination, Principal actingPrincipal, WorldDestination? resolvedDestinationRow, IReadOnlyList<int>? frozenCohortSlots, string? frozenScopeKey, ulong? frozenGenerationId, int? testForceJoinRefusalOrdinal, WorldPortalArrival arrival, string? counterpart, string? adjacencyCounterpart, FixedVector3 sourceCrossingPoint, WorldFaceFrame? sourceFrame, WorldContinuumTrajectory? continuum, double holdSeconds, WorldTransferFullPolicy fullPolicy, bool partyAllOrNothing, int? borderCapacity, string? border, PosedTraveller? posed, bool companionReturn = false, RiddenMount? rides = null, int fullRetries = TransferRetryCeiling, WorldPortalRefusal onRefused = WorldPortalRefusal.Pass) {
         var source = m_instances.GetValueOrDefault(key: sourceInstance);
         var transferId = ((source is not null)
             ? MintTransferId(source: source)
@@ -2360,7 +2370,9 @@ public sealed partial class WorldInstanceHost {
             Border: (border ?? WorldTransferReservationRequest.Unbordered),
             Posed: posed,
             CompanionReturn: companionReturn,
-            Rides: rides
+            Rides: rides,
+            FullRetries: fullRetries,
+            OnRefused: onRefused
         ));
 
         return transferId;
@@ -2586,6 +2598,11 @@ public sealed partial class WorldInstanceHost {
     /// with the members and destination that attempt held; <see langword="null"/> for an attempt that sent none.</param>
     /// <param name="Rides">The body the traveler rode when its crossing was queued; <see langword="null"/> for a traveler
     /// that rides nothing.</param>
+    /// <param name="FullRetries">How many times a full-border refusal re-queues the crossing under
+    /// <see cref="WorldTransferFullPolicy.Retry"/>: a portal's authored <see cref="WorldPortalDefaults.FullRetries"/>, or
+    /// <see cref="TransferRetryCeiling"/> for a crossing no portal authors (a seam, a companion's return, a verb).</param>
+    /// <param name="OnRefused">What the door does with the travellers when the destination refuses the crossing for
+    /// good (<see cref="WorldPlacementPortal.OnRefused"/>); read only for a portal crossing.</param>
     private readonly record struct PendingTransfer(
         string SourceInstance,
         TransferScope Scope,
@@ -2619,7 +2636,9 @@ public sealed partial class WorldInstanceHost {
         HopQuestion[]? Hops = null,
         SentReservation? Sent = null,
         ParkedAllocation? Allocation = null,
-        RiddenMount? Rides = null
+        RiddenMount? Rides = null,
+        int FullRetries = TransferRetryCeiling,
+        WorldPortalRefusal OnRefused = WorldPortalRefusal.Pass
     );
     /// <summary>The body a crossing rider rode when its crossing was queued. The rider's transfer waits while that
     /// body's own crossing is undecided, is dropped when the body stays, and carries the incarnation so the destination

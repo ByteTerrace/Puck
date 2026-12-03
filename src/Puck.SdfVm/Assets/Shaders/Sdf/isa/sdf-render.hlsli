@@ -104,10 +104,8 @@
 #define SDF_LIGHT_RECEIVED_SHARE         0.0078125
 #define SDF_MAX_OCCLUDERS                128u
 #define SDF_LUMINANCE_CEILING            65000.0
-#define SDF_WINDOW_ADAPTATION            0.75
-#define SDF_LOCAL_ADAPTATION_RANGE       6.0
-#define SDF_LOCAL_REFLECTANCE            0.4
-#define SDF_REFERENCE_WHITE              0.26041666
+#define SDF_METER_CALIBRATION            12.5
+#define SDF_SATURATION_HEADROOM          1.2
 #define SDF_SKY_PEAK_TARGET              1.0
 #define SDF_EXPOSURE_METER_BINS          128u
 #define SDF_EXPOSURE_METER_LOWEST_STOP   (-12.0)

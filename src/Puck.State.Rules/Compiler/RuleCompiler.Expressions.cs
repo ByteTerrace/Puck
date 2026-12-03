@@ -52,7 +52,7 @@ public static partial class RuleCompiler {
     /// <param name="verb">The authored verb, for refusal text.</param>
     /// <param name="context">The compile context.</param>
     /// <returns>The evaluated token program.</returns>
-    /// <exception cref="RuleException">The expression is missing, over-long, ill-typed, or names something the
+    /// <exception cref="RuleException">The expression is missing, ill-typed, or names something the
     /// section does not declare.</exception>
     public static CompiledExpressionToken[] CompileExpression(ExpressionProgram? expression, CellKind kind, string ruleName, string verb, RuleCompileContext context) {
         return CompileExpression(
@@ -202,12 +202,9 @@ public static partial class RuleCompiler {
     // `calling` is the chain of subprograms already open, which is what makes the call graph a proven DAG; and
     // `shared` holds each subprogram body compiled once per signature.
     private static CompiledExpressionToken[] CompileInstructions(ExpressionProgram expression, IReadOnlyList<Instruction> instructions, CellKind kind, CellKind? resultKind, CellKind? memberKind, IReadOnlyList<CellKind> argumentKinds, IReadOnlyList<int> calling, string ruleName, string verb, RuleCompileContext context, Dictionary<string, (CompiledProgram Body, CellKind Result, bool[] FixedArguments)> shared, out CellKind result, bool[]? contextualArguments = null) {
-        if (
-            (instructions is not { Count: > 0 } authored) ||
-            (authored.Count > RuleCapacity.MaxExpressionTokens)
-        ) {
+        if (instructions is not { Count: > 0 } authored) {
             throw new RuleException(
-                detail: $"'{verb}' expression must carry 1..{RuleCapacity.MaxExpressionTokens} postfix instructions",
+                detail: $"'{verb}' expression must carry at least one postfix instruction",
                 refusal: RuleRefusal.EffectSourceAmbiguous,
                 ruleName: ruleName
             );
@@ -225,6 +222,7 @@ public static partial class RuleCompiler {
         var fixedAt = new bool[authored.Count];
         var inputs = new int[authored.Count][];
         var producers = new Stack<int>();
+        Stack<int>? pendingFixed = null;
         var changed = false;
         var current = 0;
         var inferLiterals = resultKind is null || authored.Any(static instruction => instruction?.Operation is ExpressionOp.And or ExpressionOp.Or or ExpressionOp.Not);
@@ -451,16 +449,21 @@ public static partial class RuleCompiler {
         }
         void RequireFixed(int producer) {
             if (fixedAt[producer]) { return; }
-            fixedAt[producer] = true;
-            changed = true;
-            if (authored[producer].Payload is InstructionPayload.Argument parameter && contextualArguments is not null) {
-                contextualArguments[parameter.Index] = true;
-            }
-            var signature = ExpressionOperators.Find(tokens[producer].Operation)?.Signature;
-            if (signature is ExpressionSignature.Numeric or ExpressionSignature.Coalesce or ExpressionSignature.Select) {
-                var arguments = inputs[producer];
-                for (var argument = signature == ExpressionSignature.Select ? 1 : 0; argument < arguments.Length; argument++) {
-                    RequireFixed(arguments[argument]);
+            var pending = pendingFixed ??= new Stack<int>();
+            pending.Push(producer);
+            while (pending.TryPop(out var next)) {
+                if (fixedAt[next]) { continue; }
+                fixedAt[next] = true;
+                changed = true;
+                if (authored[next].Payload is InstructionPayload.Argument parameter && contextualArguments is not null) {
+                    contextualArguments[parameter.Index] = true;
+                }
+                var signature = ExpressionOperators.Find(tokens[next].Operation)?.Signature;
+                if (signature is ExpressionSignature.Numeric or ExpressionSignature.Coalesce or ExpressionSignature.Select) {
+                    var arguments = inputs[next];
+                    for (var argument = signature == ExpressionSignature.Select ? 1 : 0; argument < arguments.Length; argument++) {
+                        pending.Push(arguments[argument]);
+                    }
                 }
             }
         }

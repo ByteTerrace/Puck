@@ -9,10 +9,12 @@ namespace Puck.World.Server.Tests;
 
 /// <summary>A kit swap that hands a body a different collider steps it out of the static geometry the new volume is
 /// embedded in (<c>WorldBody.EscapeEmbedding</c>): up its axis or along world X or Z, never down, to the nearest free
-/// pose within eight metres, where the ordinary solve's shallowest push from deep inside a box goes down through the
-/// floor. The swap is the debug world's noclip: a volumeless kit, selected by a body register, handing the body back the
-/// seat kit while it stands inside a cube.</summary>
+/// pose within the kit's authored reach (<c>motion.embedEscape</c>, eight metres here, the standard's), where the
+/// ordinary solve's shallowest push from deep inside a box goes down through the floor. The swap is the standard
+/// noclip's shape: a volumeless kit, selected by a body register, handing the body back the seat kit while it stands
+/// inside a cube.</summary>
 public sealed class EmbeddingEscapeLawTests {
+    private const float EscapeReach = 8f;
     private const string Form = "form";
     private const string GhostKit = "ghost";
     private const string TallKit = "tall";
@@ -53,7 +55,7 @@ public sealed class EmbeddingEscapeLawTests {
             ),
             source: "room"
         );
-        var seat = (document.Kits[0] with { Collider = Capsule(height: 1f) });
+        var seat = (document.Kits[0] with { Collider = Capsule(height: 1f), Motion = (document.Kits[0].Motion with { EmbedEscape = EscapeReach }) });
 
         return document with {
             CreationsRaw = [new WorldPrototype(

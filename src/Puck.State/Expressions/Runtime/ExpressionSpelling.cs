@@ -54,19 +54,16 @@ public static partial class ExpressionSpelling {
     private static readonly int UnaryLevel = (ExpressionOperators.Infix.Max(selector: static row => row.Binding) + 1);
     private static readonly int PrimaryLevel = (UnaryLevel + 1);
 
-    /// <summary>The longest spelling admitted, in characters: a bound on the parser's input rather than on the
-    /// expression, whose token ceiling still applies to what it parses to.</summary>
+    /// <summary>The maximum character count for a source operand, standalone key or vector spelling.</summary>
     public const int MaxLength = 16_384;
     /// <summary>The deepest a spelling may nest: parentheses, brackets and arguments, a chain of prefix operators, a
-    /// chain of ternaries, and the left spine a run of binary operators builds all spend it. The parser and every
-    /// walk over the tree it builds recurse once per level, so this is what keeps a spelling's depth off the
-    /// machine stack; it is as deep as the longest program is long, so it refuses nothing that could compile.</summary>
+    /// chain of ternaries all spend it. Unresolved source syntax also counts binary left spines because its
+    /// vocabulary may walk them recursively.</summary>
     public const int MaxNesting = 256;
 
     private static readonly ExpressionProgram EmptyProgram = new(Instructions: []);
 
     private static IReadOnlyDictionary<string, ExpressionOperator> Calls => ExpressionOperators.Calls;
-    // The one call spelled over a tuple of any length: it lowers to a chain of two-word ExpressionOp.Hash instructions.
     private const string HashName = "hash";
 
     private static string? BinaryOperator(Instruction instruction) => ExpressionOperators.Find(instruction: instruction)?.Symbol;
@@ -485,20 +482,6 @@ public static partial class ExpressionSpelling {
                     Operator: symbol,
                     Left: operands[0],
                     Right: operands[1]
-                )
-                : null
-            );
-        }
-        // hash(a, b, c) is the chain hash(hash(a, b), c), so a chain prints back as the one call it was spelled as.
-        if (instruction.Operation == ExpressionOp.Hash) {
-            return ((Pop(
-                count: 2,
-                stack: stack
-            ) is { } words)
-                ? new Call(
-                    Arguments: ((words[0] is Call { Name: HashName } chain) ? [.. chain.Arguments, words[1]] : words),
-                    Name: HashName,
-                    Names: []
                 )
                 : null
             );
@@ -1021,10 +1004,6 @@ public static partial class ExpressionSpelling {
             error = "is empty";
             return false;
         }
-        if (text.Length > MaxLength) {
-            error = $"is {text.Length} characters long; at most {MaxLength} are admitted";
-            return false;
-        }
         var parser = new Parser(
             locals: locals,
             text: text
@@ -1398,28 +1377,50 @@ public static partial class ExpressionSpelling {
         internal override int Level => ExpressionSpelling.Level(symbol: Operator);
 
         internal override void Emit(List<Instruction> into, ProgramBuilder builder) {
-            Left.Emit(
-                builder: builder,
-                into: into
-            );
-            Right.Emit(
-                builder: builder,
-                into: into
-            );
-            into.Add(item: BinaryToken(symbol: Operator));
+            if (Left is not Binary) {
+                Left.Emit(into, builder);
+                Right.Emit(into, builder);
+                into.Add(BinaryToken(Operator));
+                return;
+            }
+            var spine = LeftSpine(out var first);
+
+            first.Emit(into, builder);
+            foreach (var binary in spine) {
+                binary.Right.Emit(into, builder);
+                into.Add(BinaryToken(binary.Operator));
+            }
         }
         internal override void PrintBare(StringBuilder into) {
-            Left.Print(
-                into: into,
-                parentLevel: Level,
-                rightOperand: false
-            );
-            into.Append(value: ' ').Append(value: Operator).Append(value: ' ');
-            Right.Print(
-                into: into,
-                parentLevel: Level,
-                rightOperand: true
-            );
+            if (Left is not Binary) {
+                Left.Print(into, Level, rightOperand: false);
+                into.Append(' ').Append(Operator).Append(' ');
+                Right.Print(into, Level, rightOperand: true);
+                return;
+            }
+            var spine = LeftSpine(out var first);
+            for (var outer = this; outer.Left is Binary inner; outer = inner) {
+                if (inner.Level < outer.Level) { into.Append('('); }
+            }
+            var parent = spine.Peek();
+
+            first.Print(into, parent.Level, rightOperand: false);
+            while (spine.TryPop(out var binary)) {
+                var wrap = spine.TryPeek(out parent) && binary.Level < parent.Level;
+
+                into.Append(' ').Append(binary.Operator).Append(' ');
+                binary.Right.Print(into, binary.Level, rightOperand: true);
+                if (wrap) { into.Append(')'); }
+            }
+        }
+        private Stack<Binary> LeftSpine(out SyntaxNode first) {
+            var spine = new Stack<Binary>();
+            first = this;
+            while (first is Binary binary) {
+                spine.Push(binary);
+                first = binary.Left;
+            }
+            return spine;
         }
     }
     /// <summary>A conditional expression.</summary>
@@ -1484,11 +1485,11 @@ public static partial class ExpressionSpelling {
                 ));
                 return;
             }
-            if (Name == HashName) {
+            if (ChainsCall(Name) && Names.Length == 0) {
                 Arguments[0].Emit(builder: builder, into: into);
                 for (var index = 1; (index < Arguments.Length); index++) {
                     Arguments[index].Emit(builder: builder, into: into);
-                    into.Add(item: Instruction.Of(operation: ExpressionOp.Hash));
+                    into.Add(item: Instruction.Of(operation: Calls[Name].Operation));
                 }
                 return;
             }
@@ -1524,6 +1525,20 @@ public static partial class ExpressionSpelling {
             }));
         }
         internal override void PrintBare(StringBuilder into) {
+            if (ChainsCall(Name) && Names.Length == 0) {
+                var starts = new Stack<Call>();
+                var first = this;
+                while (first.Arguments[0] is Call inner && inner.Name == Name && inner.Names.Length == 0) {
+                    starts.Push(first);
+                    first = inner;
+                }
+                into.Append(Name).Append('(');
+                first.Arguments[0].Print(into, 0, rightOperand: false);
+                WriteTail(first);
+                foreach (var call in starts) { WriteTail(call); }
+                into.Append(')');
+                return;
+            }
             into.Append(value: Name).Append(value: '(');
             for (var index = 0; (index < Arguments.Length); index++) {
                 if (index > 0) { into.Append(value: ", "); }
@@ -1537,8 +1552,16 @@ public static partial class ExpressionSpelling {
                 into.Append(value: ", ").Append(value: PrintName(name: name));
             }
             into.Append(value: ')');
+
+            void WriteTail(Call call) {
+                for (var index = 1; index < call.Arguments.Length; index++) {
+                    into.Append(", ");
+                    call.Arguments[index].Print(into, 0, rightOperand: false);
+                }
+            }
         }
     }
+    private static bool ChainsCall(string name) => name is HashName or "minimum" or "maximum";
     // The member a fold binds, read inside the fold's body by the binder's own name.
     private sealed record Member(string Name) : SyntaxNode {
         internal override int Level => PrimaryLevel;
@@ -1830,8 +1853,10 @@ public static partial class ExpressionSpelling {
                 }
                 Advance();
                 // Each operator of a run puts what came before it one level further down the left of the tree.
-                Descend();
-                spine++;
+                if (sourceSyntax) {
+                    Descend();
+                    spine++;
+                }
                 var right = ParseBinary(minimumLevel: (level + 1));
 
                 left = new Binary(
@@ -1843,8 +1868,7 @@ public static partial class ExpressionSpelling {
         }
         private SyntaxNode ParseCall(string name, int arity, int names) {
             Expect(punctuation: "(");
-            if (name == HashName) {
-                // A hash takes a tuple of any length from two words up.
+            if (ChainsCall(name)) {
                 var words = new List<SyntaxNode> { ParseExpression() };
 
                 while (Accept(punctuation: ",")) { words.Add(item: ParseExpression()); }

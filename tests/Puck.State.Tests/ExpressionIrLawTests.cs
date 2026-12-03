@@ -518,15 +518,15 @@ public sealed class ExpressionIrLawTests {
             expected: (2L << top)
         );
     }
-    // A program at the token ceiling, nested as deep as its tokens can make it, evaluates; one token more is refused
-    // by name.
-    [Fact]
-    public void AProgramAtTheTokenCeilingEvaluatesAtItsDeepestStackAndOneMoreIsRefused() {
+    [Theory]
+    [InlineData(128)]
+    [InlineData(129)]
+    [InlineData(1024)]
+    public void TheTypedStackFitsTheProgram(int pushes) {
         var reader = new Section(Slot(
             name: "hp",
             value: 1L
         ));
-        var pushes = (RuleCapacity.MaxExpressionTokens / 2);
 
         ExpressionProgram Sum(int operands) => new(Instructions: [
             .. Enumerable.Repeat(
@@ -542,10 +542,6 @@ public sealed class ExpressionIrLawTests {
         Assert.Equal(
             actual: reader.Evaluate(program: Sum(operands: pushes)),
             expected: ((long)pushes)
-        );
-        Assert.Contains(
-            actualString: Assert.ThrowsAny<Exception>(testCode: () => reader.Compile(program: Sum(operands: (pushes + 1)))).Message,
-            expectedSubstring: $"1..{RuleCapacity.MaxExpressionTokens} postfix instructions"
         );
     }
     // A chain that calls the level below twice at each level is a few tokens a level to write and doubles with its
@@ -781,7 +777,6 @@ public sealed class ExpressionIrLawTests {
     }
 
     private sealed class Section : IStateReader, IStateSection {
-        private readonly long[] m_locals = new long[RuleCapacity.MaxLocalsPerRule];
 
         public Section(params StateRow[] rows) {
             Rows = rows;
@@ -812,7 +807,6 @@ public sealed class ExpressionIrLawTests {
         public ulong EngineTick => 0UL;
         public IReadOnlyList<IStateSlot>? IdentitySlots => null;
         public IReadOnlyList<LatticeTopology>? Lattices => null;
-        public Span<long> Locals => m_locals;
         public IReadOnlyList<IStateSlot>? ParticipantSlots => null;
         public Span<long> PatternWord => [];
         public IReadOnlyList<StateRow> Rows { get; }

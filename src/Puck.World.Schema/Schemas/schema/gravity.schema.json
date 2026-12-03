@@ -520,6 +520,33 @@
       ],
       "default": null
     },
+    "tree": {
+      "description": "How a hierarchical Solver builds and opens its tree (WorldGravityTree); read only by FastMonopole and AdaptiveFmm. Absent takes Exact.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "openingAngle": {
+          "description": "The opening angle in [0, 1]: the size a distant cell may subtend before it is opened rather than summed whole. Larger is faster and less exact; 0 (the default) opens every cell, so the solve is the exact pairwise answer.",
+          "type": "number",
+          "default": 0
+        },
+        "leafCapacity": {
+          "description": "The most sources a leaf holds before it splits, at least 1. It shapes the tree, and so the answer, only under a non-zero opening angle.",
+          "type": "integer",
+          "default": 8
+        },
+        "maximumDepth": {
+          "description": "The tree\u0027s depth limit, 1..64. Like LeafCapacity, it changes the answer only under a non-zero opening angle.",
+          "type": "integer",
+          "default": 32
+        }
+      },
+      "additionalProperties": false,
+      "default": null,
+      "title": "WorldGravityTree"
+    },
     "isActive": {
       "description": "Gets a value indicating whether the section declares an active global or bounded local field, an orbit or a tide.",
       "type": "boolean"

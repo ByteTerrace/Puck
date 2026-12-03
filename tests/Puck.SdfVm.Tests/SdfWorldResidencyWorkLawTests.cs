@@ -26,13 +26,18 @@ public sealed class SdfWorldResidencyWorkLawTests {
 
         Assert.False(condition: rig.Node.Work.TryReadCompleted(sample: sample));
 
+        // The frames ProduceFirst took before the residency rendered may have packed and uploaded already, and each is
+        // published by the frame after it; the frame it stages last is not yet published.
         rig.ProduceFirst();
-        Assert.False(condition: rig.Node.Work.TryReadCompleted(sample: sample));
+
+        long? published = (rig.Node.Work.TryReadCompleted(sample: sample) ? sample.Submission : null);
 
         rig.Produce();
         Assert.True(condition: rig.Node.Work.TryReadCompleted(sample: sample));
 
         var first = sample.Submission;
+
+        Assert.True(condition: ((published is null) || (first > published)), userMessage: $"The frame after ProduceFirst published submission {first}, not one after {published}.");
 
         Assert.Equal(expected: SdfWorldTables.PassLabels.ToArray(), actual: sample.PassLabels.ToArray());
 

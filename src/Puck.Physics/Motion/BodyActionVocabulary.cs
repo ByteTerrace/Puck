@@ -47,7 +47,8 @@ public enum ActionFact : byte {
     Resting,
 
     /// <summary>The world authors a gravity field and the body stands where its pull is too weak to give it an up
-    /// (under one metre a second squared): in space, or in a pocket a field cancels. A world with no field has the
+    /// (zero, or under its kit's authored floor, <c>motion.upTurn.minField</c>): in space, or in a pocket a field
+    /// cancels. A world with no field has the
     /// ambient pull everywhere, so no body in it is weightless. A kit reads it to change its motion in vacuum (a
     /// ship's space mode).</summary>
     Weightless,

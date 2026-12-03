@@ -355,6 +355,11 @@ public static partial class WorldDefinitionValidator {
             name: new Subject(Member: ".stepHeight", Path: path),
             errors: errors
         );
+        RequireNonNegativeFixed(
+            value: tuning.EmbedEscape,
+            name: new Subject(Member: ".embedEscape", Path: path),
+            errors: errors
+        );
     }
     // A kit's movement rate: a positive fallback speed, its optional seat-time envelope (absent is wide-open), and
     // its optional held multiplier (a misspelled channel name is otherwise a silent, permanent no-op).
@@ -434,8 +439,14 @@ public static partial class WorldDefinitionValidator {
             errors.Add(item: $"{path}.maxPitch {turn.MaxPitch} is positive but quantizes to zero in Q48.16.");
         }
     }
-    // A kit's up-axis steering ceilings: both non-negative, finite half-angle rates.
+    // A kit's up-axis steering ceilings, both non-negative finite half-angle rates, and its non-negative orienting
+    // field floor.
     private static void ValidateUpTurn(WorldUpTurnRates upTurn, string path, List<string> errors) {
+        RequireNonNegativeFixed(
+            value: upTurn.MinField,
+            name: new Subject(Member: ".minField", Path: path),
+            errors: errors
+        );
         RequireNonNegativeFixed(
             value: upTurn.Field,
             name: new Subject(Member: ".field", Path: path),

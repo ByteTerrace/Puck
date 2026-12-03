@@ -74,7 +74,12 @@ subject names them:
   PortalDefaults)`, whose `travel` is `Party` (the traveling seat's whole
   active local-seat party) or `Body` (one seat). It is the world-scope default
   a placement face's own `WorldPlacementPortal` facet falls back to when it
-  authors no `Travel`; a null section resolves every facet to `Body`. A door
+  authors no `Travel`; a null section resolves every facet to `Body`. Its
+  `full` (`Refuse` by default) and `fullRetries` say how many times a crossing a
+  full border refused asks again; the standard's `portalsPlaced` authors
+  `Retry` eight times. A facet's `onRefused` (`Pass` by default, the
+  standard's `portalDoor` authors `Mirror`) says whether a traveller its
+  destination refuses for good passes the frame or is turned back. A door
   fires when a body's origin passes through its glass, within the opening
   (`WorldFaceAperture.Box`'s slab is `[-Depth, 0]` behind the glass, the face's
   own depth floored at the contact skin and deepened by the tested segment's own
@@ -100,10 +105,13 @@ subject names them:
   catalog avatars, while the chase boom is translation-invariant and turns
   through `CrossView` for a turning pair. The debug world's Wonderland
   paintings (`worlds/debug/wonderland.puck`) are the live example.
-  A window's session source may author `ripple: true` (refused off
-  `projection: window`): the opening shimmers and rings from every body that
-  touches or passes through it, presentation only (`WorldOpeningRipples`
-  contacts, `sdfOpeningRipple` in `shade/sdf-environment.hlsli`). A wall
+  A window's session source may author `ripple` (`WorldOpeningRipple`, refused off
+  `projection: window`) and `windowAdaptation` (share of the destination's own
+  exposure applied before the viewer applies the rest, in `[0, 1]`, neutral `0`,
+  refused off `projection: window`): the opening shimmers and rings from every
+  body that touches or passes through it, presentation only
+  (`WorldOpeningRipples` contacts using collider-derived body height/radius,
+  `sdfOpeningRipple` in `shade/sdf-environment.hlsli`). A wall
   painting is a thin rim shape with its centre carved out, face 0, because the
   glass fills the face shape a centimetre short of its faces, and the wall
   behind it holds nothing back while a body stands in the opening.
