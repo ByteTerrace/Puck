@@ -169,6 +169,7 @@ public sealed class ScaleSkipSphereLawTests {
         { "shrink", false }, { "shrink", true },
         { "grow", false }, { "grow", true },
         { "compound", false }, { "compound", true },
+        { "mirrored", false }, { "mirrored", true },
     };
 
     private static IReadOnlyList<Step> UniformChain(string name) => name switch {
@@ -176,6 +177,7 @@ public sealed class ScaleSkipSphereLawTests {
         "shrink" => Chain(scales: new Vector3(value: 0.35f)),
         "grow" => Chain(scales: new Vector3(value: 2.5f)),
         "compound" => Chain(new Vector3(value: 3f), new Vector3(value: 0.25f)),
+        "mirrored" => Chain(new Vector3(value: 1.5f), new Vector3(x: -1f, y: 1f, z: 1f)),
         _ => throw new ArgumentOutOfRangeException(paramName: nameof(name)),
     };
 
@@ -229,10 +231,9 @@ public sealed class ScaleSkipSphereLawTests {
     }
     // The proof the non-uniform arm rests on, run: the max-axis sphere contains the stretched shape, yet its candidate
     // min(s)·f(S⁻¹q) falls below that sphere's lower bound far along the long axis, so a skip there would change the
-    // field. The analysis therefore keeps no sphere, for a stretch and for the mirror alike.
+    // field. The analysis therefore keeps no sphere for a stretch.
     [InlineData(3f, 1f, 1f)]
     [InlineData(1f, 0.5f, 1.25f)]
-    [InlineData(-1f, 1f, 1f)]
     [Theory]
     public void ANonUniformScaleKeepsNoSphereBecauseNoSphereBoundsItsCandidate(float x, float y, float z) {
         var steps = Chain(scales: new Vector3(x: x, y: y, z: z));
@@ -240,9 +241,6 @@ public sealed class ScaleSkipSphereLawTests {
 
         Assert.Equal(expected: SdfProgram.BoundModeNone, actual: program.ShapeSkipSphere(instruction: ShapeIndex(program: program)).Mode);
         Assert.Equal(expected: SdfProgram.BoundModeNone, actual: program.SegmentSkipSphere(segment: 0).Mode);
-        if (x < 0f) {
-            return;
-        }
 
         // The conservative candidate: the forward image of the local center, and the radius times the largest axis.
         var forward = (Vector3.Transform(value: (SecondOffset * new Vector3(x: x, y: y, z: z)), rotation: FirstRotation) + FirstOffset);
