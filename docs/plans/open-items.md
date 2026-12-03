@@ -277,10 +277,9 @@ the full text):
   driving moves the remote body almost nowhere, the client draws no gallery
   geometry (the capture was partial, while baking), and a plain `--connect`
   without the namespace is refused. The self-admit work is merged; the
-  workarounds it left (the bake's guessed admission price, the suppressed
-  repeat of "bakes: settled", filtered mesh runs composing before admission,
-  a tier rebake never admitted, and a `lease quiet` that cannot hold an
-  MCP-started World) are proper-fix work.
+  workarounds it left (the suppressed repeat of "bakes: settled", filtered
+  mesh runs composing before admission, and a `lease quiet` that cannot hold
+  an MCP-started World) are proper-fix work.
 
 **What waits on the official world.** A dedicated official world imports only
 the gallery, and the gallery becomes a package any world can import
