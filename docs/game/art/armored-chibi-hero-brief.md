@@ -111,7 +111,7 @@ These are implementation entry points inspected while preparing this brief, not 
 | Foot and hand constraints | [CreationEffector](../../../src/Puck.World.Authoring/Authoring/CreationEffector.cs) |
 | Dynamic emission, palette handling, body registration, transform packing and bounds | [WorldCreationInstances](../../../src/Puck.World.Client/WorldCreationInstances.cs) |
 | Primitive composition and scope behavior | [CreationStampEmitter](../../../src/Puck.World.Authoring/Authoring/CreationStampEmitter.cs) |
-| Studio inspection staging module, imported by the debug world | [studio.puck](../../../worlds/debug/studio.puck) |
+| Studio inspection staging module of the prior-art debug world | [studio.puck](../../../experimental/debug-world/studio.puck) |
 | Motion-bench studio `puck motion` runs in, expanded by the Moth lab | [motion-studio.puck](../../../worlds/debug/labs/motion-studio.puck) |
 | Production world integration | [debug.puck](../../../worlds/debug/debug.puck) |
 | Shared material and lighting implementation | [SdfMaterial](../../../src/Puck.SignedDistance/SdfMaterial.cs), [sdf-material.hlsli](../../../src/Puck.SdfVm/Assets/Shaders/Sdf/shade/sdf-material.hlsli), [sdf-lighting.hlsli](../../../src/Puck.SdfVm/Assets/Shaders/Sdf/shade/sdf-lighting.hlsli) |

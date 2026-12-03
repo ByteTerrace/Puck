@@ -123,9 +123,9 @@ function facesTarget(t) = (bodyForward(body, 0, x) * (bodyPosition(body, t, x) -
   body,
   t,
   x
-) - bodyPosition(body, 0, x)) *
-  (bodyPosition(body, t, x) - bodyPosition(body, 0, x)) +
-  (bodyPosition(body, t, z) - bodyPosition(body, 0, z)) * (bodyPosition(body, t, z) - bodyPosition(body, 0, z)))
+) - bodyPosition(body, 0, x)) * (bodyPosition(body, t, x) - bodyPosition(body, 0, x)) + (bodyPosition(body, t, z) -
+  bodyPosition(body, 0, z)) *
+  (bodyPosition(body, t, z) - bodyPosition(body, 0, z)))
 
 // A press picks the most central, nearest post in the cone: the one dead ahead.
 test "a lock takes the target dead ahead" {

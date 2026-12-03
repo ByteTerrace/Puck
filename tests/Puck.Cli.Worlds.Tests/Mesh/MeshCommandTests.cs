@@ -25,20 +25,25 @@ public sealed class MeshCommandTests {
 
     private static (int ExitCode, string Output) Invoke(params string[] args) =>
         ConsoleCapture.Run(run: () => SuiteRoot.Invoke(args: args));
+    // The labs' stage (the set on an inspection floor, seating the Moth) composed into one document, placed where it
+    // sits in the worlds tree with the standard's font beside it as the composed document names it, relative to itself.
     private static string TempWorldCopy(TemporaryDirectory directory) {
-        var fonts = Directory.CreateDirectory(path: directory.PathOf(name: "fonts")).FullName;
+        const string Font = "standard/fonts/inter-regular.ttf";
+        var stage = Path.Combine(path1: Directory.CreateDirectory(path: directory.PathOf(name: "debug/labs")).FullName, path2: "stage.world.json");
+        var font = directory.PathOf(name: Font);
 
+        _ = Directory.CreateDirectory(path: Path.GetDirectoryName(path: font)!);
         File.Copy(
-            destFileName: Path.Combine(path1: fonts, path2: "inter-regular.ttf"),
+            destFileName: font,
             overwrite: true,
-            sourceFileName: RepositoryPaths.Resolve(relativePath: $"{ShippedWorldDocuments.WorldDirectory}/standard/fonts/inter-regular.ttf")
+            sourceFileName: RepositoryPaths.Resolve(relativePath: $"{ShippedWorldDocuments.WorldDirectory}/{Font}")
+        );
+        File.WriteAllBytes(
+            bytes: ShippedWorldDocuments.Composed(path: RepositoryPaths.Resolve(relativePath: $"{ShippedWorldDocuments.WorldDirectory}/debug/labs/stage.puck")),
+            path: stage
         );
 
-        // The labs' stage: the set on an inspection floor, seating the Moth.
-        return directory.WriteBytes(
-            bytes: ShippedWorldDocuments.Composed(path: RepositoryPaths.Resolve(relativePath: $"{ShippedWorldDocuments.WorldDirectory}/debug/labs/stage.puck")),
-            name: "stage.world.json"
-        );
+        return stage;
     }
     // The world's rest scene and its planned groups, as the verb plans them.
     private static (RestScene Scene, List<SdfMeshBakeGroup> Groups) Plan(string world) {
