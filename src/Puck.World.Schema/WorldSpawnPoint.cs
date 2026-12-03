@@ -124,8 +124,10 @@ public sealed record WorldRowAssignment(
 /// <param name="Position">The world-space position.</param>
 /// <param name="YawDegrees">Yaw in degrees.</param>
 public readonly record struct WorldSeatSpawnPose(DocumentVector3 Position, float YawDegrees = 0f);
-/// <summary>Where remote players arrive. Each arrival takes an anchor by its arrival ordinal, the number of remote
-/// players already standing in the world (never the body slot it takes), from the authored <see cref="Spawns"/> or as
+/// <summary>Which body a remote player (a visitor, by connection or by crossing) takes and where it arrives. It takes
+/// the first free body of <see cref="Bodies"/> (absent, the lowest free peer body). Each arrival then takes an anchor
+/// by its arrival ordinal, the number of remote players already standing in the world (never the body it took), from
+/// the authored <see cref="Spawns"/> or as
 /// <see cref="WithoutSpawns"/> says, and, with nothing else authored, is placed exactly
 /// there, at the anchor's height and facing its yaw: arrivals may stand inside one another, an anchor
 /// in open air drops its arrival to fall until something catches it, and nothing is refused. Whether bodies then push
@@ -153,6 +155,12 @@ public readonly record struct WorldSeatSpawnPose(DocumentVector3 Position, float
 /// stands. Absent (false), a point is offered at the anchor's own height whatever lies there.</param>
 /// <param name="Fallback">What an arrival does when no point offered qualifies: <see cref="WorldArrivalFallback.Anchor"/>
 /// (the default) is placed at its anchor anyway, <see cref="WorldArrivalFallback.Refuse"/> is refused admission.</param>
+/// <param name="Bodies">The body indices a visitor takes, in the order it takes them, each a distinct peer body within
+/// the capacity, at least <c>bodies.networkPlayers</c> of them; they are held for visitors alone, so no census stand-in,
+/// inhabitant, companion or autonomous traveler takes one. A world that keys a pool by the bodies its players hold (a
+/// torch or a handheld each) names them, so every visitor holds a body the pool serves. Absent, a visitor takes the
+/// lowest free peer body and no body is held for visitors. Which body a visitor takes never moves where it
+/// arrives.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WorldArrivals(
     [property: DocumentName(WorldNameKind.SpawnPoint, WorldNameRole.Names)]
@@ -160,7 +168,8 @@ public sealed record WorldArrivals(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldArrivalSpread? Spread = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Ground = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] WorldArrivalFallback Fallback = WorldArrivalFallback.Anchor,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] WorldArrivalAnchors WithoutSpawns = WorldArrivalAnchors.Seats
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] WorldArrivalAnchors WithoutSpawns = WorldArrivalAnchors.Seats,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<int>? Bodies = null
 );
 /// <summary>Where an arrival anchors when its <see cref="WorldArrivals"/> author no spawns.</summary>
 [JsonConverter(typeof(StrictEnumConverter<WorldArrivalAnchors>))]

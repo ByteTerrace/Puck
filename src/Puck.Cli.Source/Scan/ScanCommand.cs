@@ -18,6 +18,7 @@ public static class ScanCommand {
         ("clones", static () => new CloneAnalyzer()),
         ("identity-counters", static () => new IdentityCounterAnalyzer()),
         ("exact-keys", static () => new ExactKeyAnalyzer()),
+        ("artifact-paths", static () => new ArtifactPathAnalyzer()),
         (BranchAnalyzer, static () => new DuplicateAnalyzer()),
     ];
     // The analyzer that judges what a branch wrote: it runs only against a base, so a sweep without --against leaves it out
@@ -211,6 +212,8 @@ public static class ScanCommand {
             return CliExit.Refused;
         }
 
+        var refused = false;
+
         foreach (var name in selected) {
             var analyzer = Analyzers.First(predicate: entry => string.Equals(
                 a: entry.Name,
@@ -229,9 +232,10 @@ public static class ScanCommand {
                 name: name,
                 options: options
             );
+            refused |= (analyzer is IScanCheck { Violations: > 0 });
         }
 
-        return 0;
+        return (refused ? CliExit.Failed : CliExit.Success);
     }
 
     public static Command Create() {
@@ -247,7 +251,7 @@ public static class ScanCommand {
         var outputOption = CliOptions.Output(description: "The directory each analyzer's <name>.jsonl is written to (default <repo>/artifacts/scan).");
         var rootArgument = new Argument<string>(name: "root") { Arity = ArgumentArity.ZeroOrOne, DefaultValueFactory = _ => "src", Description = "The tree to parse, resolved against the working directory." };
         var command = new Command(
-            description: "Sweep the parsed C# tree for comments, comment smells, locks, clones, identity counters, exact cache keys, and (against a base) a branch's duplicate techniques.",
+            description: "Sweep the parsed C# tree for comments, comment smells, locks, clones, identity counters, exact cache keys, artifacts path literals, and (against a base) a branch's duplicate techniques.",
             name: "scan"
         ) {
             againstOption,
@@ -282,7 +286,7 @@ public static class ScanCommand {
             scanned; with it, an export of that revision is, so a past range replays as it was.
             With --against and no --only, duplicates runs with the rest of the sweep.
 
-            Exit codes: 0 ran; 2 an unknown analyzer, an unknown revision, a root that names
+            Exit codes: 0 ran; 1 a check (artifact-paths) recorded a defect; 2 an unknown analyzer, an unknown revision, a root that names
             nothing on disk, or --head or the duplicates analyzer without --against.
             """);
         command.SetAction(action: parseResult => Run(

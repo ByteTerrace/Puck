@@ -275,8 +275,10 @@ the full text):
   and wait for a quiet re-reading.
 - **Steam Machine:** client/server play. `--authority-namespace` is merged.
   `lane/wire-records` (generated wire codecs for the body and entry sections,
-  the entry, its tail and the population checkpoint, and the seat's own body
-  sent as its difference from the continuation the owner holds) waits to
+  the entry, its tail and the population checkpoint, the grants, escrow,
+  crossings and host row sections with the commit, peer and grant leaves, and
+  the seat's own body sent as its difference from the continuation the owner
+  holds) waits to
   merge; its verification runs (a headless gallery-root boot, a checkpoint
   round-trip state hash, own-body prediction over a remote seat) are the
   lead's. A loopback join of gallery-root showed four red steps: the visitor spawns at the world origin,
@@ -297,11 +299,13 @@ entry does). It declares `host.authorityNamespace`, seats one to four local
 players in split screen (the standard player's per-seat-count layouts), sums
 its own body capacity and admits up to `officialVisitors` networked visitors
 through the standard visitor row, each granted Control over the toybox decks
-by screen name, the shape displays' consoles and the game stations' tables
-(`galleryVisitorControls`). The release builds, caches and hosts it. Still
-owed are the runs that show it plays as it reads: a headless boot, four seats
-in process, four seats joined to a hosted authority, and a visitor engaging a
-toybox screen by name.
+by screen name, its handhelds' screens, the shape displays' consoles and the
+game stations' tables (`galleryVisitorControls`). A visitor takes one of the
+bodies its rentals and torches serve (`bodies.arrivals.bodies`). The release
+builds, caches and hosts it. Still owed are the runs that show it plays as it
+reads: a headless boot, four seats in process, four seats joined to a hosted
+authority, a visitor engaging a toybox screen by name, and a visitor renting a
+handheld and switching on its torch.
 
 ### The gallery's per-pixel cost and its leads
 
@@ -1604,15 +1608,9 @@ parity across machines, and the unbuilt steps above.
 - [high, M1] **What a visitor to the official world cannot yet work.** The
   official world admits visitors with Control over the toybox decks (by screen
   name), the shape displays' consoles and the game stations' tables
-  (`galleryVisitorControls` in `worlds/gallery/building/root.puck`). Two
-  things a local seat works are still out of a visitor's reach. The handheld
-  rentals keep one brick and one advanced brick per body for the first twelve
-  bodies (`rentalBodies` in `worlds/gallery/building/layout.puck`), while a
-  visitor takes the highest free body, so no visitor can rent; a pool lent to
-  whichever body asks, sized by the authored crowd rather than by body index,
-  closes it. The portals' panels join the controls once the library is wired
-  (`panelControls`). The standard flashlight lists bodies 0 to 11
-  (`flashlightBodies` in `worlds/standard/flashlight.puck`) the same way.
+  (`galleryVisitorControls` in `worlds/gallery/building/root.puck`), and the
+  handhelds' screens of the bodies its visitors take. The portals' panels join
+  the controls once the library is wired (`panelControls`).
 - [high] **Cross-machine `gallery-quick` prediction and authority clock lag.**
   On a Steam Machine seat playing `gallery-quick` against a `gallery-root`
   authority on the RTX 4070 (`puck benchmark serve` and `--pair-bundle`), every

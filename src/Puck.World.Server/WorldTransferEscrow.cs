@@ -24,11 +24,27 @@ namespace Puck.World.Server;
 /// <param name="Companion">What the traveler carries as a companion, or <see langword="null"/> for one that is not:
 /// the destination decides such a member on its own (its role, a duplicate, its capacity, home's confirmation of the
 /// hop) and lands it autonomous, never counted against the <c>networkPlayers</c> cap.</param>
-public readonly record struct WorldTransferReservationMember(Principal Principal, int PreferredSlot, WorldIdentityProjection? Identity, IntentSource Source, Vector3 BodyColor, WorldMobilityIdentity? Mobility = null, bool RemoteHuman = false, int MemberId = -1, WorldTransferCompanion? Companion = null) {
+[WireRecord]
+public readonly partial record struct WorldTransferReservationMember(
+    [WireSent] Principal Principal,
+    [WireSent] int PreferredSlot,
+    [WireSent] WorldIdentityProjection? Identity,
+    [WireSent] IntentSource Source,
+    [WireSent] Vector3 BodyColor,
+    [WireSent] WorldMobilityIdentity? Mobility = null,
+    [WireSent] bool RemoteHuman = false,
+    [WireSent, WireCheck(typeof(WorldTransferReservationMember), nameof(WorldTransferReservationMember.IsMemberId))] int MemberId = -1,
+    [WireSent] WorldTransferCompanion? Companion = null
+) {
     /// <summary>Returns the member's request-local id, given its ordinal in the request the source sent.</summary>
     /// <param name="ordinal">The member's ordinal in the source's request.</param>
     /// <returns>The member id.</returns>
     public int IdAt(int ordinal) => ((MemberId >= 0) ? MemberId : ordinal);
+    /// <summary>Returns whether a value is a request-local member id a carrier may hold: an assigned id, or <c>-1</c>
+    /// for the member's ordinal.</summary>
+    /// <param name="memberId">The id.</param>
+    /// <returns><see langword="true"/> when the id is at least <c>-1</c>.</returns>
+    public static bool IsMemberId(int memberId) => (memberId >= -1);
 
     /// <summary>Gets whether the destination lands this traveler as a remote human: through the peer door, with the
     /// arrival's Drive grants and its control following it, counted against the <c>networkPlayers</c> cap. The
@@ -89,18 +105,19 @@ public readonly record struct WorldMemberRefusal(int MemberId, WorldCompanionRef
 /// or returned) or was never sent, so the source will never reserve, commit or ask under one again. It is at most
 /// <paramref name="TransferId"/>. The destination keeps no key row below a source's highest floor and answers such a key
 /// <see cref="WorldTransferStatus.Missing"/>; zero claims nothing.</param>
-public sealed record WorldTransferReservationRequest(
-    ulong TransferId,
-    string SourceAuthority,
-    int SourceRateHz,
-    ulong SourceTick,
-    ulong DeadlineSourceTick,
-    string Border,
-    int? BorderCapacity,
-    bool PartyAllOrNothing,
-    bool PeerAdmission,
-    IReadOnlyList<WorldTransferReservationMember> Members,
-    ulong SourceFloor = 0UL
+[WireRecord]
+public sealed partial record WorldTransferReservationRequest(
+    [WireSent] ulong TransferId,
+    [WireSent(Cap = WireLimits.MaxStringBytes)] string SourceAuthority,
+    [WireSent] int SourceRateHz,
+    [WireSent] ulong SourceTick,
+    [WireSent] ulong DeadlineSourceTick,
+    [WireSent(Cap = WireLimits.MaxStringBytes)] string Border,
+    [WireSent] int? BorderCapacity,
+    [WireSent] bool PartyAllOrNothing,
+    [WireSent] bool PeerAdmission,
+    [WireSent(Cap = WorldBodiesLimits.IndexLimit)] IReadOnlyList<WorldTransferReservationMember> Members,
+    [WireSent] ulong SourceFloor = 0UL
 ) {
     /// <summary>The border of a transfer that crosses no authored border: a join, a console transfer, a pose home. A
     /// closed rewind group lands every guest under it, whatever border the guest named.</summary>
@@ -162,12 +179,20 @@ public enum WorldTransferStatus : byte {
 public readonly record struct WorldTransferTableCounts(int ActiveTransactions, int MobilityCredentials, int MobilityLeases, int TransferKeys, int GuestTransferKeys = 0);
 /// <summary>One named action register carried across an authority change. A destination accepts it only when its
 /// own seat kit declares the same name and kind; its own envelope remains authoritative.</summary>
-public readonly record struct WorldTransferActionRegister(string Name, ActionStateKind Kind, FixedQ4816 Value, ulong TimerTicks);
+[WireRecord]
+public readonly partial record struct WorldTransferActionRegister(
+    [WireSent(Cap = WireLimits.MaxStringBytes)] string Name,
+    [WireSent] ActionStateKind Kind,
+    [WireSent] FixedQ4816 Value,
+    [WireSent] ulong TimerTicks
+);
 /// <summary>Committed action registers carried across authorities. Input holds, edges and partial patterns reset
-/// at the crossing and never travel with these simulation effects.</summary>
-public sealed record WorldTransferActionContinuity(
-    IReadOnlyList<WorldTransferActionRegister> Registers,
-    ushort LocalTimeFraction = 0
+/// at the crossing and never travel with these simulation effects. A body names at most one register per body slot
+/// its document declares (<see cref="StateCapacity.MaxBodySlots"/>).</summary>
+[WireRecord]
+public sealed partial record WorldTransferActionContinuity(
+    [WireSent(Cap = StateCapacity.MaxBodySlots)] IReadOnlyList<WorldTransferActionRegister> Registers,
+    [WireSent] ushort LocalTimeFraction = 0
 ) {
     /// <summary>Gets the continuity that carries no register.</summary>
     public static WorldTransferActionContinuity Empty { get; } = new(
@@ -186,14 +211,21 @@ public sealed record WorldTransferActionContinuity(
 /// <param name="ConsumedThroughEngineTick">The latest engine-time boundary an authority has already consumed for
 /// this traveler. A destination may not ordinarily advance the body from a step whose start precedes it.</param>
 /// <param name="BoundaryEvents">How many ownership faces this one source step has already crossed.</param>
-public readonly record struct WorldContinuumTrajectory(
-    FixedVector3 PreviousPosition,
-    ulong SourceTick,
-    ulong ContinuumStartEngineTick,
-    ulong ContinuumEndEngineTick,
-    ulong ConsumedThroughEngineTick,
-    byte BoundaryEvents
+[WireRecord(Check = nameof(CheckWellFormed))]
+public readonly partial record struct WorldContinuumTrajectory(
+    [WireSent] FixedVector3 PreviousPosition,
+    [WireSent] ulong SourceTick,
+    [WireSent] ulong ContinuumStartEngineTick,
+    [WireSent] ulong ContinuumEndEngineTick,
+    [WireSent] ulong ConsumedThroughEngineTick,
+    [WireSent] byte BoundaryEvents
 ) {
+    private static void CheckWellFormed(ref WireReader reader, in WorldContinuumTrajectory continuum) {
+        if (!continuum.IsWellFormed) {
+            reader.Fail(detail: $"continuum trajectory has invalid interval [{continuum.ContinuumStartEngineTick},{continuum.ContinuumEndEngineTick}), consumed-through {continuum.ConsumedThroughEngineTick}, or boundary count {continuum.BoundaryEvents}", refusal: WireRefusal.PayloadMalformed);
+        }
+    }
+
     /// <summary>A representation-level work ceiling. Exhaustion is a deterministic safety clamp at the last
     /// confirmed owner; it is not an authored feel parameter.</summary>
     public const byte MaxBoundaryEvents = 8;
@@ -260,20 +292,21 @@ public enum WorldTransferArrival : byte {
 /// leased member it lands (negative stands for its ordinal); <c>Companion</c> is what a companion carries, its ticket the
 /// one home granted for this hop. <c>Drives</c> is the incarnation of the body the traveler rode across, which the
 /// destination hands it to drive again once both have landed.</summary>
-public sealed record WorldTransferCommitMember(
-    WorldIdentityProjection? Profile,
-    WorldTransferArrival Arrival,
-    string BodyMotionProgramName,
-    FixedVector3 Position,
-    FixedQ4816 YawRadians,
-    FixedVector3 PlanarVelocity,
-    FixedQ4816 VerticalVelocity,
-    WorldTransferActionContinuity? ActionContinuity = null,
-    WorldContinuumTrajectory? Continuum = null,
-    FixedQ4816 TravelTurn = default,
-    int MemberId = -1,
-    WorldTransferCompanion? Companion = null,
-    WorldEntityAddress? Drives = null
+[WireRecord]
+public sealed partial record WorldTransferCommitMember(
+    [WireSent] WorldIdentityProjection? Profile,
+    [WireSent] WorldTransferArrival Arrival,
+    [WireSent(Cap = WireLimits.MaxStringBytes)] string BodyMotionProgramName,
+    [WireSent] FixedVector3 Position,
+    [WireSent] FixedQ4816 YawRadians,
+    [WireSent] FixedVector3 PlanarVelocity,
+    [WireSent] FixedQ4816 VerticalVelocity,
+    [WireSent] WorldTransferActionContinuity? ActionContinuity = null,
+    [WireSent] WorldContinuumTrajectory? Continuum = null,
+    [WireSent, WireCheck(typeof(WorldFrameIsometry), nameof(WorldFrameIsometry.IsTurn))] FixedQ4816 TravelTurn = default,
+    [WireSent, WireCheck(typeof(WorldTransferReservationMember), nameof(WorldTransferReservationMember.IsMemberId))] int MemberId = -1,
+    [WireSent] WorldTransferCompanion? Companion = null,
+    [WireSent] WorldEntityAddress? Drives = null
 ) {
     /// <summary>Gets the action registers the traveller carries. Carrying none is the empty continuity: an
     /// absent one reads as <see cref="WorldTransferActionContinuity.Empty"/>, so a commit means the same whichever
@@ -631,16 +664,21 @@ public sealed partial class WorldTransferEscrow {
             Registers: [.. member.ActionContinuity.Registers], LocalTimeFraction: member.ActionContinuity.LocalTimeFraction
         ),
     };
-    // The lowest free body in [first, limit) whose kit runs the source, or -1.
-    private int LowestFreeSupporting(bool[] consumed, int first, int limit, IntentSource source, bool remoteHuman = false) {
-        for (var slot = first; ((slot < limit) && (slot < consumed.Length)); slot++) {
-            if (!consumed[slot] && m_server.Population.SupportsSource(index: slot, refusal: out _, remoteHuman: remoteHuman, source: source)) {
+    // The first free body of `order` whose kit runs the source, or -1.
+    private int FirstFreeSupporting(bool[] consumed, ReadOnlySpan<int> order, IntentSource source, bool remoteHuman = false) {
+        foreach (var slot in order) {
+            if ((slot < consumed.Length) && !consumed[slot] && m_server.Population.SupportsSource(index: slot, refusal: out _, remoteHuman: remoteHuman, source: source)) {
                 return slot;
             }
         }
 
         return -1;
     }
+    // The bodies a traveler may take, in the order it takes them (WorldPopulation.ArrivalOrder): a seat-door traveler
+    // a local seat, a peer arrival a visitor body when it lands human and any other peer body when it does not.
+    private ReadOnlySpan<int> ArrivalOrder(bool peerAdmission, bool landsHuman) => (peerAdmission
+        ? m_server.Population.ArrivalOrder(remoteHuman: landsHuman)
+        : m_server.Population.SeatOrder);
     // A reservation member as a refusal names it: its ordinal in the request, the body it is in the source authority,
     // and the source that drives it, never the destination body a refusal considered for it.
     private static string DescribeTraveler(int index, in WorldTransferReservationMember member, WorldTransferReservationRequest request) =>
@@ -676,41 +714,38 @@ public sealed partial class WorldTransferEscrow {
         }
         return kept;
     }
-    // An arriving traveler's body index. A traveler that left this authority takes the index it left from while that
-    // index is kept for it, so it lands as the peer it left as (LandMember). Any other arrival takes its preferred
-    // index or the lowest free one, and takes an index kept for another traveler only when no other is free: a full
-    // world admits the arrival, and the traveler whose index it took lands as a new peer if it comes back.
-    private int ArrivalSlot(bool[] consumed, WorldEntityAddress?[]? kept, WorldEntityAddress? incarnation, int preferred, int first, int limit) {
+    // An arriving traveler's body index, one of `order`. A traveler that left this authority takes the index it left
+    // from while that index is kept for it, so it lands as the peer it left as (LandMember). Any other arrival takes its
+    // preferred index or the first free one of `order`, and takes an index kept for another traveler only when no other
+    // is free: a full world admits the arrival, and the traveler whose index it took lands as a new peer if it comes back.
+    private int ArrivalSlot(bool[] consumed, WorldEntityAddress?[]? kept, WorldEntityAddress? incarnation, int preferred, ReadOnlySpan<int> order) {
         if (kept is null) {
-            return PreferredOrLowestFree(consumed: consumed, first: first, limit: limit, preferred: preferred);
+            return PreferredOrFirstFree(consumed: consumed, order: order, preferred: preferred);
         }
-        if ((incarnation is { } returning) && TryKeptPrincipal(incarnation: returning, principal: out var left) && (left.Index >= first) && (left.Index < limit) && !consumed[left.Index]) {
+        if ((incarnation is { } returning) && TryKeptPrincipal(incarnation: returning, principal: out var left) && !consumed[left.Index] && order.Contains(value: left.Index)) {
             return left.Index;
         }
-        bool Free(int slot) => ((slot >= first) && (slot < limit) && (slot < consumed.Length) && !consumed[slot]);
-
-        if (Free(slot: preferred) && (kept[preferred] is null)) {
+        if ((((uint)preferred) < ((uint)consumed.Length)) && !consumed[preferred] && (kept[preferred] is null) && order.Contains(value: preferred)) {
             return preferred;
         }
-        for (var slot = first; ((slot < limit) && (slot < consumed.Length)); slot++) {
-            if (!consumed[slot] && (kept[slot] is null)) {
+        foreach (var slot in order) {
+            if ((slot < consumed.Length) && !consumed[slot] && (kept[slot] is null)) {
                 return slot;
             }
         }
-        return PreferredOrLowestFree(consumed: consumed, first: first, limit: limit, preferred: preferred);
+        return PreferredOrFirstFree(consumed: consumed, order: order, preferred: preferred);
     }
-    private static int PreferredOrLowestFree(bool[] consumed, int preferred, int first, int limit) {
+    private static int PreferredOrFirstFree(bool[] consumed, int preferred, ReadOnlySpan<int> order) {
         if (
-            (preferred >= first) &&
-            (preferred < limit) &&
             (((uint)preferred) < ((uint)consumed.Length)) &&
-            !consumed[preferred]
+            !consumed[preferred] &&
+            order.Contains(value: preferred)
         ) {
             return preferred;
         }
 
-        for (var slot = first; ((slot < limit) && (slot < consumed.Length)); slot++) {
-            if (!consumed[slot]) {
+        foreach (var slot in order) {
+            if ((slot < consumed.Length) && !consumed[slot]) {
                 return slot;
             }
         }
@@ -2012,14 +2047,6 @@ public sealed partial class WorldTransferEscrow {
         }
 
         PruneDepartedAdmissions();
-        var firstSlot = (request.PeerAdmission
-            ? m_server.Population.LocalSeatCount
-            : 0
-        );
-        // A seat-door traveler takes a local seat; a peer and a companion take a peer slot.
-        var seatLimit = (request.PeerAdmission
-            ? m_server.Population.Capacity
-            : m_server.Population.LocalSeatCount);
         var consumed = new bool[m_server.Population.Capacity];
 
         for (var slot = 0; (slot < consumed.Length); slot++) {
@@ -2085,12 +2112,14 @@ public sealed partial class WorldTransferEscrow {
                 continue;
             }
 
+            // A seat-door traveler takes a local seat; a peer arrival a visitor body when it lands human, else another
+            // peer body.
+            var order = ArrivalOrder(landsHuman: member.LandsHuman, peerAdmission: request.PeerAdmission);
             var slot = ArrivalSlot(
                 consumed: consumed,
-                first: firstSlot,
                 incarnation: ((request.PeerAdmission && member.LandsHuman) ? member.Mobility?.Incarnation : null),
                 kept: kept,
-                limit: seatLimit,
+                order: order,
                 preferred: member.PreferredSlot
             );
 
@@ -2112,18 +2141,17 @@ public sealed partial class WorldTransferEscrow {
                     return WorldTransferReservationReply.Refused(reason: $"{member.Principal.Describe()} cannot enter body:{slot} — {standing.DescribeDenial()}");
                 }
             } else {
-                // A traveler lands on a free body whose kit runs its source: the preferred or lowest free one when it
-                // does, otherwise the lowest free one that does.
+                // A traveler lands on a free body whose kit runs its source: the preferred or first free one when it
+                // does, otherwise the first free one that does.
                 if (!m_server.Population.SupportsSource(
                     index: slot,
                     remoteHuman: member.LandsHuman,
                     source: member.Source,
                     refusal: out var sourceRefusal
                 )) {
-                    var supporting = LowestFreeSupporting(
+                    var supporting = FirstFreeSupporting(
                         consumed: consumed,
-                        first: firstSlot,
-                        limit: seatLimit,
+                        order: order,
                         remoteHuman: member.LandsHuman,
                         source: member.Source
                     );
@@ -2301,11 +2329,10 @@ public sealed partial class WorldTransferEscrow {
             return (WorldCompanionRefusal.Unverified, $"home did not confirm a current grant of {incarnation}'s hop under transfer {key.TransferId}");
         }
 
-        slot = PreferredOrLowestFree(
+        slot = PreferredOrFirstFree(
             consumed: consumed,
-            preferred: member.PreferredSlot,
-            first: m_server.Population.LocalSeatCount,
-            limit: consumed.Length
+            order: m_server.Population.ArrivalOrder(remoteHuman: false),
+            preferred: member.PreferredSlot
         );
         if (slot < 0) {
             return (WorldCompanionRefusal.Full, "no free body index for a companion");

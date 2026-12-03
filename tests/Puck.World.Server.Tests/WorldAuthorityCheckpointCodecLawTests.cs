@@ -147,7 +147,7 @@ public sealed partial class WorldAuthorityCheckpointCodecLawTests {
         var inDoubt = new WorldInDoubtTransferCheckpoint(
             CommitMembers: [commitMember],
             Landed: [landed],
-            MemberCount: 1,
+            CohortSize: 1,
             SourceDeadlineTick: 12345,
             SourceInstance: "row-a",
             Spawned: false,

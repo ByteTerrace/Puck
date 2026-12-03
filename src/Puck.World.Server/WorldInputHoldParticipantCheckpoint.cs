@@ -16,7 +16,7 @@ public readonly partial record struct WorldInputHoldParticipantCheckpoint(
     [WireSent] int LowerTarget,
     [WireSent] int LowerStableTicks,
     [WireSent] int HistoryStart,
-    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount)] IReadOnlyList<WorldSubmittedInput> History
+    [WireSent(Cap = WorldInputHoldRuntime.MaxHistory)] IReadOnlyList<WorldSubmittedInput> History
 ) {
     private static void CheckPrincipal(ref WireReader reader, in WorldInputHoldParticipantCheckpoint participant) {
         if (participant.Active == (participant.Principal == default)) {

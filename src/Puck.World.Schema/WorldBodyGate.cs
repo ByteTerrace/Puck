@@ -13,6 +13,11 @@ public static partial class BodyActionSpecFactory {
         new BodyPredicateFamily(type: typeof(ActionPredicate.CompareState)),
     ], corePredicates: false);
 
+    /// <summary>The most recency tests one lane's triggers, or one motion tuning's shaping and hold gates, allocate.
+    /// Each test is a recency clock a body carries and a transfer or checkpoint writes, so the count is bounded where
+    /// it is authored.</summary>
+    public const int MaxRecencySlots = 64;
+
     /// <summary>Compiles an action or shaping gate through the rule compiler, allocating one shared recency slot
     /// per authored recency test. The body's vocabulary resolves leaves; the rule compiler owns Boolean structure.</summary>
     /// <param name="predicate">The authored gate, or null for always.</param>
@@ -50,6 +55,9 @@ public static partial class BodyActionSpecFactory {
                     operand = new ActionGateOperand.Current(fact: ((int)now.Fact));
                     break;
                 case WorldPredicate.Recently recently:
+                    if (body.Facts.Count >= MaxRecencySlots) {
+                        throw new InvalidOperationException(message: $"Rule '{ruleName}' would allocate more than {MaxRecencySlots} recency tests for one lane or shaping table.");
+                    }
                     operand = new ActionGateOperand.Recent(slot: body.Facts.Count);
                     body.Facts.Add(item: recently.Fact);
                     body.Windows.Add(item: DurationTicks(seconds: recently.WindowSeconds));

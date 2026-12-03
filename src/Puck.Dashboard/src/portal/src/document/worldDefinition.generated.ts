@@ -6598,6 +6598,10 @@ export type WorldArrivals = {
    * Where an arrival anchors when Spawns is absent: Seats (the default, and what a world with no arrivals block gets) at the seats' spawns (bodies.seatSpawns, or bodies.seatPose), cycled by arrival ordinal, or at the world's origin when it seats no one locally; Refuse refuses every remote join by name, since the world admits no visitors. Authoring Refuse beside Spawns is refused.
    */
   withoutSpawns?: WorldArrivalAnchors;
+  /**
+   * The body indices a visitor takes, in the order it takes them, each a distinct peer body within the capacity, at least bodies.networkPlayers of them; they are held for visitors alone, so no census stand-in, inhabitant, companion or autonomous traveler takes one. A world that keys a pool by the bodies its players hold (a torch or a handheld each) names them, so every visitor holds a body the pool serves. Absent, a visitor takes the lowest free peer body and no body is held for visitors. Which body a visitor takes never moves where it arrives.
+   */
+  bodies?: number[] | null;
 };
 
 export type WorldAttention = "Unobserved" | "Glimpsed" | "Watched" | "Occupied";

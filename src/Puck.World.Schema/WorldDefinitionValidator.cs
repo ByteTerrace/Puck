@@ -1121,7 +1121,7 @@ public static partial class WorldDefinitionValidator {
             errors: errors
         );
         ValidateArrivals(
-            arrivals: definition.Population.Arrivals,
+            population: definition.Population,
             spawnPointIds: spawnPointIds,
             errors: errors
         );

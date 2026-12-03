@@ -1,7 +1,7 @@
 // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 // Imports
 // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-import { worldSiloConfigType, worldSiloActionGroupConfigType } from 'ts/bvm:ptn_platform_world-silo:0.0.8'
+import { worldSiloConfigType, worldSiloActionGroupConfigType } from './avm/ptn/platform/world-silo/main.bicep'
 
 // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 // Parameters
@@ -28,7 +28,7 @@ module identity 'br/public:avm/res/managed-identity/user-assigned-identity:0.6.0
     tags: union(tags, configuration.userAssignedIdentity.?tags ?? {})
   }
 }
-module world 'ts/bvm:ptn_platform_world-silo:0.0.8' = {
+module world './avm/ptn/platform/world-silo/main.bicep' = {
   params: {
     configuration: configuration
     actionGroup: actionGroup
