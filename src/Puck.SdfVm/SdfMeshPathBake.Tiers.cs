@@ -73,6 +73,14 @@ public sealed partial class SdfMeshPathBake {
     /// <see cref="Pending"/> does not cover this: a bake with every group landed still owes the tiers its demand
     /// moved to. Read from any thread.</summary>
     public bool DetailSettled => (Volatile.Read(location: ref m_detailQuiet) >= SdfMeshTier.SettleFrames);
+    /// <summary>Gets how many groups this process has begun to bake or load, every residency's together: a program's
+    /// arrivals and a tier's replacement alike, though not a group that joined another bake's work or took a mesh the
+    /// library already held. A reader that saw the count unchanged across a stretch knows no bake work began in it,
+    /// though <see cref="DetailSettled"/> may have flipped: a tier the library held lands with no bake. Read from any
+    /// thread.</summary>
+    public static long Begun => Interlocked.Read(location: ref BegunGroups);
+
+    private static long BegunGroups;
 
     // The bytes the bake's meshes may fill, as its grant last answered (Retier); no budget for a bake no residency
     // observes. The bytes the finer tiers that budget held back would add, which the next decision asks the selector's
