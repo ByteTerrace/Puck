@@ -1,9 +1,9 @@
 // The full walk carries one seat between floors. The quick walk poses that seat once per chapter.
 // The walker supplies the ordinary movement, camera and lift controls for both.
-import "gallery/layout"
-import "gallery/shell"
-import "gallery/lift-route"
-import "gallery/rentals"
+import "building/layout"
+import "building/shell"
+import "building/lift-route"
+import "building/rentals"
 import "../standard/cinematic"
 
 let westBridge = bayX(1)

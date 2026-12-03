@@ -15,9 +15,9 @@
 
 import "../standard/portal"
 import "destinations"
-import "gallery/layout"
-import "painting-frames"
-import "painting-room"
+import "../gallery/building/layout"
+import "../gallery/painting-frames"
+import "../gallery/painting-room"
 
 // The showcase paintings (painting-frames.puck's `paintingPortals` reads each row). The moon painting's door opens only
 // while the moon agrees to it, so moon-door.puck hangs it, on the frame this file builds.

@@ -1,43 +1,43 @@
-// The gallery on its own: the whole building (gallery/building.puck) with every module the owner laid out on its floors
-// (gallery/layout.puck's `galleryFloorsAll`, the board game room's twelve stations included), at full size, under the
-// debug world's day (day-alone.puck, the day with the clocks it reads). The painting wing's room (painting-room.puck)
-// stands its fins: the debug world's showcase paintings (paintings.puck) are not hung here, since each showcase world's
-// way back leads into the debug world, which no gallery root reaches (build/HeldWorlds.txt). Level 3's twelve portals
-// are mirrors (gallery/portals.puck). gallery-shell.puck boots the
-// shell and its theme alone, and gallery-half.puck and gallery-double.puck the whole building at half and twice its
-// size. Boot it with `--world worlds/debug/gallery-root.puck`.
+// The gallery on its own: the gallery package's whole building (../gallery/building/building.puck) with every module
+// the owner laid out on its floors (../gallery/building/layout.puck's `galleryFloorsAll`, the board game room's twelve
+// stations included), at full size, under the gallery's day (../gallery/day-alone.puck, the day with the clocks it
+// reads). The painting wing's room (../gallery/painting-room.puck) stands its fins: the debug world's showcase paintings
+// (paintings.puck) are not hung here, since each showcase world's way back leads into the debug world, which no gallery
+// root reaches (build/HeldWorlds.txt). Level 3's twelve portals are mirrors (../gallery/building/portals.puck).
+// gallery-shell.puck boots the shell and its theme alone, and gallery-half.puck and gallery-double.puck the whole
+// building at half and twice its size. Boot it with `--world worlds/debug/gallery-root.puck`.
 
 schema: "puck.world.definition.v1"
-basis: "set"
+basis: "../gallery/set"
 documentId: "gallery"
 
 // The Moth seats the gallery, noclip ahead of her so its kit selector reads before her suits'.
 import "../standard/noclip"
-import "player"
-import "day-alone"
-import "moon-frame"
-import "set-controls"
-import "exposure"
+import "../gallery/player"
+import "../gallery/day-alone"
+import "../gallery/moon-frame"
+import "../gallery/set-controls"
+import "../gallery/exposure"
 import "../standard/place"
 import "../standard/benchmark"
-import "fir-fiber"
+import "../standard/fir-fiber"
 // Every player's hand torch, switched by 6 (the standard's flashlight.puck).
 import "../standard/flashlight"
-// A body's size register, which the building's size field writes (gallery/building.puck).
-import "size"
-import "gallery/layout"
-import "gallery/root"
-import "painting-room"
-import "gallery-route"
+// A body's size register, which the building's size field writes (../gallery/building/building.puck).
+import "../standard/size"
+import "../gallery/building/layout"
+import "../gallery/building/root"
+import "../gallery/painting-room"
+import "../gallery/route"
 
 metadata {
   title: "Gallery"
   description: "The debug world's gallery and its exhibits alone, for iterating on the building."
 }
 
-galleryRoot(frame: galleryFrame, floors: galleryFloorsAll)
+galleryRoot(frame: galleryFrame, floors: galleryFloorsAll, home: "../gallery/building/")
 
-// The board game room's chess vocabularies (game-stations.puck's header), which the stations' rules fold.
+// The board game room's chess vocabularies (../gallery/game-stations.puck's header), which the stations' rules fold.
 state {
   enum PieceKind {
     None

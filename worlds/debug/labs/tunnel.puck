@@ -1,4 +1,4 @@
-// The escape tunnel's lab: the gallery's tunnel (../gallery/tunnel.puck) alone, with just enough hall for its three mouths
+// The escape tunnel's lab: the gallery's tunnel (../../gallery/building/tunnel.puck) alone, with just enough hall for its three mouths
 // to open into: a floor before a west wall, the low hatch and the false-wall exit in that wall at floor level, and a
 // balcony 4.5 m up it with the high hatch, under the debug world's day. The tunnel is built, walked and judged here
 // (AGENTS.md, the labs ruling); `../tunnel-tests.puck` walks it. Boot it with `--world worlds/debug/labs/tunnel.puck`.
@@ -17,12 +17,12 @@ schema: "puck.world.definition.v1"
 basis: "stage"
 documentId: "lab-tunnel"
 
-import "../day-alone"
+import "../../gallery/day-alone"
 import "lab-standard"
-import "../size"
-import "../gallery/layout"
-import "../gallery/look"
-import "../gallery/tunnel"
+import "../../standard/size"
+import "../../gallery/building/layout"
+import "../../gallery/building/look"
+import "../../gallery/building/tunnel"
 import "../../standard/frame"
 import "../../standard/bounds"
 import "../../standard/place"

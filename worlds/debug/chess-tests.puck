@@ -12,7 +12,7 @@ schema: "puck.world.definition.v1"
 basis: "stage"
 documentId: "chess-tests"
 
-import "game-stations"
+import "../gallery/game-stations"
 
 gameStationRoom(stations: [rootStation])
 

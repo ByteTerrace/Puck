@@ -33,7 +33,7 @@
 import "../standard/kits"
 import "../standard/machines"
 import "../standard/displays"
-import "gallery/layout"
+import "../gallery/building/layout"
 
 // The room's floor top (wonderland.puck).
 let deviceFloor = 0.05

@@ -1,10 +1,10 @@
 // The gallery's portal wiring: the library its portals may lead to, and level 3's twelve portals in the frame the
 // building stands in. A module library: it hands its importers lets and functions and emits no document.
-// gallery/portals.puck stands the twelve and declares the library's references and destinations; gallery/building.puck
-// passes their panels' terminals to the gallery's one `terminalPlay`.
+// building/portals.puck stands the twelve and declares the library's references and destinations;
+// building/building.puck passes their panels' terminals to the gallery's one `terminalPlay`.
 //
 // The gallery wires no destination (the owner's ruling): its library is empty, so every portal is a mirror and the
-// gallery booted alone (gallery-root.puck) starts no other world. An artist wires the gallery here, as the standard's
+// gallery booted alone (../debug/gallery-root.puck) starts no other world. An artist wires the gallery here, as the standard's
 // portal module says (../standard/portal.puck): an entry in `galleryPortalLibrary`, and the entry a portal starts on in
 // `galleryPortalWiring`. Wiring portal-south-5 to the garden:
 //
@@ -16,7 +16,7 @@
 
 import "../standard/portal"
 import "../standard/panel"
-import "gallery/layout"
+import "building/layout"
 
 // The library: one list of the worlds the gallery's portals may lead to, each a `portalEntry`.
 let galleryPortalLibrary = []

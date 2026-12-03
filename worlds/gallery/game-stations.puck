@@ -1,9 +1,8 @@
-// The debug world set's game stations: the catalog every station of the set offers, and what a world holds for all of
-// them. A module library over the standard's game station (../standard/game-station.puck): the gallery's board game room
-// stands twelve (gallery/games.puck, which gallery-root.puck imports), the debug world its first
-// (game-station-deck.puck), the board games lab one (labs/board-games.puck) and its stress mode twelve
-// (labs/board-games-stress.puck), and the isolated root one (game-station-root.puck). game-station.md says how to play
-// and drive them.
+// The gallery set's game stations: the catalog every station of the set offers, and what a world holds for all of them.
+// A module library over the standard's game station (../standard/game-station.puck): the gallery's board game room
+// stands twelve (building/games.puck), the debug world its first (../debug/game-station-deck.puck), the board games lab
+// one (../debug/labs/board-games.puck) and its stress mode twelve (../debug/labs/board-games-stress.puck), and the
+// isolated root one (../debug/game-station-root.puck). game-station.md says how to play and drive them.
 //
 // Every station is a game table that swaps games through its menu, the way a display station swaps shapes, and holds its
 // own game of each. Its board is a holodeck (../standard/holodeck.puck): the game shown stands its tokens on the glass as
@@ -25,6 +24,7 @@
 // The console names a station by its place in the list, 0 for the first: `station.game 0 klondike`,
 // `station.chess 0 11 27`, `klondike.deal 0`.
 import "../standard/game-station"
+import "../standard/inter"
 import "../games/chess"
 import "../games/chess-station"
 import "../games/solitaire"
@@ -149,17 +149,7 @@ template gameStationRoom(stations, seats = gameStationSeats, extraBodies = 0, au
     }
   ]
 
-  text {
-    defaultFont: "inter"
-    fonts [
-      {
-        name: "inter"
-        source: "fonts/inter-regular.ttf"
-        hash: "sha256/40d692fce188e4471e2b3cba937be967878f631ad3ebbbdcd587687c7ebe0c82"
-        codePointRanges ["U+0020-U+007E"]
-      }
-    ]
-  }
+  interText(ranges: interAscii)
 
   placements {
     placement "floor" {

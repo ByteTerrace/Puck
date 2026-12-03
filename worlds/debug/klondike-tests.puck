@@ -9,7 +9,7 @@ schema: "puck.world.definition.v1"
 basis: "stage"
 documentId: "klondike-tests"
 
-import "game-stations"
+import "../gallery/game-stations"
 
 gameStationRoom(stations: [rootStation])
 

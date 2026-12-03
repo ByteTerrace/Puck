@@ -1,6 +1,6 @@
 // Seeded development tool. Toggle fuzzer[enabled] over MCP; it returns to zero after limit driven ticks.
 // Imported before traversal and companion, its stand-in is body (galleryPopulation + 1); no human seat is driven.
-import "shapes"
+import "../gallery/shapes"
 import "stand-in"
 let fuzzerBody = (galleryPopulation + 1)
 state {

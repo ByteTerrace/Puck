@@ -1,13 +1,14 @@
 // The painting wing's frames and the faces they hang on: what the wing's room (painting-room.puck) and the debug
-// world's showcase paintings (paintings.puck) share. A module library: it hands its importers lets and emits no document.
+// world's showcase paintings (../debug/paintings.puck) share. A module library: it hands its importers lets and emits no
+// document.
 //
 // Every wall painting is the standard's portal module (../standard/portal.puck) hung on a wall, as level 3's routed
-// portals (gallery/portals.puck) are the same module standing free: a row names
+// portals (building/portals.puck) are the same module standing free: a row names
 // where it hangs, its frame and where it leads, and `paintingPortals` makes each row a portal of the module, whose canvas,
 // frame, plaque and face it builds.
 
 import "../standard/portal"
-import "gallery/layout"
+import "building/layout"
 
 // The wing's floor and the slab above it (gallery/layout.puck).
 let wingFloor = galleryFloor[0]

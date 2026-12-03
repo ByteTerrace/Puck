@@ -7,7 +7,7 @@
 // over the console.
 
 import "../standard/typing"
-import "shapes"
+import "../gallery/shapes"
 import "score"
 
 // Where the bench stands (its creation's floor, against the lobby's west wall whose inner face is x = 10.3, between

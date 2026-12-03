@@ -1,6 +1,7 @@
-// The play floor's time puzzles (gallery/time-puzzles.puck) and the standard's time field (standard/time-field.puck),
-// booted in the gallery on its own (gallery-root.puck): `puck test worlds/debug/time-field-tests.puck --jobs 1 --reproduce`.
-// The gallery steps at 30 ticks a second (set.puck's `rateHz`), so a second is 30 ticks below.
+// The play floor's time puzzles (../gallery/building/time-puzzles.puck) and the standard's time field
+// (../standard/time-field.puck), booted in the gallery on its own (gallery-root.puck):
+// `puck test worlds/debug/time-field-tests.puck --jobs 1 --reproduce`. The gallery steps at 30 ticks a second
+// (../gallery/set.puck's `rateHz`), so a second is 30 ticks below.
 //
 // Positions are world coordinates with the building at layout.puck's `gallerySite` (9.825, 0, 12.575), on level 1's floor
 // (4.55): the button's middle at (29.5, 13.5) (layout.puck's `timeButtonAt`), a spot off it toward the net at (29.5, 15.5),
@@ -14,7 +15,7 @@
 schema: "puck.world.definition.v1"
 basis: "gallery-root"
 documentId: "gallery"
-import "gallery/layout"
+import "../gallery/building/layout"
 
 // The seats boot where the gallery's do, on the forecourt, and the tests pose them on the tiles.
 bodies {

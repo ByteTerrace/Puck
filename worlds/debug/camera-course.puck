@@ -20,7 +20,7 @@
 // view of the reference cubes tinted by a recorded track.
 
 import "../standard/bounds"
-import "shapes"
+import "../gallery/shapes"
 
 let courseWall = 0
 let courseSoffit = 1
