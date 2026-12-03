@@ -478,7 +478,10 @@ laws exercise that boundary.
   `world.residency groups [filter]` agree on a key; `world.residency groups`
   with a filter lists the matching groups' instructions
   (`SdfMeshBakeGroup.Describe`), which is how two groups that should share a
-  key are diffed. The done line's `samples-dispatched=` and
+  key are diffed, and `--file <path>` writes the listing to a file so two
+  builds' listings diff outside the console. Each group's name is its first
+  instance's placement or body and creation, through the composed pick map
+  (`ISdfPickMap.Name`). The done line's `samples-dispatched=` and
   `taps-dispatched=` count dispatched work, retries and retired groups
   included, and vary with load; `refined=` and `merged=` count landings.
 - **A group's bound stops at the frame's far distance.** The plan clamps each
@@ -491,10 +494,13 @@ laws exercise that boundary.
   scratch world cut from a larger one keeps that world's
   `render.farDistance`, or its far terrain is no evidence about the bake.
 - **A static copy is one group.** Its shapes bake as their union, declared by
-  membership (`SdfProgramBuilder.BeginBakeUnion`, which sets
-  `SdfInstanceRange.BakesWithPrevious` on each member after the first; the
-  field graph orders members that commute by content, so emission order picks
-  no group and no key) on a cubic lattice past the per-axis
+  membership (`SdfProgramBuilder.BeginBakeUnion`, which numbers each member's
+  `SdfInstanceRange.BakeUnion`; a warped shape stands apart in its authored
+  place, and the field graph moves it past the later members only where it
+  commutes with them, so it never flips which material wins a tie; members that
+  commute, one material and no binding, are ordered by a content key that leaves
+  out the palette's material ids, so emission order and palette pick no group and
+  no key) on a cubic lattice past the per-axis
   cap with per-shape refinement regions (`SdfMeshPathBake.UnionFinal`); its
   serial contour of about a million samples is the bake's long pole on a
   large world, so the plan lists unions first, which decides only among groups

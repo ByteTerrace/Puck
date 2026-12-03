@@ -33,6 +33,11 @@ public sealed partial class SdfCompositionFrameSource {
 
             return owner?.MaterialName(identity: local, material: material);
         }
+        public string? Name(uint identity) {
+            var owner = Owner(identity: identity, local: out var local);
+
+            return owner?.Name(identity: local);
+        }
 
         // Identity and material attribution must reach the same captured emitter. SDF ordinals are already
         // program-relative; mesh draws are rebased into that emitter's local draw table.

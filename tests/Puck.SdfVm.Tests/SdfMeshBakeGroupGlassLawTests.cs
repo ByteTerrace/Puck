@@ -7,7 +7,7 @@ namespace Puck.SdfVm.Tests;
 /// <summary>
 /// THE LAW: a glass instance bakes into a group of its own (<see cref="SdfMeshBakeGroup.Glass"/>): a static instance
 /// whose shapes all carry glass materials never joins the run of the static instance before it, and the instance after
-/// it never joins it, whatever either declares (<see cref="SdfInstanceRange.BakesWithPrevious"/>); a dynamic group is
+/// it never joins it, whatever either declares (<see cref="SdfInstanceRange.BakeUnion"/>); a dynamic group is
 /// glass only while every instance riding its slot is; the world group never is; and a glass draw stays out of the
 /// irradiance volume's static scene.
 /// </summary>
