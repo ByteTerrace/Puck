@@ -16,7 +16,9 @@ public sealed partial class SdfMeshIrradiance {
 
     // Compare captures once per distinct version in the listing. The angular displacement is a chord on the unit
     // sphere, so multiplying it by a probe's recorded reach gives the displacement at the end of that ray.
-    private readonly record struct LightDelta(float DirectionSquared, float ShadowSquared, float EnergyShare, ulong SkyChanged, ulong SkyDue) {
+    // SkyShare is the largest relative change of one channel of one lit sky texel, counting channels brighter than
+    // ConvergedFloor in either capture, below which no cube's convergence reads a change.
+    private readonly record struct LightDelta(float DirectionSquared, float ShadowSquared, float EnergyShare, ulong SkyChanged, ulong SkyDue, float SkyShare) {
         public static LightDelta Between(LightInputs before, LightInputs after) {
             var direction = 0f;
             var shadow = 0f;
@@ -37,6 +39,7 @@ public sealed partial class SdfMeshIrradiance {
                 }
             }
             ulong changed = 0, due = 0;
+            var sky = 0f;
             for (var ray = 0; ray < after.Sky.Length; ray++) {
                 var a = before.Sky[ray];
                 var b = after.Sky[ray];
@@ -47,8 +50,12 @@ public sealed partial class SdfMeshIrradiance {
                 var bound = Vector3.Abs(a) * after.Grid.Radiance;
                 var difference = Vector3.Abs(b - a);
                 if (difference.X > bound.X || difference.Y > bound.Y || difference.Z > bound.Z) { due |= bit; }
+                var scale = Vector3.Max(Vector3.Abs(a), Vector3.Abs(b));
+                for (var channel = 0; channel < 3; channel++) {
+                    if (scale[channel] > ConvergedFloor) { sky = MathF.Max(sky, difference[channel] / scale[channel]); }
+                }
             }
-            return new(direction, shadow, energy, changed, due);
+            return new(direction, shadow, energy, changed, due, sky);
         }
     }
 
