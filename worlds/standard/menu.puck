@@ -63,7 +63,13 @@ import "displays"
 // reference restyles it here. The glass glows always: its cover hides it while the menu is shut. It reads no render lane,
 // since a body's lane 0 is also every weathering's default lane, and a lane raised to light the glass weathered her suit.
 // It follows the eye's adaptation as every display does (displays.puck).
-let menuGlass = { color: "#140E1C", roughness: 0.3, specular: 0.04, emissive: 2600, emissiveAdaptation: displayAdaptation }
+let menuGlass = {
+  color: "#140E1C"
+  roughness: 0.3
+  specular: 0.04
+  emissive: 2600
+  emissiveAdaptation: displayAdaptation
+}
 let menuLook = {
   field: "#140E1C"
   rule: "#7FD8B4"

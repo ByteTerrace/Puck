@@ -46,7 +46,10 @@ import "ink"
 // are display colours (divided by the view's exposure), so they read alike in a bright room and a dark one.
 shade template lensSight(tint, wash, fill, glow, rimPower, lineTint, weight, thin, bold) {
   compose {
-    let lit = surface.albedo * (compose.radiance + compose.indirect) + compose.environment + compose.specular + compose.rim
+    let lit = surface.albedo * (compose.radiance + compose.indirect) +
+      compose.environment +
+      compose.specular +
+      compose.rim
     let level = dot(lit, [0.2126, 0.7152, 0.0722])
     let ghost = mix(lit, tint * level, wash) * fill
     let rim = pow(1 - abs(dot(surface.normal, surface.rayDirection)), rimPower)
@@ -126,7 +129,9 @@ template seeThroughLens(steps = lensSteps, seats = 4, capacity = 16, eyePoint = 
         name: "lensFov"
         kind: "Fixed"
         capacity: capacity
-        dynamics { row: "lens-zoom" }
+        dynamics {
+          row: "lens-zoom"
+        }
         cells: map(range(0, seats), s => { key: $"{s}", value: $"{steps[0].fov}" })
       }
     }

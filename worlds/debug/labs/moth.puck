@@ -662,8 +662,15 @@ prototypes {
       name: "moth-slopes"
       schema: "puck.creation.v2"
       palette: mothPalette
-      slopeRow(material: mothTeal, steep: mothOrange, angles: mothSlopeAngles, limit: 60, x: 4, length: mothSlopeLength,
-        thickness: mothSlopeThickness)
+      slopeRow(
+        material: mothTeal,
+        steep: mothOrange,
+        angles: mothSlopeAngles,
+        limit: 60,
+        x: 4,
+        length: mothSlopeLength,
+        thickness: mothSlopeThickness
+      )
     }
   }
   prototype "moth-stairs" {
@@ -672,8 +679,15 @@ prototypes {
       schema: "puck.creation.v2"
       palette: mothPalette
       for (flight, f) in mothStairs {
-        stairFlight(name: $"flight-{f}", material: mothStone, landing: mothOrange, x: flight.x, riser: flight.riser,
-          treads: mothTreads, treadDepth: mothTreadDepth)
+        stairFlight(
+          name: $"flight-{f}",
+          material: mothStone,
+          landing: mothOrange,
+          x: flight.x,
+          riser: flight.riser,
+          treads: mothTreads,
+          treadDepth: mothTreadDepth
+        )
       }
     }
   }

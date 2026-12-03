@@ -62,7 +62,11 @@ function easedCurve(name, keys, span = 20) = {
   name: name
   knots: map(range(0, length(keys)), i => easedKnot(keys, i, span))
 }
-function easedKnot(keys, i, span) = let before = maximum(i - 1, 0) in let after = minimum(i + 1, length(keys) - 1) in let runIn = span * (keys[i][0] - keys[before][0]) in let runOut = span * (keys[after][0] - keys[i][0]) in {
+function easedKnot(keys, i, span) = let before = maximum(i - 1, 0) in
+let after = minimum(i + 1, length(keys) - 1) in
+let runIn = span * (keys[i][0] - keys[before][0]) in
+let runOut = span * (keys[after][0] - keys[i][0]) in
+{
   position [span * keys[i][0], 0, keys[i][1]]
   tangentYaw: 0
   curvature: (6 * (keys[after][1] - keys[i][1])) / squareMax(runOut)

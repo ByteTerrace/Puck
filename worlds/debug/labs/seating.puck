@@ -62,22 +62,52 @@ state {
     }
     // The three-bit allowed masks of all guests packed in one number, and the key the answer was solved or last refused for.
     slot seatingKey = 0
-    row { name: "seatingSolvedKey", kind: Int, value: -1, ruleOwned: true }
-    row { name: "seatingRefusedKey", kind: Int, value: -1, ruleOwned: true }
+    row {
+      name: "seatingSolvedKey"
+      kind: Int
+      value: -1
+      ruleOwned: true
+    }
+    row {
+      name: "seatingRefusedKey"
+      kind: Int
+      value: -1
+      ruleOwned: true
+    }
     // What the solver last said: 0 answered, 1 no legal seating, 2 work budget exhausted. The solve records it itself.
-    row { name: "seatingVerdict", kind: Int, value: 0, ruleOwned: true }
+    row {
+      name: "seatingVerdict"
+      kind: Int
+      value: 0
+      ruleOwned: true
+    }
     // The answer: each guest's table, -1 before the first solve.
     for g in range(0, guestCount) {
-      row { name: $"seatingSeat{g}", kind: Int, value: -1, ruleOwned: true }
+      row {
+        name: $"seatingSeat{g}"
+        kind: Int
+        value: -1
+        ruleOwned: true
+      }
     }
     // How many seatings the current pins admit, counted beside each answer, and whether the count finished (1) or ran
     // out of its own budget first (0, a lower bound).
     slot seatingCount = 0
     slot seatingCountExact = 0
-    row { name: "seatingStatusText", kind: Text, value: "NOT SOLVED", ruleOwned: true }
+    row {
+      name: "seatingStatusText"
+      kind: Text
+      value: "NOT SOLVED"
+      ruleOwned: true
+    }
     slot seatingEpoch = 0
     slot seatingShown = -1
-    row { name: "seatingReport", kind: Text, value: "", ruleOwned: true }
+    row {
+      name: "seatingReport"
+      kind: Text
+      value: ""
+      ruleOwned: true
+    }
   }
 }
 
@@ -87,7 +117,14 @@ rule "seating-allow" {
   for g in range(0, guestCount) {
     $"seatingAllow{g}" = $"seatingPin{guests[g].name}" & seatingTables
   }
-  seatingKey = seatingAllow0 + 8 * seatingAllow1 + 64 * seatingAllow2 + 512 * seatingAllow3 + 4096 * seatingAllow4 + 32768 * seatingAllow5
+  seatingKey = (
+    seatingAllow0 +
+    8 * seatingAllow1 +
+    64 * seatingAllow2 +
+    512 * seatingAllow3 +
+    4096 * seatingAllow4 +
+    32768 * seatingAllow5
+  )
 }
 
 // Solves on request, and whenever the allowed masks move past what the seating was solved for, unless they were already
@@ -95,7 +132,9 @@ rule "seating-allow" {
 // covered everything and none exists, a proof; 2 it ran out of budget, which proves nothing) and the firing carries on,
 // with no second rule. The previous seating stands unless the solve answered.
 rule "seating-solve" {
-  when seatingRequest == 1 or (seatingRequest == 0 and seatingKey != seatingSolvedKey and seatingKey != seatingRefusedKey)
+  when seatingRequest == 1 or (seatingRequest == 0 and
+      seatingKey != seatingSolvedKey and
+      seatingKey != seatingRefusedKey)
   transform solveFinite(
     budget: 256,
     variables: seatUnknowns,

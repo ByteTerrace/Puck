@@ -22,19 +22,23 @@ template freeCamera(seats = 1, rest = [0, 40, 0], bead = "free-camera", kit = "f
     {
       name: "camera"
       defaultState: "seat"
-      states [{ name: "seat" }, { name: "free", possess: map(range(0, seats), slot => $"{placementPrefix}-{slot}"), camera: rig }]
+      states [
+        { name: "seat" }
+        { name: "free", possess: map(range(0, seats), slot => $"{placementPrefix}-{slot}"), camera: rig }
+      ]
     }
   ]
 
   views {
     programs [{
-      name: rig
-      version: "puck.camera.program.v1"
-      operations [
-        lookAt(focusDistance: 1)
-        fieldOfView(fieldOfViewRadians: fieldOfView)
-      ]
-    }]
+        name: rig
+        version: "puck.camera.program.v1"
+        operations [
+          lookAt(focusDistance: 1)
+          fieldOfView(fieldOfViewRadians: fieldOfView)
+        ]
+      }
+    ]
   }
 
   // A camera has no volume to collide with and nothing to stand on: free flight, one hold cancelling gravity whole, so it

@@ -95,7 +95,9 @@ template timeFields(casters, targets = [], field = timeFieldStandard, capacity =
 
   timeFieldControls()
 
-  bodies { localTimeRate: "localTimeRate" }
+  bodies {
+    localTimeRate: "localTimeRate"
+  }
   state {
     body [{ name: "localTimeRate", kind: Counter, initial: 1 }]
     world {
@@ -229,9 +231,14 @@ template timeFields(casters, targets = [], field = timeFieldStandard, capacity =
       local squared = px * px + py * py + pz * pz
       local self = bodyIndex(each)
       for (m, i) in casters {
-        local $"fieldRate{i}" = ((timeFieldOn[m] == 1 and self != m and
-          squared - 2 * (px * timeFieldX[m] + py * timeFieldY[m] + pz * timeFieldZ[m]) <= timeFieldBoundary[m])
-          ? timeFieldSlow[m] : 1)
+        local $"fieldRate{i}" = (
+          (
+            timeFieldOn[m] == 1 and
+            self != m and
+            squared - 2 * (px * timeFieldX[m] + py * timeFieldY[m] + pz * timeFieldZ[m]) <= timeFieldBoundary[m]
+          ) ? timeFieldSlow[m] :
+          1
+        )
       }
       local rate = minimum(range(0, length(casters)), i => $"fieldRate{i}")
       when bodyState(each, localTimeRate) != rate

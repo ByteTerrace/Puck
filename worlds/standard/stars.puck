@@ -38,7 +38,12 @@ function sunlight(direction = [3, 5, -4], color = "#FFF0DC", illuminance = 10000
 )
 
 // A neutral-colour key with a point-hard shadow.
-function whiteDaylight(name = "key") = sunlight(name: name, direction: [0.51343602, 0.79349202, 0.32673201], color: "#FFFFFF", softness: 0)
+function whiteDaylight(name = "key") = sunlight(
+  name: name,
+  direction: [0.51343602, 0.79349202, 0.32673201],
+  color: "#FFFFFF",
+  softness: 0
+)
 
 // A star: a ball `radius` metres in radius that gives `illuminance` lux at `distance` metres, in `color`. `light` names
 // the directional light every world of the system gives it, `surface` and `spots` colour its body, and `pull` is the
@@ -95,8 +100,14 @@ function starWellTime(clock, secondsPerTurn, passHour, window = 1, depth = 0.5, 
   by: clock
   rate [
     { from: "0", coefficients ["1"] }
-    { from: $"{passHour - window}/{hours}", coefficients [$"{1 + ((depth * (passHour - window)) / window)}", $"{0 - ((depth * hours) / window)}"] }
-    { from: $"{passHour}/{hours}", coefficients [$"{(1 - depth) - ((depth * passHour) / window)}", $"{(depth * hours) / window}"] }
+    {
+      from: $"{passHour - window}/{hours}"
+      coefficients [$"{1 + ((depth * (passHour - window)) / window)}", $"{0 - ((depth * hours) / window)}"]
+    }
+    {
+      from: $"{passHour}/{hours}"
+      coefficients [$"{(1 - depth) - ((depth * passHour) / window)}", $"{(depth * hours) / window}"]
+    }
     { from: $"{passHour + window}/{hours}", coefficients ["1"] }
   ]
 }

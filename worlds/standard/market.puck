@@ -39,13 +39,13 @@ template marketStalls(stalls, clock, stock = 5, purse = 20, restockHour = 7, buy
 
   for stall in stalls {
     rule $"market-buy-{stall.key}" {
-      when (channel(buyerSeat, interact) >= 1 and
-        bodyPosition(body, buyerBody, x) > (stall.x - 1) and
-        bodyPosition(body, buyerBody, x) < (stall.x + 1) and
-        bodyPosition(body, buyerBody, z) > (stall.z - 1) and
-        bodyPosition(body, buyerBody, z) < (stall.z + 1) and
-        marketPurse >= marketPrice[stall.key] and
-        marketStock[stall.key] >= 1)
+      when channel(buyerSeat, interact) >= 1 and bodyPosition(body, buyerBody, x) > (stall.x - 1) and bodyPosition(
+          body,
+          buyerBody,
+          x
+        ) < (stall.x + 1) and bodyPosition(body, buyerBody, z) > (stall.z - 1) and bodyPosition(body, buyerBody, z) < (
+          stall.z + 1
+        ) and marketPurse >= marketPrice[stall.key] and marketStock[stall.key] >= 1
       mode: Edge
       marketPurse -= marketPrice[stall.key]
       marketTill[stall.key] += marketPrice[stall.key]

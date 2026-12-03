@@ -160,7 +160,7 @@ test "a rule's firing is seen by the rules after it that tick and by those befor
   expect {
     orderLog == 123
     orderAt.b == orderAt.a
-    orderAt.c == orderAt.a + 1
+    orderAt.c == (orderAt.a + 1)
   }
 }
 

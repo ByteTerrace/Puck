@@ -116,12 +116,11 @@ function shadeBrick(p, size, mortar, seed, bevel = 0.5, pixel = surface.footprin
 // The bricks in brick units: `joint` is the mortar's width in each axis's units and `ramp` the edge's width as a share
 // of the mortar's.
 function shadeBrickAt(q, joint, seed, ramp = 0.5) = [
-  1 -
-    shadeStep(
-      min(min(fraction(q.x), 1 - fraction(q.x)) / joint.x, min(fraction(q.y), 1 - fraction(q.y)) / joint.y),
-      0.5,
-      ramp
-    ),
+  1 - shadeStep(
+    min(min(fraction(q.x), 1 - fraction(q.x)) / joint.x, min(fraction(q.y), 1 - fraction(q.y)) / joint.y),
+    0.5,
+    ramp
+  ),
   0.5 + 0.5 * lattice([floor(q.x) + 0.5, floor(q.y) + 0.5, 0.5], seed)
 ]
 
@@ -177,7 +176,9 @@ shade template brickFace(size, mortar, seed, filterScale = 1, mortarColor = [0.5
 
 // `bands` equal steps from `threshold` up to 1, each `softness` wide: 0 below the first, 1 above the last. Only the step
 // nearest `x` is evaluated, so a pixel pays for one however many bands there are.
-function celStep(x, threshold, softness, bands, k) = (k + shadeStep(x, threshold + k * (1 - threshold) / bands, softness)) / bands
+function celStep(x, threshold, softness, bands, k) = (k +
+  shadeStep(x, threshold + k * (1 - threshold) / bands, softness)) /
+  bands
 function celSteps(x, threshold, softness, bands) = celStep(
   x,
   threshold,

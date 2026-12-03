@@ -207,7 +207,10 @@ commands [
 
 // What the route's console lines write as seat 1.
 grants: map(
-  ["labSwing", "labFlightStart", "labTime", "companionGuide0", "companionGuiding0", "companionTorch0", "companionTorch1"],
+  [
+    "labSwing", "labFlightStart", "labTime", "companionGuide0", "companionGuiding0", "companionTorch0",
+    "companionTorch1"
+  ],
   row => { capability: Edit, grantee: "seat1", subject: $"state:{row}" }
 )
 
@@ -294,7 +297,11 @@ prototypes {
       for n in range(1, (companionLabTreads + 1)) {
         shape Box $"tread-{n}" {
           material: labStone
-          position [0, ((companionLabRiser * n) / 2), (companionLabStairFoot - ((companionLabTread * (n - 1)) + (companionLabTread / 2)))]
+          position [
+            0,
+            ((companionLabRiser * n) / 2),
+            (companionLabStairFoot - ((companionLabTread * (n - 1)) + (companionLabTread / 2)))
+          ]
           scale [2, ((companionLabRiser * n) / 2), (companionLabTread / 2)]
         }
       }
@@ -506,7 +513,10 @@ placements {
     position: companionLabBell
     solid
     respond [
-      { when: state(state: companionSound, key: level, comparison: Greater, value: 0), prototypeId: "companion-lab-bell-ringing" }
+      {
+        when: state(state: companionSound, key: level, comparison: Greater, value: 0)
+        prototypeId: "companion-lab-bell-ringing"
+      }
     ]
   }
   placement "companion-lab-lantern" {
@@ -543,7 +553,10 @@ placements {
 
 // ---- The route ----
 
-function weave(pace) = map(companionLabWeave, point => { $type: "go", point: point, pace: pace, direct: true, within: 0.4 })
+function weave(pace) = map(
+  companionLabWeave,
+  point => { $type: "go", point: point, pace: pace, direct: true, within: 0.4 }
+)
 
 routes [
   {
@@ -564,8 +577,20 @@ routes [
         name: "it follows up the stair, across the deck and off its edge"
         steps [
           { $type: "go", point [0, 0, (companionLabStairFoot + 0.5)], pace: "", direct: true, within: 0.4 }
-          { $type: "go", point [0, companionLabDeckHeight, (companionLabDeckFrom - 1)], pace: "", direct: true, within: 0.4 }
-          { $type: "go", point [0, companionLabDeckHeight, (companionLabDeckTo + 0.6)], pace: "boost", direct: true, within: 0.4 }
+          {
+            $type: "go"
+            point [0, companionLabDeckHeight, (companionLabDeckFrom - 1)]
+            pace: ""
+            direct: true
+            within: 0.4
+          }
+          {
+            $type: "go"
+            point [0, companionLabDeckHeight, (companionLabDeckTo + 0.6)]
+            pace: "boost"
+            direct: true
+            within: 0.4
+          }
           { $type: "go", point [0, 0, (companionLabDeckTo - 2)], pace: "", direct: true, within: 0.4 }
         ]
       }
@@ -578,7 +603,13 @@ routes [
           { $type: "rest", seconds: 1.5 }
           { $type: "line", text: "body.press jump 1 0.25" }
           { $type: "rest", seconds: 1.5 }
-          { $type: "go", point [0, companionLabLedge.height, (companionLabLedge.z - 1)], pace: "boost", direct: true, within: 0.4 }
+          {
+            $type: "go"
+            point [0, companionLabLedge.height, (companionLabLedge.z - 1)]
+            pace: "boost"
+            direct: true
+            within: 0.4
+          }
           { $type: "go", point [0, 0, (companionLabTower.z + 6.5)], pace: "", direct: true, within: 0.4 }
         ]
       }
@@ -637,7 +668,13 @@ routes [
           { $type: "rest", seconds: 4 }
           { $type: "line", text: $"companion.guide 0 {companionLabLead[0]} 2 {companionLabLead[2]} 3" }
           { $type: "rest", seconds: 1 }
-          { $type: "go", point [(companionLabLead[0] - 2), 0, (companionLabLead[2] + 3)], pace: "", direct: true, within: 0.5 }
+          {
+            $type: "go"
+            point [(companionLabLead[0] - 2), 0, (companionLabLead[2] + 3)]
+            pace: ""
+            direct: true
+            within: 0.5
+          }
           { $type: "line", text: "companion.guide.clear 0" }
           { $type: "rest", seconds: 2 }
         ]

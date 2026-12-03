@@ -16,7 +16,10 @@ let toggleSources = ["gamepad.back"]
 seatModes [{ name: "editor", defaultState: "play", states [{ name: "play" }, { name: "build" }] }]
 
 editor {
-  mode { family: "editor", activeState: "build" }
+  mode {
+    family: "editor"
+    activeState: "build"
+  }
   grid {
     visible: false
     mode: Surface

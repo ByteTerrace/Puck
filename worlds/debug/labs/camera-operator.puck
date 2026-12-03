@@ -63,9 +63,29 @@ cameraOperatorResponse()
 cameras [
   // The pod's lens looks along its own forward, which its carry turns to face behind her.
   ridingCamera(name: "rear-view", rides: placement(placementId: "lab-rear-pod"), fov: 1.2, focusDistance: 8)
-  ridingCamera(name: "operator", rides: entity(index: operatorBody), frames: seat(), aim: [0, 1.2, 0], response: "camera-operator")
-  ridingCamera(name: "lift-camera", rides: placement(placementId: "lab-lift"), eyeOffset: [0, 1.6, 0], frames: seat(), aim: [0, 1, 0], fov: 0.9)
-  ridingCamera(name: "crane-camera", rides: placement(placementId: "lab-crane", shapeId: labCraneTip), eyeOffset: [0, -0.2, 0], frames: seat(), aim: [0, 1, 0], fov: 0.8)
+  ridingCamera(
+    name: "operator",
+    rides: entity(index: operatorBody),
+    frames: seat(),
+    aim: [0, 1.2, 0],
+    response: "camera-operator"
+  )
+  ridingCamera(
+    name: "lift-camera",
+    rides: placement(placementId: "lab-lift"),
+    eyeOffset: [0, 1.6, 0],
+    frames: seat(),
+    aim: [0, 1, 0],
+    fov: 0.9
+  )
+  ridingCamera(
+    name: "crane-camera",
+    rides: placement(placementId: "lab-crane", shapeId: labCraneTip),
+    eyeOffset: [0, -0.2, 0],
+    frames: seat(),
+    aim: [0, 1, 0],
+    fov: 0.8
+  )
 ]
 
 // The lift climbs from the floor to its top and back at its speed, each leg timed from where the last ended on the

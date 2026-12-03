@@ -101,10 +101,10 @@ template firTree(id, height = 1, spread = 1, tiers = 5, needles = firNeedles, ba
           shape Superellipsoid $"bulb-{k}" {
             exponent: 2
             position: (polarPoint(
-  firRim(t, tiers) * spread * (1 - s) + 0.07,
-  360 * firSpreadU(k),
-  (firBase(t, tiers) + 2 * firHalf(t, tiers) * s) * height
-) * [-1, 1, -1])
+              firRim(t, tiers) * spread * (1 - s) + 0.07,
+              360 * firSpreadU(k),
+              (firBase(t, tiers) + 2 * firHalf(t, tiers) * s) * height
+            ) * [-1, 1, -1])
             scale [0.055, 0.085, 0.055]
             material: 1 + length(needles) + k % length(bulbs)
           }
@@ -117,10 +117,10 @@ template firTree(id, height = 1, spread = 1, tiers = 5, needles = firNeedles, ba
           let s = firSlope(k, tiers) - 0.12
           shape Sphere $"fiber-{k}" {
             position: (polarPoint(
-  (firRim(t, tiers) - 0.04) * spread * (1 - 0.6 * s) + 0.02,
-  360 * firSpreadU(k),
-  (firHem(t, tiers) + 2.2 * firHalf(t, tiers) * s) * height
-) * [-1, 1, -1])
+              (firRim(t, tiers) - 0.04) * spread * (1 - 0.6 * s) + 0.02,
+              360 * firSpreadU(k),
+              (firHem(t, tiers) + 2.2 * firHalf(t, tiers) * s) * height
+            ) * [-1, 1, -1])
             scale [0.03, 0.03, 0.03]
             material: 1 + length(needles) + (lights ? length(bulbs) : 0) + k % length(fibers)
           }

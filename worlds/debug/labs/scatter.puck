@@ -23,9 +23,27 @@ metadata {
   description: "Ground-coupled progressive blue-noise scatter, shared terrain bands, physical moisture fields, distant streaming, and solid hashed jitter."
 }
 
-let turfBand = terrainBand("#4B7A39", amount: 1, roughness: 0.94, specular: 0.02, slope: [0, 26], slopeWidth: 7, altitude: [-2, 6], altitudeWidth: 2)
+let turfBand = terrainBand(
+  "#4B7A39",
+  amount: 1,
+  roughness: 0.94,
+  specular: 0.02,
+  slope: [0, 26],
+  slopeWidth: 7,
+  altitude: [-2, 6],
+  altitudeWidth: 2
+)
 let rockBand = terrainBand("#7E776E", amount: 1, roughness: 0.96, specular: 0.03, slope: [20, 120], slopeWidth: 8)
-let ridgeBand = terrainBand("#AAA093", amount: 1, roughness: 0.95, specular: 0.03, slope: [0, 42], slopeWidth: 8, curvature: [0.035, 2], curvatureWidth: 0.04)
+let ridgeBand = terrainBand(
+  "#AAA093",
+  amount: 1,
+  roughness: 0.95,
+  specular: 0.03,
+  slope: [0, 42],
+  slopeWidth: 8,
+  curvature: [0.035, 2],
+  curvatureWidth: 0.04
+)
 let scatterBreakup = { scale: 0.06, jitter [5, 2, 0.015], variation: 0.1, seed: 9127 }
 
 function rockScatterProgram() = {
@@ -335,7 +353,10 @@ views {
 }
 
 commands [
-  goCommand(help: "Moves to one of the scatter lab places (hero, slope-band, moisture-valley, jitter-pad, far-plateau).", home: "hero")
+  goCommand(
+    help: "Moves to one of the scatter lab places (hero, slope-band, moisture-valley, jitter-pad, far-plateau).",
+    home: "hero"
+  )
 ]
 
 render {

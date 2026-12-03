@@ -41,7 +41,9 @@
 let formTransitionColor = "#A8ECFF"
 
 // The outgoing form dissolving from the top down behind a bright edge, its surface rising off as motes.
-function formDissolve(seconds = 0.8, delay = 0, color = formTransitionColor, motes = 1400, size = 0.012, direction = [0, -1, 0]) = {
+function formDissolve(seconds = 0.8, delay = 0, color = formTransitionColor, motes = 1400, size = 0.012, direction = [
+  0, -1, 0
+]) = {
   seconds: seconds
   delay: delay
   direction: direction
@@ -60,7 +62,9 @@ function formDissolve(seconds = 0.8, delay = 0, color = formTransitionColor, mot
 }
 
 // The incoming form building from the feet up behind an edge, motes settling onto it as the edge reaches them.
-function formMaterialize(seconds = 0.9, delay = 0.15, color = formTransitionColor, motes = 1400, size = 0.012, direction = [0, 1, 0]) = {
+function formMaterialize(seconds = 0.9, delay = 0.15, color = formTransitionColor, motes = 1400, size = 0.012, direction = [
+  0, 1, 0
+]) = {
   seconds: seconds
   delay: delay
   direction: direction
@@ -83,7 +87,7 @@ function formMaterialize(seconds = 0.9, delay = 0.15, color = formTransitionColo
 function formShed(color = formTransitionColor, speed = 2.6, spin = 7, motes = 220, layers = 0.18) = {
   pieces: true
   seconds: 0.35
-  direction: [0, -1, 0]
+  direction [0, -1, 0]
   edgeColor: color
   edgeLuminance: 4000
   edgeWidth: 0.04
@@ -111,7 +115,7 @@ function formAssemble(color = formTransitionColor, reach = 0.6, motes = 160, lay
   pieces: true
   seconds: 0.25
   delay: 0.1
-  direction: [0, 1, 0]
+  direction [0, 1, 0]
   edgeColor: color
   edgeLuminance: 4000
   edgeWidth: 0.04

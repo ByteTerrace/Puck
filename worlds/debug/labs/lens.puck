@@ -75,7 +75,11 @@ bodies {
   seatSpawns [hero]
 }
 
-commands [goCommand(help: "Poses a body at one of the lab's places: hero (before the first wall, facing the rooms) or rooms-end (past the last wall, facing back).")]
+commands [
+  goCommand(
+    help: "Poses a body at one of the lab's places: hero (before the first wall, facing the rooms) or rooms-end (past the last wall, facing back)."
+  )
+]
 
 // The floor runs from the approach before the first wall to past `rooms-end`, beyond the last wall, where the run turns.
 labFloor(halfX: 16, halfZ: 30)
@@ -136,7 +140,16 @@ prototypes {
       }
       // Each room's pillar, in its room's paint, off the run's line so a runner passes it.
       for r in lensRooms {
-        boundsBox(label: $"{r.id}-pillar", x0: -0.4, x1: 0.4, y0: 0, y1: 2.2, z0: (r.z - 0.4), z1: (r.z + 0.4), slot: r.slot)
+        boundsBox(
+          label: $"{r.id}-pillar",
+          x0: -0.4,
+          x1: 0.4,
+          y0: 0,
+          y1: 2.2,
+          z0: (r.z - 0.4),
+          z1: (r.z + 0.4),
+          slot: r.slot
+        )
       }
       // The sealed room in the third room, standing over its pillar: four walls and a roof with no way in.
       boundsBox(
@@ -200,7 +213,13 @@ placements {
 
 // The run: the lens on before the first wall, then through every doorway, a step deeper at each of the first three
 // rooms, and back again stepping out, at a run, so the cut is judged while the body runs, turns at each door and steps.
-function lensDoor(w, side) = { $type: "go", point [w.door, 0, (w.z + (side * 1.4))], pace: "run", direct: true, within: 0.6 }
+function lensDoor(w, side) = {
+  $type: "go"
+  point [w.door, 0, (w.z + (side * 1.4))]
+  pace: "run"
+  direct: true
+  within: 0.6
+}
 function lensPress(channel) = { $type: "line", text: $"body.press {channel} 1 0.1" }
 let lensRunRoute = {
   name: "lens-run"

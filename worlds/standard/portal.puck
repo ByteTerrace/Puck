@@ -88,7 +88,11 @@ let portalAttention = { watchedWithin: 12, glimpsedWithin: 26 }
 // the door's front.
 let portalTitleBoardRow = { color: "#1C2326", roughness: 0.6, specular: 0.05 }
 let portalTitleInkRow = { color: "#F4ECD6", roughness: 0.5, specular: 0.1 }
-function portalTitleStyle(em = 0.26, board = portalTitleBoardRow, ink = portalTitleInkRow) = { em: em, board: board, ink: ink }
+function portalTitleStyle(em = 0.26, board = portalTitleBoardRow, ink = portalTitleInkRow) = {
+  em: em
+  board: board
+  ink: ink
+}
 function portalTitleOf(look) = ((look.title == null) ? portalTitleStyle() : look.title)
 
 // A freestanding look: posts and a lintel `post` metres thick round the canvas in one palette row, standing as far behind
@@ -112,7 +116,13 @@ function portalEntry(destination, document, title, note = "", arrival = "arrival
   note: note
 }
 // The mirror a portal shows wired to nothing, as the route its face boots on.
-let portalMirror = { destination: "$self", counterpart: null, fallback: portalFallbackSelf, title: "MIRROR", note: "Not connected: the glass shows this room, and walking in steps you back out into it." }
+let portalMirror = {
+  destination: "$self"
+  counterpart: null
+  fallback: portalFallbackSelf
+  title: "MIRROR"
+  note: "Not connected: the glass shows this room, and walking in steps you back out into it."
+}
 
 // A portal row, with the defaults an unconnected, unlettered portal in the world's own frame takes. `to` wires it to one
 // entry for good, with no panel.
@@ -135,7 +145,12 @@ function portalOf(id, x, z, yaw, look, y = 0, site = frameIdentity, parent = nul
 // routes take as their fallback.
 function portalChoice(portal) = ((portal.route == null) ? length(portal.library) : portal.route)
 // Where a portal leads when it boots: its route's entry, or the mirror.
-function portalRouteOf(portal) = first(range(0, length(portal.library)), i => (i == portal.route), i => portal.library[i], portalMirror)
+function portalRouteOf(portal) = first(
+  range(0, length(portal.library)),
+  i => (i == portal.route),
+  i => portal.library[i],
+  portalMirror
+)
 // The rings' widths out to ring `k`, and the frame's whole reach past the canvas.
 function portalRingInset(look, k) = reduce(range(0, k), 0, (sum, j) => (sum + look.rings[j].width))
 function portalOuter(look) = (portalCanvasHalf[0] + portalRingInset(look, length(look.rings)))
@@ -146,9 +161,36 @@ template portalRing(label, inset, ring, slot) {
   let ix = (portalCanvasHalf[0] + inset)
   let y0 = (portalCanvasCentre - portalCanvasHalf[1])
   let y1 = ((portalCanvasCentre + portalCanvasHalf[1]) + inset)
-  boundsBox(label: $"{label}-left", x0: ix, x1: (ix + ring.width), y0: y0, y1: (y1 + ring.width), z0: (0 - ring.front), z1: ring.back, slot: slot)
-  boundsBox(label: $"{label}-right", x0: (0 - (ix + ring.width)), x1: (0 - ix), y0: y0, y1: (y1 + ring.width), z0: (0 - ring.front), z1: ring.back, slot: slot)
-  boundsBox(label: $"{label}-top", x0: (0 - ix), x1: ix, y0: y1, y1: (y1 + ring.width), z0: (0 - ring.front), z1: ring.back, slot: slot)
+  boundsBox(
+    label: $"{label}-left",
+    x0: ix,
+    x1: (ix + ring.width),
+    y0: y0,
+    y1: (y1 + ring.width),
+    z0: (0 - ring.front),
+    z1: ring.back,
+    slot: slot
+  )
+  boundsBox(
+    label: $"{label}-right",
+    x0: (0 - (ix + ring.width)),
+    x1: (0 - ix),
+    y0: y0,
+    y1: (y1 + ring.width),
+    z0: (0 - ring.front),
+    z1: ring.back,
+    slot: slot
+  )
+  boundsBox(
+    label: $"{label}-top",
+    x0: (0 - ix),
+    x1: ix,
+    y0: y1,
+    y1: (y1 + ring.width),
+    z0: (0 - ring.front),
+    z1: ring.back,
+    slot: slot
+  )
 }
 
 // A portal's creation, named `label`: face 0, the canvas's rim, names the glass, which shows through the opening carved
@@ -189,7 +231,16 @@ template portalCreation(label, look, plaque = null, title = null) {
   }
   // A wall plaque: a cream board on the wall a hand's width right of the frame.
   if (plaque != null) and (look.plaque == "wall") {
-    boundsBox(label: "plaque", x0: (0 - (outer + 1.15)), x1: (0 - (outer + 0.15)), y0: 1.0, y1: 1.4, z0: -0.025, z1: 0, slot: board)
+    boundsBox(
+      label: "plaque",
+      x0: (0 - (outer + 1.15)),
+      x1: (0 - (outer + 0.15)),
+      y0: 1.0,
+      y1: 1.4,
+      z0: -0.025,
+      z1: 0,
+      slot: board
+    )
   }
   // A post plaque: a board on a post a step right of the frame, its face toward the door's front.
   if (plaque != null) and (look.plaque == "post") {
@@ -230,7 +281,11 @@ function portalTitleBoardHeight(style) = (2 * style.em)
 function portalTitleRuns(look, title) = ((title == null) ? [] : [
   {
     text: title
-    position [0, (portalHead(look) + (portalTitleBoardHeight(portalTitleOf(look)) / 2)), (0 - portalOuterRing(look).front)]
+    position [
+      0,
+      (portalHead(look) + (portalTitleBoardHeight(portalTitleOf(look)) / 2)),
+      (0 - portalOuterRing(look).front)
+    ]
     rotation [0, 1, 0, 0]
     emHeight: portalTitleOf(look).em
     depth: 0.004
@@ -245,10 +300,12 @@ function portalTitleRuns(look, title) = ((title == null) ? [] : [
 function portalPostX(look) = (0 - ((portalOuter(look) + 0.35) + 0.5))
 // A plaque's lettering: its title over its note, embossed on the board in the plaque's ink, or none without a plaque.
 function portalPlaqueRuns(look, plaque) = ((plaque == null) ? [] : ((look.plaque == "wall") ? [
-  portalRun(plaque.title, [(0 - (portalOuter(look) + 0.65)), 1.31, -0.025], 0.06, 0.004, look, 0.94)
-  (portalRun(plaque.note, [(0 - (portalOuter(look) + 0.65)), 1.22, -0.025], 0.028, 0.003, look, 0.94) with { lineSpacing: 1.15 })
+  portalRun(plaque.title, [(0 - (portalOuter(look) + 0.65)), 1.31, -0.025], 0.06, 0.004, look, 0.94),
+  (portalRun(plaque.note, [(0 - (portalOuter(look) + 0.65)), 1.22, -0.025], 0.028, 0.003, look, 0.94) with {
+    lineSpacing: 1.15
+  })
 ] : [
-  portalRun(plaque.title, [portalPostX(look), 1.47, -0.015], 0.07, 0.004, look, 0.88)
+  portalRun(plaque.title, [portalPostX(look), 1.47, -0.015], 0.07, 0.004, look, 0.88),
   (portalRun(plaque.note, [portalPostX(look), 1.36, -0.015], 0.032, 0.003, look, 0.88) with { lineSpacing: 1.15 })
 ]))
 function portalRun(text, at, em, depth, look, width) = {
@@ -304,10 +361,16 @@ template portalFace(destination, counterpart, fallback, routes = null, open = nu
 function portalRoutes(portal) = (portal.panel ? {
   state: "panelChoice"
   key: portal.id
-  entries: map(portal.library, entry => { destination: entry.destination, counterpart: entry.counterpart, fallback: entry.fallback })
+  entries: map(
+    portal.library,
+    entry => { destination: entry.destination, counterpart: entry.counterpart, fallback: entry.fallback }
+  )
 } : {
   state: $"portalRoute-{portal.id}"
-  entries: map(portal.library, entry => { destination: entry.destination, counterpart: entry.counterpart, fallback: entry.fallback })
+  entries: map(
+    portal.library,
+    entry => { destination: entry.destination, counterpart: entry.counterpart, fallback: entry.fallback }
+  )
 })
 // The route cell of every portal of `portals` with no panel, for a world's `state.world`: one Int slot a portal,
 // `portalRoute-<id>`, holding the entry it starts on, so every set of portals a world places declares its own.
@@ -337,7 +400,10 @@ function portalPanelAt(portal) = [((portalOuter(portal.look) + 0.3) + panelGlass
 function portalPanels(portals) = map(filter(portals, portal => portal.panel), portal => {
   id: portal.id
   title: $"DESTINATIONS {length(portal.library)}"
-  entries: concat(map(portal.library, entry => { title: entry.title, note: entry.note }), [{ title: portalMirror.title, note: portalMirror.note }])
+  entries: concat(
+    map(portal.library, entry => { title: entry.title, note: entry.note }),
+    [{ title: portalMirror.title, note: portalMirror.note }]
+  )
   choice: portalChoice(portal)
   site: portal.site
   x: facingPoint(portal, portalPanelAt(portal))[0]

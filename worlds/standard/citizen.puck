@@ -183,7 +183,9 @@ template citizenSchedule(people, phases, clock, groups = 12, groupDayFraction = 
     let code = (phase.anchor == "home") ? 1 : ((phase.anchor == "work") ? 2 : 3)
     if phase.from < phase.to {
       rule $"citizen-phase-{i}" {
-        when clock >= ((phase.from / 24) + citizenGroupShift[$each]) and clock < ((phase.to / 24) + citizenGroupShift[$each])
+        when clock >= ((phase.from / 24) + citizenGroupShift[$each]) and clock < (
+            (phase.to / 24) + citizenGroupShift[$each]
+          )
         mode: Edge
         forEach: citizenGroupShift
         citizenGroupAnchor[$each] = code
@@ -191,7 +193,9 @@ template citizenSchedule(people, phases, clock, groups = 12, groupDayFraction = 
     }
     if phase.from > phase.to {
       rule $"citizen-phase-{i}" {
-        when clock >= ((phase.from / 24) + citizenGroupShift[$each]) or clock < ((phase.to / 24) + citizenGroupShift[$each])
+        when clock >= ((phase.from / 24) + citizenGroupShift[$each]) or clock < (
+            (phase.to / 24) + citizenGroupShift[$each]
+          )
         mode: Edge
         forEach: citizenGroupShift
         citizenGroupAnchor[$each] = code
@@ -202,7 +206,7 @@ template citizenSchedule(people, phases, clock, groups = 12, groupDayFraction = 
   rule "citizen-go" {
     forEach: citizenGroup
     local anchor = citizenGroupAnchor[citizenGroup[$each]]
-    when anchor != 0 and citizenAt[$each] != anchor and producer(each, possessed) == 0
+    when anchor and citizenAt[$each] != anchor and producer(each, possessed) == 0
     mode: Level
     designate(
       key: $each,

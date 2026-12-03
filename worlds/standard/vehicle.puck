@@ -62,7 +62,12 @@ function roadLoop(name, x0, x1, z0, z1, radius) = {
   name: name
   closed: true
   knots: flatMap(range(0, 4), corner => map(range(0, 3), step => roadLoopKnot(
-    centre: [[x1 - radius, z0 + radius], [x1 - radius, z1 - radius], [x0 + radius, z1 - radius], [x0 + radius, z0 + radius]][corner],
+    centre: [
+      [x1 - radius, z0 + radius]
+      [x1 - radius, z1 - radius]
+      [x0 + radius, z1 - radius]
+      [x0 + radius, z0 + radius]
+    ][corner],
     radius: radius,
     corner: corner,
     step: step
@@ -72,8 +77,13 @@ function roadLoop(name, x0, x1, z0, z1, radius) = {
 // One knot of a road loop's corner: `step` 0 where the arc leaves the straight before it, 1 at its middle and 2 where
 // it meets the straight after it, about the corner's centre. The heading is reduced to [-pi, pi].
 function roadLoopKnot(centre, radius, corner, step) = {
-  position [centre[0] + radius * cosine((corner - 1 + step / 2) * roadQuarterTurn), 0, centre[1] + radius * sine((corner - 1 + step / 2) * roadQuarterTurn)]
-  tangentYaw: ((corner + step / 2) * roadQuarterTurn > 3.1416) ? (corner + step / 2) * roadQuarterTurn - 4 * roadQuarterTurn : (corner + step / 2) * roadQuarterTurn
+  position [
+    centre[0] + radius * cosine((corner - 1 + step / 2) * roadQuarterTurn)
+    0
+    centre[1] + radius * sine((corner - 1 + step / 2) * roadQuarterTurn)
+  ]
+  tangentYaw: ((corner + step / 2) * roadQuarterTurn > 3.1416) ? (corner + step / 2) * roadQuarterTurn -
+    4 * roadQuarterTurn : (corner + step / 2) * roadQuarterTurn
   curvature: (step == 2) ? 0 : 1 / radius
   incomingCurvature: (step == 0) ? 0 : 1 / radius
 }
@@ -219,52 +229,120 @@ template vehicleRoutes(vehicles) {
     when $tick >= 2 and vehicleStop[$each] == 0
     mode: Edge
     forEach: vehicleStop
-    designate(key: $each, kind: Point, register: "route", pointX: vehicleStop0X[$each], pointY: 0, pointZ: vehicleStop0Z[$each])
+    designate(
+      key: $each,
+      kind: Point,
+      register: "route",
+      pointX: vehicleStop0X[$each],
+      pointY: 0,
+      pointZ: vehicleStop0Z[$each]
+    )
   }
   rule "vehicle-start-1" {
     when $tick >= 2 and vehicleStop[$each] == 1
     mode: Edge
     forEach: vehicleStop
-    designate(key: $each, kind: Point, register: "route", pointX: vehicleStop1X[$each], pointY: 0, pointZ: vehicleStop1Z[$each])
+    designate(
+      key: $each,
+      kind: Point,
+      register: "route",
+      pointX: vehicleStop1X[$each],
+      pointY: 0,
+      pointZ: vehicleStop1Z[$each]
+    )
   }
   rule "vehicle-start-2" {
     when $tick >= 2 and vehicleStop[$each] == 2
     mode: Edge
     forEach: vehicleStop
-    designate(key: $each, kind: Point, register: "route", pointX: vehicleStop2X[$each], pointY: 0, pointZ: vehicleStop2Z[$each])
+    designate(
+      key: $each,
+      kind: Point,
+      register: "route",
+      pointX: vehicleStop2X[$each],
+      pointY: 0,
+      pointZ: vehicleStop2Z[$each]
+    )
   }
   rule "vehicle-start-3" {
     when $tick >= 2 and vehicleStop[$each] == 3
     mode: Edge
     forEach: vehicleStop
-    designate(key: $each, kind: Point, register: "route", pointX: vehicleStop3X[$each], pointY: 0, pointZ: vehicleStop3Z[$each])
+    designate(
+      key: $each,
+      kind: Point,
+      register: "route",
+      pointX: vehicleStop3X[$each],
+      pointY: 0,
+      pointZ: vehicleStop3Z[$each]
+    )
   }
   rule "vehicle-next-1" {
-    when vehicleStop[$each] == 0 and producer(each, possessed) == 0 and ((bodyPosition(each, x) - vehicleStop0X[$each]) * (bodyPosition(each, x) - vehicleStop0X[$each]) + (bodyPosition(each, z) - vehicleStop0Z[$each]) * (bodyPosition(each, z) - vehicleStop0Z[$each])) < 9
+    when vehicleStop[$each] == 0 and producer(each, possessed) == 0 and (
+        (bodyPosition(each, x) - vehicleStop0X[$each]) * (bodyPosition(each, x) - vehicleStop0X[$each]) +
+        (bodyPosition(each, z) - vehicleStop0Z[$each]) * (bodyPosition(each, z) - vehicleStop0Z[$each])
+      ) < 9
     mode: Level
     forEach: vehicleStop
-    designate(key: $each, kind: Point, register: "route", pointX: vehicleStop1X[$each], pointY: 0, pointZ: vehicleStop1Z[$each])
+    designate(
+      key: $each,
+      kind: Point,
+      register: "route",
+      pointX: vehicleStop1X[$each],
+      pointY: 0,
+      pointZ: vehicleStop1Z[$each]
+    )
     vehicleStop[$each] = 1
   }
   rule "vehicle-next-2" {
-    when vehicleStop[$each] == 1 and producer(each, possessed) == 0 and ((bodyPosition(each, x) - vehicleStop1X[$each]) * (bodyPosition(each, x) - vehicleStop1X[$each]) + (bodyPosition(each, z) - vehicleStop1Z[$each]) * (bodyPosition(each, z) - vehicleStop1Z[$each])) < 9
+    when vehicleStop[$each] == 1 and producer(each, possessed) == 0 and (
+        (bodyPosition(each, x) - vehicleStop1X[$each]) * (bodyPosition(each, x) - vehicleStop1X[$each]) +
+        (bodyPosition(each, z) - vehicleStop1Z[$each]) * (bodyPosition(each, z) - vehicleStop1Z[$each])
+      ) < 9
     mode: Level
     forEach: vehicleStop
-    designate(key: $each, kind: Point, register: "route", pointX: vehicleStop2X[$each], pointY: 0, pointZ: vehicleStop2Z[$each])
+    designate(
+      key: $each,
+      kind: Point,
+      register: "route",
+      pointX: vehicleStop2X[$each],
+      pointY: 0,
+      pointZ: vehicleStop2Z[$each]
+    )
     vehicleStop[$each] = 2
   }
   rule "vehicle-next-3" {
-    when vehicleStop[$each] == 2 and producer(each, possessed) == 0 and ((bodyPosition(each, x) - vehicleStop2X[$each]) * (bodyPosition(each, x) - vehicleStop2X[$each]) + (bodyPosition(each, z) - vehicleStop2Z[$each]) * (bodyPosition(each, z) - vehicleStop2Z[$each])) < 9
+    when vehicleStop[$each] == 2 and producer(each, possessed) == 0 and (
+        (bodyPosition(each, x) - vehicleStop2X[$each]) * (bodyPosition(each, x) - vehicleStop2X[$each]) +
+        (bodyPosition(each, z) - vehicleStop2Z[$each]) * (bodyPosition(each, z) - vehicleStop2Z[$each])
+      ) < 9
     mode: Level
     forEach: vehicleStop
-    designate(key: $each, kind: Point, register: "route", pointX: vehicleStop3X[$each], pointY: 0, pointZ: vehicleStop3Z[$each])
+    designate(
+      key: $each,
+      kind: Point,
+      register: "route",
+      pointX: vehicleStop3X[$each],
+      pointY: 0,
+      pointZ: vehicleStop3Z[$each]
+    )
     vehicleStop[$each] = 3
   }
   rule "vehicle-next-0" {
-    when vehicleStop[$each] == 3 and producer(each, possessed) == 0 and ((bodyPosition(each, x) - vehicleStop3X[$each]) * (bodyPosition(each, x) - vehicleStop3X[$each]) + (bodyPosition(each, z) - vehicleStop3Z[$each]) * (bodyPosition(each, z) - vehicleStop3Z[$each])) < 9
+    when vehicleStop[$each] == 3 and producer(each, possessed) == 0 and (
+        (bodyPosition(each, x) - vehicleStop3X[$each]) * (bodyPosition(each, x) - vehicleStop3X[$each]) +
+        (bodyPosition(each, z) - vehicleStop3Z[$each]) * (bodyPosition(each, z) - vehicleStop3Z[$each])
+      ) < 9
     mode: Level
     forEach: vehicleStop
-    designate(key: $each, kind: Point, register: "route", pointX: vehicleStop0X[$each], pointY: 0, pointZ: vehicleStop0Z[$each])
+    designate(
+      key: $each,
+      kind: Point,
+      register: "route",
+      pointX: vehicleStop0X[$each],
+      pointY: 0,
+      pointZ: vehicleStop0Z[$each]
+    )
     vehicleStop[$each] = 0
   }
 }
@@ -312,9 +390,10 @@ template vehicleCrossings(vehicles, crossings) {
       vehicleHeld[$each] = i + 1
     }
     rule $"vehicle-crossing-clear-{crossing.region}" {
-      when (vehicleHeld[$each] == i + 1 and (region(crossing.region) == 0 or
-        (bodyPosition(each, x) > crossing.cx0 and bodyPosition(each, x) < crossing.cx1 and
-        bodyPosition(each, z) > crossing.cz0 and bodyPosition(each, z) < crossing.cz1)))
+      when vehicleHeld[$each] == (i + 1) and (region(crossing.region) == 0 or (bodyPosition(each, x) > crossing.cx0 and
+            bodyPosition(each, x) < crossing.cx1 and
+            bodyPosition(each, z) > crossing.cz0 and
+            bodyPosition(each, z) < crossing.cz1))
       mode: Level
       forEach: $"vehicleGroup-{crossing.group}"
       releaseProducer(key: $each)

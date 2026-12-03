@@ -105,7 +105,10 @@ function seatPast(channelName, sign) = seatPastOf(1, channelName, sign)
 // Whoever holds the chair on side `chairSide` of `boardName` (0 -Z, 1 +X, 2 +Z, 3 -X), a local seat or a seat playing
 // from another machine alike, holds `channelName` past half way in the direction `sign` names. A chair standing empty
 // holds nothing.
-function chairPast(boardName, chairSide, channelName, sign) = pastHalf(channel(chair, boardName, chairSide, channelName), sign)
+function chairPast(boardName, chairSide, channelName, sign) = pastHalf(
+  channel(chair, boardName, chairSide, channelName),
+  sign
+)
 // Whether anyone holds the chair on side `chairSide` of `boardName`, 1 or 0.
 function chairHeld(boardName, chairSide) = board(engaged, boardName, chair, boardName, chairSide)
 // The cell of `boardName` the holder of its chair on side `chairSide` points at, or -1.
@@ -169,7 +172,12 @@ function seatStepCell(boardName, fromCell, gridColumns, gridRows, aheadStep, rig
   rightStep
 )
 
-function tabletopEngagement(radius = 2.5, pitch = 60, margin = 0.1, surface = 0, seats = [{ yawDegrees: 180 }, { yawDegrees: 0 }, { yawDegrees: 90 }, { yawDegrees: 270 }]) = {
+function tabletopEngagement(radius = 2.5, pitch = 60, margin = 0.1, surface = 0, seats = [
+  { yawDegrees: 180 }
+  { yawDegrees: 0 }
+  { yawDegrees: 90 }
+  { yawDegrees: 270 }
+]) = {
   interaction: standardRouteInteraction(tiePriority: 1)
   distance: groundRouteDistance
   radius: radius

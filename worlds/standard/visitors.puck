@@ -27,6 +27,12 @@ function visitorAdmissionRow(domain = "*", driveBudget = 8, observeBudget = 64, 
 
 template visitorAdmission(domain = "*", driveBudget = 8, observeBudget = 64, disclosure = Presentation, controls = []) {
   admission [
-    visitorAdmissionRow(domain: domain, driveBudget: driveBudget, observeBudget: observeBudget, disclosure: disclosure, controls: controls)
+    visitorAdmissionRow(
+      domain: domain,
+      driveBudget: driveBudget,
+      observeBudget: observeBudget,
+      disclosure: disclosure,
+      controls: controls
+    )
   ]
 }

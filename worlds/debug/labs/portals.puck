@@ -32,7 +32,12 @@ labText()
 // that does not exist, so choosing it shows the fallback: the portal cannot reach it, and stands a mirror instead, for
 // its glass and its crossing alike. The panel lists it, then MIRROR.
 let labLibrary = [
-  portalEntry(destination: "nowhere", document: "nowhere", title: "NOWHERE", note: "A world that does not exist: the portal cannot reach it and falls back to the mirror.")
+  portalEntry(
+    destination: "nowhere",
+    document: "nowhere",
+    title: "NOWHERE",
+    note: "A world that does not exist: the portal cannot reach it and falls back to the mirror."
+  )
 ]
 
 // The one portal: freestanding at the floor's middle, its glass facing +z, its panel at its right.

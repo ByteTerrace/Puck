@@ -299,13 +299,33 @@ rule "chance-fractions-compute" {
 // it, so the rows step a cell apart and a line of up to 30 characters fits the panel's width.
 let chanceRows = [
   { id: "title", style: Primary, text: "Table odds and spread" }
-  { id: "odds-3d6", style: Accent, text: "3d6 >= 14: {state.frac3d6.num} in {state.frac3d6.den} ({state.frac3d6.against} to {state.frac3d6.num})" }
+  {
+    id: "odds-3d6"
+    style: Accent
+    text: "3d6 >= 14: {state.frac3d6.num} in {state.frac3d6.den} ({state.frac3d6.against} to {state.frac3d6.num})"
+  }
   { id: "exact-3d6", style: Dim, text: "  exact {state.frac3d6.exactNum}/{state.frac3d6.exactDen}" }
-  { id: "odds-deck20", style: Accent, text: "Pair = 20: {state.fracDeck20.num} in {state.fracDeck20.den} ({state.fracDeck20.against} to {state.fracDeck20.num})" }
-  { id: "exact-deck20", style: Dim, text: "  2 of 52 cards, exact {state.fracDeck20.reducedNum}/{state.fracDeck20.reducedDen}" }
-  { id: "odds-bag17", style: Positive, text: "Bag pair >= 17: {state.fracBag17.num} in {state.fracBag17.den} ({state.fracBag17.against} to {state.fracBag17.num})" }
+  {
+    id: "odds-deck20"
+    style: Accent
+    text: "Pair = 20: {state.fracDeck20.num} in {state.fracDeck20.den} ({state.fracDeck20.against} to {state.fracDeck20.num})"
+  }
+  {
+    id: "exact-deck20"
+    style: Dim
+    text: "  2 of 52 cards, exact {state.fracDeck20.reducedNum}/{state.fracDeck20.reducedDen}"
+  }
+  {
+    id: "odds-bag17"
+    style: Positive
+    text: "Bag pair >= 17: {state.fracBag17.num} in {state.fracBag17.den} ({state.fracBag17.against} to {state.fracBag17.num})"
+  }
   { id: "loot-title", style: Dim, text: "10% loot, longest dry run:" }
-  { id: "loot-dry", style: Dim, text: "plain {state.lootUniform.maxDry}  R1 {state.lootLd.maxDry}  strat {state.lootStrat.maxDry}" }
+  {
+    id: "loot-dry"
+    style: Dim
+    text: "plain {state.lootUniform.maxDry}  R1 {state.lootLd.maxDry}  strat {state.lootStrat.maxDry}"
+  }
 ]
 let chanceRowHeight = 0.075
 let chanceRowStep = (chanceRowHeight * 1.5)
