@@ -36,7 +36,7 @@ rule "rules-list-fold" {
 
 test "the rule folds 257 initialized cells" {
   when {
-    seat1: world.state.cell.set foldRequest 1
+    seat1: world.state.cell.set foldRequest $value 1
     ticks 3
   }
   expect {
@@ -51,7 +51,7 @@ test "the rule folds 257 initialized cells" {
 test "each fold reads a changed cell at the end" {
   when {
     seat1: world.state.cell.set foldInput 256 -256
-    seat1: world.state.cell.set foldRequest 1
+    seat1: world.state.cell.set foldRequest $value 1
     ticks 3
   }
   expect {
