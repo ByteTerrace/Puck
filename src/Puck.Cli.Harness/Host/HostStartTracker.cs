@@ -223,6 +223,18 @@ public sealed class HostStartTracker {
     // What an observed start or hold still has to grow, in private bytes and in private working set: toward the greater of
     // its kind's expected peak and its own observed peak, tapering to nothing over a plateau without material growth, and
     // nothing at all once it is idle.
+    // What a ready World's open bakes still reserve: their share of a whole cold bake (BakeReservations) priced at its cold
+    // profile's expected peak, a per-group price no stored figure gives before a bake plans its lattices. A share never
+    // reserves past that peak above what the World holds now. The reservation stands from the start line to the done line,
+    // whether or not the World has grown yet.
+    private (double Commit, double Resident) Baking(HostRunningStart start, double? installedRamGb) {
+        if (!(start.BakeShare > 0)) { return (0, 0); }
+
+        var cold = Expected(installedRamGb: installedRamGb, kind: start.Profile.Cold);
+        var share = Math.Min(val1: 1, val2: start.BakeShare);
+
+        return (Math.Min(val1: (share * cold.PrivateGb), val2: Math.Max(val1: 0, val2: (cold.PrivateGb - start.PrivateGb))), Math.Min(val1: (share * cold.ResidentGb), val2: Math.Max(val1: 0, val2: (cold.ResidentGb - start.ResidentGb))));
+    }
     private static (double Commit, double Resident) Left(Observation seen, HostPeaks expected, double privateGb, double residentGb, bool idle, TimeProvider clock) {
         var remaining = (idle ? 0 : Math.Max(0, (1 - (clock.GetElapsedTime(seen.GrewAt).TotalSeconds / Plateau.TotalSeconds))));
 
@@ -354,7 +366,7 @@ public sealed class HostStartTracker {
     public HostStartDemand Judge(HostSample reading, HostStartProfile kind, HostLoadThresholds thresholds, TimeProvider clock, bool reserve, bool owned = false) {
         lock (m_gate) {
             var live = (reading.Starts ?? []);
-            HostStartProfile[] asked = [kind, .. live.Select(static start => start.Profile), .. (reading.Holds ?? []).Select(static hold => hold.Profile)];
+            HostStartProfile[] asked = [kind, .. live.Select(static start => start.Profile), .. live.Where(static start => (start.BakeShare > 0)).Select(static start => start.Profile.Cold), .. (reading.Holds ?? []).Select(static hold => hold.Profile)];
 
             Measurements(asked);
             var liveIds = new HashSet<(int Id, long StartTicks)>(collection: live.Select(selector: static start => (start.Id, start.StartTicks)));
@@ -434,7 +446,7 @@ public sealed class HostStartTracker {
             var startsLeft = new Dictionary<int, (double Commit, double Resident)>();
 
             foreach (var start in live) {
-                startsLeft[start.Id] = (start.Ready ? (0, 0) : Left(clock: clock, expected: Expected(installedRamGb: thresholds.InstalledRamGb, kind: start.Profile), idle: idleStarts.Contains(item: (start.Id, start.StartTicks)), privateGb: start.PrivateGb, residentGb: start.ResidentGb, seen: m_seen[(start.Id, start.StartTicks)]));
+                startsLeft[start.Id] = (start.Ready ? Baking(start: start, installedRamGb: thresholds.InstalledRamGb) : Left(clock: clock, expected: Expected(installedRamGb: thresholds.InstalledRamGb, kind: start.Profile), idle: idleStarts.Contains(item: (start.Id, start.StartTicks)), privateGb: start.PrivateGb, residentGb: start.ResidentGb, seen: m_seen[(start.Id, start.StartTicks)]));
             }
             // A hold another process admitted covers its holder's whole process tree from the grant on, before any start in it
             // appears: the tree still has to grow toward the hold's expected peak, or the tracked starts inside it still have
