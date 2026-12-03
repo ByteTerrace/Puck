@@ -79,8 +79,13 @@ template gameStationSet(stations, holodeck = true, autoplay = null) {
 
   prototypes {
     for (station, index) in stations {
-      let surface = (station with { at: [0, 0, 0], yaw: 0 })
-      gameStationPrototype(station: surface, index: index, catalog: gameStationCatalog, boardPanels: chessStationPanels(surface, index))
+      let surface = (station with { at [0, 0, 0], yaw: 0 })
+      gameStationPrototype(
+        station: surface,
+        index: index,
+        catalog: gameStationCatalog,
+        boardPanels: chessStationPanels(surface, index)
+      )
     }
     chessStationPrototypes()
     patienceStationPrototypes()
@@ -91,7 +96,11 @@ template gameStationSet(stations, holodeck = true, autoplay = null) {
     patienceSlotsGraph()
     world {
       gameStationState(stations: stations, catalog: gameStationCatalog)
-      chessGameState(keys: map(stations, station => chessStationKeys(station)), settleTicks: chessGameSettleTicks, placed: true)
+      chessGameState(
+        keys: map(stations, station => chessStationKeys(station)),
+        settleTicks: chessGameSettleTicks,
+        placed: true
+      )
       chessStationState(stations: stations, autoplay: autoplay)
       chessStationDisplayState(stations: stations)
       patienceDisplayState(stations: stations, holodeck: holodeck)

@@ -43,7 +43,11 @@ let galleryPlaces = concat(
       at [(galleryWidth / 2), 9.2, ((wingSouth + galleryDepth) / 2)]
       half [(galleryWidth / 2), 9.7, ((galleryDepth - wingSouth) / 2)]
     }
-    { id: "hall-entrance", at [galleryWestOut, 1.5, naveMid], half [2.5, 2, (((entranceNorth - entranceSouth) / 2) + 0.5)] }
+    {
+      id: "hall-entrance"
+      at [galleryWestOut, 1.5, naveMid]
+      half [2.5, 2, (((entranceNorth - entranceSouth) / 2) + 0.5)]
+    }
     storeyPlace("lobby", 0, galleryWestIn, naveWest, entranceSouth, entranceNorth)
     // Level 0: the nave between its arcades, the north aisle behind the north one, the west hall under the bridge
     // (the map of the lobby's old furniture: the desktop, the press, the painting into Wonderland), and the painting
@@ -78,8 +82,16 @@ let galleryPlaces = concat(
     for car in galleryLifts {
       {
         id: ((car.key == 0) ? "lift" : $"lift-{car.id}")
-        at: [((liftShaftBox(car).x0 + liftShaftBox(car).x1) / 2), 9.2, ((liftShaftBox(car).z0 + liftShaftBox(car).z1) / 2)]
-        half: [((liftShaftBox(car).x1 - liftShaftBox(car).x0) / 2), 9.7, ((liftShaftBox(car).z1 - liftShaftBox(car).z0) / 2)]
+        at [
+          ((liftShaftBox(car).x0 + liftShaftBox(car).x1) / 2)
+          9.2,
+          ((liftShaftBox(car).z0 + liftShaftBox(car).z1) / 2)
+        ]
+        half [
+          ((liftShaftBox(car).x1 - liftShaftBox(car).x0) / 2)
+          9.7,
+          ((liftShaftBox(car).z1 - liftShaftBox(car).z0) / 2)
+        ]
       }
     }
     // On the rope net panel's aisle side (layout.puck's toyLatticeNetBay), from a metre over level 1's floor up and within
@@ -96,14 +108,22 @@ let galleryPlaces = concat(
     // once it has climbed the hall's whole height.
     {
       id: "climbing-wall"
-      at [(((climbWallFace - climbWallPad.depth) + galleryEast) / 2), ((galleryFloor[0] + climbWallTop) / 2), climbWallZ]
+      at [
+        (((climbWallFace - climbWallPad.depth) + galleryEast) / 2),
+        ((galleryFloor[0] + climbWallTop) / 2)
+        climbWallZ
+      ]
       half [
         ((galleryEast - (climbWallFace - climbWallPad.depth)) / 2),
         (((climbWallTop - galleryFloor[0]) / 2) + 0.5),
         (climbWallPad.width / 2)
       ]
     }
-    { id: "climbing-wall-top", at [(climbWallFace - 0.6), (climbWallTop - 1.5), climbWallZ], half [0.6, 1.5, climbWallFrameHalf] }
+    {
+      id: "climbing-wall-top"
+      at [(climbWallFace - 0.6), (climbWallTop - 1.5), climbWallZ]
+      half [0.6, 1.5, climbWallFrameHalf]
+    }
   ],
   // The building's inside and each gallery level whole (gallery/regions.puck), and the north lift's landing before its
   // door on each level.
@@ -187,7 +207,11 @@ spawnPoints [
   { id: "seam-valley", position: galleryWorld((galleryWestOut - 32), 0.05, naveMid), yawDegrees: 270 }
   // On level 1's north aisle, 1.5 m behind the rope net panel (gallery/shell.puck, layout.puck's toyLatticeNetBay) and
   // facing it across the nave: walking forward takes the net and climbs it. Posed here, she keeps whatever size she was.
-  { id: "rope-net", position: galleryWorld(bayX(toyLatticeNetBay), galleryFloor[1], ((naveNorth + balconyInset) + 1.5)), yawDegrees: 0 }
+  {
+    id: "rope-net"
+    position: galleryWorld(bayX(toyLatticeNetBay), galleryFloor[1], ((naveNorth + balconyInset) + 1.5))
+    yawDegrees: 0
+  }
 ]
 
 commands [

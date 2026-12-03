@@ -38,26 +38,63 @@ function navStair(name, x0, x1, z0, z1, y, probeUp, probeDown) = walkable(
   (floor(((galleryWorld(0, 0, z1)[2] - navSnap(galleryWorld(0, 0, z0)[2])) / navStairCell)) + 1),
   probeUp,
   probeDown,
-  ((floor(((galleryWorld(x1, 0, 0)[0] - navSnap(galleryWorld(x0, 0, 0)[0])) / navStairCell)) + 1) * (floor(((galleryWorld(0, 0, z1)[2] - navSnap(galleryWorld(0, 0, z0)[2])) / navStairCell)) + 1))
+  ((floor(((galleryWorld(x1, 0, 0)[0] - navSnap(galleryWorld(x0, 0, 0)[0])) / navStairCell)) + 1) *
+    (floor(((galleryWorld(0, 0, z1)[2] - navSnap(galleryWorld(0, 0, z0)[2])) / navStairCell)) + 1))
 )
 // A stair's two halves in the plan: the one its piece's +X side turns to and the one its -X side does (the yaw turns
 // the piece a half round or not at all), each reaching a cell past the centre line, and its depth reaching half a metre
 // past its front onto the floor it arrives at.
-function navHalfX0(stair, positive) = (((stair.yaw == 180) == (positive == 1)) ? (stairCentreX(stair) - navStairCell) : stair.well.x0)
-function navHalfX1(stair, positive) = (((stair.yaw == 180) == (positive == 1)) ? stair.well.x1 : (stairCentreX(stair) + navStairCell))
+function navHalfX0(stair, positive) = (((stair.yaw == 180) == (positive == 1)) ? (stairCentreX(stair) - navStairCell) :
+  stair.well.x0)
+function navHalfX1(stair, positive) = (((stair.yaw == 180) == (positive == 1)) ? stair.well.x1 : (stairCentreX(stair) +
+  navStairCell))
 function navZ0(stair) = ((stair.yaw == 180) ? stair.well.z0 : (stair.well.z0 - 0.5))
 function navZ1(stair) = ((stair.yaw == 180) ? (stair.well.z1 + 0.5) : stair.well.z1)
 // A switchback's first flight climbs its piece's +X half and its second the -X half; a spiral (turning from its front
 // toward its -X side first) climbs its -X half first and its +X half second.
-function navStairDomains(stair, level) = (
-  (stair.form == "switchback") ? [
-    navStair($"hall-stairs-{stair.id}-a-{level}", navHalfX0(stair, 1), navHalfX1(stair, 1), navZ0(stair), navZ1(stair), (galleryFloor[level] + 2.2), 2.25, 2.6)
-    navStair($"hall-stairs-{stair.id}-b-{level}", navHalfX0(stair, 0), navHalfX1(stair, 0), navZ0(stair), navZ1(stair), galleryFloor[(level + 1)], 0.4, 2.5)
-  ] : [
-    navStair($"hall-stairs-{stair.id}-a-{level}", navHalfX0(stair, 0), navHalfX1(stair, 0), navZ0(stair), navZ1(stair), (galleryFloor[level] + 2.6), 0.4, 3.1)
-    navStair($"hall-stairs-{stair.id}-b-{level}", navHalfX0(stair, 1), navHalfX1(stair, 1), navZ0(stair), navZ1(stair), galleryFloor[(level + 1)], 0.5, 2.9)
-  ]
-)
+function navStairDomains(stair, level) = ((stair.form == "switchback") ? [
+  navStair(
+    $"hall-stairs-{stair.id}-a-{level}",
+    navHalfX0(stair, 1),
+    navHalfX1(stair, 1),
+    navZ0(stair),
+    navZ1(stair),
+    (galleryFloor[level] + 2.2),
+    2.25,
+    2.6
+  )
+  navStair(
+    $"hall-stairs-{stair.id}-b-{level}",
+    navHalfX0(stair, 0),
+    navHalfX1(stair, 0),
+    navZ0(stair),
+    navZ1(stair),
+    galleryFloor[(level + 1)],
+    0.4,
+    2.5
+  )
+] : [
+  navStair(
+    $"hall-stairs-{stair.id}-a-{level}",
+    navHalfX0(stair, 0),
+    navHalfX1(stair, 0),
+    navZ0(stair),
+    navZ1(stair),
+    (galleryFloor[level] + 2.6),
+    0.4,
+    3.1
+  )
+  navStair(
+    $"hall-stairs-{stair.id}-b-{level}",
+    navHalfX0(stair, 1),
+    navHalfX1(stair, 1),
+    navZ0(stair),
+    navZ1(stair),
+    galleryFloor[(level + 1)],
+    0.5,
+    2.9
+  )
+])
 
 navigation {
   domains: concat(

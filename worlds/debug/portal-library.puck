@@ -45,7 +45,12 @@ function galleryPortalsIn(frame) = map(galleryPortalBays, place => portalOf(
   parent: "gallery",
   look: galleryPortalLook,
   library: galleryPortalLibrary,
-  route: first(galleryPortalWiring, wired => (wired.portal == $"portal-{place.side}-{place.bay}"), wired => wired.route, null)
+  route: first(
+    galleryPortalWiring,
+    wired => (wired.portal == $"portal-{place.side}-{place.bay}"),
+    wired => wired.route,
+    null
+  )
 ))
 // The gallery's panel set: level 3's portal panels (panel.puck's `panelSet`).
 function galleryPanelsIn(frame) = panelSet(portalPanels(galleryPortalsIn(frame)))

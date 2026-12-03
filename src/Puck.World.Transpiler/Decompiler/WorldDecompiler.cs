@@ -1053,7 +1053,8 @@ public static partial class WorldDecompiler {
                     name,
                     addonObj,
                     indentLevel: 0,
-                    excludedKeys: ["name"]
+                    excludedKeys: ["name"],
+                    holder: typeof(WorldAddonRow)
                 );
                 sb.AppendLine();
             }
@@ -1364,16 +1365,15 @@ public static partial class WorldDecompiler {
             );
             var sb = new StringBuilder();
 
+            var printed = arr.Select(selector: item => FormatValue(context: context, indentLevel: (indentLevel + 1), node: item)).ToArray();
+
             sb.AppendLine(value: "[");
-            foreach (var item in arr) {
-                sb.AppendLine(
-                    CultureInfo.InvariantCulture,
-                    $"{itemIndent}{FormatValue(
-                        context: context,
-                        indentLevel: (indentLevel + 1),
-                        node: item
-                    )}"
-                );
+            for (var index = 0; (index < printed.Length); index++) {
+                // An element opening with `-` or `(` would continue the line above as an operand, so the one before
+                // it ends with a comma, as PuckPrinter writes such a list.
+                var separator = (((index + 1) < printed.Length) && (printed[(index + 1)] is ['-' or '(', ..]));
+
+                sb.Append(value: itemIndent).Append(value: printed[index]).AppendLine(value: (separator ? "," : ""));
             }
             sb.Append(
                 CultureInfo.InvariantCulture,
@@ -1502,6 +1502,9 @@ public static partial class WorldDecompiler {
         }
         if ((node is JsonObject reference) && (form == WorldArgumentForm.Name) && (reference["field"] is not null)) {
             return StateChannelRefJsonConverter.FromNode(node: reference).Spelling;
+        }
+        if ((node is JsonObject channel) && (form == WorldArgumentForm.Name) && (channel["channel"] is not null)) {
+            return DocumentLowering.BareSpelling(form: DocumentValueForm.Name, written: StateChannelRefJsonConverter.FromNode(node: channel).Spelling);
         }
         if ((node is JsonArray array) && (form is WorldArgumentForm.Name or WorldArgumentForm.Choice or WorldArgumentForm.Key or WorldArgumentForm.Expression) && array.All(predicate: static item => (item is JsonValue))) {
             return $"[{string.Join(

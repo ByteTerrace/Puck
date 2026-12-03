@@ -52,7 +52,7 @@ template galleryRoot(frame, floors) {
       admits: Session
       disclosure: Replica
       domain: "*"
-      grants [ { budget: 64, capability: Observe, subject: "all" } ]
+      grants [{ budget: 64, capability: Observe, subject: "all" }]
       mode: FederatedAuthority
     }
   ]

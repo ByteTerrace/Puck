@@ -82,4 +82,7 @@ let climbHoldPrototypes = distinct(map(climbHolds, h => { family: h.family, kind
 // The holds and the volumes a face `height` tall carries of the hall's: each hold that stands 0.3 m or more under its
 // top, and each volume whose apex does.
 function climbHoldsTo(height) = filter(climbHolds, h => ((h.at[1] + 0.3) <= height))
-function climbVolumesTo(height) = filter(climbVolumes, volume => (((volume.at[1] + (0.38 * volume.size)) + 0.3) <= height))
+function climbVolumesTo(height) = filter(
+  climbVolumes,
+  volume => (((volume.at[1] + (0.38 * volume.size)) + 0.3) <= height)
+)

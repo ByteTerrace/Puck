@@ -79,6 +79,80 @@ internal static class ShippedWorldDocuments {
             visited: new HashSet<string>(comparer: StringComparer.OrdinalIgnoreCase)
         );
     }
+    /// <summary>Determines whether the file at <paramref name="path"/> is one automated verification proves: a file
+    /// outside the debug world's package (<c>worlds/debug</c>), or one a proving root composes or imports, directly or
+    /// through what it reaches (AGENTS.md, "Puck's purpose"). The proving roots are the gallery roots
+    /// (<c>gallery-root.puck</c> and its variants), every lab under <c>worlds/debug/labs</c>, and each test world whose
+    /// basis chain reaches one of those. The rest of the debug package is the quarantined debug world being retired: a
+    /// law that judges a source as committed text (its format, its projection) judges only proven files.</summary>
+    /// <param name="path">The file path to inspect.</param>
+    /// <returns><see langword="true"/> when the file is proven.</returns>
+    public static bool IsProven(string path) {
+        ArgumentException.ThrowIfNullOrWhiteSpace(argument: path);
+
+        var full = Path.GetFullPath(path: path);
+
+        if ((RepositoryPaths.FindRootAbove(start: (Path.GetDirectoryName(path: full) ?? full)) is not { } root)) {
+            return true;
+        }
+
+        var package = Path.GetFullPath(path: Path.Combine(path1: root, path2: "worlds/debug"));
+
+        return (!full.StartsWith(comparisonType: StringComparison.OrdinalIgnoreCase, value: (package + Path.DirectorySeparatorChar)) ||
+            ProvenFiles.GetOrAdd(key: package, valueFactory: static directory => new Lazy<IReadOnlySet<string>>(valueFactory: () => Proven(package: directory))).Value.Contains(item: full));
+    }
+
+    // The gallery roots, by file name in the debug package; the labs are every source under its `labs` directory.
+    private static readonly string[] GalleryRoots = ["gallery-root.puck", "gallery-shell.puck", "gallery-half.puck", "gallery-double.puck"];
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<IReadOnlySet<string>>> ProvenFiles = new(comparer: StringComparer.OrdinalIgnoreCase);
+
+    // Every file the proving roots of `package` reach through a basis or an import, the roots included.
+    private static IReadOnlySet<string> Proven(string package) {
+        var indices = new Dictionary<string, WorldDirectoryClaims>(comparer: StringComparer.OrdinalIgnoreCase);
+        var sources = Directory.EnumerateFiles(path: package, searchOption: SearchOption.AllDirectories, searchPattern: "*")
+            .Where(predicate: WorldDocumentName.IsSourceFile)
+            .Select(selector: Path.GetFullPath)
+            .ToArray();
+        var labs = (Path.Combine(path1: package, path2: "labs") + Path.DirectorySeparatorChar);
+        var roots = new HashSet<string>(
+            collection: sources.Where(predicate: source => (GalleryRoots.Contains(value: Path.GetFileName(path: source), comparer: StringComparer.OrdinalIgnoreCase) ||
+                source.StartsWith(comparisonType: StringComparison.OrdinalIgnoreCase, value: labs))),
+            comparer: StringComparer.OrdinalIgnoreCase
+        );
+
+        // A test world based on a root, at any depth of its basis chain, is proven with it.
+        foreach (var source in sources) {
+            var chain = new HashSet<string>(comparer: StringComparer.OrdinalIgnoreCase);
+
+            for (var current = source; (current is not null) && chain.Add(item: current);) {
+                if (roots.Contains(item: current)) {
+                    roots.UnionWith(other: chain);
+                    break;
+                }
+
+                current = ((References(path: current).Basis is { } basis) ? TryResolveImportedPath(indices: indices, reference: basis, referrer: current) : null);
+            }
+        }
+
+        var proven = new HashSet<string>(comparer: StringComparer.OrdinalIgnoreCase);
+        var queue = new Queue<string>(collection: roots);
+
+        while (queue.TryDequeue(result: out var current)) {
+            if (!proven.Add(item: current)) {
+                continue;
+            }
+
+            var (basis, imports) = References(path: current);
+
+            foreach (var reference in ((basis is null) ? imports : imports.Prepend(element: basis))) {
+                if (TryResolveImportedPath(indices: indices, reference: reference, referrer: current) is { } target) {
+                    queue.Enqueue(item: target);
+                }
+            }
+        }
+
+        return proven;
+    }
     /// <summary>Walks syntactic <c>import</c> declarations starting from the documents under
     /// <paramref name="directory"/> that <see cref="Files"/> leaves out (<see cref="ReachesQuarantined"/>), and
     /// recursively through imported fragments, without compiling any quarantined file, returning the resolved full file

@@ -59,7 +59,8 @@ public class OperandTreeLawTests {
         var effect = Compile(source: (Prefix + "rule r { setState(state: scores[2], key: amount, expression: amount) }"))["rules"]![0]!["effects"]![0]!;
 
         Assert.Equal("scores2", effect["state"]!.GetValue<string>());
-        Assert.Equal("amount", effect["key"]!.GetValue<string>());
+        // A key member reads the let in scope, as a bracket does.
+        Assert.Equal("3", effect["key"]!.GetValue<string>());
         var missing = WorldCompileSession.Shared.Compile((Prefix + "rule r { result = scores[1] }"), cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Contains(collection: missing.Diagnostics, filter: diagnostic => (diagnostic.Code == PuckDiagnosticCodes.FamilyIndexOutOfBounds));

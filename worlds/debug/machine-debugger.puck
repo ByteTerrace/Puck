@@ -126,7 +126,10 @@ grants: concat(
     i => { grantee: "addon:machine-debugger", capability: Observe, subject: $"screen:{i}", budget: 8, eventBudget: 1 }
   ),
   map(range(0, 3), i => { grantee: "addon:machine-debugger", capability: Control, subject: $"screen:{i}" }),
-  map(machineDebuggerBodies, i => { grantee: "addon:machine-debugger", capability: Drive, subject: $"body:{i}", budget: 8 }),
+  map(
+    machineDebuggerBodies,
+    i => { grantee: "addon:machine-debugger", capability: Drive, subject: $"body:{i}", budget: 8 }
+  ),
   map(
     ["humble-gaming-brick", "advanced-gaming-brick", "humble-gaming-deck"],
     name => { grantee: "addon:machine-debugger", capability: Control, subject: $"machine:{name}" }

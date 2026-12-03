@@ -119,9 +119,9 @@ public class ConstantFoldLawTests {
     }
 
     [Theory]
-    // A fraction rounds to even in an Int destination before the arithmetic, so 0.5 + 0.5 is 0 + 0 and 2.5 * 2 is 2 * 2.
-    [InlineData("count = 0.5 + 0.5", "0.5 + 0.5", 0L)]
-    [InlineData("count = 2.5 * 2", "2.5 * 2", 4L)]
+    // A Fixed value reaches an Int destination only through toInt, which truncates the folded value toward zero.
+    [InlineData("count = toInt(0.5 + 0.5)", "toInt(0.5 + 0.5)", 1L)]
+    [InlineData("count = toInt(2.5 * 2 - 0.25)", "toInt(2.5 * 2 - 0.25)", 4L)]
     // An Int quotient truncates; a Fixed one keeps its fraction.
     [InlineData("count = limit / 2", "5 / 2", 2L)]
     [InlineData("speed = limit / 2", "5 / 2", ((5L << 16) / 2L))]

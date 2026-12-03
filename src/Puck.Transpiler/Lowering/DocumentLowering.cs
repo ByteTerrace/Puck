@@ -1069,6 +1069,13 @@ public static partial class DocumentLowering {
             if (written.Contains(value: '`')) {
                 return ("$" + Parsing.PuckStrings.Write(value: written.Replace(comparisonType: StringComparison.Ordinal, newValue: "{{", oldValue: "{").Replace(comparisonType: StringComparison.Ordinal, newValue: "}}", oldValue: "}")));
             }
+            // A channel prints as its call, which quotes an argument a bare word cannot carry
+            // (`contacts("display-shapes-screen")`): its colon spelling respelled in place would read the hyphen as
+            // a minus.
+            if ((Puck.State.StateChannelRef.Parse(spelling: written).Call is not null) &&
+                Puck.State.ExpressionSpelling.TryPrintSource(program: new Puck.State.ExpressionProgram(Instructions: [Puck.State.Instruction.Operand(name: written)]), text: out var call)) {
+                return call;
+            }
             if ((Puck.State.StateChannelRef.Parse(spelling: written).Call is not null) || long.TryParse(provider: System.Globalization.CultureInfo.InvariantCulture, result: out _, s: written, style: System.Globalization.NumberStyles.Integer)) {
                 return Puck.State.ExpressionSpelling.ToSourceDialect(text: written);
             }

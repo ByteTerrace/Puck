@@ -91,12 +91,13 @@ internal static partial class ShippedWorlds {
     /// <summary>Returns every <c>*.puck</c> world source under the worlds directory, recursively, as forward-slashed
     /// paths relative to it, in ordinal order. A source is selected by its <c>schema:</c>
     /// (<see cref="Composition.WorldSourceIndex.IsWorldSource"/>), so a cartridge source in a package is not one.</summary>
-    /// <remarks>The debug world, and every test world whose <c>basis</c> is <c>"debug"</c>, are left out: the debug
-    /// world is not validated while the gallery composition is the main test (AGENTS.md, "Puck's purpose"), and a gate that
-    /// compiled one would compile it.</remarks>
+    /// <remarks>Only proven sources are in it (<see cref="Puck.Testing.ShippedWorldDocuments.IsProven"/>): the gallery
+    /// roots, the labs, the test worlds based on them and what they compose, and every package beside the debug one. The
+    /// rest of the debug package is the quarantined debug world (AGENTS.md, "Puck's purpose").</remarks>
     /// <returns>The committed source corpus.</returns>
     public static IEnumerable<string> SourcePaths() => Enumerate(pattern: "*.puck").Where(predicate: static path => (
         Composition.WorldSourceIndex.IsWorldSourceFile(path: PathOf(relativePath: path)) &&
+        Puck.Testing.ShippedWorldDocuments.IsProven(path: PathOf(relativePath: path)) &&
         !Puck.Testing.ShippedWorldDocuments.IsQuarantined(path: PathOf(relativePath: path))
     ));
     /// <summary>Returns the committed source corpus as xUnit theory data.</summary>

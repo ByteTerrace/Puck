@@ -105,7 +105,9 @@ function chessStationKeys(station) = map(range(0, 32), i => $"{station.id}-piece
 function chessStationBodies(station) = map(range(0, 32), i => {
   id: $"{station.id}-piece{i}"
   prototype: chessStationPrototypeOf(initialPieceCodes[i])
-  look: ((absolute(initialPieceCodes[i]) == 1) ? $"{station.id}-piece{i}" : chessStationPrototypeOf(initialPieceCodes[i]))
+  look: ((absolute(initialPieceCodes[i]) == 1) ? $"{station.id}-piece{i}" : chessStationPrototypeOf(
+    initialPieceCodes[i]
+  ))
   at [
     chessStationSquareAt(initialPieceCells[i])[0],
     (gameStationSurface + chessStationSpawn)
@@ -397,7 +399,9 @@ template chessStationPlay(game, settleTicks, autoplay = false) {
 
   // NEW GAME sets every piece back and starts the game afresh.
   rule "chess-station-new" {
-    when search(ply) == 0 and gameStationGame[$member] == game and (gameStationEdgesOf[$member].near & gameStationBits.action) != 0
+    when search(ply) == 0 and gameStationGame[$member] == game and (
+        gameStationEdgesOf[$member].near & gameStationBits.action
+      ) != 0
     mode: Level
     forEach: gameStationOf
     chessFreshOf[$member].request = 1
@@ -409,7 +413,8 @@ template chessStationPlay(game, settleTicks, autoplay = false) {
   // The last legal arrangement, saved whole each time the turn passes and when a game starts: what an arrangement judged
   // illegal is put back to (chess.puck's put-down revert reads `chessPutBeforeOf`, which a set-down also saves).
   rule "chess-station-save" {
-    when search(ply) == 0 and (chessTurn[$member] != chessStationSavedOf[$member].turn or chessGameStarted[$member] != chessStationSavedOf[$member].started)
+    when search(ply) == 0 and (chessTurn[$member] != chessStationSavedOf[$member].turn or
+        chessGameStarted[$member] != chessStationSavedOf[$member].started)
     mode: Level
     forEach: gameStationOf
     transform copyRow(row: chessPutBeforeOf[$member], from: chessPieceCellOf[$member])
@@ -443,7 +448,9 @@ template chessStationPlay(game, settleTicks, autoplay = false) {
       local onBoard = (
         (pointed >= 0) and (x >= 0) and (x < 8 * chessStationSquare) and (z >= 0) and (z < 8 * chessStationSquare)
       )
-      when search(ply) == 0 and gameStationGame[$member] == game and pointed != chessStationPointerOf[$member][chair.name]
+      when (search(ply) == 0 and
+        gameStationGame[$member] == game and
+        pointed != chessStationPointerOf[$member][chair.name])
       mode: Level
       forEach: gameStationOf
       if onBoard {
@@ -460,7 +467,14 @@ template chessStationPlay(game, settleTicks, autoplay = false) {
       when search(ply) == 0 and gameStationGame[$member] == game and (ahead or right)
       mode: Level
       forEach: gameStationOf
-      chessStationCursorOf[$member][chair.name] = seatStepCellOn(chair.side, chessStationCursorOf[$member][chair.name], 8, 8, ahead, right)
+      chessStationCursorOf[$member][chair.name] = seatStepCellOn(
+        chair.side,
+        chessStationCursorOf[$member][chair.name],
+        8,
+        8,
+        ahead,
+        right
+      )
     }
 
     // On its side's turn, a pick lifts a piece of that side off a board at rest, lifts another in its place, puts the
@@ -473,8 +487,15 @@ template chessStationPlay(game, settleTicks, autoplay = false) {
       local cursor = chessStationCursorOf[$member][chair.name]
       local picked = chessStationPickedOf[$member][chair.name]
       local own = (chessBoard[$member][cursor] * (1 - 2 * turn)) > 0
-      local ours = (turn == chair.turn) and (chessAiSide[$member] != turn) and (chessAiOf[$member].pending == 0) and (chessPutDownOf[$member].judging == 0)
-      when search(ply) == 0 and gameStationGame[$member] == game and (gameStationEdgesOf[$member][chair.name] & pick) != 0
+      local ours = (
+        (turn == chair.turn) and
+        (chessAiSide[$member] != turn) and
+        (chessAiOf[$member].pending == 0) and
+        (chessPutDownOf[$member].judging == 0)
+      )
+      when (search(ply) == 0 and
+        gameStationGame[$member] == game and
+        (gameStationEdgesOf[$member][chair.name] & pick) != 0)
       mode: Edge
       forEach: gameStationOf
       if picked < 0 {
@@ -499,10 +520,12 @@ template chessStationPlay(game, settleTicks, autoplay = false) {
     // square no longer holds a piece of the side to move.
     rule $"chess-station-cancel-{chair.name}" {
       local picked = chessStationPickedOf[$member][chair.name]
-      when search(ply) == 0 and picked >= 0 and ((gameStationEdgesOf[$member][chair.name] & gameStationBits.cancel) != 0 or
+      when (search(ply) == 0 and
+        picked >= 0 and
+        ((gameStationEdgesOf[$member][chair.name] & gameStationBits.cancel) != 0 or
           gameStationChairOf[$member][chair.name] == 0 or
           gameStationGame[$member] != game or
-          (chessBoard[$member][picked] * (1 - 2 * chessTurn[$member])) <= 0)
+          (chessBoard[$member][picked] * (1 - 2 * chessTurn[$member])) <= 0))
       mode: Level
       forEach: gameStationOf
       chessStationPickedOf[$member][chair.name] = -1
@@ -526,7 +549,10 @@ template chessStationHolodeck(game) {
   }
 
   rule "chess-station-holodeck" {
-    local want = (chessPieceCellOf[$member][$each] >= 0) and (chessStationLookCodeOf[$member][$each] == chessPieceCodeOf[$member][$each])
+    local want = (
+      (chessPieceCellOf[$member][$each] >= 0) and
+      (chessStationLookCodeOf[$member][$each] == chessPieceCodeOf[$member][$each])
+    )
     when search(ply) == 0 and chessLive[$each] != want
     forEach: chessPieceCodeOf
     mode: Level
@@ -539,7 +565,12 @@ template chessStationHolodeck(game) {
     when search(ply) == 0 and chessStationLookCodeOf[$member][$each] != chessPieceCodeOf[$member][$each]
     mode: Level
     forEach: chessPieceCodeOf
-    setState(state: holodeckLook, key: $each, fromState: chessStationCodeLooks, fromKey: chessPieceCodeOf[$member][$each])
+    setState(
+      state: holodeckLook,
+      key: $each,
+      fromState: chessStationCodeLooks,
+      fromKey: chessPieceCodeOf[$member][$each]
+    )
     chessStationLookCodeOf[$member][$each] = chessPieceCodeOf[$member][$each]
   }
 
@@ -624,17 +655,28 @@ template chessStationGlass(game) {
     local shown = gameStationGame[$member] == game
     local want = (
       (shown == 0) ? chessStationRings.rest :
-      ((chessStationPickedOf[$member].near == cell) or (chessStationPickedOf[$member].far == cell)) ? chessStationRings.picked :
-      ((gameStationChairOf[$member].near != 0) and (chessStationCursorOf[$member].near == cell)) ? chessStationRings.cursor :
+      (
+        (chessStationPickedOf[$member].near == cell) or (chessStationPickedOf[$member].far == cell)
+      ) ? chessStationRings.picked :
+      (
+        (gameStationChairOf[$member].near != 0) and (chessStationCursorOf[$member].near == cell)
+      ) ? chessStationRings.cursor :
       ((gameStationChairOf[$member].far != 0) and (chessStationCursorOf[$member].far == cell)) ? chessStationRings.rival :
-      ((chessVerdict[$member] == 1) and ((chessMoveOf[$member].from == cell) or (chessMoveOf[$member].to == cell))) ? chessStationRings.last :
+      (
+        (chessVerdict[$member] == 1) and ((chessMoveOf[$member].from == cell) or (chessMoveOf[$member].to == cell))
+      ) ? chessStationRings.last :
       chessStationRings.rest
     )
     when search(ply) == 0 and chessStationRingCodeOf[$member][$each] != want
     mode: Level
     forEach: chessStationRingCodeOf
     chessStationRingCodeOf[$member][$each] = want
-    setState(state: chessStationRingInkOf[$member], key: $each, fromState: chessStationInks, fromKey: chessStationRingCodeOf[$member][$each])
+    setState(
+      state: chessStationRingInkOf[$member],
+      key: $each,
+      fromState: chessStationInks,
+      fromKey: chessStationRingCodeOf[$member][$each]
+    )
   }
 
   // The status line while chess is shown: whose move it is, a check, the computer at work or a draw.
@@ -652,7 +694,12 @@ template chessStationGlass(game) {
     forEach: gameStationOf
     chessStationShowOf[$member].status = code
     if code >= 0 {
-      setState(state: gameStationStatus, key: $member, fromState: chessStationLines, fromKey: chessStationShowOf[$member].status)
+      setState(
+        state: gameStationStatus,
+        key: $member,
+        fromState: chessStationLines,
+        fromKey: chessStationShowOf[$member].status
+      )
     }
   }
 }

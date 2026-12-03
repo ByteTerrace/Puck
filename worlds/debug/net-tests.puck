@@ -83,7 +83,10 @@ state {
 }
 
 rule "net-shrink" {
-  when netTrial["shrink"] == 1 and bodyState(body, 0, size) > lookWonderSize and bodyPosition(body, 0, x) > 1 and bodyPosition(body, 0, z) < climbFaceZ
+  when (netTrial["shrink"] == 1 and
+    bodyState(body, 0, size) > lookWonderSize and
+    bodyPosition(body, 0, x) > 1 and
+    bodyPosition(body, 0, z) < climbFaceZ)
   mode: Level
   setBodyState(key: 0, state: "size", expression: lookWonderSize)
   netShrunk = 1
@@ -115,8 +118,11 @@ rule "net-climbed" {
   netHanging = net(netPanel, deflection)
 }
 rule "net-dropped" {
-  when (netReached == 2 and fact(body, 0, HoldingUnwalkable) == 0 and fact(body, 0, Grounded) == 1 and
-    bodyPosition(body, 0, y) <= (netFloor + netFloorBand))
+  when netReached == 2 and fact(body, 0, HoldingUnwalkable) == 0 and fact(body, 0, Grounded) == 1 and bodyPosition(
+      body,
+      0,
+      y
+    ) <= (netFloor + netFloorBand)
   mode: Level
   netReached = 3
 }

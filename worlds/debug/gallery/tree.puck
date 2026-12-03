@@ -73,7 +73,13 @@ let treeKnots = [{ at: 0.27, side: -1, size: 0.5 }, { at: 0.8, side: 1, size: 0.
 let treeRootClear = 0.5
 function treeRootTop(angle) = (treeTreadTop(((angle - treeTreadStart) / treeTreadStep)) - treeRootClear)
 let treeRootRows = map(
-  [{ angle: 125, reach: 1.24 }, { angle: 175, reach: 1.43 }, { angle: 222, reach: 1.57 }, { angle: 268, reach: 1.67 }, { angle: 305, reach: 1.48 }],
+  [
+    { angle: 125, reach: 1.24 }
+    { angle: 175, reach: 1.43 }
+    { angle: 222, reach: 1.57 }
+    { angle: 268, reach: 1.67 }
+    { angle: 305, reach: 1.48 }
+  ],
   root => { angle: root.angle, top: treeRootTop(root.angle), reach: (root.reach * treeTrunk.base) }
 )
 let treeRootWidth = (treeTrunk.base * [0.35, 0.12])
@@ -308,7 +314,15 @@ let treeTrunkBark = celPaint(
     ageHeight: 14,
     flareHeight: 2.2,
     youngCurvature: treeTrunkYoung,
-    hollows: braidFlutes(treeRidges.count, treeRidges.foot, treeTrunk.top, treeRidges.out, treeRidges.radius, treeStems.turn, treeRidges.wander)
+    hollows: braidFlutes(
+      treeRidges.count,
+      treeRidges.foot,
+      treeTrunk.top,
+      treeRidges.out,
+      treeRidges.radius,
+      treeStems.turn,
+      treeRidges.wander
+    )
   ),
   treeLight
 )
@@ -360,8 +374,8 @@ template treeLantern(label, at) {
 // level at its crossing height (treeBoughLevel), rising to the clump.
 function treeBoughCurve(into) = treeBoughCurveAt(into, treeBoughLevel(into), vectorUnit((into * [1, 0, 1])))
 function treeBoughCurveAt(into, level, out) = [
-  ((out * treeBoughCross) + [0, level, 0])
-  ((out * ((treeBoughCross + vectorLength((into * [1, 0, 1]))) / 2)) + [0, level, 0])
+  ((out * treeBoughCross) + [0, level, 0]),
+  ((out * ((treeBoughCross + vectorLength((into * [1, 0, 1]))) / 2)) + [0, level, 0]),
   (into - [0, 0.1, 0])
 ]
 // A bough of the canopy from inside the trunk out to the clump at `into` (tree frame): level across the walkway's annulus
@@ -851,7 +865,12 @@ template galleryTree(frame) {
             if treeRingBough(ring, m) {
               treeBoughInto(label: $"{ring.name}-limb-{k}", into: treeRingAt(ring, k), radius: ring.limb)
             } else {
-              treeTwigInto(label: $"{ring.name}-twig-{k}", from: treeNearest(treeSprigs, treeRingAt(ring, k)), into: treeRingAt(ring, k), size: ring.size)
+              treeTwigInto(
+                label: $"{ring.name}-twig-{k}",
+                from: treeNearest(treeSprigs, treeRingAt(ring, k)),
+                into: treeRingAt(ring, k),
+                size: ring.size
+              )
             }
           }
         }

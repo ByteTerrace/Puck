@@ -67,6 +67,8 @@ internal static class ConstructCorpus {
         ["transform/mean"] = Transform(call: "mean(from: bag, into: deck)"),
         ["transform/nearest"] = Transform(call: "nearest(from: bag, query: deck, into: hp, k: 3)"),
         ["transform/remember"] = Transform(call: "remember(into: deck, key: a, from: bag, unlessWithin: \"hp\")"),
+        ["transform/copyRow"] = Transform(call: "copyRow(row: bag, from: deck)"),
+        ["transform/solveFinite"] = Transform(call: "solveFinite(budget: 40, variables: [{ into: hp, domain: 7 }, { into: flag, domain: 7 }], relations: [{ left: 0, right: 1, allowed: [6, 5, 3] }])"),
 
         // A slot row infers its domain, so the only document that carries the discriminator is one that authors it.
         ["domain/slot"] = Document(body: "state {\n    world {\n        row {\n            name: \"hp\"\n            kind: Int\n            domain: slot()\n        }\n    }\n}"),
@@ -74,6 +76,8 @@ internal static class ConstructCorpus {
         ["domain/keysOf"] = Document(body: "state {\n    world {\n        table deck {\n            a = 1\n        }\n        pile stock of deck {\n            a\n        }\n    }\n}"),
         ["domain/cellsOf"] = Document(body: "state {\n    world {\n        grid board dimensions(width: 2, depth: 2)\n    }\n}"),
         ["domain/ring"] = Document(body: "state {\n    world {\n        row {\n            name: \"hist\"\n            kind: Int\n            domain: ring(capacity: 8)\n        }\n    }\n}"),
+        ["domain/window"] = Document(body: "state {\n    world {\n        row {\n            name: \"recent\"\n            kind: Int\n            domain: window(capacity: 8, monoid: Sum)\n        }\n    }\n}"),
+        ["domain/tally"] = Document(body: "state {\n    world {\n        row {\n            name: \"seen\"\n            kind: Int\n            domain: tally(capacity: 8)\n        }\n    }\n}"),
 
         ["topology/grid"] = Document(body: "state {\n    world {\n        grid board dimensions(width: 2, depth: 2)\n    }\n}"),
         ["topology/ring"] = Topology(call: "ring(name: \"wheel\", origin: [0, 0, 0], cellSize: 1, width: 8)"),

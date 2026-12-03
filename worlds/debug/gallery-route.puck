@@ -37,7 +37,11 @@ function walkTo(x, level, z, pace = "walk", within = 0.35) = goTo(
 // east end to the lift's line. The points are in the stall's own frame, `stallClear` metres clear of its counter.
 let stallClear = 1
 let southEastStall = rentalStalls[0]
-let stallBehind = rentalPlan(southEastStall, (0 - (rentalCounterHalfDepth + stallClear)), (0 - (rentalArmLength + stallClear)))
+let stallBehind = rentalPlan(
+  southEastStall,
+  (0 - (rentalCounterHalfDepth + stallClear)),
+  (0 - (rentalArmLength + stallClear))
+)
 let stallBeyond = rentalPlan(southEastStall, (rentalArmLength + stallClear), (0 - (rentalArmLength + stallClear)))
 let roundStall = [
   walkTo(stallBehind[0], toyboxLevel, stallBehind[1], "run")

@@ -1295,7 +1295,7 @@ rule "brick-pick-up" {
 }
 
 rule "brick-put-down" {
-  when engaged(each, 0) == 0 or bodyState(each, suit) != 0 or bodyState(each, size) < 1
+  when engaged(each, 0) == 0 or bodyState(each, suit) or bodyState(each, size) < 1
   mode: Edge
   forEach: pilotHold
   pilotHold[$each] = 0

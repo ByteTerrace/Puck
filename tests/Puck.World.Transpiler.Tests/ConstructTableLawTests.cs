@@ -65,6 +65,7 @@ public class ConstructTableLawTests {
         ["SetCellStatementNode"] = new(Keyword: "=", Verdict: Verdict.Core),
         ["ShuffleStatementNode"] = new(Keyword: "shuffle", Verdict: Verdict.Construct),
         ["StabilizeGroupNode"] = new(Keyword: "stabilize", Verdict: Verdict.Construct),
+        ["StateCellEntryNode"] = new(Keyword: "table", Member: "cells", Verdict: Verdict.Member),
         ["StateGridDeclarationNode"] = new(Keyword: "grid", Verdict: Verdict.Construct),
         ["StatePileDeclarationNode"] = new(Keyword: "pile", Verdict: Verdict.Construct),
         ["StateSlotDeclarationNode"] = new(Keyword: "slot", Verdict: Verdict.Construct),

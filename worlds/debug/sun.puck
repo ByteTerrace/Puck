@@ -212,7 +212,13 @@ state {
       name: "perihelionTime"
       kind: "Fixed"
       value: "0"
-      advance: starWellTime(clock: "day", secondsPerTurn: sharedDaySeconds, passHour: sunPassHour, window: dilationHours, depth: dilationDepth)
+      advance: starWellTime(
+        clock: "day",
+        secondsPerTurn: sharedDaySeconds,
+        passHour: sunPassHour,
+        window: dilationHours,
+        depth: dilationDepth
+      )
     }
     // What this world publishes: its light and its mass, each a share of the whole.
     { name: "sunLight", kind: "Fixed", value: "1", min: "0", max: "1" }

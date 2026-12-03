@@ -7,7 +7,10 @@ import "gallery/layout"
 
 machines: map(
   concat(
-    ["humble-gaming-brick", "advanced-gaming-brick", "humble-gaming-deck", "range-deck-9", "range-deck-24", "range-deck-50"],
+    [
+      "humble-gaming-brick", "advanced-gaming-brick", "humble-gaming-deck", "range-deck-9", "range-deck-24",
+      "range-deck-50"
+    ],
     toyboxMachines,
     rentalMachines
   ),

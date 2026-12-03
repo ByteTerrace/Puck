@@ -23,7 +23,11 @@ let traversalStudioGoals = [
 // A goal on a level's floor in the building's frame (gallery/layout.puck's `galleryWorld`), and one at a point of the
 // south lift's car frame (`liftPoint`, layout.puck's galleryLifts): the bot rides the south lift, key 1, the car whose
 // `liftAt` and `liftCall` cells (gallery/gallery.puck) addons/traversal.wat reads and writes.
-function traversalGoal(x, z, level) = { x: galleryWorld(x, 0, 0)[0], y: galleryFloor[level], z: galleryWorld(0, 0, z)[2] }
+function traversalGoal(x, z, level) = {
+  x: galleryWorld(x, 0, 0)[0]
+  y: galleryFloor[level]
+  z: galleryWorld(0, 0, z)[2]
+}
 let traversalLift = galleryLifts[1]
 function traversalLiftGoal(across, along, level) = traversalGoal(
   liftPoint(traversalLift, [across, 0, along])[0],

@@ -98,34 +98,30 @@ template freecellGame() {
   rule "solitaireFreecell-gather" {
     forEach: solitaireTable
     zones: fcZones
-    when (solitaireTable[$each] == 2 and
-      freecellStage[$each] == 1 and
-      count($zones[freecellGatherStep[$each]]) > 0)
+    when solitaireTable[$each] == 2 and freecellStage[$each] == 1 and count($zones[freecellGatherStep[$each]]) > 0
     draw $zones[freecellGatherStep[$each]] to freecellDeckOf[$each]
   }
 
   rule "solitaireFreecell-gather-advance" {
     forEach: solitaireTable
     zones: fcZones
-    when (solitaireTable[$each] == 2 and
-      freecellStage[$each] == 1 and
-      freecellGatherStep[$each] < 15 and
-      count($zones[freecellGatherStep[$each]]) == 0)
+    when solitaireTable[$each] == 2 and freecellStage[$each] == 1 and freecellGatherStep[$each] < 15 and count(
+        $zones[freecellGatherStep[$each]]
+      ) == 0
     freecellGatherStep[$each] = freecellGatherStep[$each] + 1
   }
 
   rule "solitaireFreecell-gather-reset" {
     forEach: solitaireTable
-    when solitaireTable[$each] == 2 and freecellStage[$each] == 0 and freecellGatherStep[$each] != 0
+    when solitaireTable[$each] == 2 and freecellStage[$each] == 0 and freecellGatherStep[$each]
     freecellGatherStep[$each] = 0
   }
 
   rule "solitaireFreecell-shuffle" {
     forEach: solitaireTable
-    when (solitaireTable[$each] == 2 and
-      freecellStage[$each] == 1 and
-      freecellGatherStep[$each] == 15 and
-      count(freecellDeckOf[$each]) == 52)
+    when solitaireTable[$each] == 2 and freecellStage[$each] == 1 and freecellGatherStep[$each] == 15 and count(
+        freecellDeckOf[$each]
+      ) == 52
     transaction {
       shuffle freecellDeckOf[$each] with solitaireFreecellStream
       freecellStage[$each] = 3
@@ -163,7 +159,7 @@ template freecellGame() {
 
   rule "solitaireFreecell-deal-reset" {
     forEach: solitaireTable
-    when solitaireTable[$each] == 2 and freecellStage[$each] == 0 and freecellDealStep[$each] != 0
+    when solitaireTable[$each] == 2 and freecellStage[$each] == 0 and freecellDealStep[$each]
     freecellDealStep[$each] = 0
   }
 
@@ -214,10 +210,13 @@ template freecellGame() {
           solitaireFreecellPower[freecellEmptyColumns[$each] - (count($zones[freecellTo[$each]]) == 0)]
       ) *
       (count($zones[freecellTo[$each]]) + freecellRunLength[$each] <= 19) *
-      (count($zones[freecellTo[$each]]) == 0 ? 1 : (
-        (solitaireRank[zone($zones[freecellTo[$each]], last)] == solitaireRank[freecellCard[$each]] + 1) *
-        (solitaireSuit[zone($zones[freecellTo[$each]], last)] % 2 != solitaireSuit[freecellCard[$each]] % 2)
-      ))
+      (
+        count($zones[freecellTo[$each]]) == 0 ? 1 :
+        (
+          (solitaireRank[zone($zones[freecellTo[$each]], last)] == solitaireRank[freecellCard[$each]] + 1) *
+          (solitaireSuit[zone($zones[freecellTo[$each]], last)] % 2 != solitaireSuit[freecellCard[$each]] % 2)
+        )
+      )
     )
   }
 
@@ -260,7 +259,12 @@ template freecellGame() {
     zones: fcZones
     when freecellMoveReady[$each] == 1 and freecellRequest[$each] != freecellApplied[$each]
     transaction {
-      transform transfer(from: $zones[freecellFrom[$each]], to: $zones[freecellTo[$each]], selector: Slice, key: freecellCard[$each])
+      transform transfer(
+        from: $zones[freecellFrom[$each]],
+        to: $zones[freecellTo[$each]],
+        selector: Slice,
+        key: freecellCard[$each]
+      )
       freecellMoves[$each] = freecellMoves[$each] + 1
       freecellBusy[$each] = 1
       freecellResult[$each] = 1

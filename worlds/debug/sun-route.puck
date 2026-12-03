@@ -29,8 +29,15 @@ routes [
         timeoutSeconds: 420
         steps [
           { $type: "line", text: $"world.state.cell.set day $value {sunPassHour / 24}" }
-          { $type: "line", text: """world.row.set state day advance {"perSecondNumerator":0,"perSecondDenominator":1}""" }
-          { $type: "pose", point [(launchPad[0] - 3), (launchPadTop + 0.1), (launchPad[1] - 3)], yawDegrees: launchHeading }
+          {
+            $type: "line"
+            text: """world.row.set state day advance {"perSecondNumerator":0,"perSecondDenominator":1}"""
+          }
+          {
+            $type: "pose"
+            point [(launchPad[0] - 3), (launchPadTop + 0.1), (launchPad[1] - 3)]
+            yawDegrees: launchHeading
+          }
           { $type: "rest", seconds: 1 }
           { $type: "press", action: "interact", seconds: 2 }
           // Up through the sky seam into the moon's world.
@@ -40,7 +47,10 @@ routes [
           // At the star, until its heat stands the ship back on Perihelion's pad.
           { $type: "fly", point: starAtPass, pace: "boost", within: 10, world: "sun", until: "place-perihelion" }
           { $type: "rest", seconds: 2 }
-          { $type: "line", text: $"world.row.set state day advance {{\"perSecondNumerator\":1,\"perSecondDenominator\":{sharedDaySeconds}}}" }
+          {
+            $type: "line"
+            text: $"world.row.set state day advance {{\"perSecondNumerator\":1,\"perSecondDenominator\":{sharedDaySeconds}}}"
+          }
         ]
       }
     ]

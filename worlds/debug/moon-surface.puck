@@ -77,11 +77,14 @@ let moonSectors = [
 
 // Whether a crater's lens reaches what a sector collides: on every axis its centre lies no further on the other side
 // than the lens and the lap reach.
-function moonCraterReaches(crater, sign) = (
-  ((sign[0] * moonDirection(crater.latitude, crater.longitude)[0] * moonRadius) > (0 - ((crater.radius * moonRimReach) + moonLap))) and
-  ((sign[1] * moonDirection(crater.latitude, crater.longitude)[1] * moonRadius) > (0 - ((crater.radius * moonRimReach) + moonLap))) and
-  ((sign[2] * moonDirection(crater.latitude, crater.longitude)[2] * moonRadius) > (0 - ((crater.radius * moonRimReach) + moonLap)))
-)
+function moonCraterReaches(crater, sign) = (((sign[0] *
+  moonDirection(crater.latitude, crater.longitude)[0] *
+  moonRadius) >
+  (0 - ((crater.radius * moonRimReach) + moonLap))) and
+  ((sign[1] * moonDirection(crater.latitude, crater.longitude)[1] * moonRadius) >
+    (0 - ((crater.radius * moonRimReach) + moonLap))) and
+  ((sign[2] * moonDirection(crater.latitude, crater.longitude)[2] * moonRadius) >
+    (0 - ((crater.radius * moonRimReach) + moonLap))))
 
 // The pad at the north pole: a round slab `padTop` proud of the sphere, where the arrival frame stands and the relief
 // stays out.
@@ -116,7 +119,13 @@ let moonBands = [
 let moonBreakup = { scale: 0.012, jitter [8, 5, 0], variation: 0.16, seed: 4273 }
 let moonPalette = [
   celPaint(
-    terrainMaterial({ color: "#CFC8BC", roughness: 0.96, specular: 0.02 }, moonBands, moonBreakup, radial: 1, radius: moonRadius),
+    terrainMaterial(
+      { color: "#CFC8BC", roughness: 0.96, specular: 0.02 },
+      moonBands,
+      moonBreakup,
+      radial: 1,
+      radius: moonRadius
+    ),
     moonStyle
   )
   celPaint({ color: "#E9E4D8", roughness: 0.7, specular: 0.08 }, moonStyle)
@@ -182,8 +191,8 @@ template moonSector(sector) {
     blend: Intersection
     material: moonRegolith
     position [(0 - (sector.sign[0] * (moonOctant - (moonLap / 2)))),
-  (sector.sign[1] * (moonOctant - (moonLap / 2))), (0 - (sector.sign[2] * (moonOctant - (moonLap / 2))))
-]
+      (sector.sign[1] * (moonOctant - (moonLap / 2))), (0 - (sector.sign[2] * (moonOctant - (moonLap / 2))))
+    ]
     scale [(moonOctant + (moonLap / 2)), (moonOctant + (moonLap / 2)), (moonOctant + (moonLap / 2))]
   }
   shape Box "octant" {

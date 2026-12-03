@@ -163,7 +163,13 @@ placements {
     origin: meadowOrigin,
     contact: { margin: 0 }
   )
-  sceneryScatter(id: "meadow-rock", prototype: "meadow-rock", rows: meadowRocks, origin: meadowOrigin, contact: { margin: 0 })
+  sceneryScatter(
+    id: "meadow-rock",
+    prototype: "meadow-rock",
+    rows: meadowRocks,
+    origin: meadowOrigin,
+    contact: { margin: 0 }
+  )
   // Grass gathers in a ragged ring at each boulder's foot, sized by the boulder's scale.
   for (rock, r) in meadowRocks {
     sceneryScatter(

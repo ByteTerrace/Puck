@@ -1341,8 +1341,11 @@ public sealed partial class PuckLanguageServer {
                 word: word
             );
 
-            docCard = (PuckHoverInfo.Builtin(word: word)
-                ?? GetDocumentationForWord(enclosing: enclosing, memberPosition: memberPosition, word: word)
+            // A word written as a construct's member (`cartridge { hash: … }`) is that member, never the function
+            // of the same name, which only a call position reads.
+            docCard = ((memberPosition
+                    ? (GetDocumentationForWord(enclosing: enclosing, memberPosition: true, word: word) ?? PuckHoverInfo.Builtin(word: word))
+                    : (PuckHoverInfo.Builtin(word: word) ?? GetDocumentationForWord(enclosing: enclosing, memberPosition: false, word: word)))
                 ?? GetStateHoverCard(parsedDocument: parsedDocument, uri: uri, word: word));
         }
 

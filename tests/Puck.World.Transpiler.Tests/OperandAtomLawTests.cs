@@ -99,12 +99,13 @@ public class OperandAtomLawTests {
 
         Assert.DoesNotContain(expectedSubstring: "99", actualString: computed.ToJsonString(), comparisonType: StringComparison.Ordinal);
     }
+    // A key member reads a binding in scope as a bracket does; a dot access names its literal key.
     [Fact]
-    public void AKeyMemberAndADotAccessBothNameALiteralKey() {
+    public void AKeyMemberReadsABindingAndADotAccessNamesALiteralKey() {
         var effect = Effect(body: "let a0 = \"a1\"\n\nrule \"r\" {\n    setState(state: deck, key: a0, expression: deck.a0)\n}");
 
-        Assert.Equal(expected: "a0", actual: effect["key"]!.GetValue<string>());
-        Assert.DoesNotContain(expectedSubstring: "a1", actualString: effect.ToJsonString(), comparisonType: StringComparison.Ordinal);
+        Assert.Equal(expected: "a1", actual: effect["key"]!.GetValue<string>());
+        Assert.Contains(expectedSubstring: "\"a0\"", actualString: effect["expression"]!.ToJsonString(), comparisonType: StringComparison.Ordinal);
     }
     [Fact]
     public void AnInterpolatedStringStillComputesAWholeNameOrKey() {

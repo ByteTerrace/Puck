@@ -38,7 +38,11 @@ routes [
         name: "the pad to the moon"
         timeoutSeconds: 420
         steps [
-          { $type: "pose", point [(launchPad[0] - 3), (launchPadTop + 0.1), (launchPad[1] - 3)], yawDegrees: launchHeading }
+          {
+            $type: "pose"
+            point [(launchPad[0] - 3), (launchPadTop + 0.1), (launchPad[1] - 3)]
+            yawDegrees: launchHeading
+          }
           rest(1)
           { $type: "press", action: "interact", seconds: 2 }
           // Up through the seam: the moon's world takes the ship and its pilot at the seam's height.
