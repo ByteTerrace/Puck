@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Puck.Cli.Host;
+using Puck.Hosting;
 
 namespace Puck.Cli.Bench;
 
@@ -32,24 +33,40 @@ internal static class BenchmarkConditions {
             reasons.Add(item: held);
         }
 
+        // The World stamped the run from inside (its build, device and whether it settled at both ends); the verb's
+        // competition reads the load from outside the measured tree, so it replaces the World's own reading of it.
+        var provenance = ReadingProvenance.FromJson(json: run["provenance"]);
+
+        if ((provenance is not null) && (competition is not null)) {
+            provenance = (provenance with { Load = competition.Load });
+        }
+        if (provenance is null) {
+            reasons.Add(item: "the run carries no provenance");
+        } else {
+            foreach (var reason in provenance.UnsettledReasons) {
+                reasons.Add(item: reason);
+            }
+        }
+
         return new JsonObject {
             ["verdict"] = ((reasons.Count > 0) ? Disturbed : ((competition is null) ? Unwatched : Clean)),
             ["disturbed"] = reasons,
             ["competition"] = ((competition is null) ? new JsonObject { ["recorded"] = false } : Competition(report: competition)),
+            ["provenance"] = provenance?.ToJson(),
         };
     }
 
     private static JsonObject Competition(HostCompetitionReport report) => new() {
         ["recorded"] = true,
-        ["wallSeconds"] = report.WallSeconds,
-        ["logicalProcessors"] = report.LogicalProcessors,
-        ["othersCpuSeconds"] = report.OthersCpuSeconds,
-        ["othersShare"] = report.OthersShare,
-        ["othersCores"] = report.OthersCores,
+        ["wallSeconds"] = report.Load.WallSeconds,
+        ["logicalProcessors"] = report.Load.Processors,
+        ["othersCpuSeconds"] = report.Load.OthersCpuSeconds,
+        ["othersShare"] = report.Load.OthersShare,
+        ["othersCores"] = report.Load.OthersCores,
         ["ownCpuSeconds"] = report.OwnCpuSeconds,
         ["attributedSeconds"] = report.AttributedSeconds,
-        ["disturbedAboveShare"] = HostCompetitionRecorder.DisturbedShare,
-        ["disturbedAboveCores"] = HostCompetitionRecorder.DisturbedCores,
+        ["disturbedAboveShare"] = ForeignLoad.DisturbedShare,
+        ["disturbedAboveCores"] = ForeignLoad.DisturbedCores,
         ["top"] = new JsonArray([.. report.Top.Select(selector: static competitor => (JsonNode)new JsonObject { ["name"] = competitor.Name, ["processes"] = competitor.Processes, ["cpuSeconds"] = competitor.CpuSeconds })]),
         ["worlds"] = new JsonArray([.. report.Worlds.Select(selector: static world => (JsonNode)world)]),
         ["leaseHolders"] = new JsonArray([.. report.LeaseHolders.Select(selector: static holder => (JsonNode)holder)]),

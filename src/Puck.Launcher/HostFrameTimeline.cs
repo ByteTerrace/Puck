@@ -96,6 +96,10 @@ public sealed class HostFrameTimeline {
     private long m_lastControl;
     private HostFrameRecording? m_recording;
     private HostTickWindow? m_tickWindow;
+    // The reading windows host.frames stamps: the rolling window opens at the last Reset (at the host's start, never
+    // settled, until one), the tick window at TryOpenTickWindow.
+    private ReadingWindow m_window = ReadingWindow.AtStart();
+    private ReadingWindow? m_tickReading;
     // The period the host paces presented iterations to (NotePeriod), in milliseconds; zero while none is known.
     private double m_periodMilliseconds;
 
@@ -113,6 +117,8 @@ public sealed class HostFrameTimeline {
 
         Time = time;
         m_measurement = measurement;
+        // Every host has a timeline, so the process's load history starts with the host and covers its every reading.
+        _ = ReadingHistory.Start();
         m_frequency = time.TimestampFrequency;
         Boot = new HostFrameRecording(capacity: BootCapacity) { Frequency = m_frequency };
     }
@@ -331,6 +337,7 @@ public sealed class HostFrameTimeline {
         if (m_tickWindow is not null) { return false; }
 
         m_tickWindow = new HostTickWindow(frequency: m_frequency, startStamp: Time.GetTimestamp(), shedAtStart: ShedSteps, openParts: FrameWork.Times, openSimulate: m_open[((int)HostFramePhase.Simulate)]);
+        m_tickReading = ReadingWindow.Open(state: m_measurement?.Invoke());
 
         return true;
     }
@@ -342,7 +349,12 @@ public sealed class HostFrameTimeline {
         m_tickWindow = null;
         window.AddIteration(parts: FrameWork.Times, simulate: m_open[((int)HostFramePhase.Simulate)]);
 
-        return window.Describe(now: Time.GetTimestamp(), shed: ShedSteps);
+        var described = window.Describe(now: Time.GetTimestamp(), shed: ShedSteps);
+
+        described["provenance"] = (m_tickReading ?? ReadingWindow.AtStart()).Close(state: m_measurement?.Invoke()).ToJson();
+        m_tickReading = null;
+
+        return described;
     }
     /// <summary>Counts owed steps shed past the pump's catch-up bound.</summary>
     /// <param name="steps">The whole steps shed.</param>
@@ -419,6 +431,7 @@ public sealed class HostFrameTimeline {
     public double PeriodMilliseconds => Volatile.Read(location: ref m_periodMilliseconds);
     /// <summary>Forgets every recorded iteration.</summary>
     public void Reset() {
+        m_window = ReadingWindow.Open(state: m_measurement?.Invoke());
         _ = HostWaits.TakeServiceOverrun(reason: out _);
         m_count = 0L;
         m_iterationStart = 0L;
@@ -594,6 +607,10 @@ public sealed class HostFrameTimeline {
         }
         builder.Append(provider: CultureInfo.InvariantCulture, handler: $"\n  produced beside a step: {beside} of {count} iterations");
         builder.Append(provider: CultureInfo.InvariantCulture, handler: $"\n  steps.shed={ShedSteps}");
+        // The provenance covers the described iterations (their intervals end now), opened no earlier than the last reset.
+        var spanned = Stopwatch.GetTimestamp() - ((long)((total / 1000.0) * Stopwatch.Frequency));
+
+        builder.Append(value: "\n  provenance: ").Append(value: m_window.Close(from: spanned, state: m_measurement?.Invoke()).ToString());
         return builder.ToString();
     }
 

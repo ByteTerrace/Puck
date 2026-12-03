@@ -208,35 +208,18 @@ public static class CheckoutContent {
             return false;
         }
 
-        // Each porcelain -z entry is "XY <path>" and --no-renames keeps it to one path, so the entries sort into a
-        // stable order whatever order git walked the tree in.
-        var entries = changed.Split(
-            options: StringSplitOptions.RemoveEmptyEntries,
-            separator: '\0'
-        ).Where(predicate: static entry => (entry.Length > 3)).Order(comparer: StringComparer.Ordinal);
-        var changes = new List<Change>();
+        // The same reading of git's changes the build stamps an executable's tree with (SourceTreeStamp).
+        List<SourceTreeStamp.Change> read;
 
-        foreach (var entry in entries) {
-            var path = Path.Combine(
-                path1: repositoryRoot,
-                path2: entry[3..]
-            );
-            string content;
+        try {
+            read = SourceTreeStamp.ReadChanges(checkout: repositoryRoot, status: changed);
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
+            reason = $"could not read a changed file: {exception.Message.ReplaceLineEndings(replacementText: " ")}";
 
-            try {
-                content = FileKey(path: path);
-            } catch (Exception exception) when ((exception is FileNotFoundException or DirectoryNotFoundException)) {
-                content = "absent";
-            } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
-                reason = $"could not read the changed file {entry[3..]}: {exception.Message.ReplaceLineEndings(replacementText: " ")}";
-
-                return false;
-            }
-
-            changes.Add(item: new Change(Content: content, Entry: entry, Path: entry[3..]));
+            return false;
         }
 
-        snapshot = new Snapshot(Changes: changes, Committed: committed);
+        snapshot = new Snapshot(Changes: [.. read.Select(selector: static change => new Change(Content: change.Content, Entry: change.Entry, Path: change.Path))], Committed: committed);
 
         return true;
     }

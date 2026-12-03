@@ -20,6 +20,7 @@
              no assembly grants another its internals. -->
         <Compile Include="$(MSBuildThisFileDirectory)build/RepositoryPaths.cs" Link="Properties/RepositoryPaths.cs" />
         <Compile Include="$(MSBuildThisFileDirectory)build/RunDirectory.cs" Link="Properties/RunDirectory.cs" />
+        <Compile Include="$(MSBuildThisFileDirectory)build/SourceTreeStamp.cs" Link="Properties/SourceTreeStamp.cs" />
     </ItemGroup>
     <!-- The run-directory policy removes a directory through Puck.Confinement (iterative, link-refusing), so every project
          that compiles it references that BCL-only leaf; a project that already reaches it through another reference
@@ -58,6 +59,8 @@
         <Compile Include="$(MSBuildThisFileDirectory)tests/Shared/TestLiveness.cs" Link="Properties/TestLiveness.cs" />
         <!-- A suite started through its per-checkout apphost refuses to run (see RunCommand above). -->
         <Compile Include="$(MSBuildThisFileDirectory)tests/Shared/SharedTestHost.cs" Link="Properties/SharedTestHost.cs" />
+        <!-- A suite whose binaries were built from other sources than its checkout holds refuses to run. -->
+        <Compile Include="$(MSBuildThisFileDirectory)tests/Shared/BuildMatchesTree.cs" Link="Properties/BuildMatchesTree.cs" />
         <!-- Every class carrying the Gpu trait runs in one serial collection, after the parallel ones, so a plain run of
              a suite never puts two device laws, or a device law and the CPU laws, on the machine at once. -->
         <Compile Include="$(MSBuildThisFileDirectory)tests/Shared/GpuDeviceCollection.cs" Link="Properties/GpuDeviceCollection.cs" />
@@ -106,19 +109,26 @@
          csproj's own <IsPackable>true</IsPackable> is visible to the flag-guarded groups inside. -->
     <Import Project="$(MSBuildThisFileDirectory)build/Packaging.targets" />
 
-    <!-- The commit an executable is built at (WorldSchema.SourceRevision) rides its runtime configuration as the AppContext
-         value Puck.SourceRevision, never a compiled assembly: a commit compiled into Puck.World.Schema recompiled that
-         project on every commit, 15 s under load on the critical path of every World build. The revision is written to
-         a file only when it changes, and that file is an input of the runtime configuration targets, so a new commit
-         rewrites the executables' runtimeconfig.json and compiles nothing. Empty outside a git tree. -->
+    <!-- The tree an executable is built from (BuildStamp.Running) rides its runtime configuration as the AppContext values
+         Puck.SourceRevision (the commit) and Puck.SourceTree (the fingerprint of the uncommitted build inputs, empty for a
+         clean tree; build/SourceTreeStamp.cs), never a compiled assembly: a commit compiled into Puck.World.Schema
+         recompiled that project on every commit, 15 s under load on the critical path of every World build. The stamp is
+         written to a file only when it changes, and that file is an input of the runtime configuration targets, so a new
+         commit or edit rewrites the executables' runtimeconfig.json and compiles nothing. Every test host and puck verb
+         that runs binaries compares the stamp with its checkout and refuses a mismatch. Empty outside a git tree. -->
     <Target Name="PuckStampSourceRevision" Condition="'$(OutputType)' == 'Exe' AND '$(DesignTimeBuild)' != 'true'"
-            BeforeTargets="GenerateBuildRuntimeConfigurationFiles;GeneratePublishRuntimeConfigurationFile" DependsOnTargets="InitializeSourceControlInformation">
+            BeforeTargets="GenerateBuildRuntimeConfigurationFiles;GeneratePublishRuntimeConfigurationFile">
+        <PuckBuildTask Operation="source-tree" ProjectDirectory="$(MSBuildProjectDirectory)">
+            <Output TaskParameter="Revision" PropertyName="_PuckBuiltRevision" />
+            <Output TaskParameter="Tree" PropertyName="_PuckBuiltTree" />
+        </PuckBuildTask>
         <PropertyGroup>
             <_PuckSourceRevisionFile>$(IntermediateOutputPath)puck.source-revision.txt</_PuckSourceRevisionFile>
         </PropertyGroup>
-        <WriteLinesToFile File="$(_PuckSourceRevisionFile)" Lines="$(SourceRevisionId)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <WriteLinesToFile File="$(_PuckSourceRevisionFile)" Lines="$(_PuckBuiltRevision);$(_PuckBuiltTree)" Overwrite="true" WriteOnlyWhenDifferent="true" />
         <ItemGroup>
-            <RuntimeHostConfigurationOption Include="Puck.SourceRevision" Value="$(SourceRevisionId)" />
+            <RuntimeHostConfigurationOption Include="Puck.SourceRevision" Value="$(_PuckBuiltRevision)" />
+            <RuntimeHostConfigurationOption Include="Puck.SourceTree" Value="$(_PuckBuiltTree)" />
             <GenerateRuntimeConfigurationFilesInputs Include="$(_PuckSourceRevisionFile)" />
             <FileWrites Include="$(_PuckSourceRevisionFile)" />
         </ItemGroup>

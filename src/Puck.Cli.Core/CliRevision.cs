@@ -14,10 +14,9 @@ public static class CliRevision {
     /// <summary>The section of the CLI reference that says how to reinstall the checkout's CLI.</summary>
     public const string ReinstallReference = "docs/reference/cli.md#installing-the-checkouts-cli-on-path";
 
-    /// <summary>Gets the commit this CLI was built at, from the runtime configuration's <c>Puck.SourceRevision</c>
-    /// (stamped by Directory.Build.targets, the key <c>WorldSchema.SourceRevision</c> reads in a World), or
+    /// <summary>Gets the commit this CLI was built at (<see cref="Puck.Hosting.BuildStamp.Running"/>), or
     /// <see langword="null"/> when the build recorded none.</summary>
-    public static string? Built { get; } = ((AppContext.GetData(name: "Puck.SourceRevision") is string { Length: > 0 } revision) ? revision : null);
+    public static string? Built => Puck.Hosting.BuildStamp.Running.Revision;
 
     /// <summary>Indicates whether a refusal's reason is a strict reader refusing a member it does not know: System.Text.Json's
     /// unmapped member, or a strict CLI reader's unknown member. A CLI built before the document's schema gained that member

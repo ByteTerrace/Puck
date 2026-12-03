@@ -805,9 +805,10 @@ from a lease's claim, and writes a verdict on it.
 
 A run is **disturbed** when any of these holds:
 
-- *Competing load.* Other processes used more than `HostCompetitionRecorder.DisturbedShare`
+- *Competing load.* Other processes used more than `ForeignLoad.DisturbedShare`
   of the machine's CPU capacity over the run, or kept more than
-  `HostCompetitionRecorder.DisturbedCores` cores busy, whichever is the smaller.
+  `ForeignLoad.DisturbedCores` cores busy, whichever is the smaller. The same
+  bars mark every reading's provenance partial ([reading provenance](../reference/cli.md#reading-provenance)).
   A build, a test run or a second World keeps a core or more busy for most of its
   life, which trips the core bar on a machine of many threads and the share bar
   on a small one; a quiet desktop's background (the system, the compositor, a

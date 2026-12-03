@@ -747,6 +747,19 @@
           "Puck.World.Transpiler": "[1.0.0, )"
         }
       },
+      "puck.cli.gate": {
+        "type": "Project",
+        "dependencies": {
+          "ByteTerrace.Puck.Confinement": "[0.1.0-alpha, )",
+          "ByteTerrace.Puck.Shaders": "[0.1.0-alpha, )",
+          "Microsoft.CodeAnalysis.CSharp": "[5.*, )",
+          "Microsoft.Diagnostics.Tracing.TraceEvent": "[4.*, )",
+          "Microsoft.Extensions.FileSystemGlobbing": "[11.*, )",
+          "Puck.Cli.Core": "[1.0.0, )",
+          "Puck.Cli.Harness": "[1.0.0, )",
+          "Puck.World.Transpiler": "[1.0.0, )"
+        }
+      },
       "puck.cli.harness": {
         "type": "Project",
         "dependencies": {

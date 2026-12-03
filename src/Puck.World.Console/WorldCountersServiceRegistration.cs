@@ -21,6 +21,7 @@ public static class WorldCountersServiceRegistration {
 
         return services.AddSingleton<ICommandModule>(implementationFactory: static sp => new WorldCountersCommandModule(
             gpu: sp.GetService<IGpuWorkRegistry>(),
+            measurement: () => sp.GetService<IMeasurementState>(),
             sources: sp.GetServices<IWorkCounterSource>()
         ));
     }

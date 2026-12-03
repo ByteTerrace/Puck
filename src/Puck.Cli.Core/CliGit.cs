@@ -195,10 +195,6 @@ public static class CliGit {
     /// <param name="repository">Any worktree of the repository.</param>
     /// <param name="branch">The branch's short name, or empty when the main checkout cannot be named or is detached.</param>
     /// <returns><see langword="true"/> when resolved.</returns>
-    public static bool TryResolveIntegrationBranch(string repository, out string branch) {
-        branch = (TryResolveMainCheckout(mainCheckout: out var mainCheckout, repository: repository)
-            ? Run(mainCheckout, "symbolic-ref", "--short", "-q", "HEAD").Stdout.Trim()
-            : string.Empty);
-        return (branch.Length != 0);
-    }
+    public static bool TryResolveIntegrationBranch(string repository, out string branch) =>
+        SourceTreeStamp.TryResolveIntegrationBranch(branch: out branch, checkout: repository);
 }

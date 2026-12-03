@@ -22,3 +22,4 @@ that drops the workaround deletes the page.
 |---|---|---|
 | [ACO's scheduler miscompiles a spilling compute kernel](mesa-aco-gradient-spill.md) | Mesa RADV/ACO | Not filed yet |
 | [Claude Code's git calls carry an incomplete GIT_CONFIG pair](claude-code-worktree-git-config.md) | Claude Code | Not filed yet |
+| [The Codex plugin's session hook grows the Bash environment until Bash breaks](codex-plugin-session-env-growth.md) | OpenAI Codex plugin for Claude Code | Filed upstream, open |
