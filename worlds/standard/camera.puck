@@ -161,6 +161,18 @@ template cameraLayout(name, camera = name) {
   }
 }
 
+// A `views` layout that tiles four cameras of a `cameras` section two by two, in reading order (top left, top right,
+// bottom left, bottom right), for judging one subject from four sides at once.
+template cameraQuadLayout(name, cameras) {
+  layout name {
+    seatCount: 0
+    slots: map(
+      cameras,
+      (camera, i) => { x: ((i % 2) * 0.5), y: (floor(i / 2) * 0.5), width: 0.5, height: 0.5, camera: camera }
+    )
+  }
+}
+
 // A chase camera's framing of a body on a face it cannot stand on, for `chaseCamera(wall:)`: `distance` metres of boom
 // at `pitch` radians of elevation (negative looks up from below the pivot) about `pivotOffset` in the body's frame, and
 // the response the blend eases on: `frequency` hertz, `damping` ratio (1 never overshoots).

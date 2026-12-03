@@ -5,16 +5,17 @@ using System.Globalization;
 namespace Puck.Cli.Motion;
 
 /// <summary>
-/// <c>puck motion</c> — the one command that judges how a body moves. It boots the debug world's real <c>Puck.World</c>
+/// <c>puck motion</c> — the one command that judges how a body moves. It boots the Moth lab's real <c>Puck.World</c>
 /// (windowed, with no physical device), turns lockstep on before waiting for the bakes and runs scenarios from a scenario file
 /// on exact ticks, writing each scenario's stills, contact sheets and a manifest. <c>--reproduce</c> runs everything twice
 /// in fresh Worlds and requires matching pose and capture hashes and pixels within the parked per-render residue.
 /// </summary>
 public static partial class MotionCommand {
     /// <summary>The scenario file the verb runs when <c>--scenarios</c> names none, repository-relative.</summary>
-    public const string DefaultScenarios = "worlds/debug/motion.scenarios.json";
-    /// <summary>The world the verb boots when <c>--world</c> names none, repository-relative.</summary>
-    public const string DefaultWorld = "worlds/debug";
+    public const string DefaultScenarios = "worlds/debug/labs/moth-motion.scenarios.json";
+    /// <summary>The world the verb boots when <c>--world</c> names none, repository-relative: the Moth lab, whose motion
+    /// studio the default scenarios pose her in.</summary>
+    public const string DefaultWorld = "worlds/debug/labs/moth.puck";
 
     private const string Verb = "motion";
 
@@ -105,14 +106,14 @@ public static partial class MotionCommand {
         var cellWidthOption = CliOptions.Count(defaultValue: 480, description: "The width each frame of a contact sheet is scaled to, in pixels.", maximum: 16384, minimum: 1, name: "--cell-width");
         var timeoutOption = CliOptions.Count(defaultValue: 1500, description: "The most seconds the whole run may take, a build excepted (default 1500).", minimum: 1, name: "--timeout-seconds");
         var command = new Command(
-            description: "Judge how the Moth moves: run tick-pinned scenarios in the real debug World and write stills, contact sheets and a manifest.",
+            description: "Judge how the Moth moves: run tick-pinned scenarios in the Moth lab's real World and write stills, contact sheets and a manifest.",
             name: Verb
         ) { routeOption, againstOption, scenariosOption, scenarioOption, listOption, reproduceOption, outputOption, worldOption, artifactOption, backendOption, cacheOption, columnsOption, cellWidthOption, timeoutOption };
 
         command.Detail(detail: $"""
             Boots the real Puck.World on {DefaultWorld} (windowed, always with no physical device, with its own
             state directory), turns lockstep on before waiting for the bakes, selects the scenario file's layout
-            (the debug world's 'motion' layout: four cameras riding body 0), and runs each scenario from a reset body on
+            (the motion studio's 'motion' layout: four cameras riding body 0), and runs each scenario from a reset body on
             exact ticks. The ticks come from the scenario file and one start tick, never from how long the World
             took to boot, so two Worlds pin every step and still to the same ticks. This is a GPU run: take the GPU
             lease first, and never run it beside another GPU job.

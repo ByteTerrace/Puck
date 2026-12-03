@@ -8,7 +8,7 @@ Each test boots a whole world, so write one for an invariant that running the
 world cannot show: a replay that must reproduce, an exact fixed-point or timing
 result, a refusal and its control, or a rule edge case only a constructed
 position reaches. A feature is shown by running it, and in the debug world by a
-[sweep](../reference/cli.md#puck-sweepthe-debug-worlds-sweep) signal. A test
+[sweep](../reference/cli.md#puck-sweepa-worlds-sweep) signal. A test
 world that reads no machine stops its machines (the debug world's fixtures
 import `stopped-machines`), since emulating them is most of a tick's cost.
 

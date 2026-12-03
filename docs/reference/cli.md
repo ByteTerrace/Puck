@@ -128,7 +128,7 @@ half of these rules on every command, with no exemptions.
 | [`puck measure`](#puck-measurequeued-measurement-windows) | queue frozen before/after builds and timing questions with `request`, inspect them with `list`, and drain them under one priority quiet lease with `run`, reporting median, IQR and the spread of paired differences over the usable pairs from the existing bench or sweep reports; the one comparison of timings. |
 | [`puck mesh`](#puck-mesh-auditbaked-mesh-audit) | `mesh audit` measures stored meshes against their fields and reports defects by shape. `mesh preview` bakes and draws a creation on the CPU. `mesh scene` times building and updating the irradiance trace scene. `mesh identity` reports which bake stages can reuse their products across builds. |
 | [`puck migrate`](#the-puck-dsl-verbs) | applies one named syntax-tree rewrite to every `.puck` source under a path, proving each rewritten source still compiles to the document it did apart from the members the migration declares. |
-| [`puck motion`](#puck-motiontick-pinned-motion-stills-and-contact-sheets) | judges how the Moth moves: boots the debug world's real `Puck.World`, runs the tick-pinned scenarios of `worlds/debug/motion.scenarios.json` through the `motion` layout's four cameras, and writes per-camera stills, labelled contact sheets and a manifest; `--reproduce` runs everything twice in fresh Worlds and compares pose hashes and pixels. |
+| [`puck motion`](#puck-motiontick-pinned-motion-stills-and-contact-sheets) | judges how the Moth moves: boots the Moth lab's real `Puck.World`, runs the tick-pinned scenarios of `worlds/debug/labs/moth-motion.scenarios.json` through its motion studio's `motion` layout's four cameras, and writes per-camera stills, labelled contact sheets and a manifest; `--reproduce` runs everything twice in fresh Worlds and compares pose hashes and pixels. |
 | [`puck nuget`](../development/ci.md#publish) | pack, select, verify, and push shared-version NuGet package batches, and the GitHub side of a release: `gate`, `tag`, `release`, `verify-published`, `smoke`. |
 | [`puck official`](#puck-officialthe-local-official-tree-producer) | builds, serves, and verifies a local `puck.official.manifest.v1` tree—the shipped engine, the authoring workspace, world documents, and their assets, content-addressed. No upload, no signing, no GitHub workflow. |
 | [`puck packages`](#puck-packagespublished-nuget-package-report) | writes the published `ByteTerrace.Puck.*` NuGet package list into `docs/site/index.html`, or checks it. |
@@ -144,7 +144,8 @@ half of these rules on every command, with no exemptions.
 | [`puck schema`](#puck-schemaworlddef-json-schema) | the generated JSON Schema for `puck.world.definition.v1` and the dashboard portal's TypeScript types derived from it, checked and regenerated. |
 | [`puck search`](#puck-searchcontent-search) | ripgrep-shaped content search over a linear-time symbolic-derivatives regex engine ([RE#](../../ACKNOWLEDGMENTS.md)). |
 | [`puck shaders`](#puck-shadersshader-compilation) | `shaders cache prune` removes shader cache entries no compile has used within a bound; `shaders collect` and `shaders compare` hand one host's SPIR-V to another and compare it byte for byte; `shaders compile` compiles a source stage; `shaders generate` writes or checks the HLSL includes generated from the C# model, every generated shader interface among them; `shaders interface` prints or writes the frame-block declarations a pipeline or engine package reads; `shaders package` writes a pipeline's package with its binaries; `shaders pipeline` validates or compiles connected passes, or loads a package, for both GPU backends. |
-| [`puck sweep`](#puck-sweepthe-debug-worlds-sweep) | the debug world's sweep: drives its tools for a bounded span, reads every signal its plan (`worlds/debug/sweep.json`) names on a headless World, and with `--tour` (or `--attach`) the rendered signals and a capture tour on a windowed one, and writes a `puck.sweep.v1` report with contact sheets that `--baseline` compares with. |
+| [`puck sweep`](#puck-sweepa-worlds-sweep) | a world's sweep, the gallery's by default: drives its tools for a bounded span, reads every signal its plan (`worlds/gallery/sweep.json` by default) names on a headless World, and with `--tour` (or `--attach`) the rendered signals and a capture tour on a windowed one, and writes a `puck.sweep.v1` report with contact sheets that `--baseline` compares with. |
+| [`puck symbol`](#the-puck-dsl-verbs) | finds where a name in a `.puck` source's scope was declared, and with `--uses` its authored uses across the source, its imports and its importers. |
 | [`puck test`](#puck-testtest-worlds) | compiles a `.puck` source's `test` blocks — a world's own, a module's under the arguments a test gives it, and a module's own at every instantiation — into test worlds, boots each through the real `Puck.World` executable, headless, and reads its verdict rows out of the state export the world writes at its own declared export tick. |
 | [`puck verbs`](#puck-verbsconsole-verb-catalog) | the console verb catalog `src/Puck.World.Vocabulary/Assets/puck.console.verbs.json`, every verb any boot shape registers, read from a headless and a windowed World's `world.affordances` and checked against them; authored commands are validated against it. |
 | [`puck vocabulary`](#puck-vocabularyworld-authoring-vocabulary) | the world authoring vocabulary `docs/reference/world-vocabulary.md`, generated from the one construct table the parser, the printer and the language server read, and checked against it. |
@@ -2491,19 +2492,20 @@ error or a file that is not a readable report.
 ## `puck motion`—tick-pinned motion stills and contact sheets
 
 `puck motion` is the one command for judging how the Moth moves. It boots the
-debug world's real `Puck.World` (windowed, always with `--devices none`, with a
-state directory of its own that the run removes), turns `world.lockstep` on
-before waiting for the bakes, selects the scenario file's layout (the debug world's
-`motion` layout in `studio.puck`: four cameras riding body 0, `profile`,
+Moth lab's real `Puck.World` (`worlds/debug/labs/moth.puck`; windowed, always
+with `--devices none`, with a state directory of its own that the run removes),
+turns `world.lockstep` on before waiting for the bakes, selects the scenario
+file's layout (the motion studio's `motion` layout in
+`worlds/debug/labs/motion-studio.puck`: four cameras riding body 0, `profile`,
 `front`, `feet` and a world-axes `turn` camera), and runs each scenario from a
 reset body on exact ticks with `world.at` and settled `world.screenshot … slots`
-stills. Every scenario runs in the avatar studio, a neutral grey room with
+stills. Every scenario runs in the motion studio, a neutral grey room with
 judging aids ([the studio](#the-studio)). It is GPU work: take the GPU lease and
 run nothing else on the GPU beside it. One World runs every selected scenario;
 allow for a cold mesh bake as well as captures and contact-sheet generation.
 
 ```text
-puck motion                                 # every scenario of worlds/debug/motion.scenarios.json
+puck motion                                 # every scenario of worlds/debug/labs/moth-motion.scenarios.json
 puck motion --scenario walk-stop            # one (repeat or list several)
 puck motion --list                          # names, forms, still counts and notes; boots nothing
 puck motion --reproduce                     # everything twice in fresh Worlds, compared per still
@@ -2610,25 +2612,26 @@ readiness conditions.
 
 ### The studio
 
-The scenarios run in `worlds/debug/studio.puck`'s avatar studio, a 48 by 56 m
-room spanning x 24 to 72 and z -80 to -24, with a 12 m wall, an open sky, a
-floor top at 0.01 and a 3 m radius, 0.3 m tall platform at 48, -48, so nothing
-of the debug world is in frame. The far end provides run-out and camera
-clearance at the kits' 5 m/s walk and 10 m/s run. Its aids are authored in
-`studio.puck` (`studioAidPrototypes`):
+The scenarios run in the Moth lab's motion studio
+(`worlds/debug/labs/motion-studio.puck`, expanded by `moth.puck` with its centre
+at -100, 0, 0), a 48 by 56 m room spanning x -124 to -76 and z -32 to 24, with
+a 12 m wall, an open sky, a floor top at 0.01 and a 3 m radius, 0.3 m tall
+platform at its centre, so nothing else of the lab is in frame. The far end
+provides run-out and camera clearance at the kits' 5 m/s walk and 10 m/s run.
+`debug.go motion` stands her at the grid lane's start. Its aids:
 
 | Aid | Where (world) | What it shows in a still |
 |---|---|---|
-| Metric floor grid | the lane at x 29.5 to 34.5, z -51 to -27 (poses start at 32, -26.5, walking toward -Z) | 1 m lines (dark), 0.25 m lines (light) and a wide orange line every 5 m, so stride length, stopping distance and a foot's slide read against the floor |
-| Height poles | x 35, z -48, -43, -38, -33, -28 | a red tick every 0.5 m and a yellow one every metre up to 3 m, behind the body in the `profile` camera: a jump's apex, the flight climb and the hip's bob |
-| Contact course | x 60, z -33 to -69 | a 0.15 m and a 0.30 m step, a 15 degree and a 30 degree ramp (up and down), and a stair of six 0.17 m risers with 0.3 m treads, a landing and the stair down: planted-foot judgement on edges, slopes and risers |
-| Platform | x 48, z -48 | the 0.3 m step-up and step-down onto a round edge |
+| Metric floor grid | the lane at x -118.5 to -113.5, z -3 to 21 (poses start at -116, 18, walking toward -Z) | 1 m lines (dark), 0.25 m lines (light) and a wide orange line every 5 m, so stride length, stopping distance and a foot's slide read against the floor |
+| Height poles | x -113, z 0, 5, 10, 15, 20 | a red tick every 0.5 m and a yellow one every metre up to 3 m, behind the body in the `profile` camera: a jump's apex, the flight climb and the hip's bob |
+| Contact course | x -88, z 15 to -21 | a 0.15 m and a 0.30 m step, a 15 degree and a 30 degree ramp (up and down), and a stair of six 0.17 m risers with 0.3 m treads, a landing and the stair down: planted-foot judgement on edges, slopes and risers |
+| Platform | x -100, z 0 | the 0.3 m step-up and step-down onto a round edge |
 
 The course scenarios set `"layout": "motion-course"`, which swaps the `front`
 camera (5.2 m ahead of her, so inside the ramps she walks toward) for `rear`,
 behind and above; switching layouts costs 150 ticks of exposure adaptation. A
-`motion.scenarios.json` pose is in world coordinates; a creation in `studio.puck`
-is authored in the creation frame, the world turned a half turn about Y.
+scenario's pose is in world coordinates, the studio's centre plus the offset
+`motion-studio.puck` names for each aid.
 
 ### Camera clearance
 
@@ -2646,7 +2649,7 @@ blocked camera is a problem of its scenario that names the scenario, the tick,
 the camera, where the eye and the point are and the placement nearest the
 obstruction (`scenario 'against-the-wall' tick 612 (t+0): camera 'motion-turn' is
 blocked: the line from the eye (…) to the aim point (…) meets geometry …, nearest
-placement 'avatar-studio' …`), exits 1 and writes no contact sheet for that
+placement 'motion-studio-room' …`), exits 1 and writes no contact sheet for that
 scenario; its stills stay in `raw/` as evidence. The check is built before the
 World boots, so a world it cannot read refuses the run. The shipped scenarios keep
 the eye offsets of the `motion` layout (profile 5.2 m to her left, front 5.2 m
@@ -2654,8 +2657,8 @@ ahead, feet 2.2 m to the left, turn 3.8 m west and south of her in world axes) i
 open air: the lane starts 6 m from the near wall, and the course scenarios use the
 `motion-course` layout. `world.collision.probe` and the `cameraInside` capture
 refusal need a field-selecting collision provider and a world-point camera anchor,
-which the debug world's analytic provider and body-anchored cameras are not, so
-they cannot make this check.
+which the lab's analytic provider and body-anchored cameras are not, so they
+cannot make this check.
 
 The engine exposes foot state as text, not as a drawing: `body.rig` reads each
 foot effector's `planted` state and ground normal, and `world.contacts` the
@@ -2665,7 +2668,7 @@ marker is drawn into the frame, since nothing in the renderer draws one.
 
 ### The scenario file
 
-`worlds/debug/motion.scenarios.json` is strict JSON
+`worlds/debug/labs/moth-motion.scenarios.json` is strict JSON
 (`puck.motion.scenarios.v1`); a member the format does not name is refused. A
 scenario is added by editing it.
 
@@ -2756,15 +2759,18 @@ blocked camera, a body in the wrong form or a failed reproduction, 2 a refusal
 
 ---
 
-## `puck sweep`—the debug world's sweep
+## `puck sweep`—a world's sweep
 
-`puck sweep` reads every signal the debug world produces and writes one report
-that a later sweep compares with
+`puck sweep` reads every signal a world produces and writes one report that a
+later sweep compares with
 ([the instrument decision](../decisions/engine-design.md#the-debug-world-is-the-engines-instrument)).
 It drives each World through its Operator attachment, so every line it sends is
 an existing console verb or an authored `commands` row, and every answer is
-that line's own. The plan, `worlds/debug/sweep.json`, names what runs; add a
-signal or a stop by editing it.
+that line's own. It sweeps the gallery (`worlds/gallery/gallery.puck`) unless
+`--world` names another world, and the plan, `worlds/gallery/sweep.json` unless
+`--plan` names another, names what runs; add a signal or a stop by editing it.
+The gallery carries none of the sweep's tools, so its plan names none: its
+headless leg reads its signals and runs its test sources.
 
 ```text
 puck sweep [--tour | --attach <world>] [--baseline <report.json>] [--output <dir>] [--cache-dir <dir>]
@@ -2774,9 +2780,9 @@ puck sweep [--tour | --attach <world>] [--baseline <report.json>] [--output <dir
 
 - **The headless leg** boots the world headless and unpaced, with no device and
   a state directory of its own, so it uses no GPU and runs beside a GPU job. It
-  runs each tool for its bounded span (the fuzzer's 300 seeded steps, the
-  traversal bot's studio and gallery passes, the chess table's scoped replay),
-  then reads the signals: the watchdog, the tools' records, `replay.scope`,
+  runs each tool its plan names for its bounded span (a fuzzer's seeded steps, a
+  traversal bot's passes, a table's scoped replay), then reads the signals its
+  plan names: a watchdog, the tools' records, `replay.scope`,
   `world.rule.failures`, the colliders report
   (`world.debug-view report colliders --json`, read as JSON) and the contacts
   report (`world.debug-view report contacts --json`, also read as JSON), `world.budget`,
@@ -4694,11 +4700,10 @@ puck decompile <source.json> [--output <out.puck>] [--overwrite] [--embeddings <
 puck embed lock <path> [--check] [--provider <installed-type>] [--settings <json-file>] [--batch-size <n>]
 puck embed probe <path> <text> [--space <name>] [--top <n>] [--provider <installed-type>] [--settings <json-file>]
 puck eval <source.puck> <expression>
-puck declarations puck <source.puck> <name> [--json] [--quiet]
-puck references puck <source.puck> <name> [--root <directory>] [--not <glob>...] [--json] [--quiet]
 puck lint <path> [--strict]
 puck lsp
 puck migrate <name> <path> [--check] [--keep]
+puck symbol <source.puck> <name> [--uses [--root <directory>] [--not <glob>...]] [--json | --quiet]
 ```
 
 `eval` reads the source's top-level `let`s, functions and library imports.
@@ -4709,14 +4714,15 @@ to read the same point in world coordinates. Diagnostics point to the authored
 source or to `<expression>` for an error in the command-line expression.
 Exit **0** means a value, **1** an evaluation or source error, and **2** an unreadable source.
 
-`declarations puck` resolves an exact name in the supplied source's scope.
-`references puck` adds the authored uses of that declaration, including uses
-under other import aliases. Use the qualified name for an aliased import.
-Both commands resolve top-level `let`s, functions and templates, and prototypes
-in a composed world. Output follows the C# queries' `path:line:col decl|ref kind name`
-format. References searches the source's checkout by default (its directory
-outside Git). `--root` and `--not` narrow the importer search. Exit **0** means
-a declaration matched, **1** none matched, and **2** a usage or input error.
+`symbol` resolves an exact name in the supplied source's scope. `--uses` adds
+the authored uses of that declaration, including uses under other import
+aliases. Use the qualified name for an aliased import. It resolves top-level
+`let`s, functions and templates, and prototypes in a composed world. Output
+follows the C# queries' (`puck declarations`, `puck references`)
+`path:line:col decl|ref kind name` format. `--uses` searches the source's
+checkout by default (its directory outside Git); `--root` and `--not`, which
+require `--uses`, narrow the importer search. Exit **0** means a declaration
+matched, **1** none matched, and **2** a usage or input error.
 
 `compile` requires source paths unless `--tree <root>` is supplied. With
 `--tree` and no source paths, it selects every world `.puck` source (one whose

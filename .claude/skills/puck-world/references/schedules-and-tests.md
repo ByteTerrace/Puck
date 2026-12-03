@@ -33,12 +33,11 @@ end freezes the whole transform; a refused stamp rewinds the whole firing.
 
 ## Tick-exact debug capture
 
-While the gallery ruling stands, use the manual steps below, which run on any
-World: `puck motion` boots the debug world (`worlds/debug` by default, and its
-`motion` layout is `studio.puck`'s, which only `debug.puck` imports), so it waits
-with it. Once the ruling lifts, start with `puck motion`.
+Start with `puck motion`, which boots the Moth lab (`worlds/debug/labs/moth.puck`
+by default, whose motion studio, `motion-studio.puck`, carries the `motion`
+layout); the manual steps below run on any World.
 It is this procedure as one command: it boots a
-World of its own, runs the scenarios of `worlds/debug/motion.scenarios.json`
+World of its own, runs the scenarios of `worlds/debug/labs/moth-motion.scenarios.json`
 (walk, run, stops, turns, jumps, flight, suited and out of the suit) on exact
 ticks and writes the stills, labelled contact sheets and a manifest of tick,
 capture hash and pose hash per still; `--reproduce` runs it twice and compares
@@ -126,8 +125,8 @@ call instead.
 4. Each settled still holds the World at its tick until a frame of that tick
    serves it, and stderr carries `[still] <path> tick=<T> hash=<capture hash>
    pose=<pose hash> shown=<T>`; `slots` adds `<stem>-<camera>.png` per slot of
-   the active layout (`studio.puck`'s `motion` layout: four cameras riding body
-   0). `puck_capture_frame` with `tick: <T>` is the same still as an MCP image,
+   the active layout (the motion studio's `motion` layout: four cameras riding
+   body 0). `puck_capture_frame` with `tick: <T>` is the same still as an MCP image,
    its output carrying the same stamp.
 
 What repeats, and what to compare:

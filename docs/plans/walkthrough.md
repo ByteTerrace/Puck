@@ -17,7 +17,7 @@ creations. Before this plan the debug world had `puck sweep`'s fixed poses
 motion`'s studio scenarios, none of which walks anything.
 
 The mechanism is built (`SweepRoute`, `puck sweep --tour`;
-[the CLI reference](../reference/cli.md#puck-sweepthe-debug-worlds-sweep)) and
+[the CLI reference](../reference/cli.md#puck-sweepa-worlds-sweep)) and
 proved on gallery level 1's blends display and an inspection stop at the avatar
 studio. This page keeps its invariant and how it scales to the whole world.
 
@@ -44,7 +44,7 @@ The one block is played by existing verbs:
 No new runner or record directory exists: the program lives in the
 document vocabulary that already pins seat input to ticks (`test`, lowered to a
 `schedule`), and the windowed play is a kind of tour stop
-([the CLI reference](../reference/cli.md#puck-sweepthe-debug-worlds-sweep)).
+([the CLI reference](../reference/cli.md#puck-sweepa-worlds-sweep)).
 
 ### The invariant and what holds it
 
