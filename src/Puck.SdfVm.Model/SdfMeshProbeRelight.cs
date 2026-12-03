@@ -25,24 +25,47 @@ public static class SdfMeshProbeRelight {
     /// along its centre, which the convergence bound reads, and traces one ray jittered inside the cell of each texel of
     /// one quarter (<see cref="RadianceQuarters"/>) by the probe's draw (<see cref="DrawShift"/>): the quarter's jittered
     /// light less its centre light estimates the correction, the difference between the cells' whole light and the fixed
-    /// rays', which blends into the history at one over the samples it holds. The correction removes the aliasing of one
-    /// fixed ray set without slowing the bounce iteration: the bounce's relights under one lighting hold the correction
-    /// and converge as the fixed rays alone do, and background relights then fill the history without holding the volume
-    /// settling. A trace starts the history from no correction, and a lighting jump from the one held, each holding no
-    /// sample, so the first sample replaces it; a multiple of <see cref="RadianceQuarters"/>, so a full history weighs
-    /// every quarter alike.</summary>
+    /// rays'. The cubes carry the history's samples summed over this limit (<see cref="BlendOf"/>), so a young history
+    /// carries its few samples at a small weight rather than their noise at full weight, and a full history carries their
+    /// mean, each later sample replacing one share of it. The correction removes the aliasing of one fixed ray set without
+    /// slowing the bounce iteration: the bounce's relights under one lighting hold the correction and converge as the
+    /// fixed rays alone do, and background relights then fill the history without holding the volume settling. A trace and
+    /// a lighting jump clear the correction (<see cref="ClearCorrectionFlag"/>), since it was measured under geometry or
+    /// light that no longer stands. A multiple of <see cref="RadianceQuarters"/>, so a full history weighs every quarter
+    /// alike.</summary>
     public const int HistoryLimit = 12;
+    /// <summary>Returns a relight's blend, which its flags word carries at <see cref="HistoryShift"/>: zero where it holds
+    /// its correction and draws no quarter; otherwise the samples its history held before this one plus one, from one to
+    /// <see cref="HistoryLimit"/> while the history grows, and <see cref="HistoryLimit"/> plus one where it was already
+    /// full. A sample adds one <see cref="HistoryLimit"/>-th of its estimate to the correction, and a full history first
+    /// gives up one <see cref="HistoryLimit"/>-th of what it held (<c>sdf-probe-combine</c>,
+    /// <c>SdfMeshIrradiance.Correct</c>).</summary>
+    /// <param name="sampled">The relight draws its quarter.</param>
+    /// <param name="held">The samples the correction held before the relight, zero after a clear; at most
+    /// <see cref="HistoryLimit"/>.</param>
+    /// <returns>The blend, at most <see cref="HistoryLimit"/> plus one.</returns>
+    public static int BlendOf(bool sampled, int held) => (sampled ? (Math.Min(held, HistoryLimit) + 1) : 0);
+    /// <summary>Returns the share of the correction a relight of a blend (<see cref="BlendOf"/>) keeps before adding its
+    /// sample: all of it while the history grows or holds, and all but one <see cref="HistoryLimit"/>-th once full.</summary>
+    /// <param name="blend">The relight's blend.</param>
+    /// <returns>The share kept, between zero and one.</returns>
+    public static float KeptShareOf(int blend) => ((blend > HistoryLimit) ? (1f - (1f / HistoryLimit)) : 1f);
+    /// <summary>Returns the weight a relight of a blend (<see cref="BlendOf"/>) adds its quarter's estimate at: one
+    /// <see cref="HistoryLimit"/>-th, or none where it holds.</summary>
+    /// <param name="blend">The relight's blend.</param>
+    /// <returns>The weight, between zero and one.</returns>
+    public static float SampleShareOf(int blend) => ((blend != 0) ? (1f / HistoryLimit) : 0f);
     /// <summary>The R2 index stride separating neighbouring hit texels' jittered radiance draws
     /// (<see cref="HistoryLimit"/> over <see cref="RadianceQuarters"/>), so one full correction history draws disjoint
     /// consecutive R2 points across every texel without sharing a correlated offset.</summary>
     public const int RadianceStride = (HistoryLimit / RadianceQuarters);
-    /// <summary>The flags bit clearing a probe's kept radiance and sky-light corrections without tracing new hits, so a
-    /// converging drain's first pass (<c>pass == 0</c>) starts every probe from no correction as a fresh trace does.</summary>
+    /// <summary>The flags bit clearing a probe's kept radiance and sky-light corrections without tracing new hits: a
+    /// converging drain's first pass (<c>pass == 0</c>) and a relight past a lighting jump start from no correction, as a
+    /// fresh trace does.</summary>
     public const uint ClearCorrectionFlag = 16u;
-    /// <summary>The first bit of a relight's flags word holding the samples its correction history holds with this
-    /// relight's, one to <see cref="HistoryLimit"/>, or zero where the relight holds its correction and draws no quarter.</summary>
+    /// <summary>The first bit of a relight's flags word holding its blend (<see cref="BlendOf"/>).</summary>
     public const int HistoryShift = 5;
-    /// <summary>The bits of a relight's flags word holding its history.</summary>
+    /// <summary>The bits of a relight's flags word holding its blend, which reaches <see cref="HistoryLimit"/> plus one.</summary>
     public const int HistoryBits = 4;
     /// <summary>The first bit of a relight's flags word holding its draw, whose low bits name the quarter it samples and
     /// whose rest is each texel's R2 index (<c>sdfProbeRadianceDirection</c>).</summary>

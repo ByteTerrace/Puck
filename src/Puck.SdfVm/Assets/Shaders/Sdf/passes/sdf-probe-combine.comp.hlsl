@@ -20,7 +20,7 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     uint cache = sdfProbeInput[input + 3] * SDF_PROBE_CACHE_WORDS + SDF_PROBE_CACHE_RESULT_WORD;
     bool device = (flags & 8u) != 0;
     uint before = device ? cache : input + SDF_PROBE_RELIGHT_PREVIOUS_WORD;
-    uint history = (flags >> SDF_PROBE_RELIGHT_HISTORY_SHIFT) & SDF_PROBE_RELIGHT_HISTORY_MASK;
+    uint blend = (flags >> SDF_PROBE_RELIGHT_HISTORY_SHIFT) & SDF_PROBE_RELIGHT_HISTORY_MASK;
     uint output = probe * SDF_PROBE_RELIGHT_RESULT_WORDS;
     uint partials = count * SDF_PROBE_RELIGHT_RESULT_WORDS + 1 + probe * SDF_PROBE_RELIGHT_SLICES * SDF_PROBE_RELIGHT_PARTIAL_WORDS;
     if (lane < 6) {
@@ -47,13 +47,14 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         varying = varying / total + local;
         sky /= total;
         // The quarter's estimate of the correction (its jittered light less its centre light, over its share of the
-        // quadrature) blends into the probe's history at one over the samples it holds (SdfMeshProbeRelight.HistoryLimit);
-        // a trace starts it from none. KEEP IN SYNC with SdfMeshIrradiance.Relight.
-        // A history of zero holds the correction and drew no quarter (SdfMeshIrradiance.ProbeData.SampledHistory).
-        float share = history == 0 ? 0 : 1.0 / float(history);
-        float scale = SDF_PROBE_RELIGHT_RADIANCE_QUARTERS / total;
-        correction = lerp(clearCorrection ? 0 : keptCorrection, correction * scale, share);
-        skyCorrection = lerp(clearCorrection ? 0 : keptSkyCorrection, skyCorrection * scale, share);
+        // quadrature) adds one SDF_PROBE_RELIGHT_HISTORY_LIMIT-th of itself to the correction the probe holds, which a full
+        // history first gives up one such share of, so the cubes carry the samples summed over the limit
+        // (SdfMeshProbeRelight.BlendOf, KeptShareOf and SampleShareOf); a clear starts it from none. A blend of zero holds
+        // the correction and drew no quarter. KEEP IN SYNC with SdfMeshIrradiance.Correct.
+        float keep = blend > SDF_PROBE_RELIGHT_HISTORY_LIMIT ? 1.0 - 1.0 / float(SDF_PROBE_RELIGHT_HISTORY_LIMIT) : 1.0;
+        float scale = blend == 0 ? 0 : SDF_PROBE_RELIGHT_RADIANCE_QUARTERS / (float(SDF_PROBE_RELIGHT_HISTORY_LIMIT) * total);
+        correction = (clearCorrection ? 0 : keptCorrection * keep) + correction * scale;
+        skyCorrection = (clearCorrection ? 0 : keptSkyCorrection * keep) + skyCorrection * scale;
         [unroll] for (uint c = 0; c < 3; c++) {
             sdfProbeHitsRW[output + 3 * lane + c] = asuint(max(varying[c] + correction[c], 0));
             sdfProbeHitsRW[output + 18 + 3 * lane + c] = asuint(local[c]);
