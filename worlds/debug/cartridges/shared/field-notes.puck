@@ -1,15 +1,16 @@
 schema: "puck.cartridge.v1"
 
 import "../../../standard/learning/text"
-import "../../../standard/learning/questions"
-import "../../../standard/learning/clues"
-import "../../../standard/learning/finds"
-import "../../../standard/learning/places"
+import "../../learning/questions"
+import "../../learning/clues"
+import "../../learning/finds"
+import "../../learning/places"
 
 // Field Notes on the humble brick: the Moth walks the valley floor, befriends the critters that wander it by
 // answering their questions, follows the clue a right answer gives to the spot hiding the key, opens the chest and
 // walks through the gallery door to the next place. The questions, clues, critters, treasures, places and the notes
-// record are the standard learning content (worlds/standard/learning); this module draws them and plays them. A
+// record are the debug world's learning content (../../learning), laid out in the standard's learning text
+// (worlds/standard/learning/text.puck); this module draws them and plays them. A
 // target's own source imports it, declares `target` and `palettes`, and calls fieldNotes().
 
 // Background palettes, by what they colour; a target declares them in this order.

@@ -41,14 +41,13 @@ props write them.
 [paths.puck](paths.puck) supplies reusable quadratic corridor masks for paving and
 scenery exclusions. It is a pure authoring library; a world owns its routes and widths.
 
-[learning/](learning/) is the content the learning games share, whatever machine
-or world draws it: one alphabet with its glyphs and text layout (`text.puck`),
-the question bank and maths drills by subject and level with the rule that
-adapts the level (`questions.puck`), clues that name a scene's spots
-(`clues.puck`), critters and treasures (`finds.puck`), and the places and the
-progress record that travels between devices (`places.puck`). Each is a library
-of `let`s and functions; a cartridge imports it by relative path. The
-[Field Notes design](../../docs/game/edutainment/README.md) holds the contract.
+[learning/text.puck](learning/text.puck) is the text contract every learning game
+shares, whatever machine or world draws it: one alphabet with its glyphs and the
+compile-time functions that lay text out in a device's box. It is a library of
+`let`s and functions a cartridge imports by relative path; a world's own
+questions, clues, critters and places stand beside its games (the debug world's
+are `../debug/learning/`). The [Field Notes design](../../docs/game/edutainment/README.md)
+holds the contract.
 
 [timers.puck](timers.puck) is state that runs out or comes round on its own:
 `lapsingFlag(name, keys)` is a flag per key a rule starts with `<name>On[k] = 1`
