@@ -101,7 +101,7 @@ function terminalCamera(name, anchor, centre, halfHeight, fill = 0.5, tilt = 0, 
       { $type: "anchor", subject: anchor }
       {
         $type: "offset"
-        value: (centre + (((out * cosine((tilt * 0.017453293))) + ([0, 1, 0] * sine((tilt * 0.017453293)))) *
+        value: (centre + (((out * cosine((tilt * pi / 180))) + ([0, 1, 0] * sine((tilt * pi / 180)))) *
           terminalDistance(
             halfHeight,
             fill,
@@ -109,7 +109,7 @@ function terminalCamera(name, anchor, centre, halfHeight, fill = 0.5, tilt = 0, 
           )))
       }
       { $type: "lookAt", subject: anchor, targetOffset: centre }
-      { $type: "fieldOfView", fieldOfViewRadians: (fieldOfView * 0.017453293) }
+      { $type: "fieldOfView", fieldOfViewRadians: (fieldOfView * pi / 180) }
     ]
   }
   renderWidth: renderWidth
@@ -117,8 +117,8 @@ function terminalCamera(name, anchor, centre, halfHeight, fill = 0.5, tilt = 0, 
 }
 
 // How far an eye stands from a height of twice `halfHeight` for it to take `fill` of a view `fieldOfView` degrees tall.
-function terminalDistance(halfHeight, fill, fieldOfView) = ((halfHeight * cosine((fieldOfView * 0.008726646))) /
-  (fill * sine((fieldOfView * 0.008726646))))
+function terminalDistance(halfHeight, fill, fieldOfView) = ((halfHeight * cosine((fieldOfView * pi / 360))) /
+  (fill * sine((fieldOfView * pi / 360))))
 
 // A full view's route, for a screen row: the context button engages the screen from within `radius` metres and leaves
 // it again, and once the camera has framed the picture the window shows it alone on a matte of `fill`. A screen adds
@@ -191,17 +191,19 @@ function terminalPartOf(part, count) = range((part * terminalPart), minimum(((pa
 // spawn point the body stands at while engaged) and, optionally, `needs`: the body registers a body must hold at least
 // a value of to use it, [{ register, atLeast }] (`register: "size"` for a terminal a small body cannot reach). A body
 // that falls short stands in no terminal's reach, so the context button does nothing there and a terminal it is engaged
-// with lets it go. `margin` widens the reach a body must leave before it stops being in
-// it, so standing on the edge does not flicker. `near` is the framing's near plane, which cuts away the engaged body
-// where it stands between the terminal's camera and what it frames. `seats` sizes the cells (bodies 0 to seats - 1 are
-// seeded; a visitor's body takes a cell when it first engages, up to `capacity`). The terminals' controls come with
-// pointer capture (`pointerCapture`), listed after them so a seat engaged at a terminal keeps the terminal's controls
-// while its pointer rests on the terminal's own glass; `restingPage` is the page pointer capture refines. `console` is
-// the terminals' console (terminal-console.puck's `terminalConsole`), or null for none; `consoleSources` open and close
-// it, and the console's own page closes it on `consoleCloseSources` too, runs its line on `consoleEnterSources` and
-// erases on `consoleEraseSources`; `consoleTerminals` says how many of the first terminals carry it (null for all), so a
-// world whose later terminals show no console keeps none for them. `scrollSources` (the wheel) are the terminal's and
-// pointer capture's `scroll`, which a screen's rules read to scroll what it shows.
+// with lets it go. `margin` widens the reach a body must leave before it stops being in it, so standing on the edge
+// does not flicker. `near` is the framing's near plane, which cuts away the engaged body where it stands between the
+// terminal's camera and what it frames. `seats` sizes the cells (bodies 0 to seats - 1 are seeded; a visitor's body
+// takes a cell when it first engages, up to `capacity`).
+//
+// The terminals' controls come with pointer capture (`pointerCapture`), listed after them so a seat engaged at a
+// terminal keeps the terminal's controls while its pointer rests on the terminal's own glass; `restingPage` is the page
+// pointer capture refines. `console` is the terminals' console (terminal-console.puck's `terminalConsole`), or null for
+// none; `consoleSources` open and close it, and the console's own page closes it on `consoleCloseSources` too, runs its
+// line on `consoleEnterSources` and erases on `consoleEraseSources`; `consoleTerminals` says how many of the first
+// terminals carry it (null for all), so a world whose later terminals show no console keeps none for them.
+// `scrollSources` (the wheel) are the terminal's and pointer capture's `scroll`, which a screen's rules read to scroll
+// what it shows.
 template terminalPlay(terminals, radius = 1.6, height = 2, margin = 0.25, near = 0, seats = 4, capacity = 16, tapSources = [
   "mouse.button1"
 ], leaveSources = ["gamepad.rightShoulder"], backSources = ["gamepad.buttonEast"], restingPage = "base", console = null, consoleSources = [
@@ -211,10 +213,8 @@ template terminalPlay(terminals, radius = 1.6, height = 2, margin = 0.25, near =
 ], consoleEraseSources = ["keyboard.backspace"], scrollSources = ["mouse.wheel"], consoleTerminals = null) {
   let count = length(terminals)
   let consoled = ((consoleTerminals == null) ? count : consoleTerminals)
-  let gated = map(
-    terminals,
-    terminal => (({ needs [] } with terminal) with { conditions: terminalConditions(({ needs [] } with terminal)) })
-  )
+  let needing = map(terminals, terminal => ({ needs [] } with terminal))
+  let gated = map(needing, terminal => (terminal with { conditions: terminalConditions(terminal) }))
   let parts = range(0, floor((((count + terminalPart) - 1) / terminalPart)))
   // The terminals whose `needs` a body must hold, which the reach a body keeps checks besides the spot it stands at.
   let needy = filter(range(0, count), i => (length(gated[i].needs) > 0))
@@ -243,31 +243,19 @@ template terminalPlay(terminals, radius = 1.6, height = 2, margin = 0.25, near =
       }
     ]
     world {
-      row {
-        name: "terminalAt"
-        kind: Int
-        capacity: capacity
-        cells: map(range(0, seats), seat => { key: $"{seat}", value: 0 })
-      }
-      row {
-        name: "terminalNear"
-        kind: Int
-        capacity: capacity
-        cells: map(range(0, seats), seat => { key: $"{seat}", value: 0 })
-      }
-      row {
-        name: "terminalPosed"
-        kind: Int
-        capacity: capacity
-        cells: map(range(0, seats), seat => { key: $"{seat}", value: 0 })
+      for name in ["terminalAt", "terminalNear", "terminalPosed"] {
+        table $"{name}" capacity(capacity) {
+          for seat in range(0, seats) {
+            [seat] = 0
+          }
+        }
       }
       // Each terminal's `at`, keyed by its number, so the reach a body keeps reads the one terminal it is near.
       for (axis, a) in ["X", "Y", "Z"] {
-        row {
-          name: $"terminalSpot{axis}"
-          kind: Fixed
-          capacity: count
-          cells: map(range(0, count), i => { key: $"{i + 1}", value: $"{gated[i].at[a]}" })
+        table $"terminalSpot{axis}" capacity(count) {
+          for (terminal, i) in terminals {
+            [i + 1] = toFixed(terminal.at[a])
+          }
         }
       }
     }
