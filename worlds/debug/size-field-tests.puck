@@ -41,6 +41,11 @@ spawnPoints [
   { id: "stand", position [-6, 0, -2], yawDegrees: 0 }
 ]
 
+// The seats boot on the stage, at the shrink zone's full-size end; `stand` is where the terminal poses a body.
+bodies {
+  seatSpawns [stage]
+}
+
 state {
   body [
     {

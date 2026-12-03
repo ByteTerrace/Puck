@@ -7,7 +7,7 @@ namespace Puck.World.Games.Tests;
 
 /// <summary>Every relative path a world document authors resolves beside that document (<see cref="WorldDocumentPaths"/>):
 /// a loaded file's asset row reads the file beside it and never the executable's copy, a document with no directory
-/// refuses a relative row by name, a basis in another directory keeps naming its own files once merged, and a save to
+/// reads a relative row by its content pin and refuses it by name when the pin is not held, a basis in another directory keeps naming its own files once merged, and a save to
 /// another directory re-expresses the paths it writes.</summary>
 public sealed class WorldDocumentPathLawTests {
     private const string Patch = "patches/stinger.synth.json";
@@ -37,7 +37,10 @@ public sealed class WorldDocumentPathLawTests {
             reason: out var refusal,
             sourceName: "in-memory"
         ));
-        Assert.Contains(actualString: refusal, expectedSubstring: $"'{Patch}' is relative, and this document has no directory");
+        // A document with no directory names no file: it reads the row by its content pin, and refuses the row by name
+        // when the process holds no such content.
+        Assert.Contains(actualString: refusal, expectedSubstring: $"source '{Patch}' is read by its pin");
+        Assert.Contains(actualString: refusal, expectedSubstring: "which this process does not hold");
     }
     [Fact]
     public void ARelativeSourceNeverReadsTheExecutablesCopy() {

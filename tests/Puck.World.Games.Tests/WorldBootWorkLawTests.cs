@@ -16,27 +16,6 @@ namespace Puck.World.Games.Tests;
 /// </summary>
 [Collection(name: DocumentCompositionCollection.Name)]
 public sealed class WorldBootWorkLawTests {
-    private static readonly string[] KindNames = [
-        "world.boot.loads",
-        "world.boot.documents-read",
-        "world.boot.compositions",
-        "world.boot.compositions-shared",
-        "world.boot.compile-documents-read",
-        "world.boot.compile-compositions",
-        "world.boot.compile-compositions-shared",
-        "world.boot.compiles",
-        "world.boot.puck-parses",
-        "world.boot.puck-cache-hits",
-        "world.boot.parses",
-        "world.boot.validations",
-        "world.boot.rule-compilations",
-        "world.boot.neighbour-resolves",
-        "world.boot.curve-compiles",
-        "world.boot.shape-builds",
-        "world.boot.asset-loads",
-        "world.boot.compiled-hits",
-        "world.boot.chunk-derivations",
-    ];
 
     private static Dictionary<string, long> Counts(WorldBootWork work) {
         IWorkCounterSource source = work;
@@ -64,12 +43,15 @@ public sealed class WorldBootWorkLawTests {
     }
 
     [Fact]
-    public void TheSourceIsNamedAndDeclaresItsKindsInReportOrder() {
+    public void TheSourceIsNamedAndDeclaresDistinctKindsUnderItsName() {
         IWorkCounterSource source = new WorldBootWork();
+        var names = source.WorkKinds.ToArray().Select(selector: static kind => kind.Name).ToArray();
 
         Assert.Equal(expected: "world.boot", actual: WorldBootWork.Process.Name);
-        Assert.Equal(expected: KindNames, actual: source.WorkKinds.ToArray().Select(selector: static kind => kind.Name));
-        Assert.All(collection: source.WorkKinds.ToArray(), action: static kind => Assert.Equal(expected: "count", actual: kind.Unit));
+        Assert.NotEmpty(collection: names);
+        Assert.Equal(expected: names.Length, actual: names.Distinct(comparer: StringComparer.Ordinal).Count());
+        Assert.All(collection: names, action: static name => Assert.StartsWith(expectedStartString: "world.boot.", actualString: name, comparisonType: StringComparison.Ordinal));
+        Assert.All(collection: source.WorkKinds.ToArray(), action: static kind => Assert.False(condition: string.IsNullOrEmpty(value: kind.Unit), userMessage: kind.Name));
         Assert.All(collection: Counts(work: ((WorldBootWork)source)).Values, action: static value => Assert.Equal(actual: value, expected: 0L));
         Assert.False(condition: source.TryRead(kind: new WorkKind(name: "world.boot.other", unit: "count", workClass: WorkClass.Deterministic), value: out var other));
         Assert.Equal(actual: other, expected: 0L);

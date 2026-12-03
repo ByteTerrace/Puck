@@ -121,7 +121,7 @@ public sealed partial class WorldInputOwner {
     /// <param name="hash">The running hash.</param>
     /// <param name="recompute">Whether the retained rings and tables fold afresh instead of from the digest cached at
     /// their last write: the full recompute the cache is checked against.</param>
-    /// <remarks>What an admission without events moves (the step, the image, each source's level) folds each time,
+    /// <remarks>What an admission moves (the step's event count, the image, each source's level) folds each time,
     /// the sources' fixed registrations as the digest the constructor folded; the retained rings and tables (the last
     /// switch and the switch ring, holds, history, crossings, claims), which only an event, an expiry, a switch, a
     /// consumption or a restore changes, fold once per such write as one digest.</remarks>

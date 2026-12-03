@@ -77,10 +77,12 @@ public sealed partial class NavigationLawTests {
         for (var tick = 0; (tick < 60); tick++) {
             fixture.Step();
             cold.Step();
-            Assert.Equal(
-                expected: WorldStateHashComposition.HashAuthoritative(server: fixture.Server, tick: ((ulong)tick)),
-                actual: WorldStateHashComposition.HashAuthoritative(server: cold.Server, tick: ((ulong)tick))
+            var differing = WorldStateHashComposition.DifferingComponents(
+                left: WorldStateHashComposition.AuthoritativeComponents(server: fixture.Server, tick: ((ulong)tick)),
+                right: WorldStateHashComposition.AuthoritativeComponents(server: cold.Server, tick: ((ulong)tick))
             );
+
+            Assert.True(condition: (differing.Count == 0), userMessage: $"tick {tick}: the restored authority differs in {string.Join(separator: ", ", values: differing)}");
         }
     }
 }

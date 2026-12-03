@@ -26,7 +26,7 @@ public sealed class SdfFrameBlockLawTests {
         Assert.Equal(lanes ? 3f : 0f, BitConverter.ToSingle(block, Offset(SdfWorldPackage.WorldLanes) + 8));
         Assert.Equal(edges ? 1u : 0u, BitConverter.ToUInt32(block, Offset(SdfWorldPackage.InkEdges)));
         Assert.Equal(123u, BitConverter.ToUInt32(block, Offset(SdfWorldPackage.ShadeDefault)));
-        Assert.Equal(shade.IdentityBytes.ToArray(), block.AsSpan(Offset(SdfWorldPackage.ShadeIdentity), 32).ToArray());
+        Assert.Equal(shade.IdentityBytes.ToArray(), block.AsSpan(Offset(SdfWorldPackage.ShadeIdentity), shade.IdentityBytes.Length).ToArray());
     }
     [Fact]
     public void StampFadeBelongsToOneViewAndOtherViewsStaySolid() {

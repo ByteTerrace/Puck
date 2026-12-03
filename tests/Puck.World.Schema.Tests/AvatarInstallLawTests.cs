@@ -104,7 +104,7 @@ public sealed class AvatarInstallLawTests {
     }
 
     [Fact]
-    public void TheAvatarLabsVisitAcceptsTheHomesWalkerUnderItsEnvelope_AndSeatsTheMothAsItsOwn() {
+    public void TheAvatarLabsVisitAcceptsTheHomesWalkerUnderItsEnvelope_AndTheHomeAcceptsTheMoth() {
         var home = Load(relativePath: "worlds/debug/labs/avatars.puck");
         var visit = Load(relativePath: "worlds/debug/labs/avatars-visit.puck");
         var walker = Export(definition: home, name: "walker");
@@ -115,9 +115,12 @@ public sealed class AvatarInstallLawTests {
         Assert.True(condition: WorldAvatarInstall.IsInstalled(definition: arrived.Definition, key: WorldAvatarModule.Key(module: walker)));
         Assert.Contains(collection: WorldAvatarModule.Exported(definition: home).Keys, expected: arrived.Key);
 
+        // The home stands on the set and imports the labs' standard, which declares the rows the Moth's creations read, so
+        // she arrives as herself; a world without them seats her as its own (TheMothExports_AndAWorldLackingTheRowsHerLooksRead…).
         var moth = Export(definition: visit, name: "moth");
+        var visited = WorldAvatarInstall.Install(current: home, module: moth);
 
-        Assert.Equal(expected: WorldAvatarPolicy.Substitute, actual: WorldAvatarInstall.Install(current: home, module: moth).Policy);
+        Assert.True(condition: (visited.Policy == WorldAvatarPolicy.Accept), userMessage: string.Join(separator: " | ", values: visited.Refusals));
     }
 
     [Fact]

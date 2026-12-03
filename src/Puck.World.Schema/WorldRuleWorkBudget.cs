@@ -326,7 +326,7 @@ public readonly record struct WorldRuleWorkBudget(int RuleRows, int InteractionR
     // with its check units, priced at the figures the evaluator measures.
     private static (Puck.State.Rules.RuleHostWork Recurring, Puck.State.Rules.RuleHostWork Worst) FlockAffinityCost(WorldDefinition definition, WorldFactsCompileContext context) {
         var capacity = definition.Population.Capacity;
-        var stepTicks = Puck.Maths.FixedTickConversion.PerRate(ratePerSecond: (uint)definition.SimulationRateHz);
+        var stepTicks = Puck.Maths.FixedTickConversion.PerRate(ratePerSecond: (uint)WorldRuleTimePricing.BudgetRateHz(definition: definition));
         var recurring = Puck.State.Rules.RuleHostWork.Zero;
         var worst = Puck.State.Rules.RuleHostWork.Zero;
 
