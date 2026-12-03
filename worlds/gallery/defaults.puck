@@ -8,8 +8,11 @@
 //   the Moth, who seats every local player (player.puck)
 //   the day with the clocks it reads, and the moon's frame (day-alone.puck, moon-frame.puck)
 //   the set's controls and the inspection lever's exposure (set-controls.puck, exposure.puck)
-//   the place guide, every player's hand torch, switched by 6, and a body's size register, which the building's size
-//   field writes (the standard's place.puck, flashlight.puck and size.puck)
+//   the place guide and a body's size register, which the building's size field writes (the standard's place.puck and
+//   size.puck)
+//
+// Every player's hand torch, switched by 6, is keyed by the bodies the world's players hold, so the world-level choices
+// stand it (gallery-world.puck's `galleryWorldChoices`).
 
 import "../standard/noclip"
 import "player"
@@ -18,14 +21,12 @@ import "moon-frame"
 import "set-controls"
 import "exposure"
 import "../standard/place"
-import "../standard/flashlight"
 import "../standard/size"
 
 // What a root that imports this fragment names of the documents above, re-exported because an import hands on only
-// what the imported document itself exports: the screens' material, the day's clocks and lever, the place carrier and
-// the torch's looks.
+// what the imported document itself exports: the screens' material, the day's clocks and lever and the place carrier.
 exports {
   bindings [crt]
-  reads [day, pair, altitude, place, `flashlight-none`, `flashlight-lit`, flashlight]
+  reads [day, pair, altitude, place]
   actions [day]
 }

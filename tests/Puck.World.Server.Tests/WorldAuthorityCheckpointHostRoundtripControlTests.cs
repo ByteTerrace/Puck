@@ -267,7 +267,7 @@ public sealed class WorldAuthorityCheckpointHostRoundtripControlTests : IDisposa
     // point. WorldPopulation.TryResumeParkedPeer (the peer-range counterpart of TryResumeParkedSeat) resumes a
     // genuinely reconnecting peer's SAME retained body — same slot, same generation, same grant table — in place.
     // The control is what a reconnect does WITHOUT it: the ordinary fresh-admission door
-    // (TryAdmitRemotePeer/HighestFreeSlot) never revisits an Active-and-Parked slot, so it mints a SECOND body at a
+    // (TryAdmitRemotePeer/FirstFreeVisitorBody) never revisits an Active-and-Parked slot, so it mints a SECOND body at a
     // different index for the identical identity, leaving the first one parked and orphaned — one real peer now
     // controlling two bodies, which is the duplication a reconnect must not cause.
     //
