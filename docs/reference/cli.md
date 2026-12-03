@@ -4345,7 +4345,9 @@ these lines alone, with no bake.
   group's field as the bake kernel answers it, a value, material and
   tetrahedral gradient a sample, with taps at least half a millimetre out since
   the evaluator answers in steps of 2⁻¹⁶ m. A bake change is measured this way
-  with no device; a group whose field the evaluator refuses is named as such.
+  with no device. Crossings covered only by an air surface the bake discarded
+  are reported as `closed`. A group whose field the evaluator refuses is named
+  as such. A stored-mesh audit has no record of the discarded air surfaces.
   Its header line counts the collapse's work over every mesh it levelled
   (`SdfMeshCollapse.ProcessWork`: levels run and kept, passes, places priced,
   collapses tried and taken), which is how a change to the levels is costed in

@@ -514,10 +514,9 @@ public sealed partial class SdfMeshPathBake {
     /// groups).</summary>
     public IReadOnlySet<int>? Selection { get; init; }
 
-    /// <summary>Gets the observer handed each baked group's selector and the map of which cells its final lattice's refinement
-    /// flagged (<see cref="SdfSampledLattice.RefinementMap"/>), as the group's contour starts, on the thread running that
-    /// stage; <see langword="null"/>, a residency's bake, copies nothing. An offline audit sets it to ask whether a defect's
-    /// cell was ever flagged.</summary>
+    /// <summary>Gets the observer handed each baked group's selector and its refinement and closure evidence after the
+    /// contour is extracted, on the thread running that stage. An offline audit uses the evidence to identify flagged
+    /// cells and discarded air. A residency leaves the observer <see langword="null"/> and copies nothing.</summary>
     public Action<int, SdfRefinementMap>? RefinementObserver { get; init; }
 
     /// <summary>Gets the library the bake stores each group's mesh in and takes a group of geometry it holds from, rather
@@ -2498,6 +2497,34 @@ public sealed partial class SdfMeshPathBake {
         }
         low = Vector3.Min(value1: low, value2: sheetLow);
         high = Vector3.Max(value1: high, value2: sheetHigh);
+
+        // A long box can fall between the coarse samples across its thin axis. Keep its known support inside the
+        // next lattice, with one step of room beyond any face the search would otherwise clip.
+        if (!group.Clamped && (group.Boxes.Count > 0)) {
+            var boxLow = new Vector3(float.PositiveInfinity);
+            var boxHigh = new Vector3(float.NegativeInfinity);
+
+            foreach (var (center, half, rotation, _) in group.Boxes) {
+                var extent = SdfMeshBox.Turned(center: Vector3.Zero, half: half, offset: Vector3.Zero, turn: rotation).AxisHalf;
+                boxLow = Vector3.Min(boxLow, center - extent);
+                boxHigh = Vector3.Max(boxHigh, center + extent);
+            }
+
+            for (var axis = 0; axis < 3; axis++) {
+                if ((boxLow[axis] > low[axis]) && (boxHigh[axis] < high[axis])) { continue; }
+
+                var supportLow = boxLow[axis];
+                var supportHigh = boxHigh[axis];
+
+                foreach (var member in group.Members) {
+                    supportLow = MathF.Min(supportLow, member.Low[axis]);
+                    supportHigh = MathF.Max(supportHigh, member.High[axis]);
+                }
+
+                low[axis] = MathF.Min(low[axis], supportLow - request.Cell[axis]);
+                high[axis] = MathF.Max(high[axis], supportHigh + request.Cell[axis]);
+            }
+        }
         var empty = !(low.X <= high.X);
 
         // An empty result is a fact about the geometry, stored whether or not the group is still planned.
@@ -3029,12 +3056,13 @@ public sealed partial class SdfMeshPathBake {
 
         group.DiagnosticCell = lattice.ContourCell;
         group.RefinedCells = lattice.MeasuredCells;
-        RefinementObserver?.Invoke(arg1: group.Selector, arg2: lattice.RefinementMap());
+        var diagnostic = (RefinementObserver is null) ? null : lattice.RefinementMap();
         SdfContour? contour = null;
         var started = SdfMeshBakeReport.StageStart.Now();
 
         try {
-            contour = lattice.Contour(helpersIdle: WorkersIdle, products: group.ContourProducts);
+            contour = lattice.Contour(helpersIdle: WorkersIdle, products: group.ContourProducts, diagnostic: diagnostic);
+            if (diagnostic is not null) { RefinementObserver?.Invoke(arg1: group.Selector, arg2: diagnostic); }
         } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException)) {
             SdfMeshBakeReport.Refused(refusal: exception.Message, selector: group.Selector);
         }
@@ -3179,7 +3207,7 @@ public sealed partial class SdfMeshPathBake {
         gradient /= length;
         if (!(Vector3.Dot(vector1: gradient, vector2: projection.Outward(vertex: vertex)) > 0f)) { return false; }
         var beside = ((vertex < contour.Beside.Length) ? contour.Beside.Span[vertex] : ((sbyte)0));
-        var cut = (((beside < 0) && (distance < 0f)) || ((beside > 0) && (distance > 0f)));
+        var cut = (((beside == -1) && (distance < 0f)) || ((beside == 1) && (distance > 0f)));
         var point = projection.Move(amount: out var amount, contour: contour, displacement: (-distance * gradient), vertex: vertex);
 
         if (!(amount > 0f)) { return false; }
