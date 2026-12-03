@@ -124,4 +124,11 @@ public readonly record struct ContentPin {
     /// <returns>The pin's text form.</returns>
     public override string ToString() =>
         (Prefix + Hex);
+    /// <summary>Returns whether text is this pin's canonical text form (<see cref="ToString"/>), compared ordinally
+    /// without building that form.</summary>
+    /// <param name="text">The text to compare.</param>
+    /// <returns><see langword="true"/> when <paramref name="text"/> equals the pin's text form.</returns>
+    /// <exception cref="InvalidOperationException">The pin is the default, which carries no digest.</exception>
+    public bool IsSpelledBy(ReadOnlySpan<char> text) =>
+        (text.StartsWith(value: Prefix, comparisonType: StringComparison.Ordinal) && text[Prefix.Length..].SequenceEqual(other: Hex));
 }

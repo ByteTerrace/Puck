@@ -9,7 +9,7 @@ namespace Puck.SdfVm.Tests;
 [Collection(ProcessWorkCollection.Name)]
 public sealed class SdfMeshArrivalLawTests(ITestOutputHelper output) {
     [System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.Method, Name = "PublishMeshIrradiance")]
-    private static extern void PublishIrradiance(SdfWorldTables tables, IGpuBuffer feedback);
+    private static extern void PublishIrradiance(SdfWorldTables tables, IGpuBuffer feedback, bool moved);
     [System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.Method, Name = "SettleMeshIrradiance")]
     private static extern void SettleIrradiance(SdfWorldTables tables);
     [System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.Method, Name = "ServiceMemoryTrim")]
@@ -23,7 +23,7 @@ public sealed class SdfMeshArrivalLawTests(ITestOutputHelper output) {
             (SdfMeshIrradianceProbe.ProbeWords * 4L), 1, services.BufferFactory, services.Bindings,
             services.Recorder, null, default);
 
-        PublishIrradiance(rig.Engine, feedback.Buffer(slot: 0));
+        PublishIrradiance(rig.Engine, feedback.Buffer(slot: 0), true);
         rig.Engine.RetireBackgroundResource(replaced: feedback);
         ServiceTrim(tables: rig.Engine);
         ServiceTrim(tables: rig.Engine); // A hidden residency may service retirements repeatedly before its next upload.
@@ -72,7 +72,9 @@ public sealed class SdfMeshArrivalLawTests(ITestOutputHelper output) {
         frame = frame with { MeshDraws = new[] { small }, MeshDrawsRevision = 2 };
         rig.Engine.Pack(frame: frame);
         rig.Engine.SubmitUpload();
+        // The trim is served on the frame thread, as a residency serves it before every prepared frame.
         MemoryAccount.Shared.TrimCaches();
+        ServiceTrim(tables: rig.Engine);
         rig.Engine.Pack(frame: frame);
         rig.Engine.SubmitUpload();
         LandRootCut(frame: frame, rig: rig);
@@ -115,7 +117,8 @@ public sealed class SdfMeshArrivalLawTests(ITestOutputHelper output) {
         SdfRowChecks.Enabled = true;
         try {
             using var rig = new Rig(slots: 1);
-            var mesh = new SdfMesh(positions: new Vector3[(1 << 20)], indices: new uint[] { 0, 1, 2 });
+            // Large enough that its region is past the least region (SdfMeshRegionStore.GranuleBytes), which no fit shrinks.
+            var mesh = new SdfMesh(positions: new Vector3[(1 << 21)], indices: new uint[] { 0, 1, 2 });
             var draw = new SdfMeshDraw(mesh, Matrix4x4.Identity, 0, "large");
             var frame = Frame(program: rig.LiveProgram, time: 0, transforms: Transforms(slots: 1)) with { MeshDraws = new[] { draw } };
 
@@ -125,6 +128,7 @@ public sealed class SdfMeshArrivalLawTests(ITestOutputHelper output) {
 
             rig.Engine.ForceMeshLimit(bytes: 0);
             MemoryAccount.Shared.TrimCaches();
+            ServiceTrim(tables: rig.Engine);
             RenderRootCut(frame: frame, rig: rig);
             Assert.True(condition: (rig.Engine.MeshRegionBytes < held));
             Assert.Equal((shrinks + 1), SdfRowChecks.ProcessWork.Read(kind: SdfRowChecks.Shrinks));

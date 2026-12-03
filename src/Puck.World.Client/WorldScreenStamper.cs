@@ -31,7 +31,9 @@ public static class WorldScreenStamper {
         // about the origin: too coarse to hold a thin slab or keep a body behind it off its face.
         // The chain starts at the world point itself: it follows whatever the composition emitted before it, and an
         // instance before it may have left its pose on the point (a stamp-pool slot's TransformDynamic), which a segment
-        // without its own ResetPoint would inherit.
+        // without its own ResetPoint would inherit. No reset closes the instance for the same reason: the instance can be
+        // culled, so whatever follows it starts from the world point on its own (SdfProgram refuses a stream where it
+        // would not), and a closing reset is a directory entry that composes nothing.
         var radius = halfExtents.Length() + MathF.Max(0f, screen.Round);
         var detail = MathF.Min(MathF.Min(screen.HalfWidth, screen.HalfHeight), screen.HalfDepth);
         if (surfaceSlot >= 0) {
@@ -51,7 +53,6 @@ public static class WorldScreenStamper {
             surfaceSlot: surfaceSlot,
             screenIndex: screen.Index
         )
-            .ResetPoint()
             .EndInstance();
     }
 }

@@ -124,7 +124,7 @@ public sealed class WorldRuleTimePricing {
         );
 
         WorldRuleDevicePrice Read(RuleCostCalibration calibration, string device, string source) {
-            var price = calibration.Price(hostUnits: budget.HostWorkUnitsPerTick, lines: lines, writers: writers);
+            var price = calibration.Price(hostUnits: budget.HostWorkUnitsPerTick, lines: lines, worstHostUnits: budget.HostWorstWorkUnitsPerTick, writers: writers);
 
             return new WorldRuleDevicePrice(Calibration: calibration, Device: device, Source: source, Tick: price.Tick, Worst: price.Worst) { Detail = price };
         }

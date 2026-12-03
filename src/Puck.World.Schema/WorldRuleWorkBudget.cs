@@ -25,9 +25,12 @@ namespace Puck.World;
 public readonly record struct WorldRuleWorkBudget(int RuleRows, int InteractionRows, long EvaluationSlots, RuleWork WorkUnitsPerTick,
     RuleWork FlockAffinityWorkUnitsPerTick = default, int DecisionImagePointsPerTick = 0, int DecisionGridBuildsPerTick = 0, long DecisionGridPointsPerTick = 0,
     RuleWork WorstWorkUnitsPerTick = default) {
-    /// <summary>Gets the units of the passes the host runs beside the rules: the flock affinities and the decision
-    /// perception.</summary>
+    /// <summary>Gets the units one tick of play spends in the passes the host runs beside the rules: the flock
+    /// affinities, spread over their sensing period, and the decision perception.</summary>
     public RuleWork HostWorkUnitsPerTick { get; init; }
+    /// <summary>Gets the units those passes spend when every observer runs at once (a boot, or every producer changing
+    /// together), which the worst case reports.</summary>
+    public RuleWork HostWorstWorkUnitsPerTick { get; init; }
 
     /// <summary>Gets the sheet's lines in the evaluation order's own order: one per rule of
     /// <see cref="RuleEvaluationOrder.Rules"/>, then one per interaction, so a host prices each compiled rule it runs
@@ -54,7 +57,8 @@ public readonly record struct WorldRuleWorkBudget(int RuleRows, int InteractionR
             (DecisionGridBuildsPerTick != other.DecisionGridBuildsPerTick) ||
             (DecisionGridPointsPerTick != other.DecisionGridPointsPerTick) ||
             (WorstWorkUnitsPerTick != other.WorstWorkUnitsPerTick) ||
-            (HostWorkUnitsPerTick != other.HostWorkUnitsPerTick)
+            (HostWorkUnitsPerTick != other.HostWorkUnitsPerTick) ||
+            (HostWorstWorkUnitsPerTick != other.HostWorstWorkUnitsPerTick)
         ) {
             return false;
         }
@@ -108,6 +112,7 @@ public readonly record struct WorldRuleWorkBudget(int RuleRows, int InteractionR
         hash.Add(value: DecisionGridPointsPerTick);
         hash.Add(value: WorstWorkUnitsPerTick);
         hash.Add(value: HostWorkUnitsPerTick);
+        hash.Add(value: HostWorstWorkUnitsPerTick);
 
         if (RuleLines is { Count: > 0 } lines) {
             hash.Add(value: lines.Count);
@@ -260,7 +265,7 @@ public readonly record struct WorldRuleWorkBudget(int RuleRows, int InteractionR
             contributors: lines,
             writers: writers
         );
-        var flockCost = FlockAffinityCost(
+        var (flockRecurring, flockCost) = FlockAffinityCost(
             context: context,
             definition: definition
         );
@@ -289,7 +294,8 @@ public readonly record struct WorldRuleWorkBudget(int RuleRows, int InteractionR
             DecisionGridBuildsPerTick: decisionScales.Count,
             DecisionGridPointsPerTick: gridPoints
         ) {
-            HostWorkUnitsPerTick = (flockCost + perceptionCost),
+            HostWorkUnitsPerTick = (flockRecurring + perceptionCost),
+            HostWorstWorkUnitsPerTick = (flockCost + perceptionCost),
             Writers = writers,
         };
     }
@@ -301,8 +307,16 @@ public readonly record struct WorldRuleWorkBudget(int RuleRows, int InteractionR
 
         return $"region '{placementId}' {terms} = {bound}";
     }
-    private static RuleWork FlockAffinityCost(WorldDefinition definition, WorldFactsCompileContext context) {
-        var maximum = RuleWork.Zero;
+    // The flock-affinity pass's units: every observer's neighbor weights at once (Worst: initial samples and explicit
+    // producer changes may align every observer), and what one tick of play runs (Recurring). A follower re-perceives
+    // once per its profile's period, and WorldPopulation.RefreshFlockPerception spreads the followers' phases evenly
+    // through the period (period * index / capacity), so a tick sees at most the share of the population one world
+    // step covers. Each body runs one producer at a time, so the dearest producer prices every observer in both.
+    private static (RuleWork Recurring, RuleWork Worst) FlockAffinityCost(WorldDefinition definition, WorldFactsCompileContext context) {
+        var capacity = definition.Population.Capacity;
+        var stepTicks = Puck.Maths.FixedTickConversion.PerRate(ratePerSecond: (uint)definition.SimulationRateHz);
+        var recurring = RuleWork.Zero;
+        var worst = RuleWork.Zero;
 
         foreach (var kit in definition.Kits) {
             foreach (var producer in kit.Producers.Values) {
@@ -312,16 +326,18 @@ public readonly record struct WorldRuleWorkBudget(int RuleRows, int InteractionR
                     definition: definition,
                     profile: profile
                 );
+                var perObserver = (profile.MaxNeighbors * compiled.WorkUnitsPerNeighbor);
+                var period = FixedWorldFlockProfile.PeriodOf(source: profile);
+                var perTick = ((period <= stepTicks)
+                    ? capacity
+                    : (long)UInt128.Min(x: (ulong)capacity, y: (((((UInt128)(ulong)capacity) * stepTicks) + (period - 1UL)) / period)));
 
-                maximum = RuleWork.Max(
-                    left: maximum,
-                    right: (profile.MaxNeighbors * compiled.WorkUnitsPerNeighbor)
-                );
+                recurring = RuleWork.Max(left: recurring, right: (perTick * perObserver));
+                worst = RuleWork.Max(left: worst, right: (capacity * perObserver));
             }
         }
 
-        // Initial samples and explicit producer changes may align every observer, regardless of normal cadence.
-        return (definition.Population.Capacity * maximum);
+        return (recurring, worst);
     }
     // FromCreation carries no statically-derivable footprint; the caller falls back to the population capacity for it.
     private static float? FootprintRadius(WorldCollider? collider) => collider switch {

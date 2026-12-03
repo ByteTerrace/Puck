@@ -117,7 +117,7 @@ public sealed partial class WorldAddonRuntime {
                         for (var i = 0; (i < bytes.Length); i++) { value |= (((ulong)bytes[i]) << (i * 8)); }
                         a = unchecked((long)value);
                     } else {
-                        a = unchecked((long)Fnv1aHash.Compute(values: bytes));
+                        a = unchecked((long)ProbeHash.Compute(values: bytes));
                     }
                     b = ((m_server.Machines.MachineAt(index: subject.Value) is IMachineFrameProgress progress)
                         ? progress.NativeFrameIndex : -1);

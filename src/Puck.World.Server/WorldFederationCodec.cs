@@ -1010,7 +1010,7 @@ public static partial class WorldFederationCodec {
     /// <param name="snapshot">The whole tick image.</param>
     /// <returns>A non-zero digest of the image, which does not depend on <see cref="WorldSnapshot.Check"/>.</returns>
     public static ulong SnapshotDigest(in WorldSnapshot snapshot) =>
-        (Puck.Maths.Fnv1aHash.Compute(values: WriteWholeSnapshot(snapshot: (snapshot with { Check = 0UL })).WrittenMemory.Span) | 1UL);
+        (Puck.Maths.ProbeHash.Compute(values: WriteWholeSnapshot(snapshot: (snapshot with { Check = 0UL })).WrittenMemory.Span) | 1UL);
     /// <summary>Reports whether a response record of <paramref name="length"/> bytes is within the cap its receiver
     /// holds it to (<see cref="MaxResponseBytes"/>), so an encoder refuses what a decoder would.</summary>
     /// <param name="kind">The response kind.</param>

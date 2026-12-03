@@ -44,8 +44,7 @@ public sealed partial class StateArena {
     private ArenaColumnBuffer<int> m_previousSlots;
     private ArenaColumnBuffer<int> m_headSlots;
     private ArenaColumnBuffer<int> m_tailSlots;
-    private int[][] m_positions;
-    private ulong[] m_positionVersions;
+    private PositionTable?[] m_positions;
 
     private int[] m_reorderAt = [];
     private int[] m_reorderWhich = [];
@@ -82,6 +81,9 @@ public sealed partial class StateArena {
     private ArenaColumnBuffer<string?>? m_texts;
 
     private ArenaColumnBuffer<bool>?[] m_changeDiffers = new ArenaColumnBuffer<bool>?[ArenaColumns.All.Length];
+    // What each MemberKey position held when the closing scope opened, for the move that names the key that left
+    // (MembershipMove); written by SettleVersions' walk, read only for positions it just wrote.
+    private ArenaColumnBuffer<long>? m_memberKeysBefore;
 
     private long m_changeEpoch;
 
@@ -161,8 +163,7 @@ public sealed partial class StateArena {
         m_previousSlots = new(column: ArenaColumn.PreviousSlot, layout: layout);
         m_headSlots = new(column: ArenaColumn.HeadSlot, layout: layout);
         m_tailSlots = new(column: ArenaColumn.TailSlot, layout: layout);
-        m_positions = new int[layout.RowCount][];
-        m_positionVersions = new ulong[layout.RowCount];
+        m_positions = new PositionTable?[layout.RowCount];
         m_memberCounts = new long[layout.RowCount];
         m_memberKeys = new int[layout.CellSlotCount];
         m_numbers = new long[layout.CellSlotCount];
@@ -174,6 +175,7 @@ public sealed partial class StateArena {
         m_rowGenerations = new ulong[layout.RowCount];
         m_rowVersions = new IndexVersions(count: layout.RowCount);
         m_deliveryRows = new bool[layout.RowCount];
+        m_cellMoveWatched = new bool[layout.RowCount];
         m_rows = NormalizeRows(
             bytes: out m_declarationVisibilityBytes,
             reason: out reason,
@@ -596,7 +598,9 @@ public sealed partial class StateArena {
         m_journal.CommitScope(mark: mark);
     }
     /// <summary>Returns a row's generation: a counter that moves on every mutation of the row, including a no-op
-    /// write and a rewind, so anything caching a derived answer over the row's storage invalidates on it.</summary>
+    /// write and a rewind, and on every mutation of a row its clock nests on (<see cref="StateCatalog.NestedClocks"/>),
+    /// whose line its live numbers read. Anything caching a derived answer over the row's storage, or over its live
+    /// numbers at fixed clocks, invalidates on it.</summary>
     /// <param name="rowOrdinal">The row's catalog ordinal.</param>
     /// <returns>The generation.</returns>
     public ulong RowGeneration(int rowOrdinal) => m_rowGenerations[rowOrdinal];
@@ -774,9 +778,23 @@ public sealed partial class StateArena {
 
             if (m_laneTouches.Length != 0) { NoteLaneTouch(row: row, column: column, index: index); }
             if (m_boardPlanes.Length != 0) { NoteBoardPlanes(row: row, column: column, index: index, before: before); }
+            BumpNestedGenerations(row: row);
         }
     }
-    private void MarkVersion(ArenaColumn column, int index) {
+    // A row whose clock nests on another reads that row's line at every live read, so whatever moves the parent's
+    // storage moves what the nested row answers at the same clocks: its generation moves too, through every depth. A
+    // write that moves the line settles the nested rows itself (SettleNested); a load, a restore or a projection import
+    // of the parent alone reaches them only here.
+    private void BumpNestedGenerations(int row, int depth = 0) {
+        if (depth >= StateAdvance.MaxNestingDepth) { return; }
+        foreach (var child in m_catalog.NestedClocks(rowOrdinal: row)) {
+            m_rowGenerations[child]++;
+            BumpNestedGenerations(depth: (depth + 1), row: child);
+        }
+    }
+    // previousMemberKey is what a MemberKey position held before the change (-1 for a free slot), which names the key
+    // that left; it is read for no other column.
+    private void MarkVersion(ArenaColumn column, int index, long previousMemberKey) {
         if (column == ArenaColumn.LaneRoster) {
             var lane = LaneOfRoster(rosterIndex: index);
 
@@ -802,10 +820,43 @@ public sealed partial class StateArena {
                 ArenaColumn.Behavior or ArenaColumn.Observation);
 
             if (keyed) {
-                NoteChange(row: row, key: KeyAtSlot(layout: m_layout[row], slot: index));
+                // A write to a slot no member holds once the commit lands (a removal clearing its cell) names no cell;
+                // the member that left is named by its own MemberKey move.
+                var key = KeyAtSlot(layout: m_layout[row], slot: index);
+
+                NoteChange(kind: (key.IsValid ? ArenaCellMoveKind.Cell : ArenaCellMoveKind.Slots), key: key, row: row);
+            } else if (column == ArenaColumn.MemberKey) {
+                // The slot's key before and after: the one that left, the one that joined, or both when a freed slot
+                // was taken again in the same commit. The row takes its one disclosure mark either way; the second key
+                // reaches the move readers on a move of its own.
+                var left = ((previousMemberKey >= 0L) ? m_keys.KeyAt(ordinal: ((int)previousMemberKey)) : default);
+                var joined = ((m_memberKeys[index] >= 0) ? m_keys.KeyAt(ordinal: m_memberKeys[index]) : default);
+
+                MarkDisclosureRow(kind: ArenaCellMoveKind.Member, member: (left.IsValid ? left : joined), row: row);
+                if (left.IsValid && joined.IsValid) { NoteChange(kind: ArenaCellMoveKind.Member, key: joined, row: row); }
             } else {
-                MarkDisclosureRow(row: row);
+                var (kind, member) = MembershipMove(column: column, index: index, row: row);
+
+                MarkDisclosureRow(kind: kind, member: member, row: row);
             }
+        }
+    }
+    // What a change beyond a held cell's value and its slot's key tells a move reader. Every way a key joins or leaves
+    // a member row writes its slot's MemberKey (an insert stores the key, a removal and a row clear write -1, a pool
+    // claim or release writes it too), and a value appearing or going away on a held member writes its Presence; so
+    // with the MemberKey moves, the keys named here cover every member whose number the commit gave or took, and the
+    // links, ends and count that move with them, or with a reorder, change no key's number.
+    private (ArenaCellMoveKind Kind, CellKey Member) MembershipMove(ArenaColumn column, int index, int row) {
+        switch (column) {
+            case ArenaColumn.Presence:
+                // A slot no member holds now held none before either, or its MemberKey move names the key that left.
+                return ((KeyAtSlot(layout: m_layout[row], slot: index) is { IsValid: true } held)
+                    ? (ArenaCellMoveKind.Member, held)
+                    : (ArenaCellMoveKind.Slots, default));
+            case ArenaColumn.NextSlot or ArenaColumn.PreviousSlot or ArenaColumn.HeadSlot or ArenaColumn.TailSlot or ArenaColumn.MemberCount:
+                return (ArenaCellMoveKind.Slots, default);
+            default:
+                return (ArenaCellMoveKind.Row, default);
         }
     }
     private void MarkRowVersion(int rowOrdinal, bool changesRecorded = false) {
@@ -819,8 +870,8 @@ public sealed partial class StateArena {
     // The one door for a commit that changes a row beyond a held cell's value, clock, behaviour or observation stamp:
     // the window's carrier names the whole row, the disclosure index is owed a rebuild, and the row's structure
     // version takes a value no row has held.
-    private void MarkDisclosureRow(int row) {
-        NoteChange(row: row);
+    private void MarkDisclosureRow(int row, ArenaCellMoveKind kind = ArenaCellMoveKind.Row, CellKey member = default) {
+        NoteChange(kind: kind, key: member, row: row);
         DisclosureRevision++;
         if (row >= m_rowStructures.Length) { Array.Resize(array: ref m_rowStructures, newSize: Math.Max(val1: (row + 1), val2: m_layout.RowCount)); }
         m_rowStructures[row] = ++m_structureClock;
@@ -884,6 +935,10 @@ public sealed partial class StateArena {
             }
 
             differs[slot] = Differs(entry: entry);
+            if (entry.Column == ArenaColumn.MemberKey) {
+                // The last entry seen is the scope's first write, whose recorded key the slot held when it opened.
+                (m_memberKeysBefore ??= new ArenaColumnBuffer<long>(column: ArenaColumn.MemberKey, layout: m_layout))[slot] = entry.Number;
+            }
         }
 
         // Every row that took a change to anything but a number cell is marked before any version moves, so the
@@ -901,9 +956,12 @@ public sealed partial class StateArena {
         try {
             for (var index = 0; (index < m_touchedCount); index++) {
                 if (m_changeDiffers[m_touchedColumn[index]]![m_touchedIndex[index]]) {
+                    var column = ((ArenaColumn)m_touchedColumn[index]);
+
                     MarkVersion(
-                        column: ((ArenaColumn)m_touchedColumn[index]),
-                        index: m_touchedIndex[index]
+                        column: column,
+                        index: m_touchedIndex[index],
+                        previousMemberKey: ((column == ArenaColumn.MemberKey) ? m_memberKeysBefore![m_touchedIndex[index]] : -1L)
                     );
                 }
             }

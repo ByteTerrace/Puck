@@ -68,11 +68,11 @@ public interface IWorldScatterState {
     /// <summary>Reads one instance's override, resolving the key among the keys the state already holds, so a read mints
     /// no key and allocates nothing.</summary>
     /// <param name="row">The keyed integer state row.</param>
-    /// <param name="key">The instance's <see cref="WorldScatterInstance.Id"/> in invariant decimal, the row's key; the
-    /// characters are read during the call only.</param>
+    /// <param name="id">The instance's <see cref="WorldScatterInstance.Id"/>, whose invariant decimal spelling is the
+    /// row's key.</param>
     /// <param name="value">The override, when the row holds one.</param>
     /// <returns><see langword="true"/> when the row holds an integer under the key.</returns>
-    bool TryRead(string row, ReadOnlySpan<char> key, out long value);
+    bool TryRead(string row, ulong id, out long value);
 }
 /// <summary>The field lattices a world's scatter programs read, by region: the authority's live lattices or a
 /// presentation's published copy. Sampling reads the lattices; the owner keeps them unchanged while any generation reads
@@ -166,7 +166,7 @@ public sealed class WorldScatterFields {
         ArgumentNullException.ThrowIfNull(argument: program);
         if (program.Fields.Count == 0) { return 0UL; }
         var binding = (Binding)Bind(program: program);
-        var revisions = Fnv1aHash.Create();
+        var revisions = ProbeHash.Create();
 
         foreach (var rows in binding.Rows) {
             foreach (var (lattice, field) in rows) {
@@ -208,6 +208,7 @@ public sealed class WorldScatterFields {
                 header[3] = range.X0; header[4] = range.X1; header[5] = range.Y0; header[6] = range.Y1; header[7] = range.Z0; header[8] = range.Z1;
                 hash = System.IO.Hashing.XxHash3.HashToUInt64(seed: unchecked((long)hash), source: MemoryMarshal.AsBytes(span: header));
                 if (!read) { continue; }
+                WorldScatterWork.StampHashed(cells: ((range.X1 - range.X0 + 1) * (range.Y1 - range.Y0 + 1) * (range.Z1 - range.Z0 + 1)));
                 for (var y = range.Y0; (y <= range.Y1); y++) {
                     for (var z = range.Z0; (z <= range.Z1); z++) {
                         var cells = values.Row(field: row, layer: y, z: z)[range.X0..(range.X1 + 1)];
@@ -224,7 +225,7 @@ public sealed class WorldScatterFields {
 /// demand as a pure function of the definition, the cell and the field values, in Q48.16 with seeded integer hashes, so
 /// the authority and every presentation generate the same instances. <see cref="Of"/> holds one per definition.</summary>
 public sealed class WorldScatterGenerator {
-    private sealed class Entry {
+    internal sealed class Entry {
         public required WorldPlacement Placement;
         public required WorldPlacementScatter Scatter;
         public required CompiledPlacementFrame Frame;
@@ -266,8 +267,6 @@ public sealed class WorldScatterGenerator {
     // The certified caps a program's scale and offset are clamped to where their interval bounds are unbounded, so every
     // instance stays inside the placement's reach: a scale factor of sixteen, and one cell in each axis.
     private static readonly FixedQ4816 UnboundedScaleCap = FixedQ4816.FromInteger(value: 16L);
-    [ThreadStatic] private static List<ProgressiveBlueNoiseSample2D>? Samples2D;
-    [ThreadStatic] private static List<ProgressiveBlueNoiseSample3D>? Samples3D;
 
     private readonly Entry?[] m_entries;
     private readonly int[] m_placements;
@@ -376,30 +375,71 @@ public sealed class WorldScatterGenerator {
         box = ToWorld(entry: entry, local: LocalCell(entry: entry, key: key));
         return key;
     }
-    /// <summary>Lists every cell of a placement whose instances can reach a world box.</summary>
+    /// <summary>Returns every cell of a placement whose instances can reach a world box, in ascending y, then z, then x,
+    /// enumerated without allocation.</summary>
     /// <param name="placement">The placement's index.</param>
     /// <param name="box">The world box.</param>
-    /// <param name="destination">The list the cells are appended to.</param>
-    public void CellsTouching(int placement, in FixedAabb box, List<WorldScatterCellKey> destination) {
-        ArgumentNullException.ThrowIfNull(argument: destination);
-        if (box.IsEmpty) { return; }
+    /// <returns>The cells.</returns>
+    public TouchingCells CellsTouching(int placement, in FixedAabb box) {
+        if (box.IsEmpty) { return default; }
         var entry = EntryOf(placement: placement);
         var local = ToLocal(entry: entry, world: box.Grow(margin: entry.Reach));
         var min = FixedVector3.Max(left: local.Minimum, right: entry.Domain.Minimum);
         var max = FixedVector3.Min(left: local.Maximum, right: entry.Domain.Maximum);
 
-        if ((max.X < min.X) || (max.Y < min.Y) || (max.Z < min.Z)) { return; }
+        if ((max.X < min.X) || (max.Y < min.Y) || (max.Z < min.Z)) { return default; }
         var size = entry.CellSize.Value;
-        var (x0, x1) = (min.X.Value.FloorDivide(divisor: size), max.X.Value.FloorDivide(divisor: size));
-        var (z0, z1) = (min.Z.Value.FloorDivide(divisor: size), max.Z.Value.FloorDivide(divisor: size));
         var (y0, y1) = (entry.Planar ? (0L, 0L) : (min.Y.Value.FloorDivide(divisor: size), max.Y.Value.FloorDivide(divisor: size)));
 
-        for (var y = y0; (y <= y1); y++) {
-            for (var z = z0; (z <= z1); z++) {
-                for (var x = x0; (x <= x1); x++) {
-                    var key = new WorldScatterCellKey(Placement: placement, X: (int)x, Y: (int)y, Z: (int)z);
+        return new TouchingCells(entry: entry, placement: placement, x0: min.X.Value.FloorDivide(divisor: size), x1: max.X.Value.FloorDivide(divisor: size),
+            y0: y0, y1: y1, z0: min.Z.Value.FloorDivide(divisor: size), z1: max.Z.Value.FloorDivide(divisor: size));
+    }
 
-                    if (TryLocalCell(entry: entry, key: key, box: out _)) { destination.Add(item: key); }
+    /// <summary>The cells of one placement a box reaches (<see cref="CellsTouching"/>), walked as they are
+    /// enumerated.</summary>
+    public struct TouchingCells {
+        private readonly Entry? m_entry;
+        private readonly int m_placement;
+        private readonly long m_x0;
+        private readonly long m_x1;
+        private readonly long m_y1;
+        private readonly long m_z0;
+        private readonly long m_z1;
+        private long m_x;
+        private long m_y;
+        private long m_z;
+
+        internal TouchingCells(Entry entry, int placement, long x0, long x1, long y0, long y1, long z0, long z1) {
+            (m_entry, m_placement, m_x0, m_x1, m_y1, m_z0, m_z1) = (entry, placement, x0, x1, y1, z0, z1);
+            (m_x, m_y, m_z) = ((x0 - 1L), y0, z0);
+        }
+
+        /// <summary>Gets the cell the enumeration stands on.</summary>
+        public WorldScatterCellKey Current { readonly get; private set; }
+
+        /// <summary>Returns this enumeration, so the cells are read with <see langword="foreach"/>.</summary>
+        /// <returns>The enumeration.</returns>
+        public readonly TouchingCells GetEnumerator() => this;
+        /// <summary>Advances to the next cell the box reaches.</summary>
+        /// <returns><see langword="true"/> when <see cref="Current"/> holds a cell; <see langword="false"/> past the last.</returns>
+        public bool MoveNext() {
+            if (m_entry is not { } entry) { return false; }
+            while (true) {
+                if (m_x < m_x1) {
+                    m_x++;
+                } else if (m_z < m_z1) {
+                    (m_x, m_z) = (m_x0, (m_z + 1L));
+                } else if (m_y < m_y1) {
+                    (m_x, m_z, m_y) = (m_x0, m_z0, (m_y + 1L));
+                } else {
+                    return false;
+                }
+
+                var key = new WorldScatterCellKey(Placement: m_placement, X: (int)m_x, Y: (int)m_y, Z: (int)m_z);
+
+                if (TryLocalCell(entry: entry, key: key, box: out _)) {
+                    Current = key;
+                    return true;
                 }
             }
         }
@@ -428,20 +468,12 @@ public sealed class WorldScatterGenerator {
         using var kept = ScratchContext.OfThread.List<WorldScatterInstance>();
 
         if (entry.Planar) {
-            var samples = (Samples2D ??= []);
-
-            samples.Clear();
-            ProgressiveBlueNoise.SampleRegion2D(destination: samples, maxRank: maxRank, maxX: local.Maximum.X, maxZ: local.Maximum.Z, minX: local.Minimum.X,
-                minZ: local.Minimum.Z, seed: entry.Seed, spacing: entry.Spacing);
-            foreach (var sample in samples) {
+            foreach (var sample in ProgressiveBlueNoise.Region2D(maxRank: maxRank, maxX: local.Maximum.X, maxZ: local.Maximum.Z, minX: local.Minimum.X,
+                minZ: local.Minimum.Z, seed: entry.Seed, spacing: entry.Spacing)) {
                 if (TryBuild(entry: entry, fields: reader, id: sample.CanonicalId, instance: out var built, local: new FixedVector3(X: sample.X, Y: FixedQ4816.Zero, Z: sample.Z), rank: sample.Rank)) { kept.Add(item: built); }
             }
         } else {
-            var samples = (Samples3D ??= []);
-
-            samples.Clear();
-            ProgressiveBlueNoise.SampleRegion3D(destination: samples, max: local.Maximum, maxRank: maxRank, min: local.Minimum, seed: entry.Seed, spacing: entry.Spacing);
-            foreach (var sample in samples) {
+            foreach (var sample in ProgressiveBlueNoise.Region3D(max: local.Maximum, maxRank: maxRank, min: local.Minimum, seed: entry.Seed, spacing: entry.Spacing)) {
                 var candidate = sample.Position;
 
                 if (entry.Radial) {
@@ -476,12 +508,7 @@ public sealed class WorldScatterGenerator {
 
         variant = instance.Variant;
         if ((entry.StateTable is not { } row) || (state is null)) { return true; }
-
-        // The row's key is the id's decimal spelling, which the state resolves from its characters without a string.
-        Span<char> key = stackalloc char[20];
-
-        _ = instance.Id.TryFormat(charsWritten: out var written, destination: key, provider: System.Globalization.CultureInfo.InvariantCulture);
-        if (!state.TryRead(key: key[..written], row: row, value: out var value)) { return true; }
+        if (!state.TryRead(id: instance.Id, row: row, value: out var value)) { return true; }
         if (value < 0L) { return false; }
         if (value > 0L) { variant = (int)((value - 1L) % entry.Variants.Length); }
         return true;
@@ -640,7 +667,7 @@ public sealed class WorldScatterGenerator {
     private static Entry Compile(WorldDefinition definition, IReadOnlyDictionary<string, CompiledPlacementFrame> frames, WorldPlacement placement, ulong worldSeed) {
         var scatter = placement.Scatter!;
         var frame = (frames.TryGetValue(key: placement.Id, value: out var compiled) ? compiled : WorldPlacementStamp.ResolveFrame(definition: definition, row: placement));
-        var salt = Fnv1aHash.Create();
+        var salt = ProbeHash.Create();
 
         salt.Add(value: worldSeed);
         salt.Add(value: placement.Id);
@@ -742,9 +769,11 @@ public static class WorldScatterWork {
     private static readonly WorkKind Instances = new("world.scatter.instances-generated", "count", WorkClass.Deterministic);
     private static readonly WorkKind ContactCells = new("world.scatter.contact-cells", "count", WorkClass.Deterministic);
     private static readonly WorkKind Compositions = new("world.scatter.compositions", "count", WorkClass.Deterministic);
+    private static readonly WorkKind StampCells = new("world.scatter.stamp-cells-hashed", "cells", WorkClass.Deterministic);
+    private static readonly WorkKind StreamedCells = new("world.scatter.cells-streamed", "cells", WorkClass.Pacing);
 
     /// <summary>Gets the process totals; readers take differences for a work window.</summary>
-    public static WorkCounterSet ProcessWork { get; } = new(kinds: [Cells, Instances, ContactCells, Compositions], name: "world.scatter");
+    public static WorkCounterSet ProcessWork { get; } = new(kinds: [Cells, Instances, ContactCells, Compositions, StampCells, StreamedCells], name: "world.scatter");
 
     /// <summary>Counts one generated cell.</summary>
     /// <param name="instances">The instances it holds.</param>
@@ -756,6 +785,13 @@ public static class WorldScatterWork {
     public static void ContactCellBuilt() => ProcessWork.Add(ContactCells, 1L);
     /// <summary>Counts one query set composed from the attached colliders and scatter cells.</summary>
     public static void Composed() => ProcessWork.Add(Compositions, 1L);
+    /// <summary>Counts the lattice cells one field stamp hashed for one field row.</summary>
+    /// <param name="cells">The cells hashed.</param>
+    public static void StampHashed(int cells) => ProcessWork.Add(StampCells, cells);
+    /// <summary>Counts the cells a presentation update judged against its views, which it does only when a view entered
+    /// another cell of a placement's grid.</summary>
+    /// <param name="cells">The cells judged.</param>
+    public static void Streamed(int cells) => ProcessWork.Add(StreamedCells, cells);
 }
 /// <summary>A world's resident scatter cells, shared in-process by the authority and every presentation of the same
 /// definition (<see cref="Of"/>): each cell is held under its content identity, the cell and the input stamp it was

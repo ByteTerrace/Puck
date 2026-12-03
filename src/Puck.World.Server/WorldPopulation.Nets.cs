@@ -154,5 +154,5 @@ public sealed partial class WorldPopulation {
     }
     /// <summary>Folds every net's deterministic state into a hash (<see cref="WorldNets.AppendStateHash"/>).</summary>
     /// <param name="hash">The hash.</param>
-    public void AppendNetStateHash(ref Fnv1aHash hash) => m_nets.AppendStateHash(hash: ref hash);
+    public void AppendNetStateHash(ref ProbeHash hash) => m_nets.AppendStateHash(hash: ref hash);
 }

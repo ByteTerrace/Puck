@@ -3,8 +3,6 @@ using Puck.Maths;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -25,28 +23,30 @@ public delegate BenchHostReading BenchHostSample();
 /// <summary>The build a measurement ran: what a before/after comparison reads to know which code each side measured.</summary>
 /// <param name="Path">The entry assembly whose directory supplied the measured engine assemblies.</param>
 /// <param name="Version">The build's version with the commit it was built at as build metadata, when it recorded one.</param>
-/// <param name="Sha256">The SHA-256 over the names and bytes of the engine assemblies (<c>Puck.*.dll</c>, the CLI's own
-/// excluded) in that directory, in ordinal name order.</param>
-public sealed record BenchBuild(string Path, string Version, string Sha256) {
+/// <param name="Identity">The identity key over the names and bytes of the engine assemblies (<c>Puck.*.dll</c>, the CLI's
+/// own excluded) in that directory, in ordinal name order.</param>
+public sealed record BenchBuild(string Path, string Version, string Identity) {
     /// <summary>Reads a build's identity from its entry assembly.</summary>
     /// <param name="entryAssembly">The entry assembly, such as <c>Puck.World.dll</c> or <c>Puck.Cli.dll</c>, whose
     /// runtime configuration carries the source revision.</param>
     /// <returns>The identity.</returns>
     public static BenchBuild Of(string entryAssembly) {
         var directory = System.IO.Path.GetDirectoryName(path: System.IO.Path.GetFullPath(path: entryAssembly))!;
-        using var hash = IncrementalHash.CreateHash(hashAlgorithm: HashAlgorithmName.SHA256);
+        var hash = new IdentityKeyBuilder();
 
         foreach (var file in EngineAssemblies(directory: directory)) {
-            hash.AppendData(data: Encoding.UTF8.GetBytes(s: (System.IO.Path.GetFileName(path: file) + "\n")));
-            hash.AppendData(data: File.ReadAllBytes(path: file));
+            hash.AppendFramed(text: System.IO.Path.GetFileName(path: file));
+            using var assembly = File.OpenRead(path: file);
+
+            hash.Append(content: assembly);
         }
 
         var version = (FileVersionInfo.GetVersionInfo(fileName: entryAssembly).ProductVersion ?? "0.0.0");
 
         return new BenchBuild(
             Path: PuckPaths.Normalize(path: System.IO.Path.GetFullPath(path: entryAssembly)),
-            Sha256: Convert.ToHexStringLower(inArray: hash.GetHashAndReset()),
-            Version: CliRevision.Describe(revision: Revision(entryAssembly: entryAssembly), version: version)
+            Identity: hash.Hex(),
+            Version: CliRevision.Describe(revision: Puck.Hosting.BuildStamp.OfExecutable(entryAssembly: entryAssembly).Revision, version: version)
         );
     }
     /// <summary>Lists the engine assemblies of a build directory: <c>Puck.*.dll</c> without the CLI's own.</summary>
@@ -55,19 +55,6 @@ public sealed record BenchBuild(string Path, string Version, string Sha256) {
     public static IEnumerable<string> EngineAssemblies(string directory) => Directory.EnumerateFiles(path: directory, searchPattern: "Puck.*.dll")
         .Where(predicate: static file => !System.IO.Path.GetFileName(path: file).StartsWith(comparisonType: StringComparison.OrdinalIgnoreCase, value: "Puck.Cli"))
         .Order(comparer: StringComparer.Ordinal);
-    // The commit a Puck executable was built at lives in its runtime configuration (Directory.Build.targets,
-    // PuckStampSourceRevision), the same value WorldSchema.SourceRevision reads in process.
-    private static string? Revision(string entryAssembly) {
-        try {
-            var configuration = System.IO.Path.ChangeExtension(path: entryAssembly, extension: ".runtimeconfig.json");
-
-            return (File.Exists(path: configuration)
-                ? JsonNode.Parse(json: File.ReadAllText(path: configuration))?["runtimeOptions"]?["configProperties"]?["Puck.SourceRevision"]?.GetValue<string>()
-                : null);
-        } catch (Exception error) when (error is IOException or JsonException or InvalidOperationException) {
-            return null;
-        }
-    }
 }
 
 /// <summary>One measured quantity over a run's repeats.</summary>
@@ -106,7 +93,10 @@ public sealed record BenchMetric(string Unit, double Median, double P10, double 
 /// <param name="FreeRamMinGb">The lowest free physical memory read, in gigabytes.</param>
 /// <param name="GpuHolders">Every process seen holding the GPU.</param>
 /// <param name="HeavyTestHolders">Every other heavy test run seen.</param>
-public sealed record BenchHostLoad(int Readings, double CpuMeanPercent, double CpuMaxPercent, double FreeRamMinGb, string[] GpuHolders, string[] HeavyTestHolders);
+/// <param name="Provenance">The measurement's provenance (<see cref="Puck.Hosting.ReadingProvenance.ToJson"/>): the measured
+/// build, the machine and the CPU every process outside the measurement's own tree used across it; a measurement over the
+/// foreign-load limit is partial and not a verdict.</param>
+public sealed record BenchHostLoad(int Readings, double CpuMeanPercent, double CpuMaxPercent, double FreeRamMinGb, string[] GpuHolders, string[] HeavyTestHolders, JsonObject? Provenance = null);
 
 /// <summary>The one report every <c>puck bench</c> measurement lane writes (<c>report.json</c>) and prints with
 /// <c>--json</c>: what was measured, on which build, how often, the machine's load meanwhile, and each metric's median,
@@ -189,15 +179,21 @@ public sealed class BenchHostRecorder : IDisposable {
     private static readonly TimeSpan Interval = TimeSpan.FromSeconds(seconds: 5);
 
     private readonly BenchHostSample? m_sample;
+    private readonly string? m_entryAssembly;
     private readonly List<BenchHostReading> m_readings = [];
     private readonly Timer? m_timer;
+    private readonly Puck.Cli.Host.HostCompetitionRecorder? m_competition;
     private readonly Lock m_lock = new();
 
     /// <summary>Initializes a new instance of the <see cref="BenchHostRecorder"/> class and takes its first reading.</summary>
     /// <param name="sample">The host sampler, or <see langword="null"/> to record nothing.</param>
-    public BenchHostRecorder(BenchHostSample? sample) {
+    /// <param name="entryAssembly">The measured build's entry assembly, whose stamp the provenance names, or
+    /// <see langword="null"/> for this CLI's own build.</param>
+    public BenchHostRecorder(BenchHostSample? sample, string? entryAssembly = null) {
         m_sample = sample;
+        m_entryAssembly = entryAssembly;
         if (sample is null) { return; }
+        m_competition = new Puck.Cli.Host.HostCompetitionRecorder();
         Take();
         m_timer = new Timer(callback: _ => Take(), dueTime: Interval, period: Interval, state: null);
     }
@@ -220,8 +216,16 @@ public sealed class BenchHostRecorder : IDisposable {
 
         lock (m_lock) { readings = [.. m_readings]; }
         var cpu = readings.Select(selector: static reading => reading.CpuPercent).Where(predicate: double.IsFinite).ToArray();
+        var provenance = Puck.Hosting.ReadingProvenance.Of(
+            build: ((m_entryAssembly is null) ? null : Puck.Hosting.BuildStamp.OfExecutable(entryAssembly: m_entryAssembly)),
+            load: m_competition!.Finish().Load,
+            settled: Puck.Hosting.SettledEnds.NotApplicable
+        );
+
+        Console.Error.WriteLine(value: $"bench: provenance: {provenance}");
 
         return new BenchHostLoad(
+            Provenance: provenance.ToJson(),
             CpuMaxPercent: ((cpu.Length == 0) ? double.NaN : cpu.Max()),
             CpuMeanPercent: ((cpu.Length == 0) ? double.NaN : cpu.Average()),
             FreeRamMinGb: ((readings.Length == 0) ? double.NaN : readings.Min(selector: static reading => reading.FreeRamGb)),
@@ -230,8 +234,11 @@ public sealed class BenchHostRecorder : IDisposable {
             Readings: readings.Length
         );
     }
-    /// <summary>Stops the timer.</summary>
-    public void Dispose() => m_timer?.Dispose();
+    /// <summary>Stops the timers.</summary>
+    public void Dispose() {
+        m_timer?.Dispose();
+        m_competition?.Dispose();
+    }
 }
 
 [JsonSerializable(typeof(BenchReport))]

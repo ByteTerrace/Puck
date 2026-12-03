@@ -28,17 +28,17 @@ public sealed partial class WorldBody {
     private ulong m_actionStateDeclarationDigest = ActionStateDeclarationDigest(definitions: []);
 
     private static ulong ActionStateDeclarationDigest(CompiledActionStateSlot[] definitions) {
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         hash.Add(value: ((uint)definitions.Length));
         foreach (var definition in definitions) {
-            hash.Add(value: Fnv1aHash.Compute(values: definition.Name.AsSpan()));
+            hash.Add(value: ProbeHash.Compute(values: definition.Name.AsSpan()));
             hash.Add(value: ((byte)definition.Kind));
             hash.Add(value: ((byte)definition.Lifetime));
         }
         return hash.Value;
     }
-    internal void AppendActionStateHash(ref Fnv1aHash hash) {
+    internal void AppendActionStateHash(ref ProbeHash hash) {
         hash.Add(value: m_actionStateDeclarationDigest);
         hash.Add(value: ((uint)ActionLaneCount));
 

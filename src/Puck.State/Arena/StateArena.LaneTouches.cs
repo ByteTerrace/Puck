@@ -118,5 +118,6 @@ public sealed partial class StateArena {
         if ((((uint)row) < ((uint)m_laneTouches.Length)) && (m_laneTouches[row] is { } watches)) {
             foreach (var watch in watches) { watch.MarkWhole(); }
         }
+        BumpNestedGenerations(row: row);
     }
 }

@@ -205,13 +205,13 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant {
     /// <param name="keyNames">The arena's interned key names by ordinal, for a family whose bindings are iteration keys
     /// (<see cref="LatchKey.Left"/> an interned ordinal); <see langword="null"/> for a family bound to participant
     /// indices, which are simulation identities and fold as themselves.</param>
-    public void AppendStateHash(ref Fnv1aHash hash, CompiledRule[] compiled, IReadOnlyList<CellName>? keyNames = null) {
+    public void AppendStateHash(ref ProbeHash hash, CompiledRule[] compiled, IReadOnlyList<CellName>? keyNames = null) {
         ArgumentNullException.ThrowIfNull(argument: compiled);
 
         hash.Add(value: ((uint)compiled.Length));
 
         foreach (var rule in compiled) {
-            hash.Add(value: Fnv1aHash.Compute(values: rule.Name.AsSpan()));
+            hash.Add(value: ProbeHash.Compute(values: rule.Name.AsSpan()));
 
             if (!m_byRule.TryGetValue(
                 key: rule.Name,
@@ -260,7 +260,7 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant {
     // itself for a participant or an unbound (-1) entry.
     private static ulong LeftIdentity(LatchKey binding, IReadOnlyList<CellName>? keyNames) => (
         ((keyNames is not null) && (binding.Left >= 0) && (binding.Left < keyNames.Count))
-            ? Fnv1aHash.Compute(values: keyNames[binding.Left].Value.AsSpan())
+            ? ProbeHash.Compute(values: keyNames[binding.Left].Value.AsSpan())
             : unchecked((ulong)((long)binding.Left))
     );
 

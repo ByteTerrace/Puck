@@ -110,19 +110,26 @@ public sealed partial class StateArena {
             start: (layout.VectorByteStart + ((slot - layout.CellStart) * layout.Dimensions))
         );
 
+        var outOfScope = false;
+        Span<sbyte> before = stackalloc sbyte[layout.Dimensions];
+
         if (m_journal.Scopes > 0) {
             m_journal.RecordVector(
                 index: slot,
                 previous: destination
             );
-        } else if (!destination.SequenceEqual(other: components)) {
-            MarkOutOfScope(components: destination, previous: new ArenaJournalEntry(Column: ArenaColumn.Vector, Index: slot, Number: 0L, Reference: null));
+        } else if (!(components.IsEmpty ? !destination.ContainsAnyExcept(value: ((sbyte)0)) : destination.SequenceEqual(other: components))) {
+            outOfScope = true;
+            destination.CopyTo(destination: before);
         }
 
         if (components.IsEmpty) {
             destination.Clear();
         } else {
             components.CopyTo(destination: destination);
+        }
+        if (outOfScope) {
+            MarkOutOfScope(components: before, previous: new ArenaJournalEntry(Column: ArenaColumn.Vector, Index: slot, Number: 0L, Reference: null));
         }
 
         BumpGeneration(

@@ -152,7 +152,7 @@ void sdfShadeSurfacePhase(SdfShadeBinding binding, inout SdfShadeStamp stamp, in
     reveal = 0.0;
     if (sdfShadeHas(binding, 0u)) {
         SdfShadeOutputs o;
-        sdfShadeExecute(binding, 0u, stamp, (SdfShadeCarry)0, o);
+        sdfShadeExecute0(binding, stamp, (SdfShadeCarry)0, o);
         if ((o.assigned & 1u) != 0u) material.albedo = sdfShadeColor(o.o0, material.albedo);
         if ((o.assigned & 2u) != 0u) material.roughness = sdfShadeUnit(o.o1, material.roughness);
         if ((o.assigned & 4u) != 0u) material.metal = sdfShadeUnit(o.o2, material.metal);
@@ -196,7 +196,7 @@ SdfLightResponse sdfShadeLightPhase(SdfShadeBinding binding, SdfShadeStamp stamp
     sdfShadeSet_light_probeShare(stamp, inputs.probeShare);
     sdfShadeSet_light_cosine(stamp, dot(surface.normal, inputs.direction));
     SdfShadeOutputs o;
-    sdfShadeExecute(binding, 1u, stamp, carry, o);
+    sdfShadeExecute1(binding, stamp, carry, o);
     if ((o.assigned & 1u) != 0u) response.diffuse = sdfShadeColor(o.o0, response.diffuse);
     if ((o.assigned & 2u) != 0u) response.rim = sdfShadeColor(o.o1, response.rim);
     if ((o.assigned & 4u) != 0u) response.specular = sdfShadeColor(o.o2, response.specular);
@@ -220,7 +220,7 @@ float3 sdfShadeComposePhase(SdfShadeBinding binding, SdfShadeStamp stamp, float3
     sdfShadeSet_compose_adaptation(stamp, adaptation);
     sdfShadeSet_compose_exposure(stamp, passGroup.exposure);
     SdfShadeOutputs o;
-    sdfShadeExecute(binding, 2u, stamp, (SdfShadeCarry)0, o);
+    sdfShadeExecute2(binding, stamp, (SdfShadeCarry)0, o);
     if ((o.assigned & 2u) != 0u) linework = sdfShadeUnit(o.o1, linework);
     return (o.assigned & 1u) != 0u ? sdfShadeColor(o.o0, fallback) : fallback;
 }
@@ -235,7 +235,7 @@ float3 sdfShadeInkPhase(SdfShadeBinding binding, SdfShadeStamp stamp, float3 und
     sdfShadeSet_ink_line(stamp, linework);
     sdfShadeSet_ink_exposure(stamp, passGroup.exposure);
     SdfShadeOutputs o;
-    sdfShadeExecute(binding, 3u, stamp, (SdfShadeCarry)0, o);
+    sdfShadeExecute3(binding, stamp, (SdfShadeCarry)0, o);
     float3 color = (o.assigned & 1u) != 0u ? sdfShadeColor(o.o0, under) : under;
     float coverage = (o.assigned & 2u) != 0u ? sdfShadeUnit(o.o1, 0.0) : 0.0;
     return lerp(under, color, coverage);

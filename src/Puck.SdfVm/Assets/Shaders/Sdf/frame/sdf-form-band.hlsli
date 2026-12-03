@@ -131,7 +131,7 @@ float3 sdfFormBandEdgeOf(int band, float3 p) {
 int sdfMeshFormBand(uint record, int slot) {
     int band = sdfFormBandOfDisplacement(sdfMeshRecordWord(record + SDF_MESH_DISPLACEMENT_WORD));
 
-    return (((band < 0) && (slot >= 0)) ? sdfFormBandOf(uint(slot)) : band);
+    return (((band < 0) && (slot != SDF_TRANSFORM_SLOT_NONE)) ? sdfFormBandOf(uint(slot)) : band);
 }
 // Discards a mesh raster fragment at world point `p` of draw `draw` that its band cuts (sdfMeshFormBand), before the
 // fragment writes depth or a glass sum, as the stamp fade does.

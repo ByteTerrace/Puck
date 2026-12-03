@@ -287,10 +287,10 @@ public static class SdfDocumentDecoder {
             );
         }
     }
-    // The repo's standard fold (Puck.Maths.Fnv1aHash), byte-at-a-time over the RECEIVED bytes — allocation-free and
+    // The repo's standard fold (Puck.Maths.ProbeHash), byte-at-a-time over the RECEIVED bytes — allocation-free and
     // endianness-independent, matching decision 7's "same bytes + same code version -> same program" identity.
     private static ulong ComputeHash(ReadOnlySpan<byte> utf8Json) {
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         foreach (var value in utf8Json) {
             hash.Add(value: value);

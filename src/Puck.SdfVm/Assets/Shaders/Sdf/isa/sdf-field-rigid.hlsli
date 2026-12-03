@@ -13,6 +13,11 @@ case SDF_OP_SCALE:
 {
     break;
 }
+case SDF_OP_ELONGATE:
+{
+    p = sdfElongatePoint(p, data0.xyz);
+    break;
+}
 case SDF_OP_REPEAT:
 {
     p = sdfRepeatPoint(p, data0.xyz, data1.xyz);
@@ -21,6 +26,18 @@ case SDF_OP_REPEAT:
 case SDF_OP_REPEAT_LIMITED:
 {
     p = sdfRepeatLimitedPoint(p, data0.xyz, data1.xyz);
+    break;
+}
+case SDF_OP_WALLPAPER_FOLD:
+{
+    p = sdfWallpaperFoldOp(p, instructionHeader, data0, data1, trackMaterial, parityMaterialDelta);
+    break;
+}
+case SDF_OP_REPEAT_POLAR:
+{
+    float sector;
+    float signedAngle;
+    p = sdfRepeatPolarOp(p, instructionHeader, data0, trackMaterial, parityMaterialDelta, sector, signedAngle);
     break;
 }
 case SDF_OP_SYMMETRY_PLANE:

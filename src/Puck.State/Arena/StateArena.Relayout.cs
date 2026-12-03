@@ -179,7 +179,6 @@ public sealed partial class StateArena {
         m_headSlots = source.m_headSlots;
         m_tailSlots = source.m_tailSlots;
         m_positions = source.m_positions;
-        m_positionVersions = source.m_positionVersions;
         m_maskWords = source.m_maskWords;
         m_memberCounts = source.m_memberCounts;
         m_memberKeys = source.m_memberKeys;
@@ -197,6 +196,7 @@ public sealed partial class StateArena {
         m_rowGenerations = source.m_rowGenerations;
         m_deliveryRows = new bool[source.m_layout.RowCount];
         Array.Fill(m_deliveryRows, true);
+        if (m_cellMoveWatched.Length != source.m_layout.RowCount) { Array.Resize(array: ref m_cellMoveWatched, newSize: source.m_layout.RowCount); }
         m_rows = source.m_rows;
         m_restrictingZones = source.m_restrictingZones;
         m_slotOfKey = source.m_slotOfKey;
@@ -209,6 +209,7 @@ public sealed partial class StateArena {
 
         m_changeDiffers = new ArenaColumnBuffer<bool>?[ArenaColumns.All.Length];
         m_changeStamp = new ArenaColumnBuffer<long>?[ArenaColumns.All.Length];
+        m_memberKeysBefore = null;
         Array.Clear(array: m_windowStamp);
         m_reindexCount = 0;
         m_touchedCount = 0;

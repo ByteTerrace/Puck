@@ -383,7 +383,7 @@ public static partial class SdfFieldOps {
     private sealed class Elongate : Entry {
         public override SdfFormula? Formula => SdfFieldFormulas.ElongatePoint;
         public override SdfShaderAction Shader => SdfShaderAction.Map(("p", Formula!));
-        public override SdfShaderAction RigidShader => SdfShaderAction.Unavailable;
+        public override SdfShaderAction RigidShader => SdfShaderAction.Rigid(("p", Formula!));
         public override SdfShaderAction PartShader => SdfShaderAction.Unavailable;
         public override bool PartDomain => false;
         public override SdfPointAction Point => SdfPointAction.Map;
@@ -407,7 +407,8 @@ public static partial class SdfFieldOps {
         // swept solid lies no farther from p than the shape's solid lies from q: a gain over the shape's own solid holds
         // over the swept one, whose reach every stamp charges (SdfSolidGeometry.Reach, ShapeWarpReach).
         public override SdfDistanceGainAction DistanceGain => SdfDistanceGainAction.Identity;
-        public override SdfRigidPlanAction RigidPlan => SdfRigidPlanAction.Refuse;
+        // A point map alone (no distance factor, no material): a rigid leaf runs it in its fold run.
+        public override SdfRigidPlanAction RigidPlan => SdfRigidPlanAction.Fold;
         public override SdfScopeClampAction ScopeClamp => SdfScopeClampAction.Ignore;
         public override SdfWarpBoundAction WarpBound => SdfWarpBoundAction.Ignore;
         public override SdfScopeReachAction ScopeReach => SdfScopeReachAction.None;
@@ -487,15 +488,7 @@ public static partial class SdfFieldOps {
                 composePending = true;
 
                 if (trackMaterial) {
-                    int material = (int)SDF_INSTRUCTION_MATERIAL(instructionHeader);
-
-                    // An active wallpaper stride recolors this shape by its cell key — never a screen sentinel (the whole
-                    // >= SDF_SCREEN_MATERIAL range, not just the exact value: a screen-instance id must survive intact).
-                    if ((material < SDF_SCREEN_MATERIAL) && (parityMaterialDelta != 0)) {
-                        material += parityMaterialDelta;
-                    }
-
-                    composeMaterial = material;
+                    composeMaterial = sdfParityMaterial((int)SDF_INSTRUCTION_MATERIAL(instructionHeader), parityMaterialDelta);
                     composeInstance = segmentInstance;
                     composeSlot = currentSlot;
                 }
@@ -710,32 +703,21 @@ public static partial class SdfFieldOps {
     /// unbounded on a hex lattice); Data1.zw are unused.</summary>
     [SdfFieldEntry(12)]
     private sealed class WallpaperFold : Entry {
+        // One point map and recoloring for both readers (sdfWallpaperFoldOp in field/sdf-map.hlsli).
         public override SdfShaderAction Shader => new(
             Code: """
-                // header lanes: y = the wallpaper group, z = the fold plane (0 = XZ, 1 = XY, 2 = YZ), w = the
-                // parity-material stride. The fold is an isometry, so distanceScale is untouched.
-                uint group = SDF_INSTRUCTION_SHAPE(instructionHeader);
-                uint plane = SDF_INSTRUCTION_BLEND(instructionHeader);
-                uint axisA = ((plane == SDF_PLANE_YZ) ? SDF_AXIS_Y : SDF_AXIS_X);
-                uint axisB = ((plane == SDF_PLANE_XY) ? SDF_AXIS_Y : SDF_AXIS_Z);
-                float2 cellIndex;
-                float2 cellPoint = float2(puckComponent(localPosition, axisA), puckComponent(localPosition, axisB));
-                float2 folded = sdfWallpaperFoldCell(cellPoint, group, data0.xy, data0.zw, data1.xy, cellIndex);
-
-                puckSetComponent(localPosition, axisA, folded.x);
-                puckSetComponent(localPosition, axisB, folded.y);
-
-                // The stride recolors the shapes the fold repeats: the cell key strides their declared material, so
-                // each lattice cell selects its own row of the palette. Distances never depend on it.
-                if (trackMaterial && (SDF_INSTRUCTION_MATERIAL(instructionHeader) != 0u)) {
-                    parityMaterialDelta = (sdfWallpaperCellKey(group, cellIndex) * (int)SDF_INSTRUCTION_MATERIAL(instructionHeader));
-                }
-
+                localPosition = sdfWallpaperFoldOp(localPosition, instructionHeader, data0, data1, trackMaterial, parityMaterialDelta);
                 break;
                 """,
             Operands: SdfShaderOperands.Data0 | SdfShaderOperands.Data1
         );
-        public override SdfShaderAction RigidShader => SdfShaderAction.Unavailable;
+        public override SdfShaderAction RigidShader => new(
+            Code: """
+                p = sdfWallpaperFoldOp(p, instructionHeader, data0, data1, trackMaterial, parityMaterialDelta);
+                break;
+                """,
+            Operands: SdfShaderOperands.None
+        );
         public override SdfShaderAction PartShader => SdfShaderAction.Unavailable;
         public override bool PartDomain => false;
         public override SdfPointAction Point => SdfPointAction.RenderWarp;
@@ -756,7 +738,8 @@ public static partial class SdfFieldOps {
         public override SdfChainLipschitzAction ChainLipschitz => SdfChainLipschitzAction.Ignore;
         public override SdfSkipSphereAction SkipSphere => SdfSkipSphereAction.Disable;
         public override SdfDistanceGainAction DistanceGain => SdfDistanceGainAction.Uncertified;
-        public override SdfRigidPlanAction RigidPlan => SdfRigidPlanAction.Refuse;
+        // A piecewise isometry and a recoloring: a rigid leaf runs it in its fold run and carries the stride it sets.
+        public override SdfRigidPlanAction RigidPlan => SdfRigidPlanAction.Fold;
         public override SdfScopeClampAction ScopeClamp => SdfScopeClampAction.Ignore;
         public override SdfWarpBoundAction WarpBound => SdfWarpBoundAction.Ignore;
         public override SdfScopeReachAction ScopeReach => SdfScopeReachAction.None;
@@ -995,51 +978,39 @@ public static partial class SdfFieldOps {
     /// — content that overspills a wall is clipped by the neighbouring sector.</summary>
     [SdfFieldEntry(15)]
     private sealed class RepeatPolar : Entry {
+        // One point map and recoloring for both readers (sdfRepeatPolarOp in field/sdf-map.hlsli); the gradient walk
+        // also turns its Jacobian by the sector the map chose.
         public override SdfShaderAction Shader => new(
             Code: """
-                uint polarAxis = SDF_INSTRUCTION_SHAPE(instructionHeader);
-                // The fold plane (u,v) perpendicular to the axis; the axial coordinate is untouched.
-                float2 pv;
-                if (polarAxis == SDF_AXIS_X) { pv = localPosition.yz; }
-                else if (polarAxis == SDF_AXIS_Z) { pv = localPosition.xy; }
-                else { pv = localPosition.xz; }   // SDF_AXIS_Y (default): the XZ ground plane
-
-                float sectorAngle = data0.x;
-                float a = (atan2(pv.y, pv.x) + (0.5 * sectorAngle));
-                float r = length(pv);
-                float sector = floor(a * data0.y);                         // data0.y = 1/angle
-                a = ((a - (sectorAngle * sector)) - (0.5 * sectorAngle));  // a in [-angle/2, angle/2)
+                float sector;
+                float signedAngle;
+                localPosition = sdfRepeatPolarOp(localPosition, instructionHeader, data0, trackMaterial, parityMaterialDelta, sector, signedAngle);
                 #ifdef SDF_FIELD_DUAL
                 // The fold turns the plane by -sector angles, then a mirrored sector reflects its second axis.
                 {
-                    float turnCos = cos(sectorAngle * sector), turnSin = sin(sectorAngle * sector);
+                    uint polarAxis = SDF_INSTRUCTION_SHAPE(instructionHeader);
+                    float turnCos = cos(data0.x * sector), turnSin = sin(data0.x * sector);
                     uint axisU = ((polarAxis == SDF_AXIS_X) ? SDF_AXIS_Y : SDF_AXIS_X);
                     uint axisV = ((polarAxis == SDF_AXIS_Z) ? SDF_AXIS_Y : SDF_AXIS_Z);
                     float3 rowU = puckComponent(localJacobian, axisU), rowV = puckComponent(localJacobian, axisV);
-                    float mirror = (((SDF_INSTRUCTION_BLEND(instructionHeader) != 0u) && (a < 0.0)) ? -1.0 : 1.0);
+                    float mirror = (((SDF_INSTRUCTION_BLEND(instructionHeader) != 0u) && (signedAngle < 0.0)) ? -1.0 : 1.0);
                     puckSetComponent(localJacobian, axisU, (turnCos * rowU) + (turnSin * rowV));
                     puckSetComponent(localJacobian, axisV, ((turnCos * rowV) - (turnSin * rowU)) * mirror);
                 }
                 #endif
-                if (SDF_INSTRUCTION_BLEND(instructionHeader) != 0u) { a = abs(a); }             // mirror: reflect across the sector bisector
-                pv = (float2(cos(a), sin(a)) * r);
-
-                if (polarAxis == SDF_AXIS_X) { localPosition.yz = pv; }
-                else if (polarAxis == SDF_AXIS_Z) { localPosition.xy = pv; }
-                else { localPosition.xz = pv; }
-
-                // Per-sector material variant (the same channel SDF_OP_WALLPAPER_FOLD / SDF_OP_CELL_JITTER recolor
-                // through): wrap the raw sector index into [0, count) and stride the palette.
-                if (trackMaterial && (SDF_INSTRUCTION_MATERIAL(instructionHeader) != 0u)) {
-                    float wrapped = (sector - (data0.z * floor(sector * data0.w)));   // data0.z = count, data0.w = 1/count
-                    parityMaterialDelta = ((int)wrapped * (int)SDF_INSTRUCTION_MATERIAL(instructionHeader));
-                }
-
                 break;
                 """,
             Operands: SdfShaderOperands.Data0
         ) { Dual = true };
-        public override SdfShaderAction RigidShader => SdfShaderAction.Unavailable;
+        public override SdfShaderAction RigidShader => new(
+            Code: """
+                float sector;
+                float signedAngle;
+                p = sdfRepeatPolarOp(p, instructionHeader, data0, trackMaterial, parityMaterialDelta, sector, signedAngle);
+                break;
+                """,
+            Operands: SdfShaderOperands.None
+        );
         public override SdfShaderAction PartShader => SdfShaderAction.Unavailable;
         public override bool PartDomain => false;
         public override SdfPointAction Point => SdfPointAction.RenderWarp;
@@ -1060,7 +1031,8 @@ public static partial class SdfFieldOps {
         public override SdfChainLipschitzAction ChainLipschitz => SdfChainLipschitzAction.Ignore;
         public override SdfSkipSphereAction SkipSphere => SdfSkipSphereAction.Disable;
         public override SdfDistanceGainAction DistanceGain => SdfDistanceGainAction.Uncertified;
-        public override SdfRigidPlanAction RigidPlan => SdfRigidPlanAction.Refuse;
+        // A piecewise isometry and a recoloring: a rigid leaf runs it in its fold run and carries the stride it sets.
+        public override SdfRigidPlanAction RigidPlan => SdfRigidPlanAction.Fold;
         public override SdfScopeClampAction ScopeClamp => SdfScopeClampAction.Ignore;
         public override SdfWarpBoundAction WarpBound => SdfWarpBoundAction.Ignore;
         public override SdfScopeReachAction ScopeReach => SdfScopeReachAction.None;

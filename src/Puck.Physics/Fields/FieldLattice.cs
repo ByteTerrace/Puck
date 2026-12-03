@@ -1141,12 +1141,12 @@ public sealed class FieldLattice {
     /// <summary>Folds every field's declared name and cell value into a running hash, in field-major/cell-major
     /// order.</summary>
     /// <param name="hash">The running hash.</param>
-    public void AppendStateHash(ref Fnv1aHash hash) {
+    public void AppendStateHash(ref ProbeHash hash) {
         hash.Add(value: ((uint)FieldCount));
         hash.Add(value: ((uint)CellCount));
 
         for (var field = 0; (field < FieldCount); field++) {
-            hash.Add(value: Fnv1aHash.Compute(values: m_names[field].AsSpan()));
+            hash.Add(value: ProbeHash.Compute(values: m_names[field].AsSpan()));
 
             for (var cell = 0; (cell < CellCount); cell++) {
                 hash.Add(value: m_values[field][cell].Value);
@@ -1720,20 +1720,38 @@ public sealed class FieldLattice {
 
         return changed;
     }
-    /// <summary>Restores every cell from a checkpoint whose shape and values match this lattice.</summary>
+    /// <summary>Restores every cell from a checkpoint whose shape and values match this lattice. Only a field whose
+    /// values the checkpoint changes moves its <see cref="ValueRevision"/>, and a checkpoint equal to the lattice
+    /// changes nothing at all, its pending deltas included.</summary>
     /// <param name="checkpoint">The checkpoint.</param>
     public void Restore(Checkpoint checkpoint) {
         ValidateCheckpoint(checkpoint: checkpoint);
 
+        var changed = false;
+
         for (var field = 0; (field < FieldCount); field++) {
+            var values = m_values[field];
+            var raw = checkpoint.Raw[field];
+            var fieldChanged = false;
+
             for (var cell = 0; (cell < CellCount); cell++) {
-                m_values[field][cell] = FixedQ4816.FromRawBits(value: checkpoint.Raw[field][cell]);
+                var restored = FixedQ4816.FromRawBits(value: raw[cell]);
+
+                if (values[cell] != restored) {
+                    values[cell] = restored;
+                    fieldChanged = true;
+                }
+            }
+            if (fieldChanged) {
+                m_valueRevisions[field]++;
+                changed = true;
             }
         }
-
+        if (!changed) {
+            return;
+        }
         ClearDeltas();
         m_fullResync = true;
-        for (var field = 0; (field < m_valueRevisions.Length); field++) { m_valueRevisions[field]++; }
         m_revision++;
     }
     /// <summary>Steps the reactions once when <paramref name="tick"/> falls on the cadence; a no-op otherwise. The

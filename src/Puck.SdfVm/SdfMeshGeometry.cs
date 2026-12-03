@@ -176,7 +176,7 @@ public sealed class SdfMeshGeometryBuilder(bool dynamic) {
         ArgumentNullException.ThrowIfNull(argument: transforms);
         if (m_operandSlots.Length == 0) { return 0UL; }
 
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         for (var at = 0; (at < m_operandSlots.Length); at++) {
             var key = m_operandKeys[at];

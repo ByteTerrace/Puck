@@ -47,14 +47,8 @@ public static partial class WorldSchema {
         }
     }
     private static string ResolveCommit() => (SourceRevision ?? "unknown");
-    // The executable's runtime configuration carries the commit (Directory.Build.targets, PuckStampSourceRevision), not
-    // any compiled assembly, so a new commit recompiles nothing.
-    private static string? ReadSourceRevision() => ((AppContext.GetData(name: "Puck.SourceRevision") is string { Length: > 0 } revision)
-        ? revision
-        : null
-    );
 
-    /// <summary>Gets the commit the running executable was built at, or <see langword="null"/> for a build outside a git
-    /// tree or a host whose runtime configuration does not carry one.</summary>
-    public static string? SourceRevision { get; } = ReadSourceRevision();
+    /// <summary>Gets the commit the running executable was built at (<see cref="Puck.Hosting.BuildStamp.Running"/>), or
+    /// <see langword="null"/> for a build outside a git tree or a host whose runtime configuration does not carry one.</summary>
+    public static string? SourceRevision => Puck.Hosting.BuildStamp.Running.Revision;
 }
