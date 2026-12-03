@@ -34,7 +34,9 @@ import "timers"
 // the `ping`, `mark` and `markClear` channels (`body.press ping` presses one).
 template playerMarks(place, members = null, audience = "group", slots = 8, pingSeconds = 6s, reach = 5, height = 1) {
   let group = ((members == null) ? [] : members)
-  let markVisibility = (((audience == "public") or (members == null)) ? null : { readers: map(group, m => $"seat{m + 1}") })
+  let markVisibility = (((audience == "public") or (members == null)) ? null : {
+    readers: map(group, m => $"seat{m + 1}")
+  })
   let slotList = range(0, slots)
 
   channels [

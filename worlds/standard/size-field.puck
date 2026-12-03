@@ -141,10 +141,12 @@ let b = ((p.start + p.length) / curve.total) in
   to: roundedPieceAt(p, (p.start + p.length))
   start: curve.start
   end: curve.end
-  reach: (curve.reach.base + (curve.reach.bySize * maximum(
-    sizeFieldAt(curve.from, curve.to, a, curve.ease),
-    sizeFieldAt(curve.from, curve.to, b, curve.ease)
-  )))
+  reach: (curve.reach.base +
+    (curve.reach.bySize *
+      maximum(
+        sizeFieldAt(curve.from, curve.to, a, curve.ease),
+        sizeFieldAt(curve.from, curve.to, b, curve.ease)
+      )))
   ease: curve.ease
   part [a, b]
   arc: ((p.kind == "arc") ? { centre: p.centre, radius: p.radius, sweep: p.sweep, e1: p.e1, e2: p.e2 } : null)

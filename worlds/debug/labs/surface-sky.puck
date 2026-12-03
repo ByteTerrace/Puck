@@ -13,10 +13,11 @@ let surfaceSunHour = 8.5
 let surfaceNoonElevation = 50
 let surfaceSunBearing = 35
 let surfaceHourAngle = ((surfaceSunHour - 12) * sunRadiansPerHour)
-let surfaceHeading = (surfaceSunBearing - (atan2(
-  (0 - (cosine(surfaceHourAngle) * cosine(surfaceNoonElevation * sunRadiansPerDegree))),
-  (0 - sine(surfaceHourAngle))
-) / sunRadiansPerDegree))
+let surfaceHeading = (surfaceSunBearing -
+  (atan2(
+    (0 - (cosine(surfaceHourAngle) * cosine(surfaceNoonElevation * sunRadiansPerDegree))),
+    (0 - sine(surfaceHourAngle))
+  ) / sunRadiansPerDegree))
 
 dayCycle(
   daySeconds: 86400,

@@ -722,9 +722,10 @@ function rentalHandheld(d) = $"rental-handheld-{d.id}"
 let rentalHandhelds = map(rentalDevices, d => rentalHandheld(d))
 // A device's machine: every brick in the stalls plays the tetromino game and every advanced brick the moth's pip; their
 // paths are this folder's, which `home` carries to the document that expands the module.
-function rentalMachine(d, home) = ((d.model == 0)
-  ? brickMachine(rentalHandheld(d), $"{home}../cartridges/cgb/tetromino.cgb.puck")
-  : advancedBrickMachine(rentalHandheld(d), $"{home}../cartridges/agb/pip.agb.puck"))
+function rentalMachine(d, home) = ((d.model == 0) ? brickMachine(
+  rentalHandheld(d),
+  $"{home}../cartridges/cgb/tetromino.cgb.puck"
+) : advancedBrickMachine(rentalHandheld(d), $"{home}../cartridges/agb/pip.agb.puck"))
 
 // A station's console: the floor beside the station on its +x side, where the deck's cartridge slot is in reach. Engaging
 // the station's screen from there (the context button) swaps the cartridge the body holds with the one in the deck: a
@@ -749,9 +750,8 @@ function toyboxSlotAt(s) = [
 
 // Playing: while its holder is engaged on a device's screen it plays the device, which moves from its hip to its hands;
 // leaving puts it back on the hip. One rule a device, which writes only when where the device shows moves.
-function rentalShows(d) = ((rentalLoan[$"{d.ordinal}"] < 0)
-  ? 0
-  : (rentalAtHip + engaged($"cell:rentalLoan:{d.ordinal}", $"{rentalScreenOf(d)}")))
+function rentalShows(d) = ((rentalLoan[$"{d.ordinal}"] < 0) ? 0 : (rentalAtHip +
+  engaged($"cell:rentalLoan:{d.ordinal}", $"{rentalScreenOf(d)}")))
 
 template galleryRentals(frame, home = "") {
   // Where a lent key may go, in the world: the plan's bounds carried by the frame.
@@ -1164,7 +1164,10 @@ template galleryRentals(frame, home = "") {
           localYawDegrees: 180
         }
         respond [
-          { when: state(state: rentalShown, key: $"{d.ordinal}", comparison: Equal, value: rentalAtHip), prototypeId: rentalPrototype(d) }
+          {
+            when: state(state: rentalShown, key: $"{d.ordinal}", comparison: Equal, value: rentalAtHip)
+            prototypeId: rentalPrototype(d)
+          }
         ]
       }
       placement $"rental-played-{d.ordinal}" {
@@ -1176,7 +1179,10 @@ template galleryRentals(frame, home = "") {
           localOffset [0, 1.3, -0.5]
         }
         respond [
-          { when: state(state: rentalShown, key: $"{d.ordinal}", comparison: Equal, value: rentalInHands), prototypeId: rentalPrototype(d) }
+          {
+            when: state(state: rentalShown, key: $"{d.ordinal}", comparison: Equal, value: rentalInHands)
+            prototypeId: rentalPrototype(d)
+          }
         ]
       }
     }
@@ -1356,8 +1362,9 @@ template galleryRentals(frame, home = "") {
     rentalLoan[$each] = rentalShelved
   }
   rule "rental-cartridge-leave" {
-    when rentalCartridgeLoan[$each] >= 0 and (bodyPosition(`cell:rentalCartridgeLoan:$each`, y) < (galleryFloor[toyboxLevel] - 1) or
-        bodyPosition(`cell:rentalCartridgeLoan:$each`, y) > (galleryFloor[toyboxLevel] + 3))
+    when rentalCartridgeLoan[$each] >= 0 and (bodyPosition(`cell:rentalCartridgeLoan:$each`, y) < (
+          galleryFloor[toyboxLevel] - 1
+        ) or bodyPosition(`cell:rentalCartridgeLoan:$each`, y) > (galleryFloor[toyboxLevel] + 3))
     mode: Level
     forEach: rentalCartridgeLoan
     rentalCartridgeLoan[$each] = rentalShelved

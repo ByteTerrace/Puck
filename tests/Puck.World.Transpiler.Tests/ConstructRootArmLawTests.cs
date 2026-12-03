@@ -74,12 +74,10 @@ public class ConstructRootArmLawTests {
         );
 
         if (construct.RootArm == WorldRootArm.CompileTime) {
-            // The compile-time layer reaches no document member, so neither dispatcher has a key to resolve.
-            Assert.Equal(
-                actual: construct.DocumentMember,
-                expected: "(nothing)"
-            );
-
+            // A compile-time wrapper is consumed by lowering. Its rows print through their own document arm.
+            if (construct.DocumentMember != "(nothing)") {
+                Assert.NotEqual(expected: WorldRootArm.CompileTime, actual: table.RootArmWriting(documentKey: RootKey(construct: construct)));
+            }
             return;
         }
 

@@ -3095,7 +3095,7 @@ legitimately names out-of-repo files).
 
 A code span outside a fenced block that is shaped like a dotted C# name—two or
 more segments, each opening with a capital, optionally ending in an argument
-list, type arguments dropped (`RuleCapacity.MaxEffectsPerRule`,
+list, type arguments dropped (`RuleCapacity.MaxPredicateTokens`,
 `DocsCommand.Create()`)—must resolve. It resolves to a type, member, namespace,
 project, package id or source-file stem declared under `src/` or `tests/`, read
 from the syntax index `puck declarations` uses; to a dotted name the code spells

@@ -52,7 +52,15 @@ template clearDay(cloudiness = 0.25, sunLight = 0, cloudTier = low, luminance = 
   layers [
     gradient(name: "air", luminance: luminance, stops: daySkyStops(dayStops))
     skyDisc(name: "sun", luminance: luminance, light: sunLight, radius: 0.53deg, intensity: 12, color: "#FFF1D6")
-    clouds(name: "cumulus", luminance: luminance, coverage: cloudiness, scale: 2, softness: 0.3, drift: [0.02, 0.005], tier: cloudTier)
+    clouds(
+      name: "cumulus",
+      luminance: luminance,
+      coverage: cloudiness,
+      scale: 2,
+      softness: 0.3,
+      drift: [0.02, 0.005],
+      tier: cloudTier
+    )
   ]
 }
 
@@ -170,13 +178,15 @@ function nightStars(clock) = {
 // The direction the sun's light travels at clock hour `h`: due east of `heading` degrees at six, `noonElevation` degrees
 // up at noon.
 function sunDirection(h, heading, noonElevation) = [
-  (((0 - sine(sunHourAngle(h))) * cosine(heading * sunRadiansPerDegree)) + (cosine(sunHourAngle(h)) * cosine(
-    noonElevation * sunRadiansPerDegree
-  ) * sine(heading * sunRadiansPerDegree))),
+  (((0 - sine(sunHourAngle(h))) * cosine(heading * sunRadiansPerDegree)) +
+    (cosine(sunHourAngle(h)) * cosine(
+      noonElevation * sunRadiansPerDegree
+    ) * sine(heading * sunRadiansPerDegree))),
   (cosine(sunHourAngle(h)) * sine(noonElevation * sunRadiansPerDegree)),
-  (((0 - sine(sunHourAngle(h))) * sine(heading * sunRadiansPerDegree)) - (cosine(sunHourAngle(h)) * cosine(
-    noonElevation * sunRadiansPerDegree
-  ) * cosine(heading * sunRadiansPerDegree)))
+  (((0 - sine(sunHourAngle(h))) * sine(heading * sunRadiansPerDegree)) -
+    (cosine(sunHourAngle(h)) * cosine(
+      noonElevation * sunRadiansPerDegree
+    ) * cosine(heading * sunRadiansPerDegree)))
 ]
 
 // The time of day as one clock: a sun that circles the world once a day, and the sky about it (`clearDay`'s gradient,

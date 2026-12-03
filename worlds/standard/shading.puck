@@ -225,11 +225,14 @@ shade template cel(threshold, softness, shadowTint, specularSize, combined = 0, 
       surface.pixel /
       max(abs(dot(surface.geometricNormal, surface.rayDirection)), 0.2)
     let edgeWidth = max(size * mix(0.15, 2, specRough * (1 - combined)) + size * softness * 2, lobeAngle * turnPerPixel)
-    let highlight = (size > 0 ? 1 : 0) * smoothstep(
-      1 - size - edgeWidth * 0.5,
-      1 - size + min(edgeWidth * 0.5, size * 0.9),
-      dot(surface.normal, halfway)
-    ) * smoothstep(-2, 0.5, surface.curvature) * smoothstep(1.5, 4.5, lobeAngle / max(turnPerPixel, 0.000001))
+    let highlight = (size > 0 ? 1 : 0) *
+      smoothstep(
+        1 - size - edgeWidth * 0.5,
+        1 - size + min(edgeWidth * 0.5, size * 0.9),
+        dot(surface.normal, halfway)
+      ) *
+      smoothstep(-2, 0.5, surface.curvature) *
+      smoothstep(1.5, 4.5, lobeAngle / max(turnPerPixel, 0.000001))
     let reflectance = mix([surface.specular, surface.specular, surface.specular], surface.albedo, surface.metal)
     specular: direct ? light.color *
       reflectance *

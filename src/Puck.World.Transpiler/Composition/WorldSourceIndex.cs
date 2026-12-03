@@ -361,7 +361,7 @@ public static class WorldSourceIndex {
 
     private static WorldSourceDeclaration? ReadPersisted(byte[] content, string key, string root) {
         var directory = System.IO.Path.Combine(path1: root, path2: DeclarationsDirectory);
-        var path = System.IO.Path.Combine(path1: directory, path2: $"{WorldCompileSession.CompilerIdentity[..16]}-{key}{DeclarationExtension}");
+        var path = System.IO.Path.Combine(path1: directory, path2: $"{WorldCompileSession.CompilerIdentity}-{key}{DeclarationExtension}");
 
         try {
             if (File.Exists(path: path) && TryDecode(declaration: out var stored, text: File.ReadAllText(path: path))) {

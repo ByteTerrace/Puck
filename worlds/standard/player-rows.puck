@@ -24,7 +24,9 @@ template playerRow(name, kind, ease = null, visibility = null) {
       row {
         name: name
         kind: kind
-        domain { $type: "keys" }
+        domain {
+          $type: "keys"
+        }
         if ease != null {
           dynamics {
             row: ease

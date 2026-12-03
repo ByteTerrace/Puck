@@ -174,9 +174,8 @@ template companionLock(owner) {
   rule $"companion{owner}-lock" {
     forEach: $players
     local held = lockTarget[$each] ?? -1
-    when (bodyIndex(each) == owner and
-      held >= 0 and
-      ($"companionGuiding{owner}"["body"] != held or $"companionGuiding{owner}"["mode"] != 2))
+    when bodyIndex(each) == owner and held >= 0 and ($"companionGuiding{owner}"["body"] != held or
+        $"companionGuiding{owner}"["mode"] != 2)
     mode: Level
     $"companionGuiding{owner}"["body"] = held
     $"companionGuiding{owner}"["mode"] = 2

@@ -13,7 +13,7 @@ public class ClockSpellingLawTests {
         timeline {
             clocks [
                 {
-                    name: "day",
+                    name: day,
                     periodSeconds: 20min,
                     spanSeconds: 24h
                 }

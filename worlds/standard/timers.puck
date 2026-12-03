@@ -28,7 +28,9 @@ template lapsingFlag(name, keys = [], gatesDrive = false, visibility = null) {
         row {
           name: row
           kind: "Int"
-          domain { $type: "keys" }
+          domain {
+            $type: "keys"
+          }
           cells: map(keys, k => { key: $"{k}", value: 0 })
           if gatesDrive and row == $"{name}On" {
             gatesDrive: true

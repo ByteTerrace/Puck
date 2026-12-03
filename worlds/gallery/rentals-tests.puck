@@ -33,7 +33,11 @@ machines: map(
   name => { name: name, running: ((name == rentalHandheld(rentalTestDevice)) or (name == rentalTestStation.machine)) }
 )
 
-function rentalTestStand(box) = galleryWorld(((box.x0 + box.x1) / 2), (galleryFloor[toyboxLevel] + 0.05), ((box.z0 + box.z1) / 2))
+function rentalTestStand(box) = galleryWorld(
+  ((box.x0 + box.x1) / 2),
+  (galleryFloor[toyboxLevel] + 0.05),
+  ((box.z0 + box.z1) / 2)
+)
 function rentalTestPose(box) = $"{rentalTestStand(box)[0]} {rentalTestStand(box)[1]} {rentalTestStand(box)[2]} 0 0 0 0"
 let rentalTestDevicePose = rentalTestPose(rentalDeviceReach(rentalTestDevice))
 let rentalTestTrayPose = rentalTestPose(rentalReturnReach(rentalStalls[rentalTestDevice.stall]))

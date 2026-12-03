@@ -163,7 +163,8 @@ function seatStepCellOn(chairSide, fromCell, gridColumns, gridRows, aheadStep, r
   (fromCell - fromCell % gridColumns) / gridColumns + seatRowStepOn(chairSide, aheadStep, rightStep),
   0,
   gridRows - 1
-) * gridColumns + clamp(fromCell % gridColumns + seatColumnStepOn(chairSide, aheadStep, rightStep), 0, gridColumns - 1))
+) * gridColumns +
+  clamp(fromCell % gridColumns + seatColumnStepOn(chairSide, aheadStep, rightStep), 0, gridColumns - 1))
 function seatStepCell(boardName, fromCell, gridColumns, gridRows, aheadStep, rightStep) = seatStepCellOn(
   board(side, boardName, 1),
   fromCell,

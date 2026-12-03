@@ -279,7 +279,7 @@ public static partial class WorldDecompiler {
                 (item is not JsonObject local) ||
                 !KindReadsBack(local: local) ||
                 (local["name"] is null) ||
-                (local["expression"] is null)
+                (PrintableExpression(node: local["expression"]) is null)
             ) {
                 return false;
             }

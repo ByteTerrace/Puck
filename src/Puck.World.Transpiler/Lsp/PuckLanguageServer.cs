@@ -132,11 +132,10 @@ public sealed partial class PuckLanguageServer {
     };
     // The words this vocabulary's own construct table does not describe: the document headers, the compile-time
     // layer the core owns, the unit suffixes, and the two cell kinds no described member enumerates on its own.
-    private static string? GetDocumentationForWord(string word, string? enclosing, bool memberPosition) => (((
-        memberPosition || WorldConstructs.Table.TryGet(
+    private static string? GetDocumentationForWord(string word, string? enclosing) => ((WorldConstructs.Table.TryGet(
         construct: out _,
         keyword: word
-    ))
+    )
         ? WorldConstructLanguageServices.Hover(
             enclosing: enclosing,
             table: WorldConstructs.Table,
@@ -1341,8 +1340,9 @@ public sealed partial class PuckLanguageServer {
                 word: word
             );
 
-            docCard = (PuckHoverInfo.Builtin(word: word)
-                ?? GetDocumentationForWord(enclosing: enclosing, memberPosition: memberPosition, word: word)
+            docCard = ((memberPosition ? WorldConstructLanguageServices.Hover(enclosing: enclosing, table: WorldConstructs.Table, word: word) : null)
+                ?? PuckHoverInfo.Builtin(word: word)
+                ?? GetDocumentationForWord(enclosing: enclosing, word: word)
                 ?? GetStateHoverCard(parsedDocument: parsedDocument, uri: uri, word: word));
         }
 
