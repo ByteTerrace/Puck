@@ -214,11 +214,12 @@ public sealed partial class ShaderPipelineRenderNode : IGpuWorkSource, IWorkCoun
     private void SubmitCounted(List<nint> commands, int slot) {
         var fence = m_slots[slot].Fence!;
         HandOverRecording();
-        m_frameLeases.AddWaits(submitter: m_gpu.QueueSubmitter);
+        AddFrameWaits();
         m_gpu.QueueSubmitter.Submit(
             commandBufferHandles: CollectionsMarshal.AsSpan(list: commands),
             fence: fence
         );
+        NoteCarried(fence: fence);
         RenderRecordWork.Process.Submitted(lists: commands.Count);
         m_submissions++;
         m_lastSubmissionFence = fence;

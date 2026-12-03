@@ -24,4 +24,44 @@ public static class PartitionRuns {
 
         return (start, (int)Math.Min(val1: count, val2: ((long)start + run)));
     }
+    /// <summary>Cuts a sequence of weighted items, which must stay in order, into contiguous runs of about
+    /// <paramref name="target"/> weight each: as many runs as the whole weight holds targets, at least one and at most
+    /// <paramref name="limit"/> or one an item, each run taking items until it holds its share and leaving at least one
+    /// for every run after it.</summary>
+    /// <param name="weights">Each item's weight, in order; at least one item.</param>
+    /// <param name="target">The weight a run is worth cutting at; zero or less counts as one.</param>
+    /// <param name="limit">The most runs; at least one.</param>
+    /// <param name="ends">Receives each run's end, one past its last item, in order; at least
+    /// <c>min(weights.Length, limit)</c> long.</param>
+    /// <returns>The number of runs written to <paramref name="ends"/>.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="weights"/> is empty or <paramref name="limit"/> is
+    /// below one.</exception>
+    public static int CutByWeight(ReadOnlySpan<long> weights, long target, int limit, Span<int> ends) {
+        ArgumentOutOfRangeException.ThrowIfZero(value: weights.Length);
+        ArgumentOutOfRangeException.ThrowIfLessThan(value: limit, other: 1);
+
+        var weight = 0L;
+
+        foreach (var item in weights) { weight += item; }
+
+        var count = ((int)Math.Clamp(value: (weight / Math.Max(val1: target, val2: 1L)), min: 1L, max: Math.Min(val1: weights.Length, val2: limit)));
+        var share = (weight / count);
+        var first = 0;
+
+        for (var run = 0; (run < count); run++) {
+            var last = (run == (count - 1));
+            var stop = (first + 1);
+            var held = weights[first];
+
+            // Leave at least one item for each run after this one.
+            while (!last && (stop < (weights.Length - (count - run - 1))) && (held < share)) {
+                held += weights[stop];
+                stop++;
+            }
+            if (last) { stop = weights.Length; }
+            ends[run] = stop;
+            first = stop;
+        }
+        return count;
+    }
 }
