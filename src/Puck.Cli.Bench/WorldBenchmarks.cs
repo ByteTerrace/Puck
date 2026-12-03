@@ -16,9 +16,6 @@ namespace Puck.Cli.Bench;
 // and the steady-state tick are far past what an iteration-based BenchmarkDotNet job could amortize honestly, so the
 // lane builds once, measures the steady state, and prints one row per number.
 internal static class WorldBenchmarks {
-    /// <summary>The world measured when none is named: the debug world's asset package, repository-relative.</summary>
-    public const string DefaultWorldRelativePath = "worlds/debug";
-
     private const int MachineSampleTicks = 60;
     private const int PacedSampleTicks = 60;
     private const int SampleTicks = 120;
@@ -635,7 +632,7 @@ internal static class WorldBenchmarks {
     /// <summary>Measures one world's server tick path, prints one row per number, and records the run as a
     /// <see cref="BenchReport"/>.</summary>
     /// <param name="world">The world's asset package folder, <c>.puck</c> source or <c>.world.json</c> document, or
-    /// <see langword="null"/> for <see cref="DefaultWorldRelativePath"/> under the repository root.</param>
+    /// <see langword="null"/> for <see cref="CliPaths.OfficialWorld"/> under the repository root.</param>
     /// <param name="repeats">How many times the whole lane runs; every metric is summarized over them.</param>
     /// <param name="artifact">A World build's <c>Puck.World.dll</c> whose engine assemblies are measured in place of
     /// this CLI's own, or <see langword="null"/> to measure the CLI's.</param>
@@ -658,7 +655,7 @@ internal static class WorldBenchmarks {
         } else if (CliPaths.TryGetRepositoryRoot(repositoryRoot: out var root)) {
             path = Path.Combine(
                 path1: root,
-                path2: DefaultWorldRelativePath
+                path2: CliPaths.OfficialWorld
             );
         } else {
             return 2;

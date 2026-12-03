@@ -8,18 +8,12 @@ using Puck.World;
 namespace Puck.Cli.Counters;
 
 /// <summary><c>puck counters</c> — the work-counter collector. It boots the authored counters workload
-/// (the debug world's shadow workload, <c>tests/Puck.Counters/debug.puck</c>, driven by <c>shadow.script.txt</c> beside it, unless
-/// <c>--world</c> and <c>--script</c> select another workload) offscreen once per
+/// (a world document and the console script that reads its counters, both named by <c>--world</c> and <c>--script</c>) offscreen once per
 /// backend through the shared leg machinery, reads the one <c>world.counters --json</c> response the script asks for,
 /// and writes a <c>puck.counters.report.v1</c> report: per backend the device identity, the offscreen resolution, the
 /// shader toolchain, the GC mode, and every count tagged with its class. The deterministic counts and the passes'
 /// states must agree across the two backends. <c>puck counters compare</c> holds two reports to each other.</summary>
 public static partial class CountersCommand {
-    /// <summary>The workload's console script, repository-relative.</summary>
-    public const string ScriptPath = "tests/Puck.Counters/shadow.script.txt";
-    /// <summary>The workload's world document, repository-relative.</summary>
-    public const string WorldPath = "tests/Puck.Counters/debug.puck";
-
     private const string ReportFileName = "counters.report.json";
     private const string ScratchPrefix = "puck-counters-";
     private const string Verb = "counters";
@@ -129,14 +123,14 @@ public static partial class CountersCommand {
             : CliExit.Failed
         );
     }
-    private static int Run(string? output, string? world, string? scriptPath, CancellationToken cancellationToken) {
+    private static int Run(string? output, string world, string scriptPath, CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();
         if (!CliPaths.TryGetRepositoryRoot(repositoryRoot: out var repositoryRoot)) {
             return CliExit.Refused;
         }
 
-        var worldPath = Path.GetFullPath(path: (world ?? Path.Combine(path1: repositoryRoot, path2: WorldPath)));
-        var workloadScriptPath = Path.GetFullPath(path: (scriptPath ?? Path.Combine(path1: repositoryRoot, path2: ScriptPath)));
+        var worldPath = Path.GetFullPath(path: world);
+        var workloadScriptPath = Path.GetFullPath(path: scriptPath);
         string script;
         int width;
         int height;
@@ -266,10 +260,12 @@ public static partial class CountersCommand {
     public static Command Create() {
         var outputOption = CliOptions.Output(description: "Where the report is written; the run's scratch directory when omitted.");
         var worldOption = new Option<string>(name: "--world") {
-            Description = $"The authored workload world; {WorldPath} when omitted.",
+            Description = "The authored workload world: a document that fixes the camera and the offscreen resolution the script's reading is taken at.",
+            Required = true,
         };
         var scriptOption = new Option<string>(name: "--script") {
-            Description = $"The console script containing one counters reading; {ScriptPath} when omitted.",
+            Description = "The console script containing one counters reading, written for the workload world.",
+            Required = true,
         };
         var command = new Command(
             description: "Collect the counters workload's work counts offscreen once per backend and check the two agree.",
@@ -277,8 +273,8 @@ public static partial class CountersCommand {
         ) { outputOption, worldOption, scriptOption };
 
         command.Detail(detail: $"""
-            Boots {WorldPath} offscreen once per backend (vulkan, then directx; no window
-            is shown) from the World build of the checkout's current sources, runs {ScriptPath}
+            Boots --world offscreen once per backend (vulkan, then directx; no window
+            is shown) from the World build of the checkout's current sources, runs --script
             on its console, and reads the one 'world.counters --json' response the script asks for. Writes a
             {WorldCountersReport.SchemaVersion} report (schema: tests/Puck.Counters/{WorldCountersReport.SchemaVersion}.schema.json)
             holding, per backend, the device identity, the offscreen resolution, the shader toolchain identity,
@@ -287,8 +283,8 @@ public static partial class CountersCommand {
             one line per deterministic count or pass state the two backends disagree on, naming its kind, pass
             and node. Standard error carries progress; transcripts stay in the run's scratch directory.
 
-            --world and --script select another authored workload and its script, such as the seated-avatar
-            workload (avatar.puck, run by avatar.script.txt). The report carries both paths. To judge a
+            --world and --script name an authored workload and its script, such as the seated-avatar
+            workload (tests/Puck.Counters/avatar.puck, run by avatar.script.txt). The report carries both paths. To judge a
             change, collect a report before and after it and compare them with 'puck counters compare'.
 
             Performance is judged by these counts, never by time; 'puck bench' is the only wall-clock tool.
@@ -300,8 +296,8 @@ public static partial class CountersCommand {
         command.SetAction(action: (parseResult, cancellationToken) => Task.FromResult(result: Run(
             cancellationToken: cancellationToken,
             output: parseResult.GetValue(option: outputOption),
-            scriptPath: parseResult.GetValue(option: scriptOption),
-            world: parseResult.GetValue(option: worldOption)
+            scriptPath: parseResult.GetRequiredValue(option: scriptOption),
+            world: parseResult.GetRequiredValue(option: worldOption)
         )));
 
         return command;

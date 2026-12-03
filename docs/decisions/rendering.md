@@ -1539,13 +1539,14 @@ checked before candidate allocation, counting still-live old and retired
 allocations; the installed graph is never released to satisfy admission. The
 numerical release limits are the owner's decision.
 
-**The release profile is the packaged candidate that ships the debug
+**The release profile is the packaged candidate that ships the official
 world**, the same candidate every other programme's release evidence names;
-its thresholds are measured against it, never inferred from one run. The
+a threshold is either a device's authored memory bar or measured against that
+candidate, never inferred from one run. The
 foundation releases independently of hybrid work when its gates pass.
 
-**The debug world is the live qualification world.** `worlds/debug` shows the
-features composing on both backends while the canaries under
+**The official world is the live qualification world.** `worlds/official` shows
+the features composing on both backends while the canaries under
 `experimental/tests/Puck.World.Canaries` are quarantined. A workload names the
 world it actually boots, and its observations establish only that world's
 behaviour under the exercised conditions.
