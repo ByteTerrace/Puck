@@ -184,10 +184,8 @@ public static class WorldWalkReach {
             if (field is null) {
                 break;
             }
-            if (Embedded(at: at, field: field, step: step, volumes: fixedVolumes)) {
-                findings.Add(item: new Finding(At: at, Detail: string.Create(provider: CultureInfo.InvariantCulture, handler: $"a solid overlaps a body standing there, even lifted {step:0.##} m"), Kind: FindingKind.Embedded, Subject: subject));
-            } else if (Ungrounded(at: at, field: field, step: step, volumes: fixedVolumes) is { } drop) {
-                findings.Add(item: new Finding(At: at, Detail: drop, Kind: FindingKind.Ungrounded, Subject: subject));
+            if (NotStanding(at: at, field: field, step: step, volumes: fixedVolumes) is { } failed) {
+                findings.Add(item: new Finding(At: at, Detail: failed.Detail, Kind: failed.Kind, Subject: subject));
             } else if ((yaw is { } heading) && FacesWall(at: at, field: field, height: height, step: step, volumes: fixedVolumes, yawDegrees: heading) is { } wall) {
                 findings.Add(item: new Finding(At: at, Detail: wall, Kind: FindingKind.FacesWall, Subject: subject));
             } else if ((yaw is { } facing) && FacesAway(at: at, field: field, step: step, targets: targets, volumes: fixedVolumes, yawDegrees: facing) is { } away) {
@@ -456,27 +454,23 @@ public static class WorldWalkReach {
             cell *= 2f;
         }
     }
-    // Why a body set down at a spawn would not stand there: nothing within FallReach below it, or ground farther below
-    // than a step and the contact skin; null when it stands. The body is lifted a step first, so a kerb it stands on is
-    // ground, not a wall it starts inside.
-    private static string? Ungrounded(Vector3 at, IContactField field, float step, ReadOnlySpan<FixedBodyColliderVolume> volumes) {
-        var lifted = FixedVector3.FromVector3(value: (at + new Vector3(x: 0f, y: step, z: 0f)));
+    // Why a body set down at a spawn would not stand there, by the check the arrival placement makes
+    // (FixedContactProbe.Stand), with the ground allowed a step and the contact skin below it; null when it stands.
+    private static (FindingKind Kind, string Detail)? NotStanding(Vector3 at, IContactField field, float step, ReadOnlySpan<FixedBodyColliderVolume> volumes) {
+        var rise = FixedQ4816.FromDouble(value: step);
 
-        if (!field.TrySupportDistance(descent: out var descent, orientation: FixedQuaternion.Identity, position: in lifted,
-                reach: FixedQ4816.FromDouble(value: (step + FallReach)), up: FixedVector3.UnitY, volumes: volumes)) {
-            return string.Create(provider: CultureInfo.InvariantCulture, handler: $"nothing solid lies within {FallReach:0} m below it");
+        switch (FixedContactProbe.Stand(drop: out var drop, field: field, fall: (rise + FixedQ4816.FromDouble(value: 0.05d)), orientation: FixedQuaternion.Identity, position: FixedVector3.FromVector3(value: at), reach: FixedQ4816.FromDouble(value: FallReach), rise: rise, up: FixedVector3.UnitY, volumes: volumes)) {
+            case FixedStanding.Stands:
+                return null;
+            case FixedStanding.Embedded:
+                return (FindingKind.Embedded, string.Create(provider: CultureInfo.InvariantCulture, handler: $"a solid overlaps a body standing there, even lifted {step:0.##} m"));
+            case FixedStanding.NoGround:
+                return (FindingKind.Ungrounded, string.Create(provider: CultureInfo.InvariantCulture, handler: $"nothing solid lies within {FallReach:0} m below it"));
+            case FixedStanding.Drop:
+                return (FindingKind.Ungrounded, string.Create(provider: CultureInfo.InvariantCulture, handler: $"its ground lies {(float)drop:0.##} m below it"));
+            default:
+                return (FindingKind.Ungrounded, "the ground under it is too steep, or too uncertain, for a body to rest on");
         }
-
-        var drop = ((float)descent - step);
-
-        return ((drop > (step + 0.05f)) ? string.Create(provider: CultureInfo.InvariantCulture, handler: $"its ground lies {drop:0.##} m below it") : null);
-    }
-    // Whether a body set down at a point overlaps a solid even lifted a step, which clears the ground and a kerb it
-    // stands on: only a wall, a pier or a ceiling it stands inside remains.
-    private static bool Embedded(Vector3 at, IContactField field, float step, ReadOnlySpan<FixedBodyColliderVolume> volumes) {
-        var lifted = FixedVector3.FromVector3(value: (at + new Vector3(x: 0f, y: step, z: 0f)));
-
-        return !FixedContactProbe.IsClear(end: in lifted, field: field, orientation: FixedQuaternion.Identity, start: in lifted, up: FixedVector3.UnitY, volumes: volumes);
     }
     // Why a body set down at a spawn faces a wall: the sweep of its body one FacingReach along its heading meets a solid
     // both lifted a step and lifted half its height, so a table or console it stands at (which the higher sweep clears)

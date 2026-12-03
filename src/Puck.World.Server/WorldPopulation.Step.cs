@@ -573,7 +573,7 @@ public sealed partial class WorldPopulation {
                 altitudeUnit: altitudeUnit
             )
         );
-        // A remote human's spawn is the arrival PlaceArrival chose against the bodies standing when it was admitted.
+        // A remote human's spawn is the arrival TryChooseArrival chose against the bodies standing when it was admitted.
         if (!entry.IsRemoteHuman) {
             SeedCensusSpawn(entry: entry, offset: offset);
         }

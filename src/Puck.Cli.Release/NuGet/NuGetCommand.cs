@@ -515,7 +515,7 @@ public static class NuGetCommand {
         version.SetAction(action: _ => PrintVersion());
         pack.SetAction(action: (parseResult, _) => PackAsync(
             noBuild: parseResult.GetValue(option: noBuildOption),
-            output: Path.GetFullPath(path: (parseResult.GetValue(option: packOutputOption) ?? "artifacts/packages")),
+            output: Path.GetFullPath(path: (parseResult.GetValue(option: packOutputOption) ?? RepositoryPaths.Resolve(relativePath: "artifacts/packages"))),
             root: RepositoryPaths.RequireRoot()
         ));
         prepare.SetAction(action: (parseResult, cancellationToken) => PrepareBatchAsync(

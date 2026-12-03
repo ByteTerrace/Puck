@@ -299,7 +299,7 @@ public static partial class BenchmarkCommand {
             return CliExit.Refuse($"{Verb} serve", "--listen", $"'{listen}' is not an ip:port.");
         }
 
-        var directory = Path.GetFullPath(path: Path.Combine(path1: "artifacts/benchmark", path2: Guid.NewGuid().ToString(format: "N")));
+        var directory = RunDirectory(output: null);
 
         _ = Directory.CreateDirectory(path: directory);
 

@@ -232,7 +232,7 @@ public static partial class BenchmarkCommand {
             runs.Add(item: Fold(world: world, conditions: conditions, backend: backend, leg: route, routeName: route, competition: null));
         }
 
-        var directory = Path.GetFullPath(path: Path.Combine(path1: (output ?? "artifacts/benchmark"), path2: Guid.NewGuid().ToString(format: "N")));
+        var directory = RunDirectory(output: output);
         var benchmark = new JsonObject { ["route"] = "folded", ["world"] = "(as each run names)", ["runs"] = runs, ["unrun"] = new JsonArray() };
         var verdict = BenchmarkConditions.Describe(runs: runs.OfType<JsonObject>());
         var report = BenchReport.Start(Verb, new BenchBuild(Path: "(folded from run.json)", Identity: string.Empty, Version: (build ?? "unstated")), 1, new Dictionary<string, string> { ["folded"] = string.Join(separator: ", ", values: paths.Select(selector: PuckPaths.Normalize)) }) with {
@@ -249,6 +249,13 @@ public static partial class BenchmarkCommand {
 
         return CliExit.Success;
     }
+
+    // A fresh run directory under `output`. A named parent resolves against the working directory as every argument does;
+    // the default is the checkout's artifacts/benchmark, so a run started from a subdirectory writes where every other does.
+    private static string RunDirectory(string? output) => Path.GetFullPath(path: Path.Combine(
+        path1: (output ?? RepositoryPaths.Resolve(relativePath: "artifacts/benchmark")),
+        path2: Guid.NewGuid().ToString(format: "N")
+    ));
 
     // The benchmark section of a report file or of the report.json a directory holds.
     private static JsonObject Load(string path) {
@@ -303,7 +310,7 @@ public static partial class BenchmarkCommand {
             return CliExit.Refuse(Verb, "--pair-bundle", "joins a --remote <ip:port> authority on one seat, signing in with the bundle's key and not --authentication-config-file.");
         }
 
-        var directory = Path.GetFullPath(path: Path.Combine(path1: (parse.GetValue(options.Output) ?? "artifacts/benchmark"), path2: Guid.NewGuid().ToString(format: "N")));
+        var directory = RunDirectory(output: parse.GetValue(options.Output));
 
         _ = Directory.CreateDirectory(path: directory);
 

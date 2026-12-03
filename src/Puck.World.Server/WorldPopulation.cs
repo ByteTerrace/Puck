@@ -250,10 +250,10 @@ public sealed partial class WorldPopulation : IWorldInhabitants {
     // Live for FUTURE activations, inert for bodies already standing (resetPhase: false keeps the running crowd put).
     private FixedWorldDistribution m_distribution;
     // The authored bodies.arrivals anchors, compiled, or empty when the world arrives at its seats' spawns; and the
-    // authored spacing, or null for the seat kit's own width. Read only by PlaceArrival.
+    // authored spacing, or null for the seat kit's own width. Read only by TryChooseArrival.
     private FixedSpawnPoint[] m_arrivalSpawns = [];
     private FixedQ4816? m_arrivalSpacing;
-    // PlaceArrival's workspace, made at the first arrival: the standing bodies' feet and the broadphase over them.
+    // TryChooseArrival's workspace, made at the first arrival: the standing bodies' feet and the broadphase over them.
     private FixedSweepGrid? m_arrivalGrid;
     private FixedSweepSphere[] m_arrivalStanding = [];
     private int[] m_arrivalHits = [];

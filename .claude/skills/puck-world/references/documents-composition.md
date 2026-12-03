@@ -331,10 +331,16 @@ world's own `hero` never silently loses to the basis's `stage`. `puck reach` che
 **Where remote players arrive.** `bodies.arrivals` (`WorldArrivals`) places a remote human, while `bodies.distribution`
 places only world-simulated bodies. Its `spawns` are anchors cycled by peer index (absent: the seats' spawns), and its
 `spacing` is the clearance kept between arrivals' feet (absent: the seat kit's own width, `FixedColliderBounds.Girth`).
-`WorldPopulation.PlaceArrival` takes the first `LowDiscrepancy.GoldenSunflower` point about the anchor that no standing
-body's foot is within the spacing of, through `FixedSweepGrid`. It reads only authority state, so a replayed admission
-lands where the live one did. It does not yet test candidates against solids: an anchor needs open, walkable ground
-around it.
+`WorldPopulation.TryChooseArrival` takes the first `LowDiscrepancy.GoldenSunflower` point about the anchor that is clear
+of standing bodies (no foot within the spacing, through `FixedSweepGrid`) and standable. Standable is
+`FixedContactProbe.Stand` over the world's contact field with the seat kit's volumes: the body lifted its kit's step
+height clears every solid, ground lies below it no deeper than the kit's ground snap or step height plus the contact
+skin, and the body lowered onto it rests on walkable ground the field proves (the check `puck reach` makes of a spawn).
+A point blocked by a solid is skipped like an occupied one, and a world with no contact field or a seat kit with no
+collider has no solid to test. A solid can block any number of points, so the search ends within 144 points (eight
+spacings from the anchor) plus seven per standing body; past it the admission is refused by name with the anchor and the
+counts of occupied and blocked points, never placed at the anchor. It reads only authority state, so a replayed
+admission lands where the live one did.
 
 `WorldDefinitionFileSource.TryComposeChainBytes` returns the content pin with the composed bytes. It folds each
 distinct document's SHA-256 digest once, starting with the root, then its basis, then its imports in authored

@@ -75,7 +75,7 @@ public static partial class FrameBenchmarks {
     private static int Run(Options options, ParseResult parse, BenchHostSample? sampleHost, CancellationToken token) {
         var (tour, stops, passes) = options.Selection(parse);
         var root = RepositoryPaths.RequireRoot();
-        var directory = Path.GetFullPath(Path.Combine(parse.GetValue(options.Output) ?? "artifacts/frames", Guid.NewGuid().ToString("N")));
+        var directory = Path.GetFullPath(Path.Combine(parse.GetValue(options.Output) ?? Path.Combine(root, "artifacts/frames"), Guid.NewGuid().ToString("N")));
         Directory.CreateDirectory(directory);
         var backend = parse.GetValue(options.Backend);
         var window = parse.GetValue(options.Window);

@@ -125,8 +125,10 @@ public sealed record WorldRowAssignment(
 /// <param name="YawDegrees">Yaw in degrees.</param>
 public readonly record struct WorldSeatSpawnPose(DocumentVector3 Position, float YawDegrees = 0f);
 /// <summary>Where remote players arrive. Each arrival takes an anchor by its peer index, then the first point of the
-/// golden sunflower about that anchor that no standing body is within <see cref="Spacing"/> of, so any number of
-/// arrivals spreads out from the anchor rather than stacking on it.</summary>
+/// golden sunflower about that anchor that no standing body is within <see cref="Spacing"/> of and that a body of the seat
+/// kit stands on (clear of every solid, over walkable ground within the kit's step and snap), so any number of arrivals
+/// spreads out from the anchor rather than stacking on it, and none lands in a wall or over a drop. The search is
+/// bounded: when no point qualifies the admission is refused by name, never placed at the anchor.</summary>
 /// <param name="Spawns">The spawn points arrivals anchor at, cycled by peer index, each arrival facing its anchor's yaw;
 /// absent anchors at the seats' spawns (<c>bodies.seatSpawns</c>, or <c>bodies.seatPose</c>).</param>
 /// <param name="Spacing">The least distance, in metres, between an arrival's foot and any standing body's, strictly

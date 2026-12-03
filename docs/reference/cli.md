@@ -4266,7 +4266,9 @@ kind:
 - `embedded`: a seat spawn, spawn point or route pose or `go` point stands
   inside a solid, even lifted a step.
 - `ungrounded`: one stands over no ground within its step (with the drop, or
-  nothing within 64 m).
+  nothing within 64 m), or over ground too steep to rest on. The check is
+  `FixedContactProbe.Stand`, the one a remote player's arrival point must also
+  pass.
 - `faces-wall`: a seat boots facing a wall within half a metre, at its feet and
   at its middle (a table or console it stands at is no wall).
 - `faces-away`: a seat boots with every point the check walks to behind its

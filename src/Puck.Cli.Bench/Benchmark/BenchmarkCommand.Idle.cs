@@ -93,7 +93,7 @@ public static partial class BenchmarkCommand {
         var headless = parse.GetValue(options.Headless);
         var json = parse.GetValue(options.Json);
         var print = (json ? Console.Error : Console.Out);
-        var directory = Path.GetFullPath(path: Path.Combine(path1: (parse.GetValue(options.Output) ?? "artifacts/benchmark"), path2: Guid.NewGuid().ToString(format: "N")));
+        var directory = RunDirectory(output: parse.GetValue(options.Output));
         var world = Path.GetFullPath(path: parse.GetValue(options.World)!);
         var ticks = parse.GetValue(options.Ticks);
 
