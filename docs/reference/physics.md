@@ -692,8 +692,12 @@ globally nearest neighbors when the budget binds. `FixedNeighborhoodWork`
 reports both inspected work and unexamined candidates. Memory capacity and
 perception work are independent limits.
 
-Grid width bounds query radius. Rebuild and query reuse construction-time
-storage, and squared-distance comparisons use wide raw integers without
+Grid width bounds query radius. A rebuild orders its points by cell and slot
+with a least-significant-digit radix sort (`RadixSort` in Puck.Maths) over
+keys packed from each point's cell offset, so it is linear in the points; it
+returns the work it counted, which `FixedSpatialNeighborhood.RebuildWork`
+bounds from the capacity and cell width alone. Rebuild and query reuse
+construction-time storage, and squared-distance comparisons use wide raw integers without
 rounding. This is a perception primitive, not a collision broadphase: a contact
 solver cannot discard contacts merely because an attention budget ran out.
 `FixedSpatialNeighborhoodTests` compares complete queries with an independent

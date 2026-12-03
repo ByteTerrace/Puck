@@ -49,6 +49,10 @@ internal sealed class WorldPerceptionImage {
     public int Scales => m_grids.Count;
     /// <summary>Gets how many neighbourhoods queries have built over the image since it was created.</summary>
     public long Builds { get; private set; }
+    /// <summary>Gets the work units the image has spent since it was created, the units a decision's perception is priced
+    /// in: one for each slot a freeze visited, and each unit a neighbourhood's rebuild reported
+    /// (<see cref="FixedSpatialNeighborhood.Rebuild"/>).</summary>
+    public long Work { get; private set; }
 
     /// <summary>Ensures the image holds a neighbourhood of one cell width, so a query for it allocates nothing.</summary>
     /// <param name="cellWidthRaw">The cell width, as Q48.16 raw bits.</param>
@@ -79,9 +83,11 @@ internal sealed class WorldPerceptionImage {
             m_points[count++] = new FixedSpatialPoint(Index: index, Position: position);
         }
         Count = count;
+        Work += m_present.Length;
         foreach (var grid in m_grids.Values) { grid.Built = false; }
         WorldTickWork.Process.Add(amount: 1L, kind: WorldTickWork.PerceptionFreezes);
         WorldTickWork.Process.Add(amount: count, kind: WorldTickWork.PerceptionPoints);
+        WorldTickWork.Process.Add(amount: m_present.Length, kind: WorldTickWork.PerceptionWork);
     }
     /// <summary>Returns whether the freeze found an active body in a slot.</summary>
     /// <param name="index">The slot.</param>
@@ -141,9 +147,12 @@ internal sealed class WorldPerceptionImage {
         }
     }
     private void Build(Grid grid) {
-        grid.Neighborhood.Rebuild(points: m_points.AsSpan(length: Count, start: 0));
+        var work = grid.Neighborhood.Rebuild(points: m_points.AsSpan(length: Count, start: 0));
+
         grid.Built = true;
         Builds++;
+        Work += work;
         WorldTickWork.Process.Add(amount: 1L, kind: WorldTickWork.PerceptionGrids);
+        WorldTickWork.Process.Add(amount: work, kind: WorldTickWork.PerceptionWork);
     }
 }

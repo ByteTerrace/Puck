@@ -21,8 +21,11 @@ namespace Puck.State.Rules;
 /// an effect arm's dispatch.</param>
 /// <param name="Effect">Picoseconds per effect unit that is not a door: a source's operand reads and operations, a
 /// transform's element moves, the host's commit work.</param>
-/// <param name="Host">Picoseconds per unit of the passes a host runs beside the rules (flock affinities, decision
-/// perception).</param>
+/// <param name="Host">Picoseconds per unit of the host's own passes beside the rules that run no program
+/// (<see cref="RuleHostWork.Units"/>): a slot a decision's perception image visits as it freezes, and each unit its
+/// neighbourhood's rebuild spends keying, sorting and grouping points. Measured by <c>puck bench rules</c>' host leg. A
+/// host pass that evaluates a program (a flock affinity) runs on the rule evaluator and is priced at
+/// <paramref name="Binding"/> and <paramref name="Check"/>.</param>
 /// <param name="Growth">Picoseconds per arena growth unit (<see cref="StateArena.ReservationWork"/>): copying and
 /// reindexing a changed reservation, or taking it back.</param>
 /// <param name="Build">What measured these figures (the device, the build's version and commit, the date), as the
@@ -78,6 +81,12 @@ public sealed record RuleCostCalibration(
     }
     // One firing: its fixed cost, its doors at the door figure, and the rest of its units at the element figure.
     private RuleWork OneFiring(RuleCost cost) => ((RuleWork.Known(units: Firing) + (cost.Doors * RuleWork.Known(units: Door))) + (cost.EffectElements * Effect));
+    /// <summary>Returns what the host's own passes beside the rules cost, in picoseconds: their units at
+    /// <see cref="Host"/>, and each program they evaluate at <see cref="Binding"/> with its check units at
+    /// <see cref="Check"/>.</summary>
+    /// <param name="work">The passes' work.</param>
+    /// <returns>The picoseconds, or a bound nothing prices.</returns>
+    public RuleWork HostTime(RuleHostWork work) => (((work.Units * Host) + (work.Evaluations * Binding)) + (work.EvaluationChecks * Check));
     /// <summary>Returns what one firing of a line costs with the judgement that opened it, in picoseconds: the price a
     /// tick's firing allowance charges (<see cref="RuleTickAllowance"/>).</summary>
     /// <param name="line">The line, priced in units.</param>
@@ -97,21 +106,21 @@ public sealed record RuleCostCalibration(
     /// every binding of every line, are reported beside it.</summary>
     /// <param name="lines">The sheet's lines, priced in units.</param>
     /// <param name="writers">Per cell, the firings that can write it and their places (<see cref="RuleWorkBudget.CountWriters"/>).</param>
-    /// <param name="hostUnits">The units one tick of play spends in the passes the host runs beside the rules.</param>
-    /// <param name="worstHostUnits">The units those passes spend when all of their work falls in one tick, which the
-    /// worst case reads; <see langword="null"/> when that is <paramref name="hostUnits"/>.</param>
+    /// <param name="host">The work one tick of play spends in the passes the host runs beside the rules.</param>
+    /// <param name="worstHost">The work those passes spend when all of it falls in one tick, which the worst case
+    /// reads; <see langword="null"/> when that is <paramref name="host"/>.</param>
     /// <returns>The price.</returns>
-    public RuleTickPrice Price(IReadOnlyList<RuleWorkContributor> lines, IReadOnlyDictionary<(int RowOrdinal, CellKey Key), RuleCellWriters> writers, RuleWork hostUnits, RuleWork? worstHostUnits = null) {
+    public RuleTickPrice Price(IReadOnlyList<RuleWorkContributor> lines, IReadOnlyDictionary<(int RowOrdinal, CellKey Key), RuleCellWriters> writers, RuleHostWork host, RuleHostWork? worstHost = null) {
         ArgumentNullException.ThrowIfNull(argument: lines);
         ArgumentNullException.ThrowIfNull(argument: writers);
 
         var timed = new RuleWorkContributor[lines.Count];
         var recurring = new RuleWorkContributor[lines.Count];
-        var host = (hostUnits * Host);
-        var worst = ((worstHostUnits ?? hostUnits) * Host);
+        var hostTime = HostTime(work: host);
+        var worst = HostTime(work: (worstHost ?? host));
         var dearest = RuleWork.Zero;
         var dearestName = string.Empty;
-        var recurringChecks = host;
+        var recurringChecks = hostTime;
 
         for (var index = 0; (index < timed.Length); index++) {
             var line = lines[index];
@@ -146,10 +155,10 @@ public sealed record RuleCostCalibration(
             }
         }
 
-        var recurringTotal = (RuleWorkBudget.Tally(contributors: recurring, writers: writers).Work + host);
+        var recurringTotal = (RuleWorkBudget.Tally(contributors: recurring, writers: writers).Work + hostTime);
 
         return new RuleTickPrice(
-            Changes: RuleTime.FromPicoseconds(picoseconds: (RuleWorkBudget.Tally(contributors: timed, writers: writers).Work + host)),
+            Changes: RuleTime.FromPicoseconds(picoseconds: (RuleWorkBudget.Tally(contributors: timed, writers: writers).Work + hostTime)),
             DearestChange: RuleTime.FromPicoseconds(picoseconds: dearest),
             DearestChangeLine: dearestName,
             Recurring: RuleTime.FromPicoseconds(picoseconds: recurringTotal),
@@ -167,6 +176,30 @@ public sealed record RuleCostCalibration(
     public string Describe() => string.Create(
         provider: CultureInfo.InvariantCulture,
         handler: $"rules {{ setup: {Setup}, binding: {Binding}, check: {Check}, firing: {Firing}, door: {Door}, effect: {Effect}, host: {Host}, growth: {Growth}{((Build is null) ? string.Empty : $", build: \"{Build}\"")} }}"
+    );
+}
+/// <summary>The work a host's own passes beside the rules spend in a tick, split by what prices it
+/// (<see cref="RuleCostCalibration.HostTime"/>).</summary>
+/// <param name="Units">The units of the passes that run no program (a decision's perception image and its
+/// neighbourhoods), priced at <see cref="RuleCostCalibration.Host"/>.</param>
+/// <param name="Evaluations">The programs those passes evaluate on the rule evaluator (a flock affinity, once for each
+/// neighbour it weighs), each priced at <see cref="RuleCostCalibration.Binding"/>.</param>
+/// <param name="EvaluationChecks">The check units those evaluations spend, priced at
+/// <see cref="RuleCostCalibration.Check"/>.</param>
+public readonly record struct RuleHostWork(RuleWork Units, RuleWork Evaluations, RuleWork EvaluationChecks) {
+    /// <summary>Gets no work.</summary>
+    public static RuleHostWork Zero { get; } = new(EvaluationChecks: RuleWork.Zero, Evaluations: RuleWork.Zero, Units: RuleWork.Zero);
+    /// <summary>Gets the work's units summed whatever prices them, the count a unit sheet reports.</summary>
+    public RuleWork TotalUnits => ((Units + Evaluations) + EvaluationChecks);
+
+    /// <summary>Returns the work of two passes run in one tick, each quantity summed.</summary>
+    /// <param name="left">The first pass's work.</param>
+    /// <param name="right">The second pass's work.</param>
+    /// <returns>The summed work.</returns>
+    public static RuleHostWork operator +(RuleHostWork left, RuleHostWork right) => new(
+        EvaluationChecks: (left.EvaluationChecks + right.EvaluationChecks),
+        Evaluations: (left.Evaluations + right.Evaluations),
+        Units: (left.Units + right.Units)
     );
 }
 /// <summary>One device's price of a tick of rules (<see cref="RuleCostCalibration.Price"/>).</summary>
