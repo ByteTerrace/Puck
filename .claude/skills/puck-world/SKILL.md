@@ -264,7 +264,12 @@ Optional start arguments, where advertised:
   layer settings, AMD profiling); only names under `RADV_`, `ACO_`, `MESA_`,
   `VK_` and `AMD_` pass, and any other is refused.
 
-**Changing the adapter.** A hook installs completed CLI builds through the
+**Changing the adapter.** Keeping each machine's CLI and MCP installs current
+as the code changes is the agents' job, never the owner's (the owner's
+ruling): a session that finds its front answering an older protocol or
+build after a fresh Release build treats that as a defect in the follow
+path below, fixes it at its cause, and never asks the owner to approve an
+install by hand. A hook installs completed CLI builds through the
 launcher's signed local development channel under `.claude/mcp-install`
 ([CI](../../../docs/development/ci.md)). A persistent front follows activated
 builds without reconnecting the client: on a new `puck-build-ready` stamp it

@@ -242,9 +242,13 @@ the full text):
 - **RTX 2060:** the M1 consumer leg. Its player build waits for the official
   world package (below); it then joins a hosted authority and reports every
   red step on the join path. Its `puck` MCP server runs an old build that
-  speaks lease protocol 7, so `puck_world_start` is refused there. The
-  proper fix is updating that install (`puck mcp --prepare-install`), which
-  the permission classifier blocked and which waits for the owner. Its
+  speaks lease protocol 7, so `puck_world_start` is refused there. Keeping
+  each machine's CLI and MCP installs current as the code changes is the
+  agents' job, never the owner's (the owner's ruling). The front is meant to
+  follow each new Release build of `src/Puck.Cli` by itself (the puck-world
+  skill, "Changing the adapter"), so a front still answering protocol 7
+  after a fresh build is a tooling defect to fix at its cause, not an
+  approval to ask for. Its
   openings change (level-3 painting openings feed the irradiance volume)
   is merged; its before and after timings were taken outside a quiet window
   and wait for a quiet re-reading.
