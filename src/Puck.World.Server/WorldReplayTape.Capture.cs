@@ -55,25 +55,32 @@ public sealed partial class WorldReplayTape {
                 Events = submission.Input.Events.ToArray(),
             },
         });
-        m_transport.CommandTap = command => m_currentAuthority.Add(item: new WorldReplayEntry.Command(Value: command));
-        m_transport.DesignationTap = (designation, actor) => m_currentAuthority.Add(item: new WorldReplayEntry.Designation(
-            Actor: actor,
-            Value: designation
-        ));
-        m_transport.GrantTap = (grant, actor) => m_currentAuthority.Add(item: new WorldReplayEntry.Grant(
-            Actor: actor,
-            Value: grant
-        ));
-        m_transport.RevokeTap = (grant, actor) => m_currentAuthority.Add(item: new WorldReplayEntry.Revoke(
-            Actor: actor,
-            Value: grant
-        ));
-        m_transport.SessionTap = request => m_currentAuthority.Add(item: new WorldReplayEntry.Session(Value: request));
-        // Apply-time on the server, not at the loopback: the loopback is only one of three mutation ingresses (a
-        // local console/client write, an admitted socket peer, and a traveller's submission forwarded by its source
-        // authority), and only the envelope dispatch sees all three with the actor each one stamped. Outcome starts
-        // false — MutationOutcomeTap patches it to the real accept/refuse verdict before this same tick closes (both
-        // fire from within the one server.Step this entry's own tick belongs to; see the field's own remarks).
+        // On the server, not at the loopback: the loopback is only one of three submission ingresses (a local
+        // console/client write, an admitted socket peer, and a traveller's submission forwarded by its source
+        // authority), and only the envelope dispatch sees all three with the actor each one stamped. A remote seat's
+        // input profile, its body commands and its grants reach the authority by the other two.
+        m_liveServer.SubmissionTap = (payload, actor) => {
+            WorldReplayEntry? entry = payload switch {
+                WorldSubmissionPayload.Command command => new WorldReplayEntry.Command(Value: command.Value),
+                WorldSubmissionPayload.Composition composition => new WorldReplayEntry.Composition(Actor: actor, Value: composition.Value),
+                WorldSubmissionPayload.Designation designation => new WorldReplayEntry.Designation(Actor: actor, Value: designation.Value),
+                WorldSubmissionPayload.Grant grant => new WorldReplayEntry.Grant(Actor: actor, Value: grant.Value),
+                WorldSubmissionPayload.Query query => new WorldReplayEntry.Query(Actor: actor, Value: query.Value),
+                WorldSubmissionPayload.Revoke revoke => new WorldReplayEntry.Revoke(Actor: actor, Value: revoke.Value),
+                WorldSubmissionPayload.Session session => new WorldReplayEntry.Session(Value: session.Value),
+                WorldSubmissionPayload.Undo undo => new WorldReplayEntry.Undo(Actor: actor, Count: undo.Count, Redo: undo.Redo),
+                // A mutation, a rebuild and a screen op are taped at their own apply points (below); a lever rides the
+                // RateLever entry, and a machine operation is refused while a recording is armed.
+                _ => null,
+            };
+
+            if (entry is not null) {
+                m_currentAuthority.Add(item: entry);
+            }
+        };
+        // Outcome starts false — MutationOutcomeTap patches it to the real accept/refuse verdict before this same tick
+        // closes (both fire from within the one server.Step this entry's own tick belongs to; see the field's own
+        // remarks).
         m_liveServer.MutationTap = (mutation, actor) => {
             m_openMutationEntryIndices.Enqueue(item: m_currentAuthority.Count);
             m_currentAuthority.Add(item: new WorldReplayEntry.Mutation(
@@ -96,19 +103,6 @@ public sealed partial class WorldReplayTape {
             }
         };
         m_liveServer.LinkDeliveryTap = adjacency => m_currentAuthority.Add(item: new WorldReplayEntry.LinkDelivery(Adjacency: adjacency));
-        m_transport.UndoTap = (undo, actor) => m_currentAuthority.Add(item: new WorldReplayEntry.Undo(
-            Actor: actor,
-            Count: undo.Count,
-            Redo: undo.Redo
-        ));
-        m_transport.CompositionTap = (composition, actor) => m_currentAuthority.Add(item: new WorldReplayEntry.Composition(
-            Actor: actor,
-            Value: composition
-        ));
-        m_transport.QueryTap = (query, actor) => m_currentAuthority.Add(item: new WorldReplayEntry.Query(
-            Actor: actor,
-            Value: query
-        ));
         // Apply-time, not submission-time — see WorldServer.RebuildTap's own remarks for why Reset's hash cannot be
         // known any earlier (m_base is private, server-internal state that can move between submission and drain).
         m_liveServer.RebuildTap = (request, actor, contentHash) => m_currentAuthority.Add(item: new WorldReplayEntry.Rebuild(
@@ -154,14 +148,7 @@ public sealed partial class WorldReplayTape {
     }
     private void DetachTaps() {
         m_transport.IntentTap = null;
-        m_transport.CommandTap = null;
-        m_transport.DesignationTap = null;
-        m_transport.GrantTap = null;
-        m_transport.RevokeTap = null;
-        m_transport.SessionTap = null;
-        m_transport.UndoTap = null;
-        m_transport.CompositionTap = null;
-        m_transport.QueryTap = null;
+        m_liveServer.SubmissionTap = null;
         m_liveServer.LinkDeliveryTap = null;
         m_liveServer.MutationTap = null;
         m_liveServer.MutationOutcomeTap = null;

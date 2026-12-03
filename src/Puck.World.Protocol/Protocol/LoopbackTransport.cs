@@ -15,13 +15,10 @@ namespace Puck.World.Protocol;
 /// canonical encode-then-decode path even when no replay is armed; loopback is a transport optimization, never a
 /// second object-only protocol.
 /// <para>
-/// Every record tap fires immediately before its write reaches the server (before <see cref="IWorldServerHost.Submit"/>
-/// is called), so the tape captures the submission stream in the exact order the server saw it — including the
-/// interleaving between a driving command and a grant change, which is the coordinate an authority verdict is pinned
-/// against. Every ordered-domain payload kind a client can submit has a tap here or an apply-time twin on the server
-/// (<c>WorldServer.MutationTap</c>/<c>RebuildTap</c>/<c>ScreenOpTap</c>), so the tape's capture scope is the whole
-/// submission surface rather than a chosen subset. A kind whose submissions can also arrive from a socket peer or a
-/// federation forwarder belongs on the SERVER twin, never here — this transport sees only the local connection.
+/// The replay tape records envelopes on the server (<c>WorldServer.SubmissionTap</c>), never here: a socket peer and a
+/// federation forwarder submit every payload kind too, and this transport sees only the local connection. Only the
+/// local intent stream is tapped here (<see cref="IntentTap"/>), since intents from elsewhere reach the authority as
+/// federated images the server tapes itself.
 /// </para>
 /// </remarks>
 public sealed class LoopbackTransport : IServerLink {
@@ -46,21 +43,6 @@ public sealed class LoopbackTransport : IServerLink {
         m_boundary = boundary;
     }
 
-    /// <summary>Gets an optional record tap invoked with every authority command before it applies — one kind of entry in
-    /// the captured per-tick authority stream. <see langword="null"/> (the default) is a free pass-through.</summary>
-    public Action<WorldCommand>? CommandTap { get; set; }
-    /// <summary>Gets an optional record tap invoked with every window-composition submission before it reaches the
-    /// server, carrying the composition and its actor. <see langword="null"/> (the default) is a free
-    /// pass-through.</summary>
-    public Action<WorldComposition, Principal>? CompositionTap { get; set; }
-    /// <summary>Gets an optional record tap invoked with every designation before it applies.</summary>
-    public Action<WorldDesignation, Principal>? DesignationTap { get; set; }
-    /// <summary>Gets an optional record tap invoked with every grant acquisition before it applies, carrying the grant row
-    /// and the actor that asked for it. Captured for the same reason commands are: authority is an input to the tick,
-    /// and a replay whose fresh world was never granted re-drives a differently-authorized simulation — which bites
-    /// hardest on the addon path, where the re-run guest is checked against the replayed world's own table.
-    /// <see langword="null"/> (the default) is a free pass-through.</summary>
-    public Action<WorldGrant, Principal>? GrantTap { get; set; }
     /// <summary>Gets or sets a value indicating whether the local connection's driving input — every
     /// <see cref="SubmitIntent"/> and every <see cref="WorldSubmissionPayload.Command"/> — is dropped before it
     /// reaches a tap or the server. A replay drive holds this while it feeds a tape's recorded intents and commands
@@ -74,22 +56,8 @@ public sealed class LoopbackTransport : IServerLink {
     /// replay tape captures the live per-tick intent stream through. <see langword="null"/> (the default) is a free
     /// pass-through; set only while a recording is armed.</summary>
     public Action<IntentSubmission>? IntentTap { get; set; }
-    /// <summary>Gets an optional record tap invoked with every read-back query before it reaches the server, carrying
-    /// the query and the identity the envelope stamped. Captured because a query crosses the same Observe gate a
-    /// grant change moves, so a replay that skipped it would exercise a different admission history.
-    /// <see langword="null"/> (the default) is a free pass-through.</summary>
-    public Action<WorldQuery, Principal>? QueryTap { get; set; }
-    /// <summary>Gets an optional record tap invoked with every revocation before it applies — the mirror of
-    /// <see cref="GrantTap"/>. <see langword="null"/> (the default) is a free pass-through.</summary>
-    public Action<WorldGrant, Principal>? RevokeTap { get; set; }
-    /// <summary>Gets an optional record tap invoked with every session request before it applies. Occupancy, profile, and
-    /// population changes are authoritative inputs to later simulation ticks.</summary>
-    public Action<SessionRequest>? SessionTap { get; set; }
-    /// <summary>Gets an optional record tap invoked with every journal undo or redo before it reaches the server, carrying
-    /// the request and its actor. <see langword="null"/> (the default) is a free pass-through.</summary>
-    public Action<WorldSubmissionPayload.Undo, Principal>? UndoTap { get; set; }
 
-    // Only canonical payloads reach replay taps and the ordered submission domain.
+    // Only canonical payloads reach the ordered submission domain.
     private long Mint(WorldSubmissionPayload payload, Principal principal, Guid operationId, Action<WorldSubmissionResult>? completion, WorldDeferredVerbRow? console) {
         if ((payload is WorldSubmissionPayload.Command) && InputMasked) { return 0; }
         if ((payload is WorldSubmissionPayload.Mutation) && (operationId == Guid.Empty)) {
@@ -124,7 +92,6 @@ public sealed class LoopbackTransport : IServerLink {
             OperationId: decodedId
         );
 
-        Tap(envelope);
         console?.Minted(correlationId: envelope.CorrelationId, payload: canonical);
         try {
             m_server.Submit(completion: completion, envelope: envelope);
@@ -133,21 +100,6 @@ public sealed class LoopbackTransport : IServerLink {
         }
 
         return envelope.CorrelationId;
-    }
-
-    // Record the submitted values before the authority decides their verdict. Mutation and screen op taps run
-    // on the server, which also sees those submissions from socket peers and forwarded travelers.
-    private void Tap(in SubmissionEnvelope envelope) {
-        switch (envelope.Payload) {
-            case WorldSubmissionPayload.Command command: CommandTap?.Invoke(command.Value); break;
-            case WorldSubmissionPayload.Composition composition: CompositionTap?.Invoke(composition.Value, envelope.Principal); break;
-            case WorldSubmissionPayload.Designation designation: DesignationTap?.Invoke(designation.Value, envelope.Principal); break;
-            case WorldSubmissionPayload.Grant grant: GrantTap?.Invoke(grant.Value, envelope.Principal); break;
-            case WorldSubmissionPayload.Revoke revoke: RevokeTap?.Invoke(revoke.Value, envelope.Principal); break;
-            case WorldSubmissionPayload.Undo undo: UndoTap?.Invoke(undo, envelope.Principal); break;
-            case WorldSubmissionPayload.Query query: QueryTap?.Invoke(query.Value, envelope.Principal); break;
-            case WorldSubmissionPayload.Session session: SessionTap?.Invoke(session.Value); break;
-        }
     }
 
     /// <inheritdoc/>
