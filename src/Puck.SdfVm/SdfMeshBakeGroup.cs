@@ -11,7 +11,7 @@ namespace Puck.SdfVm;
 /// groups to find their stored meshes and the field each was sampled from.
 /// <para>A dynamic group is the instances riding one slot, in that slot's frame; instances marked
 /// <see cref="SdfInstanceRange.BakesSeparately"/> keep their own group while sharing that frame. A static group is one instance, or the
-/// run of static instances that bake with the first (<see cref="SdfInstanceRange.BakesWithPrevious"/>), in world space; the
+/// run of adjacent static instances of one bake union (<see cref="SdfInstanceRange.BakeUnion"/>), in world space; the
 /// world group (<see cref="IsWorld"/>) is every segment no instance owns.</para>
 /// </summary>
 /// <param name="selector">The dynamic slot the group rides when non-negative; <c>-(index + 1)</c> of its first separate
@@ -421,7 +421,7 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
                     group.Glass &= glass;
                     group.CastsNoShadow &= shadowless;
                 }
-            } else if (instance.BakesWithPrevious && (instance.Displacement is null) && (staticRun is { } run) && !glass && !run.Glass && (shadowless == run.CastsNoShadow) && (run.Displacement is null) && ((-(run.Selector + 1) + run.Instances) == index)) {
+            } else if ((instance.BakeUnion >= 0) && (instance.Displacement is null) && (staticRun is { } run) && !glass && !run.Glass && (shadowless == run.CastsNoShadow) && (run.Displacement is null) && ((-(run.Selector + 1) + run.Instances) == index) && (all[(index - 1)].BakeUnion == instance.BakeUnion)) {
                 group = run;
                 group.Instances++;
                 group.Low = Vector3.Min(value1: group.Low, value2: (instance.Center - new Vector3(value: radius)));

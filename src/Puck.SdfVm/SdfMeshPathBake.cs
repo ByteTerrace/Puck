@@ -146,7 +146,7 @@ public readonly record struct SdfMeshBakeRequest(Vector3 Origin, Vector3 Cell, (
     }
 
     /// <summary>Gets the run of instances a static selector names, from the instance <c>-(Selector + 1)</c> on: the
-    /// instances of one rigid copy, which bake as one mesh (<see cref="SdfInstanceRange.BakesWithPrevious"/>). One for
+    /// instances of one rigid copy, which bake as one mesh (<see cref="SdfInstanceRange.BakeUnion"/>). One for
     /// every other selector.</summary>
     public int Instances { get; init; } = 1;
 
@@ -316,7 +316,7 @@ public enum SdfMeshBakeTicket {
 /// The baked-mesh path's bake of one residency's program: a mesh per bake group, sampled from the program on the GPU and
 /// contoured on the CPU, drawn in the frame's mesh draws by every view of the residency.
 /// <para>A group is the instances one rigid frame moves: every active instance riding one dynamic-transform slot, or one
-/// static copy, the run of static instances that bake with the first (<see cref="SdfInstanceRange.BakesWithPrevious"/>),
+/// static copy, the run of adjacent static instances of one bake union (<see cref="SdfInstanceRange.BakeUnion"/>),
 /// so shapes of one copy that share a face bake as their union. Each group's field is sampled through the frame's own
 /// interpreter (<c>sdf-mesh-bake.comp.hlsl</c>) with only its instances in the walk's mask, lattices taken in the groups'
 /// order into batches the residency's background GPU work dispatches (<see cref="TryTake(SdfProgram?, out SdfMeshBakeBatch?, long)"/>, <see cref="SdfGpuWork"/>),

@@ -21,11 +21,13 @@ namespace Puck.SignedDistance;
 /// <param name="Active">Whether the instance contributes to the field. A PARKED instance (<see langword="false"/>)
 /// remains an addressable program entry, but the walk skips it (the packed bound carries a negative-radius sentinel —
 /// see <see cref="SdfProgram"/>) and the bake gives it no group.</param>
-/// <param name="BakesWithPrevious">Whether a static instance bakes into one mesh with the static instance just before
-/// it: every member of a bake union but its first (<see cref="SdfProgramBuilder.BeginBakeUnion"/>), so the baked-mesh
-/// path's group of one rigid copy is the run of instances its union declares, and shapes that share a face bake as their
-/// union rather than as meshes fighting over the face. A fact of the place, not the member: the field graph keeps it at
-/// the place when it orders a union's members. Meaningless for a dynamic instance, whose group is its slot's unless
+/// <param name="BakeUnion">The bake union a static instance is a member of (<see cref="SdfProgramBuilder.BeginBakeUnion"/>),
+/// by an ordinal its emitter assigns, or -1 for none; only equality between two instances' ordinals means anything. The
+/// baked-mesh path's group of one rigid copy is a run of adjacent instances of one union, so shapes that share a face
+/// bake as their union rather than as meshes fighting over the face. An emission may stand an instance of no union
+/// between two members (<see cref="SdfProgramBuilder.BeginInstance"/>'s <c>apart</c>); the field graph schedules it
+/// past the union's later members where that order cannot be observed, and otherwise it stays and splits the union
+/// there (<see cref="SdfFieldGraph"/>). Meaningless for a dynamic instance, whose group is its slot's unless
 /// <see cref="BakesSeparately"/>.</param>
 /// <param name="Detail">The finest feature, in world units, the instance carries that its bound does not imply, such as an
 /// embossed glyph's relief; zero for none. The bake contours the instance's region of its group (a static union, or a
@@ -38,7 +40,7 @@ public readonly record struct SdfInstanceRange(
     float Radius,
     int Slot,
     bool Active = true,
-    bool BakesWithPrevious = false,
+    int BakeUnion = -1,
     float Detail = 0f
 ) {
     /// <summary>Gets whether every referenced slot is a rigid delta from authored rest. The mesh bakes those deltas at identity.</summary>
