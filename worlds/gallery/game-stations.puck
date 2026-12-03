@@ -17,8 +17,7 @@
 //     body order wants the cards, and a world whose stations play chess against themselves passes each station's
 //     `autoplay` (chess-station.puck's `chessStationState`); a chair plays for whoever holds it, a local seat or a seat
 //     playing from another machine;
-//   - declaring the chess game's three vocabularies (`PieceKind`, `MoveKind`, `TurnColor`, chess.puck's header) in its
-//     own `state` block, since a template cannot carry them;
+//   - importing ../games/chess-types for the chess rules' state vocabulary;
 //   - and sizing its population for every body its stations may stand at once: `gameStationBodies` a station.
 //
 // The console names a station by its place in the list, 0 for the first: `station.game 0 klondike`,
@@ -58,8 +57,7 @@ let rootStation = { id: "station", at [0, -0.5, 0] }
 // every row the stations' paints and rules read, each station's computer search, and the rules one set plays for every
 // station: the patience games' and the patience layout's, then the chairs' presses first, then chess (the judge reads the
 // settled pieces, the doors and the play write the cells, and the holodeck stands the bodies where the cells say), then
-// patience's chair and status line. The world still declares the chess vocabularies itself (this file's header) and sizes
-// its population for `gameStationBodies` a station.
+// patience's chair and status line. Size the world's population for `gameStationBodies` per station.
 template gameStationSet(stations, holodeck = true, autoplay = null) {
   commands: gameStationSetCommands(stations)
 
@@ -126,7 +124,7 @@ template gameStationSet(stations, holodeck = true, autoplay = null) {
 // A small room holding `stations` on their own: a floor, `seats` local seats and visitors with room above them for every
 // station's bodies, a spawn at the first station's near chair (`hero`) and at its far chair (`rival`), the glass's font,
 // and the world's part of every station (`gameStationSet`, `autoplay` its). game-station-root.puck, the board games labs
-// and the stations' test worlds stand on it; each still declares the chess vocabularies itself (this file's header). A
+// and the stations' test worlds stand on it. Each imports the chess types. A
 // world standing more bodies beside the stations names their count in `extraBodies`.
 template gameStationRoom(stations, seats = gameStationSeats, extraBodies = 0, autoplay = null) {
   bodies {

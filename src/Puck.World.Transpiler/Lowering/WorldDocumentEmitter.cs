@@ -337,12 +337,13 @@ public static partial class WorldDocumentEmitter {
                     }
 
                     var entry = new JsonObject {
-                        ["document"] = importNode.Path,
+                        [WorldImport.DocumentMemberName] = importNode.Path,
                     };
 
                     if (importNode.Alias is not null) {
-                        entry["as"] = importNode.Alias;
+                        entry[WorldImport.AsMemberName] = importNode.Alias;
                     }
+                    if (importNode.Defaults) { entry[WorldImport.DefaultsMemberName] = true; }
                     scope.SourceMap?.Register(
                         jsonPointer: DocumentJsonPointer.Child(
                             index: importsArray.Count,

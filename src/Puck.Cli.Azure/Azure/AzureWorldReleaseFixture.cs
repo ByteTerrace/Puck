@@ -58,11 +58,10 @@ public static partial class AzureCommand {
                 throw new InvalidDataException(message: "worker qualification response does not match the retained source capture");
             }
         }
-        var output = Path.GetFullPath(path: Path.Combine(
-            path1: "artifacts",
-            path2: "world-release-fixtures",
-            path3: Guid.NewGuid().ToString(format: "N")
-        ));
+        var output = Path.Combine(
+            path1: AzurePaths.WorldReleaseFixtures,
+            path2: Guid.NewGuid().ToString(format: "N")
+        );
 
         var reset = await new WorldReleaseFixtureBuilder(
             context.Blobs,

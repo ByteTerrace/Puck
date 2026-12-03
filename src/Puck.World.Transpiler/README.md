@@ -397,10 +397,10 @@ included; `Fixed` over `Fixed` rows; `Fixed` for constants alone that hold a fra
 annotation as retired. Any other word after the `:` names the enum the row's cells are drawn from, as a record
 field's type does (`slot left: Element = Air`): the row is `Int`, carries `enum`, and the enum reaches
 `state.enums` through the same `MaterializeRuntimeEnum` a record field and an explicit `row { enum: Element }`
-use, and a world document carries every enum it declares there (`MaterializeDeclaredEnums`). A document with a
-`basis` lowers against the enums its basis's composed document declares (`WorldCompiler` reads them through
-the session's composition, and the compile rests on every file that read touched), so a member it writes reads as the
-basis reads it and the basis, not the child, carries the enum. A name no enum it can see declares stays on the row
+use, and a world document carries every enum it declares there (`MaterializeDeclaredEnums`). A document
+lowers against the enums from its basis and document imports (`WorldCompiler` reads them through the
+session's composition, and the compile tracks the files it reads). Each defining fragment supplies its
+runtime enums. A name no enum it can see declares stays on the row
 or field, and the validation of the composed world refuses one the composed section does not hold as PUCK119 at the
 line that names it (the engine words that refusal once, `WorldDefinitionValidator.UndeclaredRowEnum` and
 `UndeclaredRecordFieldEnum`); a record's name there is PUCK107, pointing at `pool`. All four are core grammar (`Ast/StateDeclarationNodes.cs`,

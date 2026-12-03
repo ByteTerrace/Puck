@@ -301,10 +301,11 @@ Fix: use the name of another shape in the same array. The message suggests the n
 
 ### PUCK035
 
-A basis or import graph cannot be composed: a link or the entry world cannot be carried, or a basis is missing or
-cyclic.
-
-Fix: the message names the reason. A composition boots into one world, so mark only one `entry world`.
+A basis or import graph cannot be composed. The diagnostic names the missing
+document, cycle, conflicting path or invalid link. A composition has one
+`entry world`. For a conflict between imports, the importing document can
+write the disputed member or mark an import as a source of defaults.
+See [document imports](dsl.md#composing-document-imports).
 
 ### PUCK041
 

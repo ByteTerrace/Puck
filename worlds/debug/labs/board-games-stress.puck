@@ -25,6 +25,7 @@ import "../still-noon"
 import "../../standard/skies"
 import "../../standard/inputs"
 import "../../gallery/game-stations"
+import "../../games/chess-types"
 
 metadata {
   title: "Board games stress lab"
@@ -69,32 +70,6 @@ let stressOpenings = [
 ]
 
 gameStationRoom(stations: stressStations, autoplay: map(range(0, length(stressStations)), stressAutoplay))
-
-state {
-  // The chess game's vocabularies (../game-stations.puck's header).
-  enum PieceKind {
-    None
-    Pawn
-    Knight
-    Bishop
-    Rook
-    Queen
-    King
-  }
-
-  enum MoveKind {
-    Illegal
-    Quiet
-    Capture
-    EnPassant
-    Castle
-  }
-
-  enum TurnColor {
-    White
-    Black
-  }
-}
 
 render {
   farDistance: 200

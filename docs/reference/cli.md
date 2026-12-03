@@ -158,7 +158,7 @@ The table follows the root listing: every verb once, in the same order.
 An installed provider extension adds its own verbs after `puck artifacts`, which
 the table does not list: the Azure provider (`Puck.Cli.Azure`) adds
 [`puck azure`](../development/ci.md#azure-production-deployment), which builds,
-deploys, publishes and verifies Puck's Azure production from the repository root.
+deploys, publishes and verifies Puck's Azure production from anywhere in the checkout.
 
 This project is a **first-class member of `Puck.slnx`** and joins the full root build regime (warnings-as-errors,
 analyzers, code-metric ceilings, doc generation, committed `packages.lock.json`).

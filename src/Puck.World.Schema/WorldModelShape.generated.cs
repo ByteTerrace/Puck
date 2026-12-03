@@ -4800,6 +4800,7 @@ public static partial class WorldModelShape {
             [
                 M("document", typeof(global::System.String), typeof(global::Puck.World.WorldImport), "Document", Read | Write | Required, static value => ((global::Puck.World.WorldImport)value).Document, text: "a path or document locator"),
                 M("as", typeof(global::System.String), typeof(global::Puck.World.WorldImport), "As", Read | Write, static value => ((global::Puck.World.WorldImport)value).As, text: "a module alias"),
+                M("defaults", typeof(global::System.Boolean), typeof(global::Puck.World.WorldImport), "Defaults", Read | Write, static value => ((global::Puck.World.WorldImport)value).Defaults),
             ],
             []),
         T(typeof(global::Puck.World.WorldInputConditionalKeep), true, JsonTypeInfoKind.Object, null,

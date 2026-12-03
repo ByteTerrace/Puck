@@ -27,7 +27,7 @@ public static partial class AzureCommand {
             key: "worldSiloConfiguration",
             outputs: outputs!
         )["name"]);
-        engine ??= File.ReadAllText(path: WorldHostEnginePath).Trim();
+        engine ??= File.ReadAllText(path: AzurePaths.WorldHostEngine).Trim();
         var workers = await WorkersAsync(
             group: group,
             scaleSet: scaleSet
@@ -311,7 +311,7 @@ public static partial class AzureCommand {
                     (Text(value: properties["latestReadyRevisionName"]) != Text(value: properties["latestRevisionName"])) ||
                     (((string?)properties["provisioningState"]) != "Succeeded")
                 ) { throw new InvalidOperationException(message: "Actors has not made the release revision ready."); }
-                if (Text(value: properties["template"]!["containers"]![0]!["image"]) != File.ReadAllText(path: "artifacts/web-actors.digest").Trim()) { throw new InvalidDataException(message: "Actors image digest differs from the release."); }
+                if (Text(value: properties["template"]!["containers"]![0]!["image"]) != File.ReadAllText(path: AzurePaths.ActorsDigest).Trim()) { throw new InvalidDataException(message: "Actors image digest differs from the release."); }
                 await TestWorldReleaseAsync(
                     clock: clock,
                     group: null,
@@ -334,7 +334,7 @@ public static partial class AzureCommand {
                     "probe",
                     $"{configuration["dns"]!["recordName"]}.{configuration["dns"]!["zoneName"]}",
                     Text(value: configuration["port"]),
-                    "artifacts/world-silo.public-key"
+                    AzurePaths.WorldSiloPublicKey
                 );
                 if (((string?)(await GetJsonAsync(uri: (address + "/api/health-check")))["status"]) != "Healthy") { throw new InvalidOperationException(message: "Production API dependency health is not Healthy."); }
                 if (beforeStaticPublication) { return; }
@@ -465,7 +465,7 @@ public static partial class AzureCommand {
         if (File.Exists(path: tlsFront)) {
             await RunAsync(arguments: ["version"], executable: tlsFront);
         }
-        var fixture = Path.GetFullPath(path: "artifacts/silo-smoke");
+        var fixture = AzurePaths.SiloSmoke;
 
         if (Directory.Exists(path: fixture)) { throw new IOException(message: "Use a fresh silo smoke-test directory."); }
         const string Owner = "c3cba5cd-41c9-477e-a9de-15e1f4a4d1ec";
