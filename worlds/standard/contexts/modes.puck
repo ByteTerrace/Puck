@@ -11,7 +11,7 @@
 let movementChannels = ["forward", "strafe", "turn", "faceX", "faceY", "faceZ", "run"]
 
 // What a seat may press in each engagement: a cursor, a pick and a put-back at a tabletop and at a screen it points at,
-// the pad a machine's screen is played through (machines.puck's `devicePadKit`), and a body's movement, jump, rise and
+// the pad a machine's screen is played through (../machines.puck's `devicePadKit`), and a body's movement, jump, rise and
 // flight while it drives another body (a craft). A seat that engages nothing has what the world's other families give.
 function engagementFamily(tabletop = ["forward", "strafe", "confirm", "cancel"], machine = [
   "forward"

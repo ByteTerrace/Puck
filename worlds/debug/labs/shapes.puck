@@ -29,8 +29,8 @@ metadata {
 }
 
 // The one station: the display the gallery repeats, standing at the floor's centre in the world's own frame (no parent,
-// and the identity frame for its site), its console facing +z. It is home to every exhibit, so the exhibits that stand a paint or a reach at the place
-// they are shown (the paint and IK exhibits) stand them here.
+// and the identity frame for its site), its console facing +z. It is home to every exhibit, so the exhibits that stand
+// a paint or a reach at the place they are shown (the paint and IK exhibits) stand them here.
 let station = {
   id: "shapes"
   title: "SHAPE STATION"

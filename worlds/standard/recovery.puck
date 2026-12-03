@@ -30,9 +30,9 @@ template fallDepths(name = "fall-recovery", floor = -40, centre = [0, 0], reach 
 template fallRecovery(spawn, name = "fall-recovery", floor = -40, centre = [0, 0], reach = 4000, depth = 5000, capacity = 4) {
   fallDepths(name: name, floor: floor, centre: centre, reach: reach, depth: depth, capacity: capacity)
 
-  rule $"{name}" {
+  rule name {
     mode: Level
-    forEach: region($"{name}")
+    forEach: region(name)
     pose(key: $each, spawnPoint: spawn)
   }
 }

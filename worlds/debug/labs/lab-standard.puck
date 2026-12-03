@@ -9,8 +9,8 @@
 //   trigger pages and HUD defaults, with the set's View ring. The bar is the first `bindingOverlays` row, which is where
 //   the engine reads a world's bar from, so nothing that adds an overlay row is imported ahead of this.
 // - Noclip (../../standard/noclip.puck) supplies the seat's noclip channel and free-flight kit for any avatar. No key
-//   binds it; `body.press noclip` toggles it. A lab that seats a suited avatar of its own imports this ahead of its player, so
-//   noclip's kit selector reads before the suits'.
+//   binds it; `body.press noclip` toggles it. A lab that seats a suited avatar of its own imports this ahead of its
+//   player, so noclip's kit selector reads before the suits'.
 // - The sky mode (lab-time.puck) is day, night or active, booting in day. It holds the `day` clock a day cycle declares,
 //   so a lab imports a day cycle beside this: still-noon.puck, the labs' default, or one of its own.
 
