@@ -458,7 +458,7 @@ public sealed partial class SdfWorldTables {
                     if (old is not null) { m_meshStore.Unname(client: this, mesh: old); m_meshClaims.Release(mesh: old); m_clusterCommands -= ClusterCommandsOf(mesh: old); }
                 }
             }
-            m_meshStore.Plan(planner: this);
+            m_meshStore.Plan(measures: true, planner: this);
             // The plan may replace the region's buffer, and the records below are packed from its placements: the sets
             // these records are read through bind the buffer the plan left, never the one before it.
             BindMeshStore();

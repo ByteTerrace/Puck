@@ -40,7 +40,9 @@ public sealed class WorldMeasurementState(WorldScreenBinder binder, WorldGpuTimi
         foreach (var node in binder.AllResidencies().Prepend(element: host)) {
             if (!seen.Add(item: node)) { continue; }
             var isHost = ReferenceEquals(objA: node, objB: host);
-            if (!isHost && !node.MeshPathBake.Driven) { continue; }
+            // The world's own residency owes nothing while it stands aside (WorldScreenBinder.HostStandsAside): parked, with
+            // no seat presented in it.
+            if (isHost ? binder.HostStandsAside : !node.MeshPathBake.Driven) { continue; }
 
             var prefix = (isHost ? string.Empty : $"{node.Name} ");
 

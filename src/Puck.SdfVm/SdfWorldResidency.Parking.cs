@@ -106,6 +106,10 @@ public sealed partial class SdfWorldResidency {
         if (m_clock is { } clock) { m_wantedAt = clock.GetTimestamp(); }
         ClaimWake();
     }
+    /// <summary>Marks the residency as judged by the presentation's sight before anything has wanted it, so a residency
+    /// nothing ever renders or wants lets go on the pressed wait (<see cref="SightLetGo"/>), its arrival included, rather
+    /// than waiting on a first want that never comes. Called on the frame thread.</summary>
+    internal void JudgeBySight() => m_sighted = true;
     /// <summary>Records that a reader of the frame asked for the residency: a view the frame renders, or for a residency
     /// the sight does not judge (<see cref="Sighted"/>), a view the frame reads. A parked residency wakes at its next
     /// preparation.</summary>

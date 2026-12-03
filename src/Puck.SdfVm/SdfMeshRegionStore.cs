@@ -102,16 +102,17 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
         public long PlacementVersion;
     }
 
-    // One named mesh's residencies, each with how many of its rows name the mesh and the landing priority it last
-    // measured for it from its own rows (SdfWorldTables.MeasureLanding): negative infinity before its first measure.
-    // A residency's rows and draws are its own, packed on whichever thread packs it, so only that residency's staging
-    // measures them, and the store ranks a mesh by what each residency last told it. A mesh few residencies name is the
-    // rule, so the lists stay arrays walked in order.
+    // One named mesh's residencies, each with how many of its rows name the mesh, the priority it last measured for it
+    // from its own rows (SdfWorldTables.MeasureLanding) with the first row at it, and the measure epoch it was measured
+    // in (zero before its first measure). A residency's rows and draws are its own, packed on whichever thread packs it,
+    // so only that residency's staging measures them (MeasureUse), and the store ranks a mesh by what each residency
+    // last told it. A mesh few residencies name is the rule, so the lists stay arrays walked in order.
     private sealed class Use {
         public SdfWorldTables[] Clients = new SdfWorldTables[2];
         public int[] Rows = new int[2];
         public float[] Priority = new float[2];
         public int[] First = new int[2];
+        public long[] Measured = new long[2];
         public int Count;
 
         public int IndexOf(SdfWorldTables client) {
@@ -238,6 +239,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
                 for (var rows = use.Rows[use.IndexOf(client: client)]; (rows > 0); rows--) { UnnameOne(client: client, mesh: mesh); }
             }
             m_scratch.Clear();
+            _ = m_unmeasured.RemoveAll(match: entry => ReferenceEquals(objA: entry.Client, objB: client));
             foreach (var (mesh, product) in ahead) { m_arena.UnnameAhead(mesh: mesh, product: product); }
             ahead.Clear();
             _ = m_moveWitnesses.Remove(item: client);
@@ -287,12 +289,16 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
                 if (use.Count == use.Clients.Length) {
                     Array.Resize(array: ref use.Clients, newSize: (2 * use.Count)); Array.Resize(array: ref use.Rows, newSize: (2 * use.Count));
                     Array.Resize(array: ref use.Priority, newSize: (2 * use.Count)); Array.Resize(array: ref use.First, newSize: (2 * use.Count));
+                    Array.Resize(array: ref use.Measured, newSize: (2 * use.Count));
                 }
                 index = use.Count++;
                 use.Clients[index] = client;
                 use.Rows[index] = 0;
                 use.Priority[index] = float.NegativeInfinity;
                 use.First[index] = -1;
+                use.Measured[index] = 0L;
+                // The staging naming it measures it before its plan ranks anything (Plan), so no use is ranked unmeasured.
+                m_unmeasured.Add(item: (mesh, client));
                 client.AttributeNamedWords(delta: (((double)words) / use.Count));
                 if (m_landingRanks.ContainsKey(key: mesh)) { client.AddOwedWords(delta: words); }
             }
@@ -328,6 +334,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
             use.Rows[index] = use.Rows[use.Count];
             use.Priority[index] = use.Priority[use.Count];
             use.First[index] = use.First[use.Count];
+            use.Measured[index] = use.Measured[use.Count];
             use.Clients[use.Count] = null!;
             if (use.Count == 0) {
                 _ = m_uses.Remove(key: mesh);
@@ -382,14 +389,85 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
     /// owed again, and every residency whose rows name a moved mesh is told to stage those rows again. A residency
     /// other than the planner is also told when a mesh loses its place.</summary>
     /// <param name="planner">The residency whose staging asked for the plan.</param>
-    internal void Plan(SdfWorldTables? planner) {
+    /// <param name="measures">Whether the plan runs inside the planner's own staging of its rows, after it named them:
+    /// the one place their priority may be measured (<see cref="SdfWorldTables.MeasureLanding"/>). Such a plan first
+    /// measures every mesh the staging newly named, so every mesh a plan ranks carries a measure from each residency
+    /// naming it, and measures the planner's own rows again for the meshes it ranks; any other plan ranks by what each
+    /// residency last measured.</param>
+    internal void Plan(SdfWorldTables? planner, bool measures = false) {
         lock (m_gate) {
             if (m_disposed) { return; }
             PrepareLimit();
-            m_arena.Plan();
+            m_measurer = null;
+            if (measures && (planner is not null)) { BeginMeasures(planner: planner); }
+            try {
+                m_arena.Plan(priorityOf: (m_priorityOf ??= PriorityOf));
+            } finally {
+                // The epoch stays the planner's for the rest of its staging (RankLanding reads it); only this plan's
+                // ranks measure through m_measurer.
+                m_measurer = null;
+            }
             Apply(planner: planner);
             m_grant.RegionNamed(bytes: NamedBytes);
         }
+    }
+    // The residency whose own staging runs the plan in progress, or null; the epoch the latest measuring plan began,
+    // which every measure in that staging is stamped with; the residencies' uses named since their staging last
+    // measured; and the arena's rank of a mesh, made once.
+    private SdfWorldTables? m_measurer;
+    private long m_measureEpoch;
+    private readonly List<(SdfMesh Mesh, SdfWorldTables Client)> m_unmeasured = [];
+    private Func<SdfMesh, float>? m_priorityOf;
+
+    // Opens a measure epoch for a residency's staging and measures every use its names created since its last one.
+    // Invariant: no use is ranked unmeasured. A use is created only by NameOne, which only a residency's staging reaches
+    // (SdfWorldTables.StageMeshRegion), and that staging holds the gate from its names through this, its plan's first
+    // step, so no plan in between can rank the use. A use another residency created stays listed until that residency's
+    // staging measures it.
+    private void BeginMeasures(SdfWorldTables planner) {
+        m_measureEpoch++;
+        m_measurer = planner;
+
+        var kept = 0;
+
+        for (var index = 0; (index < m_unmeasured.Count); index++) {
+            var (mesh, client) = m_unmeasured[index];
+
+            if (!ReferenceEquals(objA: client, objB: planner)) { m_unmeasured[kept++] = m_unmeasured[index]; continue; }
+            if (m_uses.TryGetValue(key: mesh, value: out var use)) { _ = MeasureUse(best: out _, client: planner, first: out _, mesh: mesh, use: use); }
+        }
+        m_unmeasured.RemoveRange(count: (m_unmeasured.Count - kept), index: kept);
+    }
+    // A named mesh's priority among those a plan places (MeasureUse): the planning residency measures its own rows now
+    // where the plan runs in its staging. Under the gate, inside a plan.
+    private float PriorityOf(SdfMesh mesh) {
+        if (!m_uses.TryGetValue(key: mesh, value: out var use)) { return 0f; }
+        _ = MeasureUse(best: out var best, client: m_measurer, first: out _, mesh: mesh, use: use);
+        return best;
+    }
+    // The one measure of a named mesh's priority, which both the arena's placing order and the landing order rank by
+    // (SdfMeshPriorityOrder): a residency in its staging (client) measures its own rows naming the mesh, at most once a
+    // measure epoch, and the mesh takes the highest priority any residency naming it last measured, with the first row at
+    // it; zero, a row with no demand point's priority, and no row where none was measured. The rows measured.
+    private int MeasureUse(SdfMesh mesh, Use use, SdfWorldTables? client, out float best, out int first) {
+        var rows = 0;
+
+        if ((client is not null) && (use.IndexOf(client: client) is var own and >= 0) && (use.Measured[own] != m_measureEpoch)) {
+            var priority = float.NegativeInfinity;
+            var row = -1;
+
+            rows = client.MeasureLanding(best: ref priority, first: ref row, mesh: mesh);
+            use.Priority[own] = priority;
+            use.First[own] = row;
+            use.Measured[own] = m_measureEpoch;
+        }
+        best = float.NegativeInfinity;
+        first = -1;
+        for (var index = 0; (index < use.Count); index++) {
+            if ((first < 0) || (use.Priority[index] > best)) { best = use.Priority[index]; first = use.First[index]; }
+        }
+        if (float.IsNegativeInfinity(f: best)) { best = 0f; }
+        return rows;
     }
     // The bytes of every mesh the draws name that the arena holds a name for: the store's one reading, which the selector
     // budgets by (SdfResidencyGrant.RegionNamed) and the store's line prints. A residency's own share of it is the tables'
@@ -786,6 +864,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
             m_placements.Clear();
             m_pages.Clear();
             m_uses.Clear();
+            m_unmeasured.Clear();
         }
     }
 
@@ -806,7 +885,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
                 if (mesh.GeometrySource is not null) { variants++; variantWords += (SdfMeshRegion.WordsOf(mesh: mesh) - SdfMeshRegion.PlacedWordsOf(mesh: mesh)); }
             }
 
-            return string.Create(provider: CultureInfo.InvariantCulture, handler: $"mesh-store residencies={m_clients.Count} region-held={Bytes}B region-used={(m_arena.Words * sizeof(uint))}B meshes={m_placements.Count} named={m_uses.Count} store-named={NamedBytes}B shared={shared} shared-saved={(sharedWords * sizeof(uint))}B variants={variants} variants-saved={(variantWords * sizeof(uint))}B written={(m_wordsWritten * sizeof(uint))}B owed-meshes={m_owed.Count} moved={m_moved} compactions={m_arena.Compactions} compacted={m_arena.CompactionMoves}/{(m_arena.CompactionWords * sizeof(uint))}B gpu-moved={m_gpuMoves}/{(m_gpuMovedWords * sizeof(uint))}B move-sources={(m_arena.HoldsMoveSources ? "held" : "none")} move-slot-misses={m_moveSlotMisses} region-limit={(m_arena.LimitWords * sizeof(uint))}B region-held-limit={((m_arena.HeldLimitWords == long.MaxValue) ? "none" : $"{(m_arena.HeldLimitWords * sizeof(uint))}B")} arena-held={(m_arena.HeldWords * sizeof(uint))}B arena-placed={(m_arena.PlacedWords * sizeof(uint))}B shed={m_arena.Shed} staging-refused={m_region.StagingRefusals} refused={m_arena.Refused.Count} ahead={m_arena.AheadCount} ahead-refused={m_arena.AheadRefused.Count} refusals={m_refusals} forgotten={m_forgotten} {DescribeLandingJobs()} | {m_probeScenes?.Describe() ?? "probe-scenes none"}");
+            return string.Create(provider: CultureInfo.InvariantCulture, handler: $"mesh-store residencies={m_clients.Count} region-held={Bytes}B region-used={(m_arena.Words * sizeof(uint))}B meshes={m_placements.Count} named={m_uses.Count} store-named={NamedBytes}B shared={shared} shared-saved={(sharedWords * sizeof(uint))}B variants={variants} variants-saved={(variantWords * sizeof(uint))}B written={(m_wordsWritten * sizeof(uint))}B owed-meshes={m_owed.Count} moved={m_moved} compactions={m_arena.Compactions} compacted={m_arena.CompactionMoves}/{(m_arena.CompactionWords * sizeof(uint))}B gpu-moved={m_gpuMoves}/{(m_gpuMovedWords * sizeof(uint))}B move-sources={(m_arena.HoldsMoveSources ? "held" : "none")} move-slot-misses={m_moveSlotMisses} region-limit={(m_arena.LimitWords * sizeof(uint))}B region-held-limit={((m_arena.HeldLimitWords == long.MaxValue) ? "none" : $"{(m_arena.HeldLimitWords * sizeof(uint))}B")} arena-held={(m_arena.HeldWords * sizeof(uint))}B arena-placed={(m_arena.PlacedWords * sizeof(uint))}B shed={m_arena.Shed} displaced={m_arena.Displaced} priority-plans={m_arena.PriorityPlans} staging-refused={m_region.StagingRefusals} refused={m_arena.Refused.Count} ahead={m_arena.AheadCount} ahead-refused={m_arena.AheadRefused.Count} refusals={m_refusals} forgotten={m_forgotten} {DescribeLandingJobs()} | {m_probeScenes?.Describe() ?? "probe-scenes none"}");
         }
     }
     /// <summary>Gets the bytes of the region's buffers, by the memory they live in.</summary>

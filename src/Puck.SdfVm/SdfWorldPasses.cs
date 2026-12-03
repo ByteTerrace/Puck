@@ -52,22 +52,32 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     /// <param name="resolve">Returns the view an instance renders, or <see langword="null"/> when the host renders no view
     /// of that name. It runs on the frame thread.</param>
     /// <param name="host">The residency whose frame the host's other residencies film, or <see langword="null"/>: the
-    /// package holds it for its lifetime, so its frame is started and prepared every frame whether or not any instance
-    /// renders a view of it.</param>
+    /// package holds it for its lifetime, so its frame is started and captured every frame whether or not any instance
+    /// renders a view of it; it is prepared while a render or the sight wants it, and parks like any other residency
+    /// when neither has for a while.</param>
+    /// <param name="hostSeated">Returns whether a seat is presented in the host's world this frame, read on the frame
+    /// thread before parking is decided; <see langword="null"/> for none. A seated host is wanted by its seats before they
+    /// render it, and a host none is seated in is wanted only by what renders it or looks at it through a window.</param>
     /// <exception cref="ArgumentNullException"><paramref name="resolve"/> is <see langword="null"/>.</exception>
-    public SdfWorldPasses(Func<string, SdfWorldView?> resolve, SdfWorldResidency? host = null) {
+    public SdfWorldPasses(Func<string, SdfWorldView?> resolve, SdfWorldResidency? host = null, Func<bool>? hostSeated = null) {
         ArgumentNullException.ThrowIfNull(argument: resolve);
 
         m_resolve = resolve;
         m_host = host;
+        m_hostSeated = hostSeated;
 
         if (host is not null) {
             Hold(residency: host);
+            // The sight judges the host from its first frame, so whether it stays resident never depends on the order its
+            // seats arrived in: one routed elsewhere before any view rendered it lets it go like any other world.
+            host.JudgeBySight();
         }
     }
 
     // The residency whose capture places the frame's cameras, prepared first every frame (BeginFrame).
     private readonly SdfWorldResidency? m_host;
+    // Whether a seat is presented in the host's world this frame (the constructor's hostSeated).
+    private readonly Func<bool>? m_hostSeated;
 
     /// <inheritdoc/>
     /// <remarks>A view's screens sample them.</remarks>
@@ -534,6 +544,11 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
             }
         }
         SdfCaptureWork.ProcessWork.Add(kind: SdfCaptureWork.Held, amount: m_residencies.Count);
+        // A seat presented in the host's world wants it before parking is decided, and a parked host it wants builds its
+        // tables below in this same frame.
+        if ((m_host is { IsReleased: false } seated) && (m_hostSeated?.Invoke() ?? false)) {
+            seated.Want(consumer: "seats", why: "seated");
+        }
         ParkUnobserved();
         // A frame that ended before its readers were all prepared leaves captures of its own behind.
         m_packsPending.Clear();
@@ -597,15 +612,18 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     // The device bytes parked residencies gave back within the last ParkSettleSeconds, with when, on the selector's clock.
     private readonly Queue<(long At, long Bytes)> m_parkedRecently = new();
 
-    // Parks at most one residency a frame (SdfWorldResidency.Park): of the residencies other than the host that hold
-    // tables, the one no reader has asked for longest, once that is SdfWorldResidency.PressedParkAfter while the
+    // Parks at most one residency a frame (SdfWorldResidency.Park): of the residencies that hold tables, the host among
+    // them, the one no reader has asked for longest, once that is SdfWorldResidency.PressedParkAfter while the
     // device's pool stands past its limit (SdfResidencySelector.Excess, less what parks in the last ParkSettleSeconds gave
     // back and the retirement has yet to dispose) or while the sight has let the world go (SdfWorldResidency.SightLetGo),
     // and SdfWorldResidency.IdleParkSeconds otherwise, when its meshes are no longer making their arrival
     // (SdfWorldResidency.MeshesFirstArriving). The pool's limit follows
     // the system's budget for the process, so a world nobody looks at gives its fixed storage back before the system
-    // moves memory a view reads out of the device. Runs after every residency began its frame and before any is
-    // captured, so no residency it parks has begun a preparation.
+    // moves memory a view reads out of the device. The host parks too: its capture still places the cameras every frame
+    // (CaptureForPack, whose preparation of a parked residency settles nothing), but a presentation whose every view is
+    // routed into another world's scene renders nothing of the host's own world, so its tables, bake and lighting are
+    // the sight's to keep (PrepareRender) like any other world's. Runs after every residency began its frame and before
+    // any is captured, so no residency it parks has begun a preparation.
     private void ParkUnobserved() {
         SdfResidencySelector? selector = null;
 
@@ -626,7 +644,7 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         var longest = 0d;
 
         foreach (var residency in m_residencies.Keys) {
-            if (residency.IsReleased || ReferenceEquals(objA: residency, objB: m_host) || (residency.Tables is null)) { continue; }
+            if (residency.IsReleased || (residency.Tables is null)) { continue; }
 
             // A world the sight has let go (SdfWorldResidency.SightLetGo) is behind glass no rendering view sees or is led
             // to: nothing will show it before a view's approach wants it again, which wakes it, so it parks on the pressed
@@ -868,6 +886,11 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     public void PrepareRender(string instance, in FrameContext context) {
         if (BegunResidencyOf(instance: instance) is not { } residency) { return; }
         residency.Observe(reader: instance);
+        // The host's own world has no glass of its own to be seen through: the views that render it (the seats at home,
+        // a camera filming it) are its sight, and a window onto it wants it through the sight's walk. So its parking
+        // follows the same rule as every other world's (SdfWorldResidency.SightLetGo): a presentation whose every view is
+        // routed elsewhere lets it go, its arrival included.
+        if (ReferenceEquals(objA: residency, objB: m_host)) { residency.Want(consumer: instance, why: "rendered"); }
         var staged = residency.Stage(context: in context);
         NoteImageWindow(instance: instance, residency: residency);
         if (staged) { PrepareGlass(context: in context, instance: instance); }
