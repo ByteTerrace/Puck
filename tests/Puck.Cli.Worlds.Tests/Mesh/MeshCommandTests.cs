@@ -85,9 +85,11 @@ public sealed class MeshCommandTests {
 
         return path;
     }
+    // A prototype names the group on the body that wears it: a body's slot block also holds every other form it keeps,
+    // which the pick map names by that form's creation too.
     private static SdfMeshBakeGroup Group(RestScene scene, List<SdfMeshBakeGroup> groups, string shape, string? prototype = null) {
         var matches = groups.Where(predicate: group =>
-            (((prototype is null) || string.Equals(a: scene.Prototype(group: group), b: prototype, comparisonType: StringComparison.Ordinal)) &&
+            (((prototype is null) || string.Equals(a: scene.Owner(group: group)?.Creation.Id.Value, b: prototype, comparisonType: StringComparison.Ordinal)) &&
             scene.Label(group: group, owner: scene.Owner(group: group)).EndsWith(comparisonType: StringComparison.Ordinal, value: $" {shape}"))).ToList();
 
         // More than one match names each, so a law that cannot tell its group apart says which groups it saw.
