@@ -5279,13 +5279,9 @@ State across an install:
   which allocates. A value write no longer does. Take the skeleton's digest
   from the store as the row images' is taken, and build the skeleton row only
   when `WorldDisclosureImages.Definition` is asked for.
-- [medium · scale] Every delivered snapshot hashes its audience's whole digest
-  table to identify the stream's document (`WorldDisclosureImages.DefinitionIdentity`):
-  work in the world's rows for each audience on each tick, however few rows
-  moved. Digest the table in segments, as `StateArena.ComputeHash` does, so a
-  tick rehashes the segments its moved rows fall in. A row is likewise written
-  and digested whole when one of its cells moves; a per-cell digest tree would
-  bound that for a large row.
+- [medium · scale] A disclosed row image is written and digested whole when
+  one of its cells moves (`WorldDisclosureImages.Pass`). A per-cell digest
+  tree would bound that work for a large row.
 - [medium · determinism · unconfirmed] Latches over pools may fire again after
   an edit: a `forEach` over a pool binds `LatchKey.LeftGeneration` to the pool
   handle's generation, and an edit in a pool-declaring world seeds its
