@@ -147,8 +147,9 @@ small labs) and [the debug world's standing](../../AGENTS.md#pucks-purpose), whi
 puts proof on the gallery root and the labs. The
 [gallery benchmark](benchmark.md#what-the-lead-runs) supplies the routes.
 
-**Lanes.** AGENTS.md sets the limit: four lanes on each machine, five with
-its lead, Codex and Antigravity counted with Claude. The non-Claude lanes
+**Lanes.** AGENTS.md sets the limit: five lanes on the lead machine and four
+on each partner, Codex and Antigravity counted with Claude and given coding
+lanes as well as reviews. The non-Claude lanes
 alternate between Codex and Antigravity, and orchestration holds the
 [Codex](../../.claude/skills/orchestration/SKILL.md#codex-lanes) and
 [Antigravity](../../.claude/skills/orchestration/SKILL.md#antigravity-lanes)
