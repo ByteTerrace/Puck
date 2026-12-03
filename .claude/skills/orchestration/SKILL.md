@@ -244,8 +244,9 @@ tool (the CLI, the `puck` MCP server, the benchmark) to work better improves it.
 and measures on its own hardware without waiting for a lane or a direct command, as the lead does on
 its machine, and it stays responsive to the lead and the owner while its lanes work: a long run goes
 in the background. Its GPU legs take `puck lease gpu`, so its own run and a lane's never hold the GPU
-at once. Beside its own runs, the RTX 2060 partner runs one coding lane at a time and the Steam
-Machine partner two (the owner's ruling), plus any research and documentation lanes. The lead
+at once. Beside its own runs, each partner runs up to AGENTS.md's partner cap of lanes, research and
+documentation lanes included. Each lane branches from the integration tip, never from another
+unmerged lane's branch, so no lane carries another's unreviewed work into a merge. The lead
 briefs a fresh partner session with the current state, the channel protocol and these limits, and
 launches no partner work until the owner has agreed it.
 

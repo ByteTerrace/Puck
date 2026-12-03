@@ -245,8 +245,12 @@ the full text):
 - **Never compile, validate, boot or test `experimental/debug-world/`** or any
   other quarantined world under `experimental/`.
 - **Edit tracked files with the edit tool**, never with shell writes.
-- **Lanes:** the RTX 2060 runs one coding lane at a time and the Steam Machine
-  two, within AGENTS.md's cap of four.
+- **Lanes:** each partner runs up to AGENTS.md's cap of four. Every lane
+  branches from the integration tip, never from another unmerged lane's
+  branch. Stacked branches carry unreviewed work into whichever one merges
+  first: an always-on arrival ground test reached the tip that way, through a
+  tooling branch built on the arrivals branch. A lane that needs another
+  lane's work waits for it to merge.
 - **Answer the owner's questions** before acting on them.
 - **The working branch:** each partner keeps the integration branch
   `lead/winter` checked out and builds its own work on `p2060/*` or
