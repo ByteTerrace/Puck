@@ -67,10 +67,12 @@ import "displays"
 // whole gallery's `galleryFloorsAll` or the shell's `galleryFloorsShell`; `home` the path from the document that
 // expands it to this folder, which the toybox's and the rentals' machines' content paths take. A module no floor
 // enables expands to nothing. `seats` and `players` are the world's: its local seats, and every body its players (seats
-// and visitors) hold at once, which size the rows the wonder shortcuts and the stewards' conversations keep a cell a
-// player in. The document that expands the building imports the documents its modules read beside it
-// (../../standard/place.puck for the reaches' carrier, ../../standard/size.puck for the size register,
-// ../../standard/fir-fiber.puck for the holiday firs' fibre lanes).
+// and visitors) hold at once, which size the rows the wonder shortcuts, the stewards' conversations and the time fields
+// keep a cell a player in, and name the bodies the rentals' handhelds serve (the standard's `playerBodies`, so a world
+// that admits visitors declares the standard's `visitorBodies` as its `bodies.arrivals.bodies`). The document that
+// expands the building imports the documents its modules read beside it (../../standard/place.puck for the reaches'
+// carrier, ../../standard/size.puck for the size register, ../../standard/fir-fiber.puck for the holiday firs' fibre
+// lanes).
 template galleryBuilding(frame, floors, seats, players, home = "") {
   let has = galleryModulesOf(floors)
   state {
@@ -110,7 +112,7 @@ template galleryBuilding(frame, floors, seats, players, home = "") {
   }
   if has.rentals {
     presenting "gallery-module-rentals" {
-      galleryRentals(frame: frame, home: home)
+      galleryRentals(frame: frame, players: players, home: home)
     }
   }
   if (has.tree or has.rentals or has.wonder) {
@@ -139,7 +141,7 @@ template galleryBuilding(frame, floors, seats, players, home = "") {
   }
   if has.timePuzzles {
     presenting "gallery-module-timePuzzles" {
-      galleryTimePuzzles(frame: frame)
+      galleryTimePuzzles(frame: frame, players: players)
     }
   }
   if has.gameStations {

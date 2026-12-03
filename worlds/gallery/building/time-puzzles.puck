@@ -1,7 +1,8 @@
 // The play floor's time puzzles (gallery.md "The time puzzles", docs/decisions/play.md "Time dilation fields"): a floor
 // button whose rise a time field slows, and five tiles that unlock Moth Valley on half the toybox's stations. A module
-// library: `galleryTimePuzzles(frame)` holds them, and with them the standard's time field (time-field.puck) for every
-// seat and visitor, in the frame the building stands in; building.puck expands it on a floor that enables
+// library: `galleryTimePuzzles(frame, players)` holds them, and with them the standard's time field (time-field.puck)
+// for every player of the world's `players`, seats and visitors alike, in the frame the building stands in;
+// building.puck expands it on a floor that enables
 // `timePuzzles`, which needs the toybox's decks, the rentals' cartridges and the nets (the button parts one).
 //
 // The solo puzzle, the field's tutorial, in bay 4 of the south gallery: one of the floor's own tiles against the wall
@@ -47,7 +48,7 @@ function timeTilePalette(glow) = [
   { color: "#9FC4FF", roughness: 0.4, specular: 0.05, emissive: glow }
 ]
 
-template galleryTimePuzzles(frame) {
+template galleryTimePuzzles(frame, players) {
   // The button and the stations, in the world's frame, as the fields' targets: a field cast at a station takes its
   // duration and cooldown, and reaches it from a little further than the field's radius, so a player at its console
   // covers it.
@@ -63,8 +64,8 @@ template galleryTimePuzzles(frame) {
     ))
   )
 
-  timeFields(casters: rentalBodies, targets: timeTargets)
-  timeFieldShells(casters: rentalBodies)
+  timeFields(players: players, targets: timeTargets)
+  timeFieldShells()
 
   state {
     world {

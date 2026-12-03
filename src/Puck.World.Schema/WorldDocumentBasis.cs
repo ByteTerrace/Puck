@@ -59,13 +59,13 @@ namespace Puck.World;
 /// of <see cref="WorldImport"/> entries (each document resolved against the importing file's own directory, exactly
 /// like <c>basis</c>; an entry carrying <c>as</c> composes its fragment's names under that alias through
 /// <see cref="WorldModuleNamespace"/>), letting several documents each own one disjoint slice of a world (one per
-/// a subsystem used by multiple worlds) rather than forcing every slice through one basis chain. Composition order is the basis chain first, then each import fully resolved (its
-/// own <c>basis</c>/<c>imports</c> included) and folded left to right in authored list order via
-/// <see cref="TryMergeImports"/>, then the file's own body last — each step an ordinary <see cref="TryMerge"/>
-/// (basis, then the folded import layer, then the file's own body, each refining the one before). Both consumed
+/// a subsystem used by multiple worlds) rather than forcing every slice through one basis chain. Each import is fully
+/// resolved, including its own <c>basis</c> and <c>imports</c>. <see cref="TryMergeImports"/> folds defaults imports
+/// and ordinary imports separately in authored order. Composition applies the basis, the two import tiers, and the
+/// file's own body in order, each refining the one before. Both consumed
 /// members are stripped before the strict parse, exactly like <c>basis</c>. Collision policy: within the basis
 /// chain a derived row REFINES its same-key basis row (unchanged, the rule above) — imports are the opposite,
-/// SIBLINGS with no priority order between them, so a same-name member of an object or of a same-key row, or a same
+/// siblings within their tier, so a same-name member of an object or of a same-key row, or a same
 /// unkeyed list, both authored by two imports is a refusal by name (naming the two importing fragments) UNLESS the importing file's own
 /// body also declares that same path — the explicit resolution <see cref="TryMergeImports"/>'s remarks describe. Two
 /// imports agreeing on a value (typically because they share a common ancestor somewhere in their own basis/import
@@ -1403,6 +1403,27 @@ public static class WorldDocumentBasis {
             return false;
         }
     }
+    // Both the cold composer and its incremental member merge enter here. A tier has the ordinary sibling
+    // rules, and the two tiers refine the basis in order using the ordinary overlay rules.
+    internal static bool TryMergeImportLayers(JsonObject target, IReadOnlyList<(string Name, JsonObject Tree, bool Defaults)> imports, JsonObject restated, out string reason, WorldDocumentOrigins? origins = null) {
+        var defaults = new List<(string Name, JsonObject Tree)>();
+        var ordinary = new List<(string Name, JsonObject Tree)>();
+
+        foreach (var (name, tree, lower) in imports) {
+            (lower ? defaults : ordinary).Add((name, tree));
+        }
+
+        reason = string.Empty;
+        return Merge(defaults, out reason) && Merge(ordinary, out reason);
+
+        bool Merge(List<(string Name, JsonObject Tree)> tier, out string refusal) {
+            refusal = string.Empty;
+            return (tier.Count == 0) ||
+                (TryMergeImports(imports: tier, restated: restated, composed: out var layer, reason: out refusal, origins: origins, consume: true) &&
+                    TryMergeInto(target: target, overlay: layer!, reason: out refusal, origins: origins, consume: true));
+        }
+    }
+
     /// <summary>Folds <paramref name="imports"/> — each already the FULL recursively composed tree of one imported
     /// fragment, in authored list order — into one layer, refusing a genuine authorship collision between two
     /// imports unless <paramref name="restated"/> (the importing file's own body, basis/imports members already

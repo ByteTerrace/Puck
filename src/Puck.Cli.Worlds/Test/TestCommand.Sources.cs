@@ -295,50 +295,24 @@ public static partial class TestCommand {
 
         // Test worlds are temporary JSON documents, staged flattened so the executable boots the exact composed source
         // without depending on the temporary file's location.
-        if (!WorldStaging.TryWrite(
+        if (!WorldStaging.TryStageReaching(
             catalog: catalog,
             directory: directory,
             name: name,
-            path: out var staged,
-            reason: out reason,
+            path: out path,
+            reason: out var stageReason,
             sourceDirectory: sourceDirectory,
-            world: world
-        )) {
-            return false;
-        }
+            world: world,
+            siblings: siblings,
+            // A document the test expects verdicts from carries them as it is staged; the source's compile already
+            // refused an expectation about a document the walk does not reach.
+            reached: (document, resolved, found) => {
+                var matched = foreign.Where(predicate: expectation => string.Equals(a: expectation.Document, b: document, comparisonType: StringComparison.Ordinal)).ToArray();
 
-        // A documentId that cannot name a file stays under the generated name, and the boot refuses it by name.
-        var ownId = (((Staged(path: staged)["documentId"]?.GetValue<string>() is { } documentId) && WorldDocumentName.TryValidate(name: documentId, reason: out _))
-            ? documentId
-            : name
-        );
+                if (matched.Length == 0) {
+                    return null;
+                }
 
-        path = Path.Combine(
-            path1: directory,
-            path2: WorldDocumentName.DocumentFile(name: ownId)
-        );
-        File.Move(
-            destFileName: path,
-            overwrite: true,
-            sourceFileName: staged
-        );
-
-        // The staged worlds' references resolve beside the directory they were authored in.
-        string Beside(string document) => Path.Combine(path1: sourceDirectory, path2: WorldDocumentName.DocumentFile(name: document));
-        var roots = new List<(JsonObject World, string Path)> { (Staged(path: path), Beside(document: ownId)) };
-
-        foreach (var (siblingName, siblingJson) in siblings) {
-            if (!Stage(document: siblingName, world: ((JsonObject)JsonNode.Parse(utf8Json: siblingJson)!), from: sourceDirectory, staged: out var siblingPath, reason: out reason)) {
-                return false;
-            }
-            roots.Add(item: (Staged(path: siblingPath), Beside(document: siblingName)));
-        }
-        // A document the test expects verdicts from carries them as it is staged; the source's compile already refused
-        // an expectation about a document this walk does not reach.
-        foreach (var (document, resolved, namedFrom, found) in WorldCompileSession.Shared.ReachDocuments(known: [ownId, .. siblings.Select(selector: static sibling => sibling.Name)], roots: roots)) {
-            var matched = foreign.Where(predicate: expectation => string.Equals(a: expectation.Document, b: document, comparisonType: StringComparison.Ordinal)).ToArray();
-
-            if (matched.Length > 0) {
                 var inheritedState = ((((found["basis"] is not null) || (found["imports"] is not null)) &&
                     WorldCompileSession.Shared.TryCompose(composed: out var composedFound, reason: out _, rootBytes: Encoding.UTF8.GetBytes(s: found.ToJsonString()), rootResolvedPath: resolved))
                         ? (composedFound?["state"] as JsonObject)
@@ -346,8 +320,8 @@ public static partial class TestCommand {
                 );
 
                 foreach (var expectation in matched) {
-                    if (!expectation.TryApply(inheritedState: inheritedState, reason: out reason, world: found)) {
-                        return false;
+                    if (!expectation.TryApply(inheritedState: inheritedState, reason: out var applyReason, world: found)) {
+                        return (applyReason ?? string.Empty);
                     }
                 }
                 if ((found["documentId"]?.GetValue<string>() is { } foundId) && !string.Equals(a: foundId, b: document, comparisonType: StringComparison.Ordinal)) {
@@ -357,29 +331,17 @@ public static partial class TestCommand {
                         }
                     }
                 }
+
+                return null;
             }
-            // The name leads from the referring document's directory, so a nested document (`labs/climbing`) composes
-            // at its own path and its relative basis and imports resolve as authored.
-            if (!Stage(document: document, world: found, from: namedFrom, staged: out _, reason: out reason)) {
-                return false;
-            }
+        )) {
+            reason = stageReason;
+
+            return false;
         }
 
         reason = null;
 
         return true;
-
-        bool Stage(string document, JsonObject world, string from, out string staged, out string? reason) {
-            if (WorldStaging.TryWrite(catalog: catalog, directory: directory, name: document, path: out staged, reason: out var stageReason, sourceDirectory: from, world: world)) {
-                reason = null;
-
-                return true;
-            }
-            reason = $"the document '{document}' beside it does not compose: {stageReason}";
-
-            return false;
-        }
     }
-    // A document WorldStaging wrote, which is a JSON object.
-    private static JsonObject Staged(string path) => JsonNode.Parse(utf8Json: File.ReadAllBytes(path: path))!.AsObject();
 }

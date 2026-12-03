@@ -10,10 +10,8 @@
 // where its rows belong, in the order the game stations do (the rules run in document order):
 //
 //   import "../games/chess"
+//   import "../games/chess-types"
 //   state {
-//     enum PieceKind { None Pawn Knight Bishop Rook Queen King }
-//     enum MoveKind { Illegal Quiet Capture EnPassant Castle }
-//     enum TurnColor { White Black }
 //     chessBoardGrids(count: 1, cellSize: 0.2, origin: [-0.8, 1.25, -0.8], band: 0.3)
 //     world { chessGameState(keys: [map(range(0, 32), k => $"piece{k}")], settleTicks: 9) }
 //   }
@@ -35,9 +33,7 @@
 // expand `chessFreshGame()`, the door (`chessFreshOf[$member].request`) that sets every piece back and starts the game
 // afresh. Each game's search job is its own (`chessSearch`), named by the world.
 //
-// The world declares the three vocabularies itself, each on its own lines as above: the compiler folds an enum's
-// members only from declarations the compiled source spells, so a template cannot carry them, and declaring them
-// keeps their names readable to every document built on the table.
+// The chess-types fragment supplies PieceKind, MoveKind and TurnColor to the chess rules and their callers.
 //
 // A world of physical pieces owns everything physical: each game's 32 piece placements, named by the keys it gives its
 // game's pieces (`chessGameState(keys:)`, piece n starting on `initialPieceCodes[n]`'s square), their bodies and looks,

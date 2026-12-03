@@ -1,10 +1,21 @@
 // Visitor admission for a federated world: an arriving body or party receives exclusive Drive and Observe over the
-// body its admission assigns, at the presentation tier unless the caller widens it. A library: it hands its importers
-// functions and a template, and emits no document. `controls` names the subjects (a `placement:<id>` tabletop or
+// body its admission assigns, at the presentation tier unless the caller widens it, and that body is one of the bodies
+// the world declares for its visitors (`visitorBodies`). A library: it hands its importers functions and a template,
+// and emits no document. `controls` names the subjects (a `placement:<id>` tabletop or
 // pointer surface, a `screen:<name>`) a visitor may also compose its control set onto or touch, which is what sitting
 // at a table, engaging a screen or tapping a glass asks of the authority; a world's visitors sit only where it lists.
 // Each kind of thing a visitor works derives its subjects beside its own definition (game-station.puck's
 // `gameStationControls`, panel.puck's `panelControls`, `screenControls` below), and a world concatenates them.
+
+// The bodies a world's players hold, `players` of them: its local seats' bodies (0 to seats - 1, where the engine seats
+// them) and then its visitors' (`visitorBodies`). A pool that serves each player (a torch, a handheld) keys by these, so
+// it serves a visitor as it serves a seat.
+function playerBodies(players) = range(0, players)
+
+// The bodies a world's visitors take, in the order they take them: the ones after its `seats` local seats, up to its
+// `players` bodies. A world that admits visitors declares them as its `bodies.arrivals.bodies`, which holds them for
+// visitors alone, so every visitor holds one of its `playerBodies`.
+function visitorBodies(seats, players) = range(seats, players)
 
 // The subjects a world's visitors need Control over to engage the screens named `names` (a terminal's full view, a
 // machine's pad). A screen row declares its `name`; the subject holds that screen whatever index a composition gives it.

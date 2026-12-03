@@ -249,6 +249,14 @@ public sealed partial class WorldPopulation : IWorldInhabitants {
     // The compiled population distribution (fixed point). SIM-AFFECTING: SeedSimulated reads only this, never the authored floats.
     // Live for FUTURE activations, inert for bodies already standing (resetPhase: false keeps the running crowd put).
     private FixedWorldDistribution m_distribution;
+    // The authored bodies.arrivals anchors, compiled, or empty when the world arrives at its seats' spawns; and the
+    // authored spacing, or null for the seat kit's own width. Read only by TryChooseArrival.
+    private FixedSpawnPoint[] m_arrivalSpawns = [];
+    private FixedQ4816? m_arrivalSpacing;
+    // TryChooseArrival's workspace, made at the first arrival: the standing bodies' feet and the broadphase over them.
+    private FixedSweepGrid? m_arrivalGrid;
+    private FixedSweepSphere[] m_arrivalStanding = [];
+    private int[] m_arrivalHits = [];
 
     private WorldBodyContactPolicy m_bodyContactPolicy = WorldBodyContactPolicy.Default;
     // WorldBodyContactPolicy's rigid-specific fields, converted to fixed point/engine ticks once here (Resolve's own
@@ -273,9 +281,15 @@ public sealed partial class WorldPopulation : IWorldInhabitants {
     // counts humans only, never a census bot, inhabitant or companion, and is a CEILING, never a boot reservation.
     // Refreshed by CompileFixedTables on a swap/rebuild.
     private int m_remoteCap;
-    // The lowest slot index a live inhabited body occupies (Capacity = none). Inhabited bodies claim the top of the
-    // entity table (capacity minus one downward); the census ceiling reads this floor so census peers never reach an inhabitant.
-    // Reconciled by ReconcileInhabitants.
+    // Which body an arrival takes, compiled from bodies.arrivals.bodies by CompileFixedTables on every build: the body
+    // indices a visitor takes in order (the declared list, or every peer index ascending when none is declared), the
+    // indices anything else arriving takes (every peer index not held for visitors, ascending), the local seats' for a
+    // seat-door traveler, and the mask of bodies held for visitors (null when none is declared). Every door that picks
+    // a body reads these, through ArrivalOrder, SeatOrder and HoldsFor.
+    private int[] m_visitorOrder = [];
+    private int[] m_autonomousOrder = [];
+    private int[] m_seatOrder = [];
+    private bool[]? m_heldForVisitors;
     private int m_revision;
     private byte m_seatKit;
     // Where each seat's body spawns, from the definition — staggered around the origin,

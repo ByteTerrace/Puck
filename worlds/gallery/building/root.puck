@@ -7,13 +7,18 @@
 //
 //   galleryForecourtSpawn(frame)     the spawn point on the west forecourt, facing the entrance, for a world that seats
 //                                    its players there (`bodies.seatSpawns [forecourt]`)
-//   galleryStandBodies(floors)       the bodies the building's modules stand on their own (the game stations' cards and
-//                                    pieces), which a world adds to its players' bodies in `bodies.capacity`
-//   galleryVisitorControls(floors)   what a visitor needs Control over to work what a local seat works, for the
+//   galleryStandBodies(floors)       the bodies the building's modules stand on their own (the lifts' cars, the game
+//                                    stations' cards and pieces), which a world adds to its players' bodies in
+//                                    `bodies.capacity`
+//   galleryVisitorControls(floors, seats, players)
+//                                    what a visitor needs Control over to work what a local seat works, for the
 //                                    standard's `visitorAdmissionRow` (../../standard/visitors.puck)
 //
+// The building keys what it lends each player (level 1's handhelds) by the standard's `playerBodies(players)`, so a
+// world that admits visitors declares the standard's `visitorBodies(seats, players)` as its `bodies.arrivals.bodies`.
+//
 // The world also imports the documents the building's modules read (building.puck's header: the standard's place, size
-// and fir-fiber) and, while level 2 stands the game stations, declares the chess vocabularies (../game-stations.puck).
+// and fir-fiber). When level 2 stands the game stations, the world imports ../../games/chess-types.
 // `home` is the path from the expanding document to this folder (building.puck's `galleryBuilding`).
 
 import "../../standard/frame"
@@ -28,6 +33,7 @@ import "look"
 import "shell"
 import "building"
 import "regions"
+import "rentals"
 
 // The grounds: a lawn with its top at the ground's level (y 0, just under the forecourts' paving), reaching
 // `galleryGroundsMargin` metres past the west forecourt, the south forecourt and the building's north and east walls,
@@ -52,18 +58,19 @@ function galleryForecourtSpawn(frame) = {
   yawDegrees: frameYaw(frame, 270)
 }
 
-// The bodies a building standing `floors` stands on its own: while level 2 holds the game stations, room for each
-// station's largest game.
-function galleryStandBodies(floors) = (galleryModulesOf(floors).gameStations ? (gameStationBodies * galleryRoomStood) :
-  0)
+// The bodies a building standing `floors` stands on its own: each lift's car (lifts.puck's `galleryLiftCar`) and, while
+// level 2 holds the game stations, room for each station's largest game.
+function galleryStandBodies(floors) = ((galleryModulesOf(floors).lifts ? length(galleryLifts) : 0) +
+  (galleryModulesOf(floors).gameStations ? (gameStationBodies * galleryRoomStood) : 0))
 
-// The subjects a world's visitors need Control over to work what a local seat works in a building standing `floors`
-// (the standard's visitors.puck, `visitorAdmissionRow`'s `controls`): each toybox deck's screen, by the name it carries
-// (toybox.puck), each shape display's console (shapes.puck's `display-<id>-screen`, which its contact sweeps read)
-// and each game station's table. The handheld rentals are left out: their pool is keyed by the first twelve bodies
-// (layout.puck's `rentalBodies`), which no visitor's body is.
-function galleryVisitorControls(floors) = concat(
+// The subjects a world's visitors need Control over to work what a local seat works in a building standing `floors`,
+// for a world of `seats` local seats and `players` bodies its players hold (the standard's visitors.puck,
+// `visitorAdmissionRow`'s `controls`): each toybox deck's screen, by the name it carries (toybox.puck), each visitor
+// body's two handheld screens (rentals.puck's `rentalHandhelds`, which only the device's holder engages), each shape
+// display's console (shapes.puck's `display-<id>-screen`, which its contact sweeps read) and each game station's table.
+function galleryVisitorControls(floors, seats, players) = concat(
   (galleryModulesOf(floors).toybox ? screenControls(toyboxMachines) : []),
+  (galleryModulesOf(floors).rentals ? screenControls(rentalHandhelds(visitorBodies(seats, players))) : []),
   (galleryModulesOf(floors).displays ? map(galleryDisplays, display => $"placement:display-{display.id}-screen") : []),
   (galleryModulesOf(floors).gameStations ? gameStationControls(galleryRoomStations) : [])
 )

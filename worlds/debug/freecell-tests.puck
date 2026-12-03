@@ -9,36 +9,11 @@ basis: "stage"
 documentId: "freecell-tests"
 
 import "../gallery/game-stations"
+import "../games/chess-types"
 
 let stations = [{ id: "one", at [0, -0.5, 0] }, { id: "two", at [4, -0.5, 0] }]
 
 gameStationRoom(stations: stations)
-
-state {
-  // The chess game's vocabularies (game-stations.puck's header).
-  enum PieceKind {
-    None
-    Pawn
-    Knight
-    Bishop
-    Rook
-    Queen
-    King
-  }
-
-  enum MoveKind {
-    Illegal
-    Quiet
-    Capture
-    EnPassant
-    Castle
-  }
-
-  enum TurnColor {
-    White
-    Black
-  }
-}
 
 
 // The deal: a card a tick gathers, shuffles, then deals the 52 cards across the eight columns, 7, 7, 7, 7, 6, 6, 6, 6.

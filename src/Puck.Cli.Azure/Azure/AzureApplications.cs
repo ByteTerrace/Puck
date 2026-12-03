@@ -119,13 +119,13 @@ public static partial class AzureCommand {
             bundle,
             commit
         );
-        if (Directory.Exists(path: "artifacts/azure")) { throw new IOException(message: "Use a fresh deployment workspace."); }
+        if (Directory.Exists(path: AzurePaths.Bundle)) { throw new IOException(message: "Use a fresh deployment workspace."); }
         CliFiles.CopyDirectory(
-            destination: "artifacts/azure",
+            destination: AzurePaths.Bundle,
             source: bundle
         );
         CliFiles.WriteJson(
-            path: "artifacts/release-source.json",
+            path: AzurePaths.ReleaseSource,
             value: new JsonObject { ["commit"] = commit, ["runId"] = Environment.GetEnvironmentVariable(variable: "GITHUB_RUN_ID") }
         );
         await PublishContainerAsync(
@@ -134,14 +134,17 @@ public static partial class AzureCommand {
                 path2: "azure-web-actors/image.tar.gz"
             ),
             commit: commit,
-            output: "artifacts/web-actors.digest",
+            output: AzurePaths.ActorsDigest,
             registry: ResourceName(
                 "containerRegistry",
                 "name"
             ),
             repository: "web-actors"
         );
-        var configuration = CliFiles.ReadJson(path: "artifacts/azure/configuration.json");
+        var configuration = CliFiles.ReadJson(path: Path.Combine(
+            path1: AzurePaths.Bundle,
+            path2: "configuration.json"
+        ));
         var outputs = Outputs();
 
         foreach (var item in configuration["items"]!.AsArray()) {
@@ -153,7 +156,7 @@ public static partial class AzureCommand {
             }
         }
         CliFiles.WriteJson(
-            path: "artifacts/production-configuration.json",
+            path: AzurePaths.ProductionConfiguration,
             value: configuration
         );
         // The import returns nothing, so its output stays on the console rather than being captured.
@@ -161,7 +164,7 @@ public static partial class AzureCommand {
             arguments: ["appconfig", "kv", "import", "--name", ResourceName(
                     "configurationStore",
                     "name"
-                ), "--auth-mode", "login", "--source", "file", "--path", "artifacts/production-configuration.json", "--format", "json", "--profile", "appconfig/kvset", "--yes", "-o", "none"],
+                ), "--auth-mode", "login", "--source", "file", "--path", AzurePaths.ProductionConfiguration, "--format", "json", "--profile", "appconfig/kvset", "--yes", "-o", "none"],
             executable: "az"
         );
         var before = await AzJsonAsync(
@@ -179,7 +182,7 @@ public static partial class AzureCommand {
         );
 
         CliFiles.WriteJson(
-            path: "artifacts/previous-actor-release.json",
+            path: AzurePaths.PreviousActorRelease,
             value: new JsonObject { ["revision"] = before["properties"]!["latestReadyRevisionName"]!.DeepClone(), ["image"] = before["properties"]!["template"]!["containers"]![0]!["image"]!.DeepClone() }
         );
         await AzAsync(
@@ -193,7 +196,7 @@ public static partial class AzureCommand {
             "-g",
             group,
             "--image",
-            File.ReadAllText(path: "artifacts/web-actors.digest").Trim(),
+            File.ReadAllText(path: AzurePaths.ActorsDigest).Trim(),
             "--revision-suffix",
             $"git-{commit[..12]}-{Environment.GetEnvironmentVariable(variable: "GITHUB_RUN_ID")}-{Environment.GetEnvironmentVariable(variable: "GITHUB_RUN_ATTEMPT")}",
             "-o",
@@ -221,11 +224,12 @@ public static partial class AzureCommand {
         return text;
     }
     private static async Task FunctionsAccessAsync(string group, string? name, bool restore) {
-        const string Snapshot = "artifacts/functions-scm-access.json";
+        var snapshot = AzurePaths.FunctionsScmAccess;
+        var restoreBody = AzurePaths.FunctionsScmRestore;
 
         if (restore) {
-            if (!File.Exists(path: Snapshot)) { return; }
-            var saved = CliFiles.ReadJson(path: Snapshot);
+            if (!File.Exists(path: snapshot)) { return; }
+            var saved = CliFiles.ReadJson(path: snapshot);
 
             await AzAsync(
                 "rest",
@@ -234,7 +238,7 @@ public static partial class AzureCommand {
                 "--url",
                 Text(value: saved["url"]),
                 "--body",
-                ("@" + Text(value: saved["bodyFile"])),
+                ("@" + restoreBody),
                 "-o",
                 "none"
             );
@@ -271,12 +275,12 @@ public static partial class AzureCommand {
 
         foreach (var key in new[] { "scmIpSecurityRestrictions", "scmIpSecurityRestrictionsDefaultAction", "scmIpSecurityRestrictionsUseMain" }) { properties[key] = config["properties"]![key]?.DeepClone(); }
         CliFiles.WriteJson(
-            path: "artifacts/functions-scm-restore.json",
+            path: restoreBody,
             value: new JsonObject { ["properties"] = properties }
         );
         CliFiles.WriteJson(
-            path: Snapshot,
-            value: new JsonObject { ["url"] = url, ["bodyFile"] = "artifacts/functions-scm-restore.json" }
+            path: snapshot,
+            value: new JsonObject { ["url"] = url }
         );
         var ip = await RunnerIpAsync();
 
@@ -320,11 +324,11 @@ public static partial class AzureCommand {
         );
     }
     private static async Task VaultAccessAsync(bool restore) {
-        const string Snapshot = "artifacts/key-vault-access.json";
+        var snapshot = AzurePaths.KeyVaultAccess;
 
         if (restore) {
-            if (!File.Exists(path: Snapshot)) { return; }
-            var saved = CliFiles.ReadJson(path: Snapshot);
+            if (!File.Exists(path: snapshot)) { return; }
+            var saved = CliFiles.ReadJson(path: snapshot);
 
             if (((bool?)saved["added"]) == true) {
                 await AzAsync(
@@ -359,7 +363,7 @@ public static partial class AzureCommand {
         var added = !rules.AsArray().Any(predicate: rule => ((Text(value: rule) == ip) || (Text(value: rule) == (ip + "/32"))));
 
         CliFiles.WriteJson(
-            path: Snapshot,
+            path: snapshot,
             value: new JsonObject { ["vault"] = vault, ["ip"] = (ip + "/32"), ["added"] = added }
         );
         if (added) {
@@ -391,10 +395,10 @@ public static partial class AzureCommand {
         await DockerAsync(
             "build",
             "--file",
-            "src/Puck.Actors/Dockerfile",
+            RepositoryPaths.Resolve(relativePath: "src/Puck.Actors/Dockerfile"),
             "--tag",
             $"puck/web-actors:{commit}",
-            "."
+            RepositoryPaths.RequireRoot()
         );
         var digestFile = Path.Combine(
             path1: Path.GetTempPath(),

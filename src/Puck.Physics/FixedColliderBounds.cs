@@ -77,4 +77,24 @@ public static class FixedColliderBounds {
 
         throw new InvalidOperationException(message: $"Unknown body collider kind {volume.Kind}.");
     }
+    /// <summary>Returns a standing body's girth: the radius of the vertical cylinder about its foot that holds every
+    /// volume, and the height of their top above the foot, both read from the volumes' bounds at the identity pose.</summary>
+    /// <param name="volumes">The body-local convex volumes.</param>
+    /// <returns>The radius and top height; both zero for no volumes.</returns>
+    /// <exception cref="InvalidOperationException">A volume's kind has no support map.</exception>
+    public static (FixedQ4816 Radius, FixedQ4816 Top) Girth(ReadOnlySpan<FixedBodyColliderVolume> volumes) {
+        if (volumes.IsEmpty) {
+            return (FixedQ4816.Zero, FixedQ4816.Zero);
+        }
+
+        var bounds = FixedAabb.Empty;
+
+        foreach (ref readonly var volume in volumes) {
+            bounds = bounds.Enclose(other: WorldBounds(orientation: FixedQuaternion.Identity, position: FixedVector3.Zero, volume: in volume));
+        }
+
+        var radius = FixedQ4816.Max(x: FixedQ4816.Max(x: -bounds.Minimum.X, y: bounds.Maximum.X), y: FixedQ4816.Max(x: -bounds.Minimum.Z, y: bounds.Maximum.Z));
+
+        return (radius, bounds.Maximum.Y);
+    }
 }

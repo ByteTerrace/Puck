@@ -566,8 +566,8 @@ public sealed partial record WorldDefinition(
     /// <summary>Gets the ordered fragment documents this file imports — each a <see cref="WorldImport"/> naming a
     /// file path resolved against this document's own directory and an optional alias its names compose under —
     /// the fan-in half of composition beside <see cref="Basis"/>'s single-parent chain (see
-    /// <c>WorldDocumentBasis</c>). Composition order is the basis chain, then each import in list order, then this
-    /// file's own body.</summary>
+    /// <c>WorldDocumentBasis</c>). Composition applies the basis, defaults imports, ordinary imports, and this
+    /// file's own body in that order.</summary>
     /// <remarks>Resolved and consumed at the file-load boundary exactly like <see cref="Basis"/>: a live document
     /// always carries <see langword="null"/> here, the validator refuses anything else, and a wire-arriving document
     /// (no directory to resolve imports against) refuses a non-null value the same way <see cref="Basis"/> does.</remarks>

@@ -286,20 +286,23 @@ public static partial class WorldDefinitionFileSource {
                 return false;
             }
 
+            var imports = new List<WorldImport>(importsArray.Count);
             foreach (var entry in importsArray) {
                 if (!TryReadImportEntry(
-                    alias: out var importAlias,
-                    document: out var importName,
                     entry: entry,
+                    import: out var import,
                     reason: out reason,
                     referrerPath: resolvedPath
                 )) {
                     return false;
                 }
+                imports.Add(import!);
+            }
 
+            foreach (var import in imports.OrderByDescending(static import => import.Defaults)) {
                 if (!TryReadDocument(
                     content: out var importContent,
-                    name: importName,
+                    name: import.Document,
                     reason: out reason,
                     referrerName: resolvedPath,
                     resolvedName: out var importResolvedName,
@@ -309,7 +312,7 @@ public static partial class WorldDefinitionFileSource {
                 }
 
                 if (!TryDescribeLayers(
-                    alias: importAlias,
+                    alias: import.As,
                     ancestors: nextAncestors,
                     bytes: importContent!,
                     layers: layers,
@@ -513,32 +516,19 @@ public static partial class WorldDefinitionFileSource {
         }
     }
 
-    // The one reader of an `imports` entry: an object naming its `document`, optionally an `as` alias, and nothing
-    // else — shared by the composer, the describer, and the save-side peek so the three refuse one shape identically.
-    private static bool TryReadImportEntry(JsonNode? entry, string referrerPath, out string document, out string? alias, out string reason) {
-        document = string.Empty;
-        alias = null;
+    // The composer, describer and save path all read the same authored import.
+    private static bool TryReadImportEntry(JsonNode? entry, string referrerPath, out WorldImport? import, out string reason) {
+        import = null;
 
         if (entry is not JsonObject entryObject) {
-            reason = $"'{WorldDocumentBasis.ImportsMemberName}' in {WorldDocumentLabel.Of(path: referrerPath)} must hold only entries of the form {{\"{WorldImport.DocumentMemberName}\": \"<name>\"}} with an optional \"{WorldImport.AsMemberName}\".";
+            reason = $"'{WorldDocumentBasis.ImportsMemberName}' in {WorldDocumentLabel.Of(path: referrerPath)} must hold document entries.";
 
             return false;
         }
 
         foreach (var (name, _) in entryObject) {
-            if (
-                !string.Equals(
-                a: name,
-                b: WorldImport.DocumentMemberName,
-                comparisonType: StringComparison.Ordinal
-            ) &&
-                !string.Equals(
-                a: name,
-                b: WorldImport.AsMemberName,
-                comparisonType: StringComparison.Ordinal
-            )
-            ) {
-                reason = $"'{WorldDocumentBasis.ImportsMemberName}' entry in {WorldDocumentLabel.Of(path: referrerPath)} carries '{name}'; an entry carries only '{WorldImport.DocumentMemberName}' and '{WorldImport.AsMemberName}'.";
+            if (name is not (WorldImport.DocumentMemberName or WorldImport.AsMemberName or WorldImport.DefaultsMemberName)) {
+                reason = $"'{WorldDocumentBasis.ImportsMemberName}' entry in {WorldDocumentLabel.Of(path: referrerPath)} carries '{name}'. An entry carries only '{WorldImport.DocumentMemberName}', '{WorldImport.AsMemberName}' and '{WorldImport.DefaultsMemberName}'.";
 
                 return false;
             }
@@ -558,8 +548,7 @@ public static partial class WorldDefinitionFileSource {
             return false;
         }
 
-        document = documentText;
-
+        string? alias = null;
         if (
             entryObject.TryGetPropertyValue(
             jsonNode: out var aliasNode,
@@ -571,7 +560,7 @@ public static partial class WorldDefinitionFileSource {
                 (aliasNode is not JsonValue aliasValue) ||
                 !aliasValue.TryGetValue<string>(value: out var aliasText)
             ) {
-                reason = $"'{WorldDocumentBasis.ImportsMemberName}' entry {document} in {WorldDocumentLabel.Of(path: referrerPath)}: '{WorldImport.AsMemberName}' must be a string.";
+                reason = $"'{WorldDocumentBasis.ImportsMemberName}' entry {documentText} in {WorldDocumentLabel.Of(path: referrerPath)}: '{WorldImport.AsMemberName}' must be a string.";
 
                 return false;
             }
@@ -580,7 +569,7 @@ public static partial class WorldDefinitionFileSource {
                 alias: aliasText,
                 reason: out var aliasReason
             )) {
-                reason = $"'{WorldDocumentBasis.ImportsMemberName}' entry {document} in {WorldDocumentLabel.Of(path: referrerPath)}: {aliasReason}.";
+                reason = $"'{WorldDocumentBasis.ImportsMemberName}' entry {documentText} in {WorldDocumentLabel.Of(path: referrerPath)}: {aliasReason}.";
 
                 return false;
             }
@@ -588,6 +577,15 @@ public static partial class WorldDefinitionFileSource {
             alias = aliasText;
         }
 
+        var defaults = false;
+        if (entryObject.TryGetPropertyValue(WorldImport.DefaultsMemberName, out var defaultsNode) &&
+            (!(defaultsNode is JsonValue defaultsValue) || !defaultsValue.TryGetValue(out defaults))) {
+            reason = $"'{WorldDocumentBasis.ImportsMemberName}' entry {documentText} in {WorldDocumentLabel.Of(path: referrerPath)}: '{WorldImport.DefaultsMemberName}' must be a boolean.";
+
+            return false;
+        }
+
+        import = new WorldImport(Document: documentText, As: alias, Defaults: defaults);
         reason = string.Empty;
 
         return true;
@@ -1206,9 +1204,8 @@ public static partial class WorldDefinitionFileSource {
     }
     /// <summary>Describes <paramref name="path"/>'s whole basis-and-imports graph in merge order — the read-back
     /// <c>world.imports</c> prints: each resolved file path paired with the top-level keys ITS OWN JSON declares
-    /// (basis/imports members excluded), from the deepest basis ancestor through every import to the file's own
-    /// body last. A later entry's same key overrides an earlier one's (see <see cref="WorldDocumentBasis"/>'s
-    /// remarks).</summary>
+    /// (basis/imports members excluded), from the deepest basis ancestor through each import tier to the file's own
+    /// body last. See <see cref="WorldDocumentBasis"/> for how each layer refines the one below it.</summary>
     /// <param name="path">The document or <c>.puck</c> source file to describe.</param>
     /// <param name="layers">Each layer in merge order on success — its resolved path, the alias it composed under
     /// (<see langword="null"/> for a basis link or an unaliased import), its own top-level keys, and the
@@ -1407,57 +1404,21 @@ public static partial class WorldDefinitionFileSource {
     /// <param name="reason">The one-line failure reason, or empty on success.</param>
     /// <returns><see langword="true"/> when the file was readable and its root answered; a missing <c>basis</c>
     /// member is a success with a <see langword="null"/> <paramref name="basisPath"/>.</returns>
-    public static bool TryPeekBasis(string path, out string? basisPath, out string reason) {
-        basisPath = null;
+    public static bool TryPeekBasis(string path, out string? basisPath, out string reason) =>
+        TryPeekComposition(path, out basisPath, out _, out reason, includeImports: false);
 
-        try {
-            var json = File.ReadAllBytes(path: path);
-
-            if (ParseJson(bytes: json) is not JsonObject root) {
-                reason = $"{WorldDocumentLabel.Of(path: path)} does not hold a JSON object.";
-
-                return false;
-            }
-
-            if (!root.TryGetPropertyValue(
-                jsonNode: out var basisNode,
-                propertyName: WorldDocumentBasis.BasisMemberName
-            )) {
-                reason = string.Empty;
-
-                return true;
-            }
-
-            if (!TryResolveBasisPath(
-                basisNode: basisNode,
-                basisPath: out var resolved,
-                reason: out reason,
-                referrerPath: path
-            )) {
-                return false;
-            }
-
-            basisPath = resolved;
-            reason = string.Empty;
-
-            return true;
-        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or JsonException or ArgumentException or NotSupportedException)) {
-            reason = $"cannot peek {WorldDocumentLabel.Of(path: path)}: {WorldDocumentLabel.Failure(exception: exception)}";
-
-            return false;
-        }
-    }
-    /// <summary>Reads the document at <paramref name="path"/> just far enough to resolve its <c>imports</c> list —
-    /// the composition-graph read-back's peek (<c>world.imports</c>), and the save-side peek a derivation-preserving
-    /// save uses beside <see cref="TryPeekBasis"/>. The file is the one source of truth for its own derivation;
-    /// nothing caches this between load and save.</summary>
+    /// <summary>Reads a document's basis and imports for a save that preserves its derivation.</summary>
     /// <param name="path">The document file to peek.</param>
-    /// <param name="imports">Each import's resolved absolute path and alias in authored order, or an empty list
+    /// <param name="basisPath">The resolved absolute basis path, or <see langword="null"/> when it has no basis.</param>
+    /// <param name="imports">Each import with its document name resolved to an absolute path, or an empty list
     /// when the document declares none.</param>
     /// <param name="reason">The one-line failure reason, or empty on success.</param>
-    /// <returns><see langword="true"/> when the file was readable and its root answered; a missing <c>imports</c>
-    /// member is a success with an empty <paramref name="imports"/>.</returns>
-    public static bool TryPeekImports(string path, out IReadOnlyList<(string Path, string? Alias)> imports, out string reason) {
+    /// <returns><see langword="true"/> when the file was readable and its composition declarations resolved.</returns>
+    public static bool TryPeekComposition(string path, out string? basisPath, out IReadOnlyList<WorldImport> imports, out string reason) =>
+        TryPeekComposition(path, out basisPath, out imports, out reason, includeImports: true);
+
+    private static bool TryPeekComposition(string path, out string? basisPath, out IReadOnlyList<WorldImport> imports, out string reason, bool includeImports) {
+        basisPath = null;
         imports = [];
 
         try {
@@ -1469,7 +1430,12 @@ public static partial class WorldDefinitionFileSource {
                 return false;
             }
 
-            if (!root.TryGetPropertyValue(
+            if (root.TryGetPropertyValue(WorldDocumentBasis.BasisMemberName, out var basisNode) &&
+                !TryResolveBasisPath(basisNode: basisNode, basisPath: out basisPath, reason: out reason, referrerPath: path)) {
+                return false;
+            }
+
+            if (!includeImports || !root.TryGetPropertyValue(
                 jsonNode: out var importsNode,
                 propertyName: WorldDocumentBasis.ImportsMemberName
             )) {
@@ -1484,13 +1450,12 @@ public static partial class WorldDefinitionFileSource {
                 return false;
             }
 
-            var resolved = new List<(string Path, string? Alias)>(capacity: importsArray.Count);
+            var resolved = new List<WorldImport>(capacity: importsArray.Count);
 
             foreach (var entry in importsArray) {
                 if (!TryReadImportEntry(
-                    alias: out var alias,
-                    document: out var document,
                     entry: entry,
+                    import: out var import,
                     reason: out reason,
                     referrerPath: path
                 )) {
@@ -1498,7 +1463,7 @@ public static partial class WorldDefinitionFileSource {
                 }
 
                 if (!TryResolveBasisPath(
-                    basisNode: JsonValue.Create(value: document),
+                    basisNode: JsonValue.Create(value: import!.Document),
                     basisPath: out var resolvedEntry,
                     reason: out reason,
                     referrerPath: path
@@ -1506,7 +1471,7 @@ public static partial class WorldDefinitionFileSource {
                     return false;
                 }
 
-                resolved.Add(item: (resolvedEntry!, alias));
+                resolved.Add(item: import with { Document = resolvedEntry! });
             }
 
             imports = resolved;
