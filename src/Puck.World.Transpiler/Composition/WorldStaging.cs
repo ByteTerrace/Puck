@@ -101,6 +101,102 @@ public static class WorldStaging {
 
         return true;
     }
+    /// <summary>Stages one world into a directory of its own, as the documents it reaches stand beside each other: the
+    /// world as the file its <c>documentId</c> names, the siblings the caller supplies, and every document a staged
+    /// world's <c>references</c> reach from the directory that world was authored in, each composed beside its source
+    /// (<see cref="TryWrite"/>). A crossing onto a sibling lands in a world staged here, and a sibling's way back naming
+    /// the world's id resolves to the world's own file, so the crossing returns to the instance the boot started rather
+    /// than starting a second one. A world may therefore be a delta whose <c>basis</c> names a document in
+    /// <paramref name="sourceDirectory"/>: the staged world is the composition, and nothing is written beside the
+    /// source.</summary>
+    /// <param name="world">The world document, which may name a basis and imports that resolve from
+    /// <paramref name="sourceDirectory"/>.</param>
+    /// <param name="name">The world's document name; a valid <c>documentId</c> of its composition names the staged file
+    /// instead.</param>
+    /// <param name="sourceDirectory">The full path of the directory the world was authored in.</param>
+    /// <param name="directory">The directory the world and everything it reaches are staged into; created when absent
+    /// and never cleaned, so a caller that restages removes the old staging first.</param>
+    /// <param name="catalog">The host's machine catalog (<see cref="TryWrite"/>).</param>
+    /// <param name="path">The full path of the world's staged document on success.</param>
+    /// <param name="reason">The named refusal, or empty on success.</param>
+    /// <param name="siblings">Documents staged beside the world as the caller authored them, each by name; they are
+    /// not reached again.</param>
+    /// <param name="reached">Called with each reached document's name, resolved path and tree before it is staged, and
+    /// may change the tree; answers a refusal, or <see langword="null"/> to stage it as it stands.</param>
+    /// <returns><see langword="true"/> when every document composed and was written.</returns>
+    public static bool TryStageReaching(JsonObject world, string name, string sourceDirectory, string directory, IMachineValidationCatalog catalog, out string path, out string reason, IReadOnlyList<(string Name, byte[] Json)>? siblings = null, Func<string, string, JsonObject, string?>? reached = null) {
+        siblings ??= [];
+        path = string.Empty;
+
+        if (!TryWrite(
+            catalog: catalog,
+            directory: directory,
+            name: name,
+            path: out var staged,
+            reason: out reason,
+            sourceDirectory: sourceDirectory,
+            world: world
+        )) {
+            return false;
+        }
+
+        // A documentId that cannot name a file stays under the generated name, and the boot refuses it by name.
+        var ownId = (((Read(file: staged)["documentId"]?.GetValue<string>() is { } documentId) && WorldDocumentName.TryValidate(name: documentId, reason: out _))
+            ? documentId
+            : name
+        );
+
+        path = Path.Combine(
+            path1: directory,
+            path2: WorldDocumentName.DocumentFile(name: ownId)
+        );
+        if (!Puck.Abstractions.PuckPaths.Comparer.Equals(x: path, y: staged)) {
+            File.Move(
+                destFileName: path,
+                overwrite: true,
+                sourceFileName: staged
+            );
+        }
+
+        // The staged worlds' references resolve beside the directory they were authored in.
+        string Beside(string document) => Path.Combine(path1: sourceDirectory, path2: WorldDocumentName.DocumentFile(name: document));
+        var roots = new List<(JsonObject World, string Path)> { (Read(file: path), Beside(document: ownId)) };
+
+        foreach (var (siblingName, siblingJson) in siblings) {
+            if (!Stage(document: siblingName, tree: ((JsonObject)JsonNode.Parse(utf8Json: siblingJson)!), from: sourceDirectory, staged: out var siblingPath, reason: out reason)) {
+                return false;
+            }
+            roots.Add(item: (Read(file: siblingPath), Beside(document: siblingName)));
+        }
+        foreach (var (document, resolved, namedFrom, found) in WorldCompileSession.Shared.ReachDocuments(known: [ownId, .. siblings.Select(selector: static sibling => sibling.Name)], roots: roots)) {
+            if (reached?.Invoke(document, resolved, found) is { } refusal) {
+                reason = refusal;
+
+                return false;
+            }
+            // The name leads from the referring document's directory, so a nested document (`labs/climbing`) composes
+            // at its own path and its relative basis and imports resolve as authored.
+            if (!Stage(document: document, tree: found, from: namedFrom, staged: out _, reason: out reason)) {
+                return false;
+            }
+        }
+
+        reason = string.Empty;
+
+        return true;
+
+        bool Stage(string document, JsonObject tree, string from, out string staged, out string reason) {
+            if (TryWrite(catalog: catalog, directory: directory, name: document, path: out staged, reason: out var stageReason, sourceDirectory: from, world: tree)) {
+                reason = string.Empty;
+
+                return true;
+            }
+            reason = $"the document '{document}' beside it does not compose: {stageReason}";
+
+            return false;
+        }
+        static JsonObject Read(string file) => JsonNode.Parse(utf8Json: File.ReadAllBytes(path: file))!.AsObject();
+    }
     /// <summary>Writes one compiled world into <paramref name="directory"/> as its document file, its basis and
     /// imports composed beside its source first. File references are relocated once, a machine configuration's content
     /// and asset paths among them, and fonts that cannot retain a relative path across drives are stored beneath the

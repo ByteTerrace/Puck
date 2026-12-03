@@ -3279,14 +3279,15 @@ puck benchmark compare <baseline report.json or directory> <candidate report.jso
   `frameBar`: 2560 by 1440 on the RTX 4070, 1920 by 1080 on the RTX 2060) unless `--width` and `--height` both name a
   size; `--profile <name>` names the profile whose bar applies. The World refuses a boot whose adapter no profile with a
   bar matches, naming the profiles that author one.
-- **Topology and seats.** `--remote local` stages a delta over the world's entry beside it (its own namespace, a
+- **Topology and seats.** `--remote local` composes a delta over the world's entry into the run directory (`remote/world/`, with the documents the
+  world's references reach, as `puck test` stages its worlds; nothing is written beside the entry) with its own namespace, a
   wildcard arrival row admitting one remote player, and a row pinning the authority's federation key under its namespace and one pinning the
-  client's own key under the client's subject, the namespace joined to `-client`), boots it as a listening authority headless, boots the measured World
+  client's own key under the client's subject (the namespace joined to `-client`), boots it as a listening authority headless, boots the measured World
   with `--connect` to it, `--authority-namespace` naming the namespace the staged authority proves and
   `--federation-subject` naming the client's own, so the two sides never share a namespace (`world.benchmark topology`
   reads them as `authority` and `own`), and waits on `world.benchmark topology`
   until the seat's body is delivered by the remote authority; a reservation the authority refuses ends the wait at once
-  with its line, and the staged document is removed when the leg ends. `--remote issued` stages the same authority
+  with its line. The delta as authored stays in the run directory as `pair.delta.json`. `--remote issued` stages the same authority
   without the key row and runs it with an issuer (`--issuer-config-file`, a fresh root and one `puck.accounts`
   account), and the measured World signs in through it with `--authentication-config-file` and holds no key the
   document pins, as a hosted world's player does. `--remote <ip:port>` connects to an authority already listening,

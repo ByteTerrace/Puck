@@ -1422,8 +1422,8 @@ public sealed class HostAdmissionLawTests {
             Assert.Equal(new HostStartProfile(HostStartKind.WindowedWorld, "vulkan", StoreWarmth.Cold, Document: "debug"), (request with { World = world }).PredictProfile().Class);
         }
         Assert.Equal("gallery", (request with { World = "worlds/debug/Gallery.puck" }).PredictProfile().Class.Document);
-        Assert.Null((request with { World = "worlds/debug/.benchmark-pair-0f.puck" }).PredictProfile().Document);
-        Assert.Equal("debug", (request with { World = "worlds/debug/.benchmark-pair-0f.puck", AdmissionWorld = "worlds/debug" }).PredictProfile().Document);
+        Assert.Equal("paired", (request with { World = "artifacts/benchmark/0f/remote/world/paired.world.json" }).PredictProfile().Document);
+        Assert.Equal("debug", (request with { World = "artifacts/benchmark/0f/remote/world/paired.world.json", AdmissionWorld = "worlds/debug" }).PredictProfile().Document);
         Assert.Null((request with { World = "worlds/debug", Shape = WorldShape.Headless }).PredictProfile().Document);
     }
     // A World reads and fills only the set its own bake identity names, so its store is warm only when that set holds an
