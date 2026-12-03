@@ -366,8 +366,13 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_PROBE_RELIGHT_KEPT_HIT_WORDS", value: SdfMeshProbeRelight.KeptHitWords);
         declarations.Count(name: "SDF_PROBE_RELIGHT_KEPT_RUN_WORDS", value: SdfMeshProbeRelight.KeptRunWords);
         declarations.Count(name: "SDF_PROBE_RELIGHT_KEPT_WORD", value: SdfMeshProbeRelight.KeptWord);
+        declarations.Count(name: "SDF_PROBE_RELIGHT_KEPT_REVISION_WORD", value: SdfMeshProbeRelight.KeptRevisionWord);
+        declarations.Count(name: "SDF_PROBE_RELIGHT_KEPT_TRAVERSAL_WORD", value: SdfMeshProbeRelight.KeptTraversalWord);
+        declarations.Count(name: "SDF_PROBE_PRIOR_REVISION_WORD", value: SdfMeshProbeRelight.PreviousRevisionInputWord);
+        declarations.Count(name: "SDF_PROBE_REVISION_INPUT_WORD", value: SdfMeshProbeRelight.RevisionInputWord);
         declarations.Count(name: "SDF_PROBE_RELIGHT_KEPT_INPUT_WORD", value: SdfMeshProbeRelight.KeptInputWord);
         declarations.Count(name: "SDF_PROBE_RELIGHT_PARTIAL_KEPT_WORD", value: SdfMeshProbeRelight.PartialKeptWord);
+        declarations.Count(name: "SDF_PROBE_RELIGHT_PARTIAL_TRAVERSAL_WORD", value: SdfMeshProbeRelight.PartialTraversalWord);
         declarations.Count(name: "SDF_PROBE_RELIGHT_SKY_ROW", value: SdfMeshProbeRelight.SkyRow);
         declarations.Count(name: "SDF_PROBE_RELIGHT_EPOCH_ROW", value: SdfMeshProbeRelight.EpochRow);
         declarations.Real(name: "SDF_MESH_IRRADIANCE_CLEARANCE", value: SdfMeshIrradianceProbe.Clearance);

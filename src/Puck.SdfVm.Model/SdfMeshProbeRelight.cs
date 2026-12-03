@@ -79,7 +79,7 @@ public static class SdfMeshProbeRelight {
     /// <summary>Six RGB radiance values, six local values, the traced-light list entries, six RGB sky-light values, the
     /// radiance and sky-light corrections the radiance and sky-light values hold, then the kept visibility
     /// (<see cref="KeptWord"/>).</summary>
-    public const int OutputWords = KeptWord + KeptWords;
+    public const int OutputWords = KeptTraversalWord + 1;
     /// <summary>The directional lights, the first of a capture's, whose visibility from each fixed hit a relight keeps for
     /// the next: one per shadow slot, since only a light that casts traces rays.</summary>
     public const int KeptLights = SdfShadowSlots.MaxSlots;
@@ -93,13 +93,17 @@ public static class SdfMeshProbeRelight {
     /// input names a light in <see cref="KeptInputWord"/> takes that light's bits from the probe's cache instead of tracing
     /// its shadow rays again where the cached direction is the light's now, bit for bit, so a relight under directional
     /// lights that did not turn (a held sun while a second star moves, every bounce pass of a drain) traces only the ones
-    /// that did. The device checks the direction because the cache holds what the device last committed, which a batch
-    /// the host dropped may have written.</summary>
+    /// that did. Reuse also requires the same traversal and the batch revision the host checked, since a batch the host
+    /// dropped may have updated the cache.</summary>
     public const int KeptWord = CorrectionWord + 36;
     /// <summary>The words one kept light's run takes (<see cref="KeptWord"/>): its visibility bits, then its direction.</summary>
     public const int KeptRunWords = KeptHitWords + 3;
     /// <summary>The words of a relight output's kept visibility (<see cref="KeptWord"/>).</summary>
     public const int KeptWords = KeptLights * KeptRunWords;
+    /// <summary>The batch revision that wrote the kept visibility.</summary>
+    public const int KeptRevisionWord = KeptWord + KeptWords;
+    /// <summary>The traversal that wrote the kept visibility: software or a hardware ray query.</summary>
+    public const int KeptTraversalWord = KeptRevisionWord + 1;
     /// <summary>The first word of a relight output's six RGB radiance corrections, which six RGB sky-light corrections
     /// follow (<see cref="HistoryLimit"/>).</summary>
     public const int CorrectionWord = SkyOutputWord + 18;
@@ -107,12 +111,16 @@ public static class SdfMeshProbeRelight {
     public const int SkyOutputWord = 36 + SdfMeshIrradianceProbe.LightWords;
     /// <summary>Flags, allocation token, cache slot, the previous output, the geometric record, the selected light rows,
     /// then the kept-light mask (<see cref="KeptInputWord"/>).</summary>
-    public const int InputWords = KeptInputWord + 1;
+    public const int InputWords = RevisionInputWord + 1;
     /// <summary>The input word whose bit <c>d</c> lets a relight take directional light <c>d</c>'s visibility from the
     /// probe's cache (<see cref="KeptWord"/>) where the cached run's direction is the light's now; the host sets it only
     /// where the probe's hits, its geometry and its materials are those its last relight shaded under and the light's
     /// direction is the one that relight read.</summary>
     public const int KeptInputWord = SelectedLightsWord + SdfMeshIrradianceProbe.LightWords;
+    /// <summary>The revision of the device result the host used to decide which lights can be kept.</summary>
+    public const int PreviousRevisionInputWord = KeptInputWord + 1;
+    /// <summary>The revision this batch stamps on its device result.</summary>
+    public const int RevisionInputWord = PreviousRevisionInputWord + 1;
     /// <summary>The first word of the previous output a relight that reuses its local cube reads.</summary>
     public const int PreviousWord = 4;
     /// <summary>The geometric record supplied beside the relight inputs.</summary>
@@ -129,7 +137,9 @@ public static class SdfMeshProbeRelight {
     /// <summary>One slice's partial relight, which the combine pass sums: six RGB varying sums, six local sums, the
     /// slice's packed traced-light entries, six RGB sky-light sums, then the six RGB radiance and sky-light correction
     /// sums, then the slice's word of each kept light's visibility (<see cref="KeptWord"/>).</summary>
-    public const int PartialWords = PartialKeptWord + KeptLights;
+    public const int PartialWords = PartialTraversalWord + 1;
+    /// <summary>The tracing kernel's traversal, forwarded by the combine pass to the cache.</summary>
+    public const int PartialTraversalWord = PartialKeptWord + KeptLights;
     /// <summary>The first word of a partial relight's kept visibility, one word a kept light.</summary>
     public const int PartialKeptWord = PartialCorrectionWord + 36;
     /// <summary>The first word of a partial relight's correction sums.</summary>

@@ -1,5 +1,6 @@
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Memory;
+using Puck.Hosting;
 using Puck.Hosting.Jobs;
 
 namespace Puck.Shaders;
@@ -46,6 +47,35 @@ public sealed partial class ShaderPipelineRenderNode {
     /// recording failed or no record job is pending.</summary>
     internal int JoinedStages => ((m_open.Pending && (m_open.Error is null) && m_joined) ? m_emissions.Count : 0);
 
+    // On frame failure, finish the tail only when the leader's submission actually reached the queue. Leave an
+    // abandoned fence for its owning node to settle, since waiting it here would erase that node's rollback proof.
+    internal bool HandOffCarrier() {
+        if (m_carriedBy is not { } fence) { return false; }
+        try {
+            fence.HandOff();
+        } catch (Exception) when (!fence.ReachedQueue) {
+            return false;
+        }
+        return fence.ReachedQueue;
+    }
+
+    // Owned graph allocations cannot alias another node. The exceptions are borrowed outputs and external buffers,
+    // whose physical bindings are known after the wave is recorded. A transfer read can change the buffer state even
+    // without writing its bytes, so order it against any other access as well.
+    internal void CollectJointBuffers(List<(nint Handle, bool Writes)> buffers) {
+        var facts = m_pipeline!.Plan.Derived;
+
+        foreach (var resource in m_resources) {
+            if ((resource.Spec.Kind != ShaderPipelineResourceKind.Buffer) ||
+                (!resource.Borrowed && !resource.Spec.IsExternal)) { continue; }
+
+            var storage = resource.Storage.Index;
+            var buffer = ResolveBuffer(resource: resource, name: resource.Spec.Name, index: 0);
+
+            buffers.Add(item: (buffer.BufferHandle, facts.Writes(storage: storage) || facts.TransferReads(storage: storage)));
+        }
+    }
+
     // Forgets the previous frame's joint as a walk begins.
     private void ForgetJoint() {
         m_joined = false;
@@ -59,7 +89,9 @@ public sealed partial class ShaderPipelineRenderNode {
     // Leaves the walk's run to a joint when the runtime asks and the walk queued exactly one: ends the head, lays out the
     // head and tail lists in `commands`, and cuts no lane. Returns whether it did.
     private bool LeaveRunToJoint(List<nint> commands) {
-        if (!JoinsRun || (m_emissions.Count == 0) || (m_segments[0].RunCount == 0)) { return false; }
+        // An exported frame must begin its native write before anything touches the export. Keep its work in one
+        // submission so a failed BeginWrite can still abandon its entire recording.
+        if (!JoinsRun || (m_open.Exported is not null) || (m_emissions.Count == 0) || (m_segments[0].RunCount == 0)) { return false; }
         for (var segment = 1; (segment < m_segments.Count); segment++) {
             if (m_segments[segment].RunCount > 0) { return false; }
         }
@@ -186,12 +218,9 @@ public sealed partial class ShaderPipelineRenderNode {
     // first. Only an abandonment after the joint's commit reaches this (another instance's commit throwing), and the
     // leader's submission is already queued, so the wait ends.
     private void AwaitCarrier() {
-        if (m_carriedBy is not { } fence) { return; }
+        var fence = m_carriedBy;
+        var reached = HandOffCarrier();
         m_carriedBy = null;
-        try {
-            fence.Wait();
-        } catch (GpuSubmissionAbandonedException) {
-            // An abandoned submission runs nothing, so nothing of it still holds the lists.
-        }
+        if (reached) { fence!.Wait(); }
     }
 }
