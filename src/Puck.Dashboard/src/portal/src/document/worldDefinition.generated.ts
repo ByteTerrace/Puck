@@ -334,7 +334,7 @@ export type WorldDefinition = {
    */
   exports?: WorldExports | null;
   /**
-   * Gets the ordered fragment documents this file imports — each a WorldImport naming a file path resolved against this document's own directory and an optional alias its names compose under — the fan-in half of composition beside Basis's single-parent chain (see WorldDocumentBasis). Composition order is the basis chain, then each import in list order, then this file's own body.
+   * Gets the ordered fragment documents this file imports — each a WorldImport naming a file path resolved against this document's own directory and an optional alias its names compose under — the fan-in half of composition beside Basis's single-parent chain (see WorldDocumentBasis). Composition applies the basis, defaults imports, ordinary imports, and this file's own body in that order.
    */
   imports?: (WorldImport | null)[] | null;
   /**
@@ -6598,6 +6598,10 @@ export type WorldArrivals = {
    * Where an arrival anchors when Spawns is absent: Seats (the default, and what a world with no arrivals block gets) at the seats' spawns (bodies.seatSpawns, or bodies.seatPose), cycled by arrival ordinal, or at the world's origin when it seats no one locally; Refuse refuses every remote join by name, since the world admits no visitors. Authoring Refuse beside Spawns is refused.
    */
   withoutSpawns?: WorldArrivalAnchors;
+  /**
+   * The body indices a visitor takes, in the order it takes them, each a distinct peer body within the capacity, at least bodies.networkPlayers of them; they are held for visitors alone, so no census stand-in, inhabitant, companion or autonomous traveler takes one. A world that keys a pool by the bodies its players hold (a torch or a handheld each) names them, so every visitor holds a body the pool serves. Absent, a visitor takes the lowest free peer body and no body is held for visitors.
+   */
+  bodies?: number[] | null;
 };
 
 export type WorldAttention = "Unobserved" | "Glimpsed" | "Watched" | "Occupied";
@@ -10557,6 +10561,10 @@ export type WorldImport = {
    * The alias, or null to compose the fragment's names unchanged. An alias is a bare identifier — a letter or underscore, then letters, digits, and underscores — so it heads the generated name alias$name each of the fragment's declarations composes as, and a source reads it as alias.name (TryValidateAlias).
    */
   as?: string | null;
+  /**
+   * Whether ordinary imports refine this fragment as a lower layer.
+   */
+  defaults?: boolean;
 };
 
 export type WorldInputConditionalKeep = {

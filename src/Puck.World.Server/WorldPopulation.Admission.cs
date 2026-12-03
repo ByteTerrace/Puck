@@ -329,10 +329,22 @@ public sealed partial class WorldPopulation {
             m_entries[slot].Active
         ) {
             admitted = default;
-            refusal = ((slot < 0)
-                ? $"the {Capacity}-slot entity table is full"
-                : $"reserved peer body:{slot} is no longer free"
+            refusal = ((slot >= 0)
+                ? $"reserved peer body:{slot} is no longer free"
+                : ((remoteHuman && (m_heldForVisitors is not null))
+                    ? "every body bodies.arrivals.bodies names is taken"
+                    : $"the {Capacity}-slot entity table is full")
             );
+
+            return false;
+        }
+        // The one door every peer admission passes: a body held for visitors holds nothing else, and a visitor holds
+        // only such a body, whichever door chose the index.
+        if (!HoldsFor(index: slot, remoteHuman: remoteHuman)) {
+            admitted = default;
+            refusal = (remoteHuman
+                ? $"peer body:{slot} is not one of bodies.arrivals.bodies"
+                : $"peer body:{slot} is held for visitors (bodies.arrivals.bodies)");
 
             return false;
         }
@@ -613,6 +625,26 @@ public sealed partial class WorldPopulation {
     public int RemoteHumanCount => CountRemoteHumans();
     /// <summary>Gets the live document's <c>networkPlayers</c> admission cap on remote humans.</summary>
     public int NetworkPlayers => m_remoteCap;
+    /// <summary>Returns the body indices an arrival may take, in the order it takes them: for a visitor the live
+    /// document's <c>bodies.arrivals.bodies</c> as declared, or every peer index ascending when it declares none; for
+    /// anything else (a census stand-in, an inhabitant, a companion, an autonomous traveler) every peer index not held
+    /// for visitors, ascending.</summary>
+    /// <param name="remoteHuman">The kind of arrival: <see langword="true"/> for a visitor.</param>
+    /// <returns>The candidate indices, free or not; valid until the next build.</returns>
+    public ReadOnlySpan<int> ArrivalOrder(bool remoteHuman) => (remoteHuman ? m_visitorOrder : m_autonomousOrder);
+    /// <summary>Gets the local seats' body indices, ascending: the bodies a seat-door traveler may take.</summary>
+    public ReadOnlySpan<int> SeatOrder => m_seatOrder;
+    /// <summary>Returns a value indicating whether peer body <paramref name="index"/> may hold an arrival of one kind:
+    /// a body <c>bodies.arrivals.bodies</c> names holds only a visitor, and any other peer body anything but one. With no
+    /// declaration every peer body holds either.</summary>
+    /// <param name="index">The 0-based body index.</param>
+    /// <param name="remoteHuman">The kind of arrival: <see langword="true"/> for a visitor.</param>
+    /// <returns><see langword="true"/> when <paramref name="index"/> is a peer body that may hold the arrival.</returns>
+    public bool HoldsFor(int index, bool remoteHuman) => (
+        (index >= LocalSeatCount) &&
+        (index < Capacity) &&
+        ((m_heldForVisitors is not { } held) || (held[index] == remoteHuman))
+    );
 
     /// <summary>Returns a value indicating whether <paramref name="bodyIndex"/> is human-occupied — the co-driving
     /// fold's occupancy discriminator (and the bot-overwrite door in <c>WorldServer.ApplyIntentSubmission</c>): a
@@ -1260,13 +1292,13 @@ public sealed partial class WorldPopulation {
 
         return true;
     }
-    /// <summary>Admits one remote-human peer body at the point of effect — the P7 socket door's own primitive,
-    /// parallel to <see cref="ReconcileInhabitants"/>'s inhabited-body admission: the body claims the highest free
-    /// slot (capacity minus one downward, via <see cref="HighestFreeSlot"/>) so it never renumbers an existing peer and never
-    /// collides with the census's own upward allocation (<see cref="SetSimulatedCount"/> now skips any slot this
-    /// method marks <see cref="Entry.IsRemoteHuman"/>). Refused by name on whichever bound fails: no free slot in the
-    /// 128-body table, or the document's <c>networkPlayers</c> admission cap already met (the cap counts admitted remote
-    /// humans only, never a census bot, inhabitant or companion).</summary>
+    /// <summary>Admits one remote-human peer body at the point of effect — the socket door's own primitive, parallel
+    /// to <see cref="ReconcileInhabitants"/>'s inhabited-body admission: the body claims the first free body of
+    /// <see cref="ArrivalOrder"/> for a visitor (the document's <c>bodies.arrivals.bodies</c> in its order, else the
+    /// lowest free peer body), so it never renumbers an existing peer; the census skips any slot this method marks
+    /// <see cref="Entry.IsRemoteHuman"/>. Refused by name on whichever bound fails: no free visitor body, or the
+    /// document's <c>networkPlayers</c> admission cap already met (the cap counts admitted remote humans only, never a
+    /// census bot, inhabitant or companion).</summary>
     /// <param name="source">The intent source the body starts with (<see cref="IntentSource.Live"/> for a genuine
     /// remote human — a submitted intent/command fills its gaps, never a steering producer).</param>
     /// <param name="grantTemplates">The verified admission entry's own grant templates for this connection (see
@@ -1286,7 +1318,7 @@ public sealed partial class WorldPopulation {
     public bool TryAdmitRemotePeer(IntentSource source, IReadOnlyList<WorldAdmissionGrant> grantTemplates, string identityDomain, string identitySubject, out WorldPeerEventEntry admitted, out string refusal) {
         ArgumentNullException.ThrowIfNull(argument: grantTemplates);
 
-        var slot = HighestFreeSlot();
+        var slot = FirstFreeVisitorBody();
 
         return TryAdmitRemotePeerAt(
             slot: slot,
@@ -1483,7 +1515,7 @@ public sealed partial class WorldPopulation {
     /// "the identity that disconnected" — there is no seat slot a peer's own re-Join names, so the match happens by
     /// searching rather than by an explicit index. Resumes the FIRST parked peer whose identity matches in place, at
     /// its own retained index, rather than leaving it parked while a fresh admission mints a new body elsewhere
-    /// (<see cref="TryAdmitRemotePeer"/>'s own <c>HighestFreeSlot</c> never revisits an active — including
+    /// (<see cref="TryAdmitRemotePeer"/>'s own <c>FirstFreeVisitorBody</c> never revisits an active — including
     /// parked — slot, so without this a reconnect always orphans the parked body until its grace expires).</summary>
     /// <param name="identityDomain">The reconnecting peer's verified admission identity domain. Empty never
     /// matches — an empty domain cannot distinguish one anonymous reconnect from another parked stranger's, and

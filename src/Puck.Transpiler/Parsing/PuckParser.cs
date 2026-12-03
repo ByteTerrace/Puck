@@ -596,6 +596,7 @@ public static partial class PuckParser {
             var selectedNames = new List<string>();
             string? alias = null;
 
+            var suffixStart = cursor.Position;
             SkipWhiteSpace(context: context);
             if (TryConsume(c: '{', context: context)) {
                 SkipWhiteSpace(context: context);
@@ -611,6 +612,7 @@ public static partial class PuckParser {
                 if (!TryConsume(c: '}', context: context)) {
                     throw CreateException(context: context, message: "Expected '}' closing selective import list");
                 }
+                suffixStart = cursor.Position;
                 SkipWhiteSpace(context: context);
             }
             if (TryMatchKeyword(context: context, keyword: "as")) {
@@ -618,10 +620,15 @@ public static partial class PuckParser {
                 if (!TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out alias)) {
                     throw CreateException(context: context, message: "Expected alias identifier after 'as'");
                 }
+                suffixStart = cursor.Position;
             }
 
+            var importEnd = cursor.Position;
+            cursor.ResetPosition(position: suffixStart);
+            var defaults = SkipSpacesOnLine(context: context) && TryMatchKeyword(context: context, keyword: "defaults");
+            if (!defaults) { cursor.ResetPosition(position: importEnd); }
             var len = (context.Scanner.Cursor.Offset - startOffset);
-            var import = new ImportNode(Alias: alias, Column: col, Length: len, Line: line, Offset: startOffset, Path: importPath) { Names = selectedNames };
+            var import = new ImportNode(Alias: alias, Column: col, Length: len, Line: line, Offset: startOffset, Path: importPath) { Defaults = defaults, Names = selectedNames };
 
             if (import.NamesFile) {
                 diagnostics?.ReportError(

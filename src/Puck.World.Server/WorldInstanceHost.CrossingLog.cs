@@ -34,7 +34,7 @@ public sealed partial class WorldInstanceHost {
                 TargetSlot: member.TargetSlot,
                 Yaw: member.Yaw
             ))],
-        MemberCount: pending.MemberCount,
+        CohortSize: pending.MemberCount,
         SourceDeadlineTick: pending.SourceDeadlineTick,
         SourceInstance: pending.Transfer.SourceInstance,
         Spawned: pending.Spawned,

@@ -50,7 +50,7 @@ public static partial class AzureCommand {
             new Option<string?>(name: "--documentation") { Description = "This commit's DocFX site, when the documentation producer already generated it: any form puck docs build --site takes, its downloaded archive included." },
         };
         var buildInfrastructure = new Command(
-            description: "Compile the platform and world-compute templates and the parameters for this commit.",
+            description: "Compile the platform and world-compute templates and the parameters for this commit, offline: every pattern module resolves from src/Puck.Azure.Resources, and nothing reads Azure.",
             name: "build-infrastructure"
         ) {
             infrastructureOutput,
@@ -89,8 +89,12 @@ public static partial class AzureCommand {
             new Option<string>(name: "--bundle-directory") { DefaultValueFactory = static _ => AzurePaths.Bundle, Description = "The verified bundle." },
         };
         var publishTemplateSpecs = new Command(
-            description: "Publish the Template Specs the platform composes from, refusing a changed version.",
+            description: "Publish the Template Specs the platform patterns compile to, creating a missing version and republishing a changed one in place. Needs Azure sign-in.",
             name: "publish-template-specs"
+        );
+        var checkTemplateSpecs = new Command(
+            description: "Read the published Template Specs and fail when a pattern's version is unpublished or differs from its source. Read-only; needs Azure sign-in.",
+            name: "check-template-specs"
         );
         var functionsAccess = new Command(
             description: "Admit this runner to the Functions deployment endpoint, or restore the saved restrictions.",
@@ -122,7 +126,7 @@ public static partial class AzureCommand {
             name: "test-world-mcp"
         );
         var buildActors = new Command(
-            description: "Build, publish, and roll the actors image from this commit; resource names come from artifacts/production-parameters.json (build-infrastructure).",
+            description: "Build, publish, and roll the actors image from this commit; resource names come from the compiled parameters that deploy-infrastructure leaves in artifacts/production-parameters.json.",
             name: "build-actors"
         ) {
             new Option<bool>(name: "--no-restart") { Description = "Publish without rolling the container app." },
@@ -139,7 +143,7 @@ public static partial class AzureCommand {
             name: "azure"
         ) {
             build, buildInfrastructure, deployInfrastructure, deployApplications, deployWorldPlatform, deployWorldMcp, prepareWorldRelease, publishStatic, publishTemplateSpecs,
-            functionsAccess, vaultAccess, testProduction, testWorldContainer, testWorldMcp, buildActors, current,
+            checkTemplateSpecs, functionsAccess, vaultAccess, testProduction, testWorldContainer, testWorldMcp, buildActors, current,
         };
 
         Bind(command: build, work: (parseResult, _) => BuildAsync(
@@ -173,6 +177,7 @@ public static partial class AzureCommand {
         });
         Bind(command: publishStatic, work: (parseResult, _) => PublishStaticAsync(bundle: Path.GetFullPath(path: parseResult.GetRequiredValue<string>(name: "--bundle-directory"))));
         Bind(command: publishTemplateSpecs, work: (_, _) => PublishTemplateSpecsAsync(publish: true));
+        Bind(command: checkTemplateSpecs, work: (_, _) => PublishTemplateSpecsAsync(publish: false));
         Bind(command: functionsAccess, work: (parseResult, _) => FunctionsAccessAsync(
             group: parseResult.GetRequiredValue(option: resourceGroupOption),
             name: parseResult.GetValue<string?>(name: "--name"),
@@ -531,9 +536,8 @@ public static partial class AzureCommand {
     private static async Task BuildInfrastructureAsync(string output) {
         if (Directory.Exists(path: output)) { throw new IOException(message: $"Use a fresh output directory: {output}"); }
         Directory.CreateDirectory(path: output);
-        // Patterns first, in their dependency order: a source that imports an unpublished pin fails to restore, and this
-        // names the pin instead.
-        await PublishTemplateSpecsAsync(publish: false);
+        // Offline: every pattern module is imported from src/Puck.Azure.Resources, so this reads no Template Spec and asks
+        // Azure nothing. That the published specs match these sources is check-template-specs, run before this.
         await VerifyBicepAsync();
         await AzAsync(
             "bicep",

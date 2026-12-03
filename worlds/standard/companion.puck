@@ -596,11 +596,11 @@ template companionGadgets() {
 }
 
 // The torch: while `companionTorch<owner>` reads 1 the companion carries the standard hand torch (flashlight.puck's
-// `flashlight-lit`, so a world importing this imports flashlight.puck) under its body at `carry`, in its own frame, and
-// faces the point `ahead` metres before its owner, so the beam falls on the ground its owner is about to cross. Facing
-// is the walk program's (motion.puck's `faceAt`), which outranks the driver's own facing along its flight: its flight
-// goes on in world axes wherever it faces, and its driver never learns of the torch. `slot` is the companion's
-// population slot, as `companion` names it.
+// `flashlight-lit`, so a world calling this expands flashlight.puck's `flashlight`) under its body at `carry`, in its
+// own frame, and faces the point `ahead` metres before its owner, so the beam falls on the ground its owner is about to
+// cross. Facing is the walk program's (motion.puck's `faceAt`), which outranks the driver's own facing along its flight:
+// its flight goes on in world axes wherever it faces, and its driver never learns of the torch. `slot` is the
+// companion's population slot, as `companion` names it.
 template companionTorch(owner, slot, carry = [0, -0.05, -0.1], ahead = 4) {
   state {
     world {

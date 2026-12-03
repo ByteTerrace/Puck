@@ -327,7 +327,7 @@ public sealed partial class WorldReplaySnapshot {
     // authority, every arrival a commit decided with its outcome and each traveler as its identity projection alone,
     // federated input, the seat identity a fork switches to, and the optional start checkpoint a mid-session recording
     // or a saved history branch starts from.
-    private const uint Version = 17u;
+    private const uint Version = 18u;
 
     /// <summary>Gets the recorded authority's identity — the namespace its crossings are keyed under, so a set of
     /// tapes pairs one authority's departure with another's arrival.</summary>
@@ -868,10 +868,7 @@ public sealed partial class WorldReplaySnapshot {
             case 0:
                 return new WorldReplayEntry.Command(Value: ReadCommandLeaf(reader: ref reader));
             case 1: {
-                    var grant = ReadGrantLeaf(
-                        reader: ref reader,
-                        revoke: false
-                    );
+                    var grant = WorldSubmissionCodec.ReadGrantLeaf(reader: ref reader);
 
                     return new WorldReplayEntry.Grant(
                         Actor: WorldWireCodec.ReadPrincipal(reader: ref reader),
@@ -879,10 +876,7 @@ public sealed partial class WorldReplaySnapshot {
                     );
                 }
             case 2: {
-                    var grant = ReadGrantLeaf(
-                        reader: ref reader,
-                        revoke: true
-                    );
+                    var grant = WorldSubmissionCodec.ReadGrantLeaf(reader: ref reader);
 
                     return new WorldReplayEntry.Revoke(
                         Actor: WorldWireCodec.ReadPrincipal(reader: ref reader),
@@ -890,10 +884,7 @@ public sealed partial class WorldReplaySnapshot {
                     );
                 }
             case 3: {
-                    var (entries, grants) = ReadPeerEvent(
-                        reader: ref reader,
-                        revoked: false
-                    );
+                    var (entries, grants) = ReadPeerEvent(reader: ref reader);
 
                     return new WorldReplayEntry.PeerAdmitted(Value: new WorldServerEvent.PeerAdmitted(
                         Entries: entries,
@@ -901,10 +892,7 @@ public sealed partial class WorldReplaySnapshot {
                     ));
                 }
             case 4: {
-                    var (entries, grants) = ReadPeerEvent(
-                        reader: ref reader,
-                        revoked: true
-                    );
+                    var (entries, grants) = ReadPeerEvent(reader: ref reader);
 
                     return new WorldReplayEntry.PeerDisconnected(Value: new WorldServerEvent.PeerDisconnected(
                         Entries: entries,
@@ -1016,15 +1004,6 @@ public sealed partial class WorldReplaySnapshot {
                 return new WorldReplayEntry.RateLever(Paused: false);
         }
     }
-    private static WorldGrant ReadGrantLeaf(ref WireReader reader, bool revoke) => ReadLeaf<WorldGrant>(
-        reader: ref reader,
-        tryDecode: (revoke
-        ? WorldSubmissionCodec.TryDecodeRevoke
-        : WorldSubmissionCodec.TryDecodeGrant),
-        what: (revoke
-        ? "revoke"
-        : "grant")
-    );
     private static T ReadLeaf<T>(ref WireReader reader, string what, TryDecodeLeaf<T> tryDecode) {
         var bytes = reader.ReadBlock(
             field: $"{what} leaf",
@@ -1053,19 +1032,16 @@ public sealed partial class WorldReplaySnapshot {
         tryDecode: WorldSubmissionCodec.TryDecodeMutation,
         what: "mutation"
     );
-    private static (IReadOnlyList<WorldPeerEventEntry> Entries, IReadOnlyList<WorldGrant> Grants) ReadPeerEvent(ref WireReader reader, bool revoked) {
+    private static (IReadOnlyList<WorldPeerEventEntry> Entries, IReadOnlyList<WorldGrant> Grants) ReadPeerEvent(ref WireReader reader) {
         var entries = ReadTapeArray(
             minimumBytesEach: 16,
-            readItem: static (ref WireReader r) => WorldWireLeaves.ReadPeerEventEntry(reader: ref r),
+            readItem: static (ref WireReader r) => WorldPeerEventEntry.Read(reader: ref r),
             reader: ref reader,
             what: "peer event entry"
         );
         var grants = ReadTapeArray(
-            minimumBytesEach: 5,
-            readItem: (ref WireReader r) => ReadGrantLeaf(
-                reader: ref r,
-                revoke: revoked
-            ),
+            minimumBytesEach: WorldSubmissionCodec.GrantLeafMinimumBytes,
+            readItem: static (ref WireReader r) => WorldSubmissionCodec.ReadGrantLeaf(reader: ref r),
             reader: ref reader,
             what: "peer event grant"
         );
@@ -1489,8 +1465,7 @@ public sealed partial class WorldReplaySnapshot {
                 writer.WriteByte(value: 1);
                 WriteGrantLeaf(
                     writer: writer,
-                    grant: grant.Value,
-                    revoke: false
+                    grant: grant.Value
                 );
                 WritePrincipal(
                     writer: writer,
@@ -1502,8 +1477,7 @@ public sealed partial class WorldReplaySnapshot {
                 writer.WriteByte(value: 2);
                 WriteGrantLeaf(
                     writer: writer,
-                    grant: revoke.Value,
-                    revoke: true
+                    grant: revoke.Value
                 );
                 WritePrincipal(
                     writer: writer,
@@ -1516,8 +1490,7 @@ public sealed partial class WorldReplaySnapshot {
                 WritePeerEvent(
                     writer: writer,
                     entries: admitted.Value.Entries,
-                    grants: admitted.Value.MintedGrants,
-                    revoked: false
+                    grants: admitted.Value.MintedGrants
                 );
 
                 break;
@@ -1526,8 +1499,7 @@ public sealed partial class WorldReplaySnapshot {
                 WritePeerEvent(
                     writer: writer,
                     entries: disconnected.Value.Entries,
-                    grants: disconnected.Value.RevokedGrants,
-                    revoked: true
+                    grants: disconnected.Value.RevokedGrants
                 );
 
                 break;
@@ -1739,16 +1711,14 @@ public sealed partial class WorldReplaySnapshot {
         }
     }
 
-    private static void WriteGrantLeaf(WireWriter writer, WorldGrant grant, bool revoke) => WriteLeaf(
-        tryEncode: (revoke
-        ? WorldSubmissionCodec.TryEncodeRevoke
-        : WorldSubmissionCodec.TryEncodeGrant),
-        value: grant,
-        what: (revoke
-        ? "revoke"
-        : "grant"),
-        writer: writer
-    );
+    // A grant and a revoke share the grant leaf's layout.
+    private static void WriteGrantLeaf(WireWriter writer, WorldGrant grant) {
+        try {
+            WorldSubmissionCodec.WriteGrantLeaf(grant: grant, writer: writer);
+        } catch (InvalidOperationException exception) {
+            throw new WorldReplayCodecException(message: $"the canonical grant leaf refused while writing .puckreplay: {exception.Message}");
+        }
+    }
     private static void WriteLeaf<T>(WireWriter writer, T value, string what, TryEncodeLeaf<T> tryEncode) {
         if (!tryEncode(
             value,
@@ -1760,25 +1730,20 @@ public sealed partial class WorldReplaySnapshot {
 
         writer.WriteBlock(value: bytes);
     }
-    private static void WritePeerEvent(WireWriter writer, IReadOnlyList<WorldPeerEventEntry> entries, IReadOnlyList<WorldGrant> grants, bool revoked) {
+    private static void WritePeerEvent(WireWriter writer, IReadOnlyList<WorldPeerEventEntry> entries, IReadOnlyList<WorldGrant> grants) {
         writer.WriteArray(
             items: entries,
             writeItem: static (w, entry) => {
-                if (!WorldWireLeaves.TryWritePeerEventEntry(
-                    peer: entry,
-                    writer: w
-                )) {
+                try {
+                    WorldPeerEventEntry.Write(writer: w, value: entry);
+                } catch (WorldWireEncodeException) {
                     throw new WorldReplayCodecException(message: $"no .puckreplay wire value for peer event entry {entry.Identity.Describe()} (source '{entry.Source}').");
                 }
             }
         );
         writer.WriteArray(
             items: grants,
-            writeItem: (w, grant) => WriteGrantLeaf(
-                grant: grant,
-                revoke: revoked,
-                writer: w
-            )
+            writeItem: static (w, grant) => WriteGrantLeaf(writer: w, grant: grant)
         );
     }
     private static void WritePrincipal(WireWriter writer, Principal principal) {

@@ -12,7 +12,7 @@ import {
 
 import {
   dnsZoneMapType
-} from 'ts/bvm:ptn_network_private-dns-zones:0.0.2'
+} from '../private-dns-zones/main.bicep'
 
 // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 // Types
@@ -124,7 +124,7 @@ module networkSecurityGroups_mod 'br/public:avm/res/network/network-security-gro
     }
   }
 ]
-module privateEndpointDnsZones_mod 'ts/bvm:ptn_network_private-dns-zones:0.0.2' = {
+module privateEndpointDnsZones_mod '../private-dns-zones/main.bicep' = {
   params: {
     locations: [location]
     tags: tags
@@ -132,7 +132,7 @@ module privateEndpointDnsZones_mod 'ts/bvm:ptn_network_private-dns-zones:0.0.2' 
     virtualNetworkResourceIds: [virtualNetwork_mod.outputs.resourceId]
   }
 }
-module publicDnsZones_mod 'ts/bvm:ptn_network_public-dns-zones:0.0.3' = {
+module publicDnsZones_mod '../public-dns-zones/main.bicep' = {
   params: {
     tags: tags
     lockKind: lockKind

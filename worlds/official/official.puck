@@ -1,4 +1,4 @@
-// The official world: the one the release builds, hosts and ships to players. It stands alone, on the gallery's set,
+// The official world: the one the release builds, hosts and ships to players. It imports the gallery set's defaults
 // and composes the gallery package's modules the way any author's world does: it stands the building with every floor
 // the owner laid out (../gallery/building/root.puck's `galleryStand`) and its painting wing, and makes every
 // world-level choice itself:
@@ -15,9 +15,9 @@
 // one party, each with its own pane. Boot it with `--world worlds/official`.
 
 schema: "puck.world.definition.v1"
-basis: "../gallery/set"
 documentId: "official"
 
+import "../gallery/set" defaults
 import "../standard/noclip"
 import "../gallery/player"
 import "../gallery/day-alone"
@@ -32,6 +32,7 @@ import "../standard/benchmark"
 import "../standard/visitors"
 import "../gallery/building/layout"
 import "../gallery/building/root"
+import "../games/chess-types"
 import "../gallery/painting-room"
 import "../gallery/route"
 
@@ -50,51 +51,38 @@ host {
   authorityNamespace: "official"
 }
 
-galleryStand(frame: galleryFrame, floors: galleryFloorsAll, seats: officialSeats, players: officialPlayers, home: "../gallery/building/")
+galleryStand(
+  frame: galleryFrame,
+  floors: galleryFloorsAll,
+  seats: officialSeats,
+  players: officialPlayers,
+  home: "../gallery/building/"
+)
 
 // The seats boot on the forecourt facing the entrance.
 spawnPoints [galleryForecourtSpawn(galleryFrame)]
 
-// A body for each player at once, local or visiting, and the bodies the building stands on its own. A visitor takes the
-// highest free body; one whose connection drops keeps its body parked for a while, so a client that reconnects resumes
-// it.
+// A body for each player at once, local or visiting, and the bodies the building stands on its own. A visitor arrives in
+// a body right after the seats' (the standard's `visitorBodies`), so it holds one of the bodies the building's handheld
+// rentals and the hand torches serve (`playerBodies`); one whose connection drops keeps its body parked for a while, so a
+// client that reconnects resumes it.
 bodies {
   capacity: (officialPlayers + galleryStandBodies(galleryFloorsAll))
   localSeats: officialSeats
   networkPlayers: officialVisitors
+  arrivals {
+    bodies: visitorBodies(officialSeats, officialPlayers)
+  }
   reconnectGraceSeconds: 30
   seatSpawns [forecourt]
 }
 
+// Every player's hand torch.
+flashlight(bodies: playerBodies(officialPlayers))
+
 // Sessions observe the whole world at the replica tier. Visitors receive the standard visitor row with Control over
-// the toybox's decks, the shape displays' consoles and the game stations' tables.
+// the toybox's decks, the handheld rentals' screens, the shape displays' consoles and the game stations' tables.
 admission [
   sessionAdmissionRow(domain: "*")
-  visitorAdmissionRow(domain: "*", controls: galleryVisitorControls(galleryFloorsAll))
+  visitorAdmissionRow(domain: "*", controls: galleryVisitorControls(galleryFloorsAll, officialSeats, officialPlayers))
 ]
-
-// The board game room's chess vocabularies (../gallery/game-stations.puck's header), which the stations' rules fold.
-state {
-  enum PieceKind {
-    None
-    Pawn
-    Knight
-    Bishop
-    Rook
-    Queen
-    King
-  }
-
-  enum MoveKind {
-    Illegal
-    Quiet
-    Capture
-    EnPassant
-    Castle
-  }
-
-  enum TurnColor {
-    White
-    Black
-  }
-}

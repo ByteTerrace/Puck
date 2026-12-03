@@ -14,15 +14,19 @@ namespace Puck.World;
 /// bare identifier — a letter or underscore, then letters, digits, and underscores — so it heads the generated name
 /// <c>alias$name</c> each of the fragment's declarations composes as, and a source reads it as <c>alias.name</c>
 /// (<see cref="TryValidateAlias"/>).</param>
+/// <param name="Defaults">Whether ordinary imports refine this fragment as a lower layer.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WorldImport(
     [property: DocumentText("a path or document locator")] string Document,
-    [property: DocumentText("a module alias")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? As = null
+    [property: DocumentText("a module alias")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? As = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Defaults = false
 ) {
     /// <summary>The JSON member naming the fragment document.</summary>
     public const string DocumentMemberName = "document";
     /// <summary>The JSON member naming the alias.</summary>
     public const string AsMemberName = "as";
+    /// <summary>The JSON member marking the import as a lower layer.</summary>
+    public const string DefaultsMemberName = "defaults";
 
     /// <summary>Validates an alias: non-empty, a letter or underscore first, then letters, digits, and underscores
     /// only — the intersection of what a <see cref="CellName"/> admits, what <see cref="ExpressionSpelling"/> lexes

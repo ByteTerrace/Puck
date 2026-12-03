@@ -131,8 +131,8 @@ test "a lock takes the target dead ahead" {
     ticks 10
   }
   expect {
-    lockOn["0"] == 1
-    lockTarget["0"] == 3
+    count(lockOn, c -> c == 1) == 1
+    count(lockTarget, c -> c == 3) == 1
   }
 }
 
@@ -146,7 +146,7 @@ test "cycling steps to the right and wraps to the left" {
     ticks 10
   }
   expect {
-    lockTarget["0"] == 2
+    count(lockTarget, c -> c == 2) == 1
   }
 }
 
@@ -161,7 +161,7 @@ test "a second cycle wraps to the leftmost target" {
     ticks 10
   }
   expect {
-    lockTarget["0"] == 4
+    count(lockTarget, c -> c == 4) == 1
   }
 }
 
@@ -175,7 +175,7 @@ test "a locked body strafes and keeps facing its target" {
     ticks 40
   }
   expect {
-    lockTarget["0"] == 3
+    count(lockTarget, c -> c == 3) == 1
     bodyPosition(body, 0, x) > 0.5
     facesTarget(3) > 0.98
   }
@@ -191,8 +191,8 @@ test "a second press releases the lock" {
     ticks 10
   }
   expect {
-    lockOn["0"] == 0
-    lockTarget["0"] == -1
+    count(lockOn, c -> c == 1) == 0
+    count(lockTarget, c -> c >= 0) == 0
     bodyState(body, 0, faceAt) == 0
   }
 }

@@ -630,6 +630,7 @@ public static partial class PuckPrinter {
                             m_builder.Append(value: " { ").AppendJoin(separator: ", ", values: import.Names).Append(value: " }");
                         }
                         if (import.Alias is not null) { m_builder.Append(value: " as ").Append(value: import.Alias); }
+                        if (import.Defaults) { m_builder.Append(value: " defaults"); }
 
                         break;
                     }

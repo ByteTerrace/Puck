@@ -64,7 +64,7 @@ A document's `schema:` field selects its vocabulary, never the filename.
   `template name(p, q = d) { }` a parametric block (admitting `enum` and
   `export` inside its body); `rule template name(p) { }` a block of rule-body
   statements (locals, `when`, `if`, effects) a rule body calls and splices
-  (`worlds/standard/contexts/tabletop.puck`'s `seatPress`); `import "name" [{ a, b }] [as alias]`,
+  (`worlds/standard/contexts/tabletop.puck`'s `seatPress`); `import "name" [{ a, b }] [as alias] [defaults]`,
   `export` (at top level of a library to declare its non-transitive public surface,
   or with a facet / `exports { … }` on a document, whose repeated blocks merge facet lists), and
   `use m as a(args)` compose modules. An aliased library's template or rule
@@ -72,6 +72,11 @@ A document's `schema:` field selects its vocabulary, never the filename.
   as its function is in an expression. An import's export surface is explicit,
   never transitive across nested imports. `table` and `pile` admit
   `capacity(auto)` to lower to their authored entries' count.
+- A document import marked `defaults` supplies the layer ordinary imports
+  refine. Peer imports still refuse disagreements unless the importing document
+  writes the disputed value. A document's basis and imports supply the enums
+  available to declarations and rules in its body. See
+  [composing document imports](../../../docs/reference/dsl.md#composing-document-imports).
 - **A template body's block, rule or row-declaration name is a parameter
   reference only when bare.** `shape Box base { }` takes the value bound to `base`;
   `shape Box "base" { }` is the literal name, whatever the template's parameters
@@ -414,9 +419,9 @@ source that authors it, an import's row in the import and a value read from a
 by name, and simulation `state` stays as authored.
 
 After editing a world, `puck compile <file> --validate` checks it without
-booting. Any agent runs it on a gallery root, a lab or a world based on them,
-never on `worlds/debug/debug.puck` or a world with `basis: "debug"`. A run that
-boots the World is the lead's
+booting. Any agent runs it on the fresh debug world (`worlds/debug/debug.puck`),
+a gallery root, the official world, a lab or a world based on them, never on
+`experimental/debug-world/`. A run that boots the World is the lead's
 ([puck-world](../puck-world/SKILL.md#the-live-world-and-where-proof-runs)).
 Verify a cartridge in a world through `rom-forge`.
 

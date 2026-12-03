@@ -284,8 +284,8 @@ record pools hold what a character keeps: the menu's notes, tags and links, its 
 `quests.puck` is a library a world imports to give quests: `questStart`, `questAdvance` and `questSetAsideNow` splice
 into a rule over the players, and `questChain` declares a chain of parts, each open to a character who finished the one
 before it, and the share that offers the chain to a group's members, each joining at the farthest part it qualifies
-for, with the sharer's `questShares` recording who accepted, completed or did not qualify. The debug world's lantern trail is
-the worked chain ([`../debug/lantern-trail.puck`](../debug/lantern-trail.puck)). `questWaypoints` makes a quest whose
+for, with the sharer's `questShares` recording who accepted, completed or did not qualify. The prior-art debug world's lantern trail is
+the worked chain ([`experimental/debug-world/lantern-trail.puck`](../../experimental/debug-world/lantern-trail.puck)). `questWaypoints` makes a quest whose
 steps are places, each reached by coming near it, and `companionQuest(owner, questId)` has that owner's companion guide
 its owner toward the step it has reached, below a lock, a ping or a hand-written guide; the companion lab's flight is one
 ([`../debug/labs/companion-guides.puck`](../debug/labs/companion-guides.puck)).
@@ -328,15 +328,15 @@ wheel's row (`playWheel(rings)`). The bar's icon row is keyed by action id
 standard action wears its icon. The standard's rings, pages and slots name only
 what the standard provides. What the debug world set adds to them (Respawn to
 its stage, the Suit sector, its avatar's inspection layouts and jetpack
-isolation) lives in [`../debug/set-controls.puck`](../gallery/set-controls.puck),
-which the debug world, the garden, the night field and the moon import in the
-standard's place; the debug world's own console commands live in
-[`../debug/controls.puck`](../debug/controls.puck), which refines those.
+isolation) lives in [`../gallery/set-controls.puck`](../gallery/set-controls.puck),
+which the gallery worlds and fresh debug world import in the
+standard's place; the prior-art debug world's own console commands live in
+[`experimental/debug-world/controls.puck`](../../experimental/debug-world/controls.puck).
 
 `free-camera.puck` is a library whose `freeCamera(...)` template authors Free Cam (a seat leaves its body and flies a camera):
 a seat mode with explicit inhabited placement ids and a named first-person camera program, plus the flying kit and the toggle. The importing world owns the population, so it adds `freeCameraBodies` to its
-`bodies.capacity` and expands the template in a fragment imported ahead of its other inhabitants
-([`../debug/free-camera.puck`](../debug/free-camera.puck)); a world that does not expand it has no Free Cam.
+`bodies.capacity` and expands the template ahead of its other inhabitants
+([`../debug/debug.puck`](../debug/debug.puck), and prior art in [`experimental/debug-world/free-camera.puck`](../../experimental/debug-world/free-camera.puck)); a world that does not expand it has no Free Cam.
 
 `physics.puck` authors `collision.bodyContacts`' soft-contact frequency, damping
 ratio and maximum push-out speed. The standard chooses 30 Hz, 10 and 3 m/s;
@@ -504,15 +504,15 @@ judge every typed character at the time it was typed, step the lanes, turn the w
 a world's panel, keyboard lamps, looks and score read (the run, each lane's word and progress, the characters to
 light, the name of the text effect each word is drawn with). The words are tiers of strings the importing world
 passes, turned into the letters the rules compare by `scalars`. `typingFamily(...)` is the input family a world lists
-in its `inputModes` so typed text is accepted only while the seat sits. The debug world's
-[`press.puck`](../debug/press.puck) expands it as a typesetter's bench.
+in its `inputModes` so typed text is accepted only while the seat sits. The prior-art debug world's
+[`press.puck`](../../experimental/debug-world/press.puck) expanded it as a typesetter's bench.
 
 `terrain.puck` and `foliage.puck` are optional libraries. Foliage supplies
 `broadleafTree`, `mossyRock`, `grassTuft`, `sceneryPatch`, `sceneryScatter` and
 `windMeadowTile`; import it with `import "../standard/foliage"` and expand its
 templates inside `prototypes` or `placements`. `sceneryScatter` translates a
 table of positions, scales and yaws by an origin, with optional solid contact.
-The [debug meadow](../debug/meadow.md) is the worked placement and wind example.
+The [prior-art debug meadow](../../experimental/debug-world/meadow.md) is the worked placement and wind example.
 
 `hydrology.puck` is a library: `hydrology(...)` authors a conserved water cycle on a flow lattice (a melt clock, a
 glacier's meltwater, a lake at its sill, falls, a river and an aquifer that levels against it) and its gauges, and
@@ -520,7 +520,7 @@ glacier's meltwater, a lake at its sill, falls, a river and an aquifer that leve
 `stoneBridge`). The river is a `waterViews` field body in a cut channel and the falls are geometry, each with shading that flows: the standard's `streamFlowLayer`,
 `fallsFlowLayer` and `lakeFlowLayer` are palette `flow` layers, and `foliage.puck`'s `meadowWind` runs the same layer in
 world space over the meadow's grass. `kits.puck`'s `swimHold` is the hold a kit leads its list with to swim where a world has a medium. The
-debug world's [water](../debug/debug.md#water) is the worked example.
+prior-art debug world's [water](../../experimental/debug-world/debug.md#water) is the worked example.
 
 `camera.puck` is a library. `cameraFeel()` authors the shared input feel (pointer, stick and gyro), the `camera-boom`
 response, the zoom bounds/step in `views.seatControl.boom` and the `views.builtinTransition` envelope (seconds and render-scale dip) of the built-in seat ladder; `chaseCamera(rig, ...)` authors a seated body's whole

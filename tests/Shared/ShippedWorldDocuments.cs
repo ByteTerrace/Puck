@@ -172,7 +172,7 @@ internal static class ShippedWorldDocuments {
     // `visited` keeps a reference cycle from looping: a document already on the walk adds nothing the walk has not
     // already asked, since a derived document's composition carries its basis chain's references.
     private static bool Reaches(bool followReferences, string path, HashSet<string> held, Dictionary<string, WorldDirectoryClaims> indices, HashSet<string> visited) {
-        if (visited.Contains(item: path)) {
+        if ((held.Count == 0) || visited.Contains(item: path)) {
             return false;
         }
 

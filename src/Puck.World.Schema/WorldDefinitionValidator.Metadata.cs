@@ -1442,8 +1442,8 @@ public static partial class WorldDefinitionValidator {
             }
         }
     }
-    private static void ValidateArrivals(WorldArrivals? arrivals, HashSet<string> spawnPointIds, List<string> errors) {
-        if (arrivals is null) {
+    private static void ValidateArrivals(WorldBodiesDefaults population, HashSet<string> spawnPointIds, List<string> errors) {
+        if (population.Arrivals is not { } arrivals) {
             return;
         }
         if (!Enum.IsDefined(value: arrivals.Fallback)) {
@@ -1461,6 +1461,24 @@ public static partial class WorldDefinitionValidator {
                 errors.Add(item: $"bodies.arrivals.spread.radius {radius} must be a finite distance of zero or more.");
             } else if (FixedArrivalSpread.Compile(spread: spread).Points > FixedArrivalSpread.MaximumPoints) {
                 errors.Add(item: $"bodies.arrivals.spread holds more than {FixedArrivalSpread.MaximumPoints} points to search: at a spacing of {spread.Spacing} m its radius may reach at most about {(42f * spread.Spacing):0.##} m, or the spacing is too fine for fixed point.");
+            }
+        }
+        // An arrival's body is a peer body (never a local seat's, never past the capacity), named once, and the list holds
+        // one for every visitor the networkPlayers cap admits, so the cap, not the list, is what turns a visitor away.
+        if (arrivals.Bodies is { } bodies) {
+            var named = new HashSet<int>(capacity: bodies.Count);
+
+            for (var index = 0; (index < bodies.Count); index++) {
+                var body = bodies[index];
+
+                if ((body < population.LocalSeats) || (body >= population.Capacity)) {
+                    errors.Add(item: $"bodies.arrivals.bodies[{index}] {body} is outside {population.LocalSeats}..{(population.Capacity - 1)}: an arrival's body is a peer body past the local seats, within the capacity.");
+                } else if (!named.Add(item: body)) {
+                    errors.Add(item: $"bodies.arrivals.bodies[{index}] names body {body} again.");
+                }
+            }
+            if (bodies.Count < population.NetworkPlayers) {
+                errors.Add(item: $"bodies.arrivals.bodies names {bodies.Count} bodies, fewer than the {population.NetworkPlayers} visitors bodies.networkPlayers admits.");
             }
         }
         if (arrivals.Spawns is not { } spawns) {

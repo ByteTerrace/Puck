@@ -88,6 +88,8 @@ placements {
 
 companionDesign(population: companionLabCapacity, interests: companionLabInterests)
 companionGadgets()
+// The hand torch's looks the companions carry; the seats carry none, since the companion is the subject.
+flashlight()
 cameraOperatorResponse()
 
 // Seat 1's companion leads 5 m ahead of her, so the flight's chase camera behind it keeps clear of her.
