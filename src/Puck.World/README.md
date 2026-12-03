@@ -1033,8 +1033,11 @@ Facts a script needs:
   residencies still baking. A World that renders prints the same facts on its
   own (`WorldReadinessAnnouncer`): `[engine: ready at tick T]` once, when the
   engine first reads ready, and `[bakes: settled at tick T]` at the boot's
-  settle and again at every later settle, by the predicate `world.wait bakes`
-  waits on; only a wait's answer carries `world.wait released`. `world.wait captures
+  settle and again at every later settle that follows bake work (a group begun
+  to bake or load, a tier's replacement included), by the predicate `world.wait bakes` waits on. Detail moving
+  between tiers the library already holds can flip that predicate without
+  baking anything, and prints no line. Only a wait's answer carries
+  `world.wait released`. `world.wait captures
   <seconds>` holds until every capture `world.screenshot` armed on the render
   graph's root has written its file or been refused, and reports
   `[captures: settled at tick T]` on standard error. A script that takes one

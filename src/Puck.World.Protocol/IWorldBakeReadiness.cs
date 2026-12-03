@@ -12,6 +12,12 @@ public interface IWorldBakeReadiness {
     /// <summary>Gets how many frames the world's presentation has captured, the mark a wait arms from.</summary>
     long Frames { get; }
 
+    /// <summary>Gets how many groups the process has begun to bake or load, every residency's together, a program's
+    /// arrivals and a tier's replacements alike. A settle with the count unchanged since the last one followed no bake
+    /// work: the predicate flipped on detail moving between tiers the library already held, or another input, and the
+    /// World's own settled line is not printed for it.</summary>
+    long Work { get; }
+
     /// <summary>Returns whether the bakes are settled for the content as it stood at <paramref name="mark"/>: the world's
     /// presentation has captured since the frames its bake measures every group's demand over, holds the program the
     /// latest one's content called for (no rebuild in flight), has baked it, and has left its meshes' detail alone for
