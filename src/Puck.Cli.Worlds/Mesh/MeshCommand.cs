@@ -155,6 +155,11 @@ public static class MeshCommand {
             eye = new Vector3(x: x, y: y, z: z);
         }
 
+        // A run that names no group or prototype reads every group, so it is admitted as an offline bake before it loads the
+        // document, whose compiled form alone holds over a gigabyte. A filtered run's size is known only from the plan, so it
+        // is admitted below.
+        using var whole = (((request.Group is null) && (request.Prototypes.Count == 0)) ? WorldAdmission.HoldHeavy(kind: HostStartKind.OfflineBake, verb: Verb, waitSeconds: request.Wait) : HeavyLease.Unheld);
+
         if (!CliWorldDocuments.TryLoad(definition: out var definition, fullPath: out var fullPath, path: request.World, verb: Verb)) {
             return CliExit.Refused;
         }
@@ -166,9 +171,6 @@ public static class MeshCommand {
 
         if (!request.Cpu && !TryIdentity(build: request.Build, buildDirectory: buildDirectory, extension: extension, identity: out identity, named: request.Identity, verb: Verb)) { return 2; }
 
-        // A run that names no group or prototype reads every group, so it is admitted as an offline bake before the world is
-        // composed, which already holds gigabytes. A filtered run's size is known only from the plan, so it is admitted below.
-        using var whole = (((request.Group is null) && (request.Prototypes.Count == 0)) ? WorldAdmission.HoldHeavy(kind: HostStartKind.OfflineBake, verb: Verb, waitSeconds: request.Wait) : HeavyLease.Unheld);
         var scene = RestScene.Compose(definition: definition, sourcePath: fullPath);
         var farDistance = WorldRenderFarDistance.Resolve(defaults: definition.Render);
         var tier = TierPlan(eye: eye, scene: scene, tier: request.Tier, viewHeight: request.ViewHeight);

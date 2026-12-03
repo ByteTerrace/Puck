@@ -56,6 +56,10 @@ public static class MeshSceneCommand {
             return 2;
         }
 
+        // The scene reads every group, so it is admitted as an offline bake before it loads the document, whose compiled form
+        // alone holds over a gigabyte.
+        using var heavy = WorldAdmission.HoldHeavy(kind: HostStartKind.OfflineBake, verb: Verb, waitSeconds: wait);
+
         if (!CliWorldDocuments.TryLoad(definition: out var definition, fullPath: out var fullPath, path: world, verb: Verb)) {
             return CliExit.Refused;
         }
@@ -65,9 +69,6 @@ public static class MeshSceneCommand {
         if (!MeshCommand.TryIdentity(build: build, buildDirectory: buildDirectory, extension: extension, identity: out var identity, named: identityText, verb: Verb)) { return 2; }
 
         var meshes = CliWorldDocuments.MeshStore(cacheRoot: cacheRoot);
-        // The scene reads every group, so it is admitted as an offline bake before the world is composed, which already holds
-        // gigabytes.
-        using var heavy = WorldAdmission.HoldHeavy(kind: HostStartKind.OfflineBake, verb: Verb, waitSeconds: wait);
         var scene = RestScene.Compose(definition: definition, sourcePath: fullPath);
         var groups = scene.Plan(farDistance: WorldRenderFarDistance.Resolve(defaults: definition.Render));
         var store = new SdfMeshStore(directory: meshes);
