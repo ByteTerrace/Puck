@@ -18,8 +18,6 @@ namespace Puck.World;
 public sealed partial class WorldScreenBinder : IWorldBakeReadiness {
     /// <inheritdoc/>
     public long Frames => (Presenter?.Composed.Frames ?? 0L);
-    /// <inheritdoc/>
-    public long Work => SdfMeshPathBake.Begun;
 
     // Whether the world's own residency owes a reading nothing: it stands parked (SdfWorldResidency.StandsParked: no render
     // or sight has wanted it since it gave its tables back) and the last Dress presented no seat in this world

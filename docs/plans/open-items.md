@@ -281,8 +281,8 @@ the full text):
   world's residency, which no seat read but which kept baking and holding
   memory until the host residency parked like any other (`steam/host-residency`).
   The self-admit work is merged; the
-  workarounds it left (the bake's guessed admission price, the suppressed
-  repeat of "bakes: settled", filtered mesh runs composing before admission,
+  workarounds it left (the bake's guessed admission price, filtered mesh runs
+  composing before admission,
   a tier rebake never admitted, and a `lease quiet` that cannot hold an
   MCP-started World) are proper-fix work.
 
