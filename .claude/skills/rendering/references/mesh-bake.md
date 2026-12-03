@@ -340,9 +340,10 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
   the surface kernel's one `mapCore` call site, at most
   `SdfEdgeRoot.MostProbes` times five walks (a probe whose walk keeps no
   derivatives takes the four taps too). Each answer's flags word carries the
-  row's walks above its flag bits (`SdfEdgeRoot.WalkUnit`), so both readers
+  row's walks above its flag bits, in units of the machine's `WalkUnit` count
+  (`SDF_EDGE_ROOT_WALK_UNIT`), so both readers
   count the search's field work. A surface workgroup searches
-  `SdfEdgeRoot.GroupRows` rows: each thread starts on its own and takes the
+  the machine's `GroupRows` count of rows (`SDF_EDGE_ROOT_GROUP_ROWS`): each thread starts on its own and takes the
   workgroup's next as its search settles, so a long row (a tapped probe's five
   walks, a bisection to an end) holds one thread rather than its wave, which
   otherwise ran until its slowest row was done (counted on law shapes: the
