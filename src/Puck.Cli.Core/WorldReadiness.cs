@@ -7,7 +7,8 @@ namespace Puck.Cli;
 /// reads it. The launch that started a World watches its output (<see cref="Observe"/>) and marks it ready on the World's
 /// own readiness: a headless World once it serves its console (its first answer on standard output, or its operator
 /// attachment), a World that opens a device once its renderer is ready or its bakes settle (<c>[engine: ready at tick</c>,
-/// <c>[bakes: settled at tick</c>). From then on the host admission counts the World's actual usage instead of reserving
+/// <c>[bakes: settled at tick</c>, lines the World prints on its own as each becomes true and again in answer to
+/// <c>world.wait</c>). From then on the host admission counts the World's actual usage instead of reserving
 /// the growth to its expected peak; each bake it begins after that reserves its own share of a cold bake from its start line
 /// to its done line (<see cref="BakeReservations"/>). A mark is a file under the shared lease directory named by the World's
 /// process id and start time, so a recycled process id never reads as ready, and a reader removes the marks of Worlds that

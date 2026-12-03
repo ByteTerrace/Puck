@@ -700,7 +700,8 @@ public static class WorldPlayerCommand {
 
                     _ = process.RunScript(lines: [string.Create(provider: CultureInfo.InvariantCulture, handler: $"world.wait bakes {bakeSeconds}")], timeout: TimeSpan.FromSeconds(seconds: (bakeSeconds + 60)));
 
-                    var answer = process.WaitFor(accept: static row => row.Text.StartsWith(comparisonType: StringComparison.Ordinal, value: "[bakes:"), from: mark, timeout: TimeSpan.FromSeconds(seconds: 60));
+                    // The World also prints its settles on its own; only the wait's answer carries the release mark.
+                    var answer = process.WaitFor(accept: static row => (row.Text.StartsWith(comparisonType: StringComparison.Ordinal, value: "[bakes:") && row.Text.Contains(value: Puck.World.WorldReadinessLines.ReleasedBy, comparisonType: StringComparison.Ordinal)), from: mark, timeout: TimeSpan.FromSeconds(seconds: 60));
 
                     if (answer is null) { throw new InvalidOperationException(message: $"{name}: world.wait bakes gave no answer at {place}; its logs are in {CliPaths.ToDisplay(fullPath: directory)}."); }
                     if (answer.Text.StartsWith(comparisonType: StringComparison.Ordinal, value: "[bakes: settled")) { return true; }

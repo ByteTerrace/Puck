@@ -181,7 +181,11 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
         }
         m_followed = (now, previous);
         Chain.Follow(advance: (m_follow ??= Followed));
+        m_readiness.Observe(bakes: bakes, engineReady: probe.IsReady, tick: feed.CompletedTick);
     }
+
+    // The World's own readiness lines, read over the same produced frames.
+    private readonly WorldReadinessAnnouncer m_readiness = new(error: Console.Error);
 
     // Advances a loop over the frame ObserveFrame is following.
     private void Followed(WorldIterationLoop loop, bool report) => Advance(bakes: m_bakes!, loop: loop, now: m_followed.Now, previous: m_followed.Previous, probe: m_probe!, report: report);
