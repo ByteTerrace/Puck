@@ -21,7 +21,11 @@ internal sealed partial class ShaderBuildFixture {
             assemblyName: ("ShaderBuildTaskLaw" + Guid.NewGuid().ToString(format: "N")),
             options: new CSharpCompilationOptions(outputKind: OutputKind.DynamicallyLinkedLibrary),
             references: references,
-            syntaxTrees: [CSharpSyntaxTree.ParseText(text: File.ReadAllText(path: RepositoryPaths.Resolve(relativePath: "build/PuckBuildTasks.cs")))]
+            // The same sources build/PuckBuildTasks.targets hands the inline compiler: the task and its source-tree stamp.
+            syntaxTrees: [
+                CSharpSyntaxTree.ParseText(text: File.ReadAllText(path: RepositoryPaths.Resolve(relativePath: "build/PuckBuildTasks.cs"))),
+                CSharpSyntaxTree.ParseText(text: File.ReadAllText(path: RepositoryPaths.Resolve(relativePath: "build/SourceTreeStamp.cs"))),
+            ]
         );
         using var output = new MemoryStream();
         var result = compilation.Emit(peStream: output);

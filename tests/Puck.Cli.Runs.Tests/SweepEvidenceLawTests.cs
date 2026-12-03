@@ -32,7 +32,8 @@ public sealed class SweepEvidenceLawTests {
     public void EveryShippedSignalAndRecheckFailsWithoutEvidence() {
         var plan = Plan();
 
-        Assert.Equal(SweepSignals.Parsers.Order(), plan.Signals.Select(selector: signal => signal.Parse).Distinct().Order());
+        // A route metric shares these parsers (gpu-transfers serves motion routes alone), so the plan uses a subset.
+        Assert.Subset(SweepSignals.Parsers.ToHashSet(), plan.Signals.Select(selector: signal => signal.Parse).ToHashSet());
         foreach (var signal in plan.Signals.Concat(second: plan.Signals.Where(predicate: signal => signal.Recheck))) {
             foreach (var answer in new SweepAnswer?[] {
                 null, new(Ok: true, Output: "", Refusals: []), new(Ok: true, Output: " \n", Refusals: []), new(Ok: false, Output: "refused", Refusals: ["refused"]),
