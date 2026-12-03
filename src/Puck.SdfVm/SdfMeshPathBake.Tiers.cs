@@ -74,14 +74,6 @@ public sealed partial class SdfMeshPathBake {
     /// <see cref="Pending"/> does not cover this: a bake with every group landed still owes the tiers its demand
     /// moved to. Read from any thread.</summary>
     public bool DetailSettled => (Volatile.Read(location: ref m_detailQuiet) >= SdfMeshTier.SettleFrames);
-    /// <summary>Gets how many groups this process has begun to bake or load, every residency's together: a program's
-    /// arrivals and a tier's replacement alike, though not a group that joined another bake's work or took a mesh the
-    /// library already held. A reader that saw the count unchanged across a stretch knows no bake work began in it,
-    /// though <see cref="DetailSettled"/> may have flipped: a tier the library held lands with no bake. Read from any
-    /// thread.</summary>
-    public static long Begun => Interlocked.Read(location: ref BegunGroups);
-
-    private static long BegunGroups;
 
     // The bytes the bake's meshes may fill, as its grant last answered (Retier); no budget for a bake no residency
     // observes. The bytes the finer tiers that budget held back would add, which the next decision asks the selector's
@@ -350,7 +342,9 @@ public sealed partial class SdfMeshPathBake {
         var bias = m_bias;
         var inFlight = 0;
         // The replacements baked and landing ahead of the draws: they add no bake work, so they do not count
-        // against the most in flight, and a wave the library holds starts whole and takes the draws together.
+        // against the most in flight, and a wave the library holds starts whole and takes the draws together. A
+        // replacement that took the library's mesh at its start (Group.Took) is not counted: it moves the detail
+        // between meshes already held, which no bake has to settle, and takes the draws with its wave.
         var landing = 0;
         var coarsening = 0;
         // The bytes the draws name once every finer replacement in flight has landed, which another must fit beside,
@@ -371,10 +365,10 @@ public sealed partial class SdfMeshPathBake {
                 continue;
             }
             if (group.FirstDetail) {
-                firstsInFlight++;
+                if (!group.Took) { firstsInFlight++; }
                 continue;
             }
-            if (group.Done) { landing++; } else { inFlight++; }
+            if (!group.Done) { inFlight++; } else if (!group.Took) { landing++; }
             if (group.RetierDeltaBytes > 0L) {
                 filled = filled.AddSaturating(right: group.RetierDeltaBytes);
             } else {
@@ -555,7 +549,10 @@ public sealed partial class SdfMeshPathBake {
         firsts.Sort(comparison: static (left, right) => ((left.Pixel.CompareTo(value: right.Pixel) is var order and not 0) ? order : left.Index.CompareTo(value: right.Index)));
         m_firstNext = 0;
         m_firstDetailsOwed = firstsOwed;
-        if (StartFirsts(frame: frame, inFlight: out var firstsStarted) > 0) { replaced = true; }
+        // A replacement keeps the detail unsettled only when it starts a bake or load; one that took the library's mesh at
+        // once moves the detail between meshes already held (Group.Took).
+        _ = StartFirsts(frame: frame, inFlight: out var firstsStarted);
+        replaced = (firstsStarted > 0);
         firstsInFlight += firstsStarted;
         firstsOwed = m_firstDetailsOwed;
 
@@ -565,9 +562,11 @@ public sealed partial class SdfMeshPathBake {
             var started = Retier(delta: 0L, frame: frame, index: index, old: m_groups[index], tier: tier);
 
             if (started == TierStart.None) { continue; }
-            if (started == TierStart.Baking) { inFlight++; }
+            if (started == TierStart.Baking) {
+                inFlight++;
+                replaced = true;
+            }
             m_tiersFollowed++;
-            replaced = true;
         }
         foreach (var (_, index, tier) in candidates) {
             var old = m_groups[index];
@@ -586,10 +585,12 @@ public sealed partial class SdfMeshPathBake {
             var started = Retier(delta: delta, frame: frame, index: index, old: old, tier: tier);
 
             if (started == TierStart.None) { continue; }
-            if (started == TierStart.Baking) { inFlight++; }
+            if (started == TierStart.Baking) {
+                inFlight++;
+                replaced = true;
+            }
             // One the library held has landed, and the next frame's draws name it.
             filled = filled.AddSaturating(right: delta);
-            replaced = true;
         }
         m_tiersHeldBack = heldBack;
         m_regionWantedBytes = wanted;
@@ -611,11 +612,13 @@ public sealed partial class SdfMeshPathBake {
                 var started = Retier(delta: -saving, frame: frame, index: index, old: m_groups[index], pressed: true, tier: tier);
 
                 if (started == TierStart.None) { continue; }
-                if (started == TierStart.Baking) { inFlight++; }
+                if (started == TierStart.Baking) {
+                    inFlight++;
+                    replaced = true;
+                }
                 // One the library held has landed, and its saving shows in the next frame's draws.
                 coarsening++;
                 expected -= saving;
-                replaced = true;
             }
             // Spare tiers hold the bias only while giving them all back could bring the draws under the budget. A backlog
             // that could not is more than spare detail explains: the demand itself is past the budget, and waiting for
@@ -640,9 +643,11 @@ public sealed partial class SdfMeshPathBake {
                 var started = Retier(delta: -saving, frame: frame, index: index, old: old, tier: tier);
 
                 if (started == TierStart.None) { continue; }
-                if (started == TierStart.Baking) { inFlight++; }
+                if (started == TierStart.Baking) {
+                    inFlight++;
+                    replaced = true;
+                }
                 coarsening++;
-                replaced = true;
             }
         }
         // The selector moves the one bias on every residency's report; this bake coarsens its demand by what it answers.
@@ -893,7 +898,8 @@ public sealed partial class SdfMeshPathBake {
     }
     // How a tier's replacement started (StartReplacement): none started, so the group is not asked that tier again until
     // its demand names another (Group.RetierRefused); the library's mesh landed at once; or it bakes or loads while the
-    // mesh it replaces keeps drawing. Only a replacement that started moves the detail, so only one keeps it unsettled.
+    // mesh it replaces keeps drawing. Only a replacement that bakes or loads keeps the detail unsettled: one the library
+    // held moves the detail between meshes already held and settles nothing (Group.Took).
     private enum TierStart : byte { None, Landed, Baking }
 
     // Plans a group again at another tier, as Plan would plan it at this frame, and starts it in the group's place: the
@@ -986,6 +992,7 @@ public sealed partial class SdfMeshPathBake {
             Draw(group: group, mesh: baked);
             group.Done = true;
             group.Stored = true;
+            group.Took = true;
             return TierStart.Landed;
         }
 

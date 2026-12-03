@@ -4163,6 +4163,9 @@ public sealed partial class SdfMeshPathBake {
         public SdfMeshBakeRequest? Deferred { get; set; }
         // Whether the mesh came from the library or its store rather than a bake of this group.
         public bool Stored { get; set; }
+        // Whether the group, a tier's replacement, took the library's mesh the moment it started (Retier), with no bake or
+        // load: it moves the detail between meshes already held, so no tier decision counts it as holding the detail.
+        public bool Took { get; set; }
         // Whether the group has reserved its final lattice and result peak. An admission, given or taken back, ends a park.
         public bool Admitted { get => m_admitted; set { m_admitted = value; m_parked = false; Settle(); } }
         // Whether the group's copy into the library waits parked or ran from a park (Park): its answers are behind it, so
