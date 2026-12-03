@@ -5,7 +5,13 @@
 // with the worn form's body offsets; an author seating a body without the module expands it directly:
 //
 //   import "../../standard/camera"
-//   chaseCamera(rig: "my-camera", pivotOffset: [0, 0.9, 0], fadeCloseTarget: [0, 1.5, 0], cutawayCloseTarget: [0, 1.35, 0], eyePoint: [0, 1.6, 0.2])
+//   chaseCamera(
+//     rig: "my-camera",
+//     pivotOffset: [0, 0.9, 0],
+//     fadeCloseTarget: [0, 1.5, 0],
+//     cutawayCloseTarget: [0, 1.35, 0],
+//     eyePoint: [0, 1.6, 0.2]
+//   )
 //
 // How the eye meets a room narrower than its boom is the `clearance` camera-program operation, and the feel is
 // authored here as two cases of the rig: `<rig>-fade` keeps the room and fades the body, `<rig>-cutaway` keeps the
@@ -40,9 +46,9 @@ function lookCamera(name, eye, target, fov, focusDistance = 6, width = 1280, hei
   rig {
     name: name
     operations [
-      anchor(opcode: "anchor", subject: worldPoint(point: eye))
-      lookAt(focusDistance: focusDistance, opcode: "lookAt", subject: worldPoint(point: target), worldAxes: false)
-      fieldOfView(fieldOfViewRadians: fov, opcode: "fov")
+      anchor(subject: worldPoint(point: eye))
+      lookAt(focusDistance: focusDistance, subject: worldPoint(point: target), worldAxes: false)
+      fieldOfView(fieldOfViewRadians: fov)
     ]
     version: "puck.camera.program.v1"
   }
@@ -80,6 +86,25 @@ function ridingCamera(name, rides, eyeOffset = [0, 0, 0], frames = null, aim = [
   }
 }
 
+// A HUD panel, for a `hud` section's `panels`, showing the camera `camera` in the window's top-right corner beside the
+// player's own view: a riding camera's shot of what it films, say. `id` is the panel's.
+function cameraFeedPanel(id, camera) = {
+  id: id
+  rect { x: 0.74, y: 0.04, width: 0.24, height: 0.24 }
+  layer: Over
+  style: Panel
+  elements [
+    {
+      id: "feed"
+      kind: Frame
+      rect { x: 0, y: 0, width: 1, height: 1 }
+      style: Primary
+      source: view(cameraName: camera)
+      radius: 6
+    }
+  ]
+}
+
 // A camera pod's creation, the look of a camera a thing carries (a body's shoulder pod, a companion's crown): a dark
 // rounded body with its lens on its forward (-Z) face, 10 cm across, 8 cm tall and 14 cm long at `size` 1. The
 // prototype is `name`; a world expands this once per size it carries.
@@ -102,7 +127,7 @@ template cameraPod(name = "camera-pod", size = 1) {
         shape Cylinder "lens" {
           material: 1
           position: ([0, 0, -0.075] * size)
-          rotation [-0.7071068, 0, 0, 0.7071068]
+          rotation: rotate([1, 0, 0], -90)
           scale: ([0.025, 0.01, 0.025] * size)
         }
       }
@@ -276,7 +301,7 @@ template chaseCamera(rig, pivotOffset = [0, 1, 0], fadeCloseTarget = [0, 1.74, 0
           dynamics {
             row: "camera-wall"
           }
-          cells: map(range(0, seats), seat => { key: $"{seat}", value: "0" })
+          cells: map(range(0, seats), seat => { key: $"{seat}", value: 0 })
         }
       }
     }

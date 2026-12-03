@@ -103,26 +103,22 @@ template typingPlay(music, bench, words, seat = 1, radius = 1.8, lanes = 3, step
         missUntil = 0
         near = 0
       }
-      row {
-        name: "typingLetters"
-        kind: Int
-        capacity: length(list) * typingSpan
-        cells: flatMap(
-          list,
-          (word, w) => map(scalars(word), (scalar, i) => { key: $"{w * typingSpan + i}", value: scalar })
-        )
+      table typingLetters capacity(length(list) * typingSpan) {
+        for (word, w) in list {
+          for (scalar, i) in scalars(word) {
+            [w * typingSpan + i] = scalar
+          }
+        }
       }
-      row {
-        name: "typingLength"
-        kind: Int
-        capacity: length(list)
-        cells: map(list, (word, w) => { key: $"{w}", value: length(scalars(word)) })
+      table typingLength capacity(auto) {
+        for (word, w) in list {
+          [w] = length(scalars(word))
+        }
       }
-      row {
-        name: "typingText"
-        kind: Text
-        capacity: length(list)
-        cells: map(list, (word, w) => { key: $"{w}", value: word })
+      table typingText capacity(auto) {
+        for (word, w) in list {
+          [w] = word
+        }
       }
       for name in ["typingWord", "typingTyped", "typingStep", "typingLive", "typingDue"] {
         table $"{name}" capacity(lanes) {
@@ -131,31 +127,24 @@ template typingPlay(music, bench, words, seat = 1, radius = 1.8, lanes = 3, step
           }
         }
       }
-      row {
-        name: "typingShown"
-        kind: Text
-        capacity: lanes
-        cells: map(laneKeys, lane => { key: $"{lane}", value: "" })
+      table typingShown capacity(lanes) {
+        for lane in laneKeys {
+          [lane] = ""
+        }
       }
-      row {
-        name: "typingStyle"
-        kind: Text
-        capacity: lanes
-        cells: map(laneKeys, lane => { key: $"{lane}", value: restEffect })
+      table typingStyle capacity(lanes) {
+        for lane in laneKeys {
+          [lane] = restEffect
+        }
       }
-      row {
-        name: "typingKeys"
-        kind: Int
-        capacity: lanes + 4
-        cells: concat(
-          [
-            { key: "next0", value: 0 }
-            { key: "next1", value: 0 }
-            { key: "next2", value: 0 }
-            { key: "last", value: 0 }
-          ],
-          map(laneKeys, lane => { key: $"first{lane}", value: 0 })
-        )
+      table typingKeys capacity(lanes + 4) {
+        next0 = 0
+        next1 = 0
+        next2 = 0
+        last = 0
+        for lane in laneKeys {
+          $"first{lane}" = 0
+        }
       }
       row {
         name: "typingDraw"
@@ -201,7 +190,7 @@ template typingPlay(music, bench, words, seat = 1, radius = 1.8, lanes = 3, step
 
   // One press of the context button sits a seat standing at the bench down, and the next stands it up.
   rule "typing-sit" {
-    forEach: $"$inputEvents:{seat}"
+    forEach: inputEvents(seat)
     maxFirings: 1
     local seated = typingSeat
     local dx = bodyPosition(body, bodyIndex, x) - bench[0]
@@ -287,7 +276,7 @@ template typingPlay(music, bench, words, seat = 1, radius = 1.8, lanes = 3, step
 
   // Each typed character, oldest first, so two in one step are each judged against what the one before left.
   rule "typing-key" {
-    forEach: $"$inputEvents:{seat}"
+    forEach: inputEvents(seat)
     maxFirings: keysPerStep
     local raw = inputValue(seat, typed, Text, each) ?? 0
     local key = ((raw >= 65) and (raw <= 90)) ? (raw + 32) : raw

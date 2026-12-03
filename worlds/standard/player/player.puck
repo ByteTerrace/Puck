@@ -165,19 +165,6 @@ template player(avatar, rig = "player-camera", wall = wallFraming(), focus = nul
     body: avatarRegisters(avatar)
   }
 
-  if length(avatar.suits) > 0 {
-    state {
-      body [
-        {
-          name: "suit"
-          kind: "Counter"
-          initial: avatar.worn
-          envelope { $type: "set", values: map(avatar.forms, f => f.value) }
-        }
-      ]
-    }
-  }
-
   // Forms naming one kit share it: one compiled kit, and a switch between them recompiles nothing.
   for form in avatar.forms {
     if form.name == first(avatar.forms, f => (f.kit == form.kit), form).name {
@@ -196,11 +183,23 @@ template player(avatar, rig = "player-camera", wall = wallFraming(), focus = nul
     }
   }
 
-  // Every body holds the register, born at the worn value, so the cases name only the others: a case naming the worn
-  // value would select every body, a chess piece included. A body whose register names no case keeps what it was
-  // given, the seat kit and look for a player in the suit they were born wearing. The selector is named `form`, so a
-  // world that reads more than the suit (the debug world's noclip and craft) refines it by that name.
+  // An avatar that owns suits: the register, the kit and look selection by it, and the press that cycles it.
   if length(avatar.suits) > 0 {
+    state {
+      body [
+        {
+          name: "suit"
+          kind: "Counter"
+          initial: avatar.worn
+          envelope { $type: "set", values: map(avatar.forms, f => f.value) }
+        }
+      ]
+    }
+
+    // Every body holds the register, born at the worn value, so the cases name only the others: a case naming the worn
+    // value would select every body, a chess piece included. A body whose register names no case keeps what it was
+    // given, the seat kit and look for a player in the suit they were born wearing. The selector is named `form`, so a
+    // world that reads more than the suit (the debug world's noclip and craft) refines it by that name.
     kits {
       assignment {
         rows []
@@ -230,11 +229,10 @@ template player(avatar, rig = "player-camera", wall = wallFraming(), focus = nul
         ]
       }
     }
-  }
 
-  // A press steps a standing player's body to its next form, back to its own body after the last suit; a press in the
-  // air fires only if it is still held when the body lands. One rule over every player's body, a seat's or a visitor's.
-  if length(avatar.suits) > 0 {
+    // A press steps a standing player's body to its next form, back to its own body after the last suit; a press in
+    // the air fires only if it is still held when the body lands. One rule over every player's body, a seat's or a
+    // visitor's.
     rule "suit-cycle" {
       when channel(each, suit) >= 1 and fact(each, Airborne) == 0
       mode: Edge

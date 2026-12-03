@@ -88,7 +88,8 @@ keys (`$"…" = v`, `[expr] = v`, its `KeyExpression`), and `let`/`for`/`if` pro
 settles a computed name.
 
 A schema-agnostic grammar shape (`Ast/StateDeclarationNodes.cs`, `Parsing/PuckParser.StateDeclarations.cs`): a name,
-an optional `: Enum` (the node's `Enum`; a cell-kind word there is PUCK107, since the kind is inferred), an optional
+an optional `: Enum` (the node's `Enum`; a cell-kind word there is PUCK107, since the kind is inferred, and a cell
+computed from data that may be whole, a caller's positions, is written `toFixed(...)` to keep its row Fixed), an optional
 bare-identifier reference (`pile`'s `of tokenRow`), zero or more
 `name(args)` modifier calls, and an optional `{ }` body of `key = value` cell entries (`table`/`grid`) or bare
 `token` entries (`pile`). The core parses the shape only; which kind names, modifier names, and locations are legal

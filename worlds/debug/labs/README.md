@@ -14,9 +14,10 @@ at present: the gallery is an isolated world while it tests composition, its
 level 3's twelve portals are mirrors, and a lab has no way back to the gallery.
 A lab is booted alone and references no other world, except where crossing
 between worlds is its subject: the avatar lab is two worlds with a door
-between them, and neither reaches the gallery or the debug world. The next architecture pass
-routes the gallery's portals to the labs through their panels, gives each lab
-its way back and gives the portal lab its library of labs.
+between them, and neither reaches the gallery or the debug world. The next
+architecture pass routes the gallery's portals to the labs through their
+panels, gives each lab its way back and gives the portal lab its library of
+labs.
 
 ## Booting a lab
 
@@ -49,8 +50,9 @@ A lab imports [lab-standard.puck](lab-standard.puck), one import that brings:
 - **Noclip**: the standard's
   ([noclip.puck](../../standard/noclip.puck)), the seat's `noclip` channel and
   a free-flight kit for any avatar, so `body.press noclip` switches collision
-  off and on. No key binds it, the lab layer included. A lab seating a suited avatar imports noclip ahead of its player,
-  as the stage does, so noclip's kit selector reads before the suits'.
+  off and on. No key binds it, the lab layer included. A lab seating a suited
+  avatar imports noclip ahead of its player, as the stage does, so noclip's kit
+  selector reads before the suits'.
 - **A sky mode** ([lab-time.puck](lab-time.puck)): `day`, `night` or `active`,
   booting in `day`. A lab's sky is never the debug world's 24-minute cycle by
   default. Day holds the sky clock at noon and night at midnight, so a look or a
@@ -58,9 +60,9 @@ A lab imports [lab-standard.puck](lab-standard.puck), one import that brings:
   run from where it stands.
 
 A new lab gets all three by importing `lab-standard` (and the library `lab-kit`
-for its floor, signs and `debug.go`), and a day cycle for the sky mode to hold: [still-noon.puck](../still-noon.puck)
-is the default, and a lab with a sky of its own (light, surface, tree, tunnel)
-imports that instead.
+for its floor, signs and `debug.go`), and a day cycle for the sky mode to hold:
+[still-noon.puck](../still-noon.puck) is the default, and a lab with a sky of
+its own (light, surface, tree, tunnel) imports that instead.
 
 The mode is one state cell, `labTime` (0 day, 1 night, 2 active). Set it with
 `lab.sky.day`, `lab.sky.night` or `lab.sky.active`, or
@@ -84,9 +86,11 @@ state {
 
 A look in a lab is judged only once the scene has settled
 ([the definition](../../../.claude/skills/verification/SKILL.md#readings-and-measurement));
-a capture taken earlier is marked partial and carries no verdict. Pin the time where the subject depends on it (each lab boots in its sky's day
-mode, `labTime` 0, and a `world.state` read of `day` confirms it) and read what the camera sees before
-naming anything in a frame (`world.view.camera`, `world.view.pick`).
+a capture taken earlier is marked partial and carries no verdict. Pin the time
+where the subject depends on it (each lab boots in its sky's day mode,
+`labTime` 0, and a `world.state` read of `day` confirms it) and read what the
+camera sees before naming anything in a frame (`world.view.camera`,
+`world.view.pick`).
 
 ## The labs
 
@@ -115,9 +119,10 @@ Places: `hero` (12 m before the faces), `climb-practice`, `climb-net`,
 `climb-wall` (3 m before each); `debug.go <place>` poses a body there, facing the
 face. The regions `place-climb-wall-top` and `place-climb-net-high` end the
 routes. Settled when the bake's done line has printed; the climb itself is judged
-in motion (a presented burst while she climbs), not in stills. On a face, run climbs faster and never takes or releases
-the hold, jump leaps up the face and ends back on it, and the context button (`interact`) lets go; the routes press it
-to drop.
+in motion (a presented burst while she climbs), not in stills. On a face, run
+climbs faster and never takes or releases the hold, jump leaps up the face and
+ends back on it, and the context button (`interact`) lets go; the routes press
+it to drop.
 
 The routes `climb-wall` and `climb-net` play the two climbs through seat 1's
 own controls (`world.benchmark run climb-wall`), and
@@ -331,6 +336,20 @@ The lead's readings, by chapter of `companion-run`:
   with the benchmark's frame statistics for the chapter. Headless, every chapter
   of `companion-run` arrives.
 
+### Menu
+
+[menu.puck](menu.puck): the Moth, her menu on its worn screen
+([menu.puck](../../standard/menu.puck),
+[worn-screen.puck](../../standard/worn-screen.puck)) and her companion wearing
+the active kind of her roster
+([companion-roster.puck](../../standard/companion-roster.puck)), on the stage
+under a clear day. Its header says how to work the menu: I, Escape or the pad's
+Menu button opens it, she raises her forearm standing and glances at it walking,
+and the arrows mark and call a companion or turn the pages.
+[menu-tests.puck](../menu-tests.puck) reads the menu's aims and the roster
+headless on this lab (`puck test worlds/debug/menu-tests.puck --jobs 1
+--reproduce`). Place: `menu`, a few steps from the stage's centre, facing it.
+
 ### Rules
 
 [rules.puck](rules.puck): the rule engine's features composed on the stage's
@@ -390,8 +409,9 @@ each row) and `surface-sight` (the sight line's head, facing east along it).
 [moth.puck](moth.puck): where the Moth's look, motion and camera are judged,
 on a grey floor under the held midday. Eight stations stand apart, each course
 running north (-Z, the way she faces) from its spawn point, and nothing here
-adds or re-authors an ability: the walk, run, jump, dash, mantle, climb and jetpack
-are her forms' own ([contract.puck](../avatars/moth/contract.puck), read by the standard player module).
+adds or re-authors an ability: the walk, run, jump, dash, mantle, climb and
+jetpack are her forms' own ([contract.puck](../avatars/moth/contract.puck),
+read by the standard player module).
 
 - `look-stage`: a closed grey room round the origin, lit only by its own lamps
   (a key, a fill, a rim light behind her on each side and a wash on the walls,
@@ -421,16 +441,18 @@ are her forms' own ([contract.puck](../avatars/moth/contract.puck), read by the 
 - `camera`: a 2 m wide corridor, a low ceiling at 2.4 m and pillars
   (`camera-pillar` stands her with a pillar close behind), for the chase
   camera's clearance, fade and cutaway (`camera.clearance Cutaway|Fade`);
-- `suits`: three pads, one for each form she owns (her body, the mech suit,
-  the scout suit), each with a board of what it grants, before two plain ledges
-  1.4 m and 2 m high that tell the forms' mantles apart; the suit press (T) or
-  `moth.suit` steps her to the next form where she stands.
+- `suits`: four pads, one for each form she owns (her body, the mech, scout
+  and bell suits), each with a board of what it grants, before two plain ledges
+  1.4 m and 2 m high that tell the forms' mantles apart; the suit press (the
+  pad's right trigger with West) or `moth.suit` steps her to the next form
+  where she stands.
 
 `moth.frame <station>` stands her at a station's spawn point and shows it from
 a fixed overview camera, the same every time; `debug.go` hands back the chase
-camera. The lab's air is clear (a fog density of 0.0002 a metre) so a mark reads
-at 40 m. A sign outside the stage's doorway says where each station lies. Settled when the bake is done; the look stage
-is judged in stills, everything else in motion.
+camera. The lab's air is a clear day's (the standard's `clearDayAir`), so a
+mark reads at 40 m. A sign outside the stage's doorway says where each station
+lies. Settled when the bake is done; the look stage is judged in stills,
+everything else in motion.
 
 ### Physics
 
@@ -490,7 +512,8 @@ Places: `hero` and `gallery` at the console, and a spawn point per exhibit.
 station playing chess, Klondike and FreeCell; its header says what it holds and
 why the Go and Reversi tables are not there yet. The station's two chairs each
 hold one occupant and pose the body that sits in them (`world.tabletop
-station-table` lists who holds which; [the engine's chair contract](../../../.claude/skills/puck-world/references/engagement.md#tabletops--the-context-button-sits-a-seat-at-a-board)),
+station-table` lists who holds which;
+[the engine's chair contract](../../../.claude/skills/puck-world/references/engagement.md#tabletops--the-context-button-sits-a-seat-at-a-board)),
 and its admission lets a remote player sit too: `puck benchmark serve --world
 worlds/debug/labs/board-games.puck --listen <ip:port> --bundle <dir> --seats 2`
 stages the pair.
@@ -576,6 +599,18 @@ reads the false wall's state; `world.state.cell.set sizeTunnel-gallery due
 <seconds>` holds it open until that time on the tunnel's clock
 (`sizeTunnel-gallery-clock`).
 
+### Tree
+
+[tree.puck](tree.puck): the gallery tree ([gallery/tree.puck](../gallery/tree.puck))
+and its walkway alone, with just enough of the building for every branch to
+land: the hall's floor about the trunk, a stretch of balcony at each landing,
+the magic barrier behind each level-1 landing and the doorway at each level-2
+and level-3 landing, under the debug world's day, on the debug set
+(`basis: "../set"`) with the Moth composed as its player.
+[tree-walk-tests.puck](../tree-walk-tests.puck) plays the walkway's route
+`tree-walk` through seat 1's own controls on this lab and reads where the walk
+got to and why it stopped, if it did. Place: `hero`, at the walkway's approach.
+
 ### Constraint solvers
 
 Three labs, each on the stage under a held midday, exercise one model of the
@@ -651,7 +686,7 @@ Places: `hero` / `chance` facing all three tables, plus `windows`, `spread` and
 
 ### Scatter
 
-[worlds/debug/labs/scatter.puck](scatter.puck) isolates ground-coupled
+[scatter.puck](scatter.puck) isolates ground-coupled
 procedural scatter, background streaming, shared shading/density masks, and
 solid hashed `jitter` colliders.
 

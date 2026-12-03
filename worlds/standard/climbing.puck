@@ -11,6 +11,7 @@
 // `climbAction` climbs what is holdable) and leaves the frame, the holds and the pad without it. The face's plates are
 // drawn only (`detail: true`), so a climber's contact is the face's flat backing and the climb's hold probe reads one
 // plane however the plates and holds stand out of it; the hands and feet a rig plants on the drawn surface find them.
+
 import "paths"
 
 // A face's and its frame's materials, in slot order from `base`: four panel tones the plates take in turn, the seam
@@ -49,8 +50,8 @@ function climbFacetNudge(k, last, n, wobble, ratio, salt) = (((k > 0) and (k < l
   ((2 * weylShare(n, ratio, salt)) - 1)) : 0)
 function climbFacetNode(width, height, columns, rows, wobble, salt, i, j) = (let n = ((j * (columns + 1)) + i + 1) in
 [
-  (((width / columns) * (i + climbFacetNudge(i, columns, n, wobble, 0.7548776662, salt))) - (width / 2)),
-  ((height / rows) * (j + climbFacetNudge(j, rows, n, wobble, 0.569840291, salt)))
+  (((width / columns) * (i + climbFacetNudge(i, columns, n, wobble, weylRatios.plastic, salt))) - (width / 2)),
+  ((height / rows) * (j + climbFacetNudge(j, rows, n, wobble, weylRatios.plasticSquared, salt)))
 ])
 // Cell (i, j)'s plate: its four corners clockwise in the face's own axes (x, y), from the corner at least x and most y,
 // pulled toward their middle so a seam `seam` wide shows between neighbours. `centre` is the middle, `half` the plate's
@@ -77,8 +78,7 @@ function climbFacet(width, height, columns, rows, wobble, seam, salt, i, j) = (l
 }))))
 // A plate's tone: neighbours along a row step one tone and rows step two plus a shift per row of zero or one, so no two
 // plates sharing an edge ever wear the same tone.
-function climbFacetTone(i, j, salt) = ((i + (2 * j) + floor((2 * weylShare((j + 1), 0.6180339887, salt)))) %
-  climbPanelSlots)
+function climbFacetTone(i, j, salt) = ((i + (2 * j) + floor((2 * weylShare((j + 1), salt: salt)))) % climbPanelSlots)
 
 // A climbing face, facing -Z, `width` across and `height` tall from its foot at y 0: a flat backing `thickness` deep
 // behind the plane z 0, in the seam colour, and over it a plate in each cell of a `columns` by `rows` grid of canyon
@@ -96,14 +96,14 @@ template climbingFace(base, width, height, columns = 3, rows = 10, wobble = 0.22
     for i in range(0, columns) {
       let n = ((j * columns) + i + 1)
       let facet = climbFacet(width, height, columns, rows, wobble, seam, salt, i, j)
-      let proud = (relief[0] + ((relief[1] - relief[0]) * weylShare(n, 0.4142135624, salt)))
+      let proud = (relief[0] + ((relief[1] - relief[0]) * weylShare(n, weylRatios.silver, salt)))
       shape Prism $"face-plate-{i}-{j}" {
         detail: true
         material: (base + climbFacetTone(i, j, salt))
         position [facet.centre[0], facet.centre[1], ((embed - proud) / 2)]
         rotation: compose(
-          rotate([1, 0, 0], (tilt * ((2 * weylShare(n, 0.7548776662, (salt + 0.31))) - 1))),
-          rotate([0, 1, 0], (tilt * ((2 * weylShare(n, 0.5698402910, (salt + 0.57))) - 1)))
+          rotate([1, 0, 0], (tilt * ((2 * weylShare(n, weylRatios.plastic, (salt + 0.31))) - 1))),
+          rotate([0, 1, 0], (tilt * ((2 * weylShare(n, weylRatios.plasticSquared, (salt + 0.57))) - 1)))
         )
         scale [facet.half[0], facet.half[1], ((embed + proud) / 2)]
         profile {

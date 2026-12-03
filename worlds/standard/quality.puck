@@ -1,17 +1,19 @@
 // The standard's graphics presets: `world.quality low|medium|high` applies one, each writing its shadow tier and slot
 // policy, its distant shadow map, its ambient-occlusion switch, its temporal-reconstruction switch, its
-// dynamic-resolution switch (off in every preset), its scalar render ceiling, its render-scale floor and its sky tier (`world.sky-quality`) into the live render
-// levers. The independently counted sky field stays Full at every tier; Half remains an authored option. The irradiance
-// volume is Medium at Low and Medium and High at High: its probes occlude the traced lights, the reflected sky and, in a
-// view with no cascade, the sun, so no tier goes without it. Every tier lets the volume's background rays take the ray
-// hardware where the device has it (`world.rays`): the software walk answers the same hits, so the row changes cost, not
-// looks, and a device without ray queries ignores it.
+// dynamic-resolution switch (off in every preset), its scalar render ceiling, its render-scale floor and its sky tier
+// (`world.sky-quality`) into the live render levers. The independently counted sky field stays Full at every tier;
+// Half remains an authored option. The irradiance volume is Medium at Low and Medium and High at High: its probes
+// occlude the traced lights, the reflected sky and, in a view with no cascade, the sun, so no tier goes without it.
+// Every tier lets the volume's background rays take the ray hardware where the device has it (`world.rays`): the
+// software walk answers the same hits, so the row changes cost, not looks, and a device without ray queries ignores it.
+//
 // A world boots on its own render levers until its device opens; a device a profile below matches then runs that
 // profile's table from its first frames, and a lever command after it overrides it. Until initial development is done
 // every device runs the `high` look, the fullest render, along the path its own table chooses, and no machine drops to a
 // lower tier to meet its frame-rate bar; `low` and `medium` are what they are only until the tiers below the highest are
 // worked out on the machines that need them. `standard.puck` imports this table, so every world importing the standard
 // answers each tier, and a world without the standard imports it by name.
+
 // Fraction of the display occupied by a nested image and the refresh it needs at that size.
 let nestedCadence = [
   { share: 0.0028, hertz: 0 }
@@ -21,208 +23,24 @@ let nestedCadence = [
   { share: 0.084, hertz: 30 }
 ]
 
-render {
-  // While an author waits on an edit or a reload, its bakes may take up to half of what the frame leaves idle of its
-  // period, ahead of each frame until they land, so the changed form shows sooner without a frame running past its
-  // period; play and a boot's arrival keep the ordinary shares.
-  awaitedWorkShare: 0.5
-  ambientObscurance {
-    radius: 0.75
-    strength: 2.5
-    distanceShare: 0.25
-  }
-  // The irradiance volume's budget: each presented frame relights at most `relightPerFrame` probes from their cached hits
-  // (a light or sky change) and traces at most `tracePerFrame` probes' hits (a scene change or a window move), and a
-  // relight cycle whose oldest lighting is older than `age` seconds prints `[sdf.mesh-gi] behind`. The grant is a count a
-  // frame, never a rate of wall time, so a frame that runs long owes no more probe work than a short one: a device that
-  // holds fewer frames a second does less lighting work a second, which is the direction that lets it catch up. This is
-  // the world's own budget, what a tier or device row that authors none runs; each quality table below carries its own
-  // `indirectBudget`, which replaces it, because what a frame may spend on lighting is the device's cost. The GPU time the
-  // work costs comes from the one background share, which follows what the frame leaves free, so a higher count lowers
-  // the lighting's age only while the frame has time to spare. The standard's day turns the sun a quarter of a degree a
-  // second, so an eight-second age lags it two degrees; a world with a faster day or more probes in view raises
-  // `relightPerFrame` and reads the lighting's age move in `world.budget`.
-  // An opening (a window or portal onto another place) lights the room through the volume, softly, from its picture's
-  // mean; a live view moves that mean every frame, so the probes follow it only across `openings` steps of a quarter of
-  // its power-of-two range, which lets the lighting settle while the picture plays.
-  indirect {
-    lightingGrid {
-      directionDegrees: 0.5
-      radiance: 0.015625
-      openings: 0.25
-    }
-    budget {
-      relightPerFrame: 2048
-      tracePerFrame: 2048
-      age: 8
-    }
-  }
-  // The device profiles: for each graphics device the standard ships for, the quality table it runs and the memory it may
-  // use. The engine selects a profile by the adapter's name (`match`, a case-insensitive part of it) once the device
-  // opens, or by name (`world.device-profile <name>`), applies its table as `world.quality` does and admits memory
-  // against its bars: the device pool's limit is the lower of `deviceMemoryMiB` and the adapter's own budget less a
-  // tenth. On a discrete GPU the host and device have separate bars. The Steam Deck shares one host bar between the
-  // process and GPU. A device runs its tier's preset unless it authors a `table` of its own, the highest quality that device
-  // reaches its bar by. Its `frameBar` is the window size its frame time is read at and the rate it holds there: a World
-  // started with `--frame-bar` opens at that size, and a benchmark judges each iteration against that rate's period. The
-  // Steam Deck's is its own panel in its native configuration.
-  //
-  // The RTX 2060's table is the `high` look along the 2060's own path, at 1920 by 1080: its views shade three quarters
-  // of the display's width and height and reconstruct the rest over time (the jittered temporal resolve the high preset
-  // already runs), so the views, surface and probe-gather passes shade a little over half the pixels, each at full rate:
-  // a coarser views rate decides each cell by reading up to 144 visibility records about it (`sdfRateCell`) and cost more
-  // than it saved even on the RTX 4070, until the decision reads the edge distances the filter pass measures; its irradiance
-  // volume is the medium tier's, whose finest level is 2 m cells over a 64 m window, two thirds of the high tier's probes,
-  // and the hit cache and the published and feedback tables are sized by it; its distant shadow map draws 1024 texels a
-  // side (a texel about 2.3 m across the 1200 m reach) and holds through a fifth of a degree of the sun's turn, so the
-  // standard's day redraws it a little over once a second, each step about one of its texels, and spreads each redraw
-  // over four frames, so no frame pays a whole one; its far entry draws moved casters 15 times a second, the medium tier's rate,
-  // and spreads a whole redraw over four frames. It relights and traces half
-  // the probes a frame the high tier does, over the medium volume's two thirds of the probes, so a frame it fills
-  // takes less of the one background share for lighting and the lighting's age grows before the frame does. Its
-  // screen-space reflections trace one ray a 2 by 2 block as the high tier's do, over at most 24 reads of their depth
-  // pyramid, so a ray that runs long answers with the irradiance volume sooner. Its bloom scatters from the
-  // low pyramid and its sky field shades at half the grid, each a soft term whose full grid the 2060 cannot afford. It
-  // keeps the second shadow slot: that cascade draws only while a second shadowed light (a hearth, a lantern) is in reach,
-  // and dropping it would drop that light's shadow. Its cascades draw 1024 texels a side (`shadowTexels`), half the
-  // engine's 2048: each entry's depth, exit and glass layers then hold a quarter of the memory and a quarter of the fill,
-  // and the near cascade's texel, about 3 cm, still lies under the 4 by 4 filter's penumbra at the 2060's three-quarter
-  // render scale, so every world's shadows on the card hold a quarter of what they would. Every nested view takes the
-  // 2060's render scale as its ceiling, and its own nested table gives up more than the world's: a view up to half the display's height draws half-size
-  // cascades, one up to a third quarter-size cascades, and one smaller than a postcard draws none and renders at half
-  // its size, where the fixed cost of a view dominates its pixels. The world behind a view up to a third of the display's
-  // height measures the irradiance volume's far level alone, where the world's own table keeps the storey level too: a
-  // world's lighting stores (its hit cache and its published and feedback tables) are sized by the levels it measures,
-  // the storey level is half a volume's probes, and every world a painting shows holds them on a card whose whole
-  // device bar is 4.5 GiB.
-  devices [
-    {
-      name: "rtx4070"
-      match: "RTX 4070"
-      quality: high
-      deviceMemoryMiB: 8192
-      hostMemoryMiB: 8192
-      frameBar { width: 2560, height: 1440, hertz: 60 }
-      // Measured by `puck bench rules`.
-      rules {
-        setup: 24559
-        binding: 41845
-        check: 9314
-        firing: 196238
-        door: 347979
-        effect: 14054
-        host: 9314
-        growth: 1495
-        build: "rtx4070; 0.1.0-alpha+c84ef054ee8610ec1d8c7c93b8893fea7104d7e0; 2026-11-28; 15x60 ticks; host=check"
-      }
-    }
-    {
-      name: "rtx2060"
-      match: "RTX 2060"
-      quality: high
-      deviceMemoryMiB: 4608
-      hostMemoryMiB: 6144
-      frameBar { width: 1920, height: 1080, hertz: 60 }
-      // Measured by `puck bench rules`.
-      rules {
-        setup: 25309
-        binding: 92236
-        check: 14983
-        firing: 245219
-        door: 596352
-        effect: 30477
-        host: 14983
-        growth: 2381
-        build: "rtx2060; 0.1.0-alpha+a36da503509b8c0c87e6697884a052facf961f46; 2026-11-28; 15x60 ticks; host=check"
-      }
-      table {
-        viewsRate { maxRate: 1, tileSize: 4 }
-        surface {
-          aoRate: 4
-          aoSamples: 6
-          shadowSearchRate: 4
-          shadowSearchTaps: 8
-          shadowFilterTaps: 8
-          shadowContactTexels: 1
-          glassFrostTaps: 4
-        }
-        reflections { cell: 2, steps: 24 }
-        distantShadows { reach: 1200, texels: 1024, frames: 4 }
-        farShadows { hertz: 15 }
-        shadowTexels: 1024
-        indirectBudget { relightPerFrame: 1024, tracePerFrame: 1024, age: 8 }
-        bloom: Low
-        indirect: Medium
-        sky: high
-        skyFieldScale: 0.5
-        shadows: High
-        shadowLights: 2
-        shadowFadeSlots: 0
-        shadowFadeTicks: 0
-        shadowOverflow: instant
-        ambientOcclusion: true
-        temporal: true
-        dynamicResolution: false
-        renderScaleFloor: Quarter
-        renderScale: 0.75
-        rayQueries: true
-        nested [
-          for row in nestedCadence {
-            {
-              share: row.share
-              refreshHertz: row.hertz
-              shadows: Off
-              ambientOcclusion: false
-              indirectLevels: 1
-              renderScale: 0.5
-            }
-          }
-          { share: 0.125, shadows: Off, ambientOcclusion: false, indirectLevels: 1, renderScale: 0.5 }
-          { share: 0.33, shadows: Low, indirectLevels: 1 }
-          { share: 0.5, shadows: Medium, indirectLevels: 2 }
-        ]
-      }
-    }
-    {
-      name: "steamdeck"
-      match: "VANGOGH"
-      quality: high
-      hostMemoryMiB: 10240
-      frameBar { width: 1280, height: 800, hertz: 45 }
-    }
-    // The Steam Machine is a device target of its own, beside the Deck: a discrete adapter (RADV names it "AMD Steam
-    // Machine (RADV NAVI33)", 8 GiB of its own memory) on a 16 GiB host, so, unlike the Deck, its host and device bars
-    // are separate. Both are play budgets: three quarters of the card (6 GiB of 8, the share the 2060 takes of its
-    // 6 GiB) leaves the compositor, the Steam overlay and the driver their room, and half the host (8 GiB of 16) leaves
-    // the system, Steam and the baking a player's process draws on beside play. Its frame bar is the 2060's, and it runs
-    // the high tier's preset until a table of its own is authored for its path.
-    {
-      name: "steam-machine"
-      match: "Steam Machine"
-      quality: high
-      deviceMemoryMiB: 6144
-      hostMemoryMiB: 8192
-      frameBar { width: 1920, height: 1080, hertz: 60 }
-    }
-  ]
-  // What a nested view (a window, a portal, a filmed camera's screen, a session's screen) gives up at each share of the
-  // display's height it is presented at, at every tier and on every device whose table (`nested`) chooses none. A view
-  // holds its row until its share leaves the row's bound by a tenth, so one presented near a bound does not rebuild its
-  // cascades as its size wavers. A view the
-  // size of a postcard on screen keeps every term but draws its cascades at half resolution; one smaller than that
-  // drops its cascades and ambient occlusion, and its lights take the probes' answer, as a point past every cascade does.
-  // The world behind a view up to half the display's height measures only the irradiance volume's storey and far levels
-  // (`indirectLevels: 2`), and behind a view smaller than a postcard only the far level, so a painting's world lights
-  // itself at a fraction of the probes the world the player stands in traces. A view filling half the display or more
-  // gives up nothing, so a portal walked up to is lit as the room behind it.
-  nested [
-    for row in nestedCadence {
-      { share: row.share, refreshHertz: row.hertz, shadows: Off, ambientOcclusion: false, indirectLevels: 1 }
-    }
-    { share: 0.125, shadows: Off, ambientOcclusion: false, indirectLevels: 1 }
-    { share: 0.33, shadows: Medium, indirectLevels: 2 }
-    { share: 0.5, indirectLevels: 2 }
-  ]
+// The three tiers' tables, which `world.quality` applies and a device's own `table` derives from.
+//
+// The distant shadow map each tier draws past the far cascade: static casters only, within `reach` metres of the eye,
+// at `texels` a side, held until the sun turns past its tolerance (or the eye crosses an eighth of the reach, or a
+// static draw changes). 1200 m reaches across a caldera of the debug valley's size from its rim; 2048 texels make a
+// texel about 1.3 m there. Low draws no shadows. The far shadow entry (`farShadows`) draws the casters that moved
+// `hertz` times a second, which a moving caster's shadow lags it by. Every entry takes the engine's turn tolerance,
+// which moves the shadow of a caster as tall as the entry's reach by a quarter of the penumbra the sun's size draws and
+// a texel: under the standard's soft sun a few tenths of a degree, a second or so of its quarter-degree-a-second day,
+// and a step no wider than an eighth of the softest edge. A row's `turnDegrees` would hold an entry through a turn of
+// its own instead. A whole redraw is spread over at least the frames of one far period and the distant map's
+// `frames`, and over more where its measured work asks. High draws moved casters 30 times a second; medium 15.
+//
+// The screen-space reflections a tier's temporal views trace (`reflections`, `world.reflections`): one mirror ray from
+// each 2 by 2 block of glossy pixels a frame, the block's pixels taking turns, through a depth pyramid of the view's
+// own picture, over at most `steps` reads of it; what a ray does not reach answers with the irradiance volume. High
+// marches 40 steps and medium 24; low resolves no history to reflect and traces none.
+let qualityTiers = {
   low {
     surface {
       aoRate: 4
@@ -254,21 +72,6 @@ render {
     renderScale: 0.70980394
     rayQueries: true
   }
-  // The distant shadow map each tier draws past the far cascade: static casters only, within `reach` metres of the eye,
-  // at `texels` a side, held until the sun turns past its tolerance (or the eye crosses an eighth of the reach, or a static
-  // draw changes). 1200 m reaches across a caldera of the debug valley's size from its rim; 2048 texels make a texel
-  // about 1.3 m there. Low draws no shadows. The far shadow entry (`farShadows`) draws the casters that moved `hertz` times
-  // a second, which a moving caster's shadow lags it by. Every entry takes the engine's turn tolerance, which moves the
-  // shadow of a caster as tall as the entry's reach by a quarter of the penumbra the sun's size draws and a texel: under the
-  // standard's soft sun a few tenths of a degree, a second or so of its quarter-degree-a-second day, and a step no wider
-  // than an eighth of the softest edge. A row's `turnDegrees` would hold an entry through a turn of its own instead. A
-  // whole redraw is spread over at least the frames of one far period and the distant map's `frames`, and over more where
-  // its measured work asks. High draws moved casters 30 times a second; medium 15.
-  //
-  // The screen-space reflections a tier's temporal views trace (`reflections`, `world.reflections`): one mirror ray from
-  // each 2 by 2 block of glossy pixels a frame, the block's pixels taking turns, through a depth pyramid of the view's own
-  // picture, over at most `steps` reads of it; what a ray does not reach answers with the irradiance volume. High marches
-  // 40 steps and medium 24; low resolves no history to reflect and traces none.
   medium {
     surface {
       aoRate: 4
@@ -358,4 +161,196 @@ render {
     renderScale: 1
     rayQueries: true
   }
+}
+
+render {
+  // While an author waits on an edit or a reload, its bakes may take up to half of what the frame leaves idle of its
+  // period, ahead of each frame until they land, so the changed form shows sooner without a frame running past its
+  // period; play and a boot's arrival keep the ordinary shares.
+  awaitedWorkShare: 0.5
+  ambientObscurance {
+    radius: 0.75
+    strength: 2.5
+    distanceShare: 0.25
+  }
+  // The irradiance volume's budget: each presented frame relights at most `relightPerFrame` probes from their cached hits
+  // (a light or sky change) and traces at most `tracePerFrame` probes' hits (a scene change or a window move), and a
+  // relight cycle whose oldest lighting is older than `age` seconds prints `[sdf.mesh-gi] behind`. The grant is a count a
+  // frame, never a rate of wall time, so a frame that runs long owes no more probe work than a short one: a device that
+  // holds fewer frames a second does less lighting work a second, which is the direction that lets it catch up. This is
+  // the world's own budget, what a tier or device row that authors none runs; each quality table below carries its own
+  // `indirectBudget`, which replaces it, because what a frame may spend on lighting is the device's cost. The GPU time the
+  // work costs comes from the one background share, which follows what the frame leaves free, so a higher count lowers
+  // the lighting's age only while the frame has time to spare. The standard's day turns the sun a quarter of a degree a
+  // second, so an eight-second age lags it two degrees; a world with a faster day or more probes in view raises
+  // `relightPerFrame` and reads the lighting's age move in `world.budget`.
+  // An opening (a window or portal onto another place) lights the room through the volume, softly, from its picture's
+  // mean; a live view moves that mean every frame, so the probes follow it only across `openings` steps of a quarter of
+  // its power-of-two range, which lets the lighting settle while the picture plays.
+  indirect {
+    lightingGrid {
+      directionDegrees: 0.5
+      radiance: 0.015625
+      openings: 0.25
+    }
+    budget {
+      relightPerFrame: 2048
+      tracePerFrame: 2048
+      age: 8
+    }
+  }
+  // The device profiles: for each graphics device the standard ships for, the quality table it runs and the memory it may
+  // use. The engine selects a profile by the adapter's name (`match`, a case-insensitive part of it) once the device
+  // opens, or by name (`world.device-profile <name>`), applies its table as `world.quality` does and admits memory
+  // against its bars: the device pool's limit is the lower of `deviceMemoryMiB` and the adapter's own budget less a
+  // tenth. On a discrete GPU the host and device have separate bars. The Steam Deck shares one host bar between the
+  // process and GPU. A device runs its tier's preset unless it authors a `table` of its own, the highest quality that device
+  // reaches its bar by. Its `frameBar` is the window size its frame time is read at and the rate it holds there: a World
+  // started with `--frame-bar` opens at that size, and a benchmark judges each iteration against that rate's period. The
+  // Steam Deck's is its own panel in its native configuration.
+  //
+  // The RTX 2060's table is the `high` look along the 2060's own path, at 1920 by 1080. Its views shade three quarters
+  // of the display's width and height and reconstruct the rest over time (the jittered temporal resolve the high
+  // preset already runs), so the views, surface and probe-gather passes shade a little over half the pixels, each at
+  // full rate. A coarser views rate decides each cell by reading up to 144 visibility records about it (`sdfRateCell`)
+  // and cost more than it saved even on the RTX 4070, until the decision reads the edge distances the filter pass
+  // measures.
+  //
+  // Its irradiance volume is the medium tier's, whose finest level is 2 m cells over a 64 m window, two thirds of the
+  // high tier's probes, and the hit cache and the published and feedback tables are sized by it. It relights and
+  // traces half the probes a frame the high tier does, so a frame it fills takes less of the one background share for
+  // lighting and the lighting's age grows before the frame does.
+  //
+  // Its distant shadow map draws 1024 texels a side (a texel about 2.3 m across the 1200 m reach) and holds through a
+  // fifth of a degree of the sun's turn, so the standard's day redraws it a little over once a second, each step about
+  // one of its texels, and spreads each redraw over four frames, so no frame pays a whole one. Its far entry draws
+  // moved casters 15 times a second, the medium tier's rate, and spreads a whole redraw over four frames too. It keeps
+  // the second shadow slot: that cascade draws only while a second shadowed light (a hearth, a lantern) is in reach,
+  // and dropping it would drop that light's shadow. Its cascades draw 1024 texels a side (`shadowTexels`), half the
+  // engine's 2048: each entry's depth, exit and glass layers then hold a quarter of the memory and a quarter of the
+  // fill, and the near cascade's texel, about 3 cm, still lies under the 4 by 4 filter's penumbra at the 2060's
+  // three-quarter render scale.
+  //
+  // Its screen-space reflections trace one ray a 2 by 2 block as the high tier's do, over at most 24 reads of their
+  // depth pyramid, so a ray that runs long answers with the irradiance volume sooner. Its bloom scatters from the low
+  // pyramid and its sky field shades at half the grid, each a soft term whose full grid the 2060 cannot afford.
+  //
+  // Every nested view takes the 2060's render scale as its ceiling, and its own nested table gives up more than the
+  // world's: a view up to half the display's height draws half-size cascades, one up to a third quarter-size
+  // cascades, and one smaller than a postcard draws none and renders at half its size, where the fixed cost of a view
+  // dominates its pixels. The world behind a view up to a third of the display's height measures the irradiance
+  // volume's far level alone, where the world's own table keeps the storey level too: a world's lighting stores (its
+  // hit cache and its published and feedback tables) are sized by the levels it measures, the storey level is half a
+  // volume's probes, and every world a painting shows holds them on a card whose whole device bar is 4.5 GiB.
+  devices [
+    {
+      name: "rtx4070"
+      match: "RTX 4070"
+      quality: high
+      deviceMemoryMiB: 8192
+      hostMemoryMiB: 8192
+      frameBar { width: 2560, height: 1440, hertz: 60 }
+      // Measured by `puck bench rules`.
+      rules {
+        setup: 24559
+        binding: 41845
+        check: 9314
+        firing: 196238
+        door: 347979
+        effect: 14054
+        host: 9314
+        growth: 1495
+        build: "rtx4070; 0.1.0-alpha+c84ef054ee8610ec1d8c7c93b8893fea7104d7e0; 2026-11-28; 15x60 ticks; host=check"
+      }
+    }
+    {
+      name: "rtx2060"
+      match: "RTX 2060"
+      quality: high
+      deviceMemoryMiB: 4608
+      hostMemoryMiB: 6144
+      frameBar { width: 1920, height: 1080, hertz: 60 }
+      // Measured by `puck bench rules`.
+      rules {
+        setup: 25309
+        binding: 92236
+        check: 14983
+        firing: 245219
+        door: 596352
+        effect: 30477
+        host: 14983
+        growth: 2381
+        build: "rtx2060; 0.1.0-alpha+a36da503509b8c0c87e6697884a052facf961f46; 2026-11-28; 15x60 ticks; host=check"
+      }
+      table: qualityTiers.high with {
+        surface: qualityTiers.medium.surface
+        reflections: qualityTiers.medium.reflections
+        distantShadows: qualityTiers.medium.distantShadows with { frames: 4 }
+        farShadows: qualityTiers.medium.farShadows
+        shadowTexels: 1024
+        indirectBudget: qualityTiers.high.indirectBudget with { relightPerFrame: 1024, tracePerFrame: 1024 }
+        bloom: qualityTiers.medium.bloom
+        indirect: qualityTiers.medium.indirect
+        skyFieldScale: 0.5
+        renderScale: 0.75
+        nested [
+          for row in nestedCadence {
+            {
+              share: row.share
+              refreshHertz: row.hertz
+              shadows: Off
+              ambientOcclusion: false
+              indirectLevels: 1
+              renderScale: 0.5
+            }
+          }
+          { share: 0.125, shadows: Off, ambientOcclusion: false, indirectLevels: 1, renderScale: 0.5 }
+          { share: 0.33, shadows: Low, indirectLevels: 1 }
+          { share: 0.5, shadows: Medium, indirectLevels: 2 }
+        ]
+      }
+    }
+    {
+      name: "steamdeck"
+      match: "VANGOGH"
+      quality: high
+      hostMemoryMiB: 10240
+      frameBar { width: 1280, height: 800, hertz: 45 }
+    }
+    // The Steam Machine is a device target of its own, beside the Deck: a discrete adapter (RADV names it "AMD Steam
+    // Machine (RADV NAVI33)", 8 GiB of its own memory) on a 16 GiB host, so, unlike the Deck, its host and device bars
+    // are separate. Both are play budgets: three quarters of the card (6 GiB of 8, the share the 2060 takes of its
+    // 6 GiB) leaves the compositor, the Steam overlay and the driver their room, and half the host (8 GiB of 16) leaves
+    // the system, Steam and the baking a player's process draws on beside play. Its frame bar is the 2060's, and it runs
+    // the high tier's preset until a table of its own is authored for its path.
+    {
+      name: "steam-machine"
+      match: "Steam Machine"
+      quality: high
+      deviceMemoryMiB: 6144
+      hostMemoryMiB: 8192
+      frameBar { width: 1920, height: 1080, hertz: 60 }
+    }
+  ]
+  // What a nested view (a window, a portal, a filmed camera's screen, a session's screen) gives up at each share of the
+  // display's height it is presented at, at every tier and on every device whose table (`nested`) chooses none. A view
+  // holds its row until its share leaves the row's bound by a tenth, so one presented near a bound does not rebuild its
+  // cascades as its size wavers. A view the
+  // size of a postcard on screen keeps every term but draws its cascades at half resolution; one smaller than that
+  // drops its cascades and ambient occlusion, and its lights take the probes' answer, as a point past every cascade does.
+  // The world behind a view up to half the display's height measures only the irradiance volume's storey and far levels
+  // (`indirectLevels: 2`), and behind a view smaller than a postcard only the far level, so a painting's world lights
+  // itself at a fraction of the probes the world the player stands in traces. A view filling half the display or more
+  // gives up nothing, so a portal walked up to is lit as the room behind it.
+  nested [
+    for row in nestedCadence {
+      { share: row.share, refreshHertz: row.hertz, shadows: Off, ambientOcclusion: false, indirectLevels: 1 }
+    }
+    { share: 0.125, shadows: Off, ambientOcclusion: false, indirectLevels: 1 }
+    { share: 0.33, shadows: Medium, indirectLevels: 2 }
+    { share: 0.5, indirectLevels: 2 }
+  ]
+  low: qualityTiers.low
+  medium: qualityTiers.medium
+  high: qualityTiers.high
 }
