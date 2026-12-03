@@ -332,6 +332,7 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_PROBE_RELIGHT_HISTORY_SHIFT", value: SdfMeshProbeRelight.HistoryShift);
         declarations.Count(name: "SDF_PROBE_RELIGHT_DRAW_SHIFT", value: SdfMeshProbeRelight.DrawShift);
         declarations.Count(name: "SDF_PROBE_RELIGHT_HISTORY_MASK", value: (1 << SdfMeshProbeRelight.HistoryBits) - 1);
+        declarations.Count(name: "SDF_PROBE_RELIGHT_HISTORY_LIMIT", value: SdfMeshProbeRelight.HistoryLimit);
         declarations.Count(name: "SDF_PROBE_RELIGHT_RADIANCE_QUARTERS", value: SdfMeshProbeRelight.RadianceQuarters);
         declarations.Count(name: "SDF_PROBE_RELIGHT_RADIANCE_STRIDE", value: SdfMeshProbeRelight.RadianceStride);
         declarations.Real(name: "SDF_PROBE_CONVERGED_SHARE", value: SdfMeshProbeRelight.ConvergedShare);

@@ -3167,32 +3167,41 @@ runs on. Each verb's `--help` holds its full contract.
 - `puck evals run <skill> [--cases <glob>...] [--tag <tag>...] [--revision <rev>] [--model <id>] [--judge <id>] [--runs n] [--ablation with-without|none] [--max-cost-usd x] [--jobs n] [--no-fixture] [--preload] [--dry-run]`
   checks `<rev>` (default HEAD) out as a detached worktree under the main
   checkout's `.claude/worktrees/`, copies HEAD's `evals/` into it when `<rev>`
-  is older, puts the rules-file fixture (HEAD's `AGENTS.md` text, and the
-  delegate skill's for a skill a lane loads) ahead of the task in every case's
+  is older, puts the rules-file fixture (HEAD's `AGENTS.md` text, and HEAD's
+  `delegate` skill for non-scout tiers on skills a lane loads; scout-tier Haiku
+  runs leave `delegate` out) ahead of the task in every case's
   `prompt.md`, both arms, and runs
   `claude plugin eval` on that tree's skill with full model IDs and a judge no
   weaker than the model. The result, report, `run.json` manifest and each run's
-  trace go under `.claude/skills/<skill>/evals/results/<stamp>/`, and the
-  worktree is removed. `--preload` adds the skill's own `SKILL.md` text at
-  `<rev>` to the fixture, as an agent that preloads the skill has it, and is
-  refused without `--ablation none`. `--dry-run` prints the plan and the `claude` command
+  trace go under `.claude/skills/<skill>/evals/results/<stamp>/`, temporary
+  sandboxes (including any `claude plugin eval` could not seal) are removed or
+  the run fails loudly, and the worktree is removed. `--cases` supports `*` and
+  `?` only and refuses bracket or brace globs such as `[0-9]`; selected cases
+  missing `tags`, `description` or the no-checkout notice print warnings.
+  `--preload` adds the skill's own `SKILL.md` text at `<rev>` to the fixture,
+  drops `tool_used: Skill` activation graders from the frozen tree so the
+  printed score leaves them out, and is refused without `--ablation none`.
+  `--dry-run` prints the plan, the estimated cost and the `claude` command
   line and creates nothing. A lane is refused this verb, except `--dry-run`
-  and help, by the session-launch hook. Exit codes: 0 every run completed;
-  1 a load or API error, or a partial run; 2 invalid input or a refusal;
-  130 interrupted.
+  and help, by the session-launch hook. Exit codes: 0 every run completed and
+  every sandbox removed; 1 a load or API error, a partial run, or a sandbox
+  could not be removed; 2 invalid input or a refusal; 130 interrupted.
 - `puck evals compare <a.json> <b.json> [--a-arm with|without] [--b-arm with|without]`
   recomputes each run's score with activation graders left out on both sides
   and only executed graders counted, leaves out and lists runs that reached
-  `max_turns`, errored, were aborted or had judge graders skipped, and
-  reports regression cases by pass^k and capability cases by mean and per-run
-  vector, marking a difference real when it exceeds one grader's share and the
-  vectors do not overlap. Exit codes: 0 compared; 1 a regression case
-  regressed; 2 a document could not be read.
+  `max_turns`, errored, were aborted or had judge graders skipped, reports
+  cost per arm and, beside each non-preloaded with-arm score, the score over
+  only the runs that called `Skill`, and reports regression cases by pass^k
+  and capability cases by mean and per-run vector, marking a difference real
+  when the vectors do not overlap and either the case has one comparable grader
+  or the difference exceeds one grader's share. Exit codes: 0 compared; 1 a
+  regression case regressed; 2 a document could not be read.
 - `puck evals graders <result.json> [--arm with|without] [--evidence-chars n]`
   lists every comparable grader that fails at least one executed run, with its
   rubric and each run's verdict, votes, explanation, trace and judged excerpt,
-  as the hand-labelling work list. Exit codes: 0 listed; 2 the document could
-  not be read.
+  and every comparable grader whose pass rate is the same in both arms (all
+  pass or all fail), marked as measuring nothing, as the hand-labelling and
+  pruning work list. Exit codes: 0 listed; 2 the document could not be read.
 
 ---
 

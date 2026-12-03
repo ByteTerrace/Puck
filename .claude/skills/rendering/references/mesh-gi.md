@@ -504,6 +504,25 @@ read again is refilled and republished whole.
   over the sweeps, under a thousandth of the lit value in the point-light law.
   `render.indirect.bounces` zero switches the bounce off; any other value
   switches it on.
+- The fixed texel rays alias (a texel straddling a roof's edge reads all roof
+  or all sky), so each cube also carries a radiance correction
+  (`SdfMeshProbeRelight.HistoryLimit`, `CorrectionWord`): a sampled relight
+  traces one R2-jittered ray in each texel of one parity-class quarter
+  (`sdf-probe-radiance-rays.hlsli`, `SdfMeshProbeDepth.RadianceDirection`) and
+  subtracts their centre light, and four times that over the axis totals
+  estimates the cells' whole light less the fixed rays'. The cubes carry the
+  samples summed over `HistoryLimit`, never their running mean
+  (`SdfMeshProbeRelight.BlendOf`, `KeptShareOf`, `SampleShareOf`; the combine
+  pass and `SdfMeshIrradiance.Correct`): one sample is tens of percent of a
+  cube wherever a texel straddles a shadow or an edge, and each probe draws its
+  own, so a young history carried at full weight would differ from cell to cell
+  by that much. A full history weighs its mean, each later sample replacing one
+  share. A trace, a drain's first pass and a lighting jump clear the
+  correction (`ProbeData.ClearsCorrection`, `ClearCorrectionFlag`). The bounce's
+  relights under one lighting hold it, convergence reads the cubes without it,
+  and a relight samples only in a history fill or as its first under a lighting
+  the clock moved, so under a running clock histories fill one sample a
+  lighting step and every retrace starts one at zero.
 - The worker returns, never spins: when the budget leaves a probe's trace
   unfunded it waits for the next grant, and a lighting-converged frame asks it to yield
   at its next batch and its drain takes over its work (`m_yield`, `AwaitYield`, the spent-budget law).
@@ -984,7 +1003,16 @@ relight reads it, and it moved past the bound authored for it.
 `MeasurementPending`, which the settled stamp and the edit loop's `lit` read,
 holds while any counted change is owed and at no other time. A held scene with
 ticks running therefore settles once its drain lands, and only the next grid
-crossing opens it again.
+crossing opens it again. Every figure it prints is a moment's state, never a
+running total: the worker's term carries what its list still owes
+(`worker-owed=<traces>t/<relights>r`, bounded by the windows' probes) and,
+while it waits for the device, the take's refusal and the queries pending and
+in flight. Under a moving lighting it adds `moving-geometry-settling:` and the
+geometry terms that hold (`GeometryTerms`: a scene build, `trace-owed`, a
+refill, unwritten or unpublished traces), under which no relight rate can
+converge, and otherwise `moving-no-relight-cycle` or `moving-relight-behind`.
+A stamp that keeps naming `trace-owed` under a still camera names a scene that
+keeps changing: read the `[sdf.mesh-gi] scene` lines' `floors` and `changed`.
 
 A lighting that keeps counting changes faster than the volume settles is a
 moving lighting (`MovingLighting`): eight captures in a row with no frame

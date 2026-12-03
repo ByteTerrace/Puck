@@ -519,7 +519,10 @@ shows the installed selectors (`avatar=` and `otherwise=`), and
 `identity.show`'s moveEffective the clamped pace. A character claiming nothing
 wears the visit's own Moth; one claiming the Moth is substituted in the home,
 since her looks read rows no module carries yet. Each world's door leads to
-the other.
+the other. Both stand under the labs' midday ([still-noon.puck](../still-noon.puck))
+and its sky mode; the home takes [lab-time.puck](lab-time.puck) alone rather than
+lab-standard, whose controls and noclip are the Moth's set and whose kit
+assignment the walker's replaces.
 
 Places: `hero` on each floor, `door` 3.2 m before the door; `debug.go <place>`
 poses a body there.
